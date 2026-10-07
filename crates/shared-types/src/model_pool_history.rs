@@ -19,6 +19,14 @@ pub struct ModelPoolBinding {
     pub taken_at_ms: Option<i64>,
     pub released_at_ms: Option<i64>,
     pub limit_signal: Option<LimitSignal>,
+    pub limit_outcome: Option<ModelPoolLimitOutcome>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelPoolLimitOutcome {
+    Requeued,
+    WaitingForAccount,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

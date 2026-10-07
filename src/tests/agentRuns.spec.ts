@@ -5,6 +5,7 @@ import {
   AGENT_RUN_SUBSCRIPTION_RENEW_MS,
   AgentRunApiError,
   getAgentRunDetail,
+  getModelPoolObservability,
   readAgentArtifactChunk,
   InvalidAuthorArtifactError,
   getAgentAuthorArtifact,
@@ -14,7 +15,7 @@ import { AGENT_TEST_RUN_ID, agentRun } from '@/tests/support/agentRunFixtures'
 
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = () => undefined } }))
 vi.mock('@/types/generated/bindings', () => ({ commands: {
-  subscribeAgentRuns: vi.fn(), getAgentRunDetail: vi.fn(), readAgentArtifactChunk: vi.fn(), getAgentAuthorArtifact: vi.fn(),
+  subscribeAgentRuns: vi.fn(), getAgentRunDetail: vi.fn(), getModelPoolObservability: vi.fn(), readAgentArtifactChunk: vi.fn(), getAgentAuthorArtifact: vi.fn(),
 } }))
 
 afterEach(() => {
@@ -23,6 +24,12 @@ afterEach(() => {
 })
 
 describe('agent history IPC validation', () => {
+  it('reads model pool observability through typed IPC', async () => {
+    vi.mocked(commands.getModelPoolObservability).mockResolvedValue({ status: 'ok', data: 'unavailable' })
+    await expect(getModelPoolObservability(AGENT_TEST_RUN_ID)).resolves.toBe('unavailable')
+    expect(commands.getModelPoolObservability).toHaveBeenCalledWith(AGENT_TEST_RUN_ID)
+  })
+
   it('rejects invalid run cursors before IPC', async () => {
     await expect(getAgentRunDetail(AGENT_TEST_RUN_ID, -1)).rejects.toThrow(RangeError)
     expect(commands.getAgentRunDetail).not.toHaveBeenCalled()

@@ -3,18 +3,22 @@ use diesel::sql_types::{BigInt, Nullable, Text};
 use serde::Deserialize;
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::AccountId;
-use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_runtime::{AgentRunId, RunState, RunStepKind};
 use shared_types::agent_tooling::{
     LimitKind, LimitSignal, ModelLane, PositiveTimestamp, ResetTime,
 };
 use shared_types::model_pool_history::{
-    ModelAccountWindow, ModelPoolBinding, ModelPoolCapacitySample, ModelPoolObservability,
+    ModelAccountWindow, ModelPoolBinding, ModelPoolCapacitySample, ModelPoolLimitOutcome,
+    ModelPoolObservability,
 };
 
 use crate::sql::worker::SqlStore;
 
 pub const MODEL_POOL_WINDOW_MS: i64 = 60 * 60 * 1_000;
 pub const MODEL_POOL_READ_LIMIT: i64 = 256;
+const RUNNING_STATE: &str = "running";
+const RUNNER_START_KIND: &str = "runnerStart";
+const NEXT_ATTEMPT_INCREMENT: i64 = 1;
 
 #[derive(Deserialize)]
 struct PoolView {
@@ -99,6 +103,20 @@ struct CapacityRow {
     cooling_slots: i64,
 }
 
+#[derive(QueryableByName)]
+struct StepRow {
+    #[diesel(sql_type = BigInt)]
+    revision: i64,
+    #[diesel(sql_type = Text)]
+    run_state: String,
+    #[diesel(sql_type = Text)]
+    kind: String,
+    #[diesel(sql_type = BigInt)]
+    attempt: i64,
+    #[diesel(sql_type = BigInt)]
+    started_at_ms: i64,
+}
+
 fn unavailable() -> Error {
     Error::AgentRun { reason: AgentRunError::Persistence }
 }
@@ -148,6 +166,72 @@ fn binding(row: BindingRow) -> Result<ModelPoolBinding> {
         taken_at_ms: row.taken_at_ms,
         released_at_ms: row.released_at_ms,
         limit_signal,
+        limit_outcome: None,
+    })
+}
+
+fn outcome_steps(
+    connection: &mut diesel::SqliteConnection,
+    after_revision: i64,
+    run_id: AgentRunId,
+    earliest_taken_at_ms: i64,
+    earliest_released_at_ms: i64,
+    latest_released_at_ms: i64,
+) -> Result<Vec<StepRow>> {
+    diesel::sql_query(
+        "SELECT revision, run_state, kind, attempt, started_at_ms FROM agent_run_steps WHERE run_id = ? AND revision > ? AND ((run_state = ? AND kind = ? AND started_at_ms >= ? AND started_at_ms <= ?) OR (run_state != ? AND started_at_ms >= ? AND revision <= COALESCE((SELECT revision FROM agent_run_steps WHERE run_id = ? AND run_state != ? AND started_at_ms >= ? ORDER BY revision ASC LIMIT 1), (SELECT MAX(revision) FROM agent_run_steps WHERE run_id = ?)))) ORDER BY revision ASC",
+    )
+    .bind::<Text, _>(run_id.to_hex())
+    .bind::<BigInt, _>(after_revision)
+    .bind::<Text, _>(RUNNING_STATE)
+    .bind::<Text, _>(RUNNER_START_KIND)
+    .bind::<BigInt, _>(earliest_taken_at_ms)
+    .bind::<BigInt, _>(latest_released_at_ms)
+    .bind::<Text, _>(RUNNING_STATE)
+    .bind::<BigInt, _>(earliest_released_at_ms)
+    .bind::<Text, _>(run_id.to_hex())
+    .bind::<Text, _>(RUNNING_STATE)
+    .bind::<BigInt, _>(latest_released_at_ms)
+    .bind::<Text, _>(run_id.to_hex())
+    .load(connection)
+    .map_err(|_| unavailable())
+}
+
+fn limit_outcome(
+    binding: &ModelPoolBinding,
+    runner: Option<&StepRow>,
+    steps: &[StepRow],
+) -> Result<Option<ModelPoolLimitOutcome>> {
+    let (Some(released_at_ms), Some(runner)) =
+        (binding.released_at_ms.filter(|_| binding.limit_signal.is_some()), runner)
+    else {
+        return Ok(None);
+    };
+    let Some(transition) = steps.iter().find(|step| {
+        step.revision > runner.revision
+            && step.started_at_ms >= released_at_ms
+            && step.run_state != RUNNING_STATE
+    }) else {
+        return Ok(None);
+    };
+    let state: RunState =
+        serde_json::from_value(serde_json::Value::String(transition.run_state.clone()))
+            .map_err(|_| unavailable())?;
+    let kind: RunStepKind =
+        serde_json::from_value(serde_json::Value::String(transition.kind.clone()))
+            .map_err(|_| unavailable())?;
+    Ok(match (state, kind) {
+        (RunState::Queued, RunStepKind::Reconcile)
+            if runner.attempt.checked_add(NEXT_ATTEMPT_INCREMENT) == Some(transition.attempt) =>
+        {
+            Some(ModelPoolLimitOutcome::Requeued)
+        }
+        (RunState::WaitingForAccount, RunStepKind::Reconcile)
+            if runner.attempt == transition.attempt =>
+        {
+            Some(ModelPoolLimitOutcome::WaitingForAccount)
+        }
+        _ => None,
     })
 }
 
@@ -179,6 +263,7 @@ impl SqlStore {
             }
             let mut bindings = Vec::new();
             let mut last_generation = 0_i64;
+            let mut last_runner_revision = 0_i64;
             loop {
                 let rows: Vec<BindingRow> = diesel::sql_query(
                     "SELECT run_id, generation, account_id, model, lane, vendor, version, taken_at_ms, released_at_ms, limit_kind, limit_source, reset_kind, reset_at_ms FROM model_pool_bindings WHERE run_id = ? AND generation > ? ORDER BY generation ASC LIMIT ?",
@@ -189,10 +274,64 @@ impl SqlStore {
                 .load(connection)
                 .map_err(|_| unavailable())?;
                 let count = rows.len();
-                for row in rows {
-                    last_generation = row.generation;
-                    bindings.push(binding(row)?);
+                let mut page = rows.into_iter().map(binding).collect::<Result<Vec<_>>>()?;
+                let timed_limits: Vec<(i64, i64)> = page
+                    .iter()
+                    .filter_map(|binding| {
+                        binding
+                            .limit_signal
+                            .as_ref()
+                            .and_then(|_| binding.taken_at_ms.zip(binding.released_at_ms))
+                    })
+                    .collect();
+                if let Some(&(first_taken_at_ms, first_released_at_ms)) = timed_limits.first() {
+                    let (earliest_taken_at_ms, earliest_released_at_ms, latest_released_at_ms) =
+                        timed_limits.iter().copied().fold(
+                            (first_taken_at_ms, first_released_at_ms, first_released_at_ms),
+                            |(earliest_taken, earliest_released, latest_released),
+                             (taken, released)| {
+                                (
+                                    earliest_taken.min(taken),
+                                    earliest_released.min(released),
+                                    latest_released.max(released),
+                                )
+                            },
+                        );
+                    let steps = outcome_steps(
+                        connection,
+                        last_runner_revision,
+                        run_id,
+                        earliest_taken_at_ms,
+                        earliest_released_at_ms,
+                        latest_released_at_ms,
+                    )?;
+                    for binding in &mut page {
+                        if binding.limit_signal.is_none() {
+                            continue;
+                        }
+                        let Some(taken_at_ms) = binding.taken_at_ms else {
+                            continue;
+                        };
+                        let Some(released_at_ms) = binding.released_at_ms else {
+                            continue;
+                        };
+                        let runner = steps.iter().find(|step| {
+                            step.revision > last_runner_revision
+                                && step.run_state == RUNNING_STATE
+                                && step.kind == RUNNER_START_KIND
+                                && step.started_at_ms >= taken_at_ms
+                                && step.started_at_ms <= released_at_ms
+                        });
+                        if let Some(runner) = runner {
+                            last_runner_revision = runner.revision;
+                        }
+                        binding.limit_outcome = limit_outcome(binding, runner, &steps)?;
+                    }
                 }
+                if let Some(last) = page.last() {
+                    last_generation = i64::try_from(last.generation).map_err(|_| unavailable())?;
+                }
+                bindings.extend(page);
                 if count < MODEL_POOL_READ_LIMIT as usize {
                     break;
                 }

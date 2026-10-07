@@ -9,7 +9,9 @@ use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{
     LimitKind, LimitSignal, ModelLane, PositiveTimestamp, ResetTime,
 };
-use shared_types::model_pool_history::ModelPoolObservability;
+use shared_types::model_pool_history::{ModelPoolLimitOutcome, ModelPoolObservability};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use store::{
     AccountRegistryMutation, MAX_POOL_CAPACITY_SAMPLE_LIMIT, MIGRATIONS, ModelPoolBindingLane,
     PoolTransitionContext, open_app_sql_store,
@@ -42,6 +44,17 @@ const BINDING_COLUMNS: usize = 13;
 const CAPACITY_COLUMNS: usize = 4;
 const INVALID_POOL_CASES: usize = 7;
 const PAGED_BINDING_COUNT: usize = 257;
+const OUTCOME_BINDING_COUNT: usize = 4;
+const UNLIMITED_TIMED_BINDINGS: usize = PAGED_BINDING_COUNT;
+const BATCHED_LIMIT_BINDINGS: usize = 3;
+const BATCHED_OBSERVABILITY_QUERIES: u64 = 7;
+const STEPS_PER_LIMIT: usize = 2;
+const NEXT_ATTEMPT: i64 = 1;
+const BINDING_TIME_STEP_MS: i64 = 3;
+const BINDING_RELEASE_OFFSET_MS: i64 = 1;
+const TRANSITION_OFFSET_MS: i64 = 1;
+const FIRST_GENERATION: i64 = 1;
+const FIRST_STEP_SEQUENCE: i64 = 1;
 
 #[derive(QueryableByName)]
 struct CountRow {
@@ -108,6 +121,166 @@ fn seed_run(connection: &mut diesel::SqliteConnection, run: AgentRunId) {
     .bind::<BigInt, _>(OBSERVED_AT_MS)
     .execute(connection)
     .expect("seed run");
+}
+
+#[test]
+fn persisted_pool_limits_identify_only_the_transitions_that_requeued_the_run() {
+    let directory = scratch();
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut connection = open_in(directory.path());
+    seed_run(&mut connection, run);
+    let limits = [
+        (1_i64, "rate", OBSERVED_AT_MS + 1),
+        (2_i64, "spend_cap", OBSERVED_AT_MS + 3),
+        (3_i64, "quota", OBSERVED_AT_MS + 5),
+        (4_i64, "rate", OBSERVED_AT_MS + 8),
+    ];
+    assert_eq!(limits.len(), OUTCOME_BINDING_COUNT);
+    for (generation, kind, released_at_ms) in limits {
+        diesel::sql_query(
+            "INSERT INTO model_pool_bindings (run_id, generation, account_id, taken_at_ms, released_at_ms, limit_kind, limit_source, reset_kind) VALUES (?, ?, ?, ?, ?, ?, ?, 'absent')",
+        )
+        .bind::<Text, _>(run.to_hex())
+        .bind::<BigInt, _>(generation)
+        .bind::<Text, _>(ACCOUNT_IDS[(generation as usize - 1) % ACCOUNT_IDS.len()])
+        .bind::<BigInt, _>(released_at_ms - 1)
+        .bind::<BigInt, _>(released_at_ms)
+        .bind::<Text, _>(kind)
+        .bind::<Text, _>("vendor_limit")
+        .execute(&mut connection)
+        .expect("binding");
+    }
+    let steps = [
+        (1_i64, OBSERVED_AT_MS, "running", "runnerStart", 1_i64),
+        (2_i64, OBSERVED_AT_MS + 2, "queued", "reconcile", 2_i64),
+        (3_i64, OBSERVED_AT_MS + 2, "running", "runnerStart", 2_i64),
+        (4_i64, OBSERVED_AT_MS + 4, "queued", "reconcile", 3_i64),
+        (5_i64, OBSERVED_AT_MS + 4, "running", "runnerStart", 3_i64),
+        (6_i64, OBSERVED_AT_MS + 6, "waitingForAccount", "reconcile", 3_i64),
+        (7_i64, OBSERVED_AT_MS + 7, "queued", "reconcile", 4_i64),
+        (8_i64, OBSERVED_AT_MS + 7, "running", "runnerStart", 4_i64),
+        (9_i64, OBSERVED_AT_MS + 9, "completed", "guestExit", 4_i64),
+    ];
+    assert_eq!(steps.len(), OUTCOME_BINDING_COUNT * 2 + 1);
+    for (sequence, at_ms, state, kind, attempt) in steps {
+        diesel::sql_query(
+            "INSERT INTO agent_run_steps (run_id, sequence, attempt, revision, run_state, kind, state, started_at_ms, finished_at_ms) VALUES (?, ?, ?, ?, ?, ?, 'succeeded', ?, ?)",
+        )
+        .bind::<Text, _>(run.to_hex())
+        .bind::<BigInt, _>(sequence)
+        .bind::<BigInt, _>(attempt)
+        .bind::<BigInt, _>(sequence)
+        .bind::<Text, _>(state)
+        .bind::<Text, _>(kind)
+        .bind::<BigInt, _>(at_ms)
+        .bind::<BigInt, _>(at_ms)
+        .execute(&mut connection)
+        .expect("step");
+    }
+    drop(connection);
+    drop(store);
+    let reopened = open_app_sql_store(directory.path()).expect("reopened store");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let view = runtime
+        .block_on(reopened.get_model_pool_observability(run, OBSERVED_AT_MS + 10))
+        .expect("observability");
+    let ModelPoolObservability::Available { bindings, .. } = view else {
+        panic!("history unavailable");
+    };
+    assert_eq!(bindings.len(), OUTCOME_BINDING_COUNT);
+    assert_eq!(bindings[0].limit_outcome, Some(ModelPoolLimitOutcome::Requeued));
+    assert_eq!(bindings[1].limit_outcome, Some(ModelPoolLimitOutcome::Requeued));
+    assert_eq!(bindings[2].limit_outcome, Some(ModelPoolLimitOutcome::WaitingForAccount));
+    assert_eq!(bindings[3].limit_outcome, None);
+    assert_eq!(bindings[0].limit_signal.as_ref().map(LimitSignal::kind), Some(LimitKind::Rate));
+    assert_eq!(bindings[1].limit_signal.as_ref().map(LimitSignal::kind), Some(LimitKind::SpendCap));
+}
+
+#[test]
+fn observability_batches_limit_steps_and_skips_unlimited_bindings() {
+    let directory = scratch();
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut connection = open_in(directory.path());
+    seed_run(&mut connection, run);
+    let binding_count = UNLIMITED_TIMED_BINDINGS + BATCHED_LIMIT_BINDINGS;
+    for index in 0..binding_count {
+        let generation = FIRST_GENERATION + index as i64;
+        let taken_at_ms = OBSERVED_AT_MS + generation * BINDING_TIME_STEP_MS;
+        let released_at_ms = taken_at_ms + BINDING_RELEASE_OFFSET_MS;
+        let limit_kind = (index >= UNLIMITED_TIMED_BINDINGS).then_some("rate");
+        let limit_source = limit_kind.map(|_| "vendor_limit");
+        let reset_kind = limit_kind.map(|_| "absent");
+        diesel::sql_query(
+            "INSERT INTO model_pool_bindings (run_id, generation, account_id, taken_at_ms, released_at_ms, limit_kind, limit_source, reset_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind::<Text, _>(run.to_hex())
+        .bind::<BigInt, _>(generation)
+        .bind::<Text, _>(ACCOUNT_IDS[0])
+        .bind::<BigInt, _>(taken_at_ms)
+        .bind::<BigInt, _>(released_at_ms)
+        .bind::<diesel::sql_types::Nullable<Text>, _>(limit_kind)
+        .bind::<diesel::sql_types::Nullable<Text>, _>(limit_source)
+        .bind::<diesel::sql_types::Nullable<Text>, _>(reset_kind)
+        .execute(&mut connection)
+        .expect("binding");
+        if index < UNLIMITED_TIMED_BINDINGS {
+            continue;
+        }
+        let limit_index = index - UNLIMITED_TIMED_BINDINGS;
+        let runner_sequence = FIRST_STEP_SEQUENCE + (limit_index * STEPS_PER_LIMIT) as i64;
+        let runner_attempt = FIRST_GENERATION + limit_index as i64;
+        let steps = [
+            (runner_sequence, runner_attempt, "running", "runnerStart", taken_at_ms),
+            (
+                runner_sequence + FIRST_STEP_SEQUENCE,
+                runner_attempt + NEXT_ATTEMPT,
+                "queued",
+                "reconcile",
+                released_at_ms + TRANSITION_OFFSET_MS,
+            ),
+        ];
+        for (sequence, attempt, state, kind, at_ms) in steps {
+            diesel::sql_query(
+                "INSERT INTO agent_run_steps (run_id, sequence, attempt, revision, run_state, kind, state, started_at_ms, finished_at_ms) VALUES (?, ?, ?, ?, ?, ?, 'succeeded', ?, ?)",
+            )
+            .bind::<Text, _>(run.to_hex())
+            .bind::<BigInt, _>(sequence)
+            .bind::<BigInt, _>(attempt)
+            .bind::<BigInt, _>(sequence)
+            .bind::<Text, _>(state)
+            .bind::<Text, _>(kind)
+            .bind::<BigInt, _>(at_ms)
+            .bind::<BigInt, _>(at_ms)
+            .execute(&mut connection)
+            .expect("step");
+        }
+    }
+    drop(connection);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let counter = Arc::new(AtomicU64::new(0));
+    runtime.block_on(store.install_query_counter(Arc::clone(&counter))).expect("query counter");
+    let view = runtime
+        .block_on(store.get_model_pool_observability(run, RESET_AT_MS))
+        .expect("observability");
+    let ModelPoolObservability::Available { bindings, .. } = view else {
+        panic!("history unavailable");
+    };
+    assert_eq!(bindings.len(), binding_count);
+    assert!(
+        bindings
+            .iter()
+            .take(UNLIMITED_TIMED_BINDINGS)
+            .all(|binding| { binding.limit_signal.is_none() && binding.limit_outcome.is_none() })
+    );
+    assert!(
+        bindings
+            .iter()
+            .skip(UNLIMITED_TIMED_BINDINGS)
+            .all(|binding| { binding.limit_outcome == Some(ModelPoolLimitOutcome::Requeued) })
+    );
+    assert!(counter.load(Ordering::SeqCst) <= BATCHED_OBSERVABILITY_QUERIES);
 }
 
 #[test]

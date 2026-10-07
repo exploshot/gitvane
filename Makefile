@@ -320,7 +320,7 @@ test-e2e-auto-fast-fixtures: gate-lock-acquire
 test-e2e-auto-fast: export E2E_APP_BINARY
 test-e2e-auto-fast: gate-lock-acquire
 	@runner=; forward_signal=; \
-	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
+	cleanup() { status=$$?; trap '' INT TERM HUP; trap - EXIT; \
 		if [ -n "$$runner" ]; then \
 			if [ -n "$$forward_signal" ]; then kill -s "$$forward_signal" "$$runner" 2>/dev/null || :; fi; \
 			wait "$$runner" || :; \

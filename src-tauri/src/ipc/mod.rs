@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 use workspace_runtime::transport::TransportOperation;
 
@@ -123,7 +124,7 @@ pub async fn get_commit_graph(
     repo_path: String,
     seed_filter: Option<GraphSeedFilter>,
     pinned_sha: Option<String>,
-    lane: workspace_runtime::jobs::JobLane,
+    lane: JobLane,
     graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
@@ -997,7 +998,7 @@ pub async fn get_worktree_state(
 pub async fn get_worktree_states(
     repo_path: String,
     paths: Vec<String>,
-    lane: workspace_runtime::jobs::JobLane,
+    lane: JobLane,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,

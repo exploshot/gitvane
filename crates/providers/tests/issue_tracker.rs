@@ -70,17 +70,14 @@ fn hovercard_description_reporter_and_epoch_millis_are_bounded() {
 }
 
 #[test]
-fn project_default_state_separates_custom_active_states_from_open_and_resolved() {
+fn explicit_state_names_separate_active_states_from_open_and_resolved() {
     let mut value = issue();
     let state = &mut value["customFields"][0];
-    state["projectCustomField"] = json!({"defaultValues": [{"id": "state-open"}]});
-    state["value"]["id"] = json!("state-open");
     state["value"]["isResolved"] = json!(false);
     assert_eq!(
         parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().state_category,
         shared_types::TrackerStateCategory::Open
     );
-    value["customFields"][0]["value"]["id"] = json!("state-active");
     value["customFields"][0]["value"]["name"] = json!("Implementation");
     assert_eq!(
         parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().state_category,
@@ -91,6 +88,22 @@ fn project_default_state_separates_custom_active_states_from_open_and_resolved()
         parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().state_category,
         shared_types::TrackerStateCategory::Closed
     );
+}
+
+#[test]
+fn multiple_unresolved_open_states_do_not_depend_on_the_project_default() {
+    let mut value = issue();
+    value["customFields"][0]["projectCustomField"] =
+        json!({"defaultValues": [{"id": "state-submitted"}]});
+    value["customFields"][0]["value"]["isResolved"] = json!(false);
+    for (id, name) in [("state-submitted", "Submitted"), ("state-open", "Open")] {
+        value["customFields"][0]["value"]["id"] = json!(id);
+        value["customFields"][0]["value"]["name"] = json!(name);
+        assert_eq!(
+            parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().state_category,
+            shared_types::TrackerStateCategory::Open
+        );
+    }
 }
 
 #[test]

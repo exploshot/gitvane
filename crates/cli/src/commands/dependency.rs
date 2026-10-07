@@ -99,8 +99,10 @@ pub enum CorpusCommand {
 #[serde(tag = "kind", content = "data", rename_all = "camelCase")]
 enum ScheduledStatus {
     Available {
-        snapshot: gitvane_core::dependency_corpus::ScheduledCorpusSnapshot<
-            gitvane_core::dependency_corpus::ScheduledCorpusError<String>,
+        snapshot: Box<
+            gitvane_core::dependency_corpus::ScheduledCorpusSnapshot<
+                gitvane_core::dependency_corpus::ScheduledCorpusError<String>,
+            >,
         >,
     },
     Unavailable {
@@ -113,7 +115,7 @@ fn scheduled_status() -> ScheduledStatus {
         .and_then(|directory| store::open_peer_sql_store(&directory))
         .and_then(|store| gitvane_core::dependency_corpus::read_scheduled_snapshot(&store));
     match result {
-        Ok(Some(snapshot)) => ScheduledStatus::Available { snapshot },
+        Ok(Some(snapshot)) => ScheduledStatus::Available { snapshot: Box::new(snapshot) },
         Ok(None) | Err(_) => ScheduledStatus::Unavailable { reason: SCHEDULED_UNAVAILABLE },
     }
 }

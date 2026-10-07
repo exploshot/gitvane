@@ -390,6 +390,7 @@ where
     providers_remote::probe_host_specs(config, request).await.map_err(SshProbeFailure::Probe)
 }
 
+#[derive(Debug)]
 pub enum RemoteCloneFailure {
     Operation(Error),
     Rpc(Box<RpcErrorResponse>),

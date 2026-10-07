@@ -1822,7 +1822,9 @@ fn rpc_error(id: Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-fn read_frame(reader: &mut impl BufRead) -> Result<Option<Result<Vec<u8>, Option<Value>>>, Error> {
+type Frame = Result<Vec<u8>, Option<Value>>;
+
+fn read_frame(reader: &mut impl BufRead) -> Result<Option<Frame>, Error> {
     let mut frame = Vec::new();
     let mut oversized = false;
     loop {

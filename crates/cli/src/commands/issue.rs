@@ -415,7 +415,7 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
                 .await?
                 .into_iter()
                 .find(|connection| connection.connection_id == connection_id)
-                .ok_or_else(|| Error::RecordNotFound {
+                .ok_or(Error::RecordNotFound {
                     table: "issue tracker connections",
                     detail: connection_id,
                 })?;

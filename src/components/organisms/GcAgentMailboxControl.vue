@@ -58,11 +58,15 @@ watch(() => [props.runId, props.runRevision] as const, ([runId]) => {
 function failureText(reason: unknown): string {
   if (reason instanceof AgentBusApiError) {
     if (reason.ipcError.code === 'agent_bus_grant_denied') return AGENT_BUS_COPY.modeChangeDenied
-    if (AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code)) {
+    if (isUnavailable(reason)) {
       return AGENT_BUS_COPY.modeChangeUnavailable
     }
   }
   return AGENT_BUS_COPY.modeChangeFailed
+}
+
+function isUnavailable(reason: AgentBusApiError): boolean {
+  return AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code) || reason.ipcError.code === 'validation'
 }
 
 async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {
@@ -86,7 +90,7 @@ async function changeMode(mailbox: BusMailbox, event: Event): Promise<void> {
     if (generation === current) {
       select.value = mailbox.mode
       failure.value = failureText(reason)
-      if (reason instanceof AgentBusApiError && AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code)) {
+      if (reason instanceof AgentBusApiError && isUnavailable(reason)) {
         mailboxes.value = []
         heldPages.value = {}
       }
@@ -118,7 +122,7 @@ async function loadMoreHeld(mailbox: BusMailbox): Promise<void> {
   } catch (reason) {
     if (props.runId === runId) {
       failure.value = failureText(reason)
-      if (reason instanceof AgentBusApiError && AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code)) {
+      if (reason instanceof AgentBusApiError && isUnavailable(reason)) {
         mailboxes.value = []
         heldPages.value = {}
       }
@@ -139,7 +143,7 @@ async function releaseHeld(mailbox: BusMailbox, deliveryId: BusDeliveryId): Prom
   } catch (reason) {
     if (props.runId === runId) {
       failure.value = failureText(reason)
-      if (reason instanceof AgentBusApiError && AGENT_BUS_UNAVAILABLE_CODES.has(reason.ipcError.code)) {
+      if (reason instanceof AgentBusApiError && isUnavailable(reason)) {
         mailboxes.value = []
         heldPages.value = {}
       }

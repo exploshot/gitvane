@@ -215,9 +215,34 @@ describe('GcAgentsView', () => {
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
   })
 
+  it('clears stale inbox controls when repository identity changes during a mode write', async () => {
+    const runId = agentRun().runId
+    busMocks.getAgentBusMailboxes.mockResolvedValue([{ principalId: runId, kind: 'agentRun', mode: 'hold' }])
+    busMocks.listAgentBusHeldDeliveries.mockResolvedValue({
+      rows: [{ id: 'held-delivery', messageId: 'stale-message', threadId: 'thread',
+        sender: 'human', kind: 'note', state: 'held', sentAtMs: 1 }],
+      nextSeq: 1, hasMore: false,
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-tooling.select.${runId}"]`).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-mailboxes.held.agentRun"]').text()).toContain('stale-message')
+    busMocks.setAgentBusMailboxMode.mockRejectedValueOnce(new AgentBusApiError({
+      code: 'validation', message: 'repository identity changed while the Git operation was queued',
+    }))
+    await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('accept')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-mailboxes.refusal"]').text()).toBe(AGENT_BUS_COPY.modeChangeUnavailable)
+    expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentRun"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="agent-mailboxes.held.agentRun"]').exists()).toBe(false)
+  })
+
   it.each([
     ['the selected run is removed', 'agent_run_not_found'],
     ['the selected run session disappears', 'agent_run_session_unavailable'],
+    ['the selected run worktree disappears', 'agent_run_worktree_changed'],
+    ['the selected repository path is replaced', 'repository_path_unavailable'],
   ])('shows unavailable and hides selected inboxes when %s', async (_situation, code) => {
     const runId = agentRun().runId
     busMocks.getAgentBusMailboxes.mockResolvedValue([{ principalId: runId, kind: 'agentRun', mode: 'accept' }])

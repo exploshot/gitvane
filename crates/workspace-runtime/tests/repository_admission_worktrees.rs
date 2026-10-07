@@ -179,6 +179,24 @@ fn linked_grant_refuses_a_gitdir_rewritten_to_an_unrelated_repository() {
 }
 
 #[test]
+fn replaced_repository_metadata_is_typed_unavailable() {
+    let (root, main, _) = fixture();
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    let admitted = scope.admit(&main).expect("original admission");
+    std::fs::rename(main.join(".git"), root.path().join("original-git"))
+        .expect("displace repository metadata");
+    let replacement = root.path().join("replacement");
+    git2::Repository::init(&replacement).expect("replacement repository metadata");
+    std::fs::write(main.join(".git"), format!("gitdir: {}\n", replacement.join(".git").display()))
+        .expect("repoint repository metadata");
+    assert!(matches!(
+        scope.validate_repository_admission(&admitted),
+        Err(Error::RepositoryPathUnavailable { path }) if path == main
+    ));
+}
+
+#[test]
 fn granted_repository_identity_lookup_errors_are_propagated_during_worktree_admission() {
     let (root, main, source) = fixture();
     let candidate = root.path().join("candidate");

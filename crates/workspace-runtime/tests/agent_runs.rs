@@ -230,6 +230,7 @@ const INBOX_TEST_START_SEQUENCE: i64 = 0;
 const INBOX_TEST_EXPECTED_ROWS: usize = 1;
 const INBOX_TEST_SIGNAL_CAPACITY: usize = 4;
 const INBOX_TEST_CREATED_AT_MS: i64 = 1;
+const TEST_MAILBOX_PENDING_CAP: i64 = 50;
 
 fn model_account_pool() -> Arc<AccountPool> {
     model_account_pool_for(&[MODEL_ACCOUNT_ID])
@@ -4672,6 +4673,73 @@ async fn mailbox_read_refuses_grant_revoked_after_admission() {
         })
         .await;
     assert!(matches!(result, Err(Error::RepositoryNotInSession { .. })));
+}
+
+#[tokio::test]
+async fn selected_run_mailboxes_refuse_vanished_worktree_after_admission() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    let run_id = prepared.run.run_id;
+    let repository_path = fixture.path.to_str().expect("repository path");
+    let identity = create_agent_worktree(
+        repository_path,
+        run_id,
+        WorktreeId::generate().expect("worktree ID"),
+    )
+    .expect("agent worktree");
+    let (recorded, step) = apply_run_transition(
+        &prepared,
+        &RunTransition::WorktreeCreated(identity.clone()),
+        prepared.run.updated_at_ms,
+    )
+    .expect("record worktree identity");
+    fixture
+        .store
+        .transition_agent_run(run_id, prepared.run.revision, recorded, step)
+        .await
+        .expect("persist worktree identity");
+    let principal = BusPrincipalId(run_id.to_hex());
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, ?)")
+        .bind::<Text, _>(&principal.0)
+        .bind::<Text, _>(run_id.to_hex())
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .execute(&mut connection)
+        .expect("run principal");
+    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', ?, ?)")
+        .bind::<Text, _>(&principal.0)
+        .bind::<BigInt, _>(TEST_MAILBOX_PENDING_CAP)
+        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
+        .execute(&mut connection)
+        .expect("run mailbox");
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    bus.register_gui_human().await.expect("GUI human");
+    let before = fixture
+        .services
+        .get_run_bus_mailboxes(bus.clone(), run_id)
+        .await
+        .expect("available mailbox");
+    assert_eq!(before.len(), INBOX_TEST_EXPECTED_ROWS);
+    let displaced = agent_root(&fixture.path).join("displaced-mailbox-worktree");
+    let read = fixture
+        .services
+        .get_run_bus_mailboxes_after_for_test(bus.clone(), run_id, async {
+            std::fs::rename(&identity.canonical_path, &displaced).expect("displace worktree");
+        })
+        .await;
+    assert!(matches!(read, Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } })));
+    let write = fixture
+        .services
+        .set_run_bus_mailbox_mode(bus.clone(), run_id, principal, MailboxMode::Hold)
+        .await;
+    assert!(matches!(
+        write,
+        Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } })
+    ));
+    let persisted = bus.run_mailboxes(run_id).await.expect("persisted mailbox");
+    assert_eq!(persisted.len(), INBOX_TEST_EXPECTED_ROWS);
+    assert_eq!(persisted[0].mode, MailboxMode::Accept);
 }
 
 #[tokio::test]

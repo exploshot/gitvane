@@ -1033,8 +1033,10 @@ watch(tab, async value => {
     <GcBranchIntegrationDialog @inspect-conflicts="inspectIntegrationConflicts" />
     <div v-if="branchIntegration.sessions.length > 0" class="flex flex-wrap gap-gc-8 px-gc-8 py-gc-6">
       <button v-for="(session, index) in branchIntegration.sessions" :key="session.worktreePath" type="button"
-        class="gc-settings-button" data-integration-recovered @click="inspectRecoveredIntegration(index)">
-        {{ BRANCH_INTEGRATION_COPY.resumeSession(session.request.sourceRef, session.request.targetRef) }}
+        class="gc-settings-button" data-integration-recovered :disabled="session.unavailableReason != null" @click="inspectRecoveredIntegration(index)">
+        {{ session.unavailableReason == null
+          ? BRANCH_INTEGRATION_COPY.resumeSession(session.request.sourceRef, session.request.targetRef)
+          : BRANCH_INTEGRATION_COPY.recoveryWorktreeUnavailable(session.request.sourceRef, session.request.targetRef) }}
       </button>
     </div>
     <p v-if="branchIntegration.error && !branchIntegration.showMenu" role="alert" class="px-gc-8 text-red">{{ branchIntegration.error }}</p>

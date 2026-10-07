@@ -212,5 +212,6 @@ fn session(request: &BranchIntegrationRequest) -> BranchIntegrationSession {
         worktree_path: WORKTREE.to_owned(),
         source_worktree_path: None,
         pause: None,
+        unavailable_reason: None,
     }
 }

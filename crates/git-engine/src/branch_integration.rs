@@ -46,6 +46,7 @@ const MERGE_MESSAGE_INFIX: &str = " into ";
 const MERGE_HEAD_FILE: &str = "MERGE_HEAD";
 const MAX_MERGE_HEAD_BYTES: usize = 64 * 1024;
 const SESSION_FILE: &str = "gitvane-branch-integration.json";
+const WORKTREE_ADMIN_DIR: &str = "worktrees";
 const SESSION_VERSION: u32 = 1;
 const MAX_SESSION_BYTES: u64 = 16 * 1024;
 const INVALID_SESSION: &str = "invalid branch integration session";
@@ -129,8 +130,11 @@ fn remove_session(repo: &Repository) -> Result<(), Error> {
 }
 
 fn read_session(repo: &Repository) -> Result<Option<SessionMarker>, Error> {
-    let path = session_path(repo);
-    let file = match fs::File::open(&path) {
+    read_session_path(&session_path(repo))
+}
+
+fn read_session_path(path: &Path) -> Result<Option<SessionMarker>, Error> {
+    let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
@@ -1033,12 +1037,30 @@ pub fn integrate_branches(
 pub fn list_branch_integration_sessions(
     repo_path: &str,
 ) -> Result<Vec<BranchIntegrationSession>, Error> {
+    let repo = open_repository(repo_path)?;
     let worktrees = list_worktrees(repo_path)?;
     if worktrees.len() > MAX_WORKTREES {
         return Err(Error::Validation { reason: WORKTREE_COUNT_EXCEEDS_BOUND.to_owned() });
     }
     let mut sessions = Vec::new();
-    for tree in worktrees.iter().filter(|tree| !tree.prunable) {
+    for tree in &worktrees {
+        if let Some(reason) = tree.unavailable_reason {
+            if let Some(marker) = unavailable_session_marker(&repo, &tree.path)? {
+                sessions.push(BranchIntegrationSession {
+                    source_worktree_path: (marker.request.operation
+                        == BranchIntegrationOperation::Rebase)
+                        .then(|| tree.path.clone()),
+                    request: marker.request,
+                    worktree_path: tree.path.clone(),
+                    pause: None,
+                    unavailable_reason: Some(reason),
+                });
+            }
+            continue;
+        }
+        if tree.prunable {
+            continue;
+        }
         let worktree = open_repository(&tree.path)?;
         let Some(marker) = read_session(&worktree)? else {
             continue;
@@ -1055,6 +1077,7 @@ pub fn list_branch_integration_sessions(
                     worktree_path: path.to_owned(),
                     source_worktree_path: None,
                     pause: None,
+                    unavailable_reason: None,
                 });
             }
             BranchIntegrationOperation::Rebase => {
@@ -1082,6 +1105,7 @@ pub fn list_branch_integration_sessions(
                         worktree_path: pause.sequencer_path.clone(),
                         source_worktree_path: Some(path.to_owned()),
                         pause: Some(pause),
+                        unavailable_reason: None,
                     });
                 }
             }
@@ -1089,6 +1113,25 @@ pub fn list_branch_integration_sessions(
         }
     }
     Ok(sessions)
+}
+
+fn unavailable_session_marker(
+    repo: &Repository,
+    worktree_path: &str,
+) -> Result<Option<SessionMarker>, Error> {
+    let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
+    for name in names.iter() {
+        let name = name
+            .map_err(|error| git_err(OPERATION, error))?
+            .ok_or_else(|| Error::Validation { reason: NON_UTF8_WORKTREE_PATH.to_owned() })?;
+        let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
+        if worktree.path().to_str() == Some(worktree_path) {
+            let marker_path =
+                repo.commondir().join(WORKTREE_ADMIN_DIR).join(name).join(SESSION_FILE);
+            return read_session_path(&marker_path);
+        }
+    }
+    Ok(None)
 }
 
 fn require_merge_session(

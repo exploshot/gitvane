@@ -64,6 +64,9 @@ pub struct BranchIntegrationSession {
     pub worktree_path: String,
     pub source_worktree_path: Option<String>,
     pub pause: Option<crate::RebasePause>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub unavailable_reason: Option<crate::WorktreeUnavailableReason>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

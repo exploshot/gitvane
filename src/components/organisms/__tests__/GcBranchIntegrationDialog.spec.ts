@@ -181,6 +181,62 @@ describe('branch integration recovery', () => {
     expect(integration.mergeRequest).toBeNull()
   })
 
+  it('selects a healthy recovered session after an unavailable worktree entry', async () => {
+    const request = {
+      sourceRef: source.fullName, targetRef: main.fullName,
+      expectedSourceOid: feature, expectedTargetOid: base, operation: 'merge' as const,
+    }
+    commands.listBranchIntegrationSessions.mockResolvedValueOnce({ status: 'ok', data: [
+      { request, worktreePath: '/missing', sourceWorktreePath: null, pause: null, unavailableReason: 'missing' },
+      { request, worktreePath: '/repo', sourceWorktreePath: null, pause: null },
+    ] })
+    const integration = useBranchIntegrationStore()
+    await integration.recover('/repo')
+
+    expect(integration.sessions).toHaveLength(2)
+    expect(integration.selectSession(0)).toBeNull()
+    expect(integration.mergeWorktreePath).toBe('/repo')
+    expect(integration.recoveryError).toBeNull()
+  })
+
+  it.each(['continue', 'abort'] as const)('keeps the second rebase conflict current after session selection before %s', async action => {
+    const sourceWorktreePath = '/repo/.gitvane-integration-rebase'
+    const firstPause = { sequencerPath: `${sourceWorktreePath}/.git/rebase`, editCommitOid: feature, nextStepIndex: 1 }
+    const secondPause = { ...firstPause, editCommitOid: 'c'.repeat(40), nextStepIndex: 2 }
+    const request = {
+      sourceRef: source.fullName, targetRef: main.fullName,
+      expectedSourceOid: feature, expectedTargetOid: base, operation: 'rebase' as const,
+    }
+    commands.listBranchIntegrationSessions.mockResolvedValueOnce({ status: 'ok', data: [{
+      request, worktreePath: firstPause.sequencerPath, sourceWorktreePath, pause: firstPause,
+    }] })
+    commands.continueBranchIntegrationRebase.mockResolvedValueOnce({ status: 'ok', data: {
+      kind: 'conflicted', operation: 'rebase', worktreePath: secondPause.sequencerPath,
+      sourceWorktreePath, paths: ['second.txt'], pause: secondPause,
+    } }).mockResolvedValueOnce({ status: 'ok', data: {
+      kind: 'applied', operation: 'rebase', branchRef: source.fullName,
+      previousOid: feature, resultOid: secondPause.editCommitOid,
+      movedCommits: 2, movedCommitIds: [feature, secondPause.editCommitOid], undoRef: `${source.fullName}@{1}`,
+    } })
+    commands.abortBranchIntegrationRebase.mockResolvedValue({ status: 'ok', data: null })
+    const integration = useBranchIntegrationStore()
+    await integration.recover('/repo')
+    expect(await integration.continueRebase()).toMatchObject({ kind: 'conflicted', pause: secondPause })
+    expect(integration.sessions[0]?.pause).toEqual(secondPause)
+    expect(integration.selectSession(0)?.pause).toEqual(secondPause)
+    expect(integration.rebasePause).toEqual(secondPause)
+
+    if (action === 'continue') {
+      await expect(integration.continueRebase()).resolves.toMatchObject({ kind: 'applied' })
+      expect(commands.continueBranchIntegrationRebase).toHaveBeenLastCalledWith('/repo', sourceWorktreePath, request, secondPause)
+    } else {
+      await expect(integration.abortRebase()).resolves.toBe(true)
+      expect(commands.abortBranchIntegrationRebase).toHaveBeenCalledWith('/repo', sourceWorktreePath, request, secondPause)
+    }
+    expect(integration.sessions).toEqual([])
+    expect(integration.error).toBeNull()
+  })
+
   it('keeps continue failures in the conflict banner', async () => {
     const integration = useBranchIntegrationStore()
     integration.mergeRequest = {

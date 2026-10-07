@@ -1,5 +1,5 @@
 use crate::common::{gv_in, json_in};
-use git2::{Oid, Repository, Signature, build::CheckoutBuilder};
+use git2::{Oid, Repository, Signature, WorktreeAddOptions, build::CheckoutBuilder};
 use gitvane_cli::commands::integrate::session_listing_with;
 use serde_json::{Value, json};
 use shared_errors::Error;
@@ -14,6 +14,11 @@ const BASE: &str = "base\n";
 const SOURCE: &str = "source\n";
 const TARGET: &str = "target\n";
 const PREVIEW_TARGET_LIMIT: usize = 1024;
+const UNAVAILABLE_WORKTREE: &str = "unavailable-integration";
+const UNAVAILABLE_BRANCH: &str = "refs/heads/unavailable-integration";
+const INTEGRATION_MARKER: &str = "gitvane-branch-integration.json";
+const INTEGRATION_MARKER_VERSION: u32 = 1;
+const EXPECTED_SESSION_COUNT: usize = 2;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -360,6 +365,68 @@ async fn session_listing_marks_a_disappeared_session_unavailable_and_keeps_the_n
     assert_eq!(entries[1]["conflictState"]["kind"], "ready");
     assert!(output.text.contains("(unavailable)"));
     assert!(output.text.contains("(ready to continue)"));
+}
+
+#[test]
+fn session_listing_preserves_a_paused_session_beside_an_unavailable_linked_worktree() {
+    let fixture = Fixture::new();
+    let target = fixture.conflict();
+    let (exit, paused) = fixture.run("merge", target);
+    assert_eq!(exit, 5, "{paused}");
+    let healthy = fixture.sessions();
+    let linked_path = fixture._directory.path().join(UNAVAILABLE_WORKTREE);
+    let base = fixture.repository.find_commit(fixture.base).expect("base commit");
+    let branch =
+        fixture.repository.branch(UNAVAILABLE_WORKTREE, &base, false).expect("linked branch");
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    fixture
+        .repository
+        .worktree(UNAVAILABLE_WORKTREE, &linked_path, Some(&options))
+        .expect("linked worktree");
+    let marker = fixture
+        .repository
+        .path()
+        .join("worktrees")
+        .join(UNAVAILABLE_WORKTREE)
+        .join(INTEGRATION_MARKER);
+    std::fs::write(
+        marker,
+        serde_json::to_vec(&json!({
+            "version": INTEGRATION_MARKER_VERSION,
+            "request": {
+                "sourceRef": FEATURE,
+                "targetRef": UNAVAILABLE_BRANCH,
+                "expectedSourceOid": fixture.source.to_string(),
+                "expectedTargetOid": fixture.base.to_string(),
+                "operation": "merge"
+            }
+        }))
+        .expect("marker JSON"),
+    )
+    .expect("session marker");
+    std::fs::remove_dir_all(&linked_path).expect("linked directory removal");
+
+    let (sessions_exit, reply) = json_in(&fixture.path, ["branch", "integrate", "sessions"]);
+    assert_eq!(sessions_exit, 0, "{reply}");
+    let entries = reply["result"].as_array().expect("session entries");
+    assert_eq!(entries.len(), EXPECTED_SESSION_COUNT);
+    let available = entries
+        .iter()
+        .find(|entry| entry["worktreePath"] == healthy["worktreePath"])
+        .expect("healthy entry");
+    assert_eq!(available["conflictState"]["kind"], "conflicted");
+    let unavailable = entries
+        .iter()
+        .find(|entry| entry["worktreePath"] == linked_path.to_str().expect("linked path"))
+        .expect("unavailable entry");
+    assert_eq!(unavailable["unavailableReason"], "missing");
+    assert_eq!(unavailable["conflictState"]["kind"], "unavailable");
+    assert_eq!(unavailable["request"]["targetRef"], UNAVAILABLE_BRANCH);
+    let healthy_session = serde_json::to_string(&healthy).expect("healthy session JSON");
+    let (conflicts_exit, conflicts) = session_command(&fixture, "conflicts", &healthy_session);
+    assert_eq!(conflicts_exit, 0, "{conflicts}");
+    assert_eq!(conflicts["result"].as_array().expect("healthy conflicts").len(), 1);
 }
 
 #[test]

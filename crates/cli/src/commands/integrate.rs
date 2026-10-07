@@ -328,13 +328,16 @@ where
     let mut text = String::new();
     let mut listed = Vec::with_capacity(sessions.len());
     for session in sessions {
-        let conflicts = conflict_read(session.clone()).await;
-        let conflict_state = match conflicts {
-            Ok(conflicts) if conflicts.is_empty() => SessionConflictState::Ready,
-            Ok(conflicts) => {
-                SessionConflictState::Conflicted { remaining_conflicts: conflicts.len() }
+        let conflict_state = if session.unavailable_reason.is_some() {
+            SessionConflictState::Unavailable
+        } else {
+            match conflict_read(session.clone()).await {
+                Ok(conflicts) if conflicts.is_empty() => SessionConflictState::Ready,
+                Ok(conflicts) => {
+                    SessionConflictState::Conflicted { remaining_conflicts: conflicts.len() }
+                }
+                Err(_) => SessionConflictState::Unavailable,
             }
-            Err(_) => SessionConflictState::Unavailable,
         };
         text.push_str(&session_text(&session, &conflict_state));
         listed.push(ListedSession { session, conflict_state });
@@ -367,6 +370,12 @@ fn session_text(
 async fn current_session(target: &Target, json: &str) -> Result<BranchIntegrationSession, Failure> {
     let session: BranchIntegrationSession = serde_json::from_str(json)
         .map_err(|_| Error::Validation { reason: INVALID_SESSION.to_owned() })?;
+    if session.unavailable_reason.is_some() {
+        return Err(Error::RepositoryPathUnavailable {
+            path: std::path::PathBuf::from(&session.worktree_path),
+        }
+        .into());
+    }
     let result = target.read(ReadOperation::BranchIntegrationSessions {}).await?;
     let ReadResult::BranchIntegrationSessions(sessions) = result else {
         return Err(result_mismatch(SESSIONS_COMMAND));

@@ -63,7 +63,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
   actions: {
     selectSession(index: number): BranchIntegrationSession | null {
       const session = this.sessions[index]
-      if (session === undefined) return null
+      if (session === undefined || session.unavailableReason != null) return null
       this.mergeRequest = session.request.operation === 'merge' ? session.request : null
       this.mergeWorktreePath = session.request.operation === 'merge' ? session.worktreePath : null
       this.rebaseRequest = session.request.operation === 'rebase' ? session.request : null
@@ -104,7 +104,8 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
           return
         }
         this.sessions = result.data
-        if (result.data.length > 0) this.selectSession(0)
+        const availableIndex = result.data.findIndex(session => session.unavailableReason == null)
+        if (availableIndex !== -1) this.selectSession(availableIndex)
       } catch (reason: unknown) {
         if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath) {
           this.recoveryError = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${errorMessage(reason, String(reason))}`
@@ -336,8 +337,12 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         }
         this.outcome = result.data
         if (result.data.kind === 'conflicted') {
-          this.rebasePause = result.data.pause
-          this.rebaseSourceWorktreePath = result.data.sourceWorktreePath
+          const nextPause = result.data
+          this.rebasePause = nextPause.pause
+          this.rebaseSourceWorktreePath = nextPause.sourceWorktreePath
+          this.sessions = this.sessions.map(session => session.request.operation === 'rebase' && session.sourceWorktreePath === sourcePath
+            ? { ...session, worktreePath: nextPause.worktreePath, sourceWorktreePath: nextPause.sourceWorktreePath, pause: nextPause.pause }
+            : session)
         } else {
           this.rebaseRequest = null
           this.rebaseSourceWorktreePath = null

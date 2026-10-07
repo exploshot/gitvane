@@ -72,6 +72,11 @@ where
             .map_err(|_| Error::Timeout { phase: Phase::Shutdown })?
             .map_err(|_| Error::SupervisorStopped)?
     }
+
+    pub async fn shutdown_complete(mut self) -> Result<()> {
+        let parts = self.parts.take().ok_or(Error::SupervisorStopped)?;
+        self.runtime.spawn(cleanup(parts, Ok(()))).await.map_err(|_| Error::SupervisorStopped)?
+    }
 }
 impl<P, R> Drop for OwnedRemoteConnection<P, R>
 where

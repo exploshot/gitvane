@@ -160,6 +160,10 @@ impl HeadlessRemoteConnection {
     pub async fn shutdown(self) -> Result<(), RemoteConnectError> {
         self.owned.shutdown().await
     }
+
+    pub async fn shutdown_complete(self) -> Result<(), RemoteConnectError> {
+        self.owned.shutdown_complete().await
+    }
 }
 
 pub enum RemoteWorkerFailure {

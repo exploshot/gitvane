@@ -75,3 +75,49 @@ pub enum RemoteConnectError {
     #[error("remote staging cleanup at {path} failed: {source}")]
     StagingCleanup { path: String, source: Box<RemoteConnectError> },
 }
+
+impl RemoteConnectError {
+    pub fn typed_code_class(&self) -> (&'static str, crate::ErrorClass) {
+        use crate::ErrorClass as Class;
+        match self {
+            Self::InvalidIntent { .. } => ("remote_connect_invalid_intent", Class::InvalidInput),
+            Self::InputTooLarge => ("remote_connect_input_too_large", Class::InvalidInput),
+            Self::UnsupportedHost => ("remote_connect_unsupported_host", Class::Refused),
+            Self::ConsentMissing => ("remote_connect_consent_missing", Class::Refused),
+            Self::ConsentArtifactUnapproved => {
+                ("remote_connect_consent_artifact_unapproved", Class::Refused)
+            }
+            Self::ConsentUnreadable => ("remote_connect_consent_unreadable", Class::Unavailable),
+            Self::ResourceBundleUnavailable => {
+                ("remote_connect_resource_bundle_unavailable", Class::Unavailable)
+            }
+            Self::InvalidSshPort { .. } => ("remote_connect_invalid_ssh_port", Class::InvalidInput),
+            Self::Artifact(_) => ("remote_connect_artifact_rejected", Class::Refused),
+            Self::Preparation(_) => ("remote_connect_preparation_failed", Class::Transport),
+            Self::Tunnel(_) => ("remote_connect_tunnel_failed", Class::Transport),
+            Self::Protocol(source) => (source.code(), source.class()),
+            Self::VersionMismatch => ("remote_connect_version_mismatch", Class::Conflict),
+            Self::InvalidCatalog => ("remote_connect_invalid_catalog", Class::Refused),
+            Self::InvalidEvent => ("remote_connect_invalid_event", Class::Refused),
+            Self::Io { .. } => ("remote_connect_io_failed", Class::Transport),
+            Self::Timeout { .. } => ("remote_connect_timed_out", Class::Transport),
+            Self::OutputTooLarge { .. } => ("remote_connect_output_too_large", Class::Refused),
+            Self::Exited { .. } => ("remote_connect_process_exited", Class::Transport),
+            Self::HostKeyChanged { .. } => ("remote_connect_host_key_changed", Class::Credential),
+            Self::HostKeyUnverified { .. } => {
+                ("remote_connect_host_key_unverified", Class::Credential)
+            }
+            Self::AuthenticationRefused { .. } => {
+                ("remote_connect_authentication_refused", Class::Credential)
+            }
+            Self::HostUnreachable { .. } => ("remote_connect_host_unreachable", Class::Transport),
+            Self::Cancelled => ("remote_connect_cancelled", Class::Refused),
+            Self::SupervisorStopped => ("remote_connect_supervisor_stopped", Class::Unavailable),
+            Self::CleanupRetentionLimitReached => {
+                ("remote_connect_cleanup_retention_limit_reached", Class::Unavailable)
+            }
+            Self::CleanupFailed { primary, .. } => primary.typed_code_class(),
+            Self::StagingCleanup { source, .. } => source.typed_code_class(),
+        }
+    }
+}

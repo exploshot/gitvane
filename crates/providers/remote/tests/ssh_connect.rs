@@ -270,6 +270,22 @@ async fn common_attempt_forwards_prepared_socket_and_authenticates_its_generated
     assert!(!local.parent().unwrap().exists());
     assert!(fixture.stages().is_empty());
 }
+
+#[tokio::test]
+async fn complete_shutdown_joins_remote_cleanup_before_releasing_the_owner() {
+    let fixture = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(fixture.root.path().join("test-mode"), "normal").unwrap();
+    let owned =
+        connect_owned_remote::<Operation, u32>(config(&fixture), fixture.config.intent.clone())
+            .await
+            .unwrap();
+    let local =
+        PathBuf::from(fs::read_to_string(fixture.root.path().join("local-socket")).unwrap());
+    owned.shutdown_complete().await.unwrap();
+    assert!(fixture.root.path().join("stopped").exists());
+    assert!(!fixture.runtime().exists());
+    assert!(!local.parent().unwrap().exists());
+}
 #[tokio::test]
 async fn authentication_version_and_catalog_failures_never_handoff_and_cleanup_owned_resources() {
     let mut results = Vec::new();

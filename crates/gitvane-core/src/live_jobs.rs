@@ -9,6 +9,7 @@ use shared_types::remote_clone::{
 };
 use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RpcErrorResponse};
 use std::collections::{BTreeMap, VecDeque};
+use std::future::Future;
 use std::mem::size_of;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{Notify, mpsc};
@@ -27,7 +28,6 @@ const SUBSCRIPTION_MISSING: &str = "live worker subscription is unavailable";
 const CURSOR_EXPIRED: &str = "live clone progress cursor expired";
 const PROGRESS_FAILED: &str = "live clone progress is unavailable";
 const STORE_UNAVAILABLE: &str = "live job durable store is unavailable";
-const REMOTE_CONNECTION_FAILED: &str = "remote host session is unavailable";
 const RANDOM_EXHAUSTED: &str = "worker subscription ids are exhausted";
 const CONTROLLER_OWNER: &str = "the running gitvane-daemon process";
 const SUBSCRIPTION_ATTEMPTS: usize = 8;
@@ -137,26 +137,41 @@ impl LiveJobController {
         connection: LiveConnection,
     ) -> Result<CloneStartOutcome> {
         request.ensure_network_transport()?;
-        let _reservation = self.reserve_clone()?;
+        let reservation = self.reserve_clone()?;
         let mut connected = connect(connection, self.database()?).await?;
-        let mut progress = connected.take_clone_progress().map_err(connection_failure)?;
-        let start = remote_connections::start_remote_clone_impl(request, |operation| {
-            connected.request_host(operation)
-        })
-        .await
-        .map_err(clone_failure)?;
-        let state = Arc::new(Mutex::new(CloneState {
-            start: Some(start.clone()),
-            base: 0,
-            updates: VecDeque::new(),
-            complete: false,
-            failed: false,
-        }));
-        let (cancel, mut cancellations) = mpsc::channel(1);
-        lock(&self.clones)?.insert(
-            start.job_id.clone(),
-            CloneEntry { state: Arc::clone(&state), cancel: Some(cancel) },
-        );
+        let setup = async {
+            let progress = connected.take_clone_progress().map_err(connection_failure)?;
+            let start = remote_connections::start_remote_clone_impl(request, |operation| {
+                connected.request_host(operation)
+            })
+            .await
+            .map_err(clone_failure)?;
+            let state = Arc::new(Mutex::new(CloneState {
+                start: Some(start.clone()),
+                base: 0,
+                updates: VecDeque::new(),
+                complete: false,
+                failed: false,
+            }));
+            let (cancel, cancellations) = mpsc::channel(1);
+            lock(&self.clones)?.insert(
+                start.job_id.clone(),
+                CloneEntry { state: Arc::clone(&state), cancel: Some(cancel) },
+            );
+            Ok((progress, start, state, cancellations))
+        }
+        .await;
+        let (mut progress, start, state, mut cancellations) = match setup {
+            Ok(started) => started,
+            Err(error) => {
+                return Err(finish_failed_connection(
+                    reservation,
+                    connected.shutdown_complete(),
+                    error,
+                )
+                .await);
+            }
+        };
         let job_id = start.job_id.clone();
         tokio::spawn(async move {
             loop {
@@ -240,42 +255,60 @@ impl LiveJobController {
         task_id: String,
         input: String,
     ) -> Result<WorkerStarted> {
-        let _reservation = self.reserve_worker()?;
+        let reservation = self.reserve_worker()?;
         let mut connected = connect(connection, self.database()?).await?;
-        let mut output = connected.take_worker_output().map_err(connection_failure)?;
-        let endpoint = connected
-            .catalog()
-            .repositories()
-            .first()
-            .ok_or_else(|| Error::RemoteConnection {
-                message: REMOTE_CONNECTION_FAILED.to_owned(),
-            })?
-            .endpoint()
-            .to_owned();
-        let launch = connected
-            .launch_worker(&endpoint, profile_id, task_id, input)
-            .await
-            .map_err(worker_failure)?;
-        let state = Arc::new(Mutex::new(LiveWorkerSubscription::new(launch.lease_id.clone())));
-        let acknowledged = Arc::new(Notify::new());
-        let subscription = {
-            let mut workers = lock(&self.workers)?;
-            let mut chosen = None;
-            for _ in 0..SUBSCRIPTION_ATTEMPTS {
-                let mut bytes = [0u8; size_of::<u64>()];
-                getrandom::fill(&mut bytes).map_err(|_| unavailable(RANDOM_EXHAUSTED))?;
-                let candidate = u64::from_le_bytes(bytes) & JSON_SAFE_SUBSCRIPTION_MASK;
-                if candidate != 0 && !workers.contains_key(&candidate) {
-                    chosen = Some(candidate);
-                    break;
+        let setup = async {
+            let output = connected.take_worker_output().map_err(connection_failure)?;
+            let endpoint = connected
+                .catalog()
+                .repositories()
+                .first()
+                .ok_or_else(|| {
+                    connection_failure(shared_errors::RemoteConnectError::InvalidCatalog)
+                })?
+                .endpoint()
+                .to_owned();
+            let launch = connected
+                .launch_worker(&endpoint, profile_id, task_id, input)
+                .await
+                .map_err(worker_failure)?;
+            let state = Arc::new(Mutex::new(LiveWorkerSubscription::new(launch.lease_id.clone())));
+            let acknowledged = Arc::new(Notify::new());
+            let subscription = {
+                let mut workers = lock(&self.workers)?;
+                let mut chosen = None;
+                for _ in 0..SUBSCRIPTION_ATTEMPTS {
+                    let mut bytes = [0u8; size_of::<u64>()];
+                    getrandom::fill(&mut bytes).map_err(|_| unavailable(RANDOM_EXHAUSTED))?;
+                    let candidate = u64::from_le_bytes(bytes) & JSON_SAFE_SUBSCRIPTION_MASK;
+                    if candidate != 0 && !workers.contains_key(&candidate) {
+                        chosen = Some(candidate);
+                        break;
+                    }
                 }
+                let id = chosen.ok_or_else(|| unavailable(RANDOM_EXHAUSTED))?;
+                workers.insert(
+                    id,
+                    WorkerEntry {
+                        state: Arc::clone(&state),
+                        acknowledged: Arc::clone(&acknowledged),
+                    },
+                );
+                id
+            };
+            Ok((output, launch, state, acknowledged, subscription))
+        }
+        .await;
+        let (mut output, launch, state, acknowledged, subscription) = match setup {
+            Ok(started) => started,
+            Err(error) => {
+                return Err(finish_failed_connection(
+                    reservation,
+                    connected.shutdown_complete(),
+                    error,
+                )
+                .await);
             }
-            let id = chosen.ok_or_else(|| unavailable(RANDOM_EXHAUSTED))?;
-            workers.insert(
-                id,
-                WorkerEntry { state: Arc::clone(&state), acknowledged: Arc::clone(&acknowledged) },
-            );
-            id
         };
         tokio::spawn(async move {
             loop {
@@ -446,7 +479,26 @@ pub fn worker_failure(error: RemoteWorkerFailure) -> Error {
 }
 
 pub fn connection_failure(error: shared_errors::RemoteConnectError) -> Error {
-    Error::RemoteConnection { message: error.to_string() }
+    match error {
+        shared_errors::RemoteConnectError::Protocol(source) => source,
+        other => {
+            let (code, class) = other.typed_code_class();
+            Error::RemoteCall { code, class, message: other.to_string() }
+        }
+    }
+}
+
+pub async fn finish_failed_connection<F>(
+    reservation: LiveReservation<'_>,
+    cleanup: F,
+    failure: Error,
+) -> Error
+where
+    F: Future<Output = std::result::Result<(), shared_errors::RemoteConnectError>>,
+{
+    let _cleanup = cleanup.await;
+    drop(reservation);
+    failure
 }
 
 fn rpc_failure(response: RpcErrorResponse) -> Error {

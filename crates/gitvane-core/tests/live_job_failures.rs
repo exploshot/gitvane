@@ -1,4 +1,6 @@
-use gitvane_core::live_jobs::{clone_failure, connection_failure, worker_failure};
+use gitvane_core::live_jobs::{
+    clone_failure, connection_failure, finish_failed_connection, worker_failure,
+};
 use gitvane_core::remote_connections::remote_code;
 use gitvane_core::remote_connections::{RemoteCloneFailure, RemoteWorkerFailure};
 use shared_errors::{
@@ -8,6 +10,10 @@ use shared_types::remote_protocol::{
     JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
     RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcTypedFailure,
 };
+use std::future::{Future, poll_fn};
+use std::task::Poll;
+use tokio::sync::oneshot;
+use workspace_runtime::live_control::{LiveCapacity, MAX_LIVE_JOBS};
 
 const REMOTE_MESSAGE: &str = "remote destination refused the clone";
 const TRANSPORT_MESSAGE: &str = "remote host disconnected";
@@ -31,19 +37,125 @@ fn rpc_failure(code: &str, class: ErrorClass) -> RpcErrorResponse {
 }
 
 #[test]
-fn live_connection_keeps_the_remote_consent_and_transport_message() {
+fn live_connection_keeps_typed_refusals_through_the_daemon_reply() {
     let failures = [
-        RemoteConnectError::ConsentMissing,
-        RemoteConnectError::HostUnreachable { phase: RemoteConnectPhase::Capability },
+        (RemoteConnectError::ConsentMissing, "remote_connect_consent_missing", ErrorClass::Refused),
+        (
+            RemoteConnectError::HostUnreachable { phase: RemoteConnectPhase::Capability },
+            "remote_connect_host_unreachable",
+            ErrorClass::Transport,
+        ),
+        (
+            RemoteConnectError::AuthenticationRefused { phase: RemoteConnectPhase::Authentication },
+            "remote_connect_authentication_refused",
+            ErrorClass::Credential,
+        ),
+        (
+            RemoteConnectError::HostKeyChanged { phase: RemoteConnectPhase::Capability },
+            "remote_connect_host_key_changed",
+            ErrorClass::Credential,
+        ),
+        (RemoteConnectError::InvalidCatalog, "remote_connect_invalid_catalog", ErrorClass::Refused),
     ];
-    assert_eq!(failures.len(), 2);
-    for failure in failures {
+    assert_eq!(failures.len(), 5);
+    for (failure, code, class) in failures {
         let message = failure.to_string();
         let mapped = connection_failure(failure);
-        assert_eq!(mapped.code(), "remote_connect");
-        assert_eq!(mapped.class(), ErrorClass::Transport);
+        assert_eq!(mapped.code(), code);
+        assert_eq!(mapped.class(), class);
         assert_eq!(mapped.to_string(), message);
+        let projected = RpcTypedFailure::from_error(&mapped).unwrap();
+        assert_eq!(projected.code().unwrap(), code);
+        assert_eq!(projected.class().unwrap(), class);
     }
+}
+
+#[test]
+fn live_connection_preserves_embedded_protocol_code_and_class() {
+    let source = Error::RemoteCall {
+        code: "remote_unauthorized",
+        class: ErrorClass::Refused,
+        message: REMOTE_MESSAGE.to_owned(),
+    };
+    let mapped = connection_failure(RemoteConnectError::Protocol(source));
+    assert_eq!(mapped.code(), "remote_unauthorized");
+    assert_eq!(mapped.class(), ErrorClass::Refused);
+    assert_eq!(mapped.to_string(), REMOTE_MESSAGE);
+    let projected = RpcTypedFailure::from_error(&mapped).unwrap();
+    assert_eq!(projected.code().unwrap(), mapped.code());
+    assert_eq!(projected.class().unwrap(), mapped.class());
+}
+
+#[test]
+fn live_connection_cleanup_wrapper_keeps_primary_refusal() {
+    let failure = RemoteConnectError::CleanupFailed {
+        primary: Box::new(RemoteConnectError::ConsentMissing),
+        cleanup: Box::new(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+    };
+    let message = failure.to_string();
+    let mapped = connection_failure(failure);
+    assert_eq!(mapped.code(), "remote_connect_consent_missing");
+    assert_eq!(mapped.class(), ErrorClass::Refused);
+    assert_eq!(mapped.to_string(), message);
+    assert!(RpcTypedFailure::from_error(&mapped).is_ok());
+}
+
+async fn assert_failed_setup_holds_capacity_during_cleanup(
+    failure: Error,
+    cleanup_result: std::result::Result<(), RemoteConnectError>,
+) {
+    let expected_code = failure.code();
+    let expected_class = failure.class();
+    let expected_message = failure.to_string();
+    let capacity = LiveCapacity::default();
+    let reservation = capacity.reserve(MAX_LIVE_JOBS - 1).unwrap();
+    let (release, cleanup) = oneshot::channel::<()>();
+    let mut settling = Box::pin(finish_failed_connection(
+        reservation,
+        async {
+            cleanup.await.map_err(|_| RemoteConnectError::Cancelled)?;
+            cleanup_result
+        },
+        failure,
+    ));
+    poll_fn(|context| {
+        assert!(settling.as_mut().poll(context).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    assert_eq!(capacity.reserved(), 1);
+    assert!(capacity.reserve(MAX_LIVE_JOBS - 1).is_err());
+    release.send(()).unwrap();
+    let original = settling.await;
+    assert_eq!(original.code(), expected_code);
+    assert_eq!(original.class(), expected_class);
+    assert_eq!(original.to_string(), expected_message);
+    assert_eq!(capacity.reserved(), 0);
+    assert!(capacity.reserve(MAX_LIVE_JOBS - 1).is_ok());
+}
+
+#[tokio::test]
+async fn failed_clone_setup_holds_capacity_until_connection_cleanup_finishes() {
+    assert_failed_setup_holds_capacity_during_cleanup(
+        clone_failure(RemoteCloneFailure::Rpc(Box::new(rpc_failure(
+            "remote_clone",
+            ErrorClass::Transport,
+        )))),
+        Ok(()),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn failed_worker_setup_holds_capacity_until_connection_cleanup_finishes() {
+    assert_failed_setup_holds_capacity_during_cleanup(
+        worker_failure(RemoteWorkerFailure::Rpc(Box::new(rpc_failure(
+            "validation",
+            ErrorClass::InvalidInput,
+        )))),
+        Err(RemoteConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+    )
+    .await;
 }
 
 #[test]

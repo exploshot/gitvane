@@ -83,7 +83,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': 'e54972cf5ad4d0defcd08d5a5963939e8e76cf4fad7854e49239ae9010d72a63',
     'workspace-runtime': 'b5c1eec949c66d06589a6ace3b9d00a1913a3bdb08bae378f0b9204e95011eb9',
     'workspace-runtime+lease-test-support': 'd3a1c414fdf5d9a7057f2a4773bd445c2f2467458ed7503c9a460a8339b24961',
-    'gitvane-cli': 'd41014e0ea0fa4a53272f71aacb93d3799aef82fcc453e01f4fa919127ce60c7',
+    'gitvane-cli': '80b8088a06b846040cc522e7def094a3bcded0ce8031a6fbeedb234c2953dacf',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1982),

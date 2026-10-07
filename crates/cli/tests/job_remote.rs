@@ -312,9 +312,9 @@ async fn another_gv_process_resolves_a_real_daemon_job_after_its_session_closes(
     for operation in ["progress", "cancel"] {
         let runtime_path = runtime.clone();
         let repository = fixture.path.clone();
-        let query_key = query_key.clone();
+        let command_query_key = query_key.clone();
         let output = tokio::task::spawn_blocking(move || {
-            local_command(&runtime_path, &repository, operation, &query_key, true)
+            local_command(&runtime_path, &repository, operation, &command_query_key, true)
         })
         .await
         .unwrap();

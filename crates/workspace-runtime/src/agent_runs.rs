@@ -29,7 +29,9 @@ use git_engine::{
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error, Result};
 use shared_types::account_registry::AccountToolKind;
-use shared_types::agent_bus::BusPrincipalId;
+use shared_types::agent_bus::{
+    BusDeliveryId, BusMailbox, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
+};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunPage,
     AgentRunReplay, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwner,
@@ -2523,6 +2525,171 @@ impl RunServices {
             }));
         }
         Ok(())
+    }
+
+    async fn bus_admission(
+        &self,
+        run_id: AgentRunId,
+    ) -> Result<(RepositoryAdmission, AgentRunRecord)> {
+        let record = self.store.get_agent_run(run_id).await?;
+        let path = self
+            .scope
+            .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
+        let admission = self.scope.admit(&path)?;
+        if admission.common() != Path::new(&record.run.repository_id) {
+            return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
+        }
+        Ok((admission, record))
+    }
+
+    fn validate_bus_worktree(
+        admission: &RepositoryAdmission,
+        record: &AgentRunRecord,
+    ) -> Result<()> {
+        let run_id = record.run.run_id;
+        let Some(worktree_id) = record.run.worktree_id else {
+            return Ok(());
+        };
+        let path =
+            record.run.worktree_path.as_ref().ok_or_else(|| {
+                run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
+            })?;
+        let admin = record
+            .worktree_admin_identity
+            .as_ref()
+            .ok_or_else(|| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
+        let repository_path = admission
+            .local()
+            .to_str()
+            .ok_or_else(|| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
+        let identity = AgentWorktreeIdentity {
+            repository_id: record.run.repository_id.clone(),
+            worktree_id,
+            canonical_path: PathBuf::from(path.as_str()),
+            admin_identity: admin.clone(),
+        };
+        inspect_agent_worktree(repository_path, &identity)
+            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
+        Ok(())
+    }
+
+    pub async fn get_run_bus_mailboxes(
+        &self,
+        bus: BusService,
+        run_id: AgentRunId,
+    ) -> Result<Vec<BusMailbox>> {
+        self.get_run_bus_mailboxes_after(bus, run_id, std::future::ready(())).await
+    }
+
+    async fn get_run_bus_mailboxes_after(
+        &self,
+        bus: BusService,
+        run_id: AgentRunId,
+        after_admission: impl Future<Output = ()>,
+    ) -> Result<Vec<BusMailbox>> {
+        let (admission, record) = self.bus_admission(run_id).await?;
+        after_admission.await;
+        let scope = Arc::clone(&self.scope);
+        tokio::task::spawn_blocking(move || {
+            scope.with_valid_admission(&admission, || {
+                Self::validate_bus_worktree(&admission, &record)?;
+                block_on(bus.run_mailboxes(run_id))
+            })
+        })
+        .await
+        .map_err(|_| persistence())?
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn get_run_bus_mailboxes_after_for_test(
+        &self,
+        bus: BusService,
+        run_id: AgentRunId,
+        after_admission: impl Future<Output = ()>,
+    ) -> Result<Vec<BusMailbox>> {
+        self.get_run_bus_mailboxes_after(bus, run_id, after_admission).await
+    }
+
+    pub async fn set_run_bus_mailbox_mode(
+        &self,
+        bus: BusService,
+        run_id: AgentRunId,
+        principal: BusPrincipalId,
+        mode: MailboxMode,
+    ) -> Result<()> {
+        self.set_run_bus_mailbox_mode_after(bus, run_id, principal, mode, std::future::ready(()))
+            .await
+    }
+
+    async fn set_run_bus_mailbox_mode_after(
+        &self,
+        bus: BusService,
+        run_id: AgentRunId,
+        principal: BusPrincipalId,
+        mode: MailboxMode,
+        after_admission: impl Future<Output = ()>,
+    ) -> Result<()> {
+        let (admission, record) = self.bus_admission(run_id).await?;
+        after_admission.await;
+        let scope = Arc::clone(&self.scope);
+        tokio::task::spawn_blocking(move || {
+            scope.with_valid_admission(&admission, || {
+                Self::validate_bus_worktree(&admission, &record)?;
+                block_on(bus.set_run_mailbox_mode(run_id, principal, mode))
+            })
+        })
+        .await
+        .map_err(|_| persistence())?
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn set_run_bus_mailbox_mode_after_for_test(
+        &self,
+        bus: BusService,
+        run_id: AgentRunId,
+        principal: BusPrincipalId,
+        mode: MailboxMode,
+        after_admission: impl Future<Output = ()>,
+    ) -> Result<()> {
+        self.set_run_bus_mailbox_mode_after(bus, run_id, principal, mode, after_admission).await
+    }
+
+    pub async fn held_run_bus_page(
+        &self,
+        bus: &BusService,
+        run_id: AgentRunId,
+        request: BusPageRequest,
+    ) -> Result<BusPage> {
+        let (admission, record) = self.bus_admission(run_id).await?;
+        let scope = Arc::clone(&self.scope);
+        let bus = bus.clone();
+        tokio::task::spawn_blocking(move || {
+            scope.with_valid_admission(&admission, || {
+                Self::validate_bus_worktree(&admission, &record)?;
+                block_on(bus.held_run_page(run_id, request))
+            })
+        })
+        .await
+        .map_err(|_| persistence())?
+    }
+
+    pub async fn release_held_run_bus_delivery(
+        &self,
+        bus: BusService,
+        run_id: AgentRunId,
+        principal: BusPrincipalId,
+        delivery_id: BusDeliveryId,
+    ) -> Result<bool> {
+        let (admission, record) = self.bus_admission(run_id).await?;
+        let scope = Arc::clone(&self.scope);
+        tokio::task::spawn_blocking(move || {
+            scope.with_valid_admission(&admission, || {
+                Self::validate_bus_worktree(&admission, &record)?;
+                block_on(bus.release_held_run_delivery(run_id, principal, delivery_id))
+            })
+        })
+        .await
+        .map_err(|_| persistence())?
     }
 
     pub async fn get_author_artifact(&self, run_id: AgentRunId) -> Result<AuthorArtifact> {

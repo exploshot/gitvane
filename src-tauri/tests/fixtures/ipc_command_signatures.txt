@@ -1,6 +1,10 @@
 async sendBusMessage(request: SendBusMessageRequest) : Promise<Result<BusMessage, IpcError>> {
 async getGuiBusPrincipal() : Promise<Result<BusPrincipalId, IpcError>> {
 async getBusMailboxMode() : Promise<Result<MailboxMode, IpcError>> {
+async getAgentBusMailboxes(runId: AgentRunId) : Promise<Result<BusMailbox[], IpcError>> {
+async setAgentBusMailboxMode(runId: AgentRunId, principalId: BusPrincipalId, mode: MailboxMode) : Promise<Result<null, IpcError>> {
+async listAgentBusHeldDeliveries(runId: AgentRunId, request: BusPageRequest) : Promise<Result<BusPage, IpcError>> {
+async releaseAgentBusHeldDelivery(runId: AgentRunId, principalId: BusPrincipalId, deliveryId: BusDeliveryId) : Promise<Result<null, IpcError>> {
 async bridgeReviewBusComment(reviewRef: string, commentId: string, body: string) : Promise<Result<BusReviewBridge, IpcError>> {
 async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {
 async readBusMessage(deliveryId: BusDeliveryId) : Promise<Result<BusDelivery, IpcError>> {

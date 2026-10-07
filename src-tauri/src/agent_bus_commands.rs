@@ -1,13 +1,16 @@
 use crate::error::IpcError;
 use shared_errors::{AgentBusRejection, Error};
+use shared_types::AgentRunId;
 use shared_types::agent_bus::{
-    BusChanged, BusConversationPage, BusDelivery, BusDeliveryId, BusMessage, BusPageRequest,
-    BusPrincipalId, BusReceipt, BusReviewBridge, BusSubscription, MailboxMode,
+    BusChanged, BusConversationPage, BusDelivery, BusDeliveryId, BusMailbox, BusMessage, BusPage,
+    BusPageRequest, BusPrincipalId, BusReceipt, BusReviewBridge, BusSubscription, MailboxMode,
     SendBusMessageRequest,
 };
+use std::sync::Arc;
 use tauri::State;
 use tauri::ipc::Channel;
 use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_runs::RunServices;
 
 const BUS_RETENTION_SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -66,6 +69,58 @@ pub async fn get_gui_bus_principal(
 #[specta::specta]
 pub async fn get_bus_mailbox_mode(state: State<'_, BusService>) -> Result<MailboxMode, IpcError> {
     Ok(state.gui_mailbox_mode().await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_agent_bus_mailboxes(
+    run_id: AgentRunId,
+    state: State<'_, BusService>,
+    runs: State<'_, Arc<RunServices>>,
+) -> Result<Vec<BusMailbox>, IpcError> {
+    Ok(runs.get_run_bus_mailboxes(state.inner().clone(), run_id).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_agent_bus_mailbox_mode(
+    run_id: AgentRunId,
+    principal_id: BusPrincipalId,
+    mode: MailboxMode,
+    state: State<'_, BusService>,
+    runs: State<'_, Arc<RunServices>>,
+) -> Result<(), IpcError> {
+    Ok(runs.set_run_bus_mailbox_mode(state.inner().clone(), run_id, principal_id, mode).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_agent_bus_held_deliveries(
+    run_id: AgentRunId,
+    request: BusPageRequest,
+    state: State<'_, BusService>,
+    runs: State<'_, Arc<RunServices>>,
+) -> Result<BusPage, IpcError> {
+    Ok(runs.held_run_bus_page(&state, run_id, request).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn release_agent_bus_held_delivery(
+    run_id: AgentRunId,
+    principal_id: BusPrincipalId,
+    delivery_id: BusDeliveryId,
+    state: State<'_, BusService>,
+    runs: State<'_, Arc<RunServices>>,
+) -> Result<(), IpcError> {
+    let released = runs
+        .release_held_run_bus_delivery(state.inner().clone(), run_id, principal_id, delivery_id)
+        .await?;
+    if released {
+        Ok(())
+    } else {
+        Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference }.into())
+    }
 }
 
 #[tauri::command]

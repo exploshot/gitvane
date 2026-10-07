@@ -12,6 +12,7 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::CliSessionId;
 
+use crate::sql::bus::sync_session_principal;
 use crate::sql::error::write_transaction;
 use crate::sql::schema::{agent_run_steps, agent_run_unread_output, agent_runs};
 use crate::sql::tables::AGENT_RUNS_TABLE;
@@ -39,7 +40,7 @@ const OCCUPIED_STATES: [RunState; 5] = [
     RunState::Cancelling,
     RunState::RecoveryBlocked,
 ];
-const PENDING_INBOX_WAKE: &str = "SELECT d.id AS delivery_id FROM bus_deliveries d LEFT JOIN agent_run_inbox_wakes w ON w.run_id = ? AND w.delivery_id = d.id WHERE d.recipient_id = ? AND d.state = 'pending' AND (w.delivery_id IS NULL OR w.wake_revision = ?) ORDER BY d.message_seq DESC LIMIT 1";
+const PENDING_INBOX_WAKE: &str = "SELECT d.id AS delivery_id FROM bus_deliveries d JOIN bus_principals p ON p.id = d.recipient_id JOIN agent_runs r ON r.run_id = p.run_id LEFT JOIN agent_run_inbox_wakes w ON w.run_id = ? AND w.delivery_id = d.id WHERE p.run_id = ? AND p.retired_at_ms IS NULL AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id)) AND d.state = 'pending' AND (w.delivery_id IS NULL OR w.wake_revision = ?) ORDER BY d.message_seq DESC LIMIT 1";
 const RECORD_INBOX_WAKE: &str = "INSERT INTO agent_run_inbox_wakes (run_id, delivery_id, wake_revision) VALUES (?, ?, ?) ON CONFLICT (run_id, delivery_id) DO UPDATE SET wake_revision = excluded.wake_revision";
 const ACTIVE_INBOX_WAKE: &str = "SELECT EXISTS(SELECT 1 FROM agent_run_steps idle JOIN agent_run_steps resumed ON resumed.run_id = idle.run_id AND resumed.revision = idle.revision + 1 AND resumed.run_state = 'queued' WHERE idle.run_id = ? AND idle.run_state = 'idle' AND idle.revision = (SELECT MAX(revision) FROM agent_run_steps WHERE run_id = ? AND run_state = 'idle')) AS active";
 
@@ -903,6 +904,17 @@ impl AgentRunRepository {
             } else if matches!(next.run.state, RunState::Failed | RunState::Cancelled) {
                 Self::release_pending_output(connection, run_id)?;
             }
+            sync_session_principal(
+                connection,
+                &run_id.to_hex(),
+                current.resume_session_id.as_ref().map(CliSessionId::as_str),
+                next.resume_session_id.as_ref().map(CliSessionId::as_str),
+                matches!(
+                    next.run.state,
+                    RunState::Completed | RunState::Failed | RunState::Cancelled
+                ),
+                next.run.updated_at_ms,
+            )?;
             Ok(next.run.clone())
         })
     }
@@ -1030,6 +1042,17 @@ impl AgentRunRepository {
     }
 }
 
+fn retires_bus_recipients(current: &AgentRunRecord, next: &AgentRunRecord) -> bool {
+    current.resume_session_id != next.resume_session_id
+        || (!matches!(
+            current.run.state,
+            RunState::Completed | RunState::Failed | RunState::Cancelled
+        ) && matches!(
+            next.run.state,
+            RunState::Completed | RunState::Failed | RunState::Cancelled
+        ))
+}
+
 impl SqlStore {
     pub async fn pending_agent_run_inbox_wake(
         &self,
@@ -1138,11 +1161,20 @@ impl SqlStore {
         next: AgentRunRecord,
         step: AgentRunStep,
     ) -> Result<AgentRun> {
-        self.call(move |connection| {
-            AgentRunRepository::transition(connection, run_id, revision, &next, &step)
-        })
-        .await
-        .map_err(typed_store_error)
+        let (run, retired) = self
+            .call(move |connection| {
+                let current = AgentRunRepository::get(connection, run_id)?;
+                let retired = retires_bus_recipients(&current, &next);
+                let run =
+                    AgentRunRepository::transition(connection, run_id, revision, &next, &step)?;
+                Ok((run, retired))
+            })
+            .await
+            .map_err(typed_store_error)?;
+        if retired {
+            self.notify_bus_receipt_changes()?;
+        }
+        Ok(run)
     }
 
     pub async fn transition_agent_run_admitting(
@@ -1177,18 +1209,26 @@ impl SqlStore {
         step: AgentRunStep,
         retain_unread: bool,
     ) -> Result<AgentRun> {
-        self.call(move |connection| {
-            AgentRunRepository::transition_requeueing_output(
-                connection,
-                run_id,
-                revision,
-                &next,
-                &step,
-                retain_unread,
-            )
-        })
-        .await
-        .map_err(typed_store_error)
+        let (run, retired) = self
+            .call(move |connection| {
+                let current = AgentRunRepository::get(connection, run_id)?;
+                let retired = retires_bus_recipients(&current, &next);
+                let run = AgentRunRepository::transition_requeueing_output(
+                    connection,
+                    run_id,
+                    revision,
+                    &next,
+                    &step,
+                    retain_unread,
+                )?;
+                Ok((run, retired))
+            })
+            .await
+            .map_err(typed_store_error)?;
+        if retired {
+            self.notify_bus_receipt_changes()?;
+        }
+        Ok(run)
     }
 
     pub async fn list_agent_runs(

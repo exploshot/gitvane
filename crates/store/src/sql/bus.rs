@@ -24,16 +24,21 @@ const RETENTION_OPERATION: &str = "store_sweep_bus_retention";
 const MAILBOX_OPERATION: &str = "store_set_bus_mailbox_mode";
 const GRANT_OPERATION: &str = "store_grant_bus_thread";
 const BIND_RUN_OPERATION: &str = "store_bind_bus_run";
+const SESSION_OPERATION: &str = "store_sync_bus_session";
 const BODY_SIZE_OPERATION: &str = "store_bus_delivery_body_size";
 const GUI_PRINCIPAL_OPERATION: &str = "store_gui_bus_principal";
 const REVIEW_BRIDGE_OPERATION: &str = "store_review_bus_bridge";
 const READ_OPERATION: &str = "store_read_bus_delivery";
+const RUN_INBOX_OPERATION: &str = "store_run_bus_inbox";
 const GUI_ACK_OPERATION: &str = "store_ack_gui_bus_delivery";
 const GUI_PRINCIPAL_ID: &str = "gui-human";
 const REVIEW_REFERENCE_MAX_BYTES: usize = 512;
 const GUI_MAILBOX_PENDING_CAP: i64 = 50;
 const REVIEW_PRINCIPAL_PREFIX: &str = "review-principal-";
 const REVIEW_THREAD_PREFIX: &str = "review-thread-";
+const SESSION_PRINCIPAL_PREFIX: &str = "agent-session-";
+const RETIRED_RECIPIENT_REASON: &str = "recipient_retired";
+const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
 const BOUND_RUN_ROWS: usize = 1;
 const RETENTION_CURSOR_ROW_COUNT: usize = 1;
 const INVALID_TIMESTAMP: &str = "bus timestamp or lease is invalid";
@@ -113,6 +118,7 @@ pub struct StoredBusSendOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoredBusRefusalKind {
     MailboxRefused,
+    RecipientRetired,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,6 +249,77 @@ pub(crate) fn mailbox_mode(connection: &mut SqliteConnection, human_id: &str) ->
         .map_err(sql_err(MAILBOX_OPERATION, SQL_DATABASE_SUBJECT))?
         .map(|row| row.mode)
         .ok_or(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, QueryableByName)]
+pub struct StoredBusMailbox {
+    #[diesel(sql_type = Text)]
+    pub principal_id: String,
+    #[diesel(sql_type = Text)]
+    pub kind: String,
+    #[diesel(sql_type = Text)]
+    pub mode: String,
+}
+
+pub(crate) fn run_mailboxes(
+    connection: &mut SqliteConnection,
+    human_id: &str,
+    run_id: &str,
+) -> Result<Vec<StoredBusMailbox>> {
+    require_human(connection, human_id)?;
+    diesel::sql_query("SELECT p.id AS principal_id, p.kind, m.mode FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id JOIN agent_runs r ON r.run_id = p.run_id WHERE p.run_id = ? AND p.retired_at_ms IS NULL AND r.state NOT IN ('completed', 'failed', 'cancelled') AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id)) ORDER BY p.kind")
+        .bind::<Text, _>(run_id)
+        .load(connection)
+        .map_err(sql_err(MAILBOX_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+pub(crate) fn sync_session_principal(
+    connection: &mut SqliteConnection,
+    run_id: &str,
+    previous_session: Option<&str>,
+    next_session: Option<&str>,
+    terminal: bool,
+    now_ms: i64,
+) -> Result<()> {
+    if previous_session != next_session || terminal {
+        diesel::sql_query("UPDATE bus_deliveries SET state = 'refused', refusal_reason = ?, lease_owner = NULL, lease_fence = NULL, claimed_at_ms = NULL, leased_until_ms = NULL WHERE state IN ('pending', 'held', 'leased') AND recipient_id IN (SELECT id FROM bus_principals WHERE run_id = ? AND retired_at_ms IS NULL AND (kind = 'agent_session' OR (? = 1 AND kind = 'agent_run')))")
+            .bind::<Text, _>(RETIRED_RECIPIENT_REASON)
+            .bind::<Text, _>(run_id)
+            .bind::<Integer, _>(i32::from(terminal))
+            .execute(connection)
+            .map_err(sql_err(SESSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+    }
+    if previous_session != next_session {
+        diesel::sql_query("UPDATE bus_principals SET retired_at_ms = max(?, created_at_ms) WHERE run_id = ? AND kind = 'agent_session' AND retired_at_ms IS NULL")
+            .bind::<BigInt, _>(now_ms)
+            .bind::<Text, _>(run_id)
+            .execute(connection)
+            .map_err(sql_err(SESSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+        if let Some(session_id) = next_session {
+            diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, session_id, repository_id, created_at_ms) SELECT ? || lower(hex(randomblob(16))), 'agent_session', run_id, ?, repository_id, ? FROM agent_runs WHERE run_id = ?")
+                .bind::<Text, _>(SESSION_PRINCIPAL_PREFIX)
+                .bind::<Text, _>(session_id)
+                .bind::<BigInt, _>(now_ms)
+                .bind::<Text, _>(run_id)
+                .execute(connection)
+                .map_err(sql_err(SESSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+            diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) SELECT id, 'accept', ?, ? FROM bus_principals WHERE run_id = ? AND kind = 'agent_session' AND session_id = ? AND retired_at_ms IS NULL")
+                .bind::<BigInt, _>(GUI_MAILBOX_PENDING_CAP)
+                .bind::<BigInt, _>(now_ms)
+                .bind::<Text, _>(run_id)
+                .bind::<Text, _>(session_id)
+                .execute(connection)
+                .map_err(sql_err(SESSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+        }
+    }
+    if terminal {
+        diesel::sql_query("UPDATE bus_principals SET retired_at_ms = max(?, created_at_ms) WHERE run_id = ? AND retired_at_ms IS NULL AND kind IN ('agent_run', 'agent_session')")
+            .bind::<BigInt, _>(now_ms)
+            .bind::<Text, _>(run_id)
+            .execute(connection)
+            .map_err(sql_err(SESSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn ack_gui_delivery(
@@ -523,25 +600,39 @@ pub(crate) fn bind_run_principal(
     fence: u64,
 ) -> Result<StoredBusRunPrincipal> {
     let fence = i64::try_from(fence).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
-    let row = diesel::sql_query("SELECT owner_instance_id FROM agent_runs WHERE run_id = ? AND state = 'running' AND lease_fence = ? AND owner_instance_id IS NOT NULL")
+    write_transaction(connection, BIND_RUN_OPERATION, SQL_DATABASE_SUBJECT, |connection| {
+        let row = diesel::sql_query("SELECT owner_instance_id FROM agent_runs WHERE run_id = ? AND state = 'running' AND lease_fence = ? AND owner_instance_id IS NOT NULL")
         .bind::<Text, _>(run_id)
         .bind::<BigInt, _>(fence)
         .get_result::<RunOwnerRow>(connection)
         .optional()
         .map_err(sql_err(BIND_RUN_OPERATION, SQL_DATABASE_SUBJECT))?
         .ok_or(Error::AgentBus { reason: AgentBusRejection::GrantDenied })?;
-    let changed = diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, owner_instance, owner_fence, created_at_ms) SELECT run_id, 'agent_run', run_id, owner_instance_id, lease_fence, created_at_ms FROM agent_runs WHERE run_id = ? AND state = 'running' AND lease_fence = ? AND owner_instance_id = ? ON CONFLICT(id) DO UPDATE SET owner_instance = excluded.owner_instance, owner_fence = excluded.owner_fence, retired_at_ms = NULL WHERE bus_principals.kind = 'agent_run' AND bus_principals.run_id = excluded.run_id")
+        let changed = diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, owner_instance, owner_fence, created_at_ms) SELECT run_id, 'agent_run', run_id, owner_instance_id, lease_fence, created_at_ms FROM agent_runs WHERE run_id = ? AND state = 'running' AND lease_fence = ? AND owner_instance_id = ? ON CONFLICT(id) DO UPDATE SET owner_instance = excluded.owner_instance, owner_fence = excluded.owner_fence, retired_at_ms = NULL WHERE bus_principals.kind = 'agent_run' AND bus_principals.run_id = excluded.run_id")
         .bind::<Text, _>(run_id)
         .bind::<BigInt, _>(fence)
         .bind::<Text, _>(&row.owner_instance_id)
         .execute(connection)
         .map_err(sql_err(BIND_RUN_OPERATION, SQL_DATABASE_SUBJECT))?;
-    if changed != BOUND_RUN_ROWS {
-        return Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied });
-    }
-    Ok(StoredBusRunPrincipal {
-        principal_id: run_id.to_owned(),
-        owner_instance: row.owner_instance_id,
+        if changed != BOUND_RUN_ROWS {
+            return Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied });
+        }
+        diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) SELECT id, 'accept', ?, created_at_ms FROM bus_principals WHERE id = ? AND kind = 'agent_run' AND retired_at_ms IS NULL ON CONFLICT(principal_id) DO NOTHING")
+            .bind::<BigInt, _>(GUI_MAILBOX_PENDING_CAP)
+            .bind::<Text, _>(run_id)
+            .execute(connection)
+            .map_err(sql_err(BIND_RUN_OPERATION, SQL_DATABASE_SUBJECT))?;
+        diesel::sql_query("UPDATE bus_principals SET owner_instance = ?, owner_fence = ? WHERE run_id = ? AND kind = 'agent_session' AND retired_at_ms IS NULL AND session_id = (SELECT resume_session_id FROM agent_runs WHERE run_id = ?)")
+        .bind::<Text, _>(&row.owner_instance_id)
+        .bind::<BigInt, _>(fence)
+        .bind::<Text, _>(run_id)
+        .bind::<Text, _>(run_id)
+        .execute(connection)
+        .map_err(sql_err(BIND_RUN_OPERATION, SQL_DATABASE_SUBJECT))?;
+        Ok(StoredBusRunPrincipal {
+            principal_id: run_id.to_owned(),
+            owner_instance: row.owner_instance_id,
+        })
     })
 }
 
@@ -807,26 +898,91 @@ struct RetentionCycleRow {
 }
 
 #[derive(QueryableByName)]
+struct RunIdRow {
+    #[diesel(sql_type = Text)]
+    run_id: String,
+}
+
+pub(crate) fn run_bus_page(
+    connection: &mut SqliteConnection,
+    run_id: &str,
+    owner_instance: &str,
+    fence: u64,
+    after_seq: i64,
+    limit: u32,
+) -> Result<Vec<StoredBusPageRow>> {
+    let fence = i64::try_from(fence).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
+    let rows = diesel::sql_query("WITH eligible AS (SELECT d.id AS delivery_id, m.id AS message_id, m.thread_id, m.sender_id, m.kind, d.state, d.acked_at_ms, m.sent_at_ms, m.seq FROM bus_deliveries d JOIN bus_messages m ON m.id = d.message_id JOIN bus_principals p ON p.id = d.recipient_id JOIN agent_runs r ON r.run_id = p.run_id WHERE r.run_id = ? AND r.state = 'running' AND r.owner_instance_id = ? AND r.lease_fence = ? AND p.owner_instance = r.owner_instance_id AND p.owner_fence = r.lease_fence AND p.retired_at_ms IS NULL AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id)) AND m.seq > ? AND d.state != 'held' AND NOT EXISTS (SELECT 1 FROM bus_retention_cursor c WHERE c.receipt_message_id = m.id AND c.receipt_phase = ?)), page_sequences AS (SELECT DISTINCT seq FROM eligible ORDER BY seq LIMIT ?) SELECT eligible.* FROM eligible JOIN page_sequences ON page_sequences.seq = eligible.seq ORDER BY eligible.seq, eligible.delivery_id")
+        .bind::<Text, _>(run_id)
+        .bind::<Text, _>(owner_instance)
+        .bind::<BigInt, _>(fence)
+        .bind::<BigInt, _>(after_seq)
+        .bind::<Text, _>(RETENTION_DELETE_PHASE)
+        .bind::<BigInt, _>(i64::from(limit))
+        .load::<PageRow>(connection)
+        .map_err(sql_err(RUN_INBOX_OPERATION, SQL_DATABASE_SUBJECT))?;
+    rows.into_iter().map(stored_page_row).collect()
+}
+
+pub(crate) fn run_inbox_delivery_recipient(
+    connection: &mut SqliteConnection,
+    run_id: &str,
+    owner_instance: &str,
+    fence: u64,
+    delivery_id: &str,
+) -> Result<String> {
+    let fence = i64::try_from(fence).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
+    diesel::sql_query("SELECT p.id AS recipient_id FROM bus_deliveries d JOIN bus_principals p ON p.id = d.recipient_id JOIN agent_runs r ON r.run_id = p.run_id WHERE d.id = ? AND r.run_id = ? AND r.state = 'running' AND r.owner_instance_id = ? AND r.lease_fence = ? AND p.owner_instance = r.owner_instance_id AND p.owner_fence = r.lease_fence AND p.retired_at_ms IS NULL AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id)) AND NOT EXISTS (SELECT 1 FROM bus_retention_cursor c WHERE c.receipt_message_id = d.message_id AND c.receipt_phase = ?)")
+        .bind::<Text, _>(delivery_id)
+        .bind::<Text, _>(run_id)
+        .bind::<Text, _>(owner_instance)
+        .bind::<BigInt, _>(fence)
+        .bind::<Text, _>(RETENTION_DELETE_PHASE)
+        .get_result::<RecipientIdRow>(connection)
+        .optional()
+        .map_err(sql_err(RUN_INBOX_OPERATION, SQL_DATABASE_SUBJECT))?
+        .map(|row| row.recipient_id)
+        .ok_or(Error::AgentBus { reason: AgentBusRejection::InvalidReference })
+}
+
+pub(crate) fn current_session_run_id(
+    connection: &mut SqliteConnection,
+    recipient_id: &str,
+) -> Result<Option<String>> {
+    diesel::sql_query("SELECT p.run_id FROM bus_principals p JOIN agent_runs r ON r.run_id = p.run_id WHERE p.id = ? AND p.kind = 'agent_session' AND p.session_id = r.resume_session_id AND p.retired_at_ms IS NULL AND r.state NOT IN ('completed', 'failed', 'cancelled')")
+        .bind::<Text, _>(recipient_id)
+        .get_result::<RunIdRow>(connection)
+        .optional()
+        .map(|row| row.map(|row| row.run_id))
+        .map_err(sql_err(RUN_INBOX_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+#[derive(QueryableByName)]
 struct RefusalRow {
     #[diesel(sql_type = Text)]
     recipient_id: String,
+    #[diesel(sql_type = Nullable<Text>)]
+    refusal_reason: Option<String>,
 }
 
 fn refusal_receipts(
     connection: &mut SqliteConnection,
     message_id: &str,
 ) -> Result<Vec<StoredBusRefusalReceipt>> {
-    let rows = diesel::sql_query("SELECT recipient_id FROM bus_deliveries WHERE message_id = ? AND state = 'refused' ORDER BY recipient_id")
+    let rows = diesel::sql_query("SELECT recipient_id, refusal_reason FROM bus_deliveries WHERE message_id = ? AND state = 'refused' ORDER BY recipient_id")
         .bind::<Text, _>(message_id)
         .load::<RefusalRow>(connection)
         .map_err(sql_err(SEND_OPERATION, SQL_DATABASE_SUBJECT))?;
-    Ok(rows
-        .into_iter()
-        .map(|row| StoredBusRefusalReceipt {
-            recipient: row.recipient_id,
-            kind: StoredBusRefusalKind::MailboxRefused,
+    rows.into_iter()
+        .map(|row| {
+            let kind = match row.refusal_reason.as_deref() {
+                Some(MAILBOX_REFUSAL_REASON) => StoredBusRefusalKind::MailboxRefused,
+                Some(RETIRED_RECIPIENT_REASON) => StoredBusRefusalKind::RecipientRetired,
+                _ => return Err(bus_storage_error("unrecognized bus refusal reason")),
+            };
+            Ok(StoredBusRefusalReceipt { recipient: row.recipient_id, kind })
         })
-        .collect())
+        .collect()
 }
 
 fn ensure_bus_message_available(
@@ -977,7 +1133,7 @@ pub(crate) fn claim_bus_delivery(
             i64::try_from(claim.lease_ms).map_err(|_| bus_storage_error(INVALID_TIMESTAMP))?;
         let leased_until_ms =
             now_ms.checked_add(lease_ms).ok_or_else(|| bus_storage_error(INVALID_TIMESTAMP))?;
-        let owner = diesel::sql_query("SELECT owner_instance, owner_fence FROM bus_principals WHERE id = ? AND retired_at_ms IS NULL")
+        let owner = diesel::sql_query("SELECT p.owner_instance, p.owner_fence FROM bus_principals p LEFT JOIN agent_runs r ON r.run_id = p.run_id WHERE p.id = ? AND p.retired_at_ms IS NULL AND (p.kind != 'agent_session' OR (r.state = 'running' AND p.session_id = r.resume_session_id AND p.owner_instance = r.owner_instance_id AND p.owner_fence = r.lease_fence))")
             .bind::<Text, _>(&claim.recipient_id)
             .get_result::<OwnerRow>(connection)
             .optional()?;
@@ -1111,7 +1267,7 @@ fn leased_delivery(
     connection: &mut SqliteConnection,
     receipt: &StoredBusAck,
 ) -> core::result::Result<ClaimTimeRow, SqlTransactionError> {
-    let row = diesel::sql_query("SELECT d.claimed_at_ms, d.leased_until_ms FROM bus_deliveries d JOIN bus_principals p ON p.id = d.recipient_id WHERE d.id = ? AND d.recipient_id = ? AND d.state = 'leased' AND d.lease_owner = ? AND d.lease_fence = ? AND d.claim_generation = ? AND p.owner_instance = ? AND p.owner_fence = ? AND p.retired_at_ms IS NULL")
+    let row = diesel::sql_query("SELECT d.claimed_at_ms, d.leased_until_ms FROM bus_deliveries d JOIN bus_principals p ON p.id = d.recipient_id LEFT JOIN agent_runs r ON r.run_id = p.run_id WHERE d.id = ? AND d.recipient_id = ? AND d.state = 'leased' AND d.lease_owner = ? AND d.lease_fence = ? AND d.claim_generation = ? AND p.owner_instance = ? AND p.owner_fence = ? AND p.retired_at_ms IS NULL AND (p.kind != 'agent_session' OR (r.state = 'running' AND p.session_id = r.resume_session_id AND p.owner_instance = r.owner_instance_id AND p.owner_fence = r.lease_fence))")
         .bind::<Text, _>(&receipt.delivery_id)
         .bind::<Text, _>(&receipt.recipient_id)
         .bind::<Text, _>(&receipt.owner_instance)
@@ -1329,7 +1485,8 @@ pub(crate) fn pending_bus_delivery_sequences(
     connection: &mut SqliteConnection,
     recipient_id: &str,
 ) -> Result<Vec<i64>> {
-    let rows = diesel::sql_query("SELECT d.message_seq FROM bus_deliveries d WHERE d.recipient_id = ? AND d.state = 'pending' AND NOT EXISTS (SELECT 1 FROM bus_retention_cursor c WHERE c.receipt_message_id = d.message_id AND c.receipt_phase = ?) ORDER BY d.message_seq")
+    let rows = diesel::sql_query("SELECT d.message_seq FROM bus_deliveries d WHERE d.state = 'pending' AND (d.recipient_id = ? OR EXISTS (SELECT 1 FROM bus_principals p JOIN agent_runs r ON r.run_id = p.run_id WHERE p.id = d.recipient_id AND p.kind = 'agent_session' AND p.run_id = ? AND p.session_id = r.resume_session_id AND p.retired_at_ms IS NULL)) AND NOT EXISTS (SELECT 1 FROM bus_retention_cursor c WHERE c.receipt_message_id = d.message_id AND c.receipt_phase = ?) ORDER BY d.message_seq")
+        .bind::<Text, _>(recipient_id)
         .bind::<Text, _>(recipient_id)
         .bind::<Text, _>(RETENTION_DELETE_PHASE)
         .load::<PendingSequenceRow>(connection)
@@ -1346,6 +1503,38 @@ pub(crate) fn held_bus_page(
 ) -> Result<Vec<StoredBusPageRow>> {
     require_human(connection, human_id)?;
     load_bus_page(connection, recipient_id, after_seq, limit, true)
+}
+
+pub(crate) fn held_run_bus_page(
+    connection: &mut SqliteConnection,
+    human_id: &str,
+    run_id: &str,
+    recipient_id: &str,
+    after_seq: i64,
+    limit: u32,
+) -> Result<Vec<StoredBusPageRow>> {
+    write_transaction(connection, PAGE_OPERATION, SQL_DATABASE_SUBJECT, |connection| {
+        require_human(connection, human_id)?;
+        require_run_mailbox(connection, run_id, recipient_id)?;
+        load_bus_page(connection, recipient_id, after_seq, limit, true)
+    })
+}
+
+fn require_run_mailbox(
+    connection: &mut SqliteConnection,
+    run_id: &str,
+    recipient_id: &str,
+) -> Result<()> {
+    let row = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id JOIN agent_runs r ON r.run_id = p.run_id WHERE p.id = ? AND p.run_id = ? AND p.retired_at_ms IS NULL AND r.state NOT IN ('completed', 'failed', 'cancelled') AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id))")
+        .bind::<Text, _>(recipient_id)
+        .bind::<Text, _>(run_id)
+        .get_result::<CountRow>(connection)
+        .map_err(sql_err(MAILBOX_OPERATION, SQL_DATABASE_SUBJECT))?;
+    if row.count == ONE {
+        Ok(())
+    } else {
+        Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })
+    }
 }
 
 fn load_bus_page(
@@ -1365,34 +1554,45 @@ fn load_bus_page(
         .bind::<BigInt, _>(i64::from(limit))
         .load::<PageRow>(connection)
         .map_err(sql_err(PAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
-    rows.into_iter()
-        .map(|row| {
-            validate_delivery_receipt(&row.state, row.acked_at_ms, PAGE_OPERATION)?;
-            Ok(StoredBusPageRow {
-                delivery_id: row.delivery_id,
-                message_id: row.message_id,
-                thread_id: row.thread_id,
-                sender_id: row.sender_id,
-                kind: parse_kind(&row.kind)?,
-                state: row.state,
-                sent_at_ms: row.sent_at_ms,
-                seq: row.seq,
-            })
-        })
-        .collect()
+    rows.into_iter().map(stored_page_row).collect()
+}
+
+fn stored_page_row(row: PageRow) -> Result<StoredBusPageRow> {
+    validate_delivery_receipt(&row.state, row.acked_at_ms, PAGE_OPERATION)?;
+    Ok(StoredBusPageRow {
+        delivery_id: row.delivery_id,
+        message_id: row.message_id,
+        thread_id: row.thread_id,
+        sender_id: row.sender_id,
+        kind: parse_kind(&row.kind)?,
+        state: row.state,
+        sent_at_ms: row.sent_at_ms,
+        seq: row.seq,
+    })
 }
 
 pub(crate) fn release_held_bus_delivery(
     connection: &mut SqliteConnection,
     human_id: &str,
     delivery_id: &str,
+    recipient_id: Option<&str>,
+    run_id: Option<&str>,
 ) -> Result<Option<String>> {
     write_transaction(connection, RELEASE_HELD_OPERATION, SQL_DATABASE_SUBJECT, |connection| {
         require_human(connection, human_id)?;
+        let recipient_id = match (run_id, recipient_id) {
+            (Some(run_id), Some(recipient_id)) => {
+                require_run_mailbox(connection, run_id, recipient_id)?;
+                recipient_id
+            }
+            (None, None) => human_id,
+            _ => return Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference }),
+        };
         let recipient = diesel::sql_query(
-            "SELECT recipient_id FROM bus_deliveries WHERE id = ? AND state = 'held'",
+            "SELECT recipient_id FROM bus_deliveries WHERE id = ? AND state = 'held' AND recipient_id = ?",
         )
         .bind::<Text, _>(delivery_id)
+        .bind::<Text, _>(recipient_id)
         .get_result::<RecipientIdRow>(connection)
         .optional()
         .map_err(sql_err(RELEASE_HELD_OPERATION, SQL_DATABASE_SUBJECT))?;
@@ -1400,9 +1600,10 @@ pub(crate) fn release_held_bus_delivery(
             return Ok(None);
         }
         let changed = diesel::sql_query(
-            "UPDATE bus_deliveries SET state = 'pending' WHERE id = ? AND state = 'held'",
+            "UPDATE bus_deliveries SET state = 'pending' WHERE id = ? AND state = 'held' AND recipient_id = ?",
         )
         .bind::<Text, _>(delivery_id)
+        .bind::<Text, _>(recipient_id)
         .execute(connection)
         .map_err(sql_err(RELEASE_HELD_OPERATION, SQL_DATABASE_SUBJECT))?;
         if changed == 1 {
@@ -1445,6 +1646,29 @@ pub(crate) fn set_bus_mailbox_mode(
         Ok(())
     } else {
         Err(Error::AgentBus { reason: AgentBusRejection::UnknownPrincipal })
+    }
+}
+
+pub(crate) fn set_run_mailbox_mode(
+    connection: &mut SqliteConnection,
+    human_id: &str,
+    run_id: &str,
+    principal_id: &str,
+    mode: &str,
+    changed_at_ms: i64,
+) -> Result<()> {
+    require_human(connection, human_id)?;
+    let changed = diesel::sql_query("UPDATE bus_mailboxes SET mode = ?, changed_at_ms = ? WHERE principal_id = ? AND EXISTS (SELECT 1 FROM bus_principals p JOIN agent_runs r ON r.run_id = p.run_id WHERE p.id = bus_mailboxes.principal_id AND p.run_id = ? AND p.retired_at_ms IS NULL AND r.state NOT IN ('completed', 'failed', 'cancelled') AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id)))")
+        .bind::<Text, _>(mode)
+        .bind::<BigInt, _>(changed_at_ms)
+        .bind::<Text, _>(principal_id)
+        .bind::<Text, _>(run_id)
+        .execute(connection)
+        .map_err(sql_err(MAILBOX_OPERATION, SQL_DATABASE_SUBJECT))?;
+    if changed == BOUND_RUN_ROWS {
+        Ok(())
+    } else {
+        Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })
     }
 }
 

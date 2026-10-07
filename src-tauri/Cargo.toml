@@ -60,6 +60,7 @@ providers-remote = { workspace = true }
 gtk = { workspace = true }
 
 [dev-dependencies]
+diesel = { workspace = true }
 tauri = { workspace = true, features = ["test"] }
 store = { workspace = true, features = ["test-support", "test-fixtures"] }
 tempfile = { workspace = true }

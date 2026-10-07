@@ -1,11 +1,15 @@
 {
   "version": 1,
   "baselineCommit": "38405083cb4ae3fff1ae066bfdcf0947d3800564",
-  "commandCount": 309,
+  "commandCount": 313,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
     "get_bus_mailbox_mode",
+    "get_agent_bus_mailboxes",
+    "set_agent_bus_mailbox_mode",
+    "list_agent_bus_held_deliveries",
+    "release_agent_bus_held_delivery",
     "bridge_review_bus_comment",
     "list_bus_inbox",
     "read_bus_message",

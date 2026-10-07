@@ -18,7 +18,8 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000087";
+const LATEST_VERSION: &str = "00000000000088";
+const SESSION_INBOX_PREVIOUS_VERSION: &str = "00000000000087";
 const WAITING_PREVIOUS_VERSION: &str = "00000000000082";
 const WAITING_VERSION: &str = "00000000000083";
 const SETTLEMENT_PREVIOUS_VERSION: &str = "00000000000076";
@@ -69,6 +70,8 @@ const SINGLE_ORPHAN_SCAN_BATCH: u32 = 1;
 const ARTIFACT_ID_HEX_BYTES: usize = 32;
 const WAITING_RESET_AT_MS: i64 = 100;
 const RESUME_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
+const SESSION_WAKE_RUN_ID: &str = "0123456789abcdef0123456789abcdef";
+const SESSION_WAKE_DELIVERY_ID: &str = "session-wake-delivery";
 const WAITING_STEP_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
 const ARTIFACT_OWNER_RUN_SEED: u8 = 33;
 const ARTIFACT_OTHER_RUN_SEED: u8 = 34;
@@ -241,6 +244,7 @@ fn queued_cancel_and_admission_each_settle_in_one_conditional_transition() {
     assert_eq!(second_steps.len(), 2);
     assert_eq!(second_steps[1].run_state, RunState::Preparing);
 }
+const RETIRED_DELIVERY_COUNT: i64 = 3;
 
 #[test]
 fn waiting_migration_83_is_additive_and_reversible() {
@@ -264,7 +268,7 @@ fn waiting_migration_83_is_additive_and_reversible() {
 }
 
 #[test]
-fn waiting_account_reset_and_resume_session_survive_reopen() {
+fn session_retirement_resolves_queued_deliveries_and_preserves_history() {
     let directory = scratch();
     let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
     let run_id = run.run.run_id;
@@ -321,6 +325,152 @@ fn waiting_account_reset_and_resume_session_survive_reopen() {
         stored.resume_session_id.as_ref().map(CliSessionId::as_str),
         Some(RESUME_SESSION_ID)
     );
+    let session_principals: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.kind = 'agent_session' AND p.session_id = ? AND p.retired_at_ms IS NULL AND m.mode = 'accept'")
+        .bind::<Text, _>(run_id.to_hex())
+        .bind::<Text, _>(RESUME_SESSION_ID)
+        .get_result::<RowCount>(&mut reopened)
+        .expect("session principal population")
+        .count;
+    assert_eq!(session_principals, 1);
+    let session = diesel::sql_query("SELECT id FROM bus_principals WHERE run_id = ? AND kind = 'agent_session' AND retired_at_ms IS NULL")
+        .bind::<Text, _>(run_id.to_hex())
+        .get_result::<PrincipalIdRow>(&mut reopened)
+        .expect("active session inbox");
+    reopened.batch_execute("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('retirement-thread', 'note', 1)")
+        .expect("retirement thread");
+    for state in ["pending", "held", "leased"] {
+        let id = format!("retirement-{state}");
+        diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES (?, 'retirement-thread', ?, 'agent', 'note', 'body', 'digest', ?, 0, 1)")
+            .bind::<Text, _>(&id)
+            .bind::<Text, _>(&session.id)
+            .bind::<Text, _>(&id)
+            .execute(&mut reopened)
+            .expect("retirement message");
+        let lease_time = (state == "leased").then_some(WAITING_RESET_AT_MS);
+        let lease_owner = (state == "leased").then_some("owner");
+        diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, lease_owner, lease_fence, claimed_at_ms, leased_until_ms) SELECT ?, id, seq, ?, ?, ?, ?, ?, ? FROM bus_messages WHERE id = ?")
+            .bind::<Text, _>(format!("delivery-{state}"))
+            .bind::<Text, _>(&session.id)
+            .bind::<Text, _>(state)
+            .bind::<Nullable<Text>, _>(lease_owner)
+            .bind::<Nullable<BigInt>, _>(lease_time.map(|_| 1_i64))
+            .bind::<Nullable<BigInt>, _>(lease_time)
+            .bind::<Nullable<BigInt>, _>(lease_time)
+            .bind::<Text, _>(&id)
+            .execute(&mut reopened)
+            .expect("queued session delivery");
+    }
+    let queued: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE recipient_id = ? AND state IN ('pending', 'held', 'leased')")
+        .bind::<Text, _>(&session.id)
+        .get_result::<RowCount>(&mut reopened)
+        .expect("queued delivery population")
+        .count;
+    assert_eq!(queued, RETIRED_DELIVERY_COUNT);
+    let (mut failed, step) =
+        advance(&stored, RunState::Failed, RunStepKind::Reconcile, WAITING_STEP_SEQUENCE + 1);
+    failed.resume_session_id = None;
+    failed.run.waiting_reset_at_ms = None;
+    failed.run.failure = Some(RunFailure::Persistence);
+    AgentRunRepository::transition(&mut reopened, run_id, stored.run.revision, &failed, &step)
+        .expect("retire session");
+    let retired: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals WHERE run_id = ? AND kind = 'agent_session' AND retired_at_ms IS NOT NULL")
+        .bind::<Text, _>(run_id.to_hex())
+        .get_result::<RowCount>(&mut reopened)
+        .expect("retired session population")
+        .count;
+    assert_eq!(retired, 1);
+    let resolved: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE recipient_id = ? AND state = 'refused' AND refusal_reason = 'recipient_retired' AND lease_owner IS NULL AND lease_fence IS NULL AND claimed_at_ms IS NULL AND leased_until_ms IS NULL")
+        .bind::<Text, _>(&session.id)
+        .get_result::<RowCount>(&mut reopened)
+        .expect("retained terminal receipts")
+        .count;
+    assert_eq!(resolved, RETIRED_DELIVERY_COUNT);
+    let history: i64 = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM bus_messages WHERE id LIKE 'retirement-%'",
+    )
+    .get_result::<RowCount>(&mut reopened)
+    .expect("message history")
+    .count;
+    assert_eq!(history, RETIRED_DELIVERY_COUNT);
+}
+
+#[test]
+fn agent_session_inbox_migration_88_backfills_without_resetting_modes() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, SESSION_INBOX_PREVIOUS_VERSION);
+    let run_id = AgentRunId::from_bytes([28; 16]).to_hex();
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group', ?, 'local_task', 'task', 'idle', 'direct_process', 0, 0, 'none', 1, 2, ?)")
+        .bind::<Text, _>(&run_id)
+        .bind::<Text, _>(REPOSITORY)
+        .bind::<Text, _>(RESUME_SESSION_ID)
+        .execute(&mut connection)
+        .expect("pre-migration session");
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, 1)")
+        .bind::<Text, _>(&run_id)
+        .bind::<Text, _>(&run_id)
+        .execute(&mut connection)
+        .expect("pre-migration run principal");
+    let applied = connection.run_pending_migrations(MIGRATIONS).expect("session inbox migrations");
+    assert!(applied.iter().any(|migration| migration.to_string() == LATEST_VERSION));
+    let active: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.session_id = ? AND p.kind = 'agent_session' AND p.retired_at_ms IS NULL AND m.mode = 'accept'")
+        .bind::<Text, _>(&run_id)
+        .bind::<Text, _>(RESUME_SESSION_ID)
+        .get_result::<RowCount>(&mut connection)
+        .expect("backfilled inbox population")
+        .count;
+    assert_eq!(active, 1);
+    let run_mailbox: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.kind = 'agent_run' AND m.mode = 'accept'")
+        .bind::<Text, _>(&run_id)
+        .get_result::<RowCount>(&mut connection)
+        .expect("backfilled run mailbox population")
+        .count;
+    assert_eq!(run_mailbox, 1);
+    diesel::sql_query("UPDATE bus_mailboxes SET mode = 'refuse' WHERE principal_id IN (SELECT id FROM bus_principals WHERE run_id = ? AND kind = 'agent_session')")
+        .bind::<Text, _>(&run_id)
+        .execute(&mut connection)
+        .expect("change persisted mode");
+    connection.revert_last_migration(MIGRATIONS).expect("revert session index");
+    let reapplied =
+        connection.run_pending_migrations(MIGRATIONS).expect("reapply session migration");
+    assert!(reapplied.iter().any(|migration| migration.to_string() == LATEST_VERSION));
+    let persisted: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals p JOIN bus_mailboxes m ON m.principal_id = p.id WHERE p.run_id = ? AND p.kind = 'agent_session' AND p.retired_at_ms IS NULL AND m.mode = 'refuse'")
+        .bind::<Text, _>(&run_id)
+        .get_result::<RowCount>(&mut connection)
+        .expect("persisted inbox population")
+        .count;
+    assert_eq!(persisted, 1);
+}
+
+#[test]
+fn pending_idle_wake_includes_only_the_current_session_inbox() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'idle', 'direct_process', 0, 0, 'none', 1, 1, 'session-one'); INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms) VALUES ('0123456789abcdef0123456789abcdef', 'agent_run', '0123456789abcdef0123456789abcdef', NULL, 1), ('current-session', 'agent_session', '0123456789abcdef0123456789abcdef', 'session-one', 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('wake-thread', 'note', 1); INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('wake-message', 'wake-thread', '0123456789abcdef0123456789abcdef', 'agent', 'note', 'wake', 'digest', 'wake-key', 0, 1); INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT 'session-wake-delivery', id, seq, 'current-session', 'pending' FROM bus_messages WHERE id = 'wake-message';")
+        .expect("session delivery population");
+    drop(connection);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
+    let run_id = AgentRunId::try_from(SESSION_WAKE_RUN_ID.to_owned()).expect("run id");
+    let pending =
+        runtime.block_on(store.pending_agent_run_inbox_wake(run_id, 0)).expect("pending wake");
+    assert_eq!(pending.as_deref(), Some(SESSION_WAKE_DELIVERY_ID));
+    let pending_signal = runtime
+        .block_on(store.pending_bus_delivery_sequences(SESSION_WAKE_RUN_ID.to_owned()))
+        .expect("pending signal");
+    assert!(!pending_signal.is_empty());
+    runtime.block_on(store.close()).expect("close store");
+    let mut connection = open_in(directory.path());
+    connection.batch_execute("UPDATE agent_runs SET resume_session_id = 'session-two' WHERE run_id = '0123456789abcdef0123456789abcdef'").expect("replace session");
+    drop(connection);
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("reopen store"));
+    let stale =
+        runtime.block_on(store.pending_agent_run_inbox_wake(run_id, 0)).expect("stale wake");
+    assert!(stale.is_none());
+    let stale_signal = runtime
+        .block_on(store.pending_bus_delivery_sequences(SESSION_WAKE_RUN_ID.to_owned()))
+        .expect("stale signal");
+    assert!(stale_signal.is_empty());
 }
 
 #[derive(QueryableByName)]
@@ -335,6 +485,12 @@ struct DetachedPrincipal {
 struct RowCount {
     #[diesel(sql_type = BigInt)]
     count: i64,
+}
+
+#[derive(QueryableByName)]
+struct PrincipalIdRow {
+    #[diesel(sql_type = Text)]
+    id: String,
 }
 
 fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {

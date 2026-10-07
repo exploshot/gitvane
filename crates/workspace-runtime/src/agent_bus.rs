@@ -3,9 +3,9 @@ use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::{
     BusConversationEntry, BusConversationPage, BusConversationReceipt, BusDelivery, BusDeliveryId,
-    BusDeliverySummary, BusMessage, BusMessageKind, BusPage, BusPageRequest, BusPrincipalId,
-    BusProvenance, BusReceipt, BusReviewBridge, BusSubscription, DeliveryState, MailboxMode,
-    SendBusMessageRequest,
+    BusDeliverySummary, BusMailbox, BusMessage, BusMessageKind, BusPage, BusPageRequest,
+    BusPrincipalId, BusPrincipalKind, BusProvenance, BusReceipt, BusReviewBridge, BusSubscription,
+    DeliveryState, MailboxMode, SendBusMessageRequest,
 };
 use specta::Type;
 use std::collections::{BTreeSet, HashMap};
@@ -39,6 +39,7 @@ const BUS_ID_BYTES: usize = 16;
 const MAILBOX_REFUSAL_REASON: &str = "mailbox_refused";
 const INITIAL_REVISION: u64 = 0;
 const INITIAL_SUBSCRIPTION_ID: u64 = 0;
+const BUS_PAGE_PROBE: u32 = 1;
 
 struct BusSignals {
     next_subscription_id: u64,
@@ -70,6 +71,7 @@ pub struct BusService {
     signals: Arc<Mutex<BusSignals>>,
     overlap_changes: Arc<watch::Sender<Option<OverlapGenerationChanged>>>,
     gui_human: Arc<Mutex<Option<BusPrincipalId>>>,
+    gui_receipt_changes: watch::Sender<u64>,
 }
 
 impl BusService {
@@ -88,12 +90,14 @@ impl BusService {
 
     fn clocked(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
         let (overlap_changes, _) = watch::channel(None);
+        let gui_receipt_changes = store.receipt_changes();
         Self {
             store: Arc::new(store),
             clock,
             signals: Arc::new(Mutex::new(BusSignals::new())),
             overlap_changes: Arc::new(overlap_changes),
             gui_human: Arc::new(Mutex::new(None)),
+            gui_receipt_changes,
         }
     }
 
@@ -147,12 +151,53 @@ impl BusService {
     }
 
     pub async fn gui_mailbox_mode(&self) -> Result<MailboxMode> {
-        match self.store.mailbox_mode(self.gui_human()?.0).await?.as_str() {
-            "accept" => Ok(MailboxMode::Accept),
-            "hold" => Ok(MailboxMode::Hold),
-            "refuse" => Ok(MailboxMode::Refuse),
-            _ => Err(storage_error()),
+        mailbox_mode(&self.store.mailbox_mode(self.gui_human()?.0).await?)
+    }
+
+    pub async fn run_mailboxes(&self, run_id: AgentRunId) -> Result<Vec<BusMailbox>> {
+        self.store
+            .run_mailboxes(self.gui_human()?.0, run_id.to_hex())
+            .await?
+            .into_iter()
+            .map(|row| {
+                let kind = match row.kind.as_str() {
+                    "agent_run" => BusPrincipalKind::AgentRun,
+                    "agent_session" => BusPrincipalKind::AgentSession,
+                    _ => return Err(storage_error()),
+                };
+                Ok(BusMailbox {
+                    principal_id: BusPrincipalId(row.principal_id),
+                    kind,
+                    mode: mailbox_mode(&row.mode)?,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn set_run_mailbox_mode(
+        &self,
+        run_id: AgentRunId,
+        principal: BusPrincipalId,
+        mode: MailboxMode,
+    ) -> Result<()> {
+        if !self
+            .run_mailboxes(run_id)
+            .await?
+            .iter()
+            .any(|mailbox| mailbox.principal_id == principal)
+        {
+            return Err(reject(AgentBusRejection::GrantDenied));
         }
+        self.store
+            .set_run_mailbox_mode(
+                self.gui_human()?.0,
+                run_id.to_hex(),
+                principal.0.clone(),
+                mode_name(mode).to_owned(),
+                self.clock.now_ms()?,
+            )
+            .await?;
+        self.notify_with_run(&principal.0).await
     }
 
     pub async fn read_gui_delivery(&self, delivery_id: BusDeliveryId) -> Result<BusDelivery> {
@@ -242,7 +287,7 @@ impl BusService {
             .await?;
         if !outcome.duplicate {
             for recipient in notified {
-                self.notify(&recipient)?;
+                self.notify_with_run(&recipient).await?;
             }
         }
         Ok(outcome)
@@ -270,6 +315,44 @@ impl BusService {
         }
         self.notify_gui_if_registered()?;
         Ok(claimed)
+    }
+
+    pub async fn run_inbox_page(
+        &self,
+        run_id: AgentRunId,
+        owner_instance: String,
+        fence: u64,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<BusPage> {
+        validate_page(&BusPageRequest {
+            recipient: BusPrincipalId(run_id.to_hex()),
+            after_seq,
+            limit,
+        })?;
+        let rows = self
+            .store
+            .run_bus_page(run_id.to_hex(), owner_instance, fence, after_seq, limit + BUS_PAGE_PROBE)
+            .await?;
+        run_page_from_rows(rows, after_seq, limit)
+    }
+
+    pub async fn run_inbox_delivery_recipient(
+        &self,
+        run_id: AgentRunId,
+        owner_instance: String,
+        fence: u64,
+        delivery_id: &BusDeliveryId,
+    ) -> Result<BusPrincipalId> {
+        self.store
+            .run_inbox_delivery_recipient(
+                run_id.to_hex(),
+                owner_instance,
+                fence,
+                delivery_id.0.clone(),
+            )
+            .await
+            .map(BusPrincipalId)
     }
 
     pub async fn delivery_body_bytes(
@@ -306,9 +389,10 @@ impl BusService {
         human: BusPrincipalId,
         delivery_id: BusDeliveryId,
     ) -> Result<bool> {
-        let released = self.store.release_held_bus_delivery(human.0, delivery_id.0).await?;
+        let released =
+            self.store.release_held_bus_delivery(human.0, delivery_id.0, None, None).await?;
         if let Some(recipient) = &released {
-            self.notify(recipient)?;
+            self.notify_with_run(recipient).await?;
         }
         Ok(released.is_some())
     }
@@ -319,21 +403,16 @@ impl BusService {
         principal: BusPrincipalId,
         mode: MailboxMode,
     ) -> Result<()> {
-        let mode = match mode {
-            MailboxMode::Accept => "accept",
-            MailboxMode::Hold => "hold",
-            MailboxMode::Refuse => "refuse",
-        };
         self.store
             .set_bus_mailbox_mode(
                 human.0,
                 principal.0.clone(),
-                mode.to_owned(),
+                mode_name(mode).to_owned(),
                 BUS_DEFAULT_PENDING_CAP,
                 self.clock.now_ms()?,
             )
             .await?;
-        self.notify(&principal.0)
+        self.notify_with_run(&principal.0).await
     }
 
     pub async fn grant_thread_by_human(
@@ -417,12 +496,52 @@ impl BusService {
         page_from_rows(rows, request.after_seq, request.limit)
     }
 
+    pub async fn held_run_page(
+        &self,
+        run_id: AgentRunId,
+        request: BusPageRequest,
+    ) -> Result<BusPage> {
+        validate_page(&request)?;
+        let rows = self
+            .store
+            .held_run_bus_page(
+                self.gui_human()?.0,
+                run_id.to_hex(),
+                request.recipient.0,
+                request.after_seq,
+                request.limit + BUS_PAGE_PROBE,
+            )
+            .await?;
+        page_from_rows(rows, request.after_seq, request.limit)
+    }
+
+    pub async fn release_held_run_delivery(
+        &self,
+        run_id: AgentRunId,
+        principal: BusPrincipalId,
+        delivery_id: BusDeliveryId,
+    ) -> Result<bool> {
+        let released = self
+            .store
+            .release_held_bus_delivery(
+                self.gui_human()?.0,
+                delivery_id.0,
+                Some(principal.0),
+                Some(run_id.to_hex()),
+            )
+            .await?;
+        if let Some(recipient) = &released {
+            self.notify_with_run(recipient).await?;
+        }
+        Ok(released.is_some())
+    }
+
     pub async fn sweep_retention(&self) -> Result<u32> {
         let cutoff_ms =
             self.clock.now_ms()?.checked_sub(BUS_RETENTION_MS).ok_or_else(storage_error)?;
         let swept = self.store.sweep_bus_retention(cutoff_ms).await?;
         for recipient in &swept.recipients {
-            self.notify(recipient)?;
+            self.notify_with_run(recipient).await?;
         }
         Ok(swept.deleted)
     }
@@ -458,6 +577,8 @@ impl BusService {
         if recipient.0.is_empty() || recipient.0.len() > BUS_MAX_ID_BYTES || after_seq < 0 {
             return Err(reject(AgentBusRejection::InvalidReference));
         }
+        let is_gui =
+            self.gui_human.lock().map_err(|_| storage_error())?.as_ref() == Some(&recipient);
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
         if signals.subscriptions.len() >= BUS_MAX_LIVE_SUBSCRIPTIONS {
             return Err(reject(AgentBusRejection::SubscriptionCapacity));
@@ -471,7 +592,12 @@ impl BusService {
             signals.next_subscription_id.checked_add(1).ok_or_else(storage_error)?;
         let subscription_id = signals.next_subscription_id;
         let entry = signals.recipients.entry(recipient.0.clone()).or_insert_with(|| {
-            RecipientSignal { revision: watch::channel(INITIAL_REVISION).0, subscribers: 0 }
+            let revision = if is_gui {
+                self.gui_receipt_changes.clone()
+            } else {
+                watch::channel(INITIAL_REVISION).0
+            };
+            RecipientSignal { revision, subscribers: 0 }
         });
         entry.subscribers = entry.subscribers.checked_add(1).ok_or_else(storage_error)?;
         let changes = entry.revision.subscribe();
@@ -535,8 +661,24 @@ impl BusService {
     fn notify(&self, recipient: &str) -> Result<()> {
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
         if let Some(signal) = signals.recipients.get_mut(recipient) {
-            let next = signal.revision.borrow().checked_add(1).ok_or_else(storage_error)?;
-            signal.revision.send_replace(next);
+            if !signal.revision.send_if_modified(|revision| {
+                if let Some(next) = revision.checked_add(1) {
+                    *revision = next;
+                    true
+                } else {
+                    false
+                }
+            }) {
+                return Err(storage_error());
+            }
+        }
+        Ok(())
+    }
+
+    async fn notify_with_run(&self, recipient: &str) -> Result<()> {
+        self.notify(recipient)?;
+        if let Some(run_id) = self.store.current_session_run_id(recipient.to_owned()).await? {
+            self.notify(&run_id)?;
         }
         Ok(())
     }
@@ -558,6 +700,23 @@ impl BusService {
                 return Ok(total);
             }
         }
+    }
+}
+
+fn mailbox_mode(mode: &str) -> Result<MailboxMode> {
+    match mode {
+        "accept" => Ok(MailboxMode::Accept),
+        "hold" => Ok(MailboxMode::Hold),
+        "refuse" => Ok(MailboxMode::Refuse),
+        _ => Err(storage_error()),
+    }
+}
+
+fn mode_name(mode: MailboxMode) -> &'static str {
+    match mode {
+        MailboxMode::Accept => "accept",
+        MailboxMode::Hold => "hold",
+        MailboxMode::Refuse => "refuse",
     }
 }
 
@@ -700,6 +859,27 @@ fn page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -> Re
         })
         .collect::<Result<_>>()?;
     Ok(BusPage { rows, next_seq, has_more })
+}
+
+fn run_page_from_rows(rows: Vec<StoredBusPageRow>, after_seq: i64, limit: u32) -> Result<BusPage> {
+    let mut page_len = 0;
+    let mut sequence_count = 0;
+    let mut previous_seq = None;
+    for row in &rows {
+        if previous_seq != Some(row.seq) {
+            if sequence_count == limit {
+                break;
+            }
+            sequence_count += 1;
+            previous_seq = Some(row.seq);
+        }
+        page_len += 1;
+    }
+    let has_more = page_len < rows.len();
+    let page_limit = u32::try_from(page_len).map_err(|_| storage_error())?;
+    let mut page = page_from_rows(rows, after_seq, page_limit)?;
+    page.has_more = has_more;
+    Ok(page)
 }
 
 fn conversation_page_from_rows(

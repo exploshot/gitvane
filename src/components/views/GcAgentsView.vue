@@ -9,6 +9,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcAgentRunRow from '@/components/molecules/GcAgentRunRow.vue'
 import GcAgentToolingPanel from '@/components/organisms/GcAgentToolingPanel.vue'
 import GcAgentBusPanel from '@/components/organisms/GcAgentBusPanel.vue'
+import GcAgentMailboxControl from '@/components/organisms/GcAgentMailboxControl.vue'
 import GcAgentHistoryPanel from '@/components/organisms/GcAgentHistoryPanel.vue'
 import {
   AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES, AGENT_AUTHOR_RUN_ID_PATTERN,
@@ -941,6 +942,12 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 data-ui="agent-workspace.messages"
               >
                 <GcAgentBusPanel :principal-id="busPrincipalId ?? null" />
+                <GcAgentMailboxControl
+                  v-if="selectedRun !== null"
+                  :key="selectedRun.runId"
+                  :run-id="selectedRun.runId"
+                  :run-revision="selectedRun.revision"
+                />
               </div>
               <GcAgentToolingPanel
                 v-if="detailTab === 'tools' && selectedRun !== null && repository.repoPath !== null"

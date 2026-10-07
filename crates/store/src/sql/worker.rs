@@ -20,7 +20,7 @@ use shared_types::{
     SetReviewNodesExpandedRequest, ViewerTeams,
 };
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::secure_fs::{
     create_private_directory, create_private_staging_file, restrict_existing_file,
@@ -28,9 +28,9 @@ use crate::secure_fs::{
 use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::bus::{
     self, BusClock, StoredBusAck, StoredBusClaim, StoredBusConversationRow, StoredBusDelivery,
-    StoredBusPageRow, StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend,
-    StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest,
-    SystemBusClock,
+    StoredBusMailbox, StoredBusPageRow, StoredBusRetentionOutcome, StoredBusRunPrincipal,
+    StoredBusSend, StoredBusSendContext, StoredBusSendDecision, StoredBusSendOutcome,
+    StoredBusSendRequest, SystemBusClock,
 };
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
@@ -186,6 +186,7 @@ pub struct SqlStore {
     bus_enabled: bool,
     queued: Arc<AtomicU32>,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
+    bus_receipt_changes: watch::Sender<u64>,
     #[cfg(feature = "test-support")]
     dispatched_round_trips: AtomicU64,
     #[cfg(feature = "test-support")]
@@ -350,6 +351,7 @@ fn start_store(
     gui_owner_lock: Option<GuiOwnerLock>,
 ) -> Result<SqlStore> {
     let (sender, receiver) = mpsc::channel::<Job>(SQL_WORKER_QUEUE_CAPACITY as usize);
+    let (bus_receipt_changes, _) = watch::channel(0);
     let worker = spawn_worker(
         receiver,
         WorkerState {
@@ -367,6 +369,7 @@ fn start_store(
         bus_enabled: matches!(schema_policy, SchemaPolicy::Migrate),
         queued: Arc::new(AtomicU32::new(0)),
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
+        bus_receipt_changes,
         #[cfg(feature = "test-support")]
         dispatched_round_trips: AtomicU64::new(0),
         #[cfg(feature = "test-support")]
@@ -401,6 +404,10 @@ impl Drop for SqlStore {
 }
 
 impl GuiBusStore {
+    pub fn receipt_changes(&self) -> watch::Sender<u64> {
+        self.store.bus_receipt_changes.clone()
+    }
+
     pub async fn register_gui_human(&self) -> Result<String> {
         let now_ms = self.clock.now_ms()?;
         self.store
@@ -423,6 +430,16 @@ impl GuiBusStore {
 
     pub async fn mailbox_mode(&self, human_id: String) -> Result<String> {
         self.store.with_state(move |state| bus::mailbox_mode(state.connection()?, &human_id)).await
+    }
+
+    pub async fn run_mailboxes(
+        &self,
+        human_id: String,
+        run_id: String,
+    ) -> Result<Vec<StoredBusMailbox>> {
+        self.store
+            .with_state(move |state| bus::run_mailboxes(state.connection()?, &human_id, &run_id))
+            .await
     }
 
     pub async fn ack_gui_delivery(
@@ -488,6 +505,56 @@ impl GuiBusStore {
     ) -> Result<StoredBusRunPrincipal> {
         self.store
             .with_state(move |state| bus::bind_run_principal(state.connection()?, &run_id, fence))
+            .await
+    }
+
+    pub async fn run_bus_page(
+        &self,
+        run_id: String,
+        owner_instance: String,
+        fence: u64,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusPageRow>> {
+        self.store
+            .with_state(move |state| {
+                bus::run_bus_page(
+                    state.connection()?,
+                    &run_id,
+                    &owner_instance,
+                    fence,
+                    after_seq,
+                    limit,
+                )
+            })
+            .await
+    }
+
+    pub async fn run_inbox_delivery_recipient(
+        &self,
+        run_id: String,
+        owner_instance: String,
+        fence: u64,
+        delivery_id: String,
+    ) -> Result<String> {
+        self.store
+            .with_state(move |state| {
+                bus::run_inbox_delivery_recipient(
+                    state.connection()?,
+                    &run_id,
+                    &owner_instance,
+                    fence,
+                    &delivery_id,
+                )
+            })
+            .await
+    }
+
+    pub async fn current_session_run_id(&self, recipient_id: String) -> Result<Option<String>> {
+        self.store
+            .with_state(move |state| {
+                bus::current_session_run_id(state.connection()?, &recipient_id)
+            })
             .await
     }
 
@@ -612,14 +679,44 @@ impl GuiBusStore {
             .await
     }
 
+    pub async fn held_run_bus_page(
+        &self,
+        human_id: String,
+        run_id: String,
+        recipient_id: String,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusPageRow>> {
+        self.store
+            .with_state(move |state| {
+                bus::held_run_bus_page(
+                    state.connection()?,
+                    &human_id,
+                    &run_id,
+                    &recipient_id,
+                    after_seq,
+                    limit,
+                )
+            })
+            .await
+    }
+
     pub async fn release_held_bus_delivery(
         &self,
         human_id: String,
         delivery_id: String,
+        recipient_id: Option<String>,
+        run_id: Option<String>,
     ) -> Result<Option<String>> {
         self.store
             .with_state(move |state| {
-                bus::release_held_bus_delivery(state.connection()?, &human_id, &delivery_id)
+                bus::release_held_bus_delivery(
+                    state.connection()?,
+                    &human_id,
+                    &delivery_id,
+                    recipient_id.as_deref(),
+                    run_id.as_deref(),
+                )
             })
             .await
     }
@@ -646,6 +743,28 @@ impl GuiBusStore {
                     &principal_id,
                     &mode,
                     pending_cap,
+                    changed_at_ms,
+                )
+            })
+            .await
+    }
+
+    pub async fn set_run_mailbox_mode(
+        &self,
+        human_id: String,
+        run_id: String,
+        principal_id: String,
+        mode: String,
+        changed_at_ms: i64,
+    ) -> Result<()> {
+        self.store
+            .with_state(move |state| {
+                bus::set_run_mailbox_mode(
+                    state.connection()?,
+                    &human_id,
+                    &run_id,
+                    &principal_id,
+                    &mode,
                     changed_at_ms,
                 )
             })
@@ -682,6 +801,25 @@ impl SqlStore {
 
     pub fn pull_request_inbox_lock(&self) -> crate::PullRequestInboxLock {
         crate::PullRequestInboxLock::new(self.path.clone())
+    }
+
+    pub(crate) fn notify_bus_receipt_changes(&self) -> Result<()> {
+        if self.bus_receipt_changes.send_if_modified(|revision| {
+            if let Some(next) = revision.checked_add(1) {
+                *revision = next;
+                true
+            } else {
+                false
+            }
+        }) {
+            Ok(())
+        } else {
+            Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                "bus receipt revision exhausted",
+            ))
+        }
     }
 
     pub fn bus(self: &Arc<Self>) -> Result<GuiBusStore> {

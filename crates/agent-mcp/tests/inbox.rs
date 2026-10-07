@@ -156,7 +156,7 @@ fn grant(value: &str) -> RunToolGrant {
 fn fixture() -> Fixture {
     let directory = TempDir::new().expect("temporary directory");
     let mut connection = open_migrated(&sql_database_path(directory.path())).expect("migrate");
-    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'queued', 'micro_vm', 0, 0, 'active', 1, 1), ('fedcba9876543210fedcba9876543210', 'group', 'repo', 'local_task', 'task', 'queued', 'micro_vm', 0, 0, 'active', 1, 1); INSERT INTO bus_principals (id, kind, run_id, owner_instance, owner_fence, created_at_ms) VALUES ('0123456789abcdef0123456789abcdef', 'agent_run', '0123456789abcdef0123456789abcdef', 'owner', 1, 1), ('fedcba9876543210fedcba9876543210', 'agent_run', 'fedcba9876543210fedcba9876543210', 'owner', 1, 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('thread', 'note', 1);").expect("seed bus");
+    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, lease_id, lease_fence, owner_instance_id, disposition, created_at_ms, updated_at_ms) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'lease', 1, 'owner', 'active', 1, 1), ('fedcba9876543210fedcba9876543210', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'lease', 1, 'owner', 'active', 1, 1); INSERT INTO bus_principals (id, kind, run_id, owner_instance, owner_fence, created_at_ms) VALUES ('0123456789abcdef0123456789abcdef', 'agent_run', '0123456789abcdef0123456789abcdef', 'owner', 1, 1), ('fedcba9876543210fedcba9876543210', 'agent_run', 'fedcba9876543210fedcba9876543210', 'owner', 1, 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('thread', 'note', 1);").expect("seed bus");
     let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
     let bus = BusService::new(store.bus().expect("bus"));
     let broker = Arc::new(ToolBroker::new(FakeSource, DEADLINE).expect("broker"));
@@ -286,6 +286,98 @@ async fn inbox_send_read_ack_and_page_use_own_principal() {
         .expect("ack");
     assert_eq!(receipt["state"], "acked");
     assert_eq!(receipt["deliveryId"], delivery_id);
+}
+
+#[tokio::test]
+async fn session_inbox_is_listed_signaled_read_and_acked_by_its_run() {
+    const SESSION_PRINCIPAL: &str = "session-principal";
+    let fixture = fixture();
+    let mut connection =
+        open_migrated(&sql_database_path(fixture._directory.path())).expect("database");
+    connection.batch_execute("UPDATE agent_runs SET resume_session_id = 'session-one' WHERE run_id = '0123456789abcdef0123456789abcdef'; INSERT INTO bus_principals (id, kind, run_id, session_id, owner_instance, owner_fence, created_at_ms) VALUES ('session-principal', 'agent_session', '0123456789abcdef0123456789abcdef', 'session-one', 'owner', 1, 1); INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES ('session-principal', 'accept', 50, 1);")
+        .expect("active session inbox");
+    let mut doorbell = fixture.inbox.doorbell(&grant(RUN_HEX)).await.expect("doorbell");
+    send(&fixture.inbox, "session-message", SESSION_PRINCIPAL, HOSTILE)
+        .await
+        .expect("send to session");
+    tokio::time::timeout(DEADLINE, doorbell.changed())
+        .await
+        .expect("doorbell signal")
+        .expect("doorbell change");
+    send(&fixture.inbox, "run-message", RUN_HEX, "run inbox").await.expect("send to run");
+    let page = fixture
+        .inbox
+        .execute(
+            &grant(RUN_HEX),
+            BusMcpTool::InboxList,
+            json!({"after_seq":0,"limit":EXPECTED_MESSAGES}),
+        )
+        .await
+        .expect("combined inbox");
+    let rows = page["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), EXPECTED_MESSAGES);
+    assert_eq!(page["hasMore"], false);
+    let first_page = fixture
+        .inbox
+        .execute(&grant(RUN_HEX), BusMcpTool::InboxList, json!({"after_seq":0,"limit":FIRST_PAGE}))
+        .await
+        .expect("first combined page");
+    assert_eq!(first_page["hasMore"], true);
+    let next_seq = first_page["nextSeq"].as_i64().expect("combined cursor");
+    let second_page = fixture
+        .inbox
+        .execute(
+            &grant(RUN_HEX),
+            BusMcpTool::InboxList,
+            json!({"after_seq":next_seq,"limit":FIRST_PAGE}),
+        )
+        .await
+        .expect("second combined page");
+    assert_eq!(second_page["rows"].as_array().expect("second rows").len(), FIRST_PAGE as usize);
+    assert_eq!(second_page["hasMore"], false);
+    let delivery_id = rows[0]["id"].as_str().expect("session delivery id");
+    let delivery = fixture
+        .inbox
+        .execute(&grant(RUN_HEX), BusMcpTool::InboxRead, json!({"delivery_id":delivery_id}))
+        .await
+        .expect("read session delivery");
+    assert_eq!(delivery["recipient"], SESSION_PRINCIPAL);
+    assert_eq!(delivery["message"]["body"], HOSTILE);
+    let generation = delivery["claimGeneration"].as_u64().expect("claim generation");
+    let receipt = fixture
+        .inbox
+        .execute(
+            &grant(RUN_HEX),
+            BusMcpTool::InboxAck,
+            json!({"delivery_id":delivery_id,"claim_generation":generation}),
+        )
+        .await
+        .expect("ack session delivery");
+    assert_eq!(receipt["state"], "acked");
+    send(&fixture.inbox, "later-session-message", SESSION_PRINCIPAL, "later message")
+        .await
+        .expect("later session delivery");
+    connection.batch_execute("UPDATE agent_runs SET resume_session_id = 'session-two' WHERE run_id = '0123456789abcdef0123456789abcdef'").expect("replace session");
+    let retired = fixture
+        .inbox
+        .execute(
+            &grant(RUN_HEX),
+            BusMcpTool::InboxList,
+            json!({"after_seq":0,"limit":EXPECTED_MESSAGES}),
+        )
+        .await
+        .expect("current inbox only");
+    assert_eq!(retired["rows"].as_array().expect("rows").len(), 1);
+    let stale = fixture
+        .inbox
+        .execute(&grant(RUN_HEX), BusMcpTool::InboxRead, json!({"delivery_id":delivery_id}))
+        .await;
+    assert!(matches!(stale, Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference })));
+    let stale_claim = fixture
+        .bus
+        .claim(BusPrincipalId(SESSION_PRINCIPAL.to_owned()), OWNER.to_owned(), FENCE, None)
+        .await;
+    assert!(matches!(stale_claim, Err(Error::AgentBus { reason: AgentBusRejection::LeaseLost })));
 }
 
 #[tokio::test]

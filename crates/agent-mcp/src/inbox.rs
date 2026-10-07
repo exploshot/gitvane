@@ -2,9 +2,9 @@ use crate::broker::{ToolBroker, ToolReadSource};
 use serde_json::{Value, json};
 use shared_errors::{AgentBusRejection, AgentToolingRejection, Error, Result};
 use shared_types::agent_bus::{
-    BusDelivery, BusDeliveryId, BusMcpTool, BusMessage, BusPageRequest, BusPrincipalId, BusReceipt,
-    DeliveryState, McpInboxAckRequest, McpInboxListRequest, McpInboxReadRequest,
-    McpMessageSendRequest, McpMessageSendResponse, SendBusMessageRequest,
+    BusDelivery, BusDeliveryId, BusMcpTool, BusMessage, BusPrincipalId, BusReceipt, DeliveryState,
+    McpInboxAckRequest, McpInboxListRequest, McpInboxReadRequest, McpMessageSendRequest,
+    McpMessageSendResponse, SendBusMessageRequest,
 };
 use shared_types::agent_tooling::RunToolGrant;
 use std::sync::Arc;
@@ -133,22 +133,30 @@ impl<S: ToolReadSource> BusInbox<S> {
                 }
                 encode(
                     self.bus
-                        .page(
-                            principal.clone(),
-                            BusPageRequest {
-                                recipient: principal,
-                                after_seq: request.after_seq,
-                                limit: request.limit,
-                            },
+                        .run_inbox_page(
+                            grant.run_id(),
+                            self.binding.owner_instance.clone(),
+                            grant.fence(),
+                            request.after_seq,
+                            request.limit,
                         )
                         .await?,
                 )
             }
             BusMcpTool::InboxRead => {
                 let request: McpInboxReadRequest = decode(arguments)?;
+                let recipient = self
+                    .bus
+                    .run_inbox_delivery_recipient(
+                        grant.run_id(),
+                        self.binding.owner_instance.clone(),
+                        grant.fence(),
+                        &request.delivery_id,
+                    )
+                    .await?;
                 if self
                     .bus
-                    .delivery_body_bytes(principal.clone(), request.delivery_id.clone())
+                    .delivery_body_bytes(recipient.clone(), request.delivery_id.clone())
                     .await?
                     > MCP_MESSAGE_MAX_BODY_BYTES
                 {
@@ -157,7 +165,7 @@ impl<S: ToolReadSource> BusInbox<S> {
                 let delivery = self
                     .bus
                     .claim(
-                        principal.clone(),
+                        recipient.clone(),
                         self.binding.owner_instance.clone(),
                         grant.fence(),
                         Some(request.delivery_id),
@@ -179,7 +187,7 @@ impl<S: ToolReadSource> BusInbox<S> {
                         body: delivery.body,
                         sent_at_ms: delivery.sent_at_ms,
                     },
-                    recipient: principal,
+                    recipient,
                     state: DeliveryState::Leased,
                     attempts: delivery.attempts,
                     claim_generation: delivery.claim_generation,
@@ -189,9 +197,18 @@ impl<S: ToolReadSource> BusInbox<S> {
             }
             BusMcpTool::InboxAck => {
                 let request: McpInboxAckRequest = decode(arguments)?;
+                let recipient = self
+                    .bus
+                    .run_inbox_delivery_recipient(
+                        grant.run_id(),
+                        self.binding.owner_instance.clone(),
+                        grant.fence(),
+                        &request.delivery_id,
+                    )
+                    .await?;
                 self.bus
                     .ack(
-                        principal,
+                        recipient,
                         self.binding.owner_instance.clone(),
                         grant.fence(),
                         request.delivery_id.clone(),

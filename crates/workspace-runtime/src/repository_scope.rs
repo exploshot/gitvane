@@ -23,9 +23,6 @@ const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
 const REPOSITORY_IDENTITY_OPERATION: &str = "repository_identity";
 
-const REPOSITORY_IDENTITY_CHANGED: &str =
-    "repository identity changed while the Git operation was queued";
-
 pub fn repository_identity_from_directory(
     path: &Path,
 ) -> shared_errors::Result<RepositoryIdentity> {
@@ -891,6 +888,24 @@ impl RepositoryAdmission {
 }
 
 impl RepositoryScope {
+    pub fn with_valid_admission<T>(
+        &self,
+        admission: &RepositoryAdmission,
+        operation: impl FnOnce() -> shared_errors::Result<T>,
+    ) -> shared_errors::Result<T> {
+        self.validate_repository_admission(admission)?;
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        let current = entries.entries.get(&admission.grant.identity);
+        if !current.is_some_and(|entry| {
+            entry.generation == admission.grant.generation
+                && entry.entry.granted == admission.grant.source
+                && entry.granted_common == admission.grant.granted_common
+        }) {
+            return Err(refuse_repository(&admission.local));
+        }
+        operation()
+    }
+
     pub fn admit(&self, path: &Path) -> shared_errors::Result<RepositoryAdmission> {
         let grant = match self.authorize_repository(path) {
             Ok(grant) => grant,
@@ -973,8 +988,8 @@ impl RepositoryScope {
             || metadata != admission.metadata
             || directory_identity != admission.directory_identity
         {
-            return Err(shared_errors::Error::Validation {
-                reason: REPOSITORY_IDENTITY_CHANGED.to_owned(),
+            return Err(shared_errors::Error::RepositoryPathUnavailable {
+                path: admission.local.clone(),
             });
         }
         Ok(())

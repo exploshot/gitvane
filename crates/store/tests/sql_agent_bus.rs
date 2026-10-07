@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use store::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
-    GuiBusStore, StoredBusAck, StoredBusClaim, StoredBusRecipient, StoredBusSend,
-    open_app_sql_store, open_cli_bus_sql_store, open_migrated, open_peer_sql_store,
+    GuiBusStore, StoredBusAck, StoredBusClaim, StoredBusRecipient, StoredBusRefusalKind,
+    StoredBusSend, open_app_sql_store, open_cli_bus_sql_store, open_migrated, open_peer_sql_store,
     sql_database_path,
 };
 use tempfile::TempDir;
@@ -78,6 +78,203 @@ const RETENTION_INITIAL_ACKED_COUNT: i64 =
     RETENTION_INITIAL_BATCHES * BUS_RETENTION_BATCH_SIZE as i64 - EXPECTED_ONE;
 const RETENTION_STREAM_BATCHES: i64 = 3;
 const PAGE_OPERATION: &str = "store_bus_page";
+const HELD_SESSION_ID: &str = "held-session";
+const HELD_SESSION_CLI_ID: &str = "session-current";
+const PRE_SESSION_INBOX_MIGRATION_VERSION: &str = "00000000000087";
+const SESSION_INBOX_MIGRATION_VERSION: &str = "00000000000088";
+const MIGRATED_SESSION_ID: &str = "resumed-session";
+const MIGRATED_MESSAGE_ID: &str = "migrated-session-message";
+const MIGRATED_DELIVERY_ID: &str = "migrated-session-delivery";
+const MIGRATED_MAILBOXES: i64 = 2;
+const RETENTION_CURSOR_SINGLETON: i32 = 1;
+
+#[derive(QueryableByName)]
+struct SessionOwnerRow {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    id: String,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+    owner_instance: Option<String>,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    owner_fence: i64,
+}
+
+#[test]
+fn session_inbox_migration_binds_running_resumed_run_owner_for_listing_and_claiming() {
+    use diesel_migrations::MigrationHarness;
+
+    let directory = scratch();
+    let mut connection = open(&directory);
+    crate::sql_support::revert_after(&mut connection, PRE_SESSION_INBOX_MIGRATION_VERSION);
+    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, lease_id, lease_fence, owner_instance_id, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'lease', 1, 'owner-a', 'active', 1, 1, 'resumed-session'); INSERT INTO bus_principals (id, kind, run_id, owner_instance, owner_fence, created_at_ms) VALUES ('0123456789abcdef0123456789abcdef', 'agent_run', '0123456789abcdef0123456789abcdef', 'owner-a', 1, 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('migration-thread', 'note', 1);")
+        .expect("running resumed run before migration");
+    assert_eq!(table_count(&mut connection, "agent_runs"), EXPECTED_ONE);
+    assert_eq!(table_count(&mut connection, "bus_principals"), EXPECTED_ONE);
+
+    let applied =
+        connection.run_next_migration(store::MIGRATIONS).expect("session inbox migration");
+    assert_eq!(applied.to_string(), SESSION_INBOX_MIGRATION_VERSION);
+    let principal: SessionOwnerRow = diesel::sql_query("SELECT id, owner_instance, owner_fence FROM bus_principals WHERE kind = 'agent_session' AND run_id = ? AND session_id = ?")
+        .bind::<diesel::sql_types::Text, _>(MCP_RUN_ID)
+        .bind::<diesel::sql_types::Text, _>(MIGRATED_SESSION_ID)
+        .get_result(&mut connection)
+        .expect("backfilled session principal");
+    assert_eq!(principal.owner_instance.as_deref(), Some(OWNER_A));
+    assert_eq!(principal.owner_fence, OWNER_FENCE as i64);
+    assert_eq!(table_count(&mut connection, "bus_mailboxes"), MIGRATED_MAILBOXES);
+
+    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('migrated-session-message', 'migration-thread', ?, 'agent', 'note', 'body', 'digest', 'migrated-session-key', 0, 1)")
+        .bind::<diesel::sql_types::Text, _>(MCP_RUN_ID)
+        .execute(&mut connection)
+        .expect("message for migrated session");
+    diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT ?, id, seq, ?, 'pending' FROM bus_messages WHERE id = 'migrated-session-message'")
+        .bind::<diesel::sql_types::Text, _>(MIGRATED_DELIVERY_ID)
+        .bind::<diesel::sql_types::Text, _>(&principal.id)
+        .execute(&mut connection)
+        .expect("delivery for migrated session");
+    assert_eq!(table_count(&mut connection, "bus_deliveries"), EXPECTED_ONE);
+
+    let bus = worker(&directory, &Arc::new(TestClock::new(BASE_TIME)));
+    let runtime = runtime();
+    let page = runtime
+        .block_on(bus.run_bus_page(MCP_RUN_ID.to_owned(), OWNER_A.to_owned(), OWNER_FENCE, 0, 1))
+        .expect("running resumed run inbox page");
+    assert_eq!(page.len(), EXPECTED_ONE as usize);
+    assert_eq!(page[0].delivery_id, MIGRATED_DELIVERY_ID);
+    let recipient = runtime
+        .block_on(bus.run_inbox_delivery_recipient(
+            MCP_RUN_ID.to_owned(),
+            OWNER_A.to_owned(),
+            OWNER_FENCE,
+            MIGRATED_DELIVERY_ID.to_owned(),
+        ))
+        .expect("running resumed run delivery recipient");
+    assert_eq!(recipient, principal.id);
+    let claimed = runtime
+        .block_on(bus.claim_bus_delivery(claim(&recipient, OWNER_A)))
+        .expect("claim migrated session delivery")
+        .expect("migrated session delivery exists");
+    assert_eq!(claimed.delivery_id, MIGRATED_DELIVERY_ID);
+    diesel::sql_query("UPDATE bus_retention_cursor SET receipt_message_id = ?, receipt_phase = ? WHERE singleton = ?")
+        .bind::<Text, _>(MIGRATED_MESSAGE_ID)
+        .bind::<Text, _>(RETENTION_DELETE_PHASE)
+        .bind::<diesel::sql_types::Integer, _>(RETENTION_CURSOR_SINGLETON)
+        .execute(&mut connection)
+        .expect("mark session message for retention");
+    let deleting = runtime
+        .block_on(bus.run_bus_page(
+            MCP_RUN_ID.to_owned(),
+            OWNER_A.to_owned(),
+            OWNER_FENCE,
+            RETENTION_START_SEQ,
+            SWEEP_LIMIT,
+        ))
+        .expect("session inbox during retention");
+    assert!(deleting.is_empty());
+    let hidden = runtime.block_on(bus.run_inbox_delivery_recipient(
+        MCP_RUN_ID.to_owned(),
+        OWNER_A.to_owned(),
+        OWNER_FENCE,
+        MIGRATED_DELIVERY_ID.to_owned(),
+    ));
+    assert!(matches!(hidden, Err(Error::AgentBus { reason: AgentBusRejection::InvalidReference })));
+}
+
+#[test]
+fn gui_release_cannot_release_agent_delivery_and_run_release_requires_current_session() {
+    let directory = scratch();
+    let mut connection = open(&directory);
+    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, 'session-current'); INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms) VALUES ('held-session', 'agent_session', '0123456789abcdef0123456789abcdef', 'session-current', 1); INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES ('held-session', 'hold', 50, 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('held-session-thread', 'note', 1); INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('held-session-message', 'held-session-thread', 'held-session', 'agent', 'note', 'body', 'digest', 'held-session-key', 0, 1); INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT 'held-session-delivery', id, seq, 'held-session', 'held' FROM bus_messages WHERE id = 'held-session-message'")
+        .expect("held session population");
+    let bus = worker(&directory, &Arc::new(TestClock::new(BASE_TIME)));
+    let runtime = runtime();
+    let human = runtime.block_on(bus.register_gui_human()).expect("GUI human");
+    let page = runtime
+        .block_on(bus.held_run_bus_page(
+            human.clone(),
+            MCP_RUN_ID.to_owned(),
+            HELD_SESSION_ID.to_owned(),
+            0,
+            SWEEP_LIMIT,
+        ))
+        .expect("current session held page");
+    assert_eq!(page.len(), EXPECTED_ONE as usize);
+    let gui_release = runtime
+        .block_on(bus.release_held_bus_delivery(
+            human.clone(),
+            "held-session-delivery".to_owned(),
+            None,
+            None,
+        ))
+        .expect("GUI release of agent delivery");
+    assert_eq!(gui_release, None);
+    let held_before_session_change: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE id = 'held-session-delivery' AND state = 'held'")
+        .get_result::<CountRow>(&mut connection)
+        .expect("agent delivery remains held")
+        .count;
+    assert_eq!(held_before_session_change, EXPECTED_ONE);
+
+    diesel::sql_query("UPDATE agent_runs SET resume_session_id = 'session-next' WHERE run_id = ?")
+        .bind::<Text, _>(MCP_RUN_ID)
+        .execute(&mut connection)
+        .expect("change current session");
+    for result in [
+        runtime
+            .block_on(bus.held_run_bus_page(
+                human.clone(),
+                MCP_RUN_ID.to_owned(),
+                HELD_SESSION_ID.to_owned(),
+                0,
+                SWEEP_LIMIT,
+            ))
+            .map(|_| ()),
+        runtime
+            .block_on(bus.release_held_bus_delivery(
+                human.clone(),
+                "held-session-delivery".to_owned(),
+                Some(HELD_SESSION_ID.to_owned()),
+                Some(MCP_RUN_ID.to_owned()),
+            ))
+            .map(|_| ()),
+    ] {
+        assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
+    }
+
+    diesel::sql_query("UPDATE agent_runs SET resume_session_id = ? WHERE run_id = ?")
+        .bind::<Text, _>(HELD_SESSION_CLI_ID)
+        .bind::<Text, _>(MCP_RUN_ID)
+        .execute(&mut connection)
+        .expect("restore session binding");
+    diesel::sql_query("UPDATE bus_principals SET retired_at_ms = 2 WHERE id = ?")
+        .bind::<Text, _>(HELD_SESSION_ID)
+        .execute(&mut connection)
+        .expect("retire session");
+    for result in [
+        runtime
+            .block_on(bus.held_run_bus_page(
+                human.clone(),
+                MCP_RUN_ID.to_owned(),
+                HELD_SESSION_ID.to_owned(),
+                0,
+                SWEEP_LIMIT,
+            ))
+            .map(|_| ()),
+        runtime
+            .block_on(bus.release_held_bus_delivery(
+                human,
+                "held-session-delivery".to_owned(),
+                Some(HELD_SESSION_ID.to_owned()),
+                Some(MCP_RUN_ID.to_owned()),
+            ))
+            .map(|_| ()),
+    ] {
+        assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
+    }
+    let held: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE id = 'held-session-delivery' AND state = 'held'")
+        .get_result::<CountRow>(&mut connection)
+        .expect("unchanged held delivery")
+        .count;
+    assert_eq!(held, EXPECTED_ONE);
+}
 
 #[test]
 fn binding_run_principal_requires_live_fence_and_owner() {
@@ -94,6 +291,24 @@ fn binding_run_principal_requires_live_fence_and_owner() {
     assert_eq!(binding.principal_id, MCP_RUN_ID);
     assert_eq!(binding.owner_instance, OWNER_A);
     assert_eq!(table_count(&mut connection, "bus_principals"), EXPECTED_ONE);
+    assert_eq!(table_count(&mut connection, "bus_mailboxes"), EXPECTED_ONE);
+}
+
+#[test]
+fn binding_run_refreshes_current_session_owner() {
+    let directory = scratch();
+    let mut connection = open(&directory);
+    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, lease_id, lease_fence, owner_instance_id, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'lease', 1, 'owner-a', 'active', 1, 1, 'session'); INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms) VALUES ('session-principal', 'agent_session', '0123456789abcdef0123456789abcdef', 'session', 1);")
+        .expect("session population");
+    let bus = worker(&directory, &Arc::new(TestClock::new(BASE_TIME)));
+    runtime()
+        .block_on(bus.bind_run_principal(MCP_RUN_ID.to_owned(), OWNER_FENCE))
+        .expect("bind run and session");
+    let owned: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM bus_principals WHERE id = 'session-principal' AND owner_instance = 'owner-a' AND owner_fence = 1")
+        .get_result::<CountRow>(&mut connection)
+        .expect("session owner population")
+        .count;
+    assert_eq!(owned, EXPECTED_ONE);
 }
 
 struct TestClock(AtomicI64);
@@ -328,6 +543,32 @@ fn outbox_is_atomic_and_idempotent() {
     let mut connection = open(&directory);
     assert_eq!(table_count(&mut connection, "bus_messages"), EXPECTED_ONE);
     assert_eq!(table_count(&mut connection, "bus_deliveries"), EXPECTED_ONE);
+}
+
+#[test]
+fn idempotent_resend_preserves_recipient_retired_refusal() {
+    let directory = scratch();
+    seed(&mut open(&directory));
+    let worker = worker(&directory, &Arc::new(TestClock::new(BASE_TIME)));
+    let runtime = runtime();
+    let first = runtime
+        .block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], MESSAGE_ID)))
+        .expect("pending send");
+    assert!(first.refusals.is_empty());
+    let mut connection = open(&directory);
+    let changed = diesel::sql_query("UPDATE bus_deliveries SET state = 'refused', refusal_reason = 'recipient_retired' WHERE message_id = ?")
+        .bind::<Text, _>(&first.message_id.0)
+        .execute(&mut connection)
+        .expect("retire delivery");
+    assert_eq!(changed, EXPECTED_ONE as usize);
+    let repeated = runtime
+        .block_on(worker.insert_bus_outbox(send(vec![RECIPIENT_ID], "different-id")))
+        .expect("idempotent resend");
+    assert!(repeated.duplicate);
+    assert_eq!(repeated.message_id, first.message_id);
+    assert_eq!(repeated.refusals.len(), EXPECTED_ONE as usize);
+    assert_eq!(repeated.refusals[0].recipient, RECIPIENT_ID);
+    assert_eq!(repeated.refusals[0].kind, StoredBusRefusalKind::RecipientRetired);
 }
 
 #[test]

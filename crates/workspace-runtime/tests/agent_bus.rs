@@ -1,16 +1,22 @@
+use agents::{RunTransition, apply_run_transition};
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
 use shared_errors::{AgentBusRejection, Error};
+use shared_types::AgentRunId;
 use shared_types::agent_bus::{
     BusMessageId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, DeliveryState,
     MailboxMode, SendBusMessageRequest,
 };
+use shared_types::agent_runtime::{
+    AgentRun, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState, WorktreeDisposition,
+};
+use shared_types::agent_tooling::CliSessionId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use store::{
-    BUS_DELIVERY_MAX_ATTEMPTS, BUS_RETENTION_BATCH_SIZE, BusClock, StoredBusRefusalKind,
-    open_app_sql_store, open_migrated, sql_database_path,
+    AgentRunRecord, AgentRunRepository, BUS_DELIVERY_MAX_ATTEMPTS, BUS_RETENTION_BATCH_SIZE,
+    BusClock, SqlStore, StoredBusRefusalKind, open_app_sql_store, open_migrated, sql_database_path,
 };
 use tempfile::TempDir;
 use workspace_runtime::agent_bus::{
@@ -27,10 +33,75 @@ const THREAD: &str = "thread";
 const OWNER: &str = "owner";
 const FENCE: u64 = 1;
 const EXPECTED_ONE: i64 = 1;
+const EXPECTED_REFUSED_RECEIPTS: i64 = 5;
 const RECENT_PAGE_LIMIT: u32 = 2;
 const RETENTION_ROWS: i64 = 257;
 const SCHEDULER_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 const SCHEDULER_TEST_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+const RUN_INBOX_PAGE_LIMIT: u32 = 1;
+const DUAL_INBOX_DELIVERIES: usize = 2;
+const PAGED_INBOX_DELIVERIES: i64 = 3;
+const RETIREMENT_RUN_SEED: u8 = 9;
+const RETIREMENT_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
+const RETIREMENT_PRINCIPAL: &str = "retiring-session";
+
+#[tokio::test]
+async fn run_inbox_paging_keeps_both_deliveries_of_one_message_together() {
+    let mut fixture = fixture();
+    let run_id = AgentRunId::from_bytes([8; 16]);
+    let run_principal = run_id.to_hex();
+    let session_principal = "paged-session-principal";
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, lease_id, lease_fence, owner_instance_id, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group-one', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'lease', 1, 'owner', 'active', 1, 1, 'paged-session')")
+        .bind::<Text, _>(&run_principal)
+        .execute(&mut fixture.connection)
+        .expect("running run with resumed session");
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, session_id, owner_instance, owner_fence, created_at_ms) VALUES (?, 'agent_run', ?, NULL, 'owner', 1, 1), (?, 'agent_session', ?, 'paged-session', 'owner', 1, 1)")
+        .bind::<Text, _>(&run_principal)
+        .bind::<Text, _>(&run_principal)
+        .bind::<Text, _>(session_principal)
+        .bind::<Text, _>(&run_principal)
+        .execute(&mut fixture.connection)
+        .expect("both run inbox principals");
+    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', 50, 1), (?, 'accept', 50, 1)")
+        .bind::<Text, _>(&run_principal)
+        .bind::<Text, _>(session_principal)
+        .execute(&mut fixture.connection)
+        .expect("both run inbox mailboxes");
+
+    let mut first_request = request(&run_principal, "dual-inbox-message");
+    first_request.recipients.push(principal(session_principal));
+    let first_message = fixture
+        .service
+        .send(principal(SENDER), first_request)
+        .await
+        .expect("send one message to both inboxes");
+    let second_message = fixture
+        .service
+        .send(principal(SENDER), request(&run_principal, "later-inbox-message"))
+        .await
+        .expect("send later message");
+    assert_eq!(count(&mut fixture.connection, "bus_deliveries"), PAGED_INBOX_DELIVERIES);
+
+    let first_page = fixture
+        .service
+        .run_inbox_page(run_id, OWNER.to_owned(), FENCE, 0, RUN_INBOX_PAGE_LIMIT)
+        .await
+        .expect("first combined inbox page");
+    assert_eq!(first_page.rows.len(), DUAL_INBOX_DELIVERIES);
+    assert!(first_page.rows.iter().all(|row| row.message_id == first_message.message_id));
+    assert_ne!(first_page.rows[0].id, first_page.rows[1].id);
+    assert!(first_page.has_more);
+    assert_eq!(first_page.next_seq, first_message.seq);
+
+    let second_page = fixture
+        .service
+        .run_inbox_page(run_id, OWNER.to_owned(), FENCE, first_page.next_seq, RUN_INBOX_PAGE_LIMIT)
+        .await
+        .expect("next combined inbox page");
+    assert_eq!(second_page.rows.len(), RUN_INBOX_PAGE_LIMIT as usize);
+    assert_eq!(second_page.rows[0].message_id, second_message.message_id);
+    assert!(!second_page.has_more);
+}
 
 #[derive(QueryableByName)]
 struct CountRow {
@@ -59,6 +130,7 @@ impl BusClock for TestClock {
 struct Fixture {
     _directory: TempDir,
     connection: diesel::SqliteConnection,
+    store: Arc<SqlStore>,
     service: BusService,
     clock: Arc<TestClock>,
 }
@@ -73,7 +145,7 @@ fn fixture() -> Fixture {
     let store = Arc::new(open_app_sql_store(directory.path()).expect("GUI store"));
     let bus = store.bus_with_test_clock(clock.clone()).expect("bus handle");
     let service = BusService::with_clock(bus, clock.clone());
-    Fixture { _directory: directory, connection, service, clock }
+    Fixture { _directory: directory, connection, store, service, clock }
 }
 
 fn request(recipient: &str, key: &str) -> SendBusMessageRequest {
@@ -186,6 +258,93 @@ async fn opt_out_refuses_send() {
     assert_eq!(repeated.message_id, receipt.message_id);
     assert!(repeated.duplicate);
     assert_eq!(repeated.refusals, receipt.refusals);
+}
+
+#[tokio::test]
+async fn run_and_session_mailbox_opt_out_survives_reopen() {
+    let directory = TempDir::new().expect("temp directory");
+    let run_id = AgentRunId::from_bytes([7; 16]);
+    let run_principal = run_id.to_hex();
+    let session_principal = "agent-session-test";
+    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("database");
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group-one', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, 'session-test')")
+        .bind::<Text, _>(&run_principal)
+        .execute(&mut connection)
+        .expect("run population");
+    assert_eq!(count(&mut connection, "agent_runs"), 1);
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, 1), (?, 'agent_session', ?, 1)")
+        .bind::<Text, _>(&run_principal)
+        .bind::<Text, _>(&run_principal)
+        .bind::<Text, _>(session_principal)
+        .bind::<Text, _>(&run_principal)
+        .execute(&mut connection)
+        .expect("principal population");
+    diesel::sql_query("UPDATE bus_principals SET session_id = 'session-test' WHERE id = ?")
+        .bind::<Text, _>(session_principal)
+        .execute(&mut connection)
+        .expect("session identity");
+    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES ('run-sender', 'group-one', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1); INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES ('sender', 'agent_run', 'run-sender', 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('thread', 'note', 1);")
+        .expect("sender population");
+    assert_eq!(count(&mut connection, "bus_principals"), 3);
+    connection.batch_execute("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) SELECT id, 'accept', 50, 1 FROM bus_principals WHERE kind IN ('agent_run', 'agent_session')")
+        .expect("mailboxes");
+    drop(connection);
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("GUI store"));
+    let service = BusService::new(store.bus().expect("bus"));
+    service.register_gui_human().await.expect("GUI principal");
+    let mailboxes = service.run_mailboxes(run_id).await.expect("run mailboxes");
+    assert_eq!(mailboxes.len(), 2);
+    for mailbox in &mailboxes {
+        service
+            .set_run_mailbox_mode(run_id, mailbox.principal_id.clone(), MailboxMode::Refuse)
+            .await
+            .expect("opt out");
+        let receipt = service
+            .send(principal(SENDER), request(&mailbox.principal_id.0, &mailbox.principal_id.0))
+            .await
+            .expect("refused send");
+        assert_eq!(receipt.refusals.len(), 1);
+        assert_eq!(receipt.refusals[0].kind, StoredBusRefusalKind::MailboxRefused);
+    }
+    store.close().await.expect("close store");
+    drop(service);
+    drop(store);
+    let reopened = Arc::new(open_app_sql_store(directory.path()).expect("reopened GUI store"));
+    let service = BusService::new(reopened.bus().expect("reopened bus"));
+    service.register_gui_human().await.expect("reopened GUI principal");
+    let persisted = service.run_mailboxes(run_id).await.expect("persisted modes");
+    assert_eq!(persisted.len(), 2);
+    assert!(persisted.iter().all(|mailbox| mailbox.mode == MailboxMode::Refuse));
+    for mailbox in &persisted {
+        let receipt = service
+            .send(
+                principal(SENDER),
+                request(&mailbox.principal_id.0, &format!("reopen-{}", mailbox.principal_id.0)),
+            )
+            .await
+            .expect("persisted refusal");
+        assert_eq!(receipt.refusals.len(), 1);
+        assert_eq!(receipt.refusals[0].kind, StoredBusRefusalKind::MailboxRefused);
+    }
+    service
+        .set_run_mailbox_mode(run_id, persisted[0].principal_id.clone(), MailboxMode::Accept)
+        .await
+        .expect("accept one inbox");
+    let final_modes = service.run_mailboxes(run_id).await.expect("independent modes");
+    assert_eq!(final_modes[0].mode, MailboxMode::Accept);
+    assert_eq!(final_modes[1].mode, MailboxMode::Refuse);
+    let accepted = service
+        .send(principal(SENDER), request(&final_modes[0].principal_id.0, "accepted-again"))
+        .await
+        .expect("accepted send");
+    assert!(accepted.refusals.is_empty());
+    let refused = service
+        .send(principal(SENDER), request(&final_modes[1].principal_id.0, "still-refused"))
+        .await
+        .expect("other inbox still refused");
+    assert_eq!(refused.refusals.len(), 1);
+    let mut history = open_migrated(&sql_database_path(directory.path())).expect("receipt history");
+    assert_eq!(state_count(&mut history, "refused"), EXPECTED_REFUSED_RECEIPTS);
 }
 
 #[tokio::test]
@@ -327,6 +486,95 @@ async fn gui_receipts_follow_claim_and_ack_signals() {
 }
 
 #[tokio::test]
+async fn retiring_a_session_notifies_gui_receipt_subscribers_after_commit() {
+    let mut fixture = fixture();
+    let run_id = AgentRunId::from_bytes([RETIREMENT_RUN_SEED; 16]);
+    let record = AgentRunRecord {
+        run: AgentRun {
+            run_id,
+            run_group_id: RunGroupId::new("group-one".to_owned()).expect("run group"),
+            repository_id: "repo".to_owned(),
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::LocalTask,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::DirectProcess,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: BASE_TIME,
+            updated_at_ms: BASE_TIME,
+        },
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref: "retirement".to_owned(),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
+    };
+    AgentRunRepository::insert(&mut fixture.connection, &record).expect("run population");
+    diesel::sql_query("UPDATE agent_runs SET resume_session_id = ? WHERE run_id = ?")
+        .bind::<Text, _>(RETIREMENT_SESSION_ID)
+        .bind::<Text, _>(run_id.to_hex())
+        .execute(&mut fixture.connection)
+        .expect("active session");
+    let current = AgentRunRepository::get(&mut fixture.connection, run_id).expect("session run");
+    assert_eq!(
+        current.resume_session_id.as_ref().map(CliSessionId::as_str),
+        Some(RETIREMENT_SESSION_ID)
+    );
+    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms) VALUES (?, 'agent_session', ?, ?, ?)")
+        .bind::<Text, _>(RETIREMENT_PRINCIPAL)
+        .bind::<Text, _>(run_id.to_hex())
+        .bind::<Text, _>(RETIREMENT_SESSION_ID)
+        .bind::<BigInt, _>(BASE_TIME)
+        .execute(&mut fixture.connection)
+        .expect("session inbox");
+    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', 50, ?)")
+        .bind::<Text, _>(RETIREMENT_PRINCIPAL)
+        .bind::<BigInt, _>(BASE_TIME)
+        .execute(&mut fixture.connection)
+        .expect("session mailbox");
+    let human = fixture.service.register_gui_human().await.expect("GUI human");
+    fixture
+        .service
+        .send_gui(request(RETIREMENT_PRINCIPAL, "retirement-receipt"))
+        .await
+        .expect("pending GUI send");
+    let page_request = BusPageRequest { recipient: human.clone(), after_seq: 0, limit: 1 };
+    let pending =
+        fixture.service.gui_conversation_page(page_request.clone()).await.expect("pending receipt");
+    assert_eq!(pending.rows.len(), EXPECTED_ONE as usize);
+    assert_eq!(pending.rows[0].receipts[0].state, DeliveryState::Pending);
+    let (subscription, changes, _) =
+        fixture.service.subscribe_recipient(human.clone(), 0).expect("GUI subscription");
+    let (cancelling, step) =
+        apply_run_transition(&current, &RunTransition::CancelRequested, BASE_TIME + 1)
+            .expect("cancelling transition");
+    fixture
+        .store
+        .transition_agent_run(run_id, current.run.revision, cancelling, step)
+        .await
+        .expect("retire session inbox");
+    assert!(changes.has_changed().expect("retirement signal state"));
+    let refused = fixture
+        .service
+        .gui_conversation_page(page_request)
+        .await
+        .expect("refused receipt after signal");
+    assert_eq!(refused.rows.len(), EXPECTED_ONE as usize);
+    assert_eq!(refused.rows[0].receipts[0].state, DeliveryState::Refused);
+    assert_eq!(refused.rows[0].receipts[0].refusal_reason.as_deref(), Some("recipient_retired"));
+    fixture.service.unsubscribe(subscription.subscription_id).expect("unsubscribe");
+}
+
+#[tokio::test]
 async fn final_lease_expiry_signals_gui_without_another_claim() {
     let mut fixture = fixture();
     let human = fixture.service.register_gui_human().await.expect("GUI human");
@@ -430,7 +678,7 @@ async fn inbox_page_refuses_another_recipient_and_advances_cursor() {
 }
 
 #[tokio::test]
-async fn hold_requires_explicit_human_release() {
+async fn human_release_cannot_release_agent_inbox_delivery() {
     let mut fixture = fixture();
     fixture.service.send(principal(HUMAN), request(OTHER, "key")).await.expect("send");
     assert_eq!(state_count(&mut fixture.connection, "held"), EXPECTED_ONE);
@@ -472,29 +720,29 @@ async fn hold_requires_explicit_human_release() {
         fixture.service.release_held_by_human(principal(SENDER), page.rows[0].id.clone()).await;
     assert!(matches!(denied, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
     assert!(
-        fixture
+        !fixture
             .service
             .release_held_by_human(principal(HUMAN), page.rows[0].id.clone())
             .await
-            .expect("human release")
+            .expect("human cannot release agent delivery")
     );
-    assert_eq!(state_count(&mut fixture.connection, "pending"), EXPECTED_ONE);
+    assert_eq!(state_count(&mut fixture.connection, "held"), EXPECTED_ONE);
 }
 
 #[tokio::test]
 async fn release_signals_only_delivery_recipient() {
     let fixture = fixture();
     let (target, mut target_changes, _) =
-        fixture.service.subscribe_recipient(principal(OTHER), 0).expect("target");
+        fixture.service.subscribe_recipient(principal(HUMAN), 0).expect("target");
     let (unrelated, unrelated_changes, _) =
         fixture.service.subscribe_recipient(principal(RECIPIENT), 0).expect("unrelated");
-    fixture.service.send(principal(HUMAN), request(OTHER, "release-signal")).await.expect("send");
+    fixture.service.send(principal(SENDER), request(HUMAN, "release-signal")).await.expect("send");
     target_changes.changed().await.expect("send signal");
     let page = fixture
         .service
         .held_page_by_human(
             principal(HUMAN),
-            BusPageRequest { recipient: principal(OTHER), after_seq: 0, limit: 1 },
+            BusPageRequest { recipient: principal(HUMAN), after_seq: 0, limit: 1 },
         )
         .await
         .expect("held page");

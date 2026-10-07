@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use proc_macro2::{TokenStream, TokenTree};
 use syn::{FnArg, Item, Path, Token, Type, parse::Parser, punctuated::Punctuated};
 
-const EXPECTED_COMMAND_COUNT: usize = 309;
+const EXPECTED_COMMAND_COUNT: usize = 313;
 const MINIMUM_COMMAND_POPULATION: usize = 200;
 const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 3;
 const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
@@ -71,6 +71,10 @@ fn ipc_inventory_matches_registered_commands() {
         "send_bus_message",
         "get_gui_bus_principal",
         "get_bus_mailbox_mode",
+        "get_agent_bus_mailboxes",
+        "set_agent_bus_mailbox_mode",
+        "list_agent_bus_held_deliveries",
+        "release_agent_bus_held_delivery",
         "bridge_review_bus_comment",
         "list_bus_inbox",
         "read_bus_message",

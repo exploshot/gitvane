@@ -1509,7 +1509,7 @@ fn initialize_and_list_match_the_clap_tree() {
 
 #[test]
 fn agent_run_and_model_read_tools_are_advertised_without_account_mutations() {
-    const EXPECTED_AGENT_TOOLS: usize = 14;
+    const EXPECTED_AGENT_TOOLS: usize = 15;
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 120, "method": "tools/list"}));
@@ -1528,6 +1528,7 @@ fn agent_run_and_model_read_tools_are_advertised_without_account_mutations() {
         "agent.run.author",
         "agent.run.session",
         "agent.run.owners",
+        "agent.run.owner-field",
         "agent.run.cancel",
         "agent.run.pause",
         "agent.run.resume",
@@ -1536,6 +1537,19 @@ fn agent_run_and_model_read_tools_are_advertised_without_account_mutations() {
     ] {
         assert!(names.contains(name), "missing tool {name}");
     }
+    let owner_field = tools.iter().find(|tool| tool["name"] == "agent.run.owner-field").unwrap();
+    assert_eq!(
+        owner_field["inputSchema"]["properties"]["field"]["enum"],
+        json!([
+            "path",
+            "branch-name",
+            "head-oid",
+            "lock-reason",
+            "owner-repository-id",
+            "owner-worktree-path"
+        ])
+    );
+    assert_eq!(owner_field["inputSchema"]["properties"]["offset"]["type"], "integer");
     for name in [
         "agent.model.add",
         "agent.model.remove",

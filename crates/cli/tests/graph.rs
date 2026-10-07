@@ -5,7 +5,7 @@ use common::{AUTHOR, EMAIL, assert_failure, gv_in, json_in};
 use gitvane_cli::reply::EXIT_UNAVAILABLE;
 use gitvane_cli::target::Local;
 use gitvane_cli::{Cli, Command, GlobalArgs, Target};
-use gitvane_core::conflict_host::{HostServices, start as start_conflict_host};
+use gitvane_core::conflict_host::{HostClient, HostServices, start as start_conflict_host};
 use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow, GraphSeedFilter, Signature};
 use std::path::Path;
 use std::process::Command as ProcessCommand;
@@ -21,8 +21,11 @@ const PAGED_GRAPH_LIMIT: usize = 2;
 const SILENT_GRAPH_BOUNDARY: usize = 256;
 const INDEX_PROGRESS_POLLS: usize = 500;
 const INDEX_PROGRESS_POLL_DELAY: Duration = Duration::from_millis(10);
+const SCHEDULER_HOLD_DELAY: Duration = Duration::from_millis(200);
+const HOST_PING_TIMEOUT: Duration = Duration::from_secs(5);
 const REPEATED_PROGRESS_REQUESTS: usize = 2;
 const FIXTURE_COMMIT_COUNT: u64 = 1;
+const INDEX_FAILURE: &str = "index progress callback failed";
 
 fn index_progress_in_data_dir(
     repository: &Path,
@@ -245,7 +248,7 @@ fn graph_index_progress_refuses_when_gui_host_is_missing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn graph_index_progress_reads_gui_host_owned_snapshot() {
+async fn graph_index_progress_reads_gui_host_owned_snapshot_with_bounded_polls() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("gui-data");
     let store = Arc::new(store::open_app_sql_store(&data_dir).unwrap());
@@ -270,10 +273,11 @@ async fn graph_index_progress_reads_gui_host_owned_snapshot() {
         )
         .unwrap(),
     );
+    let scheduler = GitScheduler::default();
     let history = Arc::new(HistoryIndexService::new(
         Arc::new(store::open_in_memory().unwrap()),
         Arc::clone(&scope),
-        GitScheduler::default(),
+        scheduler.clone(),
         tokio::runtime::Handle::current(),
         Arc::new(|_| Ok(())),
     ));
@@ -319,6 +323,110 @@ async fn graph_index_progress_reads_gui_host_owned_snapshot() {
         tokio::time::sleep(INDEX_PROGRESS_POLL_DELAY).await;
     }
     assert!(completed);
+
+    let (occupied_tx, occupied_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let occupied = tokio::spawn(async move {
+        scheduler
+            .run(workspace_runtime::jobs::GitOperationKind::IndexedRead, None, None, move |_| {
+                assert!(occupied_tx.send(()).is_ok());
+                release_rx.recv().unwrap();
+                Ok(())
+            })
+            .await
+    });
+    occupied_rx.await.unwrap();
+
+    let client = HostClient::discover(data_dir.clone()).await.unwrap().unwrap();
+    let ping = HostClient::discover(data_dir).await.unwrap().unwrap();
+    let snapshot = started.snapshot.clone();
+    let repository = fixture.path.clone();
+    let progress =
+        tokio::spawn(async move { client.commit_index_progress(repository, snapshot).await });
+    tokio::time::sleep(SCHEDULER_HOLD_DELAY).await;
+    let remained_pending = !progress.is_finished();
+    let ping_result = tokio::time::timeout(HOST_PING_TIMEOUT, ping.ping()).await;
+
+    release_tx.send(()).unwrap();
+    occupied.await.unwrap().unwrap();
+    let status = match progress.await.unwrap() {
+        Ok(status) => status,
+        Err(_) => panic!("host progress failed"),
+    };
+    assert!(remained_pending);
+    ping_result.unwrap().unwrap();
+    assert_eq!(status.snapshot, started.snapshot);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn graph_index_progress_preserves_gui_index_failure() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("gui-data");
+    let store = Arc::new(store::open_app_sql_store(&data_dir).unwrap());
+    let path = fixture.path.clone();
+    let local = Local::open(path.clone(), path.clone(), path, false, false, None).unwrap();
+    let scope = local.scope();
+    let leases = Arc::new(
+        agents::LeaseService::new(
+            DEFAULT_RUN_CAPACITY,
+            Arc::new(agents::SystemLeaseClock::default()),
+        )
+        .unwrap(),
+    );
+    let services = Arc::new(
+        RunServices::new_isolated_no_accounts(
+            Arc::clone(&scope),
+            Arc::clone(&store),
+            GitScheduler::default(),
+            Arc::clone(&leases),
+            DEFAULT_RUN_CAPACITY,
+            RunLaunchConfig::default(),
+        )
+        .unwrap(),
+    );
+    let history = Arc::new(HistoryIndexService::new(
+        Arc::new(store::open_in_memory().unwrap()),
+        Arc::clone(&scope),
+        GitScheduler::default(),
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Err(shared_errors::Error::Validation { reason: INDEX_FAILURE.to_owned() })),
+    ));
+    let admission = HistoryAdmission::new(
+        Arc::clone(&scope),
+        local.admission().unwrap(),
+        HistoryOwner::in_process(),
+    )
+    .unwrap();
+    let progress_admission = admission.clone();
+    let started = history
+        .start_admitted_history(fixture.path.to_str().unwrap().to_owned(), None, admission, false)
+        .unwrap();
+    let _host = start_conflict_host(
+        &tokio::runtime::Handle::current(),
+        &data_dir,
+        None,
+        HostServices { store, services, scope, leases, history: Arc::clone(&history) },
+    )
+    .unwrap();
+
+    let mut failed = false;
+    for _ in 0..INDEX_PROGRESS_POLLS {
+        match history.progress(&progress_admission, &started.snapshot) {
+            Err(shared_errors::Error::Validation { reason }) if reason == INDEX_FAILURE => {
+                failed = true;
+                break;
+            }
+            Ok(_) => tokio::time::sleep(INDEX_PROGRESS_POLL_DELAY).await,
+            Err(error) => panic!("unexpected index failure: {error}"),
+        }
+    }
+    assert!(failed);
+
+    let (exit, reply) =
+        index_progress_in_data_dir(&fixture.path, &data_dir, &started.snapshot, None);
+    assert_eq!(exit, 2, "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains(INDEX_FAILURE));
 }
 
 #[tokio::test]

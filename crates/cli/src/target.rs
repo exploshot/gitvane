@@ -790,11 +790,16 @@ impl Local {
             let status = host
                 .commit_index_progress(self.path.clone(), snapshot.clone())
                 .await
-                .map_err(|_| history_progress_unavailable())?;
+                .map_err(|error| match error {
+                    HostDispatchError::Unavailable(_) => history_progress_unavailable(),
+                    HostDispatchError::Failure(failure) => Failure::Host {
+                        code: failure.code,
+                        class: failure.class.into(),
+                        message: failure.message,
+                    },
+                })?;
             let result = ReadResult::CommitIndexProgress(status);
-            result
-                .validate_indexed_history(&operation)
-                .map_err(|_| history_progress_unavailable())?;
+            result.validate_indexed_history(&operation)?;
             return Ok(result);
         }
         if matches!(&operation, ReadOperation::CommitIndexStatus { .. }) {

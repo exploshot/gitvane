@@ -477,7 +477,7 @@ fn migration_84_adds_pool_history_without_changing_existing_runs() {
 }
 
 #[test]
-fn migration_84_binding_without_run_is_pruned_by_default_retention() {
+fn migration_84_binding_without_run_is_pruned_after_lease_release() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, PREVIOUS_MIGRATION);
@@ -486,7 +486,7 @@ fn migration_84_binding_without_run_is_pruned_by_default_retention() {
     diesel::sql_query(
         "INSERT INTO model_account_pool_state (record_key, state_json) VALUES (1, ?)",
     )
-    .bind::<Text, _>(legacy)
+    .bind::<Text, _>(&legacy)
     .execute(&mut connection)
     .expect("pool lease without run");
     let applied = connection.run_next_migration(MIGRATIONS).expect("migration");
@@ -506,11 +506,38 @@ fn migration_84_binding_without_run_is_pruned_by_default_retention() {
     assert_eq!(runs.count, 0);
     drop(connection);
     let store = open_app_sql_store(directory.path()).expect("store");
+    store.set_pool_history_retention(configured_settings()).expect("retention settings");
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
-    let sweep = runtime
+    let held = runtime
         .block_on(store.sweep_configured_agent_retention(
             directory.path(),
             OBSERVED_AT_MS,
+            MISSING_RUN_BATCH_LIMIT,
+        ))
+        .expect("held migrated binding sweep");
+    assert_eq!(held.removed_runs, 0);
+    let mut connection = open_in(directory.path());
+    let retained: CountRow = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ? AND released_at_ms IS NULL",
+    )
+    .bind::<Text, _>(missing.to_hex())
+    .get_result(&mut connection)
+    .expect("held migrated binding");
+    assert_eq!(retained.count, EXPECTED_SINGLE_ROW_COUNT);
+    drop(connection);
+    assert!(
+        store
+            .compare_model_account_pool_state_observed(
+                Some(legacy),
+                state(None, &[], missing),
+                Some(context(OBSERVED_AT_MS, None, None)),
+            )
+            .expect("release migrated lease")
+    );
+    let sweep = runtime
+        .block_on(store.sweep_configured_agent_retention(
+            directory.path(),
+            OBSERVED_AT_MS + CONFIGURED_BINDING_AGE_MS + 1,
             MISSING_RUN_BATCH_LIMIT,
         ))
         .expect("migrated binding sweep");

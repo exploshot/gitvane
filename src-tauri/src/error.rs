@@ -514,6 +514,17 @@ impl IpcError {
         }
     }
 
+    pub fn repository_path_unavailable(message: impl Into<String>) -> Self {
+        Self {
+            code: IpcErrorCode::RepositoryPathUnavailable,
+            message: message.into(),
+            refusal: None,
+            remote_connect: None,
+            remote_clone: None,
+            source: None,
+        }
+    }
+
     pub fn into_shared_error(self) -> shared_errors::Error {
         match self.source {
             Some(source) => *source,

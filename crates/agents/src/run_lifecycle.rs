@@ -2621,22 +2621,28 @@ impl RunLifecycle {
                     );
                     if unconfirmed {
                         let fence = permit.grant().record().fence();
-                        let proof = runner.recover_lost(run.run_id, run.attempt, fence).await;
-                        if matches!(
-                            proof,
-                            Ok(Some(proof)) if proof.matches_attempt(run.run_id, run.attempt, fence)
-                        ) {
-                            if let Err(release_error) = publication.release() {
-                                eprintln!(
-                                    "agent run proven stop publication release failed: {release_error}"
-                                );
+                        let mut response = Some((sender, error));
+                        loop {
+                            let proof = runner.recover_lost(run.run_id, run.attempt, fence).await;
+                            if matches!(
+                                proof,
+                                Ok(Some(proof)) if proof.matches_attempt(run.run_id, run.attempt, fence)
+                            ) {
+                                if let Err(release_error) = publication.release() {
+                                    eprintln!(
+                                        "agent run proven stop publication release failed: {release_error}"
+                                    );
+                                }
+                                if let Some((sender, error)) = response.take() {
+                                    let _sent = sender.send(Err(error));
+                                }
+                                return;
                             }
-                            let _sent = sender.send(Err(error));
-                            return;
+                            if let Some((sender, error)) = response.take() {
+                                let _sent = sender.send(Err(error));
+                            }
+                            tokio::time::sleep(PROCESS_EXIT_RETRY_INTERVAL).await;
                         }
-                        let _sent = sender.send(Err(error));
-                        std::future::pending::<()>().await;
-                        return;
                     }
                     let settled = if publication.release().is_ok() { error } else { fenced(&run) };
                     let _sent = sender.send(Err(settled));

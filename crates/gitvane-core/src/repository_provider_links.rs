@@ -44,7 +44,7 @@ const MALFORMED_PROVIDER_ORIGIN: &str = "stored provider origin is malformed";
 const DEFAULT_SSH_PORT: u16 = 22;
 const DEFAULT_HTTPS_PORT: u16 = 443;
 const LOCAL_REPOSITORY_NOT_FOUND: &str = "local repository is not recorded";
-const LOCAL_REPOSITORY_NOT_ADMITTED: &str = "local repository has no admitted worktree";
+pub const LOCAL_REPOSITORY_NOT_ADMITTED: &str = "local repository has no admitted worktree";
 const LOCAL_REPOSITORY_WORKTREE_UNAVAILABLE: &str = "local repository has no available worktree";
 const GIT_DIRECTORY_NAME: &str = ".git";
 const REMOTE_BRANCH_REVIEW_REPOSITORY_CHANGED: &str =
@@ -55,6 +55,7 @@ const REMOTE_BRANCH_REVIEW_REPOSITORY_CHANGED: &str =
 pub enum LocalRepositoryIdResolution {
     Resolved { repo_path: String },
     Unavailable { reason: &'static str },
+    NotAdmitted,
 }
 
 fn remote_matches_repository(
@@ -776,9 +777,7 @@ pub async fn resolve_local_repository_id_with_admission<A: ReviewTabRepositoryAd
     };
     let Some(repo_path) = admission.worktree(Path::new(repository.canonical_git_dir.as_str()))?
     else {
-        return Ok(LocalRepositoryIdResolution::Unavailable {
-            reason: LOCAL_REPOSITORY_NOT_ADMITTED,
-        });
+        return Ok(LocalRepositoryIdResolution::NotAdmitted);
     };
     Ok(LocalRepositoryIdResolution::Resolved { repo_path })
 }

@@ -92,13 +92,16 @@ fn conflict_hunks_read_from_a_checked_handle() {
 
 #[test]
 fn conflict_deletion_uses_a_checked_parent_handle() {
-    let resolver = calls_in("resolve_merge_conflicts_with_root");
+    let resolver = calls_in("resolve_merge_conflicts_bound");
+    let wrapper = calls_in("resolve_merge_conflicts_with_root");
     let remover = calls_in("remove_conflict_path");
     let parent = calls_in("conflict_parent");
     let anchored = calls_in("anchored_conflict_parent");
     let anchored_handle = calls_in("anchored_conflict_parent_fd");
 
     assert!(resolver.names.contains(&"remove_conflict_path".to_string()));
+    assert!(wrapper.names.contains(&"with_admitted_worktree".to_string()));
+    assert!(wrapper.names.contains(&"resolve_merge_conflicts_bound".to_string()));
     assert_eq!(resolver.unchecked_removes, 0);
     assert!(remover.names.contains(&"conflict_parent".to_string()));
     assert!(remover.names.contains(&"unlinkat".to_string()));

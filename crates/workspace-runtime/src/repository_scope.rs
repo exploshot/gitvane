@@ -359,15 +359,6 @@ impl RepositoryScope {
         Err(refuse_repository(source))
     }
 
-    pub fn granted_common_for_path(&self, path: &Path) -> shared_errors::Result<Option<PathBuf>> {
-        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
-        Ok(entries
-            .entries
-            .values()
-            .find(|grant| grant.entry.canonical == path)
-            .and_then(|grant| grant.granted_common.clone()))
-    }
-
     pub fn admitted_worktree_for_common_directory(
         &self,
         common_directory: &Path,
@@ -376,7 +367,15 @@ impl RepositoryScope {
         entries.sort_by(|(left, _), (right, _)| left.canonical.cmp(&right.canonical));
         let mut unreadable_grant = None;
         for (entry, granted_metadata) in entries {
-            if !granted_metadata.is_some_and(|metadata| metadata.common() == common_directory) {
+            let Some(metadata) = granted_metadata else { continue };
+            if metadata.common() != common_directory {
+                if !entry.canonical.is_dir() || !metadata.gitdir().is_dir() {
+                    unreadable_grant.get_or_insert_with(|| {
+                        shared_errors::Error::RepositoryPathUnavailable {
+                            path: common_directory.to_path_buf(),
+                        }
+                    });
+                }
                 continue;
             }
             let admission = match self.admit(&entry.canonical) {
@@ -385,15 +384,11 @@ impl RepositoryScope {
                     shared_errors::Error::RepositoryNotInSession { .. }
                     | shared_errors::Error::Repo { .. },
                 ) => {
-                    if self.granted_common_for_path(&entry.canonical)?.as_deref()
-                        == Some(common_directory)
-                    {
-                        unreadable_grant.get_or_insert_with(|| {
-                            shared_errors::Error::RepositoryPathUnavailable {
-                                path: entry.canonical.clone(),
-                            }
-                        });
-                    }
+                    unreadable_grant.get_or_insert_with(|| {
+                        shared_errors::Error::RepositoryPathUnavailable {
+                            path: entry.canonical.clone(),
+                        }
+                    });
                     continue;
                 }
                 Err(error) => {

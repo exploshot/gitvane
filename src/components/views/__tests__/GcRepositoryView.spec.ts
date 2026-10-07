@@ -1639,7 +1639,7 @@ it('tracks direct diff file reads through supersession, failure and retry succes
   const store = useRepositoryStore(pinia)
   vi.spyOn(store, 'loadDiff').mockResolvedValue()
   const wrapper = mount(GcRepositoryView, {
-    global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
+    global: { plugins: [pinia], stubs: { ...tabViewStubs, GcRepositoryDiffPanel: false } },
   })
   const tasks = useBackgroundTasksStore(pinia)
   const begin = vi.spyOn(tasks, 'begin')

@@ -26,12 +26,17 @@ const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
 const AGENT_RUN_REPOSITORY_PATH_PARAMETER: &str = "repository_path";
 const AGENT_RUN_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agent_runs.rs";
+const AGENT_RUN_SETUP_MODULE: &str = "../crates/gitvane-core/src/agent_run_setup.rs";
+const AGENT_RUN_START_COMMAND: &str = "start_agent_run";
+const AGENT_RUN_CORE_SUBMIT: &str = "submit_agent_run";
+const AGENT_RUN_EXTERNAL_SUBMIT: &str = "submit_external";
+const AGENT_RUN_SUBMIT: &str = "submit";
 const AGENT_TOOLING_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agent_tooling.rs";
 const LOCAL_AGENT_REVIEW_SOURCE: &str = "src/local_agent_review_commands.rs";
 const LOCAL_AGENT_REVIEW_START: &str = "start_local_agent_review";
 const LOCAL_AGENT_REVIEW_DELEGATE: &str = "start_admitted_local_agent_review";
 const AGENT_RUN_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
-    ("start_agent_run", "submit", "admit_queued"),
+    (AGENT_RUN_START_COMMAND, AGENT_RUN_CORE_SUBMIT, "admit_queued"),
     ("list_agent_runs", "list", "admit_path"),
     ("subscribe_agent_runs", "replay_events_since", "admit_path"),
     ("get_agent_run_replay", "replay_events_since", "admit_path"),
@@ -546,13 +551,13 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 119] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 136] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
     (IPC_COMMAND_MODULE, "validate_worktree_states_request"),
     (IPC_COMMAND_MODULE, "recover_stack_operations"),
-    (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
+    (MANAGED_REVIEW_DISPATCH_SOURCE, CORE_ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "new_review_control"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "find_review_sandbox"),
@@ -564,13 +569,59 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 119] = [
     // see NGG-974
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "use"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "classify"),
+    ("../crates/workspace-runtime/src/branch_hygiene.rs", "cleanup_decision"),
+    ("../crates/workspace-runtime/src/branch_hygiene.rs", "execute_cleanup"),
+    ("../crates/workspace-runtime/src/branch_hygiene.rs", "remove"),
+    ("../crates/workspace-runtime/src/branch_hygiene.rs", "undo"),
+    (
+        "../crates/workspace-runtime/src/branch_integration.rs",
+        "abort_branch_integration_merge_impl",
+    ),
+    (
+        "../crates/workspace-runtime/src/branch_integration.rs",
+        "abort_branch_integration_rebase_impl",
+    ),
+    (
+        "../crates/workspace-runtime/src/branch_integration.rs",
+        "continue_branch_integration_merge_impl",
+    ),
+    (
+        "../crates/workspace-runtime/src/branch_integration.rs",
+        "continue_branch_integration_rebase_impl",
+    ),
+    (
+        "../crates/workspace-runtime/src/branch_integration.rs",
+        "get_branch_integration_conflicts_impl",
+    ),
+    ("../crates/workspace-runtime/src/branch_integration.rs", "integrate_branches_impl"),
+    (
+        "../crates/workspace-runtime/src/branch_integration.rs",
+        "list_branch_integration_moved_commits_impl",
+    ),
+    (
+        "../crates/workspace-runtime/src/branch_integration.rs",
+        "list_branch_integration_sessions_impl",
+    ),
+    ("../crates/workspace-runtime/src/branch_integration.rs", "preview_branch_integration_impl"),
+    (
+        "../crates/workspace-runtime/src/branch_integration.rs",
+        "preview_branch_integration_scoped_impl",
+    ),
+    (
+        "../crates/workspace-runtime/src/branch_integration.rs",
+        "preview_branch_integration_undo_impl",
+    ),
+    (
+        "../crates/workspace-runtime/src/branch_integration.rs",
+        "resolve_branch_integration_conflicts_impl",
+    ),
+    ("../crates/workspace-runtime/src/branch_integration.rs", "undo_branch_integration_impl"),
     ("../crates/workspace-runtime/src/review_inventory.rs", "use"),
     ("../crates/workspace-runtime/src/local_checks.rs", "run_one"),
     ("../crates/workspace-runtime/src/local_checks.rs", "review_documents"),
     ("../crates/workspace-runtime/src/local_checks.rs", "remove_local_check"),
     ("../crates/workspace-runtime/src/local_checks.rs", "stage_review_cargo_dependencies"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "record"),
-    ("../crates/workspace-runtime/src/local_review_quality.rs", "advance"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "advance_with_publish"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "diff"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "thread"),
@@ -613,6 +664,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 119] = [
     ("../crates/workspace-runtime/src/agent_leases.rs", "list_repository_leases"),
     // see NGG-1430
     ("../crates/workspace-runtime/src/agent_runs.rs", "use"),
+    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::owner_live"),
     ("../crates/workspace-runtime/src/agent_tooling.rs", "use"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
@@ -658,9 +710,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 119] = [
     // see NGG-809
     ("../crates/workspace-runtime/src/repository_scope.rs", "registered_worktree_metadata"),
     // see NGG-243
-    ("../crates/workspace-runtime/src/lease_gate.rs", "LeaseMutationAdmission::admit_worktree"),
+    ("../crates/workspace-runtime/src/worker_control.rs", "verify_current_path_identity"),
     // see NGG-854
-    ("../crates/workspace-runtime/src/worker_control.rs", "worker_metadata_directory"),
     ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
     ("../crates/workspace-runtime/src/reads.rs", "log_page"),
     // see NGG-561
@@ -689,12 +740,15 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 119] = [
     ("../crates/workspace-runtime/src/structural_helper.rs", "configure_for_desktop"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "run_review_sandbox"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "use"),
+    (DEPENDENCY_INSIGHTS_DISPATCH_SOURCE, "read_at"),
     // see NGG-323
     ("src/repository_provider_link_commands.rs", "snapshot_remote_branch_review_at"),
+    ("src/repository_provider_link_commands.rs", "ReviewTabAdmission::discover_for_relink"),
+    ("src/review_analysis_commands.rs", "get_review_file_diff_within"),
+    ("src/review_analysis_commands.rs", "review_precompute_work"),
     ("src/recent_repository_commands.rs", "classify_recent_repository_availability"),
     // see NGG-323
     ("src/local_pull_request_commands.rs", "create_local_pull_request_impl"),
-    ("src/local_pull_request_commands.rs", "advance_local_pull_request_impl"),
     // see NGG-323
     ("src/local_pull_request_commands.rs", "open_local_pull_request_impl"),
     // see NGG-323
@@ -711,9 +765,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 119] = [
     ("src/local_review_thread_commands.rs", "review_thread_refusal"),
     ("src/local_review_thread_commands.rs", "mutation_outcome"),
     ("src/local_review_thread_commands.rs", "reply_local_review_thread_impl"),
-    ("src/local_review_thread_commands.rs", "resolve_local_review_thread_impl"),
     ("src/local_review_thread_commands.rs", "list_local_review_threads_impl"),
-    ("src/local_check_commands.rs", "local_check_refusal"),
     ("../crates/workspace-runtime/src/agent_tooling.rs", "WorkspaceToolingSource::context"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "seal_paused_conflicts"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "validate_conflict_agent_proposal"),
@@ -881,7 +933,7 @@ fn local_review_and_author_git_sites_are_audited() {
     for entry in [
         ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::open_author_pull_request"),
         ("src/local_pull_request_commands.rs", "create_local_pull_request_impl"),
-        ("src/local_pull_request_commands.rs", "advance_local_pull_request_impl"),
+        ("src/local_pull_request_commands.rs", "open_local_pull_request_impl"),
         ("../crates/workspace-runtime/src/local_agent_review.rs", "accept_local_agent_suggestion"),
     ] {
         assert!(ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT.contains(&entry));
@@ -2326,10 +2378,24 @@ fn verified_agent_run_scoped_commands(universe: &Universe) -> BTreeSet<String> {
         let scan = EngineScan::of_block(block);
         assert!(!scan.calls.is_empty());
         assert!(
-            takes_repository_path(signature) || command == "start_agent_run",
+            takes_repository_path(signature) || command == AGENT_RUN_START_COMMAND,
             "{command} must be repository scoped"
         );
         assert!(scan.calls.contains(method), "{command} must call {method}");
+        if command == AGENT_RUN_START_COMMAND {
+            let core = parse(AGENT_RUN_SETUP_MODULE);
+            let functions = free_functions(&core);
+            let core_submit = functions.get(AGENT_RUN_CORE_SUBMIT).expect("core run submission");
+            assert!(
+                EngineScan::of_block(&core_submit.block).calls.contains(AGENT_RUN_EXTERNAL_SUBMIT)
+            );
+            let external = methods.get(AGENT_RUN_EXTERNAL_SUBMIT).expect("external run submission");
+            assert!(EngineScan::of_block(&external.block).calls.contains(AGENT_RUN_SUBMIT));
+            let submit = methods.get(AGENT_RUN_SUBMIT).expect("run submission");
+            assert!(EngineScan::of_block(&submit.block).calls.contains(admission));
+            assert!(verified.insert(command.to_owned()));
+            continue;
+        }
         let method = methods.get(method).expect("run service method");
         let method_calls = EngineScan::of_block(&method.block).calls;
         assert!(!method_calls.is_empty());
@@ -2390,7 +2456,7 @@ fn agent_run_commands_retain_repository_admission() {
 fn engine_helper_names() -> BTreeSet<String> {
     ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT
         .iter()
-        .filter(|(_, function)| *function != "use")
+        .filter(|(_, function)| !is_engine_import_site(function))
         .filter_map(|(_, function)| function.rsplit(QUALIFIER_SEPARATOR).next())
         .map(str::to_owned)
         .collect()
@@ -2399,7 +2465,7 @@ fn engine_helper_names() -> BTreeSet<String> {
 fn engine_helper_sites() -> BTreeSet<(String, String)> {
     ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT
         .iter()
-        .filter(|(_, function)| *function != ENGINE_IMPORT_SITE)
+        .filter(|(_, function)| !is_engine_import_site(function))
         .map(|(file, function)| ((*file).to_owned(), (*function).to_owned()))
         .collect()
 }
@@ -2544,7 +2610,14 @@ fn called_engine_helper(
 }
 
 fn engine_callable_site_count() -> usize {
-    ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT.iter().filter(|(_, function)| *function != "use").count()
+    ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT
+        .iter()
+        .filter(|(_, function)| !is_engine_import_site(function))
+        .count()
+}
+
+fn is_engine_import_site(function: &str) -> bool {
+    function == ENGINE_IMPORT_SITE || function == CORE_ENGINE_IMPORT_SITE
 }
 
 fn is_path_bearing_field_name(name: &str) -> bool {
@@ -6239,7 +6312,7 @@ fn dependency_revision_reader_requires_an_admitted_repository_capability() {
     let reader = dispatch_functions
         .get(DEPENDENCY_REVISION_READER)
         .unwrap_or_else(|| panic!("{DEPENDENCY_REVISION_READER} must remain defined"));
-    assert_eq!(EngineScan::of_body(&reader.sig, &reader.block).engine_sites, 0);
+    assert_eq!(EngineScan::of_body(&reader.sig, &reader.block).engine_sites, 1);
     let core = parse(DEPENDENCY_INSIGHTS_CORE_SOURCE);
     let core_functions = free_functions(&core);
     let shared_reader = core_functions

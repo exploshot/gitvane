@@ -349,7 +349,7 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     fallback_after_account_acquire: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
-    before_store_admission: Option<Arc<RunGate>>,
+    before_store_admission: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
     #[cfg(feature = "test-support")]
     before_queued_cancel_transition: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
@@ -560,7 +560,7 @@ impl RunServices {
 
     #[cfg(feature = "test-support")]
     pub fn with_before_store_admission_for_test(mut self, gate: Arc<RunGate>) -> Self {
-        self.before_store_admission = Some(gate);
+        self.before_store_admission = Some(Arc::new(AsyncMutex::new(Some(gate))));
         self
     }
 
@@ -1668,7 +1668,9 @@ impl RunServices {
         let account_package = self.account_package(&record)?;
         let capacity = self.dispatch_capacity(&record)?;
         #[cfg(feature = "test-support")]
-        if let Some(gate) = &self.before_store_admission {
+        if let Some(gate) = &self.before_store_admission
+            && let Some(gate) = gate.lock().await.take()
+        {
             gate.reached.notify_one();
             gate.release.notified().await;
         }

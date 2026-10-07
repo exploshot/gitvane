@@ -7,6 +7,8 @@ struct CheckoutCalls {
     checkout_index: usize,
     target_dir: usize,
     publish_conflict_path: usize,
+    bound_resolution: usize,
+    admitted_worktree: usize,
 }
 
 impl<'ast> Visit<'ast> for CheckoutCalls {
@@ -21,13 +23,14 @@ impl<'ast> Visit<'ast> for CheckoutCalls {
 
     fn visit_expr_call(&mut self, expression: &'ast syn::ExprCall) {
         if let syn::Expr::Path(path) = expression.func.as_ref()
-            && path
-                .path
-                .segments
-                .last()
-                .is_some_and(|segment| segment.ident == "publish_conflict_path")
+            && let Some(segment) = path.path.segments.last()
         {
-            self.publish_conflict_path += 1;
+            match segment.ident.to_string().as_str() {
+                "publish_conflict_path" => self.publish_conflict_path += 1,
+                "resolve_merge_conflicts_bound" => self.bound_resolution += 1,
+                "with_admitted_worktree" => self.admitted_worktree += 1,
+                _ => {}
+            }
         }
         syn::visit::visit_expr_call(self, expression);
     }
@@ -41,9 +44,7 @@ fn conflict_resolution_never_reopens_staging_directory_by_path() {
         .items
         .iter()
         .filter_map(|item| match item {
-            syn::Item::Fn(function)
-                if function.sig.ident == "resolve_merge_conflicts_with_root" =>
-            {
+            syn::Item::Fn(function) if function.sig.ident == "resolve_merge_conflicts_bound" => {
                 Some(function)
             }
             _ => None,
@@ -56,4 +57,22 @@ fn conflict_resolution_never_reopens_staging_directory_by_path() {
     assert_eq!(calls.checkout_index, 0);
     assert_eq!(calls.target_dir, 0);
     assert_eq!(calls.publish_conflict_path, 1);
+
+    let wrappers = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function)
+                if function.sig.ident == "resolve_merge_conflicts_with_root" =>
+            {
+                Some(function)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(wrappers.len(), EXPECTED_RESOLVER_COUNT);
+    let mut wrapper_calls = CheckoutCalls::default();
+    wrapper_calls.visit_item_fn(wrappers[0]);
+    assert_eq!(wrapper_calls.bound_resolution, 1);
+    assert_eq!(wrapper_calls.admitted_worktree, 1);
 }

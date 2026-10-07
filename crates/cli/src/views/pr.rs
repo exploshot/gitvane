@@ -178,6 +178,10 @@ pub fn local_repository(resolution: &LocalRepositoryIdResolution) -> String {
         LocalRepositoryIdResolution::Unavailable { reason } => {
             format!("repository unavailable: {}\n", sanitize(reason))
         }
+        LocalRepositoryIdResolution::NotAdmitted => format!(
+            "repository unavailable: {}\n",
+            gitvane_core::repository_provider_links::LOCAL_REPOSITORY_NOT_ADMITTED
+        ),
     }
 }
 

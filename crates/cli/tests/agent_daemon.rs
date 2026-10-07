@@ -64,6 +64,8 @@ async fn fixture() -> Fixture {
     std::fs::set_permissions(&runtime_base, std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
         .unwrap();
     let runtime = tempfile::Builder::new().prefix("gv-").tempdir_in(runtime_base).unwrap();
+    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .unwrap();
     std::fs::write(runtime.path().join("token"), SECRET).unwrap();
     let store = Arc::new(store::open_app_sql_store(&repository.temp.path().join("data")).unwrap());
     let scope = Arc::new(RepositoryScope::default());
@@ -124,14 +126,24 @@ async fn fixture() -> Fixture {
     Fixture { repository, runtime, store, server: serving }
 }
 
-fn call_bare(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
-    command
-        .args(["--repo", fixture.repository.path.to_str().unwrap(), "--json", "agent", "run"])
-        .args(arguments)
-        .env("GITVANE_DAEMON_RUNTIME_BASE", fixture.runtime.path().parent().unwrap())
-        .env_remove("GITVANE_DAEMON_RUNTIME_DIR");
-    let output = command.output().unwrap();
+async fn call_bare(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {
+    let repository = fixture.repository.path.clone();
+    let runtime_base = fixture.runtime.path().parent().unwrap().to_path_buf();
+    let arguments = arguments.to_vec();
+    let output = tokio::task::spawn_blocking(move || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+        command
+            .arg("--repo")
+            .arg(repository)
+            .args(["--json", "agent", "run"])
+            .args(arguments)
+            .env("GITVANE_DAEMON_RUNTIME_BASE", runtime_base)
+            .env_remove("GITVANE_DAEMON_RUNTIME_DIR");
+        command.output()
+    })
+    .await
+    .unwrap()
+    .unwrap();
     assert!(
         output.status.success(),
         "stdout: {} stderr: {}",
@@ -165,7 +177,7 @@ async fn discovery_skips_unrelated_invalid_candidates() {
     symlink(fixture.runtime.path().join("gitvane.sock"), invalid_handshake.join("gitvane.sock"))
         .unwrap();
     std::fs::write(invalid_handshake.join("token"), [SECRET[0] + 1; SECRET.len()]).unwrap();
-    let listed = call_bare(&fixture, &["list".to_owned()]);
+    let listed = call_bare(&fixture, &["list".to_owned()]).await;
     assert_eq!(listed["status"], "success");
     assert_eq!(listed["result"]["rows"].as_array().unwrap().len(), 0);
     fixture.server.abort();
@@ -187,15 +199,16 @@ async fn daemon_socket_starts_lists_replays_pauses_resumes_and_cancels_cli_run()
     let started = call_bare(
         &fixture,
         &["start".to_owned(), "--request".to_owned(), serde_json::to_string(&request).unwrap()],
-    );
+    )
+    .await;
     let running: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
     assert_eq!(running.state, RunState::Running);
     assert_eq!(fixture.store.get_agent_run(run_id).await.unwrap().run, running);
-    let shown = call_bare(&fixture, &["show".to_owned(), run_id.to_hex()]);
+    let shown = call_bare(&fixture, &["show".to_owned(), run_id.to_hex()]).await;
     assert_eq!(shown["result"]["runId"], run_id.to_hex());
-    let listed = call_bare(&fixture, &["list".to_owned()]);
+    let listed = call_bare(&fixture, &["list".to_owned()]).await;
     assert_eq!(listed["result"]["rows"].as_array().unwrap().len(), 1);
-    let replayed = call_bare(&fixture, &["replay".to_owned()]);
+    let replayed = call_bare(&fixture, &["replay".to_owned()]).await;
     assert!(!replayed["result"]["events"].as_array().unwrap().is_empty());
     let stale_fence = fixture.store.get_agent_run(run_id).await.unwrap().lease_fence.unwrap();
     let paused = call_bare(
@@ -206,7 +219,8 @@ async fn daemon_socket_starts_lists_replays_pauses_resumes_and_cancels_cli_run()
             "--revision".to_owned(),
             running.revision.to_string(),
         ],
-    );
+    )
+    .await;
     let paused: AgentRun = serde_json::from_value(paused["result"].clone()).unwrap();
     assert_eq!(paused.state, RunState::Paused);
     let resumed = call_bare(
@@ -217,7 +231,8 @@ async fn daemon_socket_starts_lists_replays_pauses_resumes_and_cancels_cli_run()
             "--revision".to_owned(),
             paused.revision.to_string(),
         ],
-    );
+    )
+    .await;
     let resumed: AgentRun = serde_json::from_value(resumed["result"].clone()).unwrap();
     assert_eq!(resumed.state, RunState::Running);
     let next_fence = fixture.store.get_agent_run(run_id).await.unwrap().lease_fence.unwrap();
@@ -252,7 +267,8 @@ async fn daemon_socket_starts_lists_replays_pauses_resumes_and_cancels_cli_run()
             "--revision".to_owned(),
             resumed.revision.to_string(),
         ],
-    );
+    )
+    .await;
     let cancelled: AgentRun = serde_json::from_value(cancelled["result"].clone()).unwrap();
     assert_eq!(cancelled.state, RunState::Cancelled);
     fixture.server.abort();

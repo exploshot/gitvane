@@ -37,6 +37,8 @@ const FD_DIRECTORY_PREFIX: &str = "/dev/fd";
 const INDEX_FILE_NAME: &str = "index";
 const OBJECTS_DIRECTORY_NAME: &str = "objects";
 #[cfg(unix)]
+const RETAINED_SEQUENCER_GIT_DIRECTORY: &str = ".git";
+#[cfg(unix)]
 const LOCAL_CHECK_HEAD: &str = "HEAD";
 #[cfg(unix)]
 const LOCAL_CHECK_HEAD_CONTENT: &[u8] = b"ref: refs/heads/main\n";
@@ -1029,6 +1031,48 @@ pub(crate) fn with_admitted_worktree<T>(
         return action();
     }
     if path == outer.workdir.as_path() {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    if crate::is_retained_rebase_sequencer_path(&outer.metadata.common, &requested) {
+        #[cfg(unix)]
+        {
+            let flags = rustix::fs::OFlags::RDONLY
+                | rustix::fs::OFlags::DIRECTORY
+                | rustix::fs::OFlags::NOFOLLOW
+                | rustix::fs::OFlags::CLOEXEC;
+            let directory = std::fs::File::from(
+                rustix::fs::open(&requested, flags, rustix::fs::Mode::empty())
+                    .map_err(|error| repository_directory_error(&requested, error.into()))?,
+            );
+            crate::verify_retained_rebase_sequencer_directory(&directory)?;
+            if !crate::verify_retained_rebase_sequencer_identity(
+                &outer.metadata.common,
+                &requested,
+                &directory,
+            )? {
+                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            }
+            let repository = crate::rebase::open_sequencer_repository(&requested, operation)?;
+            let metadata = repository_directories(&repository)?;
+            if metadata.workdir_identity != Some(requested_identity)
+                || metadata.gitdir != requested.join(RETAINED_SEQUENCER_GIT_DIRECTORY)
+                || metadata.common != metadata.gitdir
+            {
+                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            }
+            let result = with_repository_binding(&requested, &metadata, action);
+            if directory_identity(&requested)? != requested_identity
+                || !crate::verify_retained_rebase_sequencer_identity(
+                    &outer.metadata.common,
+                    &requested,
+                    &directory,
+                )?
+            {
+                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+            }
+            return result;
+        }
+        #[cfg(not(unix))]
         return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
     }
     let parent = open_repository_directory(&outer.metadata.common, operation)?;

@@ -62,7 +62,7 @@ async fn held_run_delivery_can_be_listed_and_released_after_accept() {
     let principal = BusPrincipalId(run_id.to_hex());
     let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
         .expect("bus SQL database");
-    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, 'group', ?, 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1)")
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, 'group', ?, 'localTask', 'task', 'running', 'microVm', 0, 0, 'active', 1, 1)")
         .bind::<Text, _>(run_id.to_hex())
         .bind::<Text, _>(&repository_id)
         .execute(&mut connection)
@@ -228,7 +228,7 @@ async fn gui_cannot_change_unowned_or_retired_mailbox() {
     let other_run = AgentRunId::from_bytes([6; 16]);
     let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
         .expect("bus SQL database");
-    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group', ?, 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, 'session'), (?, 'group', ?, 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, NULL)")
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group', ?, 'localTask', 'task', 'running', 'microVm', 0, 0, 'active', 1, 1, 'session'), (?, 'group', ?, 'localTask', 'task', 'running', 'microVm', 0, 0, 'active', 1, 1, NULL)")
         .bind::<Text, _>(run_id.to_hex())
         .bind::<Text, _>(&repository_id)
         .bind::<Text, _>(other_run.to_hex())
@@ -304,7 +304,7 @@ async fn gui_cannot_read_change_or_release_from_unadmitted_repository() {
     let principal_id = BusPrincipalId(run_id.to_hex());
     let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
         .expect("bus SQL database");
-    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, 'group', ?, 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1)")
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, 'group', ?, 'localTask', 'task', 'running', 'microVm', 0, 0, 'active', 1, 1)")
         .bind::<Text, _>(run_id.to_hex())
         .bind::<Text, _>(foreign_repository_id.to_str().expect("UTF-8 common directory"))
         .execute(&mut connection)

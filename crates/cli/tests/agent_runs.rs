@@ -1055,6 +1055,8 @@ async fn headless_show_list_and_replay_refuse_recorded_runs() {
 #[test]
 fn stopped_daemon_reports_typed_agent_run_unavailable() {
     let runtime = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .unwrap();
     std::fs::write(runtime.path().join("token"), [71; 32]).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
         .arg("--remote")

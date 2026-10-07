@@ -417,6 +417,11 @@ fn conflict_available_reads_shared_provider_snapshot_for_persistent_host() {
 #[tokio::test(flavor = "multi_thread")]
 async fn standalone_conflict_dispatch_skips_stale_runtime_and_reports_paused_state() {
     let fixture = common::repository();
+    std::fs::set_permissions(
+        fixture.temp.path(),
+        std::fs::Permissions::from_mode(DAEMON_RUNTIME_MODE),
+    )
+    .unwrap();
     let tracked = fixture.path.join(common::TRACKED);
     let original = std::fs::read(&tracked).unwrap();
     let arguments = ["dispatch", OPERATION_ID, BRANCH_NAME, "account", "model"];
@@ -523,6 +528,11 @@ async fn standalone_conflict_dispatch_skips_stale_runtime_and_reports_paused_sta
 #[tokio::test(flavor = "multi_thread")]
 async fn queued_conflict_dispatch_returns_unavailable_after_daemon_disconnects() {
     let fixture = common::repository();
+    std::fs::set_permissions(
+        fixture.temp.path(),
+        std::fs::Permissions::from_mode(DAEMON_RUNTIME_MODE),
+    )
+    .unwrap();
     let runtime = fixture.temp.path().join("gv-1-live");
     std::fs::create_dir(&runtime).unwrap();
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(DAEMON_RUNTIME_MODE))

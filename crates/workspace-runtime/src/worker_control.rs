@@ -32,6 +32,28 @@ pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWork
     result
 }
 
+pub fn worker_owner_present(admission: &RepositoryAdmission) -> Result<bool> {
+    let directory = worker_metadata_directory(admission)?;
+    let owner = match openat(
+        &directory,
+        OWNER_LOCK,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(descriptor) => File::from(descriptor),
+        Err(Errno::NOENT) => {
+            verify_current_path_identity(admission)?;
+            return Ok(false);
+        }
+        Err(_) => return Err(unavailable()),
+    };
+    if !owner.metadata().map_err(|_| unavailable())?.is_file() {
+        return Err(unavailable());
+    }
+    verify_current_path_identity(admission)?;
+    Ok(true)
+}
+
 fn listed_worker_pinned(admission: &RepositoryAdmission) -> Result<Option<AgentWorktreeLease>> {
     let directory = worker_metadata_directory(admission)?;
     let publication_descriptor = openat(

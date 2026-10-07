@@ -34,7 +34,7 @@ use workspace_runtime::transport::{
     TransportAuthority, TransportOperation, execute_admitted_guarded_transport,
 };
 use workspace_runtime::worker_control::{
-    listed_worker, request_worker_stop, worker_stop_requested,
+    listed_worker, request_worker_stop, worker_owner_present, worker_stop_requested,
 };
 
 use watch_binding::DaemonWatchHub;
@@ -1168,10 +1168,17 @@ impl DaemonReadBinding {
                 } else {
                     let shared =
                         inspect_repository_lease(Arc::clone(&self.scope), Arc::clone(&admission))?;
-                    let worker = if shared.as_ref().is_some_and(worker_repository_lease) {
-                        listed_worker(&admission)?
-                    } else {
-                        None
+                    let worker = match shared.as_ref() {
+                        Some(view) if worker_repository_lease(view) => {
+                            if view.worktree_path.as_path() == admission.canonical()
+                                || worker_owner_present(&admission)?
+                            {
+                                listed_worker(&admission)?
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
                     };
                     if !worker.as_ref().is_some_and(|entry| {
                         entry.lease_id == lease_id.as_str()
@@ -1199,10 +1206,14 @@ impl DaemonReadBinding {
         if let Some(view) = shared
             && listed.is_empty()
             && worker_repository_lease(&view)
-            && let Some(worker) = listed_worker(&admission)?
-            && worker.owner.starts_with(&format!("{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}"))
+            && (view.worktree_path.as_path() == admission.canonical()
+                || worker_owner_present(&admission)?)
         {
-            listed.push(worker);
+            if let Some(worker) = listed_worker(&admission)?
+                && worker.owner.starts_with(&format!("{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}"))
+            {
+                listed.push(worker);
+            }
         }
         Ok(listed)
     }

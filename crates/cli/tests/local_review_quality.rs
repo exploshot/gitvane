@@ -1543,9 +1543,11 @@ fn dependency_analyze_compare_and_online_refusal_have_typed_json_and_human_repor
         analyzed["result"]["data"]["provenance"][0]["provenance"]["bundleRevisionSha256"],
         FIXTURE_DIGEST_BYTE.repeat(shared_types::ADVISORY_BUNDLE_DIGEST_HEX_LENGTH)
     );
+    let resolved_version = &analyzed["result"]["data"]["insights"][0]["resolved"]["version"];
+    assert_eq!(resolved_version.as_str(), Some(FIXTURE_FIXED_VERSION));
     let selector = request(json!({
         "identity": analyzed["result"]["data"]["insights"][0]["identity"],
-        "version": null,
+        "version": resolved_version,
     }));
     let (code, insight) = json_command(
         &fixture.path,

@@ -263,6 +263,11 @@ pub async fn resolve_local_repository_id_impl(
         gitvane_core::repository_provider_links::LocalRepositoryIdResolution::Unavailable {
             reason,
         } => Err(IpcError::not_found(reason)),
+        gitvane_core::repository_provider_links::LocalRepositoryIdResolution::NotAdmitted => {
+            Err(IpcError::repository_path_unavailable(
+                gitvane_core::repository_provider_links::LOCAL_REPOSITORY_NOT_ADMITTED,
+            ))
+        }
     }
 }
 

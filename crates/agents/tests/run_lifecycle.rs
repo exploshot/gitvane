@@ -16,6 +16,7 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::CliSessionId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use store::{AgentRunRecord, open_app_sql_store};
 
@@ -352,6 +353,48 @@ impl AgentRunner for FencedRunner {
     ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
         Box::pin(async move {
             Ok(Some(agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
+        })
+    }
+}
+
+struct CompletionRetryRunner {
+    attempts: Arc<AtomicUsize>,
+}
+
+impl AgentRunner for CompletionRetryRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::DirectProcess
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        FencedRunner(self.isolation()).start(context)
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        FencedRunner(self.isolation()).inspect(handle)
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        FencedRunner(self.isolation()).stop(handle)
+    }
+
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        FencedRunner(self.isolation()).recover_lost(run_id, attempt, fence)
+    }
+
+    fn complete_recovery(&self, _proof: agents::RunnerStopProof) -> AgentRunFuture<()> {
+        let attempt = self.attempts.fetch_add(1, Ordering::AcqRel);
+        Box::pin(async move {
+            if attempt == 0 {
+                Err(Error::AgentRun { reason: AgentRunError::Persistence })
+            } else {
+                Ok(())
+            }
         })
     }
 }
@@ -761,6 +804,45 @@ async fn reconciliation_marks_a_stopped_preparing_attempt_as_lost() {
         .expect("reconciled");
     assert_eq!(failed.run.state, RunState::Failed);
     assert_eq!(failed.run.failure, Some(RunFailure::RunnerLost));
+}
+
+#[tokio::test]
+async fn reconciliation_retries_completion_before_terminal_settlement() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
+    store.insert_agent_run(record(RunState::Queued, REPOSITORY_ID, None)).await.expect("insert");
+    let prepared =
+        fixture_transition(&store, 0, events().remove(0), NEXT_TIME).await.expect("prepare");
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let lifecycle = RunLifecycle::new(
+        Arc::clone(&store),
+        Arc::new(CompletionRetryRunner { attempts: Arc::clone(&attempts) }),
+    );
+    let lease = Arc::new(permit(Path::new(REPOSITORY_ID), Path::new(WORKTREE_PATH), NEXT_FENCE));
+    let blocked = lifecycle
+        .reconcile_one(
+            prepared,
+            RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
+            ReconcileObservation::LostHandle,
+            NEXT_TIME,
+        )
+        .await
+        .expect("recovery remains retryable");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+    let settled = lifecycle
+        .reconcile_one(
+            blocked,
+            RepositoryLeaseScope { repository_path: REPOSITORY_ID, permit: &lease },
+            ReconcileObservation::LostHandle,
+            NEXT_TIME,
+        )
+        .await
+        .expect("retry completion");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+    assert_eq!(attempts.load(Ordering::Acquire), 2);
 }
 
 #[test]

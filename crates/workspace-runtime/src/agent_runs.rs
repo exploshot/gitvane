@@ -2971,7 +2971,7 @@ impl RunServices {
                 } else {
                     None
                 };
-                let stopped = match (stop, recovery_permit.as_ref(), record.lease_fence) {
+                let mut stopped = match (stop, recovery_permit.as_ref(), record.lease_fence) {
                     (Some(proof), Some(permit), Some(old_fence)) => {
                         let old_fence =
                             RepositoryLeaseFence::new(old_fence).map_err(|_| persistence())?;
@@ -2984,6 +2984,13 @@ impl RunServices {
                     }
                     _ => false,
                 };
+                if stopped
+                    && let Some(proof) = stop
+                    && let Err(error) = self.runner.complete_recovery(proof).await
+                {
+                    eprintln!("agent run recovery completion unavailable: {error}");
+                    stopped = false;
+                }
                 let transition = if unavailable {
                     match record.run.state {
                         RunState::RecoveryBlocked
@@ -3061,13 +3068,6 @@ impl RunServices {
                     )
                     .await?;
                     report.settled = report.settled.checked_add(1).ok_or_else(persistence)?;
-                }
-                if stopped
-                    && matches!(settled.state, RunState::Failed | RunState::Cancelled)
-                    && let Some(proof) = stop
-                    && let Err(error) = self.runner.complete_recovery(proof).await
-                {
-                    eprintln!("agent run recovery completion unavailable: {error}");
                 }
                 if settled.state == RunState::RecoveryBlocked {
                     report.blocked = report.blocked.checked_add(1).ok_or_else(persistence)?;

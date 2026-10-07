@@ -353,6 +353,55 @@ struct ProvenDeadRunner {
     proofs: Vec<(AgentRunId, shared_types::agent_runtime::RunAttempt)>,
 }
 
+struct CompletionRetryRunner {
+    direct: DirectProcessRunner,
+    attempts: Arc<AtomicUsize>,
+    completed: Arc<AtomicBool>,
+}
+
+impl AgentRunner for CompletionRetryRunner {
+    fn isolation(&self) -> IsolationClass {
+        self.direct.isolation()
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        self.direct.start(context)
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        self.direct.inspect(handle)
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        self.direct.stop(handle)
+    }
+
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        attempt: shared_types::agent_runtime::RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        let completed = self.completed.load(Ordering::Acquire);
+        Box::pin(async move {
+            Ok((!completed)
+                .then(|| agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
+        })
+    }
+
+    fn complete_recovery(&self, _proof: agents::RunnerStopProof) -> AgentRunFuture<()> {
+        let attempt = self.attempts.fetch_add(1, Ordering::AcqRel);
+        let completed = Arc::clone(&self.completed);
+        Box::pin(async move {
+            if attempt == 0 {
+                return Err(Error::AgentRun { reason: AgentRunError::Persistence });
+            }
+            completed.store(true, Ordering::Release);
+            Ok(())
+        })
+    }
+}
+
 struct DoorbellGuest {
     run_id: AgentRunId,
     fence: RepositoryLeaseFence,
@@ -4984,6 +5033,45 @@ async fn independent_repositories_reach_terminal_states() {
 }
 
 #[tokio::test]
+async fn completed_direct_process_runs_retire_exit_proofs() {
+    let fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
+    let Fixture { _scratch, path, scope, services: original, scheduler, store } = fixture;
+    drop(original);
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("lease service"),
+    );
+    let runner = Arc::new(DirectProcessRunner::new(Arc::clone(&leases)));
+    let runner_for_service: Arc<dyn AgentRunner> = runner.clone();
+    let services = RunServices::new(
+        scope,
+        Arc::clone(&store),
+        scheduler,
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        process_config(SHORT_PROCESS_ARGUMENT),
+    )
+    .expect("run services")
+    .with_runner_for_test(runner_for_service);
+    services.reconcile().await.expect("startup reconciliation");
+    for _ in 0..TEST_RUN_CAPACITY {
+        let submitted = services.submit(request(&path)).await.expect("submit run");
+        let completed = wait_for_removed_completion(&services, submitted.run_id).await;
+        assert_eq!(completed.state, RunState::Completed);
+        let record = store.get_agent_run(submitted.run_id).await.expect("completed record");
+        let fence = RepositoryLeaseFence::new(record.lease_fence.expect("lease fence"))
+            .expect("valid fence");
+        assert!(
+            runner
+                .recover_lost(submitted.run_id, record.run.attempt, fence)
+                .await
+                .expect("exit proof lookup")
+                .is_none()
+        );
+    }
+}
+
+#[tokio::test]
 async fn same_repository_runs_use_distinct_worktree_leases() {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         let fixture = live_fixture().await;
@@ -5485,6 +5573,51 @@ async fn proven_dead_attempt_settles_after_restart() {
     assert_eq!(report.examined, 1);
     assert_eq!(report.settled, 1);
     let settled = store.get_agent_run(prepared.run.run_id).await.expect("settled row");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+}
+
+#[tokio::test]
+async fn reconciliation_retries_recovery_completion_before_settlement() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    let Fixture { _scratch, scope, services: original, scheduler, store, .. } = fixture;
+    drop(original);
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("lease service"),
+    );
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let completed = Arc::new(AtomicBool::new(false));
+    let runner: Arc<dyn AgentRunner> = Arc::new(CompletionRetryRunner {
+        direct: DirectProcessRunner::new(Arc::clone(&leases)),
+        attempts: Arc::clone(&attempts),
+        completed: Arc::clone(&completed),
+    });
+    let services = RunServices::new(
+        scope,
+        Arc::clone(&store),
+        scheduler,
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        process_config(SHORT_PROCESS_ARGUMENT),
+    )
+    .expect("run services")
+    .with_runner_for_test(runner);
+    let first = services.reconcile().await.expect("first reconciliation");
+    assert_eq!(first.examined, 1);
+    assert_eq!(first.blocked, 1);
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+    assert!(!completed.load(Ordering::Acquire));
+    let blocked = store.get_agent_run(prepared.run.run_id).await.expect("blocked record");
+    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
+    assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
+    let second = services.reconcile().await.expect("retry reconciliation");
+    assert_eq!(second.examined, 1);
+    assert_eq!(second.blocked, 0);
+    assert_eq!(attempts.load(Ordering::Acquire), 2);
+    assert!(completed.load(Ordering::Acquire));
+    let settled = store.get_agent_run(prepared.run.run_id).await.expect("settled record");
     assert_eq!(settled.run.state, RunState::Failed);
     assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
 }

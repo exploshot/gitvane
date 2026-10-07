@@ -26,6 +26,8 @@ const CURRENT_DIRECTORY_ENTRY: &[u8] = b".";
 const PARENT_DIRECTORY_ENTRY: &[u8] = b"..";
 pub const STAGED_DELETE_QUARANTINE_PREFIX: &str = "gitvane-staged-prune-";
 #[cfg(unix)]
+const QUARANTINE_STAGE_TOKEN_FILE: &str = "stage-token";
+#[cfg(unix)]
 const STAGED_DIRECTORY_CHANGED: &str = "staged directory changed during removal";
 #[cfg(unix)]
 const SNAPSHOT_ROOT_QUARANTINE_NAME: &str = "root";
@@ -866,13 +868,24 @@ fn remove_staged_directory_without_checkout_bound_with(
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    let token = openat(
+        &quarantine_directory,
+        QUARANTINE_STAGE_TOKEN_FILE,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(io::Error::from)?;
+    let mut token = std::fs::File::from(token);
+    std::io::Write::write_all(&mut token, staged_name.as_bytes())?;
+    token.sync_all()?;
+    std::fs::File::from(created_quarantine).sync_all()?;
     std::fs::File::open(parent_path)?.sync_all()?;
     if let Err(error) = record_quarantine(
         &quarantine_path,
         (staged_metadata.st_dev, staged_metadata.st_ino),
         (bound_metadata.st_dev, bound_metadata.st_ino),
     ) {
-        unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+        remove_empty_quarantine(&parent, &quarantine_directory, quarantine_name, staged_name)?;
         return Err(error);
     }
     if let Some(sidecar_identity) = sidecar_identity {
@@ -880,7 +893,12 @@ fn remove_staged_directory_without_checkout_bound_with(
         match renameat(&directory, sidecar, &quarantine_directory, sidecar) {
             Ok(()) => {}
             Err(Errno::NOENT | Errno::NOTDIR | Errno::ISDIR) => {
-                unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+                remove_empty_quarantine(
+                    &parent,
+                    &quarantine_directory,
+                    quarantine_name,
+                    staged_name,
+                )?;
                 return Ok(false);
             }
             Err(error) => return Err(error.into()),
@@ -896,7 +914,7 @@ fn remove_staged_directory_without_checkout_bound_with(
                 sidecar,
                 &quarantine_path,
             )?;
-            unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+            remove_empty_quarantine(&parent, &quarantine_directory, quarantine_name, staged_name)?;
             return Ok(false);
         }
         if let Err(error) = remove_file(&quarantine_directory, sidecar) {
@@ -907,18 +925,18 @@ fn remove_staged_directory_without_checkout_bound_with(
                 sidecar,
                 &quarantine_path,
             )?;
-            unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+            remove_empty_quarantine(&parent, &quarantine_directory, quarantine_name, staged_name)?;
             return Err(error);
         }
     }
     match renameat(&parent, staged_name, &quarantine_directory, staged_name) {
         Ok(()) => {}
         Err(Errno::NOENT | Errno::NOTDIR) => {
-            unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+            remove_empty_quarantine(&parent, &quarantine_directory, quarantine_name, staged_name)?;
             return Ok(false);
         }
         Err(error) => {
-            unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+            remove_empty_quarantine(&parent, &quarantine_directory, quarantine_name, staged_name)?;
             return Err(error.into());
         }
     }
@@ -976,7 +994,7 @@ fn remove_staged_directory_without_checkout_bound_with(
     match remove_dir(&quarantine_directory, staged_name) {
         Ok(()) => {
             remove_file(&quarantine_directory, OsStr::new(provenance_name))?;
-            unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+            remove_empty_quarantine(&parent, &quarantine_directory, quarantine_name, staged_name)?;
             std::fs::File::open(parent_path)?.sync_all()?;
             Ok(true)
         }
@@ -1058,7 +1076,7 @@ fn restore_staged_directory(
     let restored = Err(Errno::NOSYS);
     match restored {
         Ok(()) => {
-            unlinkat(parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)?;
+            remove_empty_quarantine(parent, quarantine_directory, quarantine_name, staged_name)?;
             Ok(false)
         }
         Err(error) => Err(io::Error::other(format!(
@@ -1124,6 +1142,9 @@ pub fn reconcile_staged_directory_quarantine(
     if (quarantine_metadata.st_dev, quarantine_metadata.st_ino) != expected_quarantine {
         return Ok(QuarantineReconciliation::Unrecovered);
     }
+    if !provenance_matches(&quarantine_dir, QUARANTINE_STAGE_TOKEN_FILE, staged_name)? {
+        return Ok(QuarantineReconciliation::Unrecovered);
+    }
     let mut moved_staged = false;
     let mut moved_provenance = false;
     let mut moved_sidecar = false;
@@ -1144,7 +1165,7 @@ pub fn reconcile_staged_directory_quarantine(
             moved_provenance = true;
         } else if name == OsStr::new(sidecar_name) && file_type.is_file() {
             moved_sidecar = true;
-        } else {
+        } else if name != OsStr::new(QUARANTINE_STAGE_TOKEN_FILE) || !file_type.is_file() {
             return Ok(QuarantineReconciliation::Unrecovered);
         }
     }
@@ -1219,7 +1240,7 @@ pub fn reconcile_staged_directory_quarantine(
     if (current_quarantine.st_dev, current_quarantine.st_ino) != expected_quarantine {
         return Ok(QuarantineReconciliation::Unrecovered);
     }
-    match unlinkat(&parent, quarantine_name, AtFlags::REMOVEDIR) {
+    match remove_empty_quarantine(&parent, &quarantine_dir, quarantine_name, staged_name) {
         Ok(()) => {
             std::fs::File::open(parent_path)?.sync_all()?;
             Ok(if stage_dir.is_some() {
@@ -1228,9 +1249,32 @@ pub fn reconcile_staged_directory_quarantine(
                 QuarantineReconciliation::Removed
             })
         }
-        Err(Errno::NOTEMPTY) => Ok(QuarantineReconciliation::Unrecovered),
-        Err(error) => Err(error.into()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::DirectoryNotEmpty
+                    | io::ErrorKind::NotFound
+                    | io::ErrorKind::InvalidData
+            ) =>
+        {
+            Ok(QuarantineReconciliation::Unrecovered)
+        }
+        Err(error) => Err(error),
     }
+}
+
+#[cfg(unix)]
+fn remove_empty_quarantine(
+    parent: &OwnedFd,
+    quarantine: &OwnedFd,
+    quarantine_name: &OsStr,
+    staged_name: &OsStr,
+) -> io::Result<()> {
+    if !provenance_matches(quarantine, QUARANTINE_STAGE_TOKEN_FILE, staged_name)? {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    unlinkat(quarantine, QUARANTINE_STAGE_TOKEN_FILE, AtFlags::empty()).map_err(io::Error::from)?;
+    unlinkat(parent, quarantine_name, AtFlags::REMOVEDIR).map_err(io::Error::from)
 }
 
 #[cfg(unix)]

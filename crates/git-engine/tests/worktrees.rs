@@ -84,6 +84,8 @@ const STAGED_CHECKOUT_DIRECTORY: &str = "checkout";
 const REMOVAL_PROVENANCE_FILE: &str = "provenance";
 #[cfg(unix)]
 const STAGED_DELETE_QUARANTINE_PREFIX: &str = "gitvane-staged-prune-";
+#[cfg(unix)]
+const QUARANTINE_STAGE_TOKEN_FILE: &str = "stage-token";
 #[cfg(target_os = "linux")]
 const MAX_REMOVAL_PROVENANCE_BYTES: usize = 32 * 1024;
 #[cfg(target_os = "linux")]
@@ -1109,7 +1111,10 @@ fn prune_keeps_marker_when_recorded_quarantine_has_no_staged_provenance() {
             MACOS_FINDER_FILE,
             |quarantine, staged_identity, quarantine_identity| {
                 assert!(stage.is_dir());
-                assert_eq!(std::fs::read_dir(quarantine)?.count(), 0);
+                assert_eq!(
+                    std::fs::read(quarantine.join(QUARANTINE_STAGE_TOKEN_FILE))?,
+                    token.as_bytes()
+                );
                 let record = serde_json::to_vec(&serde_json::json!({
                     "repository_identity": fixture.repo.commondir().canonicalize()?,
                     "original_checkout": checkout,
@@ -1168,6 +1173,140 @@ fn prune_keeps_marker_when_recorded_quarantine_has_no_staged_provenance() {
     assert!(marker.is_file());
     assert!(quarantine.join(REMOVAL_PROVENANCE_FILE).is_file());
     assert_eq!(std::fs::read(&late_sidecar).unwrap(), b"late sidecar");
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_clears_marker_after_recorded_quarantine_was_deleted() {
+    let fixture = build_fixture("prune-deleted-recorded-quarantine");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let checkout = PathBuf::from(added.worktree.path);
+    let staging_root = checkout.parent().unwrap().join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir_all(&staging_root).unwrap();
+    let stage = tempfile::Builder::new()
+        .prefix(CHECKOUT_STAGING_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let token = stage.file_name().unwrap().to_str().unwrap();
+    std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+    std::fs::remove_dir_all(&checkout).unwrap();
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(token);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    let mut quarantine_path = None;
+    let removed =
+        git_engine::staged_directory_removal::remove_staged_directory_without_checkout_recorded_with(
+            &stage,
+            REMOVAL_PROVENANCE_FILE,
+            MACOS_FINDER_FILE,
+            |quarantine, staged_identity, quarantine_identity| {
+                quarantine_path = Some(quarantine.to_path_buf());
+                std::fs::write(
+                    &marker,
+                    serde_json::to_vec(&serde_json::json!({
+                        "repository_identity": fixture.repo.commondir().canonicalize()?,
+                        "original_checkout": checkout,
+                        "admin": admin,
+                        "staging_directory": stage,
+                        "token": token,
+                        "quarantine": {
+                            "path": quarantine,
+                            "staging_device": staged_identity.0,
+                            "staging_inode": staged_identity.1,
+                            "quarantine_device": quarantine_identity.0,
+                            "quarantine_inode": quarantine_identity.1,
+                        },
+                    }))
+                    .map_err(std::io::Error::other)?,
+                )
+            },
+            |directory, name| {
+                rustix::fs::unlinkat(directory, name, rustix::fs::AtFlags::empty())
+                    .map_err(std::io::Error::from)
+            },
+            |directory, name| {
+                rustix::fs::unlinkat(directory, name, rustix::fs::AtFlags::REMOVEDIR)
+                    .map_err(std::io::Error::from)
+            },
+        )
+        .unwrap();
+    assert!(removed);
+    let quarantine = quarantine_path.unwrap();
+    assert!(!quarantine.exists());
+    assert!(!stage.exists());
+    assert!(marker.is_file());
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert!(result.unrecovered_staged_paths.is_empty());
+    assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_preserves_unrelated_quarantine_with_valid_stage_token() {
+    let fixture = build_fixture("prune-unrelated-quarantine-valid-stage");
+    let checkout = fixture.path.join(FEATURE_WORKTREE_PATH);
+    let staging_root = fixture.path.join(REMOVAL_STAGING_DIRECTORY);
+    std::fs::create_dir(&staging_root).unwrap();
+    let stage = tempfile::Builder::new()
+        .prefix(CHECKOUT_STAGING_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let token = stage.file_name().unwrap().to_str().unwrap();
+    std::fs::write(stage.join(REMOVAL_PROVENANCE_FILE), token).unwrap();
+    let staged_identity = std::fs::metadata(&stage).unwrap();
+    let quarantine = tempfile::Builder::new()
+        .prefix(STAGED_DELETE_QUARANTINE_PREFIX)
+        .tempdir_in(&staging_root)
+        .unwrap()
+        .keep();
+    let quarantine_identity = std::fs::metadata(&quarantine).unwrap();
+    let sidecar = quarantine.join(MACOS_FINDER_FILE);
+    std::fs::write(&sidecar, b"unrelated finder data").unwrap();
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(token);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    std::fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({
+            "repository_identity": fixture.repo.commondir().canonicalize().unwrap(),
+            "original_checkout": checkout,
+            "admin": admin,
+            "staging_directory": stage,
+            "token": token,
+            "quarantine": {
+                "path": quarantine,
+                "staging_device": staged_identity.dev(),
+                "staging_inode": staged_identity.ino(),
+                "quarantine_device": quarantine_identity.dev(),
+                "quarantine_inode": quarantine_identity.ino(),
+            },
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).unwrap();
+
+    assert!(result.unrecovered_staged_paths.contains(&marker.to_string_lossy().into_owned()));
+    assert!(result.unrecovered_staged_paths.contains(&quarantine.to_string_lossy().into_owned()));
+    assert!(marker.is_file());
+    assert!(stage.join(REMOVAL_PROVENANCE_FILE).is_file());
+    assert!(!stage.join(MACOS_FINDER_FILE).exists());
+    assert!(quarantine.is_dir());
+    assert_eq!(std::fs::read(&sidecar).unwrap(), b"unrelated finder data");
 }
 
 #[cfg(unix)]
@@ -1237,6 +1376,7 @@ fn reconciliation_preserves_late_sidecar_when_stage_is_gone() {
         .keep();
     let quarantine_identity = std::fs::metadata(&quarantine).unwrap();
     let token = stage.file_name().unwrap();
+    std::fs::write(quarantine.join(QUARANTINE_STAGE_TOKEN_FILE), token.as_encoded_bytes()).unwrap();
     std::fs::write(quarantine.join(REMOVAL_PROVENANCE_FILE), token.as_encoded_bytes()).unwrap();
     let sidecar = quarantine.join(MACOS_FINDER_FILE);
     std::fs::write(&sidecar, b"late sidecar").unwrap();
@@ -1291,6 +1431,7 @@ fn prune_restores_staging_from_recorded_quarantine_before_removal() {
         .unwrap()
         .keep();
     let quarantine_identity = std::fs::metadata(&quarantine).unwrap();
+    std::fs::write(quarantine.join(QUARANTINE_STAGE_TOKEN_FILE), token).unwrap();
     std::fs::rename(&stage, quarantine.join(token)).unwrap();
     std::fs::rename(
         quarantine.join(token).join(REMOVAL_PROVENANCE_FILE),

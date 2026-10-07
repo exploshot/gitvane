@@ -1724,7 +1724,13 @@ fn recover_staged_removals(
         };
         #[cfg(unix)]
         if let Some(quarantine) = &provenance.quarantine {
-            if !quarantine_provenance_is_verifiable(&provenance, quarantine)? {
+            let quarantine_present = match std::fs::symlink_metadata(&quarantine.path) {
+                Ok(_) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+            };
+            if quarantine_present && !quarantine_provenance_is_verifiable(&provenance, quarantine)?
+            {
                 unrecovered_markers.push(path_as_string(&marker, PRUNE_OPERATION)?);
                 unrecovered_markers.push(path_as_string(&quarantine.path, PRUNE_OPERATION)?);
                 continue;

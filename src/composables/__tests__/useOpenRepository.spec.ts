@@ -46,6 +46,42 @@ describe('useOpenRepository', () => {
     expect(picker.openResult.value).toBe('opened')
   })
 
+  it('reloads a renewed grant while the previous file selection is restoring', async () => {
+    const path = '/repositories/restoring'
+    const filePath = 'src/current.ts'
+    openRepository.mockResolvedValue(ok({ kind: 'local', path }))
+    useWorkspaceStore().openRepositoryTab(path)
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: path, loadState: 'ready', workingDiffPath: filePath })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async repoPath => {
+      repository.$patch({ repoPath, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        workingDiffPath: null })
+      return { status: 'ready' }
+    })
+    const pendingDiff: { resolve: (() => void) | null } = { resolve: null }
+    const loadDiff = vi.spyOn(repository, 'loadDiff')
+      .mockImplementationOnce(() => new Promise<void>(resolve => { pendingDiff.resolve = resolve }))
+      .mockImplementationOnce(async (_preserve, _tabId, preferredPath) => {
+        repository.workingDiffPath = preferredPath
+      })
+
+    expect(await useRepositoryNavigation().openPath(path, null, { reloadGranted: true }))
+      .toEqual({ status: 'opened' })
+    expect(loadDiff).toHaveBeenCalledOnce()
+
+    const picker = useOpenRepository()
+    await picker.openRepository()
+
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(loadDiff).toHaveBeenCalledTimes(2)
+    expect(repository.workingDiffPath).toBe(filePath)
+    expect(picker.openResult.value).toBe('opened')
+    const finishFirstDiff = pendingDiff.resolve
+    if (finishFirstDiff === null) throw new Error('The first diff restoration must be pending')
+    finishFirstDiff()
+    await Promise.resolve()
+  })
+
   it.each([
     ['/repositories/link', '/repositories/actual'],
     ['/repositories/other/../actual', '/repositories/actual'],

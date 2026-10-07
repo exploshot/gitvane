@@ -107,8 +107,8 @@ export function useRepositoryNavigation() {
       view: 'repository',
       surface: resuming ? shell.repositorySurface : DEFAULT_REPOSITORY_SURFACE,
     })
-    if (retained?.repoPath === repoPath && retained.restoring && target.state.loadState === 'ready') {
-      return opened && !options.reloadGranted ? { status: 'opened' } : { status: 'pending' }
+    if (retained?.repoPath === repoPath && retained.restoring && target.state.loadState === 'ready' && !options.reloadGranted) {
+      return opened ? { status: 'opened' } : { status: 'pending' }
     }
     if (opened && !options.reloadGranted) {
       saved.delete(tabId)

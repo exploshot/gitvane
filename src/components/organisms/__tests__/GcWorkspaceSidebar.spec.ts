@@ -274,6 +274,52 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.getComponent(GcWorktreeManager).findAll('[data-worktree-path]')).toHaveLength(worktrees.length)
   })
 
+  it('keeps a failed checkout worktree list unavailable until an explicit retry', async () => {
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.registerTab('checkout-tab')
+    const checkoutFeature = { ...feature, fullName: `refs/heads/${LINKED_BRANCH}` }
+    store.$patch({ repoPath: REPO_PATH, branches: [head, checkoutFeature], branchesLoaded: true,
+      remoteEntriesLoaded: true, status, loadState: 'ready' })
+    const mountManager = () => mount(GcWorkspaceSidebar, {
+      props: { managingWorktrees: true, now: NOW },
+      slots: { worktrees: GcWorktreeManager },
+      global: { plugins: [pinia], stubs: { teleport: true } },
+    })
+    let wrapper = mountManager()
+    await flushPromises()
+    commands.listWorktrees.mockClear()
+    const listFailure = { code: 'worktree', message: 'Worktree list unavailable' }
+    commands.listWorktrees.mockResolvedValueOnce({ status: 'error', error: listFailure })
+    commands.checkoutBranch.mockResolvedValue({
+      status: 'ok', data: { headOid: FEATURE_SHA, branchName: LINKED_BRANCH, refusalReason: null },
+    })
+    vi.spyOn(store, 'loadRepository').mockImplementation(async path => {
+      store.$patch({ repoPath: path, loadState: 'ready', loadGeneration: store.loadGeneration + 1,
+        branches: [{ ...head, isHead: false }, { ...checkoutFeature, isHead: true }],
+        branchLoadError: null, graphLoadError: null, worktreeRows: [], worktreeLoadState: 'idle' })
+      await nextTick()
+      return { status: 'ready' }
+    })
+
+    expect(await store.checkoutBranch(checkoutFeature.fullName)).toBe(false)
+    await flushPromises()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    expect(store.worktreeLoadState).toBe('error')
+    expect(store.worktreeError).toEqual(listFailure)
+    expect(wrapper.getComponent(GcWorktreeManager).get('[role="alert"]').text()).toBe(listFailure.message)
+
+    wrapper.unmount()
+    wrapper = mountManager()
+    await flushPromises()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+
+    await wrapper.getComponent(GcWorktreeManager).get('button').trigger('click')
+    await flushPromises()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
+    expect(store.worktreeLoadState).toBe('ready')
+  })
+
   it.each(['graph', 'branches', 'repository'] as const)('lists worktrees only while checkout %s reload keeps the repository available', async failure => {
     const { pinia, store, wrapper } = mountSidebar(true)
     useWorkspaceStore(pinia).openRepositoryTab(REPO_PATH)

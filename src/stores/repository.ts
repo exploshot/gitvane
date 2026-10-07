@@ -202,6 +202,7 @@ export interface RepositoryTabHandles {
   refreshGeneration: number
   statusGeneration: number
   worktreeGeneration: number
+  checkoutWorktreeListGeneration: number | null
   worktreeMutationGeneration: number
   agentWorktreeLeaseGeneration: number
   diffFileGeneration: number
@@ -297,6 +298,7 @@ function initialTabHandles(): RepositoryTabHandles {
     refreshGeneration: 0,
     statusGeneration: 0,
     worktreeGeneration: 0,
+    checkoutWorktreeListGeneration: null,
     worktreeMutationGeneration: 0,
     agentWorktreeLeaseGeneration: 0,
     diffFileGeneration: 0,
@@ -370,6 +372,7 @@ function snapshotTabHandles(source: RepositoryTabHandles): RepositoryTabHandles 
     refreshGeneration: source.refreshGeneration,
     statusGeneration: source.statusGeneration,
     worktreeGeneration: source.worktreeGeneration,
+    checkoutWorktreeListGeneration: source.checkoutWorktreeListGeneration,
     worktreeMutationGeneration: source.worktreeMutationGeneration,
     agentWorktreeLeaseGeneration: source.agentWorktreeLeaseGeneration,
     diffFileGeneration: source.diffFileGeneration,
@@ -681,6 +684,7 @@ export const useRepositoryStore = defineStore('repository', {
           reloaded.state.branchCheckoutError = { code: 'ipc', message: SWITCHER_COPY.refreshFailed }
           return false
         }
+        reloaded.handles.checkoutWorktreeListGeneration = reloadGeneration
         await this.loadWorktrees(scope)
         const settled = this.resolveTab(scope)
         if (settled === null || repoPath !== settled.state.repoPath

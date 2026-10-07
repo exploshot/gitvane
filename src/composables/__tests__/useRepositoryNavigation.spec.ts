@@ -455,7 +455,7 @@ describe('useRepositoryNavigation', () => {
     expect(repository.selectedSha).toBe(childCommit.sha)
   })
 
-  it('keeps an off-window commit and history selection during a rapid grant reopen', async () => {
+  it('reloads a new grant during selection restoration and carries the saved selection forward', async () => {
     const tabId = useWorkspaceStore().openRepositoryTab(SLOW_REPO)
     const repository = useRepositoryStore()
     const historySelection = {
@@ -466,7 +466,8 @@ describe('useRepositoryNavigation', () => {
       selectedPath: diffFile.newPath, historySelection, commitGraph: [childCommit, rootCommit] })
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
       repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
-        selectedSha: null, selectedPath: null, historySelection: null, commitGraph: [] })
+        selectedSha: null, selectedPath: null, historySelection: null,
+        commitGraph: load.mock.calls.length === 1 ? [] : [childCommit, rootCommit] })
       return { status: 'ready' }
     })
     const pendingStatus: { resolve: ((value: Awaited<ReturnType<typeof commands.getCommitIndexStatus>>) => void) | null } = { resolve: null }
@@ -492,8 +493,12 @@ describe('useRepositoryNavigation', () => {
     await vi.waitFor(() => expect(status).toHaveBeenCalledOnce())
     expect(await navigation.openPath(SLOW_REPO)).toEqual({ status: 'opened' })
     expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true }))
-      .toEqual({ status: 'pending' })
-    expect(load).toHaveBeenCalledTimes(1)
+      .toEqual({ status: 'opened' })
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(repository.commitGraph).toEqual([childCommit, rootCommit])
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.selectedPath).toBe(diffFile.newPath)
+    expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
     const finishStatus = pendingStatus.resolve
     if (finishStatus === null) throw new Error('The index status request must be pending')
     finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 2, totalCount: 2, isComplete: true } })
@@ -506,7 +511,7 @@ describe('useRepositoryNavigation', () => {
     expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
   })
 
-  it('keeps a pending off-window history restoration across a reopen after loading settles', async () => {
+  it('reloads a new grant while an off-window history restoration remains pending', async () => {
     useWorkspaceStore().openRepositoryTab(SLOW_REPO)
     const repository = useRepositoryStore()
     const historySelection = {
@@ -517,7 +522,8 @@ describe('useRepositoryNavigation', () => {
       historySelection, commitGraph: [childCommit, rootCommit] })
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
       repository.$patch({ repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
-        selectedSha: null, historySelection: null, commitGraph: [childCommit] })
+        selectedSha: null, historySelection: null,
+        commitGraph: load.mock.calls.length === 1 ? [childCommit] : [childCommit, rootCommit] })
       return { status: 'ready' }
     })
     const pendingStatus: { resolve: ((value: Awaited<ReturnType<typeof commands.getCommitIndexStatus>>) => void) | null } = { resolve: null }
@@ -537,8 +543,8 @@ describe('useRepositoryNavigation', () => {
       .toEqual({ status: 'opened' })
     await vi.waitFor(() => expect(status).toHaveBeenCalledOnce())
     expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true }))
-      .toEqual({ status: 'pending' })
-    expect(load).toHaveBeenCalledTimes(1)
+      .toEqual({ status: 'opened' })
+    expect(load).toHaveBeenCalledTimes(2)
     const finishStatus = pendingStatus.resolve
     if (finishStatus === null) throw new Error('The index status request must be pending')
     finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 2, totalCount: 2, isComplete: true } })

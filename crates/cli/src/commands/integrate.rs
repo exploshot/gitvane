@@ -29,6 +29,7 @@ const INVALID_SESSION: &str = "invalid branch integration session JSON";
 const INVALID_RESOLUTIONS: &str = "invalid conflict resolutions JSON";
 const REBASE_SESSION_REQUIRED: &str = "a paused rebase session is required";
 const CONFIRM_REQUIRED: &str = "pass --confirm after inspecting the integration preview";
+const PREVIEW_TARGET_UNAVAILABLE: &str = "target branch is unavailable in the integration preview";
 const DEFAULT_MOVED_OFFSET: u32 = 0;
 const DEFAULT_MOVED_LIMIT: u32 = 100;
 const EMPTY_SESSIONS: &str = "No branch integration sessions\n";
@@ -61,6 +62,8 @@ pub enum IntegrateCommand {
     Preview {
         #[arg(value_parser = parse_text)]
         source_ref: String,
+        #[arg(long, value_parser = parse_text)]
+        target_ref: Option<String>,
     },
     #[command(about = "Integrate a branch using the expected tips from a preview")]
     Run {
@@ -183,7 +186,9 @@ struct UndoPreview {
 
 pub async fn run(command: IntegrateCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        IntegrateCommand::Preview { source_ref } => preview(target, source_ref).await,
+        IntegrateCommand::Preview { source_ref, target_ref } => {
+            preview(target, source_ref, target_ref).await
+        }
         IntegrateCommand::Run {
             source_ref,
             target_ref,
@@ -241,11 +246,21 @@ pub async fn run(command: IntegrateCommand, target: &Target) -> Result<Output, F
     }
 }
 
-async fn preview(target: &Target, source_ref: String) -> Result<Output, Failure> {
+async fn preview(
+    target: &Target,
+    source_ref: String,
+    target_ref: Option<String>,
+) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::PreviewBranchIntegration { source_ref }).await?;
-    let ReadResult::PreviewBranchIntegration(preview) = result else {
+    let ReadResult::PreviewBranchIntegration(mut preview) = result else {
         return Err(result_mismatch(PREVIEW_COMMAND));
     };
+    if let Some(target_ref) = target_ref {
+        preview.candidates.retain(|candidate| candidate.target_ref == target_ref);
+        if preview.candidates.is_empty() {
+            return Err(Error::Validation { reason: PREVIEW_TARGET_UNAVAILABLE.to_owned() }.into());
+        }
+    }
     Output::new(PREVIEW_COMMAND, &preview, preview_text(&preview))
 }
 

@@ -118,6 +118,7 @@ pub(crate) fn route<'a>(
 
 #[tauri::command]
 #[specta::specta]
+#[expect(clippy::too_many_arguments, reason = "Tauri injects native window and services")]
 pub async fn get_commit_graph(
     repo_path: String,
     seed_filter: Option<GraphSeedFilter>,

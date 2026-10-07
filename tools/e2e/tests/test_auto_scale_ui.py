@@ -2,9 +2,12 @@ import importlib.util
 import json
 import os
 import re
+import signal
+import socket
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 
@@ -18,6 +21,45 @@ SPEC.loader.exec_module(auto_scale_ui)
 
 
 class AutoScaleUiTests(unittest.TestCase):
+    def mock_bridge(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(('127.0.0.1', 0))
+            port = listener.getsockname()[1]
+        bridge = Mock()
+        bridge.HOST = '127.0.0.1'
+        bridge.PORT = port
+        return bridge
+
+    def test_started_probe_uses_fast_runners_bridge_lock_before_app_startup(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(('127.0.0.1', 0))
+            port = listener.getsockname()[1]
+        bridge = SimpleNamespace(HOST='127.0.0.1', PORT=port)
+        with auto_scale_ui.app_runner.bridge_ownership(bridge):
+            with patch.object(auto_scale_ui, 'load_bridge', return_value=bridge):
+                with patch.object(auto_scale_ui, 'rotate_private_token') as rotate:
+                    with patch.object(auto_scale_ui.subprocess, 'Popen') as launch:
+                        with self.assertRaisesRegex(RuntimeError, 'owned by another run'):
+                            auto_scale_ui.run_started(REPOSITORY, Path('/tmp/ngg'))
+        rotate.assert_not_called()
+        launch.assert_not_called()
+
+    def test_signal_during_app_launch_stops_started_process(self):
+        process = Mock(pid=42)
+
+        def launch(*args, **kwargs):
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            return process
+
+        with patch.object(auto_scale_ui, 'load_bridge', return_value=self.mock_bridge()):
+            with patch.object(auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
+                with patch.object(auto_scale_ui.subprocess, 'Popen', side_effect=launch):
+                    with patch.object(auto_scale_ui.app_runner, 'stop_app') as stop:
+                        with self.assertRaises(SystemExit) as exited:
+                            auto_scale_ui.run_started(REPOSITORY, Path('/tmp/ngg'))
+        self.assertEqual(exited.exception.code, auto_scale_ui.app_runner.SIGNAL_EXIT_BASE + signal.SIGTERM)
+        self.assertEqual(stop.call_args.args[:2], (process, 42))
+
     def test_started_probe_passes_canonical_fixture_to_app_and_benchmark(self):
         with tempfile.TemporaryDirectory() as temporary:
             repository = Path(temporary) / 'repository'
@@ -29,10 +71,10 @@ class AutoScaleUiTests(unittest.TestCase):
             process.pid = 42
             process.poll.return_value = None
             with patch.object(auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
-                with patch.object(auto_scale_ui, 'load_bridge', return_value=Mock()):
+                with patch.object(auto_scale_ui, 'load_bridge', return_value=self.mock_bridge()):
                     with patch.object(auto_scale_ui.subprocess, 'Popen', return_value=process) as launch:
                         with patch.object(auto_scale_ui, 'run') as probe:
-                            with patch.object(auto_scale_ui.os, 'killpg'):
+                            with patch.object(auto_scale_ui.app_runner, 'stop_app'):
                                 auto_scale_ui.run_started(fixture, Path('/tmp/ngg'))
             self.assertEqual(launch.call_args.kwargs['env']['GITVANE_E2E_REPOSITORY_PATH'], str(repository.resolve()))
             probe.assert_called_once_with(str(repository.resolve()), 'debug')
@@ -41,19 +83,20 @@ class AutoScaleUiTests(unittest.TestCase):
         process = Mock()
         process.pid = 42
         process.poll.return_value = None
-        bridge = Mock()
+        bridge = self.mock_bridge()
         with patch.object(auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
             with patch.object(auto_scale_ui, 'load_bridge', return_value=bridge):
                 with patch.object(auto_scale_ui.subprocess, 'Popen', return_value=process) as launch:
                     with patch.object(auto_scale_ui, 'run') as probe:
-                        with patch.object(auto_scale_ui.os, 'killpg') as kill:
+                        with patch.object(auto_scale_ui.app_runner, 'stop_app') as stop:
                             auto_scale_ui.run_started('/tmp/large.git', Path('/tmp/ngg'))
         self.assertEqual(launch.call_args.args[0][-1], '/tmp/ngg')
         self.assertEqual(launch.call_args.kwargs['env']['GITVANE_MCP_ENABLED'], '1')
         self.assertEqual(launch.call_args.kwargs['env']['GITVANE_E2E_REPOSITORY_PATH'], REPOSITORY)
         self.assertEqual(len(launch.call_args.kwargs['env']['GITVANE_MCP_TOKEN']), 64)
         probe.assert_called_once_with(REPOSITORY, 'debug')
-        kill.assert_called_once_with(42, auto_scale_ui.signal.SIGTERM)
+        stop.assert_called_once()
+        self.assertEqual(stop.call_args.args[:2], (process, 42))
 
     def test_qa_mcp_picker_accepts_only_debug_fixture_path(self):
         source = RUST_IPC.read_text(encoding='utf8')
@@ -73,14 +116,15 @@ class AutoScaleUiTests(unittest.TestCase):
         process.pid = 42
         process.poll.return_value = 1
         with patch.object(auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
-            with patch.object(auto_scale_ui, 'load_bridge', return_value=Mock()):
+            with patch.object(auto_scale_ui, 'load_bridge', return_value=self.mock_bridge()):
                 with patch.object(auto_scale_ui.subprocess, 'Popen', return_value=process):
                     with patch.object(auto_scale_ui, 'run') as probe:
-                        with patch.object(auto_scale_ui.os, 'killpg') as kill:
+                        with patch.object(auto_scale_ui.app_runner, 'stop_app') as stop:
                             with self.assertRaisesRegex(RuntimeError, 'exited before MCP bridge'):
                                 auto_scale_ui.run_started('/tmp/large.git', Path('/tmp/ngg'))
         probe.assert_not_called()
-        kill.assert_called_once_with(42, auto_scale_ui.signal.SIGTERM)
+        stop.assert_called_once()
+        self.assertEqual(stop.call_args.args[:2], (process, 42))
 
     def test_release_profile_is_rejected_before_connecting(self):
         with patch.object(auto_scale_ui, 'load_bridge') as bridge:

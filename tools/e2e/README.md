@@ -60,7 +60,7 @@ IPC and browser UI selection for small and medium against that live container.
 It measures container startup through cleanup against a 60-second budget,
 stops the QA app process group, removes the container, and audits all host
 processes tagged by this run, including descendants that started new sessions.
-Any process found is terminated and makes acceptance fail, even after cleanup.
+Any process still present after shutdown and the host audit fails acceptance.
 The target runs the live acceptance test with a required executable app binary.
 A missing prerequisite fails before starting the container.
 
@@ -74,7 +74,9 @@ bundled Open control, and reads index status through typed Tauri IPC. The
 injected probe uses DOM selectors and does not load Vite source modules.
 The probe rejects any profile other than `debug` because the bridge is
 restricted to debug builds.
-The runner stops the app after the probe. On Linux, it supplies D-Bus and Xvfb.
+The runner stops the app and audits its descendants after the probe. Both app
+runners hold the same bridge port lock until shutdown. On Linux, it supplies
+D-Bus and Xvfb.
 `make test-e2e-auto-scale-fixture` creates an ephemeral Incus VM, mounts the
 host's nixpkgs repository and Linux fixture binary read only, snapshots at least
 1,186,094 commits into a bare repository, checks its manifest, audits guest

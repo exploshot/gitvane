@@ -5,12 +5,13 @@ import json
 import math
 import os
 import secrets
-import signal
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+import app_runner
 
 
 MINIMUM_COMMITS = 1_000_000
@@ -21,7 +22,6 @@ INDEXING_POLL_SECONDS = 0.25
 SUPPORTED_PROFILE = 'debug'
 APP_STARTUP_TIMEOUT_SECONDS = 120
 APP_STARTUP_POLL_SECONDS = 0.25
-APP_SHUTDOWN_TIMEOUT_SECONDS = 10
 TOKEN_BYTES = 32
 BRIDGE_PATH = Path(__file__).resolve().parents[1] / 'tauri-mcp' / 'headless_driver.py'
 BENCHMARK_PATH = Path(__file__).resolve().parents[1] / 'benchmarks' / 'indexed_history_scale.js'
@@ -84,38 +84,32 @@ def wait_for_app_bridge(bridge, token, process):
         time.sleep(min(APP_STARTUP_POLL_SECONDS, remaining))
 
 
-def stop_app(process):
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    if process.poll() is not None:
-        return
-    try:
-        process.wait(timeout=APP_SHUTDOWN_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.wait(timeout=APP_SHUTDOWN_TIMEOUT_SECONDS)
-
-
 def run_started(repository_path, app_binary):
     repository_path = canonical_repository_path(repository_path)
-    token = rotate_private_token()
     bridge = load_bridge()
-    environment = dict(os.environ, GITVANE_MCP_ENABLED='1', GITVANE_MCP_TOKEN=token,
-                       GITVANE_E2E_REPOSITORY_PATH=repository_path)
-    command = [str(app_binary)]
-    if sys.platform.startswith('linux'):
-        command = ['dbus-run-session', '--', 'xvfb-run', '-a', *command]
-    process = subprocess.Popen(command, cwd=Path(__file__).resolve().parents[2],
-                               env=environment, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               start_new_session=True)
-    try:
-        wait_for_app_bridge(bridge, token, process)
-        run(repository_path, SUPPORTED_PROFILE)
-    finally:
-        stop_app(process)
+    with app_runner.termination_cleanup() as termination:
+        with app_runner.bridge_ownership(bridge):
+            with app_runner.run_ownership() as run_token:
+                token = rotate_private_token()
+                environment = dict(os.environ, GITVANE_MCP_ENABLED='1', GITVANE_MCP_TOKEN=token,
+                                   GITVANE_E2E_REPOSITORY_PATH=repository_path)
+                command = [str(app_binary)]
+                if sys.platform.startswith('linux'):
+                    command = ['dbus-run-session', '--', 'xvfb-run', '-a', *command]
+                process = None
+                try:
+                    with termination.deferred():
+                        process = subprocess.Popen(command, cwd=Path(__file__).resolve().parents[2],
+                                                   env=environment, stdin=subprocess.DEVNULL,
+                                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                                   start_new_session=True)
+                    termination.raise_if_pending()
+                    wait_for_app_bridge(bridge, token, process)
+                    run(repository_path, SUPPORTED_PROFILE)
+                finally:
+                    if process is not None:
+                        with termination.deferred():
+                            app_runner.stop_app(process, process.pid, run_token)
 
 
 def validate_result(kind, result, path):

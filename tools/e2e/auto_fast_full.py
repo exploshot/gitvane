@@ -1,23 +1,15 @@
 import argparse
-import fcntl
-import hashlib
 import json
 import os
-import re
-import secrets
 import shlex
 import shutil
-import signal
-import socket
-import stat
 import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 
+import app_runner
 import auto_fast
 import auto_scale_ui
 import drivers
@@ -26,9 +18,7 @@ import drivers
 RUNTIME_BUDGET_SECONDS = 60
 COMMAND_LIMIT_SECONDS = 15
 POLL_SECONDS = 0.1
-SHUTDOWN_SECONDS = 5
 CLEANUP_BUDGET_SECONDS = 10
-SIGNAL_EXIT_BASE = 128
 LOCAL_DOCKER_CONTEXT = 'default'
 LOCAL_DOCKER_ENDPOINT_PREFIX = 'unix:///'
 SSH_USER = 'root'
@@ -38,25 +28,6 @@ GUEST_FIXTURE_ROOT = '/tmp/gitvane-e2e-fast'
 IMAGE = drivers.DEFAULT_DOCKER_IMAGE
 BROWSER_PROBE = Path(__file__).with_name('auto_fast_browser.js')
 REPOSITORY = Path(__file__).resolve().parents[2]
-RUN_TOKEN_ENV = 'GITVANE_E2E_RUN_TOKEN'
-RUN_TOKEN_BYTES = 16
-LINUX_PROC_START_FIELD = 19
-MAC_PS_IDENTITY_FIELDS = 7
-
-
-@dataclass(frozen=True, order=True)
-class ProcessIdentity:
-    pid: int
-    started: str
-    command: str = ''
-
-
-class HostProcessOrphans(RuntimeError):
-    def __init__(self, processes):
-        self.processes = tuple(processes)
-        details = ', '.join(f'PID {process.pid}: {process.command}' for process in self.processes)
-        super().__init__(f'E2E host process orphans: {details}')
-
 
 def command(argv, deadline, check=True):
     remaining = deadline - time.monotonic()
@@ -96,85 +67,6 @@ def configure_app_ssh(home):
     return directory
 
 
-@contextmanager
-def bridge_ownership(bridge):
-    endpoint = f'{bridge.HOST}:{bridge.PORT}'
-    digest = hashlib.sha256(endpoint.encode('utf8')).hexdigest()
-    lock = Path(tempfile.gettempdir()) / f'gitvane-e2e-fast-{digest}.lock'
-    descriptor = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    try:
-        metadata = os.fstat(descriptor)
-        if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) != 0o600:
-            raise RuntimeError('fast E2E bridge lock is unsafe')
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise RuntimeError('fast E2E bridge is owned by another run') from error
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-                probe.bind((bridge.HOST, bridge.PORT))
-        except OSError as error:
-            raise RuntimeError('fast E2E bridge port is occupied') from error
-        yield
-    finally:
-        os.close(descriptor)
-
-
-@contextmanager
-def termination_cleanup():
-    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-    previous = {signum: signal.getsignal(signum) for signum in signals}
-    termination = Termination()
-
-    for signum in signals:
-        signal.signal(signum, termination.handle)
-    try:
-        yield termination
-    finally:
-        for signum in signals:
-            signal.signal(signum, previous[signum])
-    termination.raise_if_pending()
-
-
-@contextmanager
-def run_ownership():
-    previous = os.environ.get(RUN_TOKEN_ENV)
-    token = secrets.token_hex(RUN_TOKEN_BYTES)
-    os.environ[RUN_TOKEN_ENV] = token
-    try:
-        yield token
-    finally:
-        if previous is None:
-            os.environ.pop(RUN_TOKEN_ENV, None)
-        else:
-            os.environ[RUN_TOKEN_ENV] = previous
-
-
-class Termination:
-    def __init__(self):
-        self.signum = None
-        self.defer_count = 0
-
-    def handle(self, signum, frame):
-        if self.signum is not None:
-            return
-        self.signum = signum
-        if self.defer_count == 0:
-            raise SystemExit(SIGNAL_EXIT_BASE + signum)
-
-    @contextmanager
-    def deferred(self):
-        self.defer_count += 1
-        try:
-            yield
-        finally:
-            self.defer_count -= 1
-
-    def raise_if_pending(self):
-        if self.signum is not None:
-            raise SystemExit(SIGNAL_EXIT_BASE + self.signum)
-
-
 def assert_listing(listing, path, names):
     if not isinstance(listing, dict) or listing.get('path') != path:
         raise RuntimeError(f'remote directory IPC returned the wrong path for {path}')
@@ -207,36 +99,9 @@ def wait_for_bridge(bridge, token, process, deadline):
     raise RuntimeError('QA app MCP bridge did not become ready within the fast budget')
 
 
-def wait_for_process_group(process, pgid, deadline):
-    while True:
-        process.poll()
-        try:
-            os.killpg(pgid, 0)
-        except ProcessLookupError:
-            return False
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return True
-        time.sleep(min(POLL_SECONDS, remaining))
-
-
-def stop_app(process, pgid):
-    try:
-        os.killpg(pgid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    if wait_for_process_group(process, pgid, time.monotonic() + SHUTDOWN_SECONDS):
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        wait_for_process_group(process, pgid, time.monotonic() + SHUTDOWN_SECONDS)
-    process.wait(timeout=SHUTDOWN_SECONDS)
-
-
-def run_ui(app_binary, home, port, deadline, termination):
+def run_ui(app_binary, home, port, deadline, termination, run_token):
     bridge = auto_scale_ui.load_bridge()
-    with bridge_ownership(bridge):
+    with app_runner.bridge_ownership(bridge):
         ssh_directory = configure_app_ssh(home)
         token = auto_scale_ui.rotate_private_token()
         environment = dict(os.environ, HOME=str(home), GITVANE_MCP_ENABLED='1',
@@ -287,7 +152,7 @@ def run_ui(app_binary, home, port, deadline, termination):
         finally:
             if process is not None:
                 with termination.deferred():
-                    stop_app(process, pgid)
+                    app_runner.stop_app(process, pgid, run_token)
 
 
 def audit_container(name, deadline):
@@ -295,52 +160,6 @@ def audit_container(name, deadline):
                       '--format', '{{.Names}}'], deadline)
     offenders = [line for line in result.stdout.splitlines() if line == name]
     return offenders
-
-
-def scan_runner_processes(token):
-    own_pid = os.getpid()
-    if sys.platform.startswith('linux'):
-        assignment = f'{RUN_TOKEN_ENV}={token}'.encode()
-        offenders = []
-        for entry in Path('/proc').iterdir():
-            if not entry.name.isdecimal():
-                continue
-            pid = int(entry.name)
-            if pid == own_pid:
-                continue
-            try:
-                if entry.stat().st_uid != os.getuid():
-                    continue
-                if assignment in (entry / 'environ').read_bytes().split(b'\0'):
-                    fields = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
-                    offenders.append(ProcessIdentity(pid, fields[LINUX_PROC_START_FIELD].decode()))
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-        return sorted(offenders)
-    if sys.platform == 'darwin':
-        environment = dict(os.environ)
-        environment.pop(RUN_TOKEN_ENV, None)
-        result = subprocess.run(['ps', '-Ewwx', '-U', str(os.getuid()), '-o', 'pid=',
-                                 '-o', 'lstart=', '-o', 'command='],
-                                capture_output=True, text=True, check=True,
-                                timeout=COMMAND_LIMIT_SECONDS, env=environment)
-        assignment = re.compile(rf'(?<!\S){RUN_TOKEN_ENV}={re.escape(token)}(?!\S)')
-        offenders = []
-        for line in result.stdout.splitlines():
-            parts = line.strip().split(maxsplit=MAC_PS_IDENTITY_FIELDS - 1)
-            if len(parts) == MAC_PS_IDENTITY_FIELDS and parts[0].isdecimal() and int(parts[0]) != own_pid:
-                if assignment.search(parts[-1]):
-                    command_line = assignment.sub(f'{RUN_TOKEN_ENV}=<redacted>', parts[-1])
-                    offenders.append(ProcessIdentity(int(parts[0]), ' '.join(parts[1:-1]), command_line))
-        return sorted(offenders)
-    raise RuntimeError(f'unsupported host process audit platform: {sys.platform}')
-
-
-def audit_host_processes(token):
-    orphans = scan_runner_processes(token)
-    if orphans:
-        raise HostProcessOrphans(orphans)
-    return []
 
 
 def remove_container(name, deadline):
@@ -406,8 +225,8 @@ def verify_local_docker_context(deadline):
 
 
 def run_fast(fixture_binary, app_binary, image=IMAGE):
-    with run_ownership() as token:
-        with termination_cleanup() as termination:
+    with app_runner.termination_cleanup() as termination:
+        with app_runner.run_ownership() as token:
             return run_fast_owned(fixture_binary, app_binary, image, termination, token)
 
 
@@ -450,7 +269,7 @@ def run_fast_owned(fixture_binary, app_binary, image, termination, token):
                     raise RuntimeError(f'{scale} fixture manifest differs from disk')
                 verify_fixture_git(driver, name, scale, path, manifest)
                 manifests[scale] = manifest
-            ui = run_ui(app_binary, home, port, deadline, termination)
+            ui = run_ui(app_binary, home, port, deadline, termination, token)
         finally:
             with termination.deferred():
                 cleanup_deadline = time.monotonic() + CLEANUP_BUDGET_SECONDS
@@ -460,7 +279,7 @@ def run_fast_owned(fixture_binary, app_binary, image, termination, token):
                     else:
                         containers = audit_container(name, cleanup_deadline)
                 finally:
-                    processes = audit_host_processes(token)
+                    processes = app_runner.audit_host_processes(token)
                 orphans = containers + processes
     elapsed = time.monotonic() - started
     assert_acceptance(manifests, elapsed, orphans)

@@ -193,6 +193,7 @@ pub use sql::{
     load_stack_operation_restore_edges, load_stack_with_import, prune_stack_operation_retention,
     record_submission_binding, replace_stack_if_unchanged, set_stack_operation_step_state,
     stack_operation_in_flight, stack_revision, transition_stack_operation_state, write_stack,
+    write_stack_at_revision,
 };
 pub use sql::{
     APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION,

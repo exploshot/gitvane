@@ -237,6 +237,7 @@ pub struct StackImportBindingHint {
 #[serde(rename_all = "camelCase")]
 pub enum StackImportVerificationReason {
     NoRemote,
+    UnsupportedRemote,
     NoMatchingAccount,
     NoMatchingRepository,
     NoMatchingRequest,

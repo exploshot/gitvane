@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use shared_errors::StackRejection;
 use shared_types::ipc_refusal::IpcStackRefusal;
 use shared_types::{
     ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackBranchUnavailable, StackImportPreview,
@@ -32,6 +33,14 @@ fn stack_branch_unavailable_reasons_have_stable_wire_names() {
         serde_json::to_value(StackBranchUnavailable::NoCommonAncestor).unwrap(),
         json!("noCommonAncestor")
     );
+}
+
+#[test]
+fn recovery_stale_refusal_has_stable_wire_name() {
+    let reason = StackRejection::StackRecoveryPreviewStale { stack_id: "stack-one".to_owned() };
+    let refusal = IpcStackRefusal::from(&reason);
+    assert_eq!(refusal, IpcStackRefusal::StackRecoveryPreviewStale);
+    assert_eq!(serde_json::to_value(refusal).unwrap(), json!("stackRecoveryPreviewStale"));
 }
 
 #[test]

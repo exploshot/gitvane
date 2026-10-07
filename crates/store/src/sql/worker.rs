@@ -2179,6 +2179,18 @@ impl SqlStore {
         self.call(move |connection| stack::write_stack(connection, &record)).await
     }
 
+    pub async fn write_stack_at_revision(
+        &self,
+        record: StackRecord,
+        import: Option<StackImportRecord>,
+        expected_revision: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            stack::write_stack_at_revision(connection, &record, import.as_ref(), expected_revision)
+        })
+        .await
+    }
+
     pub async fn record_submission_binding(
         &self,
         operation_id: RecordId,

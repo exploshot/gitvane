@@ -15,6 +15,7 @@ import {
   STACK_COPY,
   STACK_LIST_LABEL,
   STACK_JOIN_GATE_LABELS,
+  STACK_IMPORT_VERIFICATION_REASON_LABELS,
   STACK_MEMBERSHIP_KEEP_OPTIONS,
   STACK_NODE_VERDICT_LABELS,
   STACK_OPERATION_STATE_LABELS,
@@ -1868,6 +1869,22 @@ describe('GcStackPanel', () => {
     expect(submitted[1]).toBe(GRAPHITE_TOOL)
     expect(submitted[2]).toEqual(preview)
     expect(submitted[3]).toEqual(preview.membershipChoices.map((choice) => ({ ...choice, keep: 'existing' })))
+  })
+
+  it('shows unsupported remote verification after importing the stack', async () => {
+    const preview = graphiteImportPreviewFixture()
+    const outcome = stackImportOutcomeFixture(preview)
+    outcome.verificationIssues = preview.bindingHints.map((hint) => ({ hint, reason: 'unsupportedRemote' }))
+    mockCommands.confirmStackImport.mockResolvedValue(ok(outcome))
+
+    const { wrapper } = await importPreviewPanel(preview)
+    await wrapper.get('[data-stack-confirm-import]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-stack-import-verification-issues]').text()).toContain(
+      STACK_IMPORT_VERIFICATION_REASON_LABELS.unsupportedRemote,
+    )
   })
 
   it('renders the typed refusal when the submitted membership selection no longer matches the preview', async () => {

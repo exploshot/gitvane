@@ -411,6 +411,7 @@ pub async fn restore_stack_backup_impl(
                 job_marker,
                 canonical,
                 &job_context,
+                None,
             )
         },
     )
@@ -687,6 +688,7 @@ pub async fn reparent_stack_onto_merged_upstream_impl(
                 upstream_branch,
                 recorded_parent_tip_oid,
                 detection,
+                None,
             )
         },
     )

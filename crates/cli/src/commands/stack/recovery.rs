@@ -380,7 +380,13 @@ pub async fn branches(local: &Local, stack_id: String) -> Result<Output, Failure
         "Stack branches",
         ["BRANCH", "AHEAD", "BEHIND"],
         rows.iter()
-            .map(|row| [sanitize(&row.branch_name), row.ahead.to_string(), row.behind.to_string()])
+            .map(|row| match row.unavailable {
+                Some(reason) => {
+                    let unavailable = format!("{reason:?}");
+                    [sanitize(&row.branch_name), unavailable.clone(), unavailable]
+                }
+                None => [sanitize(&row.branch_name), row.ahead.to_string(), row.behind.to_string()],
+            })
             .collect(),
     );
     Output::new(BRANCHES_COMMAND, &RecoveryResult::Branches(rows), text)
@@ -640,6 +646,30 @@ pub async fn reparent(local: &Local, args: ReparentArgs) -> Result<Output, Failu
         detection: detection.clone(),
     };
     let Some(confirm) = args.confirm else {
+        let preview_store = Arc::clone(&store);
+        let preview_path = repo_path_string(local)?;
+        let preview_canonical = identity_path(local)?;
+        let preview_stack_id = current.stack_id.clone();
+        let preview_edge = edge.clone();
+        let preview_upstream = current.upstream_branch.clone();
+        let preview_parent_tip = current.recorded_parent_tip_oid.clone();
+        let preview_detection = detection.clone();
+        blocking(move || {
+            stack_commands::preview_reparent_stack_onto_merged_upstream_impl(
+                StackExecutionScope {
+                    services: &STACK_SERVICES,
+                    store: preview_store,
+                    canonical: preview_canonical,
+                },
+                preview_path,
+                preview_stack_id,
+                preview_edge,
+                preview_upstream,
+                preview_parent_tip,
+                preview_detection,
+            )
+        })
+        .await?;
         let token = encode(&current)?;
         let text = format!(
             "reparent {} -> {}: {detection:?}\n{CONFIRMATION_LABEL}{token}\n",
@@ -658,14 +688,8 @@ pub async fn reparent(local: &Local, args: ReparentArgs) -> Result<Output, Failu
     }
     let repo_path = repo_path_string(local)?;
     let expected_revision = current.store_revision;
-    let repository_identity = current.repository_identity.clone();
     let stack = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, _| {
-            if gitvane_core::stack_journal::block_on(store.stack_revision(repository_identity))?
-                != expected_revision
-            {
-                return Err(stale_error());
-            }
             stack_commands::reparent_stack_onto_merged_upstream_impl(
                 StackExecutionScope { services: &STACK_SERVICES, store, canonical },
                 repo_path,
@@ -674,6 +698,7 @@ pub async fn reparent(local: &Local, args: ReparentArgs) -> Result<Output, Failu
                 current.upstream_branch,
                 current.recorded_parent_tip_oid,
                 detection,
+                Some(expected_revision),
             )
         })
         .await?;
@@ -761,15 +786,9 @@ pub async fn restore_backup(
     let repo_path = repo_path_string(local)?;
     let operation_id = current.point.operation_id.as_str().to_owned();
     let expected_revision = current.store_revision;
-    let repository_identity = current.repository_identity;
     let job = stack_job_id();
     let restored = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
-            if gitvane_core::stack_journal::block_on(store.stack_revision(repository_identity))?
-                != expected_revision
-            {
-                return Err(stale_error());
-            }
             stack_commands::restore_stack_backup_impl(
                 &STACK_SERVICES,
                 store,
@@ -778,6 +797,7 @@ pub async fn restore_backup(
                 job,
                 canonical,
                 &job_context,
+                Some(expected_revision),
             )
         })
         .await?;

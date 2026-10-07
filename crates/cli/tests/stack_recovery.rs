@@ -125,6 +125,48 @@ fn recovery_reads_return_typed_json_and_human_summaries() {
 }
 
 #[test]
+fn branches_human_output_names_missing_refs_instead_of_zero_counts() {
+    let missing_branch = fixture();
+    missing_branch
+        .repository
+        .repo
+        .find_branch(FEATURE_BRANCH, git2::BranchType::Local)
+        .unwrap()
+        .delete()
+        .unwrap();
+    let branch_text = human(
+        missing_branch.data_dir.path(),
+        &missing_branch.repository.path,
+        &["stack", "branches", STACK_ID],
+    );
+    assert!(branch_text.contains("MissingBranch"));
+    assert!(!branch_text.contains("feature  0"));
+    let (exit, branch_json) = invoke(
+        missing_branch.data_dir.path(),
+        &missing_branch.repository.path,
+        &["stack", "branches", STACK_ID],
+    );
+    assert_eq!(exit, 0, "{branch_json}");
+    assert_eq!(branch_json["result"]["data"][0]["unavailable"], "missingBranch");
+
+    let missing_parent = fixture();
+    missing_parent.repository.repo.set_head("refs/heads/feature").unwrap();
+    missing_parent
+        .repository
+        .repo
+        .find_branch(&missing_parent.trunk, git2::BranchType::Local)
+        .unwrap()
+        .delete()
+        .unwrap();
+    let parent_text = human(
+        missing_parent.data_dir.path(),
+        &missing_parent.repository.path,
+        &["stack", "branches", STACK_ID],
+    );
+    assert!(parent_text.contains("MissingParent"));
+}
+
+#[test]
 fn overlap_human_output_names_unavailable_and_truncated_worktrees() {
     let report = WorktreeOverlapReport {
         generation: "fixture".to_owned(),
@@ -257,6 +299,118 @@ fn merge_detection_and_reparent_require_a_fresh_confirmation() {
     );
     assert_ne!(exit, 0, "{rejected}");
     assert_failure(&rejected, "validation", "invalid_input");
+}
+
+#[test]
+fn reparent_preview_refuses_missing_edge_and_upstream_before_issuing_token() {
+    let fixture = fixture();
+    let data = fixture.data_dir.path();
+    let repo = &fixture.repository.path;
+    let parent = fixture.repository.head.to_string();
+    let missing_edge = json!({
+        "childBranch": "missing", "parentBranch": fixture.trunk,
+        "forkOid": parent, "primary": true,
+    })
+    .to_string();
+    let (exit, rejected_edge) = invoke(
+        data,
+        repo,
+        &[
+            "stack",
+            "reparent",
+            STACK_ID,
+            "--edge",
+            &missing_edge,
+            "--upstream-branch",
+            &fixture.trunk,
+            "--recorded-parent-tip-oid",
+            &parent,
+            "--fork-oid",
+            &parent,
+            "--upstream-tip-oid",
+            &parent,
+        ],
+    );
+    assert_ne!(exit, 0, "{rejected_edge}");
+    assert_failure(&rejected_edge, "stack", "refused");
+    assert!(rejected_edge["message"].as_str().unwrap().contains("edge"));
+
+    let edge = json!({
+        "childBranch": FEATURE_BRANCH, "parentBranch": fixture.trunk,
+        "forkOid": parent, "primary": true,
+    })
+    .to_string();
+    let (exit, rejected_upstream) = invoke(
+        data,
+        repo,
+        &[
+            "stack",
+            "reparent",
+            STACK_ID,
+            "--edge",
+            &edge,
+            "--upstream-branch",
+            "missing-upstream",
+            "--recorded-parent-tip-oid",
+            &parent,
+            "--fork-oid",
+            &parent,
+            "--upstream-tip-oid",
+            &parent,
+        ],
+    );
+    assert_ne!(exit, 0, "{rejected_upstream}");
+    assert_failure(&rejected_upstream, "stack", "refused");
+    assert!(rejected_upstream["message"].as_str().unwrap().contains("existing branch"));
+}
+
+#[test]
+fn reparent_preview_refuses_unmerged_parent_before_issuing_token() {
+    let fixture = fixture();
+    let data = fixture.data_dir.path();
+    let repo = &fixture.repository.path;
+    let parent = fixture.repository.repo.find_commit(fixture.repository.head).unwrap();
+    fixture.repository.repo.branch("upstream", &parent, false).unwrap();
+    let parent_tree = parent.tree().unwrap();
+    let blob = fixture.repository.repo.blob(b"upstream is behind\n").unwrap();
+    let mut builder = fixture.repository.repo.treebuilder(Some(&parent_tree)).unwrap();
+    builder.insert("upstream-gap.txt", blob, 0o100644).unwrap();
+    let tree = fixture.repository.repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let advanced = fixture
+        .repository
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "advance trunk", &tree, &[&parent])
+        .unwrap();
+    let fork = fixture.repository.head.to_string();
+    let parent_tip = advanced.to_string();
+    let edge = json!({
+        "childBranch": FEATURE_BRANCH, "parentBranch": fixture.trunk,
+        "forkOid": fork, "primary": true,
+    })
+    .to_string();
+    let (exit, rejected) = invoke(
+        data,
+        repo,
+        &[
+            "stack",
+            "reparent",
+            STACK_ID,
+            "--edge",
+            &edge,
+            "--upstream-branch",
+            "upstream",
+            "--recorded-parent-tip-oid",
+            &parent_tip,
+            "--fork-oid",
+            &fork,
+            "--upstream-tip-oid",
+            &fork,
+        ],
+    );
+    assert_ne!(exit, 0, "{rejected}");
+    assert_failure(&rejected, "stack", "refused");
+    assert!(rejected["message"].as_str().unwrap().contains("Merged detection"));
 }
 
 #[test]
@@ -393,6 +547,40 @@ fn import_preview_confirmation_and_stale_snapshot_are_enforced() {
         invoke(data.path(), &repository.path, &["stack", "import", "--confirm", token]);
     assert_ne!(exit, 0, "{stale}");
     assert_failure(&stale, "stack", "refused");
+}
+
+#[test]
+fn import_with_local_path_remote_keeps_unverified_stack() {
+    let repository = common::repository();
+    let data = tempfile::tempdir().unwrap();
+    drop(store::open_app_sql_store(data.path()).unwrap());
+    repository.repo.remote("origin", "/local/fixture.git").unwrap();
+    let trunk = repository.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let parent = repository.repo.find_commit(repository.head).unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    repository
+        .repo
+        .commit(Some("refs/heads/feature"), &signature, &signature, "feature", &tree, &[&parent])
+        .unwrap();
+    let document = json!({"schemaVersion": 1, "repository": "octo/fixture", "stacks": [{
+        "trunk": {"branch": trunk}, "branches": [{"branch": FEATURE_BRANCH,
+            "pullRequest": {"number": IMPORT_PR_NUMBER}}],
+    }]});
+    std::fs::write(repository.path.join(".git/gh-stack"), serde_json::to_vec(&document).unwrap())
+        .unwrap();
+    let (exit, preview) =
+        invoke(data.path(), &repository.path, &["stack", "import-preview", "gh-stack"]);
+    assert_eq!(exit, 0, "{preview}");
+    let token = preview["result"]["data"]["confirmationToken"].as_str().unwrap();
+    let (exit, imported) =
+        invoke(data.path(), &repository.path, &["stack", "import", "--confirm", token]);
+    assert_eq!(exit, 0, "{imported}");
+    assert_success(&imported, "stack.import", "import");
+    assert_eq!(imported["result"]["data"]["importedStacks"].as_array().unwrap().len(), 1);
+    let issues = imported["result"]["data"]["verificationIssues"].as_array().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0]["reason"], "unsupportedRemote");
 }
 
 fn provider_import_fixture(

@@ -214,40 +214,46 @@ pub async fn run(
     let _path = root
         .to_str()
         .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() })?;
+    let admission = local.admission()?;
+    let repository_scope = local.scope();
+    repository_scope.validate_repository_admission(&admission)?;
     let (directory, configured) = configured()?;
     match command {
         DependencyCommand::Analyze { scope } => {
             let scope: DependencyAnalysisScope = parse(&scope, INVALID_SCOPE)?;
             let generation = gitvane_core::dependency_requests::begin_request(&scope)?;
-            let result = bounded_report(gitvane_core::dependency_local::analyze(
-                root,
-                scope,
-                &directory,
-                &configured,
-            )?);
+            let result = bounded_report(admission.with_binding(|| {
+                gitvane_core::dependency_local::analyze(root, scope, &directory, &configured)
+            })?);
             gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
+            repository_scope.validate_repository_admission(&admission)?;
             output(ANALYZE_COMMAND, "analyze", &result)
         }
         DependencyCommand::Insight { scope, selector } => {
             let scope: DependencyAnalysisScope = parse(&scope, INVALID_SCOPE)?;
             let generation = gitvane_core::dependency_requests::begin_request(&scope)?;
             let selector: DependencyInsightSelector = parse(&selector, INVALID_SELECTOR)?;
-            let result = bounded_insight(gitvane_core::dependency_local::insight(
-                root,
-                &scope,
-                &selector,
-                &directory,
-                &configured,
-            )?)?;
+            let result = bounded_insight(admission.with_binding(|| {
+                gitvane_core::dependency_local::insight(
+                    root,
+                    &scope,
+                    &selector,
+                    &directory,
+                    &configured,
+                )
+            })?)?;
             gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
+            repository_scope.validate_repository_admission(&admission)?;
             output(INSIGHT_COMMAND, "insight", &result)
         }
         DependencyCommand::Compare { scope } => {
             let scope: DependencyAnalysisScope = parse(&scope, INVALID_SCOPE)?;
             let generation = gitvane_core::dependency_requests::begin_request(&scope)?;
-            let result =
-                gitvane_core::dependency_local::compare(root, &scope, &directory, &configured)?;
+            let result = admission.with_binding(|| {
+                gitvane_core::dependency_local::compare(root, &scope, &directory, &configured)
+            })?;
             gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
+            repository_scope.validate_repository_admission(&admission)?;
             let count = result.introduced.len()
                 + result.fixed.len()
                 + result.unchanged.len()
@@ -273,17 +279,20 @@ pub async fn run(
                 );
             }
             let state = store::open_peer_sql_store(&directory)?;
-            let result = gitvane_core::dependency_local::scan(
-                root,
+            let (_, head) = admission.with_binding(|| {
+                gitvane_core::dependency_local::analyze_pair(root, &scope, &directory, &configured)
+            })?;
+            let result = gitvane_core::dependency_local::scan_prepared(
                 scope,
+                head,
                 &visible,
-                &directory,
                 &configured,
                 &state,
                 host_network_allowed,
             )
             .await?;
             gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
+            repository_scope.validate_repository_admission(&admission)?;
             let result = bounded_report(result);
             output(SCAN_COMMAND, "scan", &result)
         }

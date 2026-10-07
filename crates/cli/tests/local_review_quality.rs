@@ -122,6 +122,15 @@ fn local_target(fixture: &common::Fixture) -> gitvane_cli::target::Local {
 }
 
 #[cfg(unix)]
+fn replace_git_directory(fixture: &common::Fixture) {
+    let replacement = common::repository();
+    std::fs::rename(fixture.path.join(".git"), fixture.temp.path().join("parked.git"))
+        .expect("park Git metadata");
+    std::fs::rename(replacement.path.join(".git"), fixture.path.join(".git"))
+        .expect("replace Git metadata");
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn local_agent_review_saves_report_with_valid_admission() {
     let fixture = common::repository();
@@ -163,6 +172,32 @@ async fn local_agent_review_rejects_replaced_repository_before_preparation() {
     let parked = fixture.temp.path().join("parked-repository");
     std::fs::rename(&fixture.path, &parked).expect("park original repository");
     std::fs::rename(&replacement.path, &fixture.path).expect("replace repository");
+    let store = Arc::new(
+        store::open_app_sql_store(&fixture.temp.path().join("data")).expect("review store"),
+    );
+    let outcome = gitvane_cli::commands::review_local::start_admitted_local_agent_review(
+        &local,
+        &FakeReviewer,
+        store,
+        request,
+    )
+    .await
+    .expect("typed unavailable review");
+    assert!(matches!(
+        outcome,
+        shared_types::local_agent_review::LocalAgentReviewOutcome::Unavailable(
+            shared_types::local_agent_review::LocalAgentReviewAvailability::RepositoryUnavailable
+        )
+    ));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_agent_review_rejects_replaced_git_directory_before_preparation() {
+    let fixture = common::repository();
+    let request = admitted_review_request(&fixture);
+    let local = local_target(&fixture);
+    replace_git_directory(&fixture);
     let store = Arc::new(
         store::open_app_sql_store(&fixture.temp.path().join("data")).expect("review store"),
     );
@@ -242,6 +277,202 @@ async fn local_review_agent_start_command_reports_unavailable_when_open_reposito
     assert_eq!(output.result["operation"], "agentStart");
     assert_eq!(output.result["data"]["kind"], "unavailable");
     assert_eq!(output.result["data"]["data"], "repositoryUnavailable");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_review_agent_list_reports_unavailable_when_repository_disappears_or_git_is_replaced()
+{
+    for replace_git in [false, true] {
+        let fixture = common::repository();
+        let request = admitted_review_request(&fixture);
+        let local = local_target(&fixture);
+        if replace_git {
+            replace_git_directory(&fixture);
+        } else {
+            std::fs::rename(&fixture.path, fixture.temp.path().join("parked-repository"))
+                .expect("park repository");
+        }
+        let command = gitvane_cli::commands::review_local::LocalCommand::Agent {
+            command: gitvane_cli::commands::review_local::AgentReviewCommand::List {
+                request: serde_json::to_string(
+                    &shared_types::local_agent_review::ListLocalAgentReviewsRequest {
+                        repository_path: request.repository_path,
+                        local_pull_request_id: request.local_pull_request_id,
+                    },
+                )
+                .expect("list request"),
+            },
+        };
+        let output = gitvane_cli::commands::review_local::run(
+            command,
+            &gitvane_cli::target::Target::Local(local),
+        )
+        .await
+        .expect("typed list outcome");
+        assert_eq!(output.command, "review.local.agent.list");
+        assert_eq!(output.result["data"]["kind"], "unavailable");
+        assert_eq!(output.result["data"]["data"], "repositoryUnavailable");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_review_agent_settle_reports_unavailable_when_repository_disappears_or_git_is_replaced()
+ {
+    for replace_git in [false, true] {
+        let fixture = common::repository();
+        let request = admitted_review_request(&fixture);
+        let local = local_target(&fixture);
+        if replace_git {
+            replace_git_directory(&fixture);
+        } else {
+            std::fs::rename(&fixture.path, fixture.temp.path().join("parked-repository"))
+                .expect("park repository");
+        }
+        let command = gitvane_cli::commands::review_local::LocalCommand::Agent {
+            command: gitvane_cli::commands::review_local::AgentReviewCommand::Settle {
+                request: serde_json::to_string(
+                    &shared_types::local_agent_review::SettleLocalAgentSuggestionRequest {
+                        repository_path: request.repository_path,
+                        local_pull_request_id: request.local_pull_request_id,
+                        expected_revision_oid: request.expected_revision_oid,
+                        suggestion_id: "unavailable-suggestion".to_owned(),
+                        accept: false,
+                    },
+                )
+                .expect("settle request"),
+            },
+        };
+        let output = gitvane_cli::commands::review_local::run(
+            command,
+            &gitvane_cli::target::Target::Local(local),
+        )
+        .await
+        .expect("typed settle outcome");
+        assert_eq!(output.command, "review.local.agent.settle");
+        assert_eq!(output.result["data"]["kind"], "unavailable");
+        assert_eq!(output.result["data"]["data"], "repositoryUnavailable");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_review_latest_check_reports_unavailable_when_repository_disappears_or_git_is_replaced()
+ {
+    for replace_git in [false, true] {
+        let fixture = common::repository();
+        let local = local_target(&fixture);
+        let request = shared_types::GetLatestLocalCheckRunRequest {
+            repository_path: fixture.path.to_str().expect("repository path").to_owned(),
+            id: shared_types::LocalPullRequestId::new(REVIEW_ID),
+            head_oid: shared_types::LocalCommitOid::new(fixture.head.to_string()),
+        };
+        if replace_git {
+            replace_git_directory(&fixture);
+        } else {
+            std::fs::rename(&fixture.path, fixture.temp.path().join("parked-repository"))
+                .expect("park repository");
+        }
+        let command = gitvane_cli::commands::review_local::LocalCommand::Check {
+            command: gitvane_cli::commands::review_local::CheckCommand::Latest {
+                request: serde_json::to_string(&request).expect("latest request"),
+            },
+        };
+        let output = gitvane_cli::commands::review_local::run(
+            command,
+            &gitvane_cli::target::Target::Local(local),
+        )
+        .await
+        .expect("typed latest outcome");
+        assert_eq!(output.command, "review.local.check.latest");
+        assert_eq!(output.result["data"]["kind"], "unavailable");
+        assert_eq!(output.result["data"]["data"], "repositoryUnavailable");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_review_latest_check_rejects_stored_result_after_git_replacement() {
+    let fixture = common::repository();
+    let local = local_target(&fixture);
+    let admission = local.admission().expect("read admission");
+    let store =
+        store::open_app_sql_store(&fixture.temp.path().join("data")).expect("local check store");
+    let request = shared_types::GetLatestLocalCheckRunRequest {
+        repository_path: fixture.path.to_str().expect("repository path").to_owned(),
+        id: shared_types::LocalPullRequestId::new(REVIEW_ID),
+        head_oid: shared_types::LocalCommitOid::new(fixture.head.to_string()),
+    };
+    store
+        .record_local_check_run(
+            shared_types::LocalRepositoryIdentity::new(
+                admission.common().to_str().expect("common path"),
+            ),
+            request.id.clone(),
+            shared_types::LocalCheckRun {
+                head_oid: request.head_oid.clone(),
+                started_at: 1,
+                finished_at: 2,
+                checks: Vec::new(),
+                verdict: shared_types::LocalCheckVerdict::Green,
+            },
+        )
+        .await
+        .expect("stored check run");
+    replace_git_directory(&fixture);
+    let outcome = gitvane_cli::commands::review_local::latest_admitted_local_check(
+        &local,
+        admission.as_ref(),
+        &store,
+        request.clone(),
+    )
+    .await
+    .expect("typed latest outcome");
+    assert!(matches!(
+        outcome,
+        gitvane_cli::commands::review_local::LatestCheckOutcome::Unavailable(
+            shared_types::local_agent_review::LocalAgentReviewAvailability::RepositoryUnavailable
+        )
+    ));
+    let stale = store
+        .latest_local_check_run(
+            shared_types::LocalRepositoryIdentity::new(
+                admission.common().to_str().expect("common path"),
+            ),
+            request.id,
+            request.head_oid,
+        )
+        .await
+        .expect("stored check read");
+    assert!(stale.is_some());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn dependency_analyze_refuses_git_replacement_after_target_selection() {
+    let fixture = common::repository();
+    let local = local_target(&fixture);
+    replace_git_directory(&fixture);
+    let scope = request(json!({
+        "selectionId": "replaced-repository",
+        "generation": 1,
+        "headRevision": fixture.head.to_string(),
+        "baseRevision": null,
+        "ecosystems": ["cratesIo"],
+    }));
+    let result = gitvane_cli::commands::dependency::run(
+        gitvane_cli::commands::dependency::DependencyCommand::Analyze { scope },
+        &gitvane_cli::target::Target::Local(local),
+        false,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(gitvane_cli::reply::Failure::Local(
+            shared_errors::Error::RepositoryNotInSession { .. }
+        ))
+    ));
 }
 
 #[cfg(unix)]
@@ -754,7 +985,8 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
         &["review", "local", "check", "latest", "--request", &latest],
     );
     assert_eq!(code, 0, "{unconfigured}");
-    assert_eq!(unconfigured["result"]["data"]["verdict"]["kind"], "NotRun");
+    assert_eq!(unconfigured["result"]["data"]["kind"], "available");
+    assert_eq!(unconfigured["result"]["data"]["data"]["verdict"]["kind"], "NotRun");
 
     let sql = store::open_peer_sql_store(&data).expect("shared SQL store");
     let common = fixture.repo.path().canonicalize().expect("common repository");
@@ -782,7 +1014,8 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
         &["review", "local", "check", "latest", "--request", &latest],
     );
     assert_eq!(code, 0, "{latest_run}");
-    assert_eq!(latest_run["result"]["data"]["verdict"]["kind"], "Green");
+    assert_eq!(latest_run["result"]["data"]["kind"], "available");
+    assert_eq!(latest_run["result"]["data"]["data"]["verdict"]["kind"], "Green");
 
     let capability =
         json_command(&fixture.path, &data, &["review", "local", "agent", "capability"]);

@@ -79,6 +79,7 @@ struct VersionedScopeEntry {
     entry: ScopeEntry,
     generation: u64,
     granted_common: Option<PathBuf>,
+    granted_metadata: Option<git_engine::RepositoryMetadata>,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
     #[cfg(unix)]
@@ -89,6 +90,7 @@ struct PreparedScopeEntry {
     identity: RepositoryIdentity,
     entry: ScopeEntry,
     granted_common: Option<PathBuf>,
+    granted_metadata: Option<git_engine::RepositoryMetadata>,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
     #[cfg(unix)]
@@ -106,6 +108,7 @@ struct AuthorizedGrant {
     identity: RepositoryIdentity,
     generation: u64,
     granted_common: Option<PathBuf>,
+    granted_metadata: Option<git_engine::RepositoryMetadata>,
     source: GrantSource,
     #[cfg(unix)]
     pin: std::sync::Arc<std::fs::File>,
@@ -117,6 +120,7 @@ impl PartialEq for AuthorizedGrant {
         let same = self.identity == other.identity
             && self.generation == other.generation
             && self.granted_common == other.granted_common
+            && self.granted_metadata == other.granted_metadata
             && self.source == other.source;
         #[cfg(unix)]
         {
@@ -219,7 +223,7 @@ impl RepositoryScope {
             std::sync::Arc::new(file)
         };
         #[cfg(unix)]
-        let common_pin = granted_common
+        let pinned_common = granted_common
             .as_deref()
             .map(|common| {
                 let source =
@@ -228,13 +232,28 @@ impl RepositoryScope {
                     .map_err(|_| refuse_repository(&entry.canonical))?;
                 let file = pin_resolved_common_directory(common, &resolved, file)
                     .map_err(|_| refuse_repository(&entry.canonical))?;
-                Ok(std::sync::Arc::new(file))
+                Ok((resolved, std::sync::Arc::new(file)))
+            })
+            .transpose()?;
+        #[cfg(unix)]
+        let granted_metadata = pinned_common.as_ref().map(|(metadata, _)| metadata.clone());
+        #[cfg(unix)]
+        let common_pin = pinned_common.map(|(_, file)| file);
+        #[cfg(not(unix))]
+        let granted_metadata = granted_common
+            .as_ref()
+            .map(|_| {
+                let source =
+                    entry.canonical.to_str().ok_or_else(|| refuse_repository(&entry.canonical))?;
+                git_engine::repository_metadata(source)
+                    .map_err(|_| refuse_repository(&entry.canonical))
             })
             .transpose()?;
         Ok(PreparedScopeEntry {
             identity,
             entry,
             granted_common,
+            granted_metadata,
             #[cfg(unix)]
             pin,
             #[cfg(unix)]
@@ -258,6 +277,7 @@ impl RepositoryScope {
                     entry: prepared.entry,
                     generation,
                     granted_common: prepared.granted_common,
+                    granted_metadata: prepared.granted_metadata,
                     #[cfg(unix)]
                     pin: prepared.pin,
                     #[cfg(unix)]
@@ -276,6 +296,7 @@ impl RepositoryScope {
             identity: identity.clone(),
             generation: value.generation,
             granted_common: value.granted_common.clone(),
+            granted_metadata: value.granted_metadata.clone(),
             source: value.entry.granted,
             #[cfg(unix)]
             pin: std::sync::Arc::clone(&value.pin),
@@ -884,6 +905,11 @@ impl RepositoryScope {
             .map_err(map_repository_identity_error)?;
         if RepositoryIdentity::from_directory(&canonical).map_err(map_repository_identity_error)?
             != directory_identity
+        {
+            return Err(refuse_repository(path));
+        }
+        if directory_identity == grant.identity
+            && grant.granted_metadata.as_ref().is_some_and(|pinned| pinned != &metadata)
         {
             return Err(refuse_repository(path));
         }

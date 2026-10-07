@@ -24,6 +24,7 @@ use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::local_agent_review::{self, LocalReviewer};
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::local_review_quality;
+use workspace_runtime::repository_scope::RepositoryAdmission;
 
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -240,6 +241,68 @@ fn unavailable_review_admission(error: Error) -> Result<LocalAgentReviewOutcome,
     }
 }
 
+fn unavailable_repository_admission(error: Error) -> Result<(), Failure> {
+    match error {
+        Error::Validation { .. } => Ok(()),
+        other => match local_agent_review::admission_unavailability(&other) {
+            Some(_) => Ok(()),
+            None => Err(other.into()),
+        },
+    }
+}
+
+fn admitted_review_repository(
+    local: &Local,
+    requested: &str,
+) -> Result<Option<RepositoryAdmission>, Failure> {
+    if let Err(error) = check_repository(local, requested) {
+        unavailable_repository_admission(error)?;
+        return Ok(None);
+    }
+    let scope = local.scope();
+    let admission = match scope.admit(local.path()) {
+        Ok(admission) => admission,
+        Err(error) => {
+            unavailable_repository_admission(error)?;
+            return Ok(None);
+        }
+    };
+    if let Err(error) = scope.validate_repository_admission(&admission) {
+        unavailable_repository_admission(error)?;
+        return Ok(None);
+    }
+    Ok(Some(admission))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", content = "data", rename_all = "camelCase")]
+pub enum LatestCheckOutcome {
+    Available(Option<shared_types::LocalCheckRun>),
+    Unavailable(LocalAgentReviewAvailability),
+}
+
+pub async fn latest_admitted_local_check(
+    local: &Local,
+    admission: &RepositoryAdmission,
+    store: &store::SqlStore,
+    request: GetLatestLocalCheckRunRequest,
+) -> Result<LatestCheckOutcome, Failure> {
+    if let Err(error) = local.scope().validate_repository_admission(admission) {
+        unavailable_repository_admission(error)?;
+        return Ok(LatestCheckOutcome::Unavailable(
+            LocalAgentReviewAvailability::RepositoryUnavailable,
+        ));
+    }
+    let result = local_review_quality::latest_check(admission.common(), store, request).await?;
+    match local.scope().validate_repository_admission(admission) {
+        Ok(()) => Ok(LatestCheckOutcome::Available(result)),
+        Err(error) => {
+            unavailable_repository_admission(error)?;
+            Ok(LatestCheckOutcome::Unavailable(LocalAgentReviewAvailability::RepositoryUnavailable))
+        }
+    }
+}
+
 pub async fn start_admitted_local_agent_review(
     local: &Local,
     reviewer: &dyn LocalReviewer,
@@ -376,11 +439,15 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
         }
         LocalCommand::Check { command: CheckCommand::Latest { request } } => {
             let request: GetLatestLocalCheckRunRequest = parse(&request)?;
-            check_repository(local, &request.repository_path)?;
-            let sql = sql()?;
-            let result =
-                local_review_quality::latest_check(local.common_directory(), sql.as_ref(), request)
-                    .await?;
+            let result = match admitted_review_repository(local, &request.repository_path)? {
+                Some(admission) => {
+                    let sql = sql()?;
+                    latest_admitted_local_check(local, &admission, sql.as_ref(), request).await?
+                }
+                None => LatestCheckOutcome::Unavailable(
+                    LocalAgentReviewAvailability::RepositoryUnavailable,
+                ),
+            };
             output(CHECK_LATEST_COMMAND, "checkLatest", &result)
         }
         LocalCommand::Agent { command: AgentReviewCommand::Capability { resource_dir } } => {
@@ -409,28 +476,61 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
         }
         LocalCommand::Agent { command: AgentReviewCommand::List { request } } => {
             let request: ListLocalAgentReviewsRequest = parse(&request)?;
-            check_repository(local, &request.repository_path)?;
-            let sql = sql()?;
             let result: LocalAgentReviewListOutcome =
-                workspace_runtime::local_agent_review::list_admitted_local_agent_reviews(
-                    sql.as_ref(),
-                    repository(local)?,
-                    request.local_pull_request_id.as_str(),
-                )
-                .await?;
+                match admitted_review_repository(local, &request.repository_path)? {
+                    Some(admission) => {
+                        let sql = sql()?;
+                        let result =
+                        workspace_runtime::local_agent_review::list_admitted_local_agent_reviews(
+                            sql.as_ref(),
+                            repository(local)?,
+                            request.local_pull_request_id.as_str(),
+                        )
+                        .await?;
+                        match local.scope().validate_repository_admission(&admission) {
+                            Ok(()) => result,
+                            Err(error) => {
+                                unavailable_repository_admission(error)?;
+                                LocalAgentReviewListOutcome::Unavailable(
+                                    LocalAgentReviewAvailability::RepositoryUnavailable,
+                                )
+                            }
+                        }
+                    }
+                    None => LocalAgentReviewListOutcome::Unavailable(
+                        LocalAgentReviewAvailability::RepositoryUnavailable,
+                    ),
+                };
             output(AGENT_LIST_COMMAND, "agentList", &result)
         }
         LocalCommand::Agent { command: AgentReviewCommand::Settle { request } } => {
             let request: SettleLocalAgentSuggestionRequest = parse(&request)?;
-            check_repository(local, &request.repository_path)?;
-            let sql = sql()?;
-            let result: LocalAgentSuggestionOutcome =
-                workspace_runtime::local_agent_review::settle_admitted_local_agent_suggestion(
-                    sql.as_ref(),
-                    repository(local)?,
-                    &request,
-                )
-                .await?;
+            let result: LocalAgentSuggestionOutcome = match admitted_review_repository(
+                local,
+                &request.repository_path,
+            )? {
+                Some(admission) => {
+                    let sql = sql()?;
+                    let result = workspace_runtime::local_agent_review::settle_admitted_local_agent_suggestion(
+                            sql.as_ref(),
+                            repository(local)?,
+                            &request,
+                        )
+                        .await?;
+                    match local.scope().validate_repository_admission(&admission) {
+                        Ok(()) => result,
+                        Err(error) => {
+                            unavailable_repository_admission(error)?;
+                            LocalAgentSuggestionOutcome::Unavailable(
+                                LocalAgentReviewAvailability::RepositoryUnavailable,
+                            )
+                        }
+                    }
+                }
+                None => LocalAgentSuggestionOutcome::Unavailable(
+                    LocalAgentReviewAvailability::RepositoryUnavailable,
+                ),
+            };
             output(AGENT_SETTLE_COMMAND, "agentSettle", &result)
         }
     }

@@ -30,6 +30,31 @@ fn enroll(scope: &RepositoryScope, path: &Path) -> String {
     recorded
 }
 
+#[cfg(unix)]
+#[test]
+fn re_admission_refuses_replaced_git_directory_with_same_worktree_identity() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let checkout = root.path().join("checkout");
+    let replacement = root.path().join("replacement");
+    git2::Repository::init(&checkout).expect("checkout");
+    git2::Repository::init(&replacement).expect("replacement");
+    let scope = RepositoryScope::default();
+    let identity = enroll(&scope, &checkout);
+    let admitted = scope.admit(&checkout).expect("original admission");
+    std::fs::rename(checkout.join(".git"), root.path().join("parked.git"))
+        .expect("park original Git metadata");
+    std::fs::rename(replacement.join(".git"), checkout.join(".git")).expect("replace Git metadata");
+    assert_eq!(
+        repository_identity_from_directory(&checkout).expect("same worktree directory").as_str(),
+        identity.as_str()
+    );
+    assert!(matches!(scope.admit(&checkout), Err(Error::RepositoryNotInSession { .. })));
+    assert!(matches!(
+        scope.validate_repository_admission(&admitted),
+        Err(Error::Validation { .. })
+    ));
+}
+
 fn rebase_commit(repository: &git2::Repository, contents: &str) -> git2::Oid {
     let workdir = repository.workdir().unwrap();
     std::fs::write(workdir.join("file.txt"), contents).unwrap();

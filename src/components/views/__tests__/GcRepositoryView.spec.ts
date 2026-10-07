@@ -1636,6 +1636,7 @@ it('tracks direct diff file reads through supersession, failure and retry succes
   const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts' }
   const third = { ...diffFile, oldPath: 'third.ts', newPath: 'third.ts' }
   const { store, wrapper, pinia } = mountView()
+  vi.spyOn(store, 'loadDiff').mockResolvedValue()
   const tasks = useBackgroundTasksStore(pinia)
   const begin = vi.spyOn(tasks, 'begin')
   const abandon = vi.spyOn(tasks, 'abandon')

@@ -28,6 +28,7 @@ pub enum RepositoryOperation {
     WorkerControl(WorkerControlOperation),
     AgentRun(AgentRunOperation),
     LiveControl(LiveOperation),
+    #[serde(rename_all = "camelCase")]
     ConflictDispatch {
         operation_id: String,
         branch_name: String,

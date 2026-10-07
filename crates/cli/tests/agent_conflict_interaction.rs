@@ -168,17 +168,9 @@ fn reply(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-fn run_status(fixture: &common::Fixture, run_id: AgentRunId) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(&fixture.path)
-        .arg("--json")
-        .args(["agent", "run", "show", &run_id.to_hex()])
-        .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    reply(&output)
+async fn run_status(fixture: &common::Fixture, run_id: AgentRunId) -> AgentRun {
+    let store = store::open_peer_sql_store(&fixture.temp.path().join("app-data")).unwrap();
+    store.get_agent_run(run_id).await.unwrap().run
 }
 
 fn stack_command(fixture: &common::Fixture, arguments: &[&str]) -> Output {
@@ -750,7 +742,7 @@ async fn persistent_dispatch_waits_for_final_failure_and_keeps_host_alive() {
     .unwrap();
     assert_eq!(submitted.result["state"], "waitingForAccount");
     assert_eq!(submitted.exit_code(), 0);
-    assert_eq!(run_status(&fixture, run_id)["result"]["state"], "waitingForAccount");
+    assert_eq!(run_status(&fixture, run_id).await.state, RunState::WaitingForAccount);
     let mut waiter =
         tokio::spawn(
             async move { wait_for_run_settlement(services.as_ref(), run_id).await.unwrap() },
@@ -784,7 +776,7 @@ async fn persistent_dispatch_waits_for_final_failure_and_keeps_host_alive() {
     assert!(output.text.contains("Failed"));
     assert_ne!(output.exit_code(), 0);
     assert!(weak.upgrade().is_none());
-    assert_eq!(run_status(&fixture, run_id)["result"]["state"], "failed");
+    assert_eq!(run_status(&fixture, run_id).await.state, RunState::Failed);
 }
 
 async fn transition_to_suspended(

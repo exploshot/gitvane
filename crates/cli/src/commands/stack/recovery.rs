@@ -35,7 +35,7 @@ const REPARENT_COMMAND: &str = "stack.reparent";
 const REFRESH_RESTORE_COMMAND: &str = "stack.refresh-restore";
 const RESTORE_BACKUP_COMMAND: &str = "stack.restore-backup";
 const TOKEN_VERSION: u32 = 1;
-const IMPORT_TOKEN_VERSION: u32 = 2;
+const IMPORT_TOKEN_VERSION: u32 = 3;
 const PREVIEW_DIGEST_TIMESTAMP: i64 = 0;
 const INVALID_CONFIRMATION: &str = "invalid stack recovery confirmation token";
 const STALE_CONFIRMATION: &str = "stack recovery confirmation no longer matches the repository";
@@ -185,6 +185,7 @@ enum RecoveryResult {
 struct ImportConfirmation {
     version: u32,
     tool: ForeignStackTool,
+    store_revision: i64,
     preview_digest: String,
 }
 
@@ -444,6 +445,7 @@ pub async fn import_preview(local: &Local, tool: ForeignToolArg) -> Result<Outpu
     let repository_identity = identity(local)?;
     let identity_path = identity_path(local)?;
     let store = open_store().await?;
+    let store_revision = store.stack_revision(repository_identity.clone()).await?;
     let tool = ForeignStackTool::from(tool);
     let preview = blocking(move || {
         stack_commands::preview_stack_import_impl(&STACK_SERVICES, store, path, tool, identity_path)
@@ -455,6 +457,7 @@ pub async fn import_preview(local: &Local, tool: ForeignToolArg) -> Result<Outpu
             encode(&ImportConfirmation {
                 version: IMPORT_TOKEN_VERSION,
                 tool,
+                store_revision,
                 preview_digest: preview_digest(&repository_identity, preview)?,
             })
         })
@@ -502,6 +505,9 @@ pub async fn import(
     if preview_digest(&identity(local)?, &preview)? != confirmation.preview_digest {
         return Err(stale_import(tool));
     }
+    if store.stack_revision(identity(local)?).await? != confirmation.store_revision {
+        return Err(stale_import(tool));
+    }
     let choices: Vec<StackMembershipChoice> = match choices {
         Some(choices) => serde_json::from_str(&choices)
             .map_err(|error| Error::Validation { reason: format!("{INVALID_CHOICES}: {error}") })?,
@@ -524,6 +530,7 @@ pub async fn import(
                 preview,
                 choices,
                 observations,
+                confirmation.store_revision,
             )
         })
         .await?;

@@ -2,8 +2,12 @@ use std::path::PathBuf;
 
 #[cfg(unix)]
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 
+#[cfg(unix)]
+use crate::error::store_err;
+#[cfg(not(unix))]
+use crate::error::store_failure;
 #[cfg(unix)]
 use crate::secure_fs::create_private_file;
 #[cfg(unix)]
@@ -42,26 +46,18 @@ impl ProviderRefreshLock {
         let path = sidecar_path(&self.database_path, &suffix);
         create_private_file(&path)?;
         let lock = open(&path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-            .map_err(lock_error)?;
-        flock(&lock, FlockOperation::LockExclusive).map_err(lock_error)?;
+            .map_err(store_err(REFRESH_LOCK_OPERATION, REFRESH_LOCK_TABLE))?;
+        flock(&lock, FlockOperation::LockExclusive)
+            .map_err(store_err(REFRESH_LOCK_OPERATION, REFRESH_LOCK_TABLE))?;
         Ok(lock)
     }
 
     #[cfg(not(unix))]
     pub fn acquire(&self, _: &str) -> Result<()> {
-        Err(Error::Store {
-            operation: REFRESH_LOCK_OPERATION,
-            table: REFRESH_LOCK_TABLE.to_owned(),
-            detail: "provider OAuth refresh locking requires Unix".to_owned(),
-        })
-    }
-}
-
-#[cfg(unix)]
-fn lock_error(error: rustix::io::Errno) -> Error {
-    Error::Store {
-        operation: REFRESH_LOCK_OPERATION,
-        table: REFRESH_LOCK_TABLE.to_owned(),
-        detail: error.to_string(),
+        Err(store_failure(
+            REFRESH_LOCK_OPERATION,
+            REFRESH_LOCK_TABLE,
+            "provider OAuth refresh locking requires Unix",
+        ))
     }
 }

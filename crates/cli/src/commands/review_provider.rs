@@ -80,32 +80,36 @@ fn require_confirmation(token: &str, request: &ProviderReviewSubmit) -> Result<(
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ProviderReviewCommand {
+    #[command(about = "Show a provider pull request review")]
     Show {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider repository to inspect")]
         repository: String,
-        #[arg(long)]
+        #[arg(long, help = "Pull request or issue number")]
         number: u64,
     },
+    #[command(about = "Read one page of a provider review")]
     Page {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider repository to inspect")]
         repository: String,
-        #[arg(long)]
+        #[arg(long, help = "Pull request or issue number")]
         number: u64,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Commit expected at the review head")]
         expected_head: String,
-        #[arg(long, value_enum)]
+        #[arg(long, value_enum, help = "Review section to read")]
         section: ReviewSectionArg,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
         cursor: String,
     },
+    #[command(about = "Submit a provider review")]
     Submit {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON payload for this operation")]
         payload: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Confirmation token from the preview")]
         confirm: Option<String>,
     },
+    #[command(about = "Read a provider review job log")]
     JobLog {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON payload for this operation")]
         payload: String,
     },
 }

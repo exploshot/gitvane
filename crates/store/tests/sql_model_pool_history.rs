@@ -19,7 +19,9 @@ use store::{
     MIGRATIONS, ModelPoolBindingLane, PoolTransitionContext, open_app_sql_store,
 };
 
-use crate::sql_support::{open_in, revert_after, scratch, user_table_names};
+use crate::sql_support::{
+    expected_migration_versions, open_in, revert_after, scratch, user_table_names,
+};
 
 const ACCOUNT_IDS: [&str; 3] = [
     "00000000-0000-0000-0000-000000000001",
@@ -558,7 +560,12 @@ fn migration_89_follows_bus_retention_and_session_inboxes() {
         .chain(std::iter::once(RETENTION_MIGRATION))
         .map(str::to_owned)
         .collect();
-    assert_eq!(versions, expected);
+    assert!(versions.starts_with(&expected));
+    let expected_pending: Vec<String> = expected_migration_versions()
+        .into_iter()
+        .filter(|version| version.as_str() > RETENTION_PREVIOUS_MIGRATION)
+        .collect();
+    assert_eq!(versions, expected_pending);
     apply_retention_migration(&mut connection, || MIGRATIONS);
 }
 

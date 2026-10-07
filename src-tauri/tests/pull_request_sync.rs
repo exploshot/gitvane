@@ -57,7 +57,9 @@ const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
 const EXPECTED_ERROR_VARIANT_COUNT: usize = 174;
 const REMOTE_CONNECT_FAILURE_CODE_COUNT: usize = 25;
+const REMOTE_PROTOCOL_FAILURE_CODE_COUNT: usize = 8;
 const TRANSPARENT_ERROR_VARIANT: &str = "Dispatch";
+const DYNAMIC_REMOTE_CALL_VARIANT: &str = "RemoteCall";
 const CAUSE_SPLIT_ERROR_VARIANT: &str = "Transport";
 const TRANSPORT_CAUSE_ENUM: &str = "TransportCause";
 const EXPECTED_GIT_FAILURE_CODE: &str = "git";
@@ -181,7 +183,15 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     let source = include_str!("../../crates/shared-errors/src/lib.rs");
     let error_variant_count = shared_error_variant_count(source);
     assert_eq!(error_variant_count, EXPECTED_ERROR_VARIANT_COUNT);
-    assert!(enum_variants(source, "Error").iter().any(|variant| variant == "AgentRun"));
+    let error_variants = enum_variants(source, "Error");
+    let split_variants =
+        [CAUSE_SPLIT_ERROR_VARIANT, "AgentRun", "AgentTooling", "AgentBus", "AgentHistory"];
+    for variant in split_variants {
+        assert_eq!(error_variants.iter().filter(|candidate| *candidate == variant).count(), 1);
+    }
+    let dynamic_remote_call_count =
+        error_variants.iter().filter(|variant| *variant == DYNAMIC_REMOTE_CALL_VARIANT).count();
+    assert_eq!(dynamic_remote_call_count, 1);
     let transport_cause_count = enum_variants(source, TRANSPORT_CAUSE_ENUM).len();
     assert!(transport_cause_count > 1, "{TRANSPORT_CAUSE_ENUM} splits the transport code");
     let agent_run_source = include_str!("../../crates/shared-errors/src/agent_run.rs");
@@ -200,13 +210,14 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     assert_eq!(agent_history_reason_count, 5);
     assert_eq!(
         ERROR_CODES.len(),
-        error_variant_count - 5
+        error_variant_count - split_variants.len() - dynamic_remote_call_count
             + transport_cause_count
             + agent_run_reason_count
             + agent_tooling_reason_count
             + agent_bus_reason_count
             + agent_history_reason_count
             + REMOTE_CONNECT_FAILURE_CODE_COUNT
+            + REMOTE_PROTOCOL_FAILURE_CODE_COUNT
     );
     assert!(!ERROR_CODES.is_empty());
     assert!(ERROR_CODES.contains(&"agent_run_pool_no_accounts"));

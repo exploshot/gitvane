@@ -131,7 +131,12 @@ fn call_bare(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {
         .args(arguments)
         .env("GITVANE_DAEMON_RUNTIME_BASE", fixture.runtime.path().parent().unwrap());
     let output = command.output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
     serde_json::from_slice(&output.stdout).unwrap()
 }
 

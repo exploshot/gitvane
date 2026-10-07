@@ -6,8 +6,9 @@ const ADMITTED_READ_MODULES: [&str; 3] = ["graph_pages.rs", "commit_graph.rs", "
 const MIN_CHECKED_REOPENS: usize = 4;
 const CHECKED_OPENS: [&str; 2] = ["open_repository", "open_captured_repository"];
 const MIN_SOURCE_FILES: usize = 40;
-const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 7] = [
+const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 8] = [
     ("repository.rs", 10),
+    ("rebase.rs", 1),
     ("submodules/mod.rs", 1),
     ("clone_process.rs", 1),
     ("managed_review.rs", 1),

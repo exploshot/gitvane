@@ -98,6 +98,24 @@ fn listed_worker_without_owner_returns_none() {
 }
 
 #[test]
+fn listed_worker_checks_its_own_repository_inside_another_repository_binding() {
+    let root = tempfile::tempdir().unwrap();
+    let first_path = root.path().join("first");
+    let second_path = root.path().join("second");
+    git2::Repository::init(&first_path).unwrap();
+    git2::Repository::init(&second_path).unwrap();
+    let scope = RepositoryScope::default();
+    for path in [&first_path, &second_path] {
+        let identity = repository_identity_from_directory(path).unwrap();
+        scope.grant_repository_identity(identity, path, GrantSource::UserDialog).unwrap();
+    }
+    let first = scope.admit(&first_path).unwrap();
+    let second = scope.admit(&second_path).unwrap();
+    let listed = first.with_binding(|| listed_worker(&second)).unwrap();
+    assert!(listed.is_none());
+}
+
+#[test]
 fn listed_worker_creates_lock_before_first_launch_and_waits_for_publication() {
     let root = tempfile::tempdir().unwrap();
     let repository_path = root.path().join("repository");

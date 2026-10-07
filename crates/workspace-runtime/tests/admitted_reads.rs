@@ -100,7 +100,7 @@ async fn main_checkout_git_directory_replaced_at_same_path_is_refused() {
     assert!(matches!(result, Err(Error::Validation { .. })));
     assert!(matches!(
         scope.validate_repository_admission(&admission),
-        Err(Error::Validation { .. })
+        Err(Error::RepositoryPathUnavailable { .. })
     ));
     let checkout = checkout.to_str().unwrap();
     let direct =

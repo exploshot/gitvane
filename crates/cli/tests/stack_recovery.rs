@@ -242,9 +242,8 @@ fn merge_detection_and_reparent_require_a_fresh_confirmation() {
     let data = fixture.data_dir.path();
     let repo = &fixture.repository.path;
     let parent = fixture.repository.head.to_string();
-    let feature = fixture.feature_tip.to_string();
     let (exit, detection) =
-        invoke(data, repo, &["stack", "detect-merge", &feature, &parent, &parent]);
+        invoke(data, repo, &["stack", "detect-merge", &parent, &parent, &parent]);
     assert_eq!(exit, 0, "{detection}");
     assert_success(&detection, "stack.detect-merge", "detectMerge");
     let edge = json!({

@@ -2,8 +2,12 @@ use std::path::PathBuf;
 
 #[cfg(unix)]
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 
+#[cfg(unix)]
+use crate::error::store_err;
+#[cfg(not(unix))]
+use crate::error::store_failure;
 #[cfg(unix)]
 use crate::secure_fs::create_private_file;
 #[cfg(unix)]
@@ -47,26 +51,18 @@ impl PullRequestInboxLock {
         let path = sidecar_path(&self.database_path, &suffix);
         create_private_file(&path)?;
         let file = open(&path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-            .map_err(lock_error)?;
-        flock(&file, FlockOperation::LockExclusive).map_err(lock_error)?;
+            .map_err(store_err(INBOX_LOCK_OPERATION, INBOX_LOCK_TABLE))?;
+        flock(&file, FlockOperation::LockExclusive)
+            .map_err(store_err(INBOX_LOCK_OPERATION, INBOX_LOCK_TABLE))?;
         Ok(PullRequestInboxLockGuard { _file: file })
     }
 
     #[cfg(not(unix))]
     pub fn acquire(&self, _: &crate::RecordId) -> Result<PullRequestInboxLockGuard> {
-        Err(Error::Store {
-            operation: INBOX_LOCK_OPERATION,
-            table: INBOX_LOCK_TABLE.to_owned(),
-            detail: "cross-process inbox locking requires Unix".to_owned(),
-        })
-    }
-}
-
-#[cfg(unix)]
-fn lock_error(error: rustix::io::Errno) -> Error {
-    Error::Store {
-        operation: INBOX_LOCK_OPERATION,
-        table: INBOX_LOCK_TABLE.to_owned(),
-        detail: error.to_string(),
+        Err(store_failure(
+            INBOX_LOCK_OPERATION,
+            INBOX_LOCK_TABLE,
+            "cross-process inbox locking requires Unix",
+        ))
     }
 }

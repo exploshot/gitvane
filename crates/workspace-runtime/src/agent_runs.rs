@@ -1325,10 +1325,13 @@ impl RunServices {
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
         let serial = Arc::clone(&self.admission);
+        let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
         self.scheduler
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
                 let _serial = serial.lock().map_err(|_| persistence())?;
-                if let Some(existing) = existing_run(store.as_ref(), &request, &repository_id)? {
+                if let Some(existing) =
+                    existing_run(&runtime, store.as_ref(), &request, &repository_id)?
+                {
                     job.checkpoint()?;
                     scope.admit(&path)?;
                     return Ok(existing);
@@ -1367,12 +1370,14 @@ impl RunServices {
                     ended_at_ms: None,
                 };
                 record.run.validate()?;
-                match block_on(store.insert_agent_run(record.clone())) {
+                match runtime.block_on(store.insert_agent_run(record.clone())) {
                     Ok(()) => Ok(record.run),
-                    Err(error) => match existing_run(store.as_ref(), &request, &repository_id)? {
-                        Some(existing) => Ok(existing),
-                        None => Err(error),
-                    },
+                    Err(error) => {
+                        match existing_run(&runtime, store.as_ref(), &request, &repository_id)? {
+                            Some(existing) => Ok(existing),
+                            None => Err(error),
+                        }
+                    }
                 }
             })
             .await
@@ -2730,10 +2735,11 @@ impl RunServices {
         let (admission, record) = self.bus_admission(run_id).await?;
         after_admission.await;
         let scope = Arc::clone(&self.scope);
+        let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
         tokio::task::spawn_blocking(move || {
             scope.with_valid_admission(&admission, || {
                 Self::validate_bus_worktree(&admission, &record)?;
-                block_on(bus.run_mailboxes(run_id))
+                runtime.block_on(bus.run_mailboxes(run_id))
             })
         })
         .await
@@ -2772,10 +2778,11 @@ impl RunServices {
         let (admission, record) = self.bus_admission(run_id).await?;
         after_admission.await;
         let scope = Arc::clone(&self.scope);
+        let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
         tokio::task::spawn_blocking(move || {
             scope.with_valid_admission(&admission, || {
                 Self::validate_bus_worktree(&admission, &record)?;
-                block_on(bus.set_run_mailbox_mode(run_id, principal, mode))
+                runtime.block_on(bus.set_run_mailbox_mode(run_id, principal, mode))
             })
         })
         .await
@@ -2803,10 +2810,11 @@ impl RunServices {
         let (admission, record) = self.bus_admission(run_id).await?;
         let scope = Arc::clone(&self.scope);
         let bus = bus.clone();
+        let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
         tokio::task::spawn_blocking(move || {
             scope.with_valid_admission(&admission, || {
                 Self::validate_bus_worktree(&admission, &record)?;
-                block_on(bus.held_run_page(run_id, request))
+                runtime.block_on(bus.held_run_page(run_id, request))
             })
         })
         .await
@@ -2822,10 +2830,11 @@ impl RunServices {
     ) -> Result<bool> {
         let (admission, record) = self.bus_admission(run_id).await?;
         let scope = Arc::clone(&self.scope);
+        let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
         tokio::task::spawn_blocking(move || {
             scope.with_valid_admission(&admission, || {
                 Self::validate_bus_worktree(&admission, &record)?;
-                block_on(bus.release_held_run_delivery(run_id, principal, delivery_id))
+                runtime.block_on(bus.release_held_run_delivery(run_id, principal, delivery_id))
             })
         })
         .await
@@ -4182,6 +4191,7 @@ impl RunServices {
         let store = Arc::clone(&self.store);
         let leases = Arc::clone(&self.leases);
         let task_ref = record.task_ref.clone();
+        let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
         let controlled = self
             .scheduler
             .run_mutation(MutationInterruption::Unsupported, Some(common), None, move |job| {
@@ -4201,7 +4211,7 @@ impl RunServices {
                     .checkpoint()
                     .map_err(|error| map_lease_conflict(map_lease_error(&admission, error)))?;
                 job.checkpoint()?;
-                let controlled = apply_control(store.as_ref(), run_id, revision, action)?;
+                let controlled = apply_control(&runtime, store.as_ref(), run_id, revision, action)?;
                 job.checkpoint()?;
                 publication
                     .checkpoint()
@@ -4448,12 +4458,13 @@ async fn retire_limit_error(
 }
 
 fn apply_control(
+    runtime: &tokio::runtime::Handle,
     store: &SqlStore,
     run_id: AgentRunId,
     revision: u64,
     action: Control,
 ) -> Result<AgentRun> {
-    let current = block_on(store.get_agent_run(run_id))?;
+    let current = runtime.block_on(store.get_agent_run(run_id))?;
     if current.run.revision != revision {
         return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
     }
@@ -4462,12 +4473,14 @@ fn apply_control(
         (Control::Cancel, RunState::Cancelling) | (Control::Pause, RunState::Pausing)
     ) {
         return transition_record(
+            runtime,
             store,
             &current,
             RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
         );
     }
     let intent = transition_record(
+        runtime,
         store,
         &current,
         match action {
@@ -4475,7 +4488,7 @@ fn apply_control(
             Control::Pause => RunTransition::PauseRequested,
         },
     )?;
-    let intent_record = block_on(store.get_agent_run(run_id))?;
+    let intent_record = runtime.block_on(store.get_agent_run(run_id))?;
     if intent_record.run.revision != intent.revision {
         return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
     }
@@ -4492,17 +4505,18 @@ fn apply_control(
             RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
         }
     };
-    transition_record(store, &intent_record, final_transition)
+    transition_record(runtime, store, &intent_record, final_transition)
 }
 
 fn transition_record(
+    runtime: &tokio::runtime::Handle,
     store: &SqlStore,
     record: &AgentRunRecord,
     transition: RunTransition,
 ) -> Result<AgentRun> {
     let now = now_ms()?.max(record.run.updated_at_ms);
     let (next, step) = apply_run_transition(record, &transition, now)?;
-    block_on(store.transition_agent_run(record.run.run_id, record.run.revision, next, step))
+    runtime.block_on(store.transition_agent_run(record.run.run_id, record.run.revision, next, step))
 }
 
 async fn transition_record_async(
@@ -4551,11 +4565,12 @@ async fn active_run_counts(
 }
 
 fn existing_run(
+    runtime: &tokio::runtime::Handle,
     store: &SqlStore,
     request: &AgentRunRequest,
     repository_id: &str,
 ) -> Result<Option<AgentRun>> {
-    match block_on(store.get_agent_run(request.run_id)) {
+    match runtime.block_on(store.get_agent_run(request.run_id)) {
         Ok(record) => {
             if record.run.repository_id != repository_id
                 || record.run.kind != request.kind
@@ -4604,10 +4619,6 @@ fn path_available(path: &Path) -> Result<bool> {
 fn now_ms() -> Result<i64> {
     let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| persistence())?;
     i64::try_from(elapsed.as_millis()).map_err(|_| persistence())
-}
-
-fn block_on<T>(future: impl std::future::Future<Output = Result<T>>) -> Result<T> {
-    tokio::runtime::Handle::try_current().map_err(|_| persistence())?.block_on(future)
 }
 
 fn run_error(reason: AgentRunError) -> Error {

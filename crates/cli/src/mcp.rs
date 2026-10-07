@@ -836,6 +836,14 @@ async fn call(
         Ok(range) => range,
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
     };
+    if call.name == LEASE_TAKE_TOOL
+        && call
+            .arguments
+            .as_object()
+            .is_some_and(|arguments| !arguments.contains_key(NESTED_COMMAND_ARG))
+    {
+        return tool_response(id, Reply::failure(&validation(NESTED_MISSING)), true);
+    }
     let arguments = match tool_arguments(tool, &call.arguments) {
         Ok(arguments) => arguments,
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
@@ -1383,6 +1391,9 @@ fn truncate_string(value: &mut String, max_bytes: usize) -> bool {
 
 fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
     let object = input.as_object().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+    if RESOURCE_DIR_TOOLS.contains(&tool.name.as_str()) && object.contains_key(RESOURCE_DIR_ARG) {
+        return Err(argument_error(RESOURCE_DIR_OVERRIDE));
+    }
     if tool
         .command
         .get_arguments()

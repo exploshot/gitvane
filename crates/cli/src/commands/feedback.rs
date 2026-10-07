@@ -14,7 +14,7 @@ pub enum FeedbackCommand {
     Kinds,
     #[command(about = "Submit feedback from a JSON draft")]
     Submit {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Feedback draft to submit")]
         draft: String,
     },
 }

@@ -623,6 +623,31 @@ else:
                         app_runner.reap_owned_child(identity)
         waitpid.assert_called_once_with(42, os.WNOHANG)
 
+    def test_linux_waits_for_verified_adopted_child_to_become_reapable(self):
+        identity = app_runner.ProcessIdentity(42, '123')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child = root / '42'
+            child.mkdir()
+            stat = child / 'stat'
+
+            def write_stat(state):
+                stat.write_bytes(b'42 (child) ' + b' '.join([
+                    state, str(os.getpid()).encode(), *([b'0'] * 17), b'123',
+                ]))
+
+            write_stat(b'R')
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(app_runner, 'process_is_owned', return_value=False):
+                        with patch.object(app_runner.time, 'monotonic', return_value=0):
+                            with patch.object(app_runner.time, 'sleep', side_effect=lambda _: write_stat(b'Z')) as slept:
+                                with patch.object(app_runner.os, 'waitpid') as waitpid:
+                                    self.assertFalse(app_runner.wait_for_owned_process(
+                                        identity, 'token', SIGNAL_TEST_TIMEOUT_SECONDS))
+            slept.assert_called_once_with(app_runner.POLL_SECONDS)
+            waitpid.assert_called_once_with(42, os.WNOHANG)
+
     def test_host_audit_includes_surviving_group_and_detached_child(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
         orphan = app_runner.ProcessIdentity(42, 'Wed Oct 7 12:00:00 2026', 'ssh -N example.test')

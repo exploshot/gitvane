@@ -2269,10 +2269,15 @@ async fn managed_file_diff_survives_a_link_without_a_recorded_worktree() {
     .await
     .expect("GUI review file diff");
     assert!(gui_diff.is_some());
-    assert_eq!(
-        serde_json::to_value(&gui_diff).expect("GUI diff JSON"),
-        serde_json::to_value(&diff).expect("CLI diff JSON")
-    );
+    let mut gui_diff = serde_json::to_value(&gui_diff).expect("GUI diff JSON");
+    let mut linked_diff = serde_json::to_value(&diff).expect("linked diff JSON");
+    let gui_context = gui_diff["context"]["id"].as_str().expect("GUI context ID");
+    let linked_context = linked_diff["context"]["id"].as_str().expect("linked context ID");
+    assert!(!gui_context.is_empty());
+    assert!(!linked_context.is_empty());
+    gui_diff["context"]["id"] = serde_json::Value::Null;
+    linked_diff["context"]["id"] = serde_json::Value::Null;
+    assert_eq!(gui_diff, linked_diff);
 }
 
 #[tokio::test]

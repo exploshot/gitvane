@@ -706,7 +706,10 @@ async fn gv_provider_submit_rechecks_the_link_after_provider_read() {
         request,
     )
     .await;
-    assert!(matches!(result, Err(gitvane_cli::Failure::Local(Error::Validation { .. }))));
+    assert!(
+        matches!(&result, Err(gitvane_cli::Failure::Local(Error::Validation { .. }))),
+        "{result:?}"
+    );
     assert_eq!(source.submissions.load(Ordering::SeqCst), 0);
 }
 

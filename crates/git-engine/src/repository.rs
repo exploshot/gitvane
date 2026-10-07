@@ -470,7 +470,9 @@ pub fn with_repository_binding<T>(
     let resolved_workdir =
         workdir.canonicalize().map_err(|error| repository_directory_error(workdir, error))?;
     let workdir_identity = directory_identity(workdir)?;
-    if metadata.workdir_identity != Some(workdir_identity) {
+    if metadata.workdir_identity != Some(workdir_identity)
+        && !(metadata.workdir_identity.is_none() && metadata.gitdir == resolved_workdir)
+    {
         return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
     }
     let current = RepositoryBinding {
@@ -501,14 +503,26 @@ fn validate_bound_repository(
     }
     let requested_checkout = requested_path
         .canonicalize()
-        .map_err(|_| Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })?
+        .map_err(|error| repository_directory_error(requested_path, error))?
         == binding.resolved_workdir;
+    if requested_checkout && binding.metadata.workdir_identity.is_none() {
+        if !repository.is_bare()
+            || repository.workdir().is_some()
+            || metadata.gitdir != binding.metadata.gitdir
+            || metadata.gitdir_identity != binding.metadata.gitdir_identity
+        {
+            return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+        }
+        return Ok(());
+    }
     if requested_checkout || metadata.workdir_identity == Some(binding.workdir_identity) {
         let opened_workdir = repository
             .workdir()
             .ok_or_else(|| Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })?
             .canonicalize()
-            .map_err(|_| Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })?;
+            .map_err(|error| {
+                repository_directory_error(binding.resolved_workdir.as_path(), error)
+            })?;
         if opened_workdir != binding.resolved_workdir
             || metadata.workdir_identity != Some(binding.workdir_identity)
             || metadata.gitdir != binding.metadata.gitdir
@@ -552,16 +566,14 @@ fn repository_directories(repository: &Repository) -> Result<RepositoryMetadata,
     return repository_directories_with_common_pin(repository).map(|(metadata, _)| metadata);
     #[cfg(not(unix))]
     {
-        let gitdir = repository.path().canonicalize().map_err(|error| Error::Repo {
-            operation: REPOSITORY_METADATA_OPERATION,
-            path: Some(repository.path().to_path_buf()),
-            detail: error.to_string(),
-        })?;
-        let common = repository.commondir().canonicalize().map_err(|error| Error::Repo {
-            operation: REPOSITORY_METADATA_OPERATION,
-            path: Some(repository.commondir().to_path_buf()),
-            detail: error.to_string(),
-        })?;
+        let gitdir = repository
+            .path()
+            .canonicalize()
+            .map_err(|error| repository_directory_error(repository.path(), error))?;
+        let common = repository
+            .commondir()
+            .canonicalize()
+            .map_err(|error| repository_directory_error(repository.commondir(), error))?;
         Ok(RepositoryMetadata {
             gitdir_identity: directory_identity(&gitdir)?,
             common_identity: directory_identity(&common)?,
@@ -576,25 +588,14 @@ fn repository_directories(repository: &Repository) -> Result<RepositoryMetadata,
 fn repository_directories_with_common_pin(
     repository: &Repository,
 ) -> Result<(RepositoryMetadata, std::fs::File), Error> {
-    let directory = |path: &Path| {
-        path.canonicalize().map_err(|error| Error::Repo {
-            operation: REPOSITORY_METADATA_OPERATION,
-            path: Some(path.to_path_buf()),
-            detail: error.to_string(),
-        })
-    };
+    let directory =
+        |path: &Path| path.canonicalize().map_err(|error| repository_directory_error(path, error));
     let gitdir = directory(repository.path())?;
     let common = directory(repository.commondir())?;
-    let gitdir_file = std::fs::File::open(&gitdir).map_err(|error| Error::Repo {
-        operation: REPOSITORY_METADATA_OPERATION,
-        path: Some(gitdir.clone()),
-        detail: error.to_string(),
-    })?;
-    let common_file = std::fs::File::open(&common).map_err(|error| Error::Repo {
-        operation: REPOSITORY_METADATA_OPERATION,
-        path: Some(common.clone()),
-        detail: error.to_string(),
-    })?;
+    let gitdir_file =
+        std::fs::File::open(&gitdir).map_err(|error| repository_directory_error(&gitdir, error))?;
+    let common_file =
+        std::fs::File::open(&common).map_err(|error| repository_directory_error(&common, error))?;
     let metadata = RepositoryMetadata {
         gitdir_identity: file_identity(&gitdir_file)?,
         common_identity: file_identity(&common_file)?,
@@ -612,8 +613,8 @@ fn directory_identity(path: &Path) -> Result<RepositoryFileIdentity, Error> {
     file_identity(&file)
 }
 
-fn repository_directory_error(path: &Path, error: std::io::Error) -> Error {
-    if error.kind() == std::io::ErrorKind::NotFound {
+pub(crate) fn repository_directory_error(path: &Path, error: std::io::Error) -> Error {
+    if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) {
         return Error::RepositoryPathUnavailable { path: path.to_path_buf() };
     }
     Error::Repo {
@@ -798,9 +799,8 @@ fn open_repository_at(path: &Path) -> Result<Repository, Error> {
         repository.set_index(&mut index).map_err(|error| git_err(INDEX_OPERATION, error))?;
     }
     if let Some(workdir) = repository.workdir() {
-        let workdir = workdir.canonicalize().map_err(|err| Error::Validation {
-            reason: format!("repository root cannot be canonicalized: {err}"),
-        })?;
+        let workdir =
+            workdir.canonicalize().map_err(|error| repository_directory_error(workdir, error))?;
         if workdir.as_path() != path {
             return Err(Error::Validation {
                 reason: "repository path must identify its working directory".to_string(),
@@ -1021,8 +1021,8 @@ pub(crate) fn with_admitted_worktree<T>(
     if requested == outer.resolved_workdir {
         let path_metadata =
             path.symlink_metadata().map_err(|error| repository_directory_error(path, error))?;
-        if (path != outer.workdir.as_path() && path != outer.resolved_workdir.as_path())
-            || path_metadata.file_type().is_symlink()
+        if path_metadata.file_type().is_symlink()
+            || directory_identity(&requested)? != outer.workdir_identity
         {
             return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
         }

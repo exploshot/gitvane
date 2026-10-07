@@ -16,6 +16,15 @@ impl<'ast> Visit<'ast> for BlockingCallVisitor<'_> {
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
         let is_blocking = matches!(call.func.as_ref(), syn::Expr::Path(path)
             if path.path.segments.last().is_some_and(|segment| segment.ident == "blocking_ipc"));
+        if matches!(call.func.as_ref(), syn::Expr::Path(path)
+            if path.path.segments.last().is_some_and(|segment| segment.ident == self.target_method))
+        {
+            if self.blocking_depth > 0 {
+                self.inside += 1;
+            } else {
+                self.outside += 1;
+            }
+        }
         if is_blocking {
             self.blocking_depth += 1;
         }

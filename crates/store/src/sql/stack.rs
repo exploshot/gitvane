@@ -45,6 +45,7 @@ const IMPORTED_PROVENANCE_REQUIRED: &str =
     "import_stack requires imported provenance; use write_stack";
 const IMPORT_REPOSITORY_MISMATCH: &str =
     "apply_stack_import received a stack of another repository identity";
+const IMPORT_REVISION_CHANGED: &str = "stack import preview no longer matches the store revision";
 const REPLACEMENT_STACK_MISMATCH: &str =
     "replacement stack identity or provenance differs from the observed stack";
 const SUBMISSION_BINDING_MISMATCH: &str =
@@ -57,6 +58,7 @@ pub struct StackImportWrite {
 
 pub struct StackImportApplication {
     pub repository_identity: String,
+    pub expected_revision: i64,
     pub imported: Vec<StackImportWrite>,
     pub rewritten: Vec<StackRecord>,
     pub removed_stack_ids: Vec<String>,
@@ -386,7 +388,10 @@ pub fn apply_stack_import(
     unwrap_transaction(
         APPLY_STACK_IMPORT_OPERATION,
         STACK_IMPORT_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|conn| {
+        connection.immediate_transaction::<(), SqlTransactionError, _>(|conn| {
+            if stack_revision(conn, identity)? != application.expected_revision {
+                return Err(Error::Validation { reason: IMPORT_REVISION_CHANGED.to_owned() }.into());
+            }
             for record in
                 application.imported.iter().map(|write| &write.stack).chain(&application.rewritten)
             {

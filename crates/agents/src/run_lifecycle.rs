@@ -730,6 +730,19 @@ async fn observe_direct_process_wait(
     let settled = match result {
         Ok(WorkerOutcome::Fenced {}) => RunnerLiveness::Fenced,
         Ok(outcome) => RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)),
+        Err(WorkerProcessWaitError { outcome: Some(outcome), .. }) => {
+            match direct_process_stopped(store, run_id, attempt, fence).await {
+                Ok(true) => match outcome {
+                    WorkerOutcome::Fenced {} => RunnerLiveness::Fenced,
+                    outcome => RunnerLiveness::Exited(RunnerExitEvidence::Process(outcome)),
+                },
+                Ok(false) => RunnerLiveness::Unknown,
+                Err(error) => {
+                    eprintln!("agent run process stop proof unavailable: {error}");
+                    RunnerLiveness::Unknown
+                }
+            }
+        }
         Err(_) => RunnerLiveness::Unknown,
     };
     if matches!(settled, RunnerLiveness::Exited(_) | RunnerLiveness::Fenced)
@@ -738,6 +751,27 @@ async fn observe_direct_process_wait(
         eprintln!("agent run exit proof unavailable: {error}");
     }
     settled
+}
+
+async fn direct_process_stopped(
+    store: &SqlStore,
+    run_id: AgentRunId,
+    attempt: RunAttempt,
+    fence: RepositoryLeaseFence,
+) -> Result<bool> {
+    let recorded = store.get_agent_run_process_identity(run_id, attempt, fence.get()).await?;
+    let Some(recorded) = recorded else {
+        return Ok(false);
+    };
+    let Some(identity_json) = recorded.identity_json else {
+        return Ok(false);
+    };
+    let identity: ProcessIdentity =
+        serde_json::from_str(&identity_json).map_err(|_| stop_unconfirmed(run_id))?;
+    tokio::task::spawn_blocking(move || process_identity_stopped(&identity))
+        .await
+        .map_err(|_| stop_unconfirmed(run_id))?
+        .map_err(|_| stop_unconfirmed(run_id))
 }
 
 impl AgentRunner for DirectProcessRunner {

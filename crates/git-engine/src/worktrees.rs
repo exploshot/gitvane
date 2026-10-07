@@ -27,7 +27,10 @@ use crate::{
     consequences::MAX_CONSEQUENCE_ENTRIES,
     git_environment::{GitEnvironmentPolicy, select_repository_location_without_selection},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
-    repository::{git_err, open_admitted_linked_worktree, open_repository, with_admitted_worktree},
+    repository::{
+        git_err, open_admitted_linked_worktree, open_repository, repository_directory_error,
+        with_admitted_worktree,
+    },
     status::{get_repository_status, worktree_ignored_path_count},
     validation::{local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
@@ -1750,6 +1753,10 @@ pub struct WorktreePruneResult {
 
 pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
     let repo = open_repository(repo_path)?;
+    let common = repo
+        .commondir()
+        .canonicalize()
+        .map_err(|error| repository_directory_error(repo.commondir(), error))?;
     let _lease = crate::checkout_reservations::lock(repo_path)?;
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut checkout_parents = HashSet::new();
@@ -1770,7 +1777,7 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
     }
 
     let (recovered_staged_paths, mut unrecovered_staged_paths) =
-        recover_staged_removals(&repo, &mut checkout_parents)?;
+        recover_staged_removals(&common, &mut checkout_parents)?;
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut pruned = Vec::new();
     for name in names.iter() {
@@ -1785,7 +1792,7 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
         }
     }
 
-    unrecovered_staged_paths.extend(list_unrecovered_staged_removals(&repo, &checkout_parents)?);
+    unrecovered_staged_paths.extend(list_unrecovered_staged_removals(&common, &checkout_parents)?);
     unrecovered_staged_paths.sort();
     unrecovered_staged_paths.dedup();
     Ok(WorktreePruneResult {
@@ -1796,10 +1803,10 @@ pub fn prune_worktrees(repo_path: &str) -> Result<WorktreePruneResult, Error> {
 }
 
 fn recover_staged_removals(
-    repo: &Repository,
+    common: &Path,
     checkout_parents: &mut HashSet<PathBuf>,
 ) -> Result<(Vec<String>, Vec<String>), Error> {
-    let recovery = repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    let recovery = common.join(REMOVAL_RECOVERY_DIRECTORY);
     match std::fs::symlink_metadata(&recovery) {
         Ok(metadata) if metadata.is_dir() => {}
         Ok(_) => return Ok((Vec::new(), vec![path_as_string(&recovery, PRUNE_OPERATION)?])),
@@ -1825,7 +1832,7 @@ fn recover_staged_removals(
         let record = read_removal_record(&marker);
         let result = match record {
             RemovalRecordRead::Checkout(record)
-                if removal_record_matches(repo, &marker, &record) =>
+                if removal_record_matches(common, &marker, &record) =>
             {
                 let parent = record.checkout.parent().ok_or_else(|| {
                     invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
@@ -1834,7 +1841,7 @@ fn recover_staged_removals(
                 recover_staged_removal(&record, &marker)?
             }
             RemovalRecordRead::Admin(record)
-                if admin_removal_record_matches(repo, &marker, &record) =>
+                if admin_removal_record_matches(common, &marker, &record) =>
             {
                 let parent = record.checkout.parent().ok_or_else(|| {
                     invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
@@ -1843,7 +1850,8 @@ fn recover_staged_removals(
                 recover_staged_admin(&record, &marker)?
             }
             RemovalRecordRead::Provenance(provenance) => {
-                if let Some(validated) = validated_removal_provenance(repo, &marker, &provenance)? {
+                if let Some(validated) = validated_removal_provenance(common, &marker, &provenance)?
+                {
                     let parent = provenance.original_checkout.parent().ok_or_else(|| {
                         invalid_worktree(PRUNE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT)
                     })?;
@@ -1933,7 +1941,7 @@ fn read_removal_record(path: &Path) -> RemovalRecordRead {
     }
 }
 
-fn removal_record_matches(repo: &Repository, marker: &Path, record: &RemovalRecord) -> bool {
+fn removal_record_matches(common: &Path, marker: &Path, record: &RemovalRecord) -> bool {
     let Some(checkout_parent) = record.checkout.parent() else {
         return false;
     };
@@ -1952,19 +1960,15 @@ fn removal_record_matches(repo: &Repository, marker: &Path, record: &RemovalReco
             .any(|path| has_parent_component(path))
         && record.staging.parent() == Some(staging_root.as_path())
         && record.staging.file_name() == marker.file_name()
-        && record.admin == repo.commondir().join(WORKTREE_ADMIN_DIR).join(admin_name)
-        && record.staged_admin.parent() == Some(repo.commondir())
+        && record.admin == common.join(WORKTREE_ADMIN_DIR).join(admin_name)
+        && record.staged_admin.parent() == Some(common)
         && record
             .staged_admin
             .file_name()
             .is_some_and(|name| name.to_string_lossy().starts_with(REMOVAL_ADMIN_STAGING_PREFIX))
 }
 
-fn admin_removal_record_matches(
-    repo: &Repository,
-    marker: &Path,
-    record: &AdminRemovalRecord,
-) -> bool {
+fn admin_removal_record_matches(common: &Path, marker: &Path, record: &AdminRemovalRecord) -> bool {
     let Some(admin_name) = record.admin.file_name() else {
         return false;
     };
@@ -1976,8 +1980,8 @@ fn admin_removal_record_matches(
         && ![&record.checkout, &record.admin, &record.staged_admin]
             .iter()
             .any(|path| has_parent_component(path))
-        && record.admin == repo.commondir().join(WORKTREE_ADMIN_DIR).join(admin_name)
-        && record.staged_admin.parent() == Some(repo.commondir())
+        && record.admin == common.join(WORKTREE_ADMIN_DIR).join(admin_name)
+        && record.staged_admin.parent() == Some(common)
         && record.staged_admin.file_name() == marker.file_name()
 }
 
@@ -2030,6 +2034,7 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
         || (checkout == RemovalMatch::Present && staged_checkout == RemovalMatch::Present)
         || (admin == RemovalMatch::Present && staged_admin == RemovalMatch::Present)
         || (staged_checkout == RemovalMatch::Present && staging == RemovalMatch::Missing)
+        || (staging == RemovalMatch::Present && !staging_contents_match(&record.staging, None)?)
     {
         return Ok(None);
     }
@@ -2082,6 +2087,29 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
     Ok(Some(path_as_string(&record.staging, PRUNE_OPERATION)?))
 }
 
+fn staging_contents_match(path: &Path, provenance_name: Option<&str>) -> Result<bool, Error> {
+    for entry in std::fs::read_dir(path)
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
+    {
+        let entry = entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+        let name = entry.file_name();
+        if name.as_os_str() == std::ffi::OsStr::new(STAGED_CHECKOUT_DIRECTORY) {
+            continue;
+        }
+        if (name.as_os_str() != std::ffi::OsStr::new(MACOS_FINDER_FILE)
+            && !provenance_name
+                .is_some_and(|provenance| name.as_os_str() == std::ffi::OsStr::new(provenance)))
+            || !entry
+                .file_type()
+                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
+                .is_file()
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn remove_recorded_staging_directory(record: &RemovalRecord) -> Result<bool, Error> {
     #[cfg(unix)]
     let removed = crate::staged_directory_removal::remove_staged_directory_without_checkout(
@@ -2123,7 +2151,7 @@ fn remove_validated_staging_directory(
 }
 
 fn validated_removal_provenance(
-    repo: &Repository,
+    common: &Path,
     marker: &Path,
     provenance: &RemovalProvenance,
 ) -> Result<Option<ValidatedRemovalProvenance>, Error> {
@@ -2131,11 +2159,7 @@ fn validated_removal_provenance(
     let Some(name) = marker_name.filter(|name| name.starts_with(REMOVAL_STAGING_PREFIX)) else {
         return Ok(None);
     };
-    let identity = repo
-        .commondir()
-        .canonicalize()
-        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-    if provenance.repository_identity != identity
+    if provenance.repository_identity.as_path() != common
         || provenance.token != name
         || provenance.staging_directory.file_name().and_then(|name| name.to_str()) != Some(name)
         || provenance.staging_directory.parent()
@@ -2144,7 +2168,7 @@ fn validated_removal_provenance(
                 .parent()
                 .map(|parent| parent.join(REMOVAL_STAGING_DIRECTORY))
                 .as_deref()
-        || provenance.admin.parent() != Some(repo.commondir().join(WORKTREE_ADMIN_DIR).as_path())
+        || provenance.admin.parent() != Some(common.join(WORKTREE_ADMIN_DIR).as_path())
         || !absolute_normal_path(&provenance.original_checkout)
         || !absolute_normal_path(&provenance.admin)
         || !absolute_normal_path(&provenance.staging_directory)
@@ -2213,6 +2237,7 @@ fn validated_removal_provenance(
         || std::fs::read_to_string(&token_path)
             .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
             != provenance.token
+        || !staging_contents_match(&provenance.staging_directory, Some(REMOVAL_PROVENANCE_FILE))?
     {
         return Ok(None);
     }
@@ -2228,21 +2253,7 @@ fn validated_removal_provenance(
             true
         }
         Ok(_) => return Ok(None),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            for entry in std::fs::read_dir(&provenance.staging_directory)
-                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
-            {
-                let entry =
-                    entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-                let name = entry.file_name();
-                if name.as_os_str() != std::ffi::OsStr::new(REMOVAL_PROVENANCE_FILE)
-                    && name.as_os_str() != std::ffi::OsStr::new(MACOS_FINDER_FILE)
-                {
-                    return Ok(None);
-                }
-            }
-            false
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     };
     Ok(Some(ValidatedRemovalProvenance {
@@ -2304,11 +2315,11 @@ fn absolute_normal_path(path: &Path) -> bool {
 }
 
 fn list_unrecovered_staged_removals(
-    repo: &Repository,
+    common: &Path,
     checkout_parents: &HashSet<PathBuf>,
 ) -> Result<Vec<String>, Error> {
     let mut paths = HashSet::new();
-    for entry in std::fs::read_dir(repo.commondir())
+    for entry in std::fs::read_dir(common)
         .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
     {
         let entry = entry.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
@@ -2442,7 +2453,9 @@ pub fn get_worktree_states(
                     path: resolved.clone(),
                     state: None,
                     error: Some(error.to_string()),
-                    unavailable_reason: Some(worktree_unavailable_reason(Path::new(&resolved))),
+                    unavailable_reason: records
+                        .contains_key(&resolved)
+                        .then(|| worktree_unavailable_reason(Path::new(&resolved))),
                 },
             })
         })

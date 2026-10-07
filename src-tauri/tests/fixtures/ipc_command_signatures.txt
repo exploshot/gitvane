@@ -299,8 +299,8 @@ async previewBranchIntegration(repoPath: string, sourceRef: string) : Promise<Re
 async listBranchIntegrationSessions(repoPath: string) : Promise<Result<BranchIntegrationSession[], IpcError>> {
 async listBranchIntegrationMovedCommits(repoPath: string, sourceOid: string, targetOid: string, offset: number, limit: number) : Promise<Result<string[], IpcError>> {
 async integrateBranches(repoPath: string, request: BranchIntegrationRequest) : Promise<Result<BranchIntegrationOutcome, IpcError>> {
-async getBranchIntegrationConflicts(repoPath: string, sourceWorktreePath: string | null, worktreePath: string, request: BranchIntegrationRequest | null) : Promise<Result<MergeConflict[], IpcError>> {
-async resolveBranchIntegrationConflicts(repoPath: string, sourceWorktreePath: string | null, worktreePath: string, request: BranchIntegrationRequest | null, resolutions: ConflictResolution[]) : Promise<Result<null, IpcError>> {
+async getBranchIntegrationConflicts(repoPath: string, sourceWorktreePath: string | null, worktreePath: string, request: BranchIntegrationRequest, pause: RebasePause | null) : Promise<Result<MergeConflict[], IpcError>> {
+async resolveBranchIntegrationConflicts(repoPath: string, sourceWorktreePath: string | null, worktreePath: string, request: BranchIntegrationRequest, pause: RebasePause | null, resolutions: ConflictResolution[]) : Promise<Result<null, IpcError>> {
 async continueBranchIntegrationMerge(repoPath: string, worktreePath: string, request: BranchIntegrationRequest) : Promise<Result<BranchIntegrationOutcome, IpcError>> {
 async abortBranchIntegrationMerge(repoPath: string, worktreePath: string, request: BranchIntegrationRequest) : Promise<Result<null, IpcError>> {
 async continueBranchIntegrationRebase(repoPath: string, sourceWorktreePath: string, request: BranchIntegrationRequest, pause: RebasePause) : Promise<Result<BranchIntegrationOutcome, IpcError>> {

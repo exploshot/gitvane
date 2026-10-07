@@ -237,7 +237,11 @@ fn verify_current_path_identity(admission: &RepositoryAdmission) -> Result<()> {
         return Err(unavailable());
     }
     let path = current.to_str().ok_or_else(unavailable)?;
-    if git_engine::repository_metadata(path).map_err(|_| unavailable())? != *admission.metadata() {
+    if admission
+        .with_binding(|| git_engine::repository_metadata(path))
+        .map_err(|_| unavailable())?
+        != *admission.metadata()
+    {
         return Err(unavailable());
     }
     Ok(())

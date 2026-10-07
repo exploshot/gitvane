@@ -56,7 +56,7 @@ const DEFAULT_WATCH_TIMEOUT_SECONDS: u64 = 30;
 pub enum RepoCommand {
     #[command(about = OPEN_ABOUT)]
     Open {
-        #[arg(value_parser = crate::parse_path)]
+        #[arg(value_parser = crate::parse_path, help = "Filesystem path to inspect")]
         path: PathBuf,
     },
     #[command(about = IDENTITY_ABOUT)]
@@ -65,12 +65,12 @@ pub enum RepoCommand {
     Store,
     #[command(about = STATE_ABOUT)]
     State {
-        #[arg(value_name = "WORKTREE_PATH", value_parser = crate::parse_text)]
+        #[arg(value_name = "WORKTREE_PATH", value_parser = crate::parse_text, help = "Worktree paths to inspect")]
         paths: Vec<String>,
     },
     #[command(about = WATCH_ABOUT)]
     Watch {
-        #[arg(long, default_value_t = DEFAULT_WATCH_TIMEOUT_SECONDS)]
+        #[arg(long, default_value_t = DEFAULT_WATCH_TIMEOUT_SECONDS, help = "Maximum seconds to wait for a repository change")]
         timeout_seconds: u64,
     },
     #[command(about = GRANT_ABOUT)]
@@ -87,18 +87,22 @@ pub enum RepoCommand {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum GrantCommand {
+    #[command(about = "List repository grants")]
     List,
+    #[command(about = "Revoke a repository grant")]
     Revoke {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Repository identity to revoke")]
         identity: String,
     },
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum SettingsCommand {
+    #[command(about = "Show repository settings")]
     Show,
+    #[command(about = "Save repository settings")]
     Set {
-        #[arg(value_name = "SETTINGS_JSON", value_parser = crate::parse_text)]
+        #[arg(value_name = "SETTINGS_JSON", value_parser = crate::parse_text, help = "JSON repository settings to save")]
         settings: String,
     },
 }

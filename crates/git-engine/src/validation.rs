@@ -273,8 +273,14 @@ pub(crate) fn canonical_input_path(path: &str) -> Result<PathBuf, Error> {
             reason: "repository path must not be empty or contain NUL".to_string(),
         });
     }
-    Path::new(path).canonicalize().map_err(|err| Error::Validation {
-        reason: format!("repository path '{path}' cannot be canonicalized: {err}"),
+    Path::new(path).canonicalize().map_err(|err| {
+        if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) {
+            Error::RepositoryPathUnavailable { path: PathBuf::from(path) }
+        } else {
+            Error::Validation {
+                reason: format!("repository path '{path}' cannot be canonicalized: {err}"),
+            }
+        }
     })
 }
 

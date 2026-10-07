@@ -53,19 +53,19 @@ fn output<T: Serialize>(
 pub enum DependencyCommand {
     #[command(about = "Analyze dependencies in a Git revision using the local advisory corpus")]
     Analyze {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON scope defining the selected revisions and dependencies")]
         scope: String,
     },
     #[command(about = "Read one dependency insight from a Git revision")]
     Insight {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON scope defining the selected revisions and dependencies")]
         scope: String,
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON selector for one dependency insight")]
         selector: String,
     },
     #[command(about = "Compare dependencies between two Git revisions")]
     Compare {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON scope defining the selected revisions and dependencies")]
         scope: String,
     },
     #[command(about = "Inspect the advisory corpus")]
@@ -83,14 +83,14 @@ pub enum CorpusCommand {
     Scheduled,
     #[command(about = "Synchronize advisory bundles from the configured provider")]
     Sync {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
     },
     #[command(about = "Scan selected dependencies for online release updates")]
     Scan {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON scope defining the selected revisions and dependencies")]
         scope: String,
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON dependencies visible in the comparison")]
         visible: String,
     },
 }

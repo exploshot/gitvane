@@ -25,7 +25,7 @@ use shared_types::{
 };
 
 use crate::remotes::{RemoteEndpoint, classify_remote_url};
-use crate::repository::{git_err, open_repository};
+use crate::repository::{git_err, open_repository, repository_directory_error};
 use crate::submodules::dirty::scan_child_dirty;
 use crate::submodules::gitmodules::{read_gitmodules, sanitized_url};
 use crate::submodules::limits::{
@@ -349,13 +349,19 @@ where
             let status = repository
                 .submodule_status(&name, SubmoduleIgnore::Unspecified)
                 .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+            let child = workdir.join(&exact);
+            let missing_checkout = match child.symlink_metadata() {
+                Ok(_) => false,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                Err(error) => return Err(repository_directory_error(&child, error)),
+            };
             update_submodule_from_bound_source(
                 &repository,
                 &mut submodule,
                 &workdir,
                 &exact,
                 source,
-                status.is_wd_uninitialized(),
+                missing_checkout || status.is_wd_uninitialized(),
                 &checkpoint,
             )
         }
@@ -371,6 +377,14 @@ fn require_owned_child_gitdir(
     path: &str,
 ) -> Result<(), Error> {
     let child_path = workdir.join(path);
+    match child_path.symlink_metadata() {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() });
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(repository_directory_error(&child_path, error)),
+    }
     let child_workdir = match child_path.canonicalize() {
         Ok(canonical) if canonical.starts_with(workdir) && canonical != workdir => Some(canonical),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,

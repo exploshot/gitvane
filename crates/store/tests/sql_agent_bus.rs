@@ -984,7 +984,13 @@ fn retention_cycle_schema_is_complete_in_migration_87() {
     assert_eq!(index.count, EXPECTED_ONE);
     let pending =
         connection.run_pending_migrations(store::MIGRATIONS).expect("remaining migrations");
-    assert_eq!(pending.len(), 0);
+    let pending_versions: Vec<String> = pending.iter().map(ToString::to_string).collect();
+    let expected_pending: Vec<String> = crate::sql_support::expected_migration_versions()
+        .into_iter()
+        .filter(|version| version.as_str() > RETENTION_CYCLE_VERSION)
+        .collect();
+    assert_eq!(pending_versions, expected_pending);
+    crate::sql_support::revert_after(&mut connection, RETENTION_CYCLE_VERSION);
     let reverted =
         connection.revert_last_migration(store::MIGRATIONS).expect("revert retention cycle");
     assert_eq!(reverted.to_string(), RETENTION_CYCLE_VERSION);

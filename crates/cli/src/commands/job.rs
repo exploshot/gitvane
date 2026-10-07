@@ -16,14 +16,16 @@ pub enum JobCommand {
     Issue,
     #[command(about = PROGRESS_ABOUT)]
     Progress {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Job query key from an earlier response")]
         query_key: String,
+        #[arg(help = "Progress sequence to read")]
         sequence: u32,
     },
     #[command(about = CANCEL_ABOUT)]
     Cancel {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Job query key from an earlier response")]
         query_key: String,
+        #[arg(help = "Progress sequence to cancel")]
         sequence: u32,
     },
 }

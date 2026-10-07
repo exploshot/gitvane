@@ -91,21 +91,21 @@ struct ConsentRevocation {
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct HostArgs {
-    #[arg(value_parser = crate::parse_text)]
+    #[arg(value_parser = crate::parse_text, help = "Remote host to inspect or control")]
     pub host: String,
-    #[arg(long, value_parser = crate::parse_text)]
+    #[arg(long, value_parser = crate::parse_text, help = "User name on the remote host")]
     pub user: Option<String>,
-    #[arg(long, default_value_t = shared_types::remote_connect::SSH_CONFIG_PORT)]
+    #[arg(long, default_value_t = shared_types::remote_connect::SSH_CONFIG_PORT, help = "Remote host port")]
     pub port: u16,
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct ConnectionArgs {
-    #[arg(long, value_parser = crate::parse_text)]
+    #[arg(long, value_parser = crate::parse_text, help = "JSON remote connection intent")]
     pub intent: String,
-    #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path)]
+    #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path, help = "Directory containing deployment artifacts")]
     pub artifact_dir: PathBuf,
-    #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path)]
+    #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path, help = "Directory containing host resources")]
     pub resource_dir: Option<PathBuf>,
 }
 
@@ -122,7 +122,7 @@ pub enum RemoteHostCommand {
     Directory {
         #[command(flatten)]
         host: HostArgs,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Filesystem path to inspect")]
         path: String,
     },
     #[command(about = "Inspect CPU, memory and kernel on an SSH host")]
@@ -139,23 +139,23 @@ pub enum RemoteHostCommand {
     Launch {
         #[command(flatten)]
         connection: ConnectionArgs,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Remote worker profile to use")]
         profile_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Remote task to launch")]
         task_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Input text for the remote task")]
         input: String,
     },
     #[command(about = "Read a live worker's scoped output subscription")]
     Output {
-        #[arg(long)]
+        #[arg(long, help = "Remote output subscription to read")]
         subscription: u64,
     },
     #[command(about = "Acknowledge an active worker output subscription")]
     Ack {
-        #[arg(long)]
+        #[arg(long, help = "Remote output subscription to read")]
         subscription: u64,
-        #[arg(long)]
+        #[arg(long, help = "Last delivered output sequence")]
         delivered: u64,
     },
     #[command(about = "Inspect and manage daemon deployment consent")]
@@ -171,18 +171,18 @@ pub enum ConsentCommand {
     Prepare {
         #[command(flatten)]
         host: HostArgs,
-        #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path)]
+        #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path, help = "Directory containing deployment artifacts")]
         artifact_dir: PathBuf,
-        #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path)]
+        #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path, help = "Directory containing host resources")]
         resource_dir: Option<PathBuf>,
     },
     #[command(about = "Approve a freshly revalidated deployment request")]
     Grant {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
-        #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path)]
+        #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path, help = "Directory containing deployment artifacts")]
         artifact_dir: PathBuf,
-        #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path)]
+        #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path, help = "Directory containing host resources")]
         resource_dir: Option<PathBuf>,
     },
     #[command(about = "Revoke deployment consent for an SSH host")]

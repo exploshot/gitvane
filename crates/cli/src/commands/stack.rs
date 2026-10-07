@@ -125,13 +125,16 @@ impl From<MergeHintArg> for shared_types::StackMergeProviderHint {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum DroppedCommand {
+    #[command(about = "List dropped changes for a stack")]
     List {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Stack to inspect or change")]
         stack_id: String,
     },
+    #[command(about = "Mark a dropped change as reviewed")]
     Reviewed {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Stack to inspect or change")]
         stack_id: String,
+        #[arg(help = "Dropped change ID to mark reviewed")]
         id: i64,
     },
 }
@@ -278,18 +281,19 @@ pub enum StackCommand {
     Overlaps,
     #[command(about = "Read the stack store revision")]
     Revision,
+    #[command(about = "Inspect dropped changes from restacks")]
     Dropped {
         #[command(subcommand)]
         command: DroppedCommand,
     },
     #[command(about = "Read branch summaries for a stack")]
     Branches {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Stack to inspect or change")]
         stack_id: String,
     },
     #[command(about = "Read a stack operation")]
     Operation {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Stack operation to inspect or control")]
         operation_id: String,
     },
     #[command(about = "List incomplete stack operations")]
@@ -298,7 +302,7 @@ pub enum StackCommand {
     Recoverable,
     #[command(about = "Preview import from another stack tool")]
     ImportPreview {
-        #[arg(value_enum)]
+        #[arg(value_enum, help = "Foreign stack tool to import from")]
         tool: ForeignToolArg,
     },
     #[command(about = "Confirm a previewed stack import")]
@@ -310,54 +314,64 @@ pub enum StackCommand {
     },
     #[command(about = "Read a stack provider projection")]
     Projection {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Stack to inspect or change")]
         stack_id: String,
     },
     #[command(about = "Read a stack navigation view")]
     Navigation {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Stack to inspect or change")]
         stack_id: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Branch to inspect or change")]
         branch_name: String,
     },
     #[command(about = "Detect how a parent branch merged upstream")]
     DetectMerge {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Current parent branch tip commit")]
         parent_tip_oid: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Commit where the branch forked")]
         fork_oid: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Current upstream tip commit")]
         upstream_tip_oid: String,
-        #[arg(long, value_enum, default_value = "unknown")]
+        #[arg(
+            long,
+            value_enum,
+            default_value = "unknown",
+            help = "Provider merge hint for detection"
+        )]
         provider_hint: MergeHintArg,
     },
     #[command(about = "Preview or confirm reparenting onto a merged upstream")]
     Reparent {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Stack to inspect or change")]
         stack_id: String,
         #[arg(long, help = EDGE_JSON_HELP, value_parser = crate::parse_text)]
         edge: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Branch that received the merged parent")]
         upstream_branch: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Parent tip recorded by the stack")]
         recorded_parent_tip_oid: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Commit where the branch forked")]
         fork_oid: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Current upstream tip commit")]
         upstream_tip_oid: String,
-        #[arg(long, value_enum, default_value = "unknown")]
+        #[arg(
+            long,
+            value_enum,
+            default_value = "unknown",
+            help = "Provider merge hint for detection"
+        )]
         provider_hint: MergeHintArg,
         #[arg(long, help = RECOVERY_CONFIRM_HELP, value_parser = crate::parse_text)]
         confirm: Option<String>,
     },
     #[command(about = "Refresh stale checkouts after a backup restore")]
     RefreshRestore {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Stack operation to inspect or control")]
         operation_id: String,
     },
     #[command(about = RESTORE_ABOUT)]
     RestoreBackup {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Stack operation to inspect or control")]
         operation_id: String,
         #[arg(long, help = RECOVERY_CONFIRM_HELP, value_parser = crate::parse_text)]
         confirm: Option<String>,

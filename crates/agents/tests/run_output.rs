@@ -651,7 +651,8 @@ async fn wait_error_with_leader_outcome_retains_live_process_identity() {
         assert!(
             runner.recover_lost(run_id, attempt, fence).await.expect("live group probe").is_none()
         );
-        runner.stop(&handle).await.expect("stop direct run");
+        let stopped = runner.stop(&handle).await.expect("stop direct run");
+        assert!(stopped.confirmed());
     })
     .await
     .expect("recovery deadline");

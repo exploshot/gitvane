@@ -62,7 +62,7 @@ describe('useOpenRepository', () => {
     const loadDiff = vi.spyOn(repository, 'loadDiff')
       .mockImplementationOnce(() => new Promise<void>(resolve => { pendingDiff.resolve = resolve }))
       .mockImplementationOnce(async (_preserve, _tabId, preferredPath) => {
-        repository.workingDiffPath = preferredPath
+        repository.workingDiffPath = preferredPath ?? null
       })
 
     expect(await useRepositoryNavigation().openPath(path, null, { reloadGranted: true }))

@@ -59,21 +59,22 @@ impl From<IntegrationKind> for BranchIntegrationOperation {
 pub enum IntegrateCommand {
     #[command(about = "Preview target branches and integration choices")]
     Preview {
-        #[arg(value_parser = parse_text)]
+        #[arg(value_parser = parse_text, help = "Source branch or revision")]
         source_ref: String,
-        #[arg(long, value_parser = parse_text)]
+        #[arg(long, value_parser = parse_text, help = "Target branch or revision")]
         target_ref: Option<String>,
     },
     #[command(about = "Integrate a branch using the expected tips from a preview")]
     Run {
-        #[arg(value_parser = parse_text)]
+        #[arg(value_parser = parse_text, help = "Source branch or revision")]
         source_ref: String,
-        #[arg(value_parser = parse_text)]
+        #[arg(value_parser = parse_text, help = "Target branch or revision")]
         target_ref: String,
+        #[arg(help = "Integration method to apply")]
         operation: IntegrationKind,
-        #[arg(long, value_parser = parse_text)]
+        #[arg(long, value_parser = parse_text, help = "Commit expected at the source ref")]
         expected_source_oid: String,
-        #[arg(long, value_parser = parse_text)]
+        #[arg(long, value_parser = parse_text, help = "Commit expected at the target ref")]
         expected_target_oid: String,
         #[arg(long, required = true, help = "Confirm the integration shown by preview")]
         confirm: bool,
@@ -82,65 +83,65 @@ pub enum IntegrateCommand {
     Sessions,
     #[command(about = "Page through commits moved by an integration preview")]
     Moved {
-        #[arg(value_parser = parse_text)]
+        #[arg(value_parser = parse_text, help = "Source commit to inspect")]
         source_oid: String,
-        #[arg(value_parser = parse_text)]
+        #[arg(value_parser = parse_text, help = "Target commit to inspect")]
         target_oid: String,
-        #[arg(long, default_value_t = DEFAULT_MOVED_OFFSET)]
+        #[arg(long, default_value_t = DEFAULT_MOVED_OFFSET, help = "Number of entries to skip")]
         offset: u32,
-        #[arg(long, default_value_t = DEFAULT_MOVED_LIMIT)]
+        #[arg(long, default_value_t = DEFAULT_MOVED_LIMIT, help = "Maximum number of entries to return")]
         limit: u32,
     },
     #[command(about = "Inspect conflicts in a listed integration session")]
     Conflicts {
-        #[arg(long, value_parser = parse_text)]
+        #[arg(long, value_parser = parse_text, help = "JSON description of the paused integration session")]
         session_json: String,
     },
     #[command(about = "Resolve conflicts in a listed integration session")]
     Resolve {
-        #[arg(long, value_parser = parse_text)]
+        #[arg(long, value_parser = parse_text, help = "JSON description of the paused integration session")]
         session_json: String,
-        #[arg(long, value_parser = parse_text)]
+        #[arg(long, value_parser = parse_text, help = "JSON conflict resolutions to apply")]
         resolutions_json: String,
     },
     #[command(about = "Continue a resolved branch integration merge")]
     ContinueMerge {
-        #[arg(long, value_parser = parse_text)]
+        #[arg(long, value_parser = parse_text, help = "JSON description of the paused integration session")]
         session_json: String,
     },
     #[command(about = "Abort a paused branch integration merge")]
     AbortMerge {
-        #[arg(long, value_parser = parse_text)]
+        #[arg(long, value_parser = parse_text, help = "JSON description of the paused integration session")]
         session_json: String,
     },
     #[command(about = "Continue a resolved branch integration rebase")]
     ContinueRebase {
-        #[arg(long, value_parser = parse_text)]
+        #[arg(long, value_parser = parse_text, help = "JSON description of the paused integration session")]
         session_json: String,
     },
     #[command(about = "Abort a paused branch integration rebase")]
     AbortRebase {
-        #[arg(long, value_parser = parse_text)]
+        #[arg(long, value_parser = parse_text, help = "JSON description of the paused integration session")]
         session_json: String,
     },
     #[command(about = "Undo an applied branch integration using its receipt")]
     Undo {
-        #[arg(value_parser = parse_text)]
+        #[arg(value_parser = parse_text, help = "Branch ref to change")]
         branch_ref: String,
-        #[arg(value_parser = parse_text)]
+        #[arg(value_parser = parse_text, help = "Current commit expected at the branch ref")]
         expected_current_oid: String,
-        #[arg(value_parser = parse_text)]
+        #[arg(value_parser = parse_text, help = "Previous commit to restore")]
         previous_oid: String,
         #[arg(long, required = true, help = "Confirm moving the branch back to its previous tip")]
         confirm: bool,
     },
     #[command(about = "Preview moving an integrated branch back to its previous tip")]
     UndoPreview {
-        #[arg(value_parser = parse_text)]
+        #[arg(value_parser = parse_text, help = "Branch ref to change")]
         branch_ref: String,
-        #[arg(value_parser = parse_text)]
+        #[arg(value_parser = parse_text, help = "Current commit expected at the branch ref")]
         expected_current_oid: String,
-        #[arg(value_parser = parse_text)]
+        #[arg(value_parser = parse_text, help = "Previous commit to restore")]
         previous_oid: String,
     },
 }

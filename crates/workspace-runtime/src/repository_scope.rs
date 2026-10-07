@@ -22,6 +22,7 @@ const REPOSITORY_SCOPE_IDENTITY_OPERATION: &str = "repository_scope_identity";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
 const REPOSITORY_IDENTITY_OPERATION: &str = "repository_identity";
+const GIT_DIRECTORY: &str = ".git";
 
 pub fn repository_identity_from_directory(
     path: &Path,
@@ -764,7 +765,7 @@ fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result
 
 fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
-    let git_metadata = canonical.join(".git");
+    let git_metadata = canonical.join(GIT_DIRECTORY);
     if git_metadata.is_dir() {
         let directory = git_metadata.canonicalize().map_err(|_| refuse_repository(canonical))?;
         if directory != common {
@@ -937,16 +938,23 @@ impl RepositoryScope {
             other => other,
         })?;
         #[cfg(unix)]
+        let (directory_identity, directory_pin) =
+            pin_authorized_directory(path, &canonical, &grant)?;
+        #[cfg(unix)]
         if let Some(common_pin) = grant.common_pin.as_deref()
             && !metadata
                 .matches_common_directory(common_pin)
                 .map_err(|_| refuse_repository(path))?
+            && (directory_identity == grant.identity
+                || !git_engine::is_retained_rebase_sequencer_path(
+                    grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?,
+                    &canonical,
+                )
+                || metadata.gitdir() != canonical.join(GIT_DIRECTORY).as_path()
+                || metadata.common() != metadata.gitdir())
         {
             return Err(refuse_repository(path));
         }
-        #[cfg(unix)]
-        let (directory_identity, directory_pin) =
-            pin_authorized_directory(path, &canonical, &grant)?;
         #[cfg(unix)]
         let gitdir_pin = {
             let descriptor = rustix::fs::open(

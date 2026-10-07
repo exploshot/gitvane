@@ -27,30 +27,36 @@ const INVALID_REVIEW_PATH: &str = "repository path is not UTF-8";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum DraftLifecycleCommand {
+    #[command(about = "Delete a comment from a review draft")]
     DeleteComment {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Review draft to change")]
         review_draft_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Review comment to delete")]
         comment_id: String,
     },
+    #[command(about = "Discard a review draft")]
     Discard {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Review draft to change")]
         review_draft_id: String,
     },
+    #[command(about = "Confirm a review draft")]
     Confirm {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Review draft to change")]
         review_draft_id: String,
     },
+    #[command(about = "Reopen a review draft")]
     Reopen {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Review draft to change")]
         review_draft_id: String,
     },
+    #[command(about = "Calculate a review comment anchor hash")]
     AnchorHash {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON payload for this operation")]
         payload: String,
     },
+    #[command(about = "Reconcile a review draft with the current revision")]
     Reconcile {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Review draft to change")]
         review_draft_id: String,
     },
 }

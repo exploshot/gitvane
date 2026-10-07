@@ -62,33 +62,33 @@ pub enum ProviderAccountCommand {
     List,
     #[command(about = "Connect a provider account using a token environment variable")]
     Connect {
-        #[arg(long)]
+        #[arg(long, help = "Provider kind to connect")]
         kind: KindArg,
-        #[arg(long, default_value = "cloud")]
+        #[arg(long, default_value = "cloud", help = "Provider deployment kind")]
         deployment: DeploymentArg,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider API origin URL")]
         api_origin: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider web origin URL")]
         web_origin: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
         token_env: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Proxy URL for provider requests")]
         proxy: Option<String>,
-        #[arg(long, value_parser = crate::parse_path)]
+        #[arg(long, value_parser = crate::parse_path, help = "PEM file containing a trusted provider root")]
         trusted_root_pem_file: Option<std::path::PathBuf>,
     },
     #[command(about = "Disconnect a saved provider account")]
     Disconnect {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
     },
     #[command(about = "Map a provider repository for a connected account")]
     Map {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Full provider repository path")]
         full_path: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
         token_env: Option<String>,
     },
     #[command(about = "Inspect provider OAuth configuration")]
@@ -104,19 +104,19 @@ pub enum OAuthCommand {
     Availability,
     #[command(about = "Begin provider sign-in and show the verification code")]
     Begin {
-        #[arg(long)]
+        #[arg(long, help = "Provider kind to connect")]
         kind: KindArg,
-        #[arg(long, default_value = "full")]
+        #[arg(long, default_value = "full", help = "Permissions requested from the provider")]
         scope: ScopeArg,
     },
     #[command(about = "Show the state of a provider sign-in")]
     Poll {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "OAuth attempt to inspect or cancel")]
         attempt_id: String,
     },
     #[command(about = "Cancel a provider sign-in")]
     Cancel {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "OAuth attempt to inspect or cancel")]
         attempt_id: String,
     },
 }

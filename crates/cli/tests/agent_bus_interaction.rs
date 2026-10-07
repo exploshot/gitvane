@@ -219,7 +219,12 @@ fn invoke(root: &Path, args: &[&str], json_output: bool) -> Output {
 
 fn json_success(root: &Path, args: &[&str], command: &str) -> Value {
     let output = invoke(root, args, true);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert!(output.stderr.is_empty());
     let reply: Value = serde_json::from_slice(&output.stdout).expect("JSON reply");
     assert_eq!(reply["status"], "success");

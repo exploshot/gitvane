@@ -295,7 +295,7 @@ fn copy_checkout(
     }
     for entry in &mut entries {
         entry
-            .record(target)
+            .record(source)
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     }
     Ok(entries)

@@ -82,35 +82,39 @@ pub enum PrCommand {
     },
     #[command(about = "Check whether a remote branch can start a pull request")]
     StartCheck {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Remote branch ref name")]
         remote_ref_name: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Commit expected at the remote ref")]
         expected_oid: String,
     },
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum InboxCommand {
+    #[command(about = "Reconcile pull request inbox state")]
     Sweep {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider account to use")]
         provider_account_id: Option<String>,
     },
+    #[command(about = "Poll a provider pull request inbox")]
     Poll {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider account to use")]
         provider_account_id: Option<String>,
     },
+    #[command(about = "List pull requests in the inbox")]
     List {
-        #[arg(long, value_enum, default_value_t = InboxBucketArg::Authored)]
+        #[arg(long, value_enum, default_value_t = InboxBucketArg::Authored, help = "Pull request inbox bucket to list")]
         bucket: InboxBucketArg,
-        #[arg(long, default_value_t = PR_INBOX_LIST_LIMIT)]
+        #[arg(long, default_value_t = PR_INBOX_LIST_LIMIT, help = "Maximum number of entries to return")]
         limit: u32,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider account to use")]
         provider_account_id: Option<String>,
-        #[arg(long)]
+        #[arg(long, help = "Include draft pull requests")]
         include_drafts: bool,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Search query to apply")]
         query: Option<String>,
     },
+    #[command(about = "Manage saved pull request filters")]
     Filter {
         #[command(subcommand)]
         command: InboxFilterCommand,
@@ -134,68 +138,80 @@ impl From<InboxBucketArg> for PrInboxBucket {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum InboxFilterCommand {
+    #[command(about = "List saved pull request filters")]
     List,
+    #[command(about = "Create or update a pull request filter")]
     Upsert {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON payload for this operation")]
         payload: String,
     },
+    #[command(about = "Delete a saved pull request filter")]
     Delete {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Saved inbox filter to change")]
         filter_id: String,
     },
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ViewCommand {
+    #[command(about = "List saved pull request views")]
     List {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider account to use")]
         provider_account_id: String,
     },
+    #[command(about = "Create or update a pull request view")]
     Upsert {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider account to use")]
         provider_account_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON payload for this operation")]
         payload: String,
     },
+    #[command(about = "Delete a saved pull request view")]
     Delete {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider account to use")]
         provider_account_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Saved pull request view to change")]
         view_id: String,
     },
+    #[command(about = "Reorder saved pull request views")]
     Reorder {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider account to use")]
         provider_account_id: String,
-        #[arg(long, value_parser = crate::parse_text, required = true)]
+        #[arg(long, value_parser = crate::parse_text, required = true, help = "View ID in the requested order")]
         ordered_id: Vec<String>,
     },
+    #[command(about = "Preview a pull request view")]
     Preview {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider account to use")]
         provider_account_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Search query to apply")]
         query: String,
     },
+    #[command(about = "List pull requests matching a view")]
     Matches {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider account to use")]
         provider_account_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Search query to apply")]
         query: String,
     },
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum LinkCommand {
+    #[command(about = "Resolve a pull request link")]
     Resolve,
+    #[command(about = "Resolve a local repository link")]
     Local {
-        #[arg(long, value_parser = crate::parse_text, conflicts_with = "local_repository_id")]
+        #[arg(long, value_parser = crate::parse_text, conflicts_with = "local_repository_id", help = "Remote URL to resolve")]
         remote_url: Option<String>,
-        #[arg(long, value_parser = crate::parse_text, conflicts_with = "remote_url")]
+        #[arg(long, value_parser = crate::parse_text, conflicts_with = "remote_url", help = "Local repository record to resolve")]
         local_repository_id: Option<String>,
     },
+    #[command(about = "Resolve a remote branch link")]
     Branch {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Remote branch ref name")]
         remote_ref_name: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Commit expected at the remote ref")]
         expected_oid: String,
     },
 }

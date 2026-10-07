@@ -140,93 +140,93 @@ pub enum AgentCommand {
 pub enum RunCommand {
     #[command(about = START_ABOUT)]
     Start {
-        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text)]
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
     },
     #[command(about = SHOW_ABOUT)]
     Show {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
         run_id: String,
     },
     #[command(about = DETAIL_ABOUT)]
     Detail {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
         run_id: String,
-        #[arg(long)]
+        #[arg(long, help = "Return steps after this sequence number")]
         after_step_sequence: Option<u64>,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Return artifacts after this ID")]
         after_artifact_id: Option<String>,
-        #[arg(long, default_value_t = PAGE_LIMIT)]
+        #[arg(long, default_value_t = PAGE_LIMIT, help = "Maximum number of entries to return")]
         limit: u32,
     },
     #[command(about = LIST_ABOUT)]
     List {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
         cursor: Option<String>,
-        #[arg(long, default_value_t = PAGE_LIMIT)]
+        #[arg(long, default_value_t = PAGE_LIMIT, help = "Maximum number of entries to return")]
         limit: u32,
     },
     #[command(about = REPLAY_ABOUT)]
     Replay {
-        #[arg(long, default_value_t = 0)]
+        #[arg(long, default_value_t = 0, help = "Return events after this sequence number")]
         since_sequence: u64,
     },
     #[command(about = ARTIFACT_ABOUT)]
     Artifact {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
         run_id: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Run artifact to read")]
         artifact_id: String,
-        #[arg(long, default_value_t = 0)]
+        #[arg(long, default_value_t = 0, help = "Number of entries to skip")]
         offset: u64,
-        #[arg(long, default_value_t = ARTIFACT_CHUNK_BYTES)]
+        #[arg(long, default_value_t = ARTIFACT_CHUNK_BYTES, help = "Maximum output bytes to return")]
         max_bytes: u32,
     },
     #[command(about = AUTHOR_ABOUT)]
     Author {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
         run_id: String,
     },
     #[command(about = SESSION_ABOUT)]
     Session {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
         run_id: String,
     },
     #[command(about = OWNERS_ABOUT)]
     Owners {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
         cursor: Option<String>,
     },
     #[command(about = OWNER_FIELD_ABOUT)]
     OwnerField {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
         cursor: String,
-        #[arg(long)]
+        #[arg(long, help = "Owner field to read")]
         field: OwnershipField,
-        #[arg(long, default_value_t = 0)]
+        #[arg(long, default_value_t = 0, help = "Number of entries to skip")]
         offset: usize,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Revision to read or match")]
         revision: Option<String>,
     },
     #[command(about = CANCEL_ABOUT)]
     Cancel {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
         run_id: String,
-        #[arg(long)]
+        #[arg(long, help = "Revision to read or match")]
         revision: u64,
     },
     #[command(about = PAUSE_ABOUT)]
     Pause {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
         run_id: String,
-        #[arg(long)]
+        #[arg(long, help = "Revision to read or match")]
         revision: u64,
     },
     #[command(about = RESUME_ABOUT)]
     Resume {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
         run_id: String,
-        #[arg(long)]
+        #[arg(long, help = "Revision to read or match")]
         revision: u64,
     },
 }
@@ -237,46 +237,46 @@ pub enum ModelCommand {
     Snapshot,
     #[command(about = POOL_ABOUT)]
     Pool {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
         run_id: String,
     },
     #[command(about = ADD_ABOUT)]
     Add {
-        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text)]
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = "JSON model account profile to add")]
         profile: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Revision to read or match")]
         revision: String,
     },
     #[command(about = REMOVE_ABOUT)]
     Remove {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Model account to change")]
         account_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Revision to read or match")]
         revision: String,
     },
     #[command(about = REORDER_ABOUT)]
     Reorder {
-        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text)]
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = "JSON account IDs in priority order")]
         account_ids: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Revision to read or match")]
         revision: String,
     },
     #[command(about = ENABLE_ABOUT)]
     Enable {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Model account to change")]
         account_id: String,
-        #[arg(long, action = clap::ArgAction::Set)]
+        #[arg(long, action = clap::ArgAction::Set, help = "Whether the model account is enabled")]
         enabled: bool,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Revision to read or match")]
         revision: String,
     },
     #[command(about = CONCURRENCY_ABOUT)]
     Concurrency {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Model account to change")]
         account_id: String,
-        #[arg(long)]
+        #[arg(long, help = "Maximum concurrent runs for this account")]
         cap: usize,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Revision to read or match")]
         revision: String,
     },
 }
@@ -1229,9 +1229,11 @@ const BREAK_REQUESTED: &str = "lease break requested\n";
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum AgentLeaseCommand {
+    #[command(about = "List active agent leases")]
     List,
+    #[command(about = "Break an agent lease")]
     Break {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Lease to break")]
         lease_id: String,
     },
 }

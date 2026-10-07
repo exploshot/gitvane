@@ -36,7 +36,7 @@ where
 {
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| Error::Ipc { detail: NO_TOKIO_RUNTIME.to_string() })?;
-    handle.block_on(future)
+    tokio::task::block_in_place(|| handle.block_on(future))
 }
 
 impl git_engine::StackOperationJournal for SqlStackOperationJournal {

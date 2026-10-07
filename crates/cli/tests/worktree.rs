@@ -662,13 +662,14 @@ fn staged_recorded_cli_removal(fixture: &common::Fixture, name: &str) -> std::pa
     let checkout =
         std::path::PathBuf::from(added["result"]["data"]["worktree"]["path"].as_str().unwrap());
     let repo = git2::Repository::open(&fixture.path).unwrap();
-    let admin = repo.commondir().join("worktrees").join(name);
+    let common = repo.commondir().canonicalize().unwrap();
+    let admin = common.join("worktrees").join(name);
     let root = checkout.parent().unwrap().join(STAGING_ROOT);
     std::fs::create_dir_all(&root).unwrap();
     let staging =
         tempfile::Builder::new().prefix(CHECKOUT_STAGING_PREFIX).tempdir_in(&root).unwrap().keep();
     let admin_temp =
-        tempfile::Builder::new().prefix(ADMIN_STAGING_PREFIX).tempdir_in(repo.commondir()).unwrap();
+        tempfile::Builder::new().prefix(ADMIN_STAGING_PREFIX).tempdir_in(&common).unwrap();
     let staged_admin = admin_temp.path().to_path_buf();
     admin_temp.close().unwrap();
     let identity = |path: &Path| {
@@ -685,7 +686,7 @@ fn staged_recorded_cli_removal(fixture: &common::Fixture, name: &str) -> std::pa
         "staging_identity": identity(&staging),
         "admin_identity": identity(&admin),
     });
-    let recovery = repo.commondir().join(RECOVERY_ROOT);
+    let recovery = common.join(RECOVERY_ROOT);
     std::fs::create_dir_all(&recovery).unwrap();
     std::fs::write(
         recovery.join(staging.file_name().unwrap()),

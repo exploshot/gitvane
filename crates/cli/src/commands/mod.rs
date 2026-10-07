@@ -152,7 +152,7 @@ pub enum Command {
     Mcp {
         #[arg(long, help = MCP_CONFLICT_AUTHORIZATION_HELP)]
         authorize_conflict_operations: bool,
-        #[arg(long)]
+        #[arg(long, help = "Allow host network access for this MCP session")]
         allow_network: bool,
     },
     #[command(about = JOB_ABOUT)]

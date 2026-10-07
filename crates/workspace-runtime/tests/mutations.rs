@@ -150,7 +150,7 @@ fn merge_cleanup_verifies_recovery_contents_after_rename_before_deletion() {
     let body = source.split_once("pub fn cleanup_branch(").unwrap().1;
     let rename = body.find("std::fs::rename(&staging, &recovery)").unwrap();
     let verify = body.find("verify_snapshot_checkout(&recovery, &backup").unwrap();
-    let delete = body.find("remove_snapshot_checkout(&recovery)").unwrap();
+    let delete = body.find("remove_snapshot_directory(&recovery, &entries)").unwrap();
     assert!(source.contains("files_equal(&path, &snapshot_path)?"));
     assert!(rename < verify && verify < delete);
 }
@@ -159,7 +159,7 @@ fn merge_cleanup_verifies_recovery_contents_after_rename_before_deletion() {
 fn merge_cleanup_removes_recovery_before_branch_and_registration() {
     let source = include_str!("../../git-engine/src/merge_cleanup.rs");
     let body = source.split_once("pub fn cleanup_branch(").unwrap().1;
-    let checkout = body.find("remove_snapshot_checkout(&recovery)").unwrap();
+    let checkout = body.find("remove_snapshot_directory(&recovery, &entries)").unwrap();
     let branch = body.find(".arg(UPDATE_REF)").unwrap();
     let registration = body.find("registration.prune(None)").unwrap();
     assert!(checkout < branch && branch < registration);

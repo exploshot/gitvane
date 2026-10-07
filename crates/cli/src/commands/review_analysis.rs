@@ -26,35 +26,42 @@ const CURRENT_DIRECTORY_OPERATION: &str = "review_analysis_current_directory";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum AnalysisCommand {
+    #[command(about = "Start review analysis")]
     Start {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON review selection")]
         review: String,
     },
+    #[command(about = "Resolve a review analysis selection")]
     Resolve {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON review selection")]
         review: String,
     },
+    #[command(about = "Read the review analysis manifest")]
     Manifest {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON review selection")]
         review: String,
     },
+    #[command(about = "Read a page of review analysis")]
     Page {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON review selection")]
         review: String,
-        #[arg(long)]
+        #[arg(long, help = "File page number to read")]
         ordinal: u32,
     },
+    #[command(about = "Rank review analysis findings")]
     Rank,
+    #[command(about = "Read a file diff from review analysis")]
     FileDiff {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON review analysis scope")]
         scope: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Review file to inspect")]
         file_id: String,
     },
+    #[command(about = "Read review analysis progress")]
     Progress {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON review selection")]
         review: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Commit at the review head")]
         head_oid: String,
     },
 }

@@ -480,7 +480,9 @@ fn conflict_plan_from_subdirectory_reads_large_merged_content_file() {
     );
     assert_eq!(resolve_exit, 0, "{resolved}");
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), merged);
-    assert!(!fixture.repo.index().unwrap().has_conflicts());
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(!index.has_conflicts());
 }
 
 #[test]

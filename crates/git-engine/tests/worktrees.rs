@@ -441,7 +441,8 @@ fn remove_worktree_uses_registration_name_when_checkout_directory_has_a_differen
     )
     .expect("worktree must be created");
     let checkout = worktree_path(&fixture, DIFFERENT_WORKTREE_DIRECTORY);
-    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    let common = fixture.repo.commondir().canonicalize().expect("common Git directory");
+    let admin = common.join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
     assert!(checkout.is_dir());
     assert!(admin.is_dir());
 
@@ -1085,7 +1086,8 @@ fn recorded_removal_at(fixture: &Fixture, checkout_path: &str) -> RecordedRemova
     )
     .expect("linked worktree must be created");
     let checkout = PathBuf::from(added.worktree.path);
-    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    let common = fixture.repo.commondir().canonicalize().expect("common Git directory");
+    let admin = common.join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
     let staging_root = checkout.parent().unwrap().join(REMOVAL_STAGING_DIRECTORY);
     std::fs::create_dir_all(&staging_root).expect("staging root must be created");
     let staging = tempfile::Builder::new()
@@ -1095,11 +1097,11 @@ fn recorded_removal_at(fixture: &Fixture, checkout_path: &str) -> RecordedRemova
         .keep();
     let admin_temp = tempfile::Builder::new()
         .prefix(ADMIN_STAGING_PREFIX)
-        .tempdir_in(fixture.repo.commondir())
+        .tempdir_in(&common)
         .expect("admin staging name must be reserved");
     let staged_admin = admin_temp.path().to_path_buf();
     admin_temp.close().expect("admin staging reservation must close");
-    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    let recovery = common.join(REMOVAL_RECOVERY_DIRECTORY);
     std::fs::create_dir_all(&recovery).expect("recovery directory must be created");
     let marker = recovery.join(staging.file_name().unwrap());
     let record = serde_json::json!({
@@ -2156,9 +2158,12 @@ fn batch_worktree_states_match_individual_reads_and_reject_unregistered_paths() 
     assert!(relative[0].error.is_none());
     assert!(states[EXPECTED_WORKTREE_COUNT_AFTER_ADD].state.is_none());
     assert!(states[EXPECTED_WORKTREE_COUNT_AFTER_ADD].error.is_some());
-    assert_eq!(
-        states[EXPECTED_WORKTREE_COUNT_AFTER_ADD].unavailable_reason,
-        Some(shared_types::WorktreeUnavailableReason::Missing)
+    assert!(states[EXPECTED_WORKTREE_COUNT_AFTER_ADD].unavailable_reason.is_none());
+    assert!(
+        states[EXPECTED_WORKTREE_COUNT_AFTER_ADD]
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("no worktree matches"))
     );
 }
 

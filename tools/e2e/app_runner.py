@@ -226,26 +226,35 @@ def process_is_owned(identity, token):
                for process in scan_runner_processes(token))
 
 
-def reap_owned_child(identity):
+def reap_owned_child(identity, deadline=None):
     if not sys.platform.startswith('linux'):
         return
-    try:
-        fields = (Path('/proc') / str(identity.pid) / 'stat').read_bytes().rpartition(b') ')[2].split()
-    except (FileNotFoundError, ProcessLookupError):
-        return
-    if (fields[LINUX_PROC_START_FIELD].decode() == identity.started
-            and int(fields[LINUX_PROC_PARENT_FIELD]) == os.getpid()
-            and fields[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES):
+    while True:
         try:
-            os.waitpid(identity.pid, os.WNOHANG)
-        except ChildProcessError:
-            pass
+            fields = (Path('/proc') / str(identity.pid) / 'stat').read_bytes().rpartition(b') ')[2].split()
+        except (FileNotFoundError, ProcessLookupError):
+            return
+        if (fields[LINUX_PROC_START_FIELD].decode() != identity.started
+                or int(fields[LINUX_PROC_PARENT_FIELD]) != os.getpid()):
+            return
+        if fields[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES:
+            try:
+                os.waitpid(identity.pid, os.WNOHANG)
+            except ChildProcessError:
+                pass
+            return
+        if deadline is None:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(POLL_SECONDS, remaining))
 
 
 def wait_for_owned_process(identity, token, deadline):
     while True:
         if not process_is_owned(identity, token):
-            reap_owned_child(identity)
+            reap_owned_child(identity, deadline)
             return False
         remaining = deadline - time.monotonic()
         if remaining <= 0:

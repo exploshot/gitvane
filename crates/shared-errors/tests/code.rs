@@ -6,7 +6,7 @@ use shared_errors::{
     PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 273;
+const EXPECTED_ERROR_CODE_COUNT: usize = 274;
 const EXPECTED_CLASS_COUNT: usize = 9;
 const HELPER_MISSING: &str = "missing";
 

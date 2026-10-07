@@ -251,7 +251,10 @@ fn submodule_list_inspect_init_sync_update_and_remove_share_runtime_operations()
     let human = gv_in(&parent.path, ["submodule", "sync-url", SUBMODULE_PATH]);
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
     assert!(String::from_utf8(human.stdout).unwrap().contains(SUBMODULE_PATH));
-    let configured = parent.repo.config().unwrap().get_string("submodule.vendor/lib.url").unwrap();
+    let configured = git2::Config::open(&parent.repo.path().join("config"))
+        .unwrap()
+        .get_string("submodule.vendor/lib.url")
+        .unwrap();
     assert_eq!(configured, remote.path.to_str().unwrap());
     let (exit, synced) = json_in(&parent.path, ["submodule", "sync-url", SUBMODULE_PATH]);
     assert_eq!(exit, 0, "{synced}");

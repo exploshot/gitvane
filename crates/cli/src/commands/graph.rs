@@ -26,44 +26,46 @@ const COMMIT_ABSENT: &str = "commit absent\n";
 pub enum GraphCommand {
     #[command(about = INDEX_STATUS_ABOUT)]
     IndexStatus {
-        #[arg(long)]
+        #[arg(long, help = "Retry failed graph indexing work")]
         retry_failed: bool,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
         solo_ref: Option<String>,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Hide history reachable from this ref")]
         hidden_ref: Vec<String>,
     },
     #[command(about = INDEX_PROGRESS_ABOUT)]
     IndexProgress {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Graph snapshot to read")]
         snapshot: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
         solo_ref: Option<String>,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Hide history reachable from this ref")]
         hidden_ref: Vec<String>,
     },
     #[command(about = RANGE_ABOUT)]
     Range {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Graph snapshot to read")]
         snapshot: String,
+        #[arg(help = "First commit position in the page")]
         start: u64,
+        #[arg(help = "Number of commits to read")]
         count: u32,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Commit SHA pinned by the graph snapshot")]
         pinned_sha: Option<String>,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
         solo_ref: Option<String>,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Hide history reachable from this ref")]
         hidden_ref: Vec<String>,
     },
     #[command(about = POSITION_ABOUT)]
     Position {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Graph snapshot to read")]
         snapshot: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Commit SHA to locate")]
         sha: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
         solo_ref: Option<String>,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Hide history reachable from this ref")]
         hidden_ref: Vec<String>,
     },
 }

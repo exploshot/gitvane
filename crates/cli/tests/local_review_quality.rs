@@ -30,6 +30,8 @@ const FAKE_REVIEW: &str = r#"{"dependencyAudit":"No manifest changed.","apiAudit
 const FIXTURE_ADVISORY: &str = "GHSA-quality-fixture";
 const FIXTURE_DIGEST_BYTE: &str = "a";
 const FIXTURE_SUMMARY: &str = "fixture advisory";
+const BASE_LOCKFILE: &str = "version = 3\n[[package]]\nname = 'fixture'\nversion = '1.0.0'\ndependencies = ['unicode-width']\n[[package]]\nname = 'unicode-width'\nversion = '0.2.0'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n";
+const HEAD_LOCKFILE: &str = "version = 3\n[[package]]\nname = 'fixture'\nversion = '1.0.0'\ndependencies = ['unicode-width']\n[[package]]\nname = 'unicode-width'\nversion = '0.3.0'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n";
 const GUEST_KERNEL: &[u8] = b"review-fixture-kernel";
 const GUEST_DISK: &[u8] = b"review-fixture-rootfs";
 const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000001541";
@@ -1332,7 +1334,7 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
     let merge = request(json!({
         "repository_path":path,"id":REVIEW_ID,"strategy":"merge",
         "expected_head_oid":second_text,"expected_base_oid":base_text,
-        "target_branch":fixture.repo.head().expect("HEAD").shorthand().expect("branch"),
+        "target_branch":fixture.repo.head().expect("HEAD").name().expect("branch ref"),
         "squash_message":null,
     }));
     let (code, merged) =
@@ -1498,8 +1500,10 @@ fn dependency_analyze_compare_and_online_refusal_have_typed_json_and_human_repor
         "[package]\nname='fixture'\nversion='1.0.0'\n[dependencies]\nunicode-width='0.2'\n",
     )
     .expect("base manifest");
+    std::fs::write(fixture.path.join("Cargo.lock"), BASE_LOCKFILE).expect("base lockfile");
     let mut index = fixture.repo.index().expect("index");
     index.add_path(Path::new("Cargo.toml")).expect("base staged");
+    index.add_path(Path::new("Cargo.lock")).expect("base lockfile staged");
     index.write().expect("index written");
     let tree =
         fixture.repo.find_tree(index.write_tree().expect("base tree")).expect("base tree found");
@@ -1514,7 +1518,9 @@ fn dependency_analyze_compare_and_online_refusal_have_typed_json_and_human_repor
         "[package]\nname='fixture'\nversion='1.0.0'\n[dependencies]\nunicode-width='0.3'\n",
     )
     .expect("head manifest");
+    std::fs::write(fixture.path.join("Cargo.lock"), HEAD_LOCKFILE).expect("head lockfile");
     index.add_path(Path::new("Cargo.toml")).expect("head staged");
+    index.add_path(Path::new("Cargo.lock")).expect("head lockfile staged");
     index.write().expect("head index written");
     let head_tree =
         fixture.repo.find_tree(index.write_tree().expect("head tree")).expect("head tree found");

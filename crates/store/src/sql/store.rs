@@ -649,6 +649,7 @@ pub fn persist_repository_provider_link(
         provider_repository,
         updated_at,
         false,
+        false,
         None,
     )
 }
@@ -664,6 +665,7 @@ pub fn relink_repository_provider_link(
         repository,
         provider_repository,
         updated_at,
+        true,
         true,
         None,
     )
@@ -682,6 +684,7 @@ pub fn relink_repository_provider_link_if_current(
         provider_repository,
         updated_at,
         true,
+        false,
         Some(expected_link),
     )
 }
@@ -692,6 +695,7 @@ fn write_repository_provider_link(
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
     replace_existing: bool,
+    replace_local: bool,
     expected_link: Option<&RepositoryProviderLinkRecord>,
 ) -> Result<RepositoryProviderLinkOutcome> {
     let operation = if replace_existing {
@@ -738,10 +742,29 @@ fn write_repository_provider_link(
                     &repository.id,
                 )?;
                 let reused_link_id = match existing_link {
-                    Some(existing) if existing.provider_repository_id != provider_repository.id => {
+                    Some(existing)
+                        if existing.provider_repository_id != provider_repository.id
+                            && !replace_local =>
+                    {
                         return Ok(RepositoryProviderLinkOutcome::AlreadyLinkedElsewhere(existing));
                     }
-                    Some(existing) => Some(existing.id),
+                    Some(existing) => {
+                        let provider_owner =
+                            RepositoryProviderLinkRepository::find_by_provider_repository(
+                                connection,
+                                &provider_repository.id,
+                            )?;
+                        if let Some(owner) = provider_owner
+                            && owner.id != existing.id
+                        {
+                            return Ok(
+                                RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(
+                                    owner,
+                                ),
+                            );
+                        }
+                        Some(existing.id)
+                    }
                     None => {
                         let provider_owner =
                             RepositoryProviderLinkRepository::find_by_provider_repository(

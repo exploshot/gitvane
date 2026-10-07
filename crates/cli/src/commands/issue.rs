@@ -42,23 +42,24 @@ pub enum IssueCommand {
 pub enum ProviderIssueCommand {
     #[command(about = "List issues in a provider repository")]
     List {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider repository to inspect")]
         repository: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
         cursor: Option<String>,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
         token_env: Option<String>,
     },
     #[command(about = "Show one provider issue")]
     Show {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider repository to inspect")]
         repository: String,
+        #[arg(help = "Issue number to show")]
         number: u64,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
         token_env: Option<String>,
     },
 }
@@ -69,69 +70,69 @@ pub enum TrackerCommand {
     Connections,
     #[command(about = "Connect an issue tracker using a token environment variable")]
     Connect {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Issue tracker base URL")]
         base_url: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Local label for the connection")]
         label: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
         token_env: String,
     },
     #[command(about = "Disconnect an issue tracker")]
     Disconnect {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
     },
     #[command(about = "List repository issue tracker bindings")]
     Bindings {
-        #[arg(long)]
+        #[arg(long, help = "Refresh provider bindings before listing")]
         refresh: bool,
     },
     #[command(about = "Bind issue prefixes to a tracker in this repository")]
     Bind {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text, required = true)]
+        #[arg(long, value_parser = crate::parse_text, required = true, help = "Issue key prefix to bind")]
         prefix: Vec<String>,
     },
     #[command(about = "Remove a repository issue tracker binding")]
     Unbind {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
     },
     #[command(about = "Preview an issue from a repository binding")]
     Preview {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Issue to inspect")]
         issue_id: String,
     },
     #[command(about = "Retrieve a preview asset as base64")]
     Asset {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Issue to inspect")]
         issue_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Issue attachment to read")]
         asset_id: String,
     },
     #[command(about = "List assigned open issues from a tracker project")]
     Assigned {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Issue tracker project key")]
         project_key: String,
-        #[arg(long, default_value_t = 0)]
+        #[arg(long, default_value_t = 0, help = "Number of entries to skip")]
         offset: u32,
     },
     #[command(about = "List open issues from a tracker project")]
     Open {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "Issue tracker project key")]
         project_key: String,
-        #[arg(long, default_value_t = 0)]
+        #[arg(long, default_value_t = 0, help = "Number of entries to skip")]
         offset: u32,
     },
 }

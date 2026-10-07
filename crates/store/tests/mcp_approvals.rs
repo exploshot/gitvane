@@ -17,8 +17,8 @@ use store::{
 };
 
 use crate::sql_support::{
-    applied_migration_versions, created_table_names, migration_number, open_in, revert_after,
-    scratch, user_table_names,
+    applied_migration_versions, created_table_names, expected_migration_versions, migration_number,
+    open_in, revert_after, scratch, user_table_names,
 };
 
 const MIGRATION_VERSION: &str = "00000000000072";
@@ -124,11 +124,13 @@ fn migration_72_creates_and_reverts_approval_tables() {
     let latest_version = latest.name().version().to_string();
     let latest_count = migration_number(&latest_version);
     assert!(latest_count >= migration_number(MIGRATION_VERSION));
-    assert_eq!(embedded.len(), latest_count);
+    let embedded_versions: Vec<String> =
+        embedded.iter().map(|migration| migration.name().version().to_string()).collect();
+    assert_eq!(embedded_versions, expected_migration_versions());
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let versions = applied_migration_versions(&mut connection);
-    assert_eq!(versions.len(), latest_count);
+    assert_eq!(versions, embedded_versions);
     assert_eq!(versions.last(), Some(&latest_version));
     revert_after(&mut connection, MIGRATION_VERSION);
     let versions = applied_migration_versions(&mut connection);

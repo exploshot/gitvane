@@ -1248,6 +1248,7 @@ pub fn confirm_stack_import_impl(
     preview: StackImportPreview,
     choices: Vec<StackMembershipChoice>,
     provider_observations: ImportProviderObservations,
+    expected_revision: i64,
 ) -> shared_errors::Result<StackImportOutcome> {
     let StackExecutionScope { services, store, canonical } = scope;
     let workspace = restack_workspace(&canonical)?;
@@ -1295,6 +1296,7 @@ pub fn confirm_stack_import_impl(
         &plan.rewritten_existing_stacks,
         &plan.emptied_existing_stack_ids,
         imported_at,
+        expected_revision,
     )?;
     block_on(store.apply_stack_import(application))?;
     Ok(StackImportOutcome {
@@ -1677,6 +1679,7 @@ fn stack_import_application(
     rewritten_stacks: &[Stack],
     removed_stack_ids: &[StackId],
     timestamp: i64,
+    expected_revision: i64,
 ) -> shared_errors::Result<store::StackImportApplication> {
     let mut imported = Vec::with_capacity(imported_stacks.len());
     for stack in imported_stacks {
@@ -1699,6 +1702,7 @@ fn stack_import_application(
     }
     Ok(store::StackImportApplication {
         repository_identity: repository_identity.to_string(),
+        expected_revision,
         imported,
         rewritten,
         removed_stack_ids: removed_stack_ids.iter().map(|id| id.as_str().to_string()).collect(),

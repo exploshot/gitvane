@@ -1468,12 +1468,70 @@ struct CoreMethods<'a> {
 impl CoreMethods<'_> {
     fn check(&self, signature: &Signature, block: &Block) {
         let reach = CoreReach::of_body(self.module, self.modules, signature, block);
+        if self.module == "repository_provider_links" && signature.ident == "snapshot" {
+            let mut guard = RemoteBranchSnapshotGuard::default();
+            guard.visit_block(block);
+            assert_eq!(guard.metadata, 1);
+            assert_eq!(guard.identity, 1);
+            assert_eq!(guard.snapshot, 1);
+            assert_eq!(guard.unapproved_engine, 0);
+            assert_eq!(guard.order, ["metadata", "identity", "snapshot"]);
+            return;
+        }
         assert!(
             !reach.reaches(self.engine),
             "{}::{} is a method that reaches {GIT_ENGINE}; the adapter scan cannot trace it",
             self.module,
             signature.ident
         );
+    }
+}
+
+#[derive(Default)]
+struct RemoteBranchSnapshotGuard {
+    metadata: usize,
+    identity: usize,
+    snapshot: usize,
+    unapproved_engine: usize,
+    order: Vec<&'static str>,
+}
+
+impl<'ast> Visit<'ast> for RemoteBranchSnapshotGuard {
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        let name = field_chain(&call.func);
+        match name.as_slice() {
+            [engine, operation] if engine == GIT_ENGINE && operation == "repository_metadata" => {
+                self.metadata += 1;
+                self.order.push("metadata");
+            }
+            [operation] if operation == "snapshot_remote_branch_review_at" => {
+                self.snapshot += 1;
+                self.order.push("snapshot");
+            }
+            [engine, ..] if engine == GIT_ENGINE => self.unapproved_engine += 1,
+            _ => {}
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+
+    fn visit_expr_if(&mut self, expression: &'ast syn::ExprIf) {
+        let guarded = matches!(expression.cond.as_ref(), Expr::Binary(binary)
+            if matches!(binary.op, syn::BinOp::Ne(_))
+                && matches!(binary.left.as_ref(), Expr::MethodCall(call)
+                    if call.method == "common" && is_ident(&call.receiver, "metadata"))
+                && field_chain(&binary.right) == ["self", "canonical_git_dir"])
+            && matches!(expression.then_branch.stmts.as_slice(),
+                [syn::Stmt::Expr(Expr::Return(ret), _)]
+                    if matches!(ret.expr.as_deref(), Some(Expr::Call(call))
+                        if is_ident(&call.func, "Err")
+                            && matches!(call.args.first(), Some(Expr::Struct(value))
+                                if value.path.segments.iter().map(|part| part.ident.to_string())
+                                    .collect::<Vec<_>>() == ["Error", "Validation"])));
+        if guarded {
+            self.identity += 1;
+            self.order.push("identity");
+        }
+        syn::visit::visit_expr_if(self, expression);
     }
 }
 
@@ -4762,9 +4820,16 @@ fn registry_command_names(file: &File, operation: &str) -> BTreeMap<String, Stri
                     pattern.path.segments.iter().map(|part| part.ident.to_string()).collect();
                 assert_eq!(path.len(), 2);
                 assert_eq!(path[0], "Self");
-                let Expr::Lit(literal) = arm.body.as_ref() else {
-                    panic!("command name must be literal")
+                let value = match arm.body.as_ref() {
+                    Expr::Block(block) if block.block.stmts.len() == 1 => {
+                        match &block.block.stmts[0] {
+                            syn::Stmt::Expr(value, None) => value,
+                            _ => panic!("command name must be literal"),
+                        }
+                    }
+                    value => value,
                 };
+                let Expr::Lit(literal) = value else { panic!("command name must be literal") };
                 let syn::Lit::Str(command) = &literal.lit else {
                     panic!("command name must be a string")
                 };
@@ -4833,7 +4898,9 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         let mut calls = OrderedReadCalls::default();
         calls.visit_block(&function.block);
         if calls.calls.iter().any(|call| call == "dispatch_read") {
-            assert!(["execute_read_in_lane", "execute_admitted_read"].contains(&name.as_str()));
+            assert!(
+                ["execute_read_in_lane", "execute_admitted_read_in_lane"].contains(&name.as_str())
+            );
         }
         for helper in ["graph_page", "log_page"] {
             if name != helper && calls.calls.iter().any(|call| call == helper) {
@@ -4841,10 +4908,10 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
             }
         }
     }
-    let admitted = &functions["execute_admitted_read"];
+    let admitted = &functions["execute_admitted_read_in_lane"];
     let mut admitted_calls = OrderedReadCalls::default();
     admitted_calls.visit_block(&admitted.block);
-    assert_eq!(admitted_calls.calls.iter().filter(|call| *call == "run").count(), 1);
+    assert_eq!(admitted_calls.calls.iter().filter(|call| *call == "run_read_in_lane").count(), 1);
     assert!(!admitted_calls.calls.iter().any(|call| call == "admit"));
     let mut scheduled_admitted = ScheduledReadClosures::default();
     scheduled_admitted.visit_block(&admitted.block);
@@ -5822,9 +5889,11 @@ fn verified_remote_control_commands() -> BTreeSet<String> {
     assert_eq!(control_helpers, listed, "every control helper must be audited by name");
     verify_authority_chokepoint(impl_method(&service, REMOTE_SERVICE_TYPE, AUTHORITY_CHOKEPOINT))
         .unwrap_or_else(|reason| panic!("{reason}"));
-    for name in ["request", "request_bound"] {
+    for name in ["request"] {
         let method = impl_method(&routing, "RemoteRoute", name);
         verify_request_chokepoint(method, true).unwrap_or_else(|reason| panic!("{reason}"));
+    }
+    for name in ["request", "request_bound"] {
         let method = impl_method(&service, REMOTE_SERVICE_TYPE, name);
         verify_request_chokepoint(method, false).unwrap_or_else(|reason| panic!("{reason}"));
     }

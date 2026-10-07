@@ -21,9 +21,9 @@ const CONSENT_REQUIRED: &str = "local clone requires --yes to approve the destin
 pub enum CloneCommand {
     #[command(about = "Start a clone into a local directory")]
     Local {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Source URL for the clone")]
         url: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Directory for the cloned repository")]
         destination: String,
         #[arg(long, help = "Approve the destination before cloning")]
         yes: bool,
@@ -32,21 +32,21 @@ pub enum CloneCommand {
     Remote {
         #[command(flatten)]
         connection: ConnectionArgs,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Source URL for the clone")]
         url: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Directory for the cloned repository")]
         destination: String,
     },
     #[command(about = "Read progress from a live clone job")]
     Progress {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Job to inspect or cancel")]
         job_id: String,
-        #[arg(long, default_value_t = 0)]
+        #[arg(long, default_value_t = 0, help = "Continuation cursor from the previous page")]
         cursor: u64,
     },
     #[command(about = "Cancel a live local or remote clone job")]
     Cancel {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Job to inspect or cancel")]
         job_id: String,
     },
 }

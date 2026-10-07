@@ -54,22 +54,22 @@ const AGENT_SETTLE_COMMAND: &str = "review.local.agent.settle";
 pub enum LocalCommand {
     #[command(about = "Advance a local pull request head from a JSON request")]
     Advance {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
     },
     #[command(about = "Merge a local pull request after checks and review gates")]
     Merge {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
     },
     #[command(about = "Read the pinned diff of a local pull request")]
     Diff {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
     },
     #[command(about = "Resolve or reopen a local review thread")]
     ThreadResolve {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
     },
     #[command(about = "Run or inspect local checks")]
@@ -88,14 +88,14 @@ pub enum LocalCommand {
 pub enum CheckCommand {
     #[command(about = "Run configured local checks")]
     Run {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
-        #[arg(long, value_name = "DIRECTORY")]
+        #[arg(long, value_name = "DIRECTORY", help = "Directory containing host resources")]
         resource_dir: Option<PathBuf>,
     },
     #[command(about = "Read the latest local check run")]
     Latest {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
     },
 }
@@ -104,24 +104,24 @@ pub enum CheckCommand {
 pub enum AgentReviewCommand {
     #[command(about = "Show whether an isolated local reviewer is available")]
     Capability {
-        #[arg(long, value_name = "DIRECTORY")]
+        #[arg(long, value_name = "DIRECTORY", help = "Directory containing host resources")]
         resource_dir: Option<PathBuf>,
     },
     #[command(about = "Start a local agent review")]
     Start {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
-        #[arg(long, value_name = "DIRECTORY")]
+        #[arg(long, value_name = "DIRECTORY", help = "Directory containing host resources")]
         resource_dir: Option<PathBuf>,
     },
     #[command(about = "List local agent reviews")]
     List {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
     },
     #[command(about = "Accept or reject a local agent suggestion")]
     Settle {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
     },
 }

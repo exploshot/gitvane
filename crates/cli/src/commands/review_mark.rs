@@ -19,18 +19,21 @@ const INVALID_SCOPE: &str = "review analysis scope is invalid";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ReviewMarkCommand {
+    #[command(about = "Set a review mark")]
     Set {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON payload for this operation")]
         payload: String,
     },
+    #[command(about = "Clear a review mark")]
     Clear {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON payload for this operation")]
         payload: String,
     },
+    #[command(about = "List review marks")]
     List {
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON review selection")]
         review: String,
-        #[arg(long, value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON scope for review marks")]
         scope: String,
     },
 }

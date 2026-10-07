@@ -194,6 +194,7 @@ impl AccountPoolClock for FrozenPoolClock {
 }
 
 struct FailingPoolClock {
+    succeed_next: AtomicBool,
     fail_next: AtomicBool,
     failed: AtomicBool,
 }
@@ -210,6 +211,9 @@ impl AccountPoolClock for ManualPoolClock {
 
 impl AccountPoolClock for FailingPoolClock {
     fn now_ms(&self) -> shared_errors::Result<i64> {
+        if self.succeed_next.swap(false, Ordering::AcqRel) {
+            return FrozenPoolClock.now_ms();
+        }
         if self.fail_next.swap(false, Ordering::AcqRel) {
             self.failed.store(true, Ordering::Release);
             return Err(Error::AgentRun { reason: AgentRunError::Persistence });
@@ -3620,6 +3624,7 @@ async fn cooling_failure_after_process_exit_settles_and_releases_the_run() {
     );
     let mut fixture = fixture_with_launch(process_config(&argument)).await;
     let clock = Arc::new(FailingPoolClock {
+        succeed_next: AtomicBool::new(false),
         fail_next: AtomicBool::new(false),
         failed: AtomicBool::new(false),
     });
@@ -3690,6 +3695,7 @@ async fn pool_error_after_limit_stop_releases_account_and_repository_leases() {
     );
     let mut fixture = fixture_with_launch(process_config(&argument)).await;
     let clock = Arc::new(FailingPoolClock {
+        succeed_next: AtomicBool::new(false),
         fail_next: AtomicBool::new(false),
         failed: AtomicBool::new(false),
     });
@@ -4222,15 +4228,16 @@ async fn reset_fails_waiting_run_when_pool_acquisition_errors() {
     let mut setup = waiting_subscription_fixture().await;
     let run_id = start_waiting_subscription(&setup).await;
     let clock = Arc::new(FailingPoolClock {
+        succeed_next: AtomicBool::new(true),
         fail_next: AtomicBool::new(true),
         failed: AtomicBool::new(false),
     });
-    let pool = model_account_pool_for_clock(&[MODEL_ACCOUNT_ID], clock.clone());
-    let restarted = restarted_waiting_services(&setup).with_model_account_policy(
-        pool,
-        MODEL_FAMILY.to_owned(),
-        true,
+    let pool = Arc::new(
+        AccountPool::load_existing(Arc::clone(&setup.fixture.store), clock.clone())
+            .expect("reload pool")
+            .expect("durable pool"),
     );
+    let restarted = restarted_waiting_services(&setup).with_account_pool(pool);
     replace_waiting_services(&mut setup, restarted).await;
     setup.fixture.services.reconcile().await.expect("reconcile waiting run");
     let record = wait_for_waiting_failure(&setup, run_id).await;

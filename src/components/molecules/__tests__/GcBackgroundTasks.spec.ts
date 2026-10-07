@@ -28,6 +28,16 @@ function panel(): HTMLElement | null {
 }
 
 describe('GcBackgroundTasks', () => {
+  it('shows repository pull request sync in the background jobs view', async () => {
+    const { tasks, wrapper } = setup()
+    tasks.begin({ kind: 'pr-sync', repoPath: '/repo', subject: 'group/project' })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    expect(wrapper.get('[data-ui="background-tasks.label"]').text()).toBe(BACKGROUND_TASK_COPY.label('pr-sync', 'group/project'))
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    expect(panel()?.textContent).toContain(BACKGROUND_TASK_COPY.label('pr-sync', 'group/project'))
+  })
+
   it('renders nothing visible while idle but keeps a polite live region mounted', () => {
     const { wrapper } = setup()
     expect(wrapper.find(TRIGGER).exists()).toBe(false)

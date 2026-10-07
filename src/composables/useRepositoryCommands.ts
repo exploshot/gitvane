@@ -9,6 +9,7 @@ import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskOutcome, BackgroundTaskStart } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { commands } from '@/types/generated/bindings'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
@@ -175,8 +176,10 @@ export function useRepositoryCommands() {
     return execute(path => commands.deleteBranch(path, { branchName }), data => data === null)
   }
   function fetch(remoteName: string, prune: boolean, downloadTags: boolean): Promise<boolean> {
-    if (!remotes.value.some(remote => remote.name === remoteName)) return invalid()
+    const remote = remotes.value.find(item => item.name === remoteName)
+    if (remote === undefined) return invalid()
     const requestEpoch = epoch
+    const repoPath = repository.repoPath
     fetchOutcome.value = null
     return execute(tracked({ kind: 'fetch', subject: remoteName },
       path => commands.fetchRemote(path, { remoteName, refspecs: [`+refs/heads/*:refs/remotes/${remoteName}/*`], prune, downloadTags }),
@@ -184,12 +187,17 @@ export function useRepositoryCommands() {
       if (!isFetchOutcome(data, remoteName)) return false
       if (requestEpoch === epoch) fetchOutcome.value = data
       return true
+    }).then(success => {
+      if (success && repoPath !== null) usePullRequestDashboardStore().onRemoteTransport(repoPath, remote.sanitizedUrl)
+      return success
     })
   }
   function push(remoteName: string): Promise<boolean> {
     const branchName = repository.currentBranch?.name
-    if (branchName === undefined || !remotes.value.some(remote => remote.name === remoteName)) return invalid()
+    const remote = remotes.value.find(item => item.name === remoteName)
+    if (branchName === undefined || remote === undefined) return invalid()
     const requestEpoch = epoch
+    const repoPath = repository.repoPath
     pushOutcome.value = null
     pushWarnings.value = []
     return execute(tracked({ kind: 'push', subject: remoteName },
@@ -202,6 +210,9 @@ export function useRepositoryCommands() {
         pushWarnings.value = warnings
       }
       return true
+    }).then(success => {
+      if (success && repoPath !== null) usePullRequestDashboardStore().onRemoteTransport(repoPath, remote.sanitizedUrl)
+      return success
     })
   }
   async function pull(policy: PullPolicy): Promise<boolean> {

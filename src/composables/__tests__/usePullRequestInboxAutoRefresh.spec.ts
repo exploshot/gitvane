@@ -86,9 +86,11 @@ describe('pull request inbox auto refresh', () => {
 
   it('waits the provider interval when it exceeds the floor', async () => {
     mockCommands.pollPullRequestInbox.mockResolvedValue(ok({ changed: false, nextPollAfterSeconds: SECONDS_ABOVE_FLOOR }))
-    await setup()
+    const { store, pinia } = await setup()
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    expect(store.pollIntervalMs).toBe(SECONDS_ABOVE_FLOOR * PR_INBOX_POLL.millisecondsPerSecond)
+    expect(usePullRequestDashboardStore(pinia).providerPollIntervalMs).toBe(store.pollIntervalMs)
     await vi.advanceTimersByTimeAsync(SECONDS_ABOVE_FLOOR * PR_INBOX_POLL.millisecondsPerSecond - 1)
     expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
@@ -253,6 +255,20 @@ describe('pull request inbox auto refresh', () => {
     expect(load).toHaveBeenCalledTimes(2)
     expect(reload).toHaveBeenCalledTimes(1)
     expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
+  })
+
+  it('forwards a changed provider connection to the repository sync once', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const { pinia } = await setup()
+    const dashboard = usePullRequestDashboardStore(pinia)
+    dashboard.repository = { connectionId: 'github|account-1', remoteId: '42', fullPath: 'group/project', webUrl: 'https://github.com/group/project', canWrite: true }
+    vi.spyOn(dashboard, 'reload').mockResolvedValue(undefined)
+    const autoRefresh = vi.spyOn(dashboard, 'autoRefresh').mockResolvedValue(undefined)
+
+    emitChanged({ connectionIds: ['github|another-account'] })
+    expect(autoRefresh).toHaveBeenCalledTimes(0)
+    emitChanged({ connectionIds: ['github|account-1'] })
+    expect(autoRefresh).toHaveBeenCalledTimes(1)
   })
 
   it('reloads the selected view and count when a changed poll has no event listener', async () => {

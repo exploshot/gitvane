@@ -65,6 +65,13 @@ async function panel(openRepository = false) {
 }
 
 describe('GcSettingsView', () => {
+  it('exposes the automatic repository PR sync policy in General settings', async () => {
+    const { wrapper } = await panel()
+    await wrapper.get('[data-settings-section="general"]').trigger('click')
+    expect(wrapper.text()).toContain(SETTINGS_COPY.prAutoSyncLabel)
+    expect(wrapper.text()).toContain(SETTINGS_COPY.prAutoSyncHint)
+  })
+
   it('shows model provider capacity from the typed snapshot', async () => {
     commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'ok', data: {
       accounts: [{

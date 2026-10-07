@@ -1,10 +1,11 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import { PR_DASHBOARD_COPY, PR_SEARCH_DEBOUNCE_MS } from '@/constants/pullRequestDashboard'
+import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { IpcError, NormalizedPullRequest, PrPageResponse, ProviderRepository } from '@/types/generated/bindings'
 
@@ -55,7 +56,7 @@ function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullReque
 }
 
 function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
-  return { items: [], page: 0, limit: 50, returned: 0, truncated: false, freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 }, providerAccountId: 'account-1', needsFactRefresh: false, ...overrides }
+  return { items: [], page: 0, limit: 50, returned: 0, truncated: false, freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) }, providerAccountId: 'account-1', needsFactRefresh: false, ...overrides }
 }
 
 function mountDashboard() {
@@ -66,7 +67,7 @@ function mountDashboard() {
 }
 
 beforeEach(() => { vi.resetAllMocks() })
-afterEach(() => { vi.useRealTimers() })
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('GcPullRequestDashboard', () => {
   it('switches filter pills and requests the matching cached page', async () => {
@@ -138,7 +139,7 @@ describe('GcPullRequestDashboard', () => {
     expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalledWith('account-1', { state: 'open' })
   })
 
-  it('shows the refresh spinner state while a sync is in flight and clears it after', async () => {
+  it('keeps Sync available as a manual override without inline progress', async () => {
     api.listCachedPullRequests.mockResolvedValue(page())
     let resolveSync!: (value: unknown) => void
     api.syncPullRequests.mockImplementation(() => new Promise(resolve => { resolveSync = resolve }))
@@ -150,8 +151,9 @@ describe('GcPullRequestDashboard', () => {
     await trigger.trigger('click')
     expect(store.syncState).toBe('syncing')
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncing)
-    expect(wrapper.find('.pr-spin').exists()).toBe(true)
+    expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.sync)
+    expect(wrapper.text()).not.toContain('Syncing…')
+    expect(wrapper.find('.pr-spin').exists()).toBe(false)
 
     resolveSync({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: 'account-1', teamMembership: { kind: 'refreshed', teams: 0 } })
     await vi.waitFor(() => expect(store.syncState).toBe('idle'))
@@ -159,7 +161,7 @@ describe('GcPullRequestDashboard', () => {
     expect(wrapper.find('.pr-spin').exists()).toBe(false)
   })
 
-  it('clears the sync spinner after switching to a saved view during sync', async () => {
+  it('re-enables Sync after switching to a saved view during sync', async () => {
     api.listCachedPullRequests.mockResolvedValue(page())
     savedViewApi.listSavedPrViewMatches.mockResolvedValue({ rows: [], truncated: false })
     let resolveSync!: (value: unknown) => void
@@ -227,5 +229,49 @@ describe('GcPullRequestDashboard', () => {
     expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncError)
     expect(wrapper.text()).not.toContain('No network connection.')
     expect(wrapper.find('[data-pr-id]').exists()).toBe(true)
+  })
+
+  it('syncs one stale repository on open and waits for the provider interval before the next timer', async () => {
+    vi.useFakeTimers()
+    const now = new Date('2026-10-07T10:00:00Z')
+    vi.setSystemTime(now)
+    const interval = PR_AUTO_SYNC.minimumIntervalMs * 2
+    api.listCachedPullRequests.mockResolvedValue(page({ freshness: { kind: 'fresh', fetchedAt: Math.floor((now.getTime() - interval) / PR_AUTO_SYNC.millisecondsPerSecond) } }))
+    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: 'account-1', teamMembership: { kind: 'refreshed', teams: 0 } })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    usePullRequestDashboardStore(pinia).providerPollIntervalMs = interval
+    const wrapper = mount(GcPullRequestDashboard, { props: { repository }, global: { plugins: [pinia] } })
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(PR_AUTO_SYNC.initialDelayMs)
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(interval - 1)
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('syncs once on focus after the provider interval and ignores an early focus', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-10-07T10:00:00Z'))
+    let visibility: 'visible' | 'hidden' = 'visible'
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
+    api.listCachedPullRequests.mockResolvedValue(page())
+    api.syncPullRequests.mockResolvedValue({ kind: 'unsupported' })
+    const { wrapper } = mountDashboard()
+    await flushPromises()
+    window.dispatchEvent(new Event('focus'))
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(0)
+    visibility = 'hidden'
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(PR_AUTO_SYNC.minimumIntervalMs)
+    visibility = 'visible'
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+    window.dispatchEvent(new Event('focus'))
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
   })
 })

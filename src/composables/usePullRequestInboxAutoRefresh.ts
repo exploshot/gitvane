@@ -12,8 +12,6 @@ function pollDelayMs(nextPollAfterSeconds: number): number {
   return Math.max(nextPollAfterSeconds * PR_INBOX_POLL.millisecondsPerSecond, PR_INBOX_POLL.floorMs)
 }
 
-// see NGG-336: one poll at a time across mounts; the store's nextPollAt
-// carries the backend interval so remounts and resumes never poll early.
 export function usePullRequestInboxAutoRefresh(): void {
   const store = usePullRequestInboxStore()
   const dashboard = usePullRequestDashboardStore()
@@ -64,7 +62,12 @@ export function usePullRequestInboxAutoRefresh(): void {
     try {
       const outcome = await pollPullRequestInbox()
       delayMs = pollDelayMs(outcome.nextPollAfterSeconds)
-      if (alive && outcome.changed) await reloadChangedCache()
+      store.pollIntervalMs = delayMs
+      dashboard.providerPollIntervalMs = delayMs
+      if (alive && outcome.changed) {
+        if (dashboard.repository !== null) dashboard.onInboxChanged([dashboard.repository.connectionId])
+        await reloadChangedCache()
+      }
       else if (alive && !outcome.changed) await store.load()
     } catch {
       if (alive) store.error = PR_INBOX_COPY.pollFailed
@@ -87,6 +90,7 @@ export function usePullRequestInboxAutoRefresh(): void {
       void listen<unknown>(PR_INBOX_CHANGED_EVENT, (event) => {
         if (!alive) return
         if (!isPrInboxChangedEvent(event.payload)) { store.error = PR_INBOX_COPY.invalidPayload; return }
+        dashboard.onInboxChanged(event.payload.connectionIds)
         void reloadChangedCache().catch(() => {
           if (alive) store.error = PR_INBOX_COPY.pollFailed
         })

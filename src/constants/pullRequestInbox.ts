@@ -1,5 +1,6 @@
 import type { PrInboxBucket, PrInboxProviderFailure, PrInboxStaleReason } from '@/types/generated/bindings'
 import { PR_INBOX_CONSTANTS } from '@/types/generated/bindings'
+import { PROVIDER_POLL } from '@/constants/providerPoll'
 
 export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
 export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
@@ -28,9 +29,9 @@ export const PR_INBOX_BUCKETS: readonly PrInboxBucket[] = ['authored', 'reviewRe
 export const PR_INBOX_POLL = {
   immediateAt: 0,
   minimumDelayMs: 0,
-  floorMs: 60_000,
-  backoffMs: 300_000,
-  millisecondsPerSecond: 1000,
+  floorMs: PROVIDER_POLL.floorMs,
+  backoffMs: PROVIDER_POLL.backoffMs,
+  millisecondsPerSecond: PROVIDER_POLL.millisecondsPerSecond,
 } as const
 
 export const PR_INBOX_BUCKET_COPY: Record<PrInboxBucket, string> = {

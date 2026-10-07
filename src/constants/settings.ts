@@ -1,4 +1,5 @@
 import type { IconName } from '@/constants/shell'
+import { PR_AUTO_SYNC_COPY } from '@/constants/pullRequestAutoSync'
 
 export type SettingsSectionId =
   | 'general'
@@ -58,6 +59,8 @@ export const FIRST_PERSIST_GENERATION = 0
 export const FIRST_SESSION_COUNT_SEQUENCE = 0
 
 export const SETTINGS_COPY = {
+  prAutoSyncLabel: PR_AUTO_SYNC_COPY.label,
+  prAutoSyncHint: PR_AUTO_SYNC_COPY.description,
   title: 'Settings',
   retrySession: 'Retry workspace session',
   back: 'Close settings',

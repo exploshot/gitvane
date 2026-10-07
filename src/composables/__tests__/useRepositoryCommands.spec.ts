@@ -7,6 +7,8 @@ import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
@@ -304,6 +306,30 @@ it('fetches explicit branch tracking refspecs instead of submitting an invalid e
   mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', updates: [] } })
   expect(await actions.fetch('upstream', false, true)).toBe(true)
   expect(mocks.fetchRemote).toHaveBeenCalledWith('/repo', { remoteName: 'upstream', refspecs: ['+refs/heads/*:refs/remotes/upstream/*'], prune: false, downloadTags: true })
+})
+
+it('requests one repository PR sync after a successful fetch or push to its provider remote', async () => {
+  const { actions } = setup()
+  const dashboard = usePullRequestDashboardStore()
+  dashboard.repository = { connectionId: 'github|account-1', remoteId: '42', fullPath: 'group/project', webUrl: 'https://github.com/group/project', canWrite: true }
+  dashboard.repoPath = '/repo'
+  dashboard.loadState = 'ready'
+  dashboard.freshness = { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) }
+  const autoRefresh = vi.spyOn(dashboard, 'autoRefresh').mockResolvedValue(undefined)
+  mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [
+    { name: 'origin', sanitizedUrl: 'git@github.com:group/project.git' },
+    { name: 'other', sanitizedUrl: 'git@github.com:group/other.git' },
+  ] })
+  await actions.loadRemotes()
+  mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', updates: [] } })
+  expect(await actions.fetch('origin', false, true)).toBe(true)
+  expect(autoRefresh).toHaveBeenCalledTimes(1)
+  mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', branchName: 'main', localOid: sha, advertisedRemoteOid: null, warnings: [] } })
+  expect(await actions.push('origin')).toBe(true)
+  expect(autoRefresh).toHaveBeenCalledTimes(2)
+  mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'other', updates: [] } })
+  expect(await actions.fetch('other', false, true)).toBe(true)
+  expect(autoRefresh).toHaveBeenCalledTimes(2)
 })
 
 async function withRemote(actions: ReturnType<typeof useRepositoryCommands>): Promise<void> {

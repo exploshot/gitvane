@@ -24,13 +24,14 @@ export type OpenRepositoryPathResult =
   | { status: 'unavailable'; error: IpcError | null }
 
 type SavedSelection = Pick<RepositoryTabState, 'selectedSha' | 'selectedPath' | 'historySelection'>
+type RetainedSelection = { repoPath: string; selection: SavedSelection; restoring: boolean }
 
-const savedSelections = new WeakMap<object, Map<TabId, { repoPath: string; selection: SavedSelection }>>()
+const savedSelections = new WeakMap<object, Map<TabId, RetainedSelection>>()
 
-function selectionsFor(store: object): Map<TabId, { repoPath: string; selection: SavedSelection }> {
+function selectionsFor(store: object): Map<TabId, RetainedSelection> {
   const existing = savedSelections.get(store)
   if (existing !== undefined) return existing
-  const created = new Map<TabId, { repoPath: string; selection: SavedSelection }>()
+  const created = new Map<TabId, RetainedSelection>()
   savedSelections.set(store, created)
   return created
 }
@@ -104,142 +105,164 @@ export function useRepositoryNavigation() {
       view: 'repository',
       surface: resuming ? shell.repositorySurface : DEFAULT_REPOSITORY_SURFACE,
     })
+    if (retained?.repoPath === repoPath && retained.restoring && target.state.loadState === 'ready') {
+      return opened && !options.reloadGranted ? { status: 'opened' } : { status: 'pending' }
+    }
     if (opened && !options.reloadGranted) {
       saved.delete(tabId)
       return { status: 'opened' }
     }
     if (busy) return { status: 'pending' }
     if (!resuming) shell.managingWorktrees = false
-    if (selection !== null) saved.set(tabId, { repoPath, selection })
+    const saving = selection === null ? null : { repoPath, selection, restoring: true }
+    if (saving !== null) saved.set(tabId, saving)
     const loadGeneration = target.handles.loadGeneration
-    const loaded = await repository.loadRepository(repoPath, tabId)
-    if (loaded.status === 'unavailable') return loaded
-    if (saved.get(tabId)?.selection === selection) saved.delete(tabId)
-    const reloaded = repository.resolveTab(tabId)
-    if (reloaded?.state.repoPath === repoPath && reloaded.state.loadState === 'ready') {
-      if (selection !== null && reloaded.handles.loadGeneration === loadGeneration + 1) {
-        const restoredGeneration = reloaded.handles.loadGeneration
-        const reloadedSha = reloaded.state.selectedSha
-        const reloadedPath = reloaded.state.selectedPath
-        const reloadedHistory = reloaded.state.historySelection
-        const reloadedDiffGeneration = reloaded.handles.commitDiffGeneration
-        const history = selection.historySelection
-        const stillCurrent = () => {
-          const live = repository.resolveTab(tabId)
-          return live !== null && live.state.repoPath === repoPath && live.state.loadState === 'ready'
-            && live.handles.loadGeneration === restoredGeneration ? live : null
-        }
-        const restorableSelection = () => {
-          const live = stillCurrent()
-          return live !== null && live.state.selectedSha === reloadedSha && live.state.selectedPath === reloadedPath
-            && live.state.historySelection === reloadedHistory
-            && live.handles.commitDiffGeneration === reloadedDiffGeneration ? live : null
-        }
-        let snapshot: ReturnType<typeof commands.getCommitIndexStatus> | null = null
-        let lookupFailed = false
-        const failLookup = (error: IpcError, current: typeof restorableSelection): null => {
-          const live = current()
-          if (live !== null) live.state.commitIndexError = error
-          lookupFailed = true
-          return null
-        }
-        const renewedNode = async (sha: string, current: typeof restorableSelection) => {
-          const live = current()
-          if (live === null) return null
-          const graphNode = live.state.commitGraph.find(node => node.sha === sha)
-          if (graphNode !== undefined) return graphNode
-          if (lookupFailed) return null
-          try {
-            snapshot ??= commands.getCommitIndexStatus(repoPath, null, false)
-            const status = await snapshot
-            if (current() === null) return null
-            if (status.status === 'error') return failLookup(status.error, current)
-            if (typeof status.data?.snapshot !== 'string' || typeof status.data.isComplete !== 'boolean') {
-              return failLookup({ code: 'validation', message: INDEX_COPY.invalidStatus }, current)
-            }
-            let index = { token: status.data.snapshot, complete: status.data.isComplete }
-            while (current() !== null) {
-              const position = await commands.getCommitPosition(repoPath, index.token, sha)
+    let retainSelection = false
+    let historyPending = false
+    try {
+      const loaded = await repository.loadRepository(repoPath, tabId)
+      if (loaded.status === 'unavailable') {
+        retainSelection = true
+        return loaded
+      }
+      const reloaded = repository.resolveTab(tabId)
+      if (reloaded?.state.repoPath === repoPath && reloaded.state.loadState === 'ready') {
+        if (selection !== null && reloaded.handles.loadGeneration === loadGeneration + 1) {
+          const restoredGeneration = reloaded.handles.loadGeneration
+          const reloadedSha = reloaded.state.selectedSha
+          const reloadedPath = reloaded.state.selectedPath
+          const reloadedHistory = reloaded.state.historySelection
+          const reloadedDiffGeneration = reloaded.handles.commitDiffGeneration
+          const history = selection.historySelection
+          const stillCurrent = () => {
+            const live = repository.resolveTab(tabId)
+            return live !== null && live.state.repoPath === repoPath && live.state.loadState === 'ready'
+              && live.handles.loadGeneration === restoredGeneration ? live : null
+          }
+          const restorableSelection = () => {
+            const live = stillCurrent()
+            return live !== null && live.state.selectedSha === reloadedSha && live.state.selectedPath === reloadedPath
+              && live.state.historySelection === reloadedHistory
+              && live.handles.commitDiffGeneration === reloadedDiffGeneration ? live : null
+          }
+          let snapshot: ReturnType<typeof commands.getCommitIndexStatus> | null = null
+          let lookupFailed = false
+          const failLookup = (error: IpcError, current: typeof restorableSelection): null => {
+            const live = current()
+            if (live !== null) live.state.commitIndexError = error
+            lookupFailed = true
+            return null
+          }
+          const renewedNode = async (sha: string, current: typeof restorableSelection) => {
+            const live = current()
+            if (live === null) return null
+            const graphNode = live.state.commitGraph.find(node => node.sha === sha)
+            if (graphNode !== undefined) return graphNode
+            if (lookupFailed) return null
+            try {
+              snapshot ??= commands.getCommitIndexStatus(repoPath, null, false)
+              const status = await snapshot
               if (current() === null) return null
-              if (position.status === 'error') return failLookup(position.error, current)
-              if (position.data !== null) {
-                if (!Number.isSafeInteger(position.data) || position.data < 0) {
-                  return failLookup({ code: 'validation', message: INDEX_COPY.invalidPosition }, current)
-                }
-                const range = await commands.getCommitRange(repoPath, index.token, position.data, 1, null)
-                if (current() === null) return null
-                if (range.status === 'error') return failLookup(range.error, current)
-                if (range.data?.snapshot !== index.token || range.data.start !== position.data
-                  || !isCommitNodeArray(range.data.nodes) || range.data.nodes.length !== 1) {
-                  return failLookup({ code: 'validation', message: INDEX_COPY.invalidRange }, current)
-                }
-                const node = range.data.nodes[0]
-                return node?.sha === sha ? node : failLookup({ code: 'validation', message: INDEX_COPY.invalidRange }, current)
-              }
-              if (index.complete) return null
-              await new Promise<void>(resolve => setTimeout(resolve, INDEX_POLL_MS))
-              if (current() === null) return null
-              const progress = await commands.getCommitIndexProgress(repoPath, index.token)
-              if (current() === null) return null
-              if (progress.status === 'error') return failLookup(progress.error, current)
-              if (progress.data?.snapshot !== index.token || typeof progress.data.isComplete !== 'boolean') {
+              if (status.status === 'error') return failLookup(status.error, current)
+              if (typeof status.data?.snapshot !== 'string' || typeof status.data.isComplete !== 'boolean') {
                 return failLookup({ code: 'validation', message: INDEX_COPY.invalidStatus }, current)
               }
-              index = { token: index.token, complete: progress.data.isComplete }
+              let index = { token: status.data.snapshot, complete: status.data.isComplete }
+              while (current() !== null) {
+                const position = await commands.getCommitPosition(repoPath, index.token, sha)
+                if (current() === null) return null
+                if (position.status === 'error') return failLookup(position.error, current)
+                if (position.data !== null) {
+                  if (!Number.isSafeInteger(position.data) || position.data < 0) {
+                    return failLookup({ code: 'validation', message: INDEX_COPY.invalidPosition }, current)
+                  }
+                  const range = await commands.getCommitRange(repoPath, index.token, position.data, 1, null)
+                  if (current() === null) return null
+                  if (range.status === 'error') return failLookup(range.error, current)
+                  if (range.data?.snapshot !== index.token || range.data.start !== position.data
+                    || !isCommitNodeArray(range.data.nodes) || range.data.nodes.length !== 1) {
+                    return failLookup({ code: 'validation', message: INDEX_COPY.invalidRange }, current)
+                  }
+                  const node = range.data.nodes[0]
+                  return node?.sha === sha ? node : failLookup({ code: 'validation', message: INDEX_COPY.invalidRange }, current)
+                }
+                if (index.complete) return null
+                await new Promise<void>(resolve => setTimeout(resolve, INDEX_POLL_MS))
+                if (current() === null) return null
+                const progress = await commands.getCommitIndexProgress(repoPath, index.token)
+                if (current() === null) return null
+                if (progress.status === 'error') return failLookup(progress.error, current)
+                if (progress.data?.snapshot !== index.token || typeof progress.data.isComplete !== 'boolean') {
+                  return failLookup({ code: 'validation', message: INDEX_COPY.invalidStatus }, current)
+                }
+                index = { token: index.token, complete: progress.data.isComplete }
+              }
+            } catch (reason: unknown) {
+              return failLookup(toIpcError(reason, SHELL_COPY.ipcFailed), current)
             }
-          } catch (reason: unknown) {
-            return failLookup(toIpcError(reason, SHELL_COPY.ipcFailed), current)
+            return null
           }
-          return null
-        }
-        const selectedNode = selection.selectedSha === null ? null : await renewedNode(selection.selectedSha, restorableSelection)
-        const selectedTab = restorableSelection()
-        let restoreHistoryAllowed = selectedTab !== null
-        if (selectedNode !== null && selectedTab !== null) {
-          if (!selectedTab.state.commitGraph.some(node => node.sha === selectedNode.sha)) {
-            repository.rememberIndexedCommit(selectedNode, tabId)
-          }
-          const fileSelectionGeneration = selectedTab.handles.pathSelectionGeneration
-          await repository.selectCommit(selectedNode.sha, tabId)
-          const selected = repository.resolveTab(tabId)
-          if (selected === null || selected.state.selectedSha !== selectedNode.sha
-            || selected.handles.pathSelectionGeneration !== fileSelectionGeneration) restoreHistoryAllowed = false
-          if (selected !== null && selected.state.repoPath === repoPath && selected.state.loadState === 'ready'
-            && selected.handles.loadGeneration === restoredGeneration
-            && selected.handles.pathSelectionGeneration === fileSelectionGeneration
-            && selected.state.selectedSha === selectedNode.sha && selection.selectedPath !== null
-            && selected.state.commitDiffFileSummaries.some(file => diffFilePath(file) === selection.selectedPath)) {
-            await repository.selectPath(selection.selectedPath, tabId)
-            if (repository.resolveTab(tabId)?.state.selectedPath !== selection.selectedPath) restoreHistoryAllowed = false
-          }
-        }
-        const historyTab = stillCurrent()
-        if (history?.repoPath === repoPath && historyTab !== null && restoreHistoryAllowed) {
-          const selectedSha = historyTab.state.selectedSha
-          const selectedPath = historyTab.state.selectedPath
-          const expectedHistory = historyTab.state.historySelection
-          const diffGeneration = historyTab.handles.commitDiffGeneration
-          const historyCurrent = () => {
-            const live = stillCurrent()
-            return live !== null && live.state.selectedSha === selectedSha && live.state.selectedPath === selectedPath
-              && live.state.historySelection === expectedHistory
-              && live.handles.commitDiffGeneration === diffGeneration ? live : null
-          }
-          const restoreHistory = async () => {
-            const node = await renewedNode(history.sha, historyCurrent)
-            const live = historyCurrent()
-            if (node !== null && live !== null) {
-              live.state.historySelection = { ...history, loadGeneration: restoredGeneration, node }
+          const selectedNode = selection.selectedSha === null ? null : await renewedNode(selection.selectedSha, restorableSelection)
+          const selectedTab = restorableSelection()
+          let restoreHistoryAllowed = selectedTab !== null
+          if (selectedNode !== null && selectedTab !== null) {
+            if (!selectedTab.state.commitGraph.some(node => node.sha === selectedNode.sha)) {
+              repository.rememberIndexedCommit(selectedNode, tabId)
+            }
+            const fileSelectionGeneration = selectedTab.handles.pathSelectionGeneration
+            await repository.selectCommit(selectedNode.sha, tabId)
+            const selected = repository.resolveTab(tabId)
+            if (selected === null || selected.state.selectedSha !== selectedNode.sha
+              || selected.handles.pathSelectionGeneration !== fileSelectionGeneration) restoreHistoryAllowed = false
+            if (selected !== null && selected.state.repoPath === repoPath && selected.state.loadState === 'ready'
+              && selected.handles.loadGeneration === restoredGeneration
+              && selected.handles.pathSelectionGeneration === fileSelectionGeneration
+              && selected.state.selectedSha === selectedNode.sha && selection.selectedPath !== null
+              && selected.state.commitDiffFileSummaries.some(file => diffFilePath(file) === selection.selectedPath)) {
+              await repository.selectPath(selection.selectedPath, tabId)
+              if (repository.resolveTab(tabId)?.state.selectedPath !== selection.selectedPath) restoreHistoryAllowed = false
             }
           }
-          if (historyTab.state.commitGraph.some(node => node.sha === history.sha)) await restoreHistory()
-          else void restoreHistory()
+          const historyTab = stillCurrent()
+          if (history?.repoPath === repoPath && historyTab !== null && restoreHistoryAllowed) {
+            const selectedSha = historyTab.state.selectedSha
+            const selectedPath = historyTab.state.selectedPath
+            const expectedHistory = historyTab.state.historySelection
+            const diffGeneration = historyTab.handles.commitDiffGeneration
+            const historyCurrent = () => {
+              const live = stillCurrent()
+              return live !== null && live.state.selectedSha === selectedSha && live.state.selectedPath === selectedPath
+                && live.state.historySelection === expectedHistory
+                && live.handles.commitDiffGeneration === diffGeneration ? live : null
+            }
+            const restoreHistory = async () => {
+              try {
+                const node = await renewedNode(history.sha, historyCurrent)
+                const live = historyCurrent()
+                if (node !== null && live !== null) {
+                  live.state.historySelection = { ...history, loadGeneration: restoredGeneration, node }
+                }
+              } finally {
+                if (saving !== null && saved.get(tabId) === saving) saved.delete(tabId)
+              }
+            }
+            if (historyTab.state.commitGraph.some(node => node.sha === history.sha)) await restoreHistory()
+            else {
+              historyPending = true
+              void restoreHistory()
+            }
+          }
         }
       }
+      const settled = repository.resolveTab(tabId)
+      if (settled?.state.repoPath === repoPath && settled.state.loadState === 'ready') return { status: 'opened' }
+      return { status: 'unavailable', error: settled?.state.repoPath === repoPath ? settled.state.error : null }
+    } finally {
+      if (saving !== null && saved.get(tabId) === saving && !historyPending) {
+        if (retainSelection) saving.restoring = false
+        else saved.delete(tabId)
+      }
     }
-    const settled = repository.resolveTab(tabId)
-    if (settled?.state.repoPath === repoPath && settled.state.loadState === 'ready') return { status: 'opened' }
-    return { status: 'unavailable', error: settled?.state.repoPath === repoPath ? settled.state.error : null }
   }
 
   function hydrateRestoredTab(tabId: TabId): void {

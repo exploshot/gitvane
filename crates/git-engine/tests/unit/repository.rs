@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+use super::pinned_repository_config_after_pin;
 use super::{
     across_filesystem_enabled, observed_ref_target, repository_directories,
     subprocess_git_directory, with_repository_binding,
@@ -8,6 +10,12 @@ const DIRECT_REF: &str = "refs/heads/direct";
 const SYMBOLIC_REF: &str = "refs/heads/symbolic";
 const MISSING_REF: &str = "refs/heads/missing";
 const OPERATION: &str = "test_observe_ref";
+#[cfg(target_os = "macos")]
+const PINNED_REMOTE_URL: &str = "https://example.test/admitted.git";
+#[cfg(target_os = "macos")]
+const REPLACEMENT_REMOTE_URL: &str = "https://example.test/replacement.git";
+#[cfg(target_os = "macos")]
+const PINNED_REMOTE_URL_KEY: &str = "remote.origin.url";
 
 #[test]
 fn discovery_across_filesystem_accepts_git_boolean_values() {
@@ -57,4 +65,32 @@ fn bound_subprocess_refuses_replaced_git_directory_at_same_path() {
     let result =
         with_repository_binding(&checkout, &admitted, || subprocess_git_directory(&original));
     assert!(matches!(result, Err(Error::Validation { .. })));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pinned_config_keeps_admitted_git_directory_after_path_swap() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let original = git2::Repository::init(&checkout).expect("admitted repository");
+    original.remote("origin", PINNED_REMOTE_URL).expect("admitted remote");
+    let admitted = repository_directories(&original).expect("admitted metadata");
+    let directory = std::fs::File::open(&checkout).expect("pinned checkout");
+
+    let observed = with_repository_binding(&checkout, &admitted, || {
+        pinned_repository_config_after_pin(
+            &directory,
+            || {
+                std::fs::rename(checkout.join(".git"), root.path().join("admitted.git"))
+                    .expect("move admitted Git directory");
+                let replacement =
+                    git2::Repository::init(&checkout).expect("replacement repository");
+                replacement.remote("origin", REPLACEMENT_REMOTE_URL).expect("replacement remote");
+                Ok(())
+            },
+            |config| Ok(config.get_string(PINNED_REMOTE_URL_KEY).expect("pinned remote URL")),
+        )
+    })
+    .expect("pinned configuration");
+    assert_eq!(observed, PINNED_REMOTE_URL);
 }

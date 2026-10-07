@@ -61,6 +61,18 @@ const PINNED_CONDITIONAL_URL: &str = "https://example.test/team/project.git";
 #[cfg(target_os = "macos")]
 const PINNED_CONDITIONAL_BASE: &str = "https://example.test/";
 #[cfg(target_os = "macos")]
+const PINNED_GLOBAL_INCLUDE_CASE: &str = "GITVANE_PINNED_GLOBAL_INCLUDE_CASE";
+#[cfg(target_os = "macos")]
+const PINNED_GLOBAL_REMOTE: &str = "global";
+#[cfg(target_os = "macos")]
+const PINNED_GLOBAL_REMOTE_URL: &str = "https://example.test/global.git";
+#[cfg(target_os = "macos")]
+const PINNED_BRANCH_REMOTE: &str = "branch";
+#[cfg(target_os = "macos")]
+const PINNED_BRANCH_REMOTE_URL: &str = "https://example.test/branch.git";
+#[cfg(target_os = "macos")]
+const PINNED_BRANCH_INCLUDE_FILE: &str = "branch.config";
+#[cfg(target_os = "macos")]
 const PINNED_PUSH_ONLY_REMOTE: &str = "pushonly";
 #[cfg(target_os = "macos")]
 const PINNED_PUSH_ONLY_URL: &str = "https://example.test/push-only.git";
@@ -792,6 +804,91 @@ fn pinned_list_remotes_loads_gitdir_conditional_include_and_url_rewrite() {
             remote.name == ORIGIN && remote.sanitized_url == PINNED_CONDITIONAL_URL
         })
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pinned_list_remotes_loads_global_gitdir_conditional_include() {
+    let output = Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "--ignored",
+            "--exact",
+            "remotes::pinned_global_gitdir_conditional_include_child",
+            "--nocapture",
+        ])
+        .env(PINNED_GLOBAL_INCLUDE_CASE, "1")
+        .output()
+        .expect("isolated child");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "isolated child fixture configures process-global libgit2 paths"]
+fn pinned_global_gitdir_conditional_include_child() {
+    assert!(std::env::var_os(PINNED_GLOBAL_INCLUDE_CASE).is_some());
+    let fixture = BareRemoteFixture::new("pinned-global-conditional-include");
+    let checkout = fixture.local.workdir().expect("checkout");
+    let gitdir = fixture.local.path();
+    fixture.local.remote_set_url(ORIGIN, PINNED_REWRITTEN_REMOTE).expect("aliased remote");
+    let config_root = tempfile::tempdir().expect("config directory");
+    let included = config_root.path().join(PINNED_INCLUDE_FILE);
+    let branch_included = config_root.path().join(PINNED_BRANCH_INCLUDE_FILE);
+    fs::write(
+        &included,
+        format!(
+            "[remote \"{PINNED_GLOBAL_REMOTE}\"]\n\turl = {PINNED_GLOBAL_REMOTE_URL}\n[url \"{PINNED_CONDITIONAL_BASE}\"]\n\tinsteadOf = {PINNED_CONDITIONAL_PREFIX}\n"
+        ),
+    )
+    .expect("included config");
+    fs::write(
+        &branch_included,
+        format!("[remote \"{PINNED_BRANCH_REMOTE}\"]\n\turl = {PINNED_BRANCH_REMOTE_URL}\n"),
+    )
+    .expect("branch config");
+    fs::write(
+        config_root.path().join(".gitconfig"),
+        format!(
+            "[includeIf \"gitdir:{}\"]\n\tpath = {}\n[includeIf \"onbranch:{MAIN_BRANCH}\"]\n\tpath = {}\n",
+            gitdir.canonicalize().expect("canonical Git directory").display(),
+            included.display(),
+            branch_included.display()
+        ),
+    )
+    .expect("global config");
+    unsafe {
+        for level in [
+            git2::ConfigLevel::System,
+            git2::ConfigLevel::Global,
+            git2::ConfigLevel::XDG,
+            git2::ConfigLevel::ProgramData,
+        ] {
+            git2::opts::set_search_path(level, config_root.path()).expect("config search path");
+        }
+    }
+
+    let metadata =
+        repository_metadata(checkout.to_str().expect("checkout path")).expect("admitted metadata");
+    let directory = fs::File::open(checkout).expect("pinned checkout");
+    let pinned = with_repository_binding(checkout, &metadata, || list_remotes_pinned(&directory))
+        .expect("pinned remotes");
+    assert!(pinned.iter().any(|remote| {
+        remote.name == PINNED_GLOBAL_REMOTE && remote.sanitized_url == PINNED_GLOBAL_REMOTE_URL
+    }));
+    assert!(pinned.iter().any(|remote| {
+        remote.name == PINNED_BRANCH_REMOTE && remote.sanitized_url == PINNED_BRANCH_REMOTE_URL
+    }));
+    assert!(
+        pinned.iter().any(|remote| {
+            remote.name == ORIGIN && remote.sanitized_url == PINNED_CONDITIONAL_URL
+        })
+    );
+    assert_eq!(pinned, list_remotes(checkout.to_str().expect("checkout path")).expect("remotes"));
 }
 
 #[cfg(target_os = "macos")]

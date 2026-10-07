@@ -7,8 +7,6 @@ use std::cell::RefCell;
 use std::ffi::OsStr;
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
-#[cfg(target_os = "macos")]
-use std::os::unix::ffi::OsStrExt;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -39,6 +37,10 @@ const PINNED_REPOSITORY_BINDING_REQUIRED: &str = "pinned repository requires a b
 const PINNED_GIT_ENTRY: &str = ".git";
 #[cfg(target_os = "macos")]
 const PINNED_CONFIG_FILE: &str = "config";
+#[cfg(target_os = "macos")]
+const PINNED_HEAD_FILE: &str = "HEAD";
+#[cfg(target_os = "macos")]
+const MAX_PINNED_HEAD_BYTES: usize = 4096;
 #[cfg(target_os = "macos")]
 const PINNED_WORKTREE_CONFIG_FILE: &str = "config.worktree";
 #[cfg(target_os = "macos")]
@@ -405,8 +407,18 @@ pub(crate) fn with_pinned_repository_config<T>(
     directory: &std::fs::File,
     operation: impl FnOnce(&git2::Config) -> Result<T, Error>,
 ) -> Result<T, Error> {
+    pinned_repository_config_after_pin(directory, || Ok(()), operation)
+}
+
+#[cfg(target_os = "macos")]
+fn pinned_repository_config_after_pin<T>(
+    directory: &std::fs::File,
+    after_pin: impl FnOnce() -> Result<(), Error>,
+    operation: impl FnOnce(&git2::Config) -> Result<T, Error>,
+) -> Result<T, Error> {
     use git2::ConfigLevel;
     use rustix::fs::{Mode, OFlags, openat};
+    use std::io::Read;
 
     let expected = REPOSITORY_BINDING.with(|binding| {
         binding.borrow().as_ref().cloned().ok_or_else(|| Error::Validation {
@@ -429,23 +441,40 @@ pub(crate) fn with_pinned_repository_config<T>(
         openat(&common, PINNED_CONFIG_FILE, flags, Mode::empty())
             .map_err(repository_metadata_io)?,
     );
-    let gitdir_path = pinned_real_path(&gitdir)?;
-    if directory_identity(&gitdir_path)? != expected.metadata.gitdir_identity {
+    let head_file = std::fs::File::from(
+        openat(&gitdir, PINNED_HEAD_FILE, flags, Mode::empty()).map_err(repository_metadata_io)?,
+    );
+    let mut head = String::new();
+    head_file
+        .take((MAX_PINNED_HEAD_BYTES + 1) as u64)
+        .read_to_string(&mut head)
+        .map_err(repository_metadata_io)?;
+    if head.len() > MAX_PINNED_HEAD_BYTES {
         return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
     }
-    let repository = Repository::open_ext(
-        &gitdir_path,
-        git2::RepositoryOpenFlags::NO_SEARCH
-            | git2::RepositoryOpenFlags::NO_DOTGIT
-            | git2::RepositoryOpenFlags::BARE,
-        &[] as &[&OsStr],
-    )
-    .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
-    if directory_identity(repository.path())? != expected.metadata.gitdir_identity {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
-    }
-    let mut config = git2::Config::open_default()
+    after_pin()?;
+    let repository = Repository::config_context(expected.metadata.gitdir(), &head)
         .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    let mut config =
+        git2::Config::new().map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    add_config_file_with_repository(
+        &mut config,
+        &repository,
+        git2::Config::find_global(),
+        ConfigLevel::Global,
+    )?;
+    add_config_file_with_repository(
+        &mut config,
+        &repository,
+        git2::Config::find_xdg(),
+        ConfigLevel::XDG,
+    )?;
+    add_config_file_with_repository(
+        &mut config,
+        &repository,
+        git2::Config::find_system(),
+        ConfigLevel::System,
+    )?;
     config
         .add_file_with_repo(&pinned_file_path(&config_file), ConfigLevel::Local, true, &repository)
         .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
@@ -465,6 +494,22 @@ pub(crate) fn with_pinned_repository_config<T>(
             .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
     }
     operation(&config)
+}
+
+#[cfg(target_os = "macos")]
+fn add_config_file_with_repository(
+    config: &mut git2::Config,
+    repository: &Repository,
+    path: Result<PathBuf, git2::Error>,
+    level: git2::ConfigLevel,
+) -> Result<(), Error> {
+    match path {
+        Ok(path) => config
+            .add_file_with_repo(&path, level, true, repository)
+            .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
+        Err(error) => Err(git_err(REPOSITORY_METADATA_OPERATION, error)),
+    }
 }
 
 #[cfg(unix)]
@@ -503,17 +548,6 @@ fn pinned_gitdir(
 #[cfg(unix)]
 fn pinned_file_path(file: &std::fs::File) -> PathBuf {
     Path::new(PINNED_DIRECTORY_PATH).join(file.as_raw_fd().to_string())
-}
-
-#[cfg(target_os = "macos")]
-fn pinned_real_path(file: &std::fs::File) -> Result<PathBuf, Error> {
-    let mut path = [0_u8; libc::PATH_MAX as usize];
-    let result = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) };
-    if result == -1 {
-        return Err(repository_metadata_io(std::io::Error::last_os_error()));
-    }
-    let path = std::ffi::CStr::from_bytes_until_nul(&path).map_err(repository_metadata_io)?;
-    Ok(PathBuf::from(OsStr::from_bytes(path.to_bytes())))
 }
 
 #[cfg(unix)]

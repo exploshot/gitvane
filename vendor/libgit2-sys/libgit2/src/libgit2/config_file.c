@@ -709,9 +709,14 @@ static int conditional_match_onbranch(
 	 * an endless recursion.
 	 */
 
-	if ((error = git_str_joinpath(&buf, git_repository_path(repo), GIT_HEAD_FILE)) < 0 ||
-	    (error = git_futils_readbuffer(&reference, buf.ptr)) < 0)
-		goto out;
+	if (repo->config_head) {
+		if ((error = git_str_sets(&reference, repo->config_head)) < 0)
+			goto out;
+	} else {
+		if ((error = git_str_joinpath(&buf, git_repository_path(repo), GIT_HEAD_FILE)) < 0 ||
+		    (error = git_futils_readbuffer(&reference, buf.ptr)) < 0)
+			goto out;
+	}
 	git_str_rtrim(&reference);
 
 	if (git__strncmp(reference.ptr, GIT_SYMREF, strlen(GIT_SYMREF)))

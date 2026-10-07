@@ -67,6 +67,11 @@ impl ReadOperation {
             | Self::StructuralMergePaths { .. }
             | Self::RebaseRecoveries { .. }
             | Self::NativeRebaseInProgress { .. }
+            | Self::PreviewBranchIntegration { .. }
+            | Self::PreviewBranchIntegrationUndo { .. }
+            | Self::BranchIntegrationSessions {}
+            | Self::BranchIntegrationMovedCommits { .. }
+            | Self::BranchIntegrationConflicts { .. }
             | Self::Worktrees { .. }
             | Self::WorktreeState { .. }
             | Self::WorktreeStates { .. }
@@ -168,6 +173,11 @@ impl ReadResult {
                 | Self::StructuralMergePaths(_)
                 | Self::RebaseRecoveries(_)
                 | Self::NativeRebaseInProgress(_)
+                | Self::PreviewBranchIntegration(_)
+                | Self::PreviewBranchIntegrationUndo(_)
+                | Self::BranchIntegrationSessions(_)
+                | Self::BranchIntegrationMovedCommits(_)
+                | Self::BranchIntegrationConflicts(_)
                 | Self::Worktrees(_)
                 | Self::WorktreeState(_)
                 | Self::WorktreeStates(_)

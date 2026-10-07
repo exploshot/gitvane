@@ -97,6 +97,28 @@ describe('GcRepositoryView', () => {
     expect(wrapper.text()).not.toContain(BRANCH_INTEGRATION_COPY.recoveryFailed)
   })
 
+  it('shows an unavailable integration worktree beside a resumable session', async () => {
+    const request = {
+      sourceRef: 'refs/heads/topic', targetRef: 'refs/heads/main',
+      expectedSourceOid: 'a'.repeat(40), expectedTargetOid: 'b'.repeat(40), operation: 'merge',
+    }
+    commands.listBranchIntegrationSessions.mockResolvedValueOnce({ status: 'ok', data: [
+      { request, worktreePath: '/missing', sourceWorktreePath: null, pause: null, unavailableReason: 'missing' },
+      { request, worktreePath: '/repo', sourceWorktreePath: null, pause: null },
+    ] })
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    await flushPromises()
+
+    const entries = wrapper.findAll('[data-integration-recovered]')
+    expect(entries).toHaveLength(2)
+    expect(entries[0]?.attributes('disabled')).toBeDefined()
+    expect(entries[0]?.text()).toBe(BRANCH_INTEGRATION_COPY.recoveryWorktreeUnavailable(request.sourceRef, request.targetRef))
+    expect(entries[1]?.attributes('disabled')).toBeUndefined()
+    expect(entries[1]?.text()).toBe(BRANCH_INTEGRATION_COPY.resumeSession(request.sourceRef, request.targetRef))
+    expect(wrapper.find('[data-integration-recovery-unavailable]').exists()).toBe(false)
+  })
+
   it('exposes staging mutation completion independently of repository refresh', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', loadState: 'ready', stagingPending: { 'hunk:sample': true } })

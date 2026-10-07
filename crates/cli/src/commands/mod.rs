@@ -6,6 +6,7 @@ pub mod conflicts;
 pub mod diff;
 pub mod graph;
 pub mod history;
+pub mod integrate;
 pub mod lease;
 pub mod log;
 pub mod merge;

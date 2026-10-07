@@ -1,3 +1,4 @@
+use crate::commands::integrate::{self, IntegrateCommand};
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
@@ -138,6 +139,11 @@ impl CleanupChange {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum BranchCommand {
+    #[command(about = "Preview, run and recover branch integration sessions")]
+    Integrate {
+        #[command(subcommand)]
+        command: IntegrateCommand,
+    },
     #[command(about = HYGIENE_ABOUT)]
     Hygiene {
         #[arg(help = "Base revision used to classify branches", long, value_parser = crate::parse_text, default_value = DEFAULT_HYGIENE_BASE)]
@@ -190,6 +196,7 @@ pub enum BranchCommand {
 
 pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Failure> {
     match command {
+        BranchCommand::Integrate { command } => integrate::run(command, target).await,
         BranchCommand::Hygiene { base, cleanup, dry_run } => {
             let local = target.local()?;
             let path = local.path().to_str().ok_or_else(|| shared_errors::Error::Validation {

@@ -8,12 +8,13 @@ import { CONFLICT_COPY, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_STEP } from '@/const
 import type { ConflictChoiceKind } from '@/constants/conflict'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
-import type { BranchIntegrationRequest, ConflictResolution, IpcError, MergeConflict } from '@/types/generated/bindings'
+import type { BranchIntegrationRequest, ConflictResolution, IpcError, MergeConflict, RebasePause } from '@/types/generated/bindings'
 
 interface ConflictAdmission {
   repoPath: string
   sourceWorktreePath: string | null
-  request: BranchIntegrationRequest | null
+  request: BranchIntegrationRequest
+  pause: RebasePause | null
 }
 
 interface ConflictTabState {
@@ -279,7 +280,7 @@ export const useConflictStore = defineStore('conflict', {
       try {
         const result = admission === null
           ? await commands.getMergeConflicts(repoPath)
-          : await commands.getBranchIntegrationConflicts(admission.repoPath, admission.sourceWorktreePath, repoPath, admission.request)
+          : await commands.getBranchIntegrationConflicts(admission.repoPath, admission.sourceWorktreePath, repoPath, admission.request, admission.pause)
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.generation) return
         if (result.status === 'error') {
@@ -402,7 +403,7 @@ export const useConflictStore = defineStore('conflict', {
       try {
         const result = admission === null
           ? await commands.resolveMergeConflicts(repoPath, resolutions)
-          : await commands.resolveBranchIntegrationConflicts(admission.repoPath, admission.sourceWorktreePath, repoPath, admission.request, resolutions)
+          : await commands.resolveBranchIntegrationConflicts(admission.repoPath, admission.sourceWorktreePath, repoPath, admission.request, admission.pause, resolutions)
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.generation || repoPath !== live.state.repoPath) return false
         if (result.status === 'error') {

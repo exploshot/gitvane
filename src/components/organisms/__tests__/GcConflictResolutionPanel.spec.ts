@@ -8,7 +8,10 @@ import { CONFLICT_COPY } from '@/constants/conflict'
 import { useConflictStore } from '@/stores/conflict'
 import type { ConflictBlob, IpcError, MergeConflict } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ getMergeConflicts: vi.fn(), resolveMergeConflicts: vi.fn() }))
+const commands = vi.hoisted(() => ({
+  getMergeConflicts: vi.fn(), resolveMergeConflicts: vi.fn(),
+  getBranchIntegrationConflicts: vi.fn(), resolveBranchIntegrationConflicts: vi.fn(),
+}))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 enableAutoUnmount(afterEach)
@@ -68,6 +71,8 @@ beforeEach(() => {
   vi.resetAllMocks()
   commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: conflicts })
   commands.resolveMergeConflicts.mockResolvedValue({ status: 'ok', data: null })
+  commands.getBranchIntegrationConflicts.mockResolvedValue({ status: 'ok', data: conflicts })
+  commands.resolveBranchIntegrationConflicts.mockResolvedValue({ status: 'ok', data: null })
 })
 
 async function mountPanel() {
@@ -107,6 +112,28 @@ async function selectFile(wrapper: PanelWrapper, path: string) {
 }
 
 describe('GcConflictResolutionPanel rendering', () => {
+  it('forwards the paused rebase request and pause to conflict loading', async () => {
+    const request = {
+      sourceRef: 'refs/heads/feature', targetRef: 'refs/heads/main',
+      expectedSourceOid: 'a'.repeat(40), expectedTargetOid: 'b'.repeat(40), operation: 'rebase' as const,
+    }
+    const sequencerPath = '/repo/.git/rebase-sequencer'
+    const sourceWorktreePath = '/repo/.worktrees/source'
+    const pause = { sequencerPath, editCommitOid: request.expectedSourceOid, nextStepIndex: 1 }
+    const pinia = createPinia()
+    mount(GcConflictResolutionPanel, {
+      props: {
+        repoPath: sequencerPath, scopeRepoPath: REPO, sourceWorktreePath,
+        rebaseRequest: request, rebasePause: pause,
+      },
+      global: { plugins: [pinia] },
+    })
+    await flushPromises()
+    expect(commands.getBranchIntegrationConflicts)
+      .toHaveBeenCalledWith(REPO, sourceWorktreePath, sequencerPath, request, pause)
+    expect(commands.getMergeConflicts).not.toHaveBeenCalled()
+  })
+
   it('lists every conflicted file and the merge it belongs to', async () => {
     const { wrapper } = await mountPanel()
     expect(wrapper.get('[data-merging]').text()).toBe(CONFLICT_COPY.merging('agent/worktree-pool', 'main'))

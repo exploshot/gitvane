@@ -24,8 +24,9 @@ const FEATURE_CONTENT: &str = "feature\n";
 const MAIN_CONTENT: &str = "main\n";
 const SHARED_HISTORY_COMMITS: usize = 200_000;
 const REBASE_SESSION_FILE: &str = "ngg-rebase-session.json";
-#[cfg(unix)]
 const INTEGRATION_SESSION_FILE: &str = "gitvane-branch-integration.json";
+const DAMAGED_WORKTREE: &str = "damaged-integration";
+const DAMAGED_MARKER: &str = "{damaged";
 #[cfg(unix)]
 const OVERSIZED_SESSION_BYTES: usize = 16 * 1024 + 1;
 #[cfg(unix)]
@@ -303,7 +304,8 @@ fn merge_conflict_keeps_index_for_the_existing_conflict_surface() {
         fixture.path(),
         None,
         fixture.path(),
-        Some(&request),
+        &request,
+        None,
         &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
     )
     .expect("resolve merge conflict");
@@ -381,6 +383,52 @@ fn active_merge_abort_restores_target_checkout() {
 }
 
 #[test]
+fn damaged_unavailable_worktree_marker_does_not_hide_healthy_merge_session() {
+    let fixture = Fixture::new();
+    let main = commit(
+        &fixture.repository,
+        MAIN,
+        &[fixture.base],
+        &[(FILE, MAIN_CONTENT)],
+        "main conflict",
+    );
+    checkout(&fixture.repository);
+    let request = fixture.request(MAIN, main, BranchIntegrationOperation::Merge);
+    let outcome = git_engine::integrate_branches(
+        fixture.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("conflict");
+    assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
+
+    let path = fixture.directory.path().join(DAMAGED_WORKTREE);
+    let base = fixture.repository.find_commit(fixture.base).expect("base commit");
+    let branch = fixture.repository.branch(DAMAGED_WORKTREE, &base, false).expect("branch");
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    fixture.repository.worktree(DAMAGED_WORKTREE, &path, Some(&options)).expect("worktree");
+    let marker = fixture
+        .repository
+        .path()
+        .join("worktrees")
+        .join(DAMAGED_WORKTREE)
+        .join(INTEGRATION_SESSION_FILE);
+    fs::write(marker, DAMAGED_MARKER).expect("damaged marker");
+    fs::remove_dir_all(&path).expect("remove linked worktree");
+
+    let worktrees = git_engine::list_worktrees(fixture.path()).expect("worktrees");
+    assert!(worktrees.iter().any(|tree| {
+        tree.path == path.to_str().expect("worktree path") && tree.unavailable_reason.is_some()
+    }));
+    let sessions = git_engine::list_branch_integration_sessions(fixture.path())
+        .expect("healthy session listing");
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].request, request);
+    assert!(sessions[0].unavailable_reason.is_none());
+}
+
+#[test]
 fn active_merge_abort_preserves_unrelated_checkout_edits() {
     let fixture = Fixture::new();
     let main = commit(
@@ -435,7 +483,8 @@ fn temporary_merge_continue_prunes_worktree() {
         fixture.path(),
         None,
         &worktree_path,
-        Some(&request),
+        &request,
+        None,
     )
     .expect("temporary merge conflicts");
     assert_eq!(conflicts.len(), paths.len());
@@ -443,7 +492,8 @@ fn temporary_merge_continue_prunes_worktree() {
         fixture.path(),
         None,
         &worktree_path,
-        Some(&request),
+        &request,
+        None,
         &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
     )
     .expect("resolve temporary merge");
@@ -515,11 +565,13 @@ fn rebase_conflict_uses_registered_sequencer_for_resolution() {
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].request.operation, BranchIntegrationOperation::Rebase);
     assert_eq!(sessions[0].pause.as_ref(), Some(&pause));
+    let request = fixture.request(MAIN, main, BranchIntegrationOperation::Rebase);
     let conflicts = git_engine::get_branch_integration_conflicts(
         fixture.path(),
         Some(&source_path),
         &worktree_path,
-        None,
+        &request,
+        Some(&pause),
     )
     .expect("registered conflict read");
     assert_eq!(conflicts.len(), paths.len());
@@ -527,14 +579,16 @@ fn rebase_conflict_uses_registered_sequencer_for_resolution() {
         fixture.path(),
         Some(&source_path),
         fixture.path(),
-        None,
+        &request,
+        Some(&pause),
     );
     assert!(matches!(forged, Err(Error::Validation { .. })));
     git_engine::resolve_branch_integration_conflicts(
         fixture.path(),
         Some(&source_path),
         &worktree_path,
-        None,
+        &request,
+        Some(&pause),
         &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
     )
     .expect("resolve retained conflict");
@@ -543,12 +597,12 @@ fn rebase_conflict_uses_registered_sequencer_for_resolution() {
             fixture.path(),
             Some(&source_path),
             &worktree_path,
-            None
+            &request,
+            Some(&pause),
         )
         .expect("resolved conflict read")
         .is_empty()
     );
-    let request = fixture.request(MAIN, main, BranchIntegrationOperation::Rebase);
     let outcome = git_engine::continue_branch_integration_rebase(
         fixture.path(),
         &source_path,
@@ -559,6 +613,80 @@ fn rebase_conflict_uses_registered_sequencer_for_resolution() {
     .expect("continue integration rebase");
     assert!(matches!(outcome, BranchIntegrationOutcome::Applied { .. }));
     assert!(!Path::new(&source_path).exists());
+}
+
+#[test]
+fn rebase_resolution_rejects_session_replacement_after_conflict_read() {
+    let fixture = Fixture::new();
+    let main = commit(
+        &fixture.repository,
+        MAIN,
+        &[fixture.base],
+        &[(FILE, MAIN_CONTENT)],
+        "main conflict",
+    );
+    fixture.repository.set_head(FEATURE).expect("source checkout");
+    checkout(&fixture.repository);
+    let request = fixture.request(MAIN, main, BranchIntegrationOperation::Rebase);
+    let outcome = git_engine::integrate_branches(
+        fixture.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("conflict");
+    let BranchIntegrationOutcome::Conflicted {
+        worktree_path,
+        source_worktree_path: Some(source_path),
+        pause: Some(pause),
+        ..
+    } = outcome
+    else {
+        panic!("expected paused rebase")
+    };
+    let listed =
+        git_engine::list_branch_integration_sessions(fixture.path()).expect("listed session");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].request, request);
+    let conflicts = git_engine::get_branch_integration_conflicts(
+        fixture.path(),
+        Some(&source_path),
+        &worktree_path,
+        &request,
+        Some(&pause),
+    )
+    .expect("conflicts before replacement");
+    assert_eq!(conflicts.len(), 1);
+    let mut replaced_pause = pause.clone();
+    replaced_pause.next_step_index += 1;
+    let stale_pause = git_engine::resolve_branch_integration_conflicts(
+        fixture.path(),
+        Some(&source_path),
+        &worktree_path,
+        &request,
+        Some(&replaced_pause),
+        &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
+    );
+    assert!(matches!(stale_pause, Err(Error::Validation { .. })));
+    let source_repo = Repository::open(&source_path).expect("source worktree");
+    let marker_path = source_repo.path().join(INTEGRATION_SESSION_FILE);
+    let mut marker: serde_json::Value =
+        serde_json::from_slice(&fs::read(&marker_path).expect("marker bytes")).expect("marker");
+    marker["request"]["targetRef"] = ALTERNATE.into();
+    fs::write(&marker_path, serde_json::to_vec(&marker).expect("replacement bytes"))
+        .expect("replace session marker");
+    let result = git_engine::resolve_branch_integration_conflicts(
+        fixture.path(),
+        Some(&source_path),
+        &worktree_path,
+        &request,
+        Some(&pause),
+        &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
+    );
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert_eq!(
+        git_engine::get_merge_conflicts(&worktree_path).expect("untouched conflicts").len(),
+        1
+    );
 }
 
 #[test]
@@ -698,7 +826,8 @@ fn active_source_rebase_conflict_can_continue_without_pruning_checkout() {
         fixture.path(),
         Some(&source_path),
         &worktree_path,
-        None,
+        &request,
+        Some(&pause),
         &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
     )
     .expect("resolve active source rebase");
@@ -1032,6 +1161,82 @@ fn undo_requires_latest_integration_reflog_entry() {
         stale,
         Err(Error::BranchIntegration { reason: BranchIntegrationRejection::Stale { .. } })
     ));
+}
+
+#[test]
+fn undo_preview_refuses_dirty_checked_out_branch() {
+    let fixture = Fixture::new();
+    git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("fast forward");
+    fs::write(fixture.path.join(FILE), "dirty\n").expect("dirty target");
+    let preview = git_engine::preview_undo_branch_integration(
+        fixture.path(),
+        MAIN,
+        &fixture.feature.to_string(),
+        &fixture.base.to_string(),
+    );
+    assert!(matches!(
+        preview,
+        Err(Error::BranchIntegration { reason: BranchIntegrationRejection::DirtyTarget { .. } })
+    ));
+    let undo = git_engine::undo_branch_integration(
+        fixture.path(),
+        MAIN,
+        &fixture.feature.to_string(),
+        &fixture.base.to_string(),
+    );
+    assert!(matches!(
+        undo,
+        Err(Error::BranchIntegration { reason: BranchIntegrationRejection::DirtyTarget { .. } })
+    ));
+    assert_eq!(tip(&fixture.repository, MAIN), fixture.feature);
+}
+
+#[test]
+fn undo_preview_refuses_branch_checked_out_in_another_worktree() {
+    let fixture = Fixture::new();
+    git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("fast forward");
+    fixture.repository.set_head(FEATURE).expect("switch root branch");
+    checkout(&fixture.repository);
+    let alternate_path = fixture.directory.path().join("undo-worktree");
+    let main = fixture.repository.find_reference(MAIN).expect("main reference");
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(&main));
+    fixture.repository.worktree("undo", &alternate_path, Some(&options)).expect("main worktree");
+    let preview = git_engine::preview_undo_branch_integration(
+        fixture.path(),
+        MAIN,
+        &fixture.feature.to_string(),
+        &fixture.base.to_string(),
+    );
+    assert!(matches!(
+        preview,
+        Err(Error::BranchIntegration {
+            reason: BranchIntegrationRejection::CheckedOutElsewhere { path, .. }
+        }) if path == alternate_path.canonicalize().expect("worktree path").to_str().expect("utf8 path")
+    ));
+    let undo = git_engine::undo_branch_integration(
+        fixture.path(),
+        MAIN,
+        &fixture.feature.to_string(),
+        &fixture.base.to_string(),
+    );
+    assert!(matches!(
+        undo,
+        Err(Error::BranchIntegration {
+            reason: BranchIntegrationRejection::CheckedOutElsewhere { .. }
+        })
+    ));
+    assert_eq!(tip(&fixture.repository, MAIN), fixture.feature);
 }
 
 #[test]

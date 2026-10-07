@@ -217,15 +217,20 @@ describe('conflict store choices', () => {
 describe('conflict store submission', () => {
   it('routes a retained branch rebase conflict through the admitted repository', async () => {
     const store = useConflictStore()
-    const admission = { repoPath: REPO, sourceWorktreePath: '/repo/.worktrees/source', request: null }
+    const request = {
+      sourceRef: 'refs/heads/feature', targetRef: 'refs/heads/main',
+      expectedSourceOid: 'a'.repeat(40), expectedTargetOid: 'b'.repeat(40), operation: 'rebase' as const,
+    }
     const sequencer = '/repo/.git/branch-rebase-sequencer'
+    const pause = { sequencerPath: sequencer, editCommitOid: request.expectedSourceOid, nextStepIndex: 1 }
+    const admission = { repoPath: REPO, sourceWorktreePath: '/repo/.worktrees/source', request, pause }
     await store.loadConflicts(sequencer, null, admission)
     expect(store.conflicts.length).toBeGreaterThan(0)
-    expect(commands.getBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, admission.sourceWorktreePath, sequencer, null)
+    expect(commands.getBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, admission.sourceWorktreePath, sequencer, request, pause)
     expect(commands.getMergeConflicts).not.toHaveBeenCalled()
     resolveEverything(store)
     await expect(store.submit()).resolves.toBe(true)
-    expect(commands.resolveBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, admission.sourceWorktreePath, sequencer, null, expect.any(Array))
+    expect(commands.resolveBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, admission.sourceWorktreePath, sequencer, request, pause, expect.any(Array))
     expect(commands.resolveMergeConflicts).not.toHaveBeenCalled()
   })
   it('routes a temporary branch merge through the admitted repository', async () => {
@@ -235,12 +240,12 @@ describe('conflict store submission', () => {
       expectedSourceOid: 'a'.repeat(40), expectedTargetOid: 'b'.repeat(40), operation: 'merge' as const,
     }
     const worktreePath = '/repo/.gitvane-integration-merged'
-    await store.loadConflicts(worktreePath, null, { repoPath: REPO, sourceWorktreePath: null, request })
+    await store.loadConflicts(worktreePath, null, { repoPath: REPO, sourceWorktreePath: null, request, pause: null })
     expect(store.conflicts.length).toBeGreaterThan(0)
-    expect(commands.getBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, null, worktreePath, request)
+    expect(commands.getBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, null, worktreePath, request, null)
     resolveEverything(store)
     await expect(store.submit()).resolves.toBe(true)
-    expect(commands.resolveBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, null, worktreePath, request, expect.any(Array))
+    expect(commands.resolveBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, null, worktreePath, request, null, expect.any(Array))
   })
   it('never reaches the backend with a partial resolution set', async () => {
     const store = await readyStore()

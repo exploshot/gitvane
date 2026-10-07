@@ -2,6 +2,8 @@
 mod agent_runs;
 #[path = "../branch.rs"]
 mod branch;
+#[path = "../branch_integration.rs"]
+mod branch_integration;
 #[path = "../checkout.rs"]
 mod checkout;
 #[path = "../cli.rs"]

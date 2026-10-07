@@ -32,6 +32,7 @@ export const BRANCH_INTEGRATION_COPY = {
   previewFailed: 'Could not inspect branch targets.',
   recoveryFailed: 'Could not recover branch integration sessions.',
   recoveryRemoteUnavailable: 'Branch integration sessions are not available for remote repositories.',
+  recoveryWorktreeUnavailable: (source: string, target: string) => `Cannot resume ${integrationBranchName(source)} into ${integrationBranchName(target)}: its worktree is unavailable.`,
   resumeSession: (source: string, target: string) => `Resume ${integrationBranchName(source)} into ${integrationBranchName(target)}`,
   operationFailed: 'Could not integrate these branches.',
   continueFailed: 'Could not complete the merge.',

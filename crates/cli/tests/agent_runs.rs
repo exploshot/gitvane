@@ -72,6 +72,7 @@ const NO_ACCOUNTS_RUN_SEED: u8 = 45;
 const UNAVAILABLE_AUTHOR_RUN_SEED: u8 = 46;
 const CLAIMED_CANCEL_RUN_SEED: u8 = 47;
 const MOVED_REPOSITORY: &str = "moved-repository";
+const HEADLESS_IDEMPOTENT_RUN_SEED: u8 = 48;
 
 struct RunFixture {
     repository: common::Fixture,
@@ -833,6 +834,63 @@ async fn headless_cancel_accepts_only_admitted_unowned_queued_run() {
         .unwrap();
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["status"], "success", "{reply}");
+    assert_eq!(fixture.store.get_agent_run(run_id).await.unwrap().run.state, RunState::Cancelled);
+}
+
+fn headless_control(
+    fixture: &RunFixture,
+    action: &str,
+    run_id: AgentRunId,
+    revision: u64,
+) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.repository.path)
+        .arg("--json")
+        .args(["agent", "run", action, &run_id.to_hex(), "--revision"])
+        .arg(revision.to_string())
+        .env("GITVANE_DATA_DIR", &fixture.root)
+        .output()
+        .unwrap();
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[tokio::test]
+async fn headless_controls_return_idempotent_states_and_transition_errors() {
+    let fixture = run_fixture().await;
+    let run_id = AgentRunId::from_bytes([HEADLESS_IDEMPOTENT_RUN_SEED; 16]);
+    let started = run_command(
+        &fixture,
+        RunCommand::Start {
+            request: serde_json::to_string(&request_for(&fixture, run_id)).unwrap(),
+        },
+    )
+    .await;
+    let running: AgentRun = serde_json::from_value(started.result).unwrap();
+    let stale = headless_control(&fixture, "cancel", run_id, running.revision + 1);
+    assert_failure(&stale, "agent_run_revision_conflict", "conflict");
+
+    let paused =
+        tokio::time::timeout(TEST_DEADLINE, fixture.services.pause(run_id, running.revision))
+            .await
+            .unwrap()
+            .unwrap();
+    let repeated_pause = headless_control(&fixture, "pause", run_id, paused.revision);
+    assert_eq!(repeated_pause["status"], "success", "{repeated_pause}");
+    assert_eq!(repeated_pause["result"]["state"], "paused");
+    assert_eq!(repeated_pause["result"]["revision"], paused.revision);
+
+    let cancelled = headless_control(&fixture, "cancel", run_id, paused.revision);
+    assert_eq!(cancelled["status"], "success", "{cancelled}");
+    assert_eq!(cancelled["result"]["state"], "cancelled");
+    let cancelled_revision = cancelled["result"]["revision"].as_u64().unwrap();
+    let repeated_cancel = headless_control(&fixture, "cancel", run_id, cancelled_revision);
+    assert_eq!(repeated_cancel["status"], "success", "{repeated_cancel}");
+    assert_eq!(repeated_cancel["result"]["state"], "cancelled");
+    assert_eq!(repeated_cancel["result"]["revision"], cancelled_revision);
+
+    let invalid_pause = headless_control(&fixture, "pause", run_id, cancelled_revision);
+    assert_failure(&invalid_pause, "agent_run_invalid_transition", "refused");
     assert_eq!(fixture.store.get_agent_run(run_id).await.unwrap().run.state, RunState::Cancelled);
 }
 

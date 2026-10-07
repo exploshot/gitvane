@@ -6,6 +6,8 @@ mod subject {
     const ACCOUNT_CAP: usize = 1;
     const INCREASED_CAP: usize = 2;
     const LOOPBACK_ENDPOINT: &str = "http://127.0.0.1:1";
+    const CODEX_CREDENTIAL_FILE: &str = "auth.json";
+    const VALID_CREDENTIAL_BYTES: &[u8] = br#"{"session":"present"}"#;
 
     fn endpoint_profile() -> AccountProfile {
         AccountProfile {
@@ -209,5 +211,46 @@ mod subject {
         let fresh = snapshot(store, &profiles).expect("current snapshot");
         assert_eq!(fresh.revision, increased.revision);
         assert_eq!(fresh.accounts[0].concurrency_cap, INCREASED_CAP);
+    }
+
+    #[test]
+    fn snapshot_marks_capacity_unavailable_until_pool_matches_committed_registry() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let store = Arc::new(store::open_app_sql_store(directory.path()).expect("sql store"));
+        let profiles = directory.path().canonicalize().expect("canonical root").join("profiles");
+        let initial = snapshot(Arc::clone(&store), &profiles).expect("initial snapshot");
+        let mut profile = endpoint_profile();
+        profile.credential = AccountCredentialReference::SubscriptionProfile;
+        let profile_directory = profiles.join(profile.directory_name());
+        std::fs::create_dir_all(&profile_directory).expect("profile directory");
+        std::fs::write(profile_directory.join(CODEX_CREDENTIAL_FILE), VALID_CREDENTIAL_BYTES)
+            .expect("credential");
+        let account = profile.id.clone();
+        let added = mutate(
+            Arc::clone(&store),
+            &profiles,
+            initial.revision,
+            AccountRegistryMutation::Add(profile),
+        )
+        .expect("add account");
+        let (registry, revision) = store
+            .mutate_configured_account_registry(
+                added.revision,
+                AccountRegistryMutation::SetConcurrency { account, concurrency_cap: INCREASED_CAP },
+            )
+            .expect("increase capacity before reconciliation");
+        let pending = snapshot(Arc::clone(&store), &profiles).expect("pending snapshot");
+        assert_eq!(pending.revision, revision);
+        assert_eq!(pending.accounts.len(), 1);
+        assert_eq!(pending.accounts[0].concurrency_cap, INCREASED_CAP);
+        assert!(matches!(pending.accounts[0].availability, ModelProviderAvailability::Unavailable));
+        assert_eq!(pending.available_capacity, 0);
+        assert_eq!(pending.cooling_capacity, 0);
+
+        assert!(reconcile_pool(Arc::clone(&store), &registry, revision).expect("reconcile"));
+        let ready = snapshot(store, &profiles).expect("reconciled snapshot");
+        assert_eq!(ready.accounts[0].concurrency_cap, INCREASED_CAP);
+        assert!(matches!(ready.accounts[0].availability, ModelProviderAvailability::SignedIn));
+        assert_eq!(ready.available_capacity, INCREASED_CAP);
     }
 }

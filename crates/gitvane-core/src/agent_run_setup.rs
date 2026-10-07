@@ -6,6 +6,7 @@ use agents::{
     SubscriptionLane, SystemAccountPoolClock,
 };
 use shared_errors::{ConflictAgentRefusal, Error, Result};
+use shared_types::account_registry::AccountRegistry;
 use shared_types::agent_runtime::{AgentRun, AgentRunRequest, RunKind};
 use std::path::Path;
 use std::sync::Arc;
@@ -17,6 +18,28 @@ use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunService
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
 
+const ACCOUNT_POOL_INITIALIZATION_ATTEMPTS: usize = 8;
+
+pub fn configured_pool(
+    store: &Arc<SqlStore>,
+    mut initialize: impl FnMut(&AccountRegistry, String) -> Result<Option<AccountPool>>,
+) -> Result<(AccountRegistry, Option<Arc<AccountPool>>)> {
+    for _ in 0..ACCOUNT_POOL_INITIALIZATION_ATTEMPTS {
+        let (registry, revision) = store.load_configured_account_registry_revision()?;
+        if registry.accounts().is_empty() {
+            let (_, current_revision) = store.load_configured_account_registry_revision()?;
+            if current_revision == revision {
+                return Ok((registry, None));
+            }
+            continue;
+        }
+        if let Some(pool) = initialize(&registry, revision)? {
+            return Ok((registry, Some(Arc::new(pool))));
+        }
+    }
+    Err(Error::AgentRun { reason: shared_errors::AgentRunError::Persistence })
+}
+
 pub fn initialize_run_services(
     store: Arc<SqlStore>,
     app_data_dir: &Path,
@@ -27,17 +50,15 @@ pub fn initialize_run_services(
     mcp_host: Arc<dyn RunMcpHost>,
     bus: BusService,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
-    let registry = store.load_configured_account_registry()?;
-    let pool = if registry.accounts().is_empty() {
-        None
-    } else {
-        Some(Arc::new(AccountPool::new_durable(
-            &registry,
-            model_accounts(&registry),
+    let (registry, pool) = configured_pool(&store, |registry, revision| {
+        AccountPool::new_durable_at_revision(
+            registry,
+            model_accounts(registry),
             Arc::new(SystemAccountPoolClock),
             Arc::clone(&store),
-        )?))
-    };
+            revision,
+        )
+    })?;
     let launch = RunLaunchConfig::from_host_environment();
     let mut services = if registry.accounts().is_empty() {
         RunServices::new_isolated_no_accounts(

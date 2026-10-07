@@ -136,6 +136,8 @@ fn snapshot_from_registry(
     } else {
         Vec::new()
     };
+    let statuses =
+        if pool_configuration_matches(registry, &statuses) { statuses } else { Vec::new() };
     let mut accounts = Vec::with_capacity(registry.accounts().len());
     let mut probes = Vec::new();
     for profile in registry.accounts() {
@@ -163,6 +165,18 @@ fn snapshot_from_registry(
         },
         probes,
     })
+}
+
+fn pool_configuration_matches(registry: &AccountRegistry, statuses: &[PoolAccountStatus]) -> bool {
+    statuses.len() == registry.accounts().len()
+        && model_accounts(registry).iter().all(|account| {
+            statuses.iter().any(|status| {
+                status.id == account.id
+                    && status.enabled == account.enabled
+                    && status.concurrency_cap == account.concurrency_cap
+                    && status.model_families == account.model_families
+            })
+        })
 }
 
 pub async fn snapshot_with_probe(

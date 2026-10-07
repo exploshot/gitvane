@@ -242,15 +242,35 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
             admit_run(local, store.as_ref(), run_id_value(run_id.clone())?).await?;
             return Err(host_unavailable());
         }
-        RunCommand::Cancel { run_id, .. } | RunCommand::Pause { run_id, .. } => {
+        RunCommand::Cancel { run_id, revision } | RunCommand::Pause { run_id, revision } => {
             let record = admit_run(local, store.as_ref(), run_id_value(run_id.clone())?).await?;
-            if !matches!(&command, RunCommand::Cancel { .. })
-                || record.run.state != RunState::Queued
-                || record.owner_instance_id.is_some()
+            let needs_live_handle = record.run.revision == *revision
+                && matches!(
+                    (&command, record.run.state),
+                    (RunCommand::Pause { .. }, RunState::Running | RunState::Pausing)
+                        | (
+                            RunCommand::Cancel { .. },
+                            RunState::Preparing
+                                | RunState::Running
+                                | RunState::Pausing
+                                | RunState::Cancelling
+                                | RunState::RecoveryBlocked
+                        )
+                );
+            if needs_live_handle
+                || record.run.revision == *revision
+                    && matches!(&command, RunCommand::Cancel { .. })
+                    && record.run.state == RunState::Queued
+                    && record.owner_instance_id.is_some()
             {
                 return Err(host_unavailable());
             }
-            Some(record)
+            if matches!(&command, RunCommand::Cancel { .. }) && record.run.state == RunState::Queued
+            {
+                Some(record)
+            } else {
+                None
+            }
         }
         _ => None,
     };
@@ -293,7 +313,9 @@ pub async fn cancel_headless_queued(
     services: &RunServices,
     revision: u64,
 ) -> Result<AgentRun, Failure> {
-    if record.run.state != RunState::Queued || record.owner_instance_id.is_some() {
+    if record.run.state != RunState::Queued
+        || record.run.revision == revision && record.owner_instance_id.is_some()
+    {
         return Err(host_unavailable());
     }
     let run_id = record.run.run_id;

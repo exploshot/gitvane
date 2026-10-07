@@ -145,7 +145,7 @@ pub(crate) fn conditional() {}
             )
         self.assertGreater(len(names), 0)
         self.assertEqual(len(names), len(set(names)))
-        self.assertIn('local_check_ipc_refuses_without_vm', names)
+        self.assertIn('local_check_ipc_reports_unavailable_without_vm', names)
         self.assertIn('local_check_ipc_records_only_settled_run', names)
         self.assertIn('local_check_ipc_uses_each_preflight_program_once', names)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['ngg'][1])

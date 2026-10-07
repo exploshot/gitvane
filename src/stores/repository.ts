@@ -60,6 +60,8 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[]): Promi
       if (typeof item.error === 'string' && item.state === null
         && (item.unavailableReason === 'missing' || item.unavailableReason === 'invalidRepository' || item.unavailableReason === 'permissionDenied')) {
         results.set(item.path, { worktree, state: null, error: { code: 'worktree', message: WORKTREE_UNAVAILABLE_REASON_COPY[item.unavailableReason] } })
+      } else if (typeof item.error === 'string' && item.state === null && item.unavailableReason == null) {
+        results.set(item.path, { worktree, state: null, error: { code: 'worktree', message: WORKTREE_COPY.unavailable } })
       } else if (isWorktreeState(item.state) && item.state.worktree.path === item.path && item.error === null) {
         results.set(item.path, { worktree, state: item.state, error: null })
       } else {

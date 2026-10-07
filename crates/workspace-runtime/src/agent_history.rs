@@ -211,7 +211,7 @@ impl AgentHistoryService {
                         Ok(has_more) => has_more,
                         Err(error) => {
                             if let Some(generation) = pending_generation {
-                                self.store.finish_pool_history_retention_sweep(
+                                self.store.finish_pending_pool_history_retention_sweep(
                                     generation,
                                     PoolHistoryRetentionSweepStatus::Failed {
                                         reason: error.code().to_owned(),
@@ -222,7 +222,7 @@ impl AgentHistoryService {
                         }
                     };
                     if !has_more && let Some(generation) = pending_generation {
-                        self.store.finish_pool_history_retention_sweep(
+                        self.store.finish_pending_pool_history_retention_sweep(
                             generation,
                             PoolHistoryRetentionSweepStatus::Completed,
                         )?;

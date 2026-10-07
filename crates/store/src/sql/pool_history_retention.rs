@@ -123,6 +123,14 @@ fn sweep_from_row(row: &SettingsRow) -> Result<PoolHistoryRetentionSweepStatus> 
     }
 }
 
+fn sweep_status_fields(status: PoolHistoryRetentionSweepStatus) -> (&'static str, Option<String>) {
+    match status {
+        PoolHistoryRetentionSweepStatus::Pending => (PENDING, None),
+        PoolHistoryRetentionSweepStatus::Completed => (COMPLETED, None),
+        PoolHistoryRetentionSweepStatus::Failed { reason } => (FAILED, Some(reason)),
+    }
+}
+
 fn write_settings_on_connection(
     connection: &mut diesel::SqliteConnection,
     settings: PoolHistoryRetentionSettings,
@@ -199,11 +207,31 @@ impl SqlStore {
         status: PoolHistoryRetentionSweepStatus,
     ) -> Result<()> {
         let generation = i64::try_from(generation).map_err(|_| unavailable())?;
-        let (status, reason) = match status {
-            PoolHistoryRetentionSweepStatus::Pending => (PENDING, None),
-            PoolHistoryRetentionSweepStatus::Completed => (COMPLETED, None),
-            PoolHistoryRetentionSweepStatus::Failed { reason } => (FAILED, Some(reason)),
-        };
+        let (status, reason) = sweep_status_fields(status);
+        self.call_blocking(move |connection| {
+            let changed = diesel::sql_query(
+                "UPDATE pool_history_retention_settings SET sweep_status = ?, sweep_failure_reason = ? WHERE singleton = ? AND sweep_generation = ?",
+            )
+            .bind::<Text, _>(status)
+            .bind::<Nullable<Text>, _>(reason)
+            .bind::<Integer, _>(RECORD_KEY)
+            .bind::<BigInt, _>(generation)
+            .execute(connection)
+            .map_err(|_| unavailable())?;
+            if changed != EXPECTED_SWEEP_ROWS {
+                return Err(unavailable());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn finish_pending_pool_history_retention_sweep(
+        &self,
+        generation: u64,
+        status: PoolHistoryRetentionSweepStatus,
+    ) -> Result<()> {
+        let generation = i64::try_from(generation).map_err(|_| unavailable())?;
+        let (status, reason) = sweep_status_fields(status);
         self.call_blocking(move |connection| {
             diesel::sql_query(
                 "UPDATE pool_history_retention_settings SET sweep_status = ?, sweep_failure_reason = ? WHERE singleton = ? AND sweep_generation = ? AND sweep_status = ?",

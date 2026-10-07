@@ -4526,7 +4526,7 @@ async fn paused_run_cancel_cleans_its_worktree() {
 }
 
 #[tokio::test]
-async fn owned_running_run_cancels_after_repository_admission_disappears() {
+async fn owned_running_run_blocks_recovery_when_publication_cannot_settle() {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         let fixture = live_fixture().await;
         let started = fixture.services.submit(request(&fixture.path)).await.expect("start run");
@@ -4534,15 +4534,15 @@ async fn owned_running_run_cancels_after_repository_admission_disappears() {
         let moved_path = fixture._scratch.path().join("moved-repository");
         std::fs::rename(&fixture.path, &moved_path).expect("remove admitted path");
         assert!(fixture.scope.admit(&fixture.path).is_err());
-        let cancelled = fixture
+        let blocked = fixture
             .services
             .cancel(running.run_id, running.revision)
             .await
             .expect("cancel owned run");
-        assert_eq!(cancelled.state, RunState::Cancelled);
-        assert_eq!(cancelled.disposition, WorktreeDisposition::RetainedUnknown);
+        assert_eq!(blocked.state, RunState::RecoveryBlocked);
+        assert_eq!(blocked.disposition, WorktreeDisposition::RetainedUnknown);
         let persisted = fixture.store.get_agent_run(running.run_id).await.expect("run row");
-        assert_eq!(persisted.run.state, RunState::Cancelled);
+        assert_eq!(persisted.run.state, RunState::RecoveryBlocked);
     })
     .await
     .expect("test operation deadline");

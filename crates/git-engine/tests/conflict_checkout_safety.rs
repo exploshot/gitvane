@@ -41,7 +41,9 @@ fn conflict_resolution_never_reopens_staging_directory_by_path() {
         .items
         .iter()
         .filter_map(|item| match item {
-            syn::Item::Fn(function) if function.sig.ident == "resolve_merge_conflicts" => {
+            syn::Item::Fn(function)
+                if function.sig.ident == "resolve_merge_conflicts_with_root" =>
+            {
                 Some(function)
             }
             _ => None,

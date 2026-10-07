@@ -669,7 +669,7 @@ fn temporary_worktree(
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(&branch));
     repo.worktree(&name, &path, Some(&options)).map_err(|error| git_err(OPERATION, error))?;
-    let opened = match crate::repository::open_repository_worktree(&path, OPERATION) {
+    let opened = match crate::repository::open_admitted_linked_worktree(&path, OPERATION) {
         Ok(opened) => opened,
         Err(error) => {
             prune_temporary(repo, &name)?;
@@ -972,7 +972,7 @@ fn rebase(
             environment,
         )?;
         if let Some(pause) = execution.pause {
-            let sequencer = crate::repository::open_repository_worktree(
+            let sequencer = crate::rebase::open_sequencer_repository(
                 Path::new(&pause.sequencer_path),
                 OPERATION,
             )?;

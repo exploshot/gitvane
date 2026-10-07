@@ -1,10 +1,11 @@
 use git2::{BranchType, ErrorCode, Oid};
 use shared_errors::Error;
 use shared_types::{BranchFastForwardOutcome, BranchFastForwardRequest};
+use std::path::Path;
 
 use crate::branch_fast_forward_tip::{STALE_BRANCH, confirm_up_to_date};
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
-use crate::repository::{git_err, open_repository};
+use crate::repository::{git_err, open_admitted_linked_worktree, open_repository};
 use crate::validation::{local_branch_name_is_valid, repository_operation_in_progress};
 use crate::worktrees::list_worktrees;
 
@@ -133,7 +134,7 @@ fn refuse_occupied_worktree(repo_path: &str, branch_name: &str) -> Result<(), Er
 }
 
 fn unborn_main_head_points_elsewhere(path: &str, branch_name: &str) -> Result<bool, Error> {
-    let repo = open_repository(path).map_err(|error| {
+    let repo = open_admitted_linked_worktree(Path::new(path), OPERATION).map_err(|error| {
         refused(branch_name, &format!("{UNKNOWN_WORKTREE_HEAD}: {path}: {error}"))
     })?;
     if repo.is_worktree() {

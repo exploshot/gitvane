@@ -8,6 +8,7 @@ const DIRECT_REF: &str = "refs/heads/direct";
 const SYMBOLIC_REF: &str = "refs/heads/symbolic";
 const MISSING_REF: &str = "refs/heads/missing";
 const OPERATION: &str = "test_observe_ref";
+const EXPECTED_BOUND_WORKTREE_COUNT: usize = 2;
 
 #[test]
 fn discovery_across_filesystem_accepts_git_boolean_values() {
@@ -101,4 +102,46 @@ fn bound_repository_admits_registered_linked_worktree() {
     })
     .expect("registered worktree");
     assert_eq!(opened.workdir(), Some(linked.as_path()));
+    let linked_handle = repository.find_worktree("linked").expect("linked handle");
+    let reopened = with_repository_binding(&checkout, &admitted, || {
+        super::open_repository_from_worktree(&linked_handle, OPERATION)
+    })
+    .expect("registered worktree handle");
+    assert_eq!(reopened.workdir(), Some(linked.as_path()));
+    let listed = with_repository_binding(&checkout, &admitted, || {
+        crate::worktrees::list_worktrees(checkout.to_str().expect("checkout path"))
+    })
+    .expect("bound worktree listing");
+    assert_eq!(listed.len(), EXPECTED_BOUND_WORKTREE_COUNT);
+    assert!(listed.iter().all(|record| record.unavailable_reason.is_none()));
+    let state = with_repository_binding(&checkout, &admitted, || {
+        crate::worktrees::get_worktree_state(
+            checkout.to_str().expect("checkout path"),
+            linked.to_str().expect("linked path"),
+        )
+    })
+    .expect("bound linked worktree state");
+    assert!(state.worktree.unavailable_reason.is_none());
+    let linked_repo = git2::Repository::open(&linked).expect("linked repository");
+    let linked_metadata = repository_directories(&linked_repo).expect("linked metadata");
+    let listed_from_linked = with_repository_binding(&linked, &linked_metadata, || {
+        crate::worktrees::list_worktrees(linked.to_str().expect("linked path"))
+    })
+    .expect("bound listing from linked worktree");
+    assert_eq!(listed_from_linked.len(), EXPECTED_BOUND_WORKTREE_COUNT);
+    assert!(listed_from_linked.iter().all(|record| record.unavailable_reason.is_none()));
+    let main_state = with_repository_binding(&linked, &linked_metadata, || {
+        crate::worktrees::get_worktree_state(
+            linked.to_str().expect("linked path"),
+            checkout.to_str().expect("checkout path"),
+        )
+    })
+    .expect("bound main worktree state");
+    assert!(main_state.worktree.unavailable_reason.is_none());
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(&linked, &alias).expect("worktree alias");
+    let mismatch = with_repository_binding(&checkout, &admitted, || {
+        super::open_admitted_linked_worktree(&alias, OPERATION)
+    });
+    assert!(matches!(mismatch, Err(Error::Validation { .. })));
 }

@@ -92,7 +92,7 @@ fn conflict_hunks_read_from_a_checked_handle() {
 
 #[test]
 fn conflict_deletion_uses_a_checked_parent_handle() {
-    let resolver = calls_in("resolve_merge_conflicts");
+    let resolver = calls_in("resolve_merge_conflicts_with_root");
     let remover = calls_in("remove_conflict_path");
     let parent = calls_in("conflict_parent");
     let anchored = calls_in("anchored_conflict_parent");

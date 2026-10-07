@@ -394,8 +394,7 @@ fn create_sequencer_directory(
                 )
                 .sync_all()
                 .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-                let repository =
-                    crate::repository::open_repository_worktree(&path, REBASE_EXECUTE_STEP)?;
+                let repository = open_sequencer_repository(&path, REBASE_EXECUTE_STEP)?;
                 return Ok((path, directory, token, repository));
             }
             Err(rustix::io::Errno::EXIST) => {}
@@ -707,7 +706,7 @@ fn execute_plan_registered(
     }
     let sequencer = SequencerRepository::new(source, upstream, &session)?;
     let path = sequencer.retain_for_pause(source)?;
-    let repository = open_repository(path_to_str(&path)?)?;
+    let repository = open_sequencer_repository(&path, REBASE_EXECUTE_STEP)?;
     let operation_lock = lock_session(&repository)?;
     let result = run_session(source, &repository, &path, &mut session, environment);
     let safe_refusal = matches!(result, Err(SessionFailure::SafeRefusal(_)));
@@ -762,7 +761,7 @@ fn continue_registered(
     environment: GitEnvironmentPolicy,
 ) -> Result<RebaseExecution, Error> {
     let path = validate_sequencer_path(source, &pause.sequencer_path)?;
-    let repository = open_repository(path_to_str(&path)?)?;
+    let repository = open_sequencer_repository(&path, REBASE_EXECUTE_STEP)?;
     let initial = read_rebase_session(&repository)?;
     validate_rebase_session(source, &repository, &pause, &initial)?;
     let operation_lock = lock_session(&repository)?;
@@ -977,7 +976,7 @@ fn cleanup_registered(source: &Repository, pause: &RebasePause) -> Result<(), Er
         register_recovery(source, &path)?;
     }
     read_recovery_registration(source, &directory.join(registration_name(&path)?))?;
-    let repository = open_repository(path_to_str(&path)?)?;
+    let repository = open_sequencer_repository(&path, REBASE_EXECUTE_STEP)?;
     let operation_lock = lock_session(&repository)?;
     match read_rebase_session(&repository) {
         Ok(session) => validate_rebase_session(source, &repository, pause, &session)?,
@@ -1514,7 +1513,7 @@ pub fn abort_rebase(repo_path: &str, pause: RebasePause) -> Result<RebaseRecover
 
 fn abort_registered(source: &Repository, pause: RebasePause) -> Result<RebaseRecovery, Error> {
     let path = validate_sequencer_path(source, &pause.sequencer_path)?;
-    let repository = open_repository(path_to_str(&path)?)?;
+    let repository = open_sequencer_repository(&path, REBASE_EXECUTE_STEP)?;
     let initial = read_rebase_session(&repository)?;
     validate_rebase_session(source, &repository, &pause, &initial)?;
     let operation_lock = lock_session(&repository)?;
@@ -2029,18 +2028,24 @@ fn validate_sequencer_in_root(sequencer_path: &Path, root: &Path) -> Result<Path
     if marker != SEQUENCER_MARKER_CONTENT {
         return Err(invalid_sequencer_path());
     }
-    let repository =
-        crate::repository::open_repository_worktree(&sequencer_path, OPEN_SEQUENCER_OPERATION)
-            .map_err(|_| invalid_sequencer_path())?;
-    if canonical_repository_path(&repository)? != git_directory {
+    open_sequencer_repository(&sequencer_path, OPEN_SEQUENCER_OPERATION)
+        .map_err(|_| invalid_sequencer_path())?;
+    Ok(sequencer_path)
+}
+
+pub(crate) fn open_sequencer_repository(
+    path: &Path,
+    operation: &'static str,
+) -> Result<Repository, Error> {
+    let repository = crate::repository::open_repository_directory(path, operation)?;
+    if canonical_repository_path(&repository)? != path.join(SEQUENCER_GIT_DIRECTORY) {
         return Err(invalid_sequencer_path());
     }
     let workdir = repository.workdir().ok_or_else(invalid_sequencer_path)?;
-    let workdir = workdir.canonicalize().map_err(|_| invalid_sequencer_path())?;
-    if workdir != sequencer_path {
+    if workdir.canonicalize().map_err(|_| invalid_sequencer_path())? != path {
         return Err(invalid_sequencer_path());
     }
-    Ok(sequencer_path)
+    Ok(repository)
 }
 
 fn invalid_sequencer_path() -> Error {

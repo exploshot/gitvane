@@ -164,6 +164,7 @@ fn accepted_conflict_writes_the_pinned_worktree() {
 fn pinned_resolution_rejects_an_unrelated_directory() {
     let (root, _operation, _source_path, _alias) = linked_conflict_fixture();
     let paused_path = root.path().join("paused-worktree");
+    let original = std::fs::read(paused_path.join(CONFLICT_FILE)).expect("original paused content");
     let foreign_path = root.path().join("foreign");
     let foreign = Repository::init(&foreign_path).expect("foreign repository");
     commit_file(&foreign, &foreign_path.join(CONFLICT_FILE), FOREIGN_CONTENT, "HEAD");
@@ -180,10 +181,7 @@ fn pinned_resolution_rejects_an_unrelated_directory() {
         ),
         Err(Error::Validation { .. })
     ));
-    assert_eq!(
-        std::fs::read_to_string(paused_path.join(CONFLICT_FILE)).expect("paused content"),
-        OURS_CONTENT
-    );
+    assert_eq!(std::fs::read(paused_path.join(CONFLICT_FILE)).expect("paused content"), original);
     assert_eq!(
         std::fs::read_to_string(foreign_path.join(CONFLICT_FILE)).expect("foreign content"),
         FOREIGN_CONTENT
@@ -205,6 +203,7 @@ fn swapping_paused_directory_after_alias_validation_refuses_foreign_resolution()
         }],
     };
     let paused_path = root.path().join("paused-worktree");
+    let original = std::fs::read(paused_path.join(CONFLICT_FILE)).expect("original paused content");
     let moved_path = root.path().join("moved-paused-worktree");
     let result = verified.accept_with(&bundle, proposal, true, |path, pin, resolutions| {
         std::fs::rename(&paused_path, &moved_path).expect("move paused worktree");
@@ -223,10 +222,7 @@ fn swapping_paused_directory_after_alias_validation_refuses_foreign_resolution()
             .expect("foreign content"),
         FOREIGN_CONTENT
     );
-    assert_eq!(
-        std::fs::read_to_string(moved_path.join(CONFLICT_FILE)).expect("paused content"),
-        OURS_CONTENT
-    );
+    assert_eq!(std::fs::read(moved_path.join(CONFLICT_FILE)).expect("paused content"), original);
 }
 
 #[cfg(unix)]

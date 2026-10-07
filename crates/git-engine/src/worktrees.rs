@@ -25,7 +25,7 @@ use crate::{
     consequences::MAX_CONSEQUENCE_ENTRIES,
     git_environment::{GitEnvironmentPolicy, select_repository_location_without_selection},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
-    repository::{git_err, open_repository},
+    repository::{git_err, open_admitted_linked_worktree, open_repository, with_admitted_worktree},
     status::{get_repository_status, worktree_ignored_path_count},
     validation::{local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
@@ -1225,7 +1225,8 @@ pub fn remove_worktree(
         return Err(Error::WorktreeRemoveDirty { worktree_path: worktree_path.to_string() });
     }
     if checkout_exists && force < FORCE_OVERRIDE_DIRTY {
-        let linked = open_repository(&state.worktree.path)?;
+        let linked =
+            open_admitted_linked_worktree(Path::new(&state.worktree.path), REMOVE_OPERATION)?;
         let count = worktree_ignored_path_count(&linked)?;
         if count > 0 {
             return Err(Error::WorktreeRemoveIgnored {
@@ -1381,7 +1382,7 @@ pub fn preview_worktree_removal_with_branch(
 }
 
 fn bounded_worktree_status_paths(worktree_path: &str) -> Result<(Vec<String>, bool), Error> {
-    let repo = open_repository(worktree_path)?;
+    let repo = open_admitted_linked_worktree(Path::new(worktree_path), PREVIEW_OPERATION)?;
     let mut options = StatusOptions::new();
     options
         .include_untracked(true)
@@ -1490,7 +1491,9 @@ pub fn get_worktree_states(
                             if missing {
                                 Ok(unavailable_status())
                             } else {
-                                get_repository_status(path)
+                                with_admitted_worktree(Path::new(path), STATE_OPERATION, || {
+                                    get_repository_status(path)
+                                })
                             }
                         })
                     };
@@ -1649,7 +1652,8 @@ fn worktree_state(repo: &Repository, worktree: &GitWorktree) -> Result<WorktreeS
         return Ok(WorktreeState { worktree: record, is_current, status: unavailable_status() });
     }
     let path = path_as_string(worktree_path, STATE_OPERATION)?;
-    let status = get_repository_status(&path)?;
+    let status =
+        with_admitted_worktree(Path::new(&path), STATE_OPERATION, || get_repository_status(&path))?;
 
     Ok(WorktreeState { worktree: record, is_current, status })
 }
@@ -1706,7 +1710,7 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
         Some(worktree_unavailable_reason(worktree.path()))
     } else {
         let path = path_as_string(worktree.path(), STATE_OPERATION)?;
-        match open_repository(&path) {
+        match open_admitted_linked_worktree(worktree.path(), STATE_OPERATION) {
             Ok(_) => None,
             Err(
                 error @ (Error::Repo { .. }
@@ -1754,7 +1758,8 @@ fn repository_worktree_state(repo: &Repository, is_current: bool) -> Result<Work
         &canonicalize_path(&repository_workdir(repo)?, STATE_OPERATION)?,
         STATE_OPERATION,
     )?;
-    let status = get_repository_status(&path)?;
+    let status =
+        with_admitted_worktree(Path::new(&path), STATE_OPERATION, || get_repository_status(&path))?;
 
     Ok(WorktreeState { worktree: repository_worktree_record(repo)?, is_current, status })
 }
@@ -2229,7 +2234,8 @@ fn worktree_removal_blockers(
         blockers.push(ConsequenceBlocker::WorktreeLocked);
     }
     if force < FORCE_OVERRIDE_DIRTY {
-        let linked = open_repository(&state.worktree.path)?;
+        let linked =
+            open_admitted_linked_worktree(Path::new(&state.worktree.path), STATE_OPERATION)?;
         if !state.status.entries.is_empty() || worktree_ignored_path_count(&linked)? > 0 {
             blockers.push(ConsequenceBlocker::DirtyWorktree);
         }

@@ -147,6 +147,31 @@ fn mcp_file_inputs_require_regular_files_in_the_granted_repository() {
     assert_eq!(std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(), "one\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn mcp_file_inputs_reject_symlinks_within_the_granted_repository() {
+    let fixture = common::repository();
+    let patch = "diff --git a/tracked.txt b/tracked.txt\n--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1,2 @@\n one\n+linked\n";
+    let directory = fixture.path.join("input-directory");
+    std::fs::create_dir(&directory).unwrap();
+    let input = directory.join("input.patch");
+    std::fs::write(&input, patch).unwrap();
+    let file_link = fixture.path.join("input-link.patch");
+    std::os::unix::fs::symlink(&input, &file_link).unwrap();
+    let directory_link = fixture.path.join("input-link-directory");
+    std::os::unix::fs::symlink(&directory, &directory_link).unwrap();
+    let mut server = Server::start(&fixture.path);
+    for (id, path) in [(107, file_link), (108, directory_link.join("input.patch"))] {
+        let reply = server.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "git.patch.apply", "arguments": {"input_file": path, "yes": true}}
+        }));
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+    }
+    assert_eq!(std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(), "one\n");
+}
+
 struct Server {
     child: Child,
     input: ChildStdin,

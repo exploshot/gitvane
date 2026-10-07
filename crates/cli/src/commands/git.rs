@@ -3,6 +3,8 @@ use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
+use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::io::Errno;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
@@ -11,7 +13,7 @@ use shared_types::{
     PatchApplyRequest, RebasePause, RebasePlan, WorkingFileRead, WorkingFileSaveRequest,
 };
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -266,52 +268,15 @@ fn read_input(
             read_bounded(std::io::stdin().lock(), limit)?
         }
         (None, Some(path)) => {
-            let path = if mcp_input_scope {
-                let root = target.local()?.path();
-                let canonical = path.canonicalize().map_err(|error| Error::Repo {
-                    operation: INPUT_OPERATION,
-                    path: Some(path),
-                    detail: error.to_string(),
-                })?;
-                if !canonical.starts_with(root) {
-                    return Err(
-                        Error::Validation { reason: MCP_INPUT_OUTSIDE_GRANT.to_owned() }.into()
-                    );
-                }
-                if !canonical
-                    .metadata()
-                    .map_err(|error| Error::Repo {
-                        operation: INPUT_OPERATION,
-                        path: Some(canonical.clone()),
-                        detail: error.to_string(),
-                    })?
-                    .is_file()
-                {
-                    return Err(
-                        Error::Validation { reason: MCP_INPUT_NOT_REGULAR.to_owned() }.into()
-                    );
-                }
-                canonical
+            let source = if mcp_input_scope {
+                open_mcp_input(&path, target)?
             } else {
-                path
+                std::fs::File::open(&path).map_err(|error| Error::Repo {
+                    operation: INPUT_OPERATION,
+                    path: Some(path.clone()),
+                    detail: error.to_string(),
+                })?
             };
-            let source = std::fs::File::open(&path).map_err(|error| Error::Repo {
-                operation: INPUT_OPERATION,
-                path: Some(path.clone()),
-                detail: error.to_string(),
-            })?;
-            if mcp_input_scope
-                && !source
-                    .metadata()
-                    .map_err(|error| Error::Repo {
-                        operation: INPUT_OPERATION,
-                        path: Some(path),
-                        detail: error.to_string(),
-                    })?
-                    .is_file()
-            {
-                return Err(Error::Validation { reason: MCP_INPUT_NOT_REGULAR.to_owned() }.into());
-            }
             read_bounded(source, limit)?
         }
         _ => return Err(Error::Validation { reason: INVALID_JSON.to_owned() }.into()),
@@ -320,6 +285,96 @@ fn read_input(
         return Err(Error::Validation { reason: INPUT_TOO_LARGE.to_owned() }.into());
     }
     Ok(text)
+}
+
+fn open_mcp_input(path: &Path, target: &Target) -> Result<std::fs::File, Failure> {
+    let local = target.local()?;
+    let root = local.path();
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|error| Error::Repo {
+                operation: INPUT_OPERATION,
+                path: None,
+                detail: error.to_string(),
+            })?
+            .join(path)
+    };
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                normalized.push(component.as_os_str());
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+        }
+    }
+    let relative = normalized
+        .strip_prefix(root)
+        .map_err(|_| Error::Validation { reason: MCP_INPUT_OUTSIDE_GRANT.to_owned() })?;
+    if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
+        return Err(Error::Validation { reason: MCP_INPUT_OUTSIDE_GRANT.to_owned() }.into());
+    }
+    let file_name = relative
+        .file_name()
+        .ok_or_else(|| Error::Validation { reason: MCP_INPUT_NOT_REGULAR.to_owned() })?;
+    let admission = local.admission()?;
+    let directory_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let directory = open(root, directory_flags, Mode::empty())
+        .map_err(|error| mcp_input_open_error(error, root.to_path_buf()))?;
+    let mut directory = std::fs::File::from(directory);
+    if !admission.matches_directory(&directory)? {
+        return Err(Error::Validation { reason: MCP_INPUT_OUTSIDE_GRANT.to_owned() }.into());
+    }
+    let mut opened_path = root.to_path_buf();
+    for component in relative.parent().into_iter().flat_map(Path::components) {
+        let Component::Normal(name) = component else {
+            return Err(Error::Validation { reason: MCP_INPUT_OUTSIDE_GRANT.to_owned() }.into());
+        };
+        opened_path.push(name);
+        directory = std::fs::File::from(
+            openat(&directory, name, directory_flags, Mode::empty())
+                .map_err(|error| mcp_input_open_error(error, opened_path.clone()))?,
+        );
+    }
+    opened_path.push(file_name);
+    let source = std::fs::File::from(
+        openat(
+            &directory,
+            file_name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|error| mcp_input_open_error(error, opened_path.clone()))?,
+    );
+    if !source
+        .metadata()
+        .map_err(|error| Error::Repo {
+            operation: INPUT_OPERATION,
+            path: Some(opened_path),
+            detail: error.to_string(),
+        })?
+        .is_file()
+    {
+        return Err(Error::Validation { reason: MCP_INPUT_NOT_REGULAR.to_owned() }.into());
+    }
+    Ok(source)
+}
+
+fn mcp_input_open_error(error: Errno, path: PathBuf) -> Failure {
+    match error {
+        Errno::LOOP | Errno::NOTDIR => {
+            Error::Validation { reason: MCP_INPUT_OUTSIDE_GRANT.to_owned() }.into()
+        }
+        _ => {
+            Error::Repo { operation: INPUT_OPERATION, path: Some(path), detail: error.to_string() }
+                .into()
+        }
+    }
 }
 
 fn read_bounded(source: impl Read, limit: usize) -> Result<String, Failure> {

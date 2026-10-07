@@ -67,7 +67,7 @@ async fn gv_branch_hygiene_report_can_remove_branch_through_daemon_target() {
     let report = branch::run(
         BranchCommand::Hygiene {
             command: None,
-            base: "HEAD".to_owned(),
+            base: Some("HEAD".to_owned()),
             cleanup: false,
             dry_run: false,
         },
@@ -91,7 +91,7 @@ async fn gv_branch_hygiene_report_can_remove_branch_through_daemon_target() {
                 request,
                 yes: true,
             }),
-            base: "HEAD".to_owned(),
+            base: None,
             cleanup: false,
             dry_run: false,
         },

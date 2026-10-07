@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import signal
 import socket
 import subprocess
@@ -224,6 +225,90 @@ class AutoFastTests(unittest.TestCase):
     def fake_calls(self, state):
         return [json.loads(line) for line in (state / 'calls.jsonl').read_text().splitlines()]
 
+    def fast_recipe(self, release):
+        makefile = (FULL_SOURCE.parents[2] / 'Makefile').read_text()
+        self.assertIn('test-e2e-auto-fast: export E2E_APP_BINARY', makefile)
+        lines = makefile.splitlines(keepends=True)
+        start = lines.index('test-e2e-auto-fast: gate-lock-acquire\n') + 1
+        recipe_lines = []
+        for line in lines[start:]:
+            if not line.startswith('\t'):
+                break
+            recipe_lines.append(line[1:])
+        self.assertGreater(len(recipe_lines), 0)
+        recipe = ''.join(recipe_lines).lstrip('@')
+        self.assertNotIn('$(E2E_APP_BINARY)', recipe)
+        return recipe.replace('$(MAKE) --no-print-directory gate-lock-release', shlex.quote(str(release))).replace('$$', '$')
+
+    def fake_fast_recipe(self, directory):
+        root = Path(directory)
+        state = root / 'state'
+        state.mkdir()
+        fixture = root / 'dist' / 'e2e' / 'e2e_fixtures'
+        fixture.parent.mkdir(parents=True)
+        fixture.write_text('')
+        fixture.chmod(0o700)
+        binary = root / 'bin' / 'python3'
+        binary.parent.mkdir()
+        binary.write_text(f'''#!{sys.executable}
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+state = Path('state')
+(state / 'path').write_text(sys.argv[sys.argv.index('--app-binary') + 1])
+(state / 'context').write_text(os.environ['DOCKER_CONTEXT'])
+(state / 'docker_host').write_text(str('DOCKER_HOST' in os.environ))
+
+def stop(signum, frame):
+    (state / 'received').write_text(str(signum))
+    time.sleep(0.2)
+    (state / 'cleaned').write_text('done')
+    sys.exit(128 + signum)
+
+for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(signum, stop)
+(state / 'ready').write_text('ready')
+if os.environ.get('RECIPE_RUNNER_MODE') == 'finish':
+    (state / 'cleaned').write_text('done')
+else:
+    while True:
+        time.sleep(0.1)
+''')
+        binary.chmod(0o700)
+        release = root / 'bin' / 'release'
+        release.write_text('#!/bin/sh\ntest -e state/cleaned || touch state/released_early\ntouch state/released\n')
+        release.chmod(0o700)
+        return state, release, binary.parent
+
+    def test_auto_fast_completes_both_scales_under_60_seconds(self):
+        app_name = os.environ.get('E2E_APP_BINARY')
+        if not app_name:
+            self.skipTest('E2E_APP_BINARY is required for the live IPC acceptance run')
+        fixture = Path(os.environ.get('E2E_FIXTURE_BINARY',
+                                      str(FULL_SOURCE.parents[2] / 'dist/e2e/e2e_fixtures')))
+        environment = dict(os.environ, DOCKER_CONTEXT=auto_fast_full.LOCAL_DOCKER_CONTEXT)
+        environment.pop('DOCKER_HOST', None)
+        started = time.monotonic()
+        with patch.dict(os.environ, environment, clear=True):
+            result = auto_fast_full.run_fast(fixture.resolve(), Path(app_name).resolve())
+        elapsed = time.monotonic() - started
+        self.assertEqual(set(result['manifests']), set(auto_fast.EXPECTED_FIXTURES))
+        self.assertEqual(len(result['manifests']), len(auto_fast.EXPECTED_FIXTURES))
+        for scale, expected in auto_fast.EXPECTED_FIXTURES.items():
+            manifest = result['manifests'][scale]
+            self.assertEqual(manifest['scale'], scale)
+            self.assertGreater(manifest['commits'], 0)
+            self.assertEqual({key: manifest[key] for key in expected}, expected)
+        self.assertEqual(result['ui']['selected'], list(auto_fast.EXPECTED_FIXTURES))
+        self.assertLess(result['elapsedSeconds'], auto_fast_full.RUNTIME_BUDGET_SECONDS)
+        self.assertLess(elapsed, auto_fast_full.RUNTIME_BUDGET_SECONDS)
+        self.assertEqual(result['orphans'], [])
+        self.assertEqual(auto_fast_full.audit_container(
+            result['containerName'], time.monotonic() + auto_fast_full.COMMAND_LIMIT_SECONDS), [])
+
     def test_fake_driver_validates_git_fixtures_budget_and_orphan_audit(self):
         with tempfile.TemporaryDirectory() as directory:
             environment, fixture, app, state = self.fake_runner(directory)
@@ -341,6 +426,58 @@ class AutoFastTests(unittest.TestCase):
         makefile = (FULL_SOURCE.parents[2] / 'Makefile').read_text()
         self.assertIn('env -u DOCKER_HOST DOCKER_CONTEXT=default python3 tools/e2e/auto_fast_full.py', makefile)
 
+    def test_make_fast_target_quotes_app_binary_from_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state, release, bin_directory = self.fake_fast_recipe(directory)
+            app = root / 'app"$(touch injected)"'
+            app.write_text('')
+            app.chmod(0o700)
+            environment = dict(os.environ, PATH=f'{bin_directory}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
+                               E2E_APP_BINARY=str(app), RECIPE_RUNNER_MODE='finish', DOCKER_HOST='unsafe')
+            result = subprocess.run(['bash', '-eu', '-o', 'pipefail', '-c', self.fast_recipe(release)],
+                                    cwd=root, env=environment, capture_output=True, text=True,
+                                    timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((state / 'path').read_text(), str(app))
+            self.assertEqual((state / 'context').read_text(), 'default')
+            self.assertEqual((state / 'docker_host').read_text(), 'False')
+            self.assertFalse((root / 'injected').exists())
+            self.assertTrue((state / 'released').exists())
+            self.assertFalse((state / 'released_early').exists())
+
+    def test_make_fast_target_signals_runner_waits_then_releases_lock(self):
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signum=signum), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                state, release, bin_directory = self.fake_fast_recipe(directory)
+                app = root / 'app'
+                app.write_text('')
+                app.chmod(0o700)
+                environment = dict(os.environ, PATH=f'{bin_directory}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
+                                   E2E_APP_BINARY=str(app))
+                process = subprocess.Popen(
+                    ['bash', '-eu', '-o', 'pipefail', '-c', self.fast_recipe(release)],
+                    cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, start_new_session=True,
+                )
+                try:
+                    deadline = time.monotonic() + SIGNAL_TEST_TIMEOUT_SECONDS
+                    while not (state / 'ready').exists() and process.poll() is None and time.monotonic() < deadline:
+                        time.sleep(SIGNAL_TEST_POLL_SECONDS)
+                    self.assertTrue((state / 'ready').exists())
+                    process.send_signal(signum)
+                    process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
+                    self.assertEqual(process.returncode, auto_fast_full.SIGNAL_EXIT_BASE + signum)
+                    self.assertEqual((state / 'received').read_text(), str(signum))
+                    self.assertTrue((state / 'cleaned').exists())
+                    self.assertTrue((state / 'released').exists())
+                    self.assertFalse((state / 'released_early').exists())
+                finally:
+                    if process.poll() is None:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
+
     def test_cleanup_classifies_missing_container_and_removal_failure(self):
         name = 'gitvane-e2e-012345abcdef'
         missing = SimpleNamespace(returncode=1, stderr=f'Error response from daemon: No such container: {name}')
@@ -362,10 +499,10 @@ class AutoFastTests(unittest.TestCase):
             for call in fixture_calls:
                 self.assertIn('IdentitiesOnly=yes', call['args'])
 
-    def test_sigterm_interrupts_blocking_commands_and_audits_cleanup(self):
-        for blocked in ('docker', 'small'):
-            with self.subTest(blocked=blocked):
-                with tempfile.TemporaryDirectory() as directory:
+    def test_sigint_sigterm_and_sighup_interrupt_blocking_commands_and_audit_cleanup(self):
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            for blocked in ('docker', 'small'):
+                with self.subTest(signum=signum, blocked=blocked), tempfile.TemporaryDirectory() as directory:
                     environment, fixture, app, state = self.fake_runner(directory, blocked)
                     process = subprocess.Popen(
                         [sys.executable, str(FULL_SOURCE), '--fixture-bin', str(fixture),
@@ -378,10 +515,10 @@ class AutoFastTests(unittest.TestCase):
                             time.sleep(SIGNAL_TEST_POLL_SECONDS)
                         self.assertTrue((state / 'blocked').exists())
                         started = time.monotonic()
-                        process.send_signal(signal.SIGTERM)
+                        process.send_signal(signum)
                         process.communicate(timeout=SIGNAL_TEST_TIMEOUT_SECONDS)
                         self.assertLess(time.monotonic() - started, SIGNAL_TEST_TIMEOUT_SECONDS)
-                        self.assertEqual(process.returncode, auto_fast_full.SIGNAL_EXIT_BASE + signal.SIGTERM)
+                        self.assertEqual(process.returncode, auto_fast_full.SIGNAL_EXIT_BASE + signum)
                         calls = self.fake_calls(state)
                         self.assertEqual(len([call for call in calls if call['tool'] == 'docker'
                                               and call['args'][0] == 'rm']), 1)
@@ -499,10 +636,15 @@ class AutoFastTests(unittest.TestCase):
             listener.bind(('127.0.0.1', 0))
             port = listener.getsockname()[1]
         bridge = SimpleNamespace(HOST='127.0.0.1', PORT=port)
-        with auto_fast_full.bridge_ownership(bridge):
-            with self.assertRaisesRegex(RuntimeError, 'owned by another run'):
+        with tempfile.TemporaryDirectory() as directory:
+            first = Path(directory) / 'first'
+            second = Path(directory) / 'second'
+            with patch.object(auto_fast_full, 'REPOSITORY', first):
                 with auto_fast_full.bridge_ownership(bridge):
-                    self.fail('second run acquired the bridge')
+                    with patch.object(auto_fast_full, 'REPOSITORY', second):
+                        with self.assertRaisesRegex(RuntimeError, 'owned by another run'):
+                            with auto_fast_full.bridge_ownership(bridge):
+                                self.fail('second worktree acquired the bridge')
 
     def test_sigterm_routes_through_container_cleanup_and_audit(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -607,26 +749,27 @@ class AutoFastTests(unittest.TestCase):
                          [['docker', 'rm'], ['docker', 'ps']])
         connection.close.assert_called_once()
 
-    def test_sigterm_during_app_launch_stops_started_process(self):
-        with tempfile.TemporaryDirectory() as directory:
-            bridge, connection, driver = self.fake_bridge()
-            process = Mock()
+    def test_sigint_sigterm_and_sighup_during_app_launch_stop_started_process(self):
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signum=signum), tempfile.TemporaryDirectory() as directory:
+                bridge, connection, driver = self.fake_bridge()
+                process = Mock()
 
-            def launch(*args, **kwargs):
-                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
-                return process
+                def launch(*args, **kwargs):
+                    signal.getsignal(signum)(signum, None)
+                    return process
 
-            with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
-                with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
-                    with patch.object(auto_fast_full.subprocess, 'Popen', side_effect=launch):
-                        with patch.object(auto_fast_full, 'stop_app') as stop:
-                            with self.assertRaises(SystemExit) as exited:
-                                with auto_fast_full.termination_cleanup() as termination:
-                                    auto_fast_full.run_ui(Path('/tmp/app'), Path(directory), 49152,
-                                                          time.monotonic() + 1, termination)
-            self.assertEqual(exited.exception.code, auto_fast_full.SIGNAL_EXIT_BASE + signal.SIGTERM)
-            stop.assert_called_once_with(process)
-            connection.close.assert_not_called()
+                with patch.object(auto_fast_full.auto_scale_ui, 'load_bridge', return_value=bridge):
+                    with patch.object(auto_fast_full.auto_scale_ui, 'rotate_private_token', return_value='a' * 64):
+                        with patch.object(auto_fast_full.subprocess, 'Popen', side_effect=launch):
+                            with patch.object(auto_fast_full, 'stop_app') as stop:
+                                with self.assertRaises(SystemExit) as exited:
+                                    with auto_fast_full.termination_cleanup() as termination:
+                                        auto_fast_full.run_ui(Path('/tmp/app'), Path(directory), 49152,
+                                                              time.monotonic() + 1, termination)
+                self.assertEqual(exited.exception.code, auto_fast_full.SIGNAL_EXIT_BASE + signum)
+                stop.assert_called_once_with(process)
+                connection.close.assert_not_called()
 
     def test_stop_app_accepts_group_exit_before_final_kill(self):
         process = Mock(pid=42)

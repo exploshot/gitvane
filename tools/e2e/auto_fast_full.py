@@ -77,7 +77,8 @@ def configure_app_ssh(home):
 
 @contextmanager
 def bridge_ownership(bridge):
-    digest = hashlib.sha256(str(REPOSITORY).encode('utf8')).hexdigest()
+    endpoint = f'{bridge.HOST}:{bridge.PORT}'
+    digest = hashlib.sha256(endpoint.encode('utf8')).hexdigest()
     lock = Path(tempfile.gettempdir()) / f'gitvane-e2e-fast-{digest}.lock'
     descriptor = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
@@ -100,14 +101,17 @@ def bridge_ownership(bridge):
 
 @contextmanager
 def termination_cleanup():
-    previous = signal.getsignal(signal.SIGTERM)
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    previous = {signum: signal.getsignal(signum) for signum in signals}
     termination = Termination()
 
-    signal.signal(signal.SIGTERM, termination.handle)
+    for signum in signals:
+        signal.signal(signum, termination.handle)
     try:
         yield termination
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        for signum in signals:
+            signal.signal(signum, previous[signum])
     termination.raise_if_pending()
 
 

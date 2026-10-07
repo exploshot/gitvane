@@ -2524,4 +2524,34 @@ describe('stack QA regressions', () => {
     expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
   })
 
+  it('tracks a reconciliation retry from failure through its pending request', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.reconcileStack.mockResolvedValueOnce(ipcFailure())
+    const { wrapper, store, tasks } = panel(liveTips([stack]))
+    await flushPromises()
+    expect(store.stateFor(repoPath).reconciliationErrors[stack.id]?.message).toBe(RAW_IPC_MESSAGE)
+    expect(tasks.tasks.filter(task => task.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(0)
+    expect(tasks.failures.filter(failure => failure.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(1)
+
+    let finish!: (value: ReturnType<typeof ok>) => void
+    mockCommands.reconcileStack.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const begin = vi.spyOn(tasks, 'begin')
+    const retry = store.reconcile(repoPath, stack)
+    expect(mockCommands.reconcileStack).toHaveBeenCalledTimes(2)
+    expect(store.stateFor(repoPath).reconciliationPending[stack.id]).toBe(true)
+    expect(store.stateFor(repoPath).reconciliationErrors[stack.id]).toBeUndefined()
+    expect(tasks.tasks.filter(task => task.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(1)
+    expect(begin.mock.calls.filter(([start]) => start.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(1)
+
+    finish(ok(stack.nodes.map(node => ({ branchName: node.branchName, outcome: { kind: 'inSync' as const } }))))
+    await retry
+    await flushPromises()
+    expect(store.stateFor(repoPath).reconciliationPending[stack.id]).toBeUndefined()
+    expect(tasks.tasks.filter(task => task.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(0)
+    expect(tasks.failures.filter(failure => failure.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(0)
+    expect(begin.mock.calls.filter(([start]) => start.subject === STACK_ROW_COPY.checkingStates)).toHaveLength(1)
+    wrapper.unmount()
+  })
+
 })

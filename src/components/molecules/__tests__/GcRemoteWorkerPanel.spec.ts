@@ -23,6 +23,31 @@ it('tracks one private channel wait without inline progress', async () => {
   expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
 })
 
+it('fails the running background task when a worker frame is invalid', async () => {
+  const workers = useRemoteWorkersStore()
+  vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)
+  workers.subscriptionReady()
+  workers.runs.repo = {
+    origin: { endpoint: 'repo', sessionId: 'session', incarnation: 'incarnation', grantId: 'grant' },
+    leaseId: '0123456789abcdef0123456789abcdef', sequence: 1, logs: [], bytes: 0,
+    truncated: false, outcome: null, error: null,
+  }
+  const tasks = useBackgroundTasksStore()
+  const wrapper = mount(GcRemoteWorkerPanel, { props: { endpoint: 'repo', worktreePath: '/repo', blocked: false } })
+  const running = tasks.tasks.find(task => task.subject === WORKER_COPY.running)
+  expect(running).toBeDefined()
+
+  workers.runs.repo!.error = WORKER_COPY.invalid
+  await flushPromises()
+
+  expect(workers.runs.repo?.outcome).toBeNull()
+  expect(tasks.tasks.some(task => task.id === running?.id)).toBe(false)
+  expect(tasks.failures.filter(failure => failure.subject === WORKER_COPY.running))
+    .toEqual([expect.objectContaining({ message: WORKER_COPY.invalid })])
+  expect(wrapper.get('[role="alert"]').text()).toContain(WORKER_COPY.invalid)
+  wrapper.unmount()
+})
+
 it('keeps launch disabled before channel readiness and renders worker text without HTML', async () => {
   const store = useRemoteWorkersStore()
   vi.spyOn(store, 'loadProfiles').mockResolvedValue(undefined)

@@ -98,6 +98,7 @@ interface StackRepoState {
   loadError: IpcError | null
   reconciliationByStack: Record<string, StackReconciliation[]>
   reconciliationErrors: Record<string, IpcError>
+  reconciliationPending: Record<string, boolean>
   branchSummaryState: StackLoadState
   branchSummaries: StackBranchSummary[]
   branchSummaryError: IpcError | null
@@ -175,7 +176,7 @@ function initialRepoState(): StackRepoState {
   return {
     overlapReport: null, overlapError: null,
     loadState: 'idle', stacks: [], loadError: null, selectedStackId: null,
-    reconciliationByStack: {}, reconciliationErrors: {},
+    reconciliationByStack: {}, reconciliationErrors: {}, reconciliationPending: {},
     branchSummaryState: 'idle', branchSummaries: [], branchSummaryError: null,
     branchActionErrors: {}, branchActionBusy: null, lastRefreshedAt: null,
     previewState: 'idle', preview: null, previewError: null,
@@ -698,6 +699,8 @@ export const useStacksStore = defineStore('stacks', {
       const generation = (this.reconciliationGenerations[key] ?? 0) + 1
       this.reconciliationGenerations[key] = generation
       delete state.reconciliationByStack[stack.id]
+      delete state.reconciliationErrors[stack.id]
+      state.reconciliationPending[stack.id] = true
       try {
         const result = await commands.reconcileStack(repoPath, stack)
         if (this.reconciliationGenerations[key] !== generation) return
@@ -714,6 +717,8 @@ export const useStacksStore = defineStore('stacks', {
       } catch (reason: unknown) {
         if (this.reconciliationGenerations[key] !== generation) return
         state.reconciliationErrors[stack.id] = toIpcError(reason, STACK_COPY.ipcFailed)
+      } finally {
+        if (this.reconciliationGenerations[key] === generation) delete state.reconciliationPending[stack.id]
       }
     },
     async previewRestack(repoPath: string, stack: Stack, rootBranch: string | null = null): Promise<boolean> {

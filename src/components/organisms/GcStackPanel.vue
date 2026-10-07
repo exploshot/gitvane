@@ -71,8 +71,8 @@ const summaryCounts = computed(() => {
   }
 })
 useBackgroundStatusTask({ kind: 'component-progress',
-  active: () => state.value.loadState === 'ready' && stack.value !== null && !summaryCounts.value.complete
-    && state.value.reconciliationErrors[stack.value.id] === undefined,
+  active: () => state.value.loadState === 'ready' && stack.value !== null
+    && state.value.reconciliationPending[stack.value.id] === true,
   repoPath: () => props.repoPath, subject: () => STACK_ROW_COPY.checkingStates,
   identityKey: () => stack.value?.id ?? null,
   failure: () => stack.value === null ? null : state.value.reconciliationErrors[stack.value.id]?.message ?? null })

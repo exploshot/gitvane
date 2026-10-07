@@ -17,7 +17,7 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => !workers.rea
 useBackgroundStatusTask({ kind: 'component-progress', active: () => profiles.value?.loading === true,
   repoPath: () => props.worktreePath, subject: () => WORKER_COPY.loading,
   identityKey: () => props.endpoint, failure: () => profiles.value?.error ?? null })
-useBackgroundStatusTask({ kind: 'component-progress', active: () => run.value !== undefined && run.value.outcome === null,
+useBackgroundStatusTask({ kind: 'component-progress', active: () => run.value !== undefined && run.value.outcome === null && run.value.error === null,
   repoPath: () => props.worktreePath, subject: () => WORKER_COPY.running,
   identityKey: () => props.endpoint, failure: () => run.value?.error ?? null })
 const pending = computed(() => workers.pending[props.endpoint] !== undefined)

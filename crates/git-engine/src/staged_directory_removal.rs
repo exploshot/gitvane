@@ -263,16 +263,15 @@ pub fn remove_snapshot_directory(root: &Path, entries: &[SnapshotEntry]) -> io::
                 SnapshotKind::File | SnapshotKind::Symlink => AtFlags::empty(),
             };
             unlinkat(&parent, name, flags).map_err(io::Error::from)?;
-            if let Some(parent_relative) = entry.relative.parent() {
-                if !parent_relative.as_os_str().is_empty() {
-                    let (grandparent, parent_name) =
-                        snapshot_parent(&root_directory, parent_relative)?;
-                    let parent_metadata = snapshot_stat(&grandparent, parent_name)?;
-                    recorded_metadata.insert(
-                        parent_relative.to_path_buf(),
-                        SnapshotMetadata::try_from(&parent_metadata)?,
-                    );
-                }
+            if let Some(parent_relative) = entry.relative.parent()
+                && !parent_relative.as_os_str().is_empty()
+            {
+                let (grandparent, parent_name) = snapshot_parent(&root_directory, parent_relative)?;
+                let parent_metadata = snapshot_stat(&grandparent, parent_name)?;
+                recorded_metadata.insert(
+                    parent_relative.to_path_buf(),
+                    SnapshotMetadata::try_from(&parent_metadata)?,
+                );
             }
         }
         #[cfg(not(unix))]

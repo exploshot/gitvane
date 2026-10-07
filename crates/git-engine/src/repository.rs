@@ -785,7 +785,7 @@ fn open_repository_at(path: &Path) -> Result<Repository, Error> {
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
         if let Some(binding) = binding.as_ref() {
-            validate_bound_repository(&repository, binding, &path)?;
+            validate_bound_repository(&repository, binding, path)?;
         }
         Ok(())
     })?;

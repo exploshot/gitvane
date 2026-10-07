@@ -880,7 +880,7 @@ impl SqlStore {
             Err(sql_failure(
                 DISPATCH_OPERATION,
                 SQL_DATABASE_SUBJECT,
-                "bus receipt revision exhausted",
+                "bus receipt revision exhausted".to_owned(),
             ))
         }
     }

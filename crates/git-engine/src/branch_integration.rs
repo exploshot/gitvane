@@ -1317,7 +1317,7 @@ fn require_undo_branch_integration(
     branch_name(branch_ref)?;
     let current = validated_oid(expected_result_oid)?;
     let previous = validated_oid(previous_oid)?;
-    if tip(&repo, branch_ref)? != current {
+    if tip(repo, branch_ref)? != current {
         return Err(refusal(BranchIntegrationRejection::Stale {
             branch_ref: branch_ref.to_owned(),
         }));

@@ -2057,10 +2057,8 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
         if staged_admin == RemovalMatch::Present || admin == RemovalMatch::Missing {
             return Ok(None);
         }
-        if staging == RemovalMatch::Present {
-            if !remove_recorded_staging_directory(record)? {
-                return Ok(None);
-            }
+        if staging == RemovalMatch::Present && !remove_recorded_staging_directory(record)? {
+            return Ok(None);
         }
         remove_removal_record(marker, PRUNE_OPERATION)?;
         return Ok(None);
@@ -2073,10 +2071,8 @@ fn recover_staged_removal(record: &RemovalRecord, marker: &Path) -> Result<Optio
         remove_staged_directory(&staged)
             .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
     }
-    if staging == RemovalMatch::Present {
-        if !remove_recorded_staging_directory(record)? {
-            return Ok(None);
-        }
+    if staging == RemovalMatch::Present && !remove_recorded_staging_directory(record)? {
+        return Ok(None);
     }
     if staged_admin == RemovalMatch::Present || admin == RemovalMatch::Present {
         remove_staged_directory(&record.staged_admin)

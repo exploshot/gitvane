@@ -93,7 +93,7 @@ it('every_state_renders_a_non_green_label_when_not_clear', async () => {
   await check('stale')
   await wrapper.setProps({ insight, loading: true })
   await flushPromises()
-  expect(panel().querySelector('[data-security-status]')?.textContent).toContain(DEPENDENCY_STATUS_COPY.loading)
+  expect(panel().querySelector('[data-security-status]')).toBeNull()
   expect(panel().querySelector('.text-green')).toBeNull()
   observed.add('loading')
   await wrapper.setProps({ loading: false, insight: null })

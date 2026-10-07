@@ -13,6 +13,7 @@ import { STAGING_COPY, WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison, WorkingListScope } from '@/constants/repositoryWorkbench'
 import { workingListScope } from '@/composables/useDiffTarget'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { DiffFileSummary, IpcError, Result } from '@/types/generated/bindings'
 
 const { listDiffFiles, getDiffFileStats, openWorkdirFile, revealWorkdirFile, refresh, viewport } = vi.hoisted(() => ({
@@ -71,6 +72,15 @@ function contextMenuItems(): HTMLButtonElement[] {
 }
 
 describe('working changes groups', () => {
+  it('tracks one peer comparison load without inline loading copy', async () => {
+    const wrapper = create()
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks.filter(task => task.subject === WORKBENCH_COPY.loading)).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.loading)
+    await resolve(0, [])
+    expect(tasks.tasks.filter(task => task.subject === WORKBENCH_COPY.loading)).toHaveLength(0)
+  })
+
   it('bounds mounted file rows and menus while scrolling and filtering both groups', async () => {
     const viewportHeight = COMMIT_ROW_HEIGHT_PX * 10
     const populationSize = 2_000
@@ -352,7 +362,7 @@ describe('working changes groups', () => {
 const loadedFor = (repoPath: string, comparison: WorkingComparison = 'workdirToIndex'): WorkingListScope => workingListScope(repoPath, { kind: comparison })
 
 describe('background refresh', () => {
-  it('shows loading placeholders only until the owning store records a load', async () => {
+  it('keeps loading groups empty until the owning store records a load', async () => {
     const wrapper = mount(GcWorkingChangesLists, { props: {
       repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [], stats: {},
       selectedPath: null, loadedFor: null, target: { kind: 'workdirToIndex' }, query: '', revision: 1,
@@ -360,8 +370,8 @@ describe('background refresh', () => {
     wrappers.push(wrapper)
     const unstaged = () => wrapper.get(groupSelector('workdirToIndex'))
     const staged = () => wrapper.get(groupSelector('indexToHead'))
-    expect(unstaged().text()).toContain(WORKBENCH_COPY.loading)
-    expect(staged().text()).toContain(WORKBENCH_COPY.loading)
+    expect(unstaged().text()).not.toContain(WORKBENCH_COPY.loading)
+    expect(staged().text()).not.toContain(WORKBENCH_COPY.loading)
     expect(unstaged().get('.changes-disclosure').attributes('aria-busy')).toBe('true')
     await resolve(0, [])
     await wrapper.setProps({ loadedFor: loadedFor('/repo') })
@@ -419,7 +429,7 @@ describe('loaded scope from the owning store', () => {
     expect(unstaged().get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.unstagedEmpty)
 
     await wrapper.setProps({ repoPath: '/other', entries: [] })
-    expect(unstaged().text()).toContain(WORKBENCH_COPY.loading)
+    expect(unstaged().text()).not.toContain(WORKBENCH_COPY.loading)
     expect(unstaged().find('[data-changes-empty]').exists()).toBe(false)
     expect(unstaged().get('.changes-disclosure').attributes('aria-busy')).toBe('true')
 
@@ -428,7 +438,7 @@ describe('loaded scope from the owning store', () => {
     expect(unstaged().get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.unstagedEmpty)
 
     await wrapper.setProps({ activeComparison: 'indexToHead', target: { kind: 'indexToHead' } })
-    expect(wrapper.get(groupSelector('indexToHead')).text()).toContain(WORKBENCH_COPY.loading)
+    expect(wrapper.get(groupSelector('indexToHead')).text()).not.toContain(WORKBENCH_COPY.loading)
   })
 })
 
@@ -445,7 +455,7 @@ describe('loaded scope for non-working diff targets', () => {
     }, global: { plugins: [createPinia()] } })
     wrappers.push(wrapper)
     const active = () => wrapper.get(groupSelector('workdirToIndex'))
-    expect(active().text()).toContain(WORKBENCH_COPY.loading)
+    expect(active().text()).not.toContain(WORKBENCH_COPY.loading)
     expect(active().get('.changes-disclosure').attributes('aria-busy')).toBe('true')
     await wrapper.setProps({ loadedFor: workingListScope('/repo', target) })
     expect(active().text()).not.toContain(WORKBENCH_COPY.loading)

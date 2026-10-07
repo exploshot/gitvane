@@ -5,6 +5,7 @@ import { isRecord } from '@/composables/validation'
 import { toIpcError } from '@/utils/ipcError'
 import GcButton from '@/components/atoms/GcButton.vue'
 import { computeStackLaneLayout } from '@/composables/stackLaneLayout'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { STACK_VIEW_COPY, STACK_ROW_COPY, STACK_BRANCH_UNAVAILABLE_COPY, STACK_VERDICT_EXPLAINERS, STACK_STEP_LABELS, STACK_ACTION_LABELS, STACK_OUTCOME_COLORS, STACK_VERDICT_COLORS, STACK_ACTIVITY_LABELS, STACK_ACTIVITY_STATE_LABELS } from '@/constants/stackView'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
@@ -50,6 +51,12 @@ const repository = useRepositoryStore()
 const providers = useProvidersStore()
 const state = computed(() => stacks.stateFor(props.repoPath))
 const stack = computed(() => stacks.selectedStack(props.repoPath))
+useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.loadState === 'loading',
+  repoPath: () => props.repoPath, subject: () => STACK_COPY.loading,
+  failure: () => state.value.loadError?.message ?? null })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.branchSummaryState === 'loading',
+  repoPath: () => props.repoPath, subject: () => STACK_ROW_COPY.branchDetailsLoading,
+  identityKey: () => stack.value?.id ?? null, failure: () => state.value.branchSummaryError?.message ?? null })
 const branchSummaries = computed(() => new Map(state.value.branchSummaries.map((row) => [row.branchName, row])))
 const expandedCommits = ref<string[]>([])
 const rowErrors = ref<Record<string, string>>({})
@@ -63,6 +70,12 @@ const summaryCounts = computed(() => {
     drifted: outcomes.filter((row) => row.outcome.kind === 'tipMovedExternally' || row.outcome.kind === 'parentMovedAndTipMovedExternally').length,
   }
 })
+useBackgroundStatusTask({ kind: 'component-progress',
+  active: () => state.value.loadState === 'ready' && stack.value !== null && !summaryCounts.value.complete
+    && state.value.reconciliationErrors[stack.value.id] === undefined,
+  repoPath: () => props.repoPath, subject: () => STACK_ROW_COPY.checkingStates,
+  identityKey: () => stack.value?.id ?? null,
+  failure: () => stack.value === null ? null : state.value.reconciliationErrors[stack.value.id]?.message ?? null })
 const branchSummaryPartial = computed(() => state.value.branchSummaries.some((row) => row.unavailable !== null ||
   (stack.value?.nodes.find((node) => node.branchName === row.branchName)?.providerBinding != null && row.pullRequest === null)))
 watch([() => props.repoPath, () => stack.value?.id, () => props.repoPath === null ? null : stacks.revisions[props.repoPath]], ([repoPath]) => {
@@ -576,12 +589,11 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
       <div id="stack-import-review" />
       <div v-show="!importReview">
       <p v-if="repoPath === null">{{ STACK_COPY.idle }}</p>
-          <p v-if="state.loadState === 'loading'" role="status" class="text-gc-13 text-tx2">{{ STACK_COPY.loading }}</p>
-          <p v-else-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
+          <p v-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
             {{ errorMessage(state.loadError) ?? STACK_COPY.loadFailed }}
           </p>
           <GcEmptyState
-            v-else-if="state.stacks.length === 0" icon="branch"
+            v-else-if="state.loadState !== 'loading' && state.stacks.length === 0" icon="branch"
             :line="state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty"
             data-stack-empty
           />
@@ -598,7 +610,6 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             <span>{{ STACK_ROW_COPY.restackCount(summaryCounts.restack) }}</span>
             <span>{{ STACK_ROW_COPY.driftCount(summaryCounts.drifted) }}</span>
           </template>
-          <span v-else>{{ STACK_ROW_COPY.checkingStates }}</span>
           <span>{{ STACK_COPY.trunkBranch(stack.trunkBranch) }}</span>
           <time v-if="state.lastRefreshedAt !== null" :datetime="new Date(state.lastRefreshedAt).toISOString()">{{ STACK_ROW_COPY.lastRefresh(new Date(state.lastRefreshedAt).toLocaleTimeString(UI_LOCALE)) }}</time>
           <span v-else>{{ STACK_ROW_COPY.neverRefreshed }}</span>
@@ -618,10 +629,6 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               </GcButton>
           <GcButton :disabled="mutationBusy" @click="continueUpstreamMergeScan">{{ STACK_VIEW_COPY.checkMerges }}</GcButton>
         </div></header>
-        <div v-if="state.branchSummaryState === 'loading'" role="status" data-stack-row-loading class="sp-summary-loading">
-          <span>{{ STACK_ROW_COPY.branchDetailsLoading }}</span>
-          <div class="sp-skeleton" aria-hidden="true"><span /><span /><span /></div>
-        </div>
         <div v-if="state.branchSummaryState === 'error'" role="alert" data-stack-row-load-error class="sp-summary-error">
           {{ STACK_ROW_COPY.branchDetailsError }} <GcButton @click="repoPath !== null && stacks.readBranchSummaries(repoPath, stack)">{{ STACK_ROW_COPY.retry }}</GcButton>
         </div>

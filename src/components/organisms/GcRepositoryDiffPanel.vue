@@ -8,6 +8,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { useDiffContext } from '@/composables/useDiffContext'
 import { useWorkingFileEditor } from '@/composables/useWorkingFileEditor'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { applyTextareaEdit } from '@/composables/sourceEditText'
 import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
@@ -56,6 +57,9 @@ const editor = useWorkingFileEditor(
 )
 watch(() => props.contextKey ?? props.comparison, () => editor.detach(), { flush: 'sync' })
 const { phase: editorPhase, content: editorContent, error: editorError, dirty, busy, stale } = editor
+useBackgroundStatusTask({ kind: 'component-progress', active: () => editorPhase.value === 'loading',
+  repoPath: () => props.repoPath ?? null, subject: () => SOURCE_EDIT_COPY.loading,
+  identityKey: () => props.path, failure: () => editorError.value })
 const textareaContent = computed(() => editorContent.value.replace(/\r\n?/g, '\n'))
 const editorBlocked = computed(() => busy.value || props.file === undefined || props.editPending === true || props.loading === true || props.error != null)
 const inputBlocked = computed(() => busy.value || props.editPending === true && props.loading !== true)
@@ -178,14 +182,7 @@ function onInput(event: Event): void {
       >
         {{ SOURCE_EDIT_COPY.label }} — {{ path }}
       </label>
-      <p
-        v-if="loading"
-        role="status"
-        data-ui="repo.diff.loading"
-        class="editor-note"
-      >
-        {{ DIFF_COPY.loading }}
-      </p>
+      <div v-if="loading" />
       <p
         v-else-if="error"
         role="alert"
@@ -202,12 +199,6 @@ function onInput(event: Event): void {
         data-ui="repo.diff.editor-error"
       >
         {{ editorError }}
-      </p>
-      <p
-        v-if="editorPhase === 'loading'"
-        class="editor-note"
-      >
-        {{ SOURCE_EDIT_COPY.loading }}
       </p>
       <textarea
         v-if="editorPhase !== 'unavailable' && editorPhase !== 'loading'"
@@ -266,14 +257,7 @@ function onInput(event: Event): void {
       v-else-if="error || file === undefined"
       class="code-scroll"
     >
-      <p
-        v-if="loading"
-        role="status"
-        data-ui="repo.diff.loading"
-        class="p-gc-12 text-tx3"
-      >
-        {{ DIFF_COPY.loading }}
-      </p>
+      <div v-if="loading" />
       <p
         v-else-if="error"
         role="alert"

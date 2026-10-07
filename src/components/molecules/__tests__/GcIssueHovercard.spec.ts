@@ -92,7 +92,6 @@ it('shows latest comment age without an absent author', async () => {
   expect(latest?.textContent).toBeTruthy()
 })
 it.each([
-  [null, true, ISSUE_HOVER_COPY.loading],
   [{ kind: 'notFound', ...reference }, false, ISSUE_HOVER_COPY.notFound],
   [{ kind: 'signInRequired', ...reference }, false, ISSUE_HOVER_COPY.signInRequired],
   [{ kind: 'unavailable', ...reference, reason: 'network' }, false, ISSUE_HOVER_COPY.unavailable],
@@ -102,6 +101,14 @@ it.each([
   const panel = document.querySelector('[data-issue-hovercard]')!
   expect(panel.textContent).toContain(text)
   expect(panel.querySelector('h3')).toBeNull()
+})
+it('omits the inline loading note while the hovercard lookup is pending', async () => {
+  fixture(null, true)
+  await flushPromises()
+  const panel = document.querySelector('[data-issue-hovercard]')!
+  expect(panel.textContent).not.toContain(ISSUE_HOVER_COPY.loading)
+  expect(panel.querySelector('[role="status"]')).toBeNull()
+  expect(panel.querySelector('.issue-skeleton')).not.toBeNull()
 })
 it('clamps the floating panel to viewport edges and flips above its anchor', async () => {
   vi.stubGlobal('innerWidth', 420); vi.stubGlobal('innerHeight', 320)

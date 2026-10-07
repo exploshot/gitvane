@@ -50,7 +50,7 @@ describe('GcRepositorySettings integrations', () => {
     repository.repoPath = '/repo/main'
     repository.loadState = 'loading'
     const wrapper = mountSettings()
-    expect(wrapper.text()).toContain(WORKBENCH_COPY.repositoryLoading)
+    expect(wrapper.text()).not.toMatch(/Loading repository/i)
     expect(wrapper.text()).not.toContain(WORKBENCH_COPY.detached)
     expect(wrapper.text()).not.toContain(WORKBENCH_COPY.noRemotes)
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { issueWorkBranchName, parseBranchIssueReferences, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences'
@@ -73,6 +74,10 @@ let generation = 0
 let trackerRequest = 0
 let mentionRequest = 0
 let issueLookupRequest = 0
+useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
+  repoPath: () => props.repoPath, subject: () => copy.linkLoading })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => trackerLoading.value,
+  repoPath: () => props.repoPath, subject: () => copy.trackerLoading })
 
 function failure(path: string): void {
   toasts.show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed, details: copy.providerUnavailable })
@@ -488,15 +493,13 @@ watch(filter, (current, previous) => {
   <section class="issue-intake" :aria-label="copy.title" :data-issues-state="state.kind">
     <h3>{{ copy.title }}</h3>
     <button v-if="state.kind === 'ready' || trackerBindings.length > 0" data-ui="issues.refresh" type="button" :disabled="loading" @click="refresh">{{ copy.refresh }}</button>
-    <p v-if="state.kind === 'loading'" role="status">{{ copy.loading }}</p>
-    <template v-else-if="state.kind === 'notLinked'">
+    <template v-if="state.kind === 'notLinked'">
       <p>{{ copy[state.reason] }}</p>
       <button v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" @click="shell.openSettings('accounts')">{{ copy.connect }}</button>
     </template>
     <p v-else-if="state.kind === 'ambiguousRepositories'">{{ copy.ambiguous }}</p>
     <p v-else-if="state.kind === 'error'" role="status">{{ copy.loadFailed }}</p>
     <template v-else>
-      <p v-if="loading" role="status">{{ copy.loading }}</p>
       <p v-if="loadError" role="status">{{ copy.loadFailed }}</p>
       <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status">{{ copy.continue }}</p>
     </template>
@@ -514,7 +517,6 @@ watch(filter, (current, previous) => {
         </select>
       </label>
     </div>
-    <p v-if="trackerLoading" role="status">{{ copy.loading }}</p>
     <ul v-if="visibleIssues.length">
       <li v-for="entry in visibleIssues" :key="entry.key" :data-source="entry.source">
           <span class="source">{{ copy[entry.source] }}{{ entry.kind === 'tracker' ? ` · ${trackerHosts.get(entry.issue.connectionId) ?? entry.issue.connectionId}` : '' }}</span>

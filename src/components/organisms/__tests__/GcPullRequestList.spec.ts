@@ -9,6 +9,7 @@ import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { PullRequestDashboardState } from '@/stores/pullRequestDashboard'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { NormalizedPullRequest, ProviderRepository } from '@/types/generated/bindings'
 
 vi.mock('@/types/generated/bindings', () => ({ commands: {} }))
@@ -53,6 +54,22 @@ function mountList() {
 }
 
 describe('GcPullRequestList', () => {
+  it('tracks one list load without an inline loading state', async () => {
+    const { wrapper, store } = mountList()
+    const tasks = useBackgroundTasksStore()
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
+    store.$patch({ repository, loadState: 'loading' })
+    await wrapper.vm.$nextTick()
+    expect(begin.mock.calls.filter(([start]) => start.subject === PR_DASHBOARD_COPY.loading)).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(PR_DASHBOARD_COPY.loading)
+    const task = tasks.tasks.find(item => item.subject === PR_DASHBOARD_COPY.loading)
+    store.loadState = 'ready'
+    await wrapper.vm.$nextTick()
+    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+  })
+
   it('moves roving selection on ArrowDown and opens the selected review on Enter', async () => {
     const { wrapper, store } = mountList()
     store.$patch({ repository, items: [pr({ id: 'pr-2', number: 2 }), pr({ id: 'pr-1', number: 1 })], loadState: 'ready', freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 } })

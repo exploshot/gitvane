@@ -7,6 +7,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import {
   PR_DASHBOARD_COPY,
   PR_LIST_OVERSCAN_ROWS,
@@ -25,6 +26,9 @@ import type { NormalizedPullRequest } from '@/types/generated/bindings'
 
 const store = usePullRequestDashboardStore()
 const { displayItems, selectedIndex, emptyState, repository, viewRows, truncated, hasMore } = storeToRefs(store)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => store.loadState === 'loading',
+  subject: () => PR_DASHBOARD_COPY.loading, identityKey: () => repository.value?.remoteId ?? null,
+  failure: () => store.listError })
 
 const items = computed(() => displayItems.value)
 const { containerRef, visibleItems, range, totalHeightPx, onScroll, scrollTo } = useFixedRowVirtualizer(
@@ -95,7 +99,7 @@ function onKeydown(event: KeyboardEvent): void {
     <GcEmptyState v-else-if="emptyState === 'offline'" icon="warning" :line="PR_DASHBOARD_COPY.offline" :detail="PR_DASHBOARD_COPY.offlineDetail" />
     <GcEmptyState v-else-if="emptyState === 'syncError'" icon="failed" :line="PR_DASHBOARD_COPY.syncError" :detail="PR_DASHBOARD_COPY.syncErrorDetail" />
     <GcEmptyState v-else-if="emptyState === 'listError'" icon="failed" :line="PR_DASHBOARD_COPY.listError" :detail="PR_DASHBOARD_COPY.listErrorDetail" />
-    <GcEmptyState v-else-if="emptyState === 'loading'" icon="spinner" :line="PR_DASHBOARD_COPY.loading" />
+    <div v-else-if="emptyState === 'loading'" />
     <GcEmptyState v-else-if="emptyState === 'noOpenPrs'" icon="pullRequests" :line="PR_DASHBOARD_COPY.noOpenPrs" :detail="PR_DASHBOARD_COPY.noOpenPrsDetail" />
     <GcEmptyState v-else-if="emptyState === 'filteredOut'" icon="search" :line="PR_DASHBOARD_COPY.filteredOut" :detail="PR_DASHBOARD_COPY.filteredOutDetail" />
     <template v-else>

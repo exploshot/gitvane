@@ -9,6 +9,7 @@ import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcPullRequestList from '@/components/organisms/GcPullRequestList.vue'
 import { relativeLong } from '@/composables/useRelativeTime'
 import { useDebouncedFn } from '@/composables/useDebouncedFn'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import {
   PR_DASHBOARD_COPY,
   PR_FILTER_PILLS,
@@ -25,6 +26,9 @@ const props = defineProps<{ repository: ProviderRepository }>()
 
 const store = usePullRequestDashboardStore()
 const { filter, activeView, sort, syncState, syncError, freshness, syncUnsupported, syncStatus } = storeToRefs(store)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => syncState.value === 'syncing',
+  subject: () => PR_DASHBOARD_COPY.syncing, identityKey: () => props.repository.remoteId,
+  failure: () => syncError.value })
 
 const searchDraft = ref('')
 const debouncedSearch = useDebouncedFn((value: string) => { store.setSearchQuery(value) }, PR_SEARCH_DEBOUNCE_MS)
@@ -102,7 +106,7 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
       </label>
       <GcButton :disabled="syncState === 'syncing'" @click="store.refresh()">
         <GcIcon name="spinner" size="control" :class="syncState === 'syncing' ? 'pr-spin' : ''" />
-        {{ syncState === 'syncing' ? PR_DASHBOARD_COPY.syncing : PR_DASHBOARD_COPY.sync }}
+        {{ PR_DASHBOARD_COPY.sync }}
       </GcButton>
     </GcWorkspaceToolbar>
     <div class="pr-content">

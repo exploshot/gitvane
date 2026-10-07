@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { emptyFileStagingBatch } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const FIRST_REPO = '/repos/staging-owner'
@@ -37,6 +38,8 @@ describe('repository staging batches', () => {
     const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
     mutate.mockReturnValueOnce(pending.result)
     const batch = store.mutateFiles([...PATHS, PATHS[0]], verb)
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks.filter(task => task.repoPath === FIRST_REPO && task.kind === 'component-progress')).toHaveLength(1)
     expect(store.stagingBatch.progress?.total).toBe(2)
     workspace.activateTab(second)
 
@@ -49,6 +52,7 @@ describe('repository staging batches', () => {
     expect(workspace.activeTabId).toBe(second)
     expect(store.stagingBatch).toEqual(emptyFileStagingBatch())
     expect(store.resolveTab(first)?.state.stagingBatch).toEqual(emptyFileStagingBatch())
+    expect(tasks.tasks.filter(task => task.repoPath === FIRST_REPO && task.kind === 'component-progress')).toHaveLength(0)
   })
 
   it('stops remaining files when the owner closes', async () => {
@@ -56,6 +60,8 @@ describe('repository staging batches', () => {
     const pending = deferred()
     const mutate = vi.spyOn(store, 'mutateFile').mockReturnValue(pending.result)
     const batch = store.mutateFiles(PATHS, 'stage')
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks).toHaveLength(1)
     workspace.closeTab(first)
     pending.complete(true)
     await batch
@@ -64,6 +70,7 @@ describe('repository staging batches', () => {
     expect(mutate).toHaveBeenCalledWith(PATHS[0], 'stage', first)
     expect(workspace.activeTabId).toBe(second)
     expect(store.stagingBatch).toEqual(emptyFileStagingBatch())
+    expect(tasks.tasks).toHaveLength(0)
   })
 
   it('stops an old batch after its repository reload generation changes', async () => {
@@ -103,10 +110,13 @@ describe('repository staging batches', () => {
     owner.state.stagingError = { code: 'git', message: 'Index locked' }
     pending.complete(false)
     await batch
+    const tasks = useBackgroundTasksStore()
 
     expect(mutate).toHaveBeenCalledTimes(1)
     expect(owner.state.stagingBatch).toEqual({ pending: false, progress: null, failures: [{ path: PATHS[0], message: 'Index locked' }] })
     expect(store.stagingBatch).toEqual(emptyFileStagingBatch())
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
   })
 
   it('reports rejected mutations and stops the remaining files', async () => {

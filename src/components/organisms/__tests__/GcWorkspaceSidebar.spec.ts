@@ -8,6 +8,7 @@ import { subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { useShellStore } from '@/stores/shell'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
@@ -319,8 +320,8 @@ describe('GcWorkspaceSidebar Explorer', () => {
     const { wrapper, store } = mountSidebar(true)
     store.$patch({ branches: [], branchesLoaded: false, remoteEntriesLoaded: false, loadState: 'loading' })
     await nextTick()
-    expect(wrapper.text()).toContain(EXPLORER_COPY.branchesLoading)
-    expect(wrapper.text()).toContain(EXPLORER_COPY.remotesLoading)
+    expect(wrapper.find('[data-tree-key="section:local/note:loading"]').exists()).toBe(false)
+    expect(wrapper.find('[data-tree-key="section:remotes/note:loading"]').exists()).toBe(false)
     expect(sectionCount(wrapper, 'local')).toBe(EXPLORER_COPY.countUnknown)
     expect(sectionCount(wrapper, 'remotes')).toBe(EXPLORER_COPY.countUnknown)
     expect(wrapper.text()).not.toContain(REPOSITORY_COPY.noBranches)
@@ -337,6 +338,22 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noRemotes)
   })
 
+  it('tracks one worktree listing without an inline explorer loading row', async () => {
+    const { pinia, store, wrapper } = mountSidebar(true)
+    const tasks = useBackgroundTasksStore(pinia)
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
+    store.worktreeLoadState = 'loading'
+    await nextTick()
+    expect(begin.mock.calls.filter(([start]) => start.subject === WORKTREE_COPY.loading)).toHaveLength(1)
+    expect(wrapper.find('[data-tree-key="section:worktrees/note:loading"]').exists()).toBe(false)
+    const task = tasks.tasks.find(item => item.subject === WORKTREE_COPY.loading)
+    store.worktreeLoadState = 'ready'
+    await nextTick()
+    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+  })
+
   it('shows unavailable notes inside expanded Local and Remotes sections when the session is lost', async () => {
     const { wrapper, store } = mountSidebar(true)
     store.$patch({ branches: [], branchesLoaded: false, remoteEntriesLoaded: false, loadState: 'ready',
@@ -344,8 +361,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
       remoteEntriesError: { code: 'repository_not_in_session', message: 'Session lost' } })
     await nextTick()
     expect(wrapper.text()).toContain(EXPLORER_COPY.repositoryUnavailable)
-    expect(wrapper.text()).not.toContain(EXPLORER_COPY.headLoading)
-    expect(wrapper.text()).not.toContain(EXPLORER_COPY.branchesLoading)
+    expect(wrapper.find('[data-ui="explorer-head"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain(EXPLORER_COPY.remotesLoading)
     expect(wrapper.text()).not.toContain(REPOSITORY_COPY.detachedHead)
     expect(wrapper.text()).not.toContain(REPOSITORY_COPY.noRemotes)
@@ -356,7 +372,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     store.$patch({ branchLoadError: null, remoteEntriesError: null, loadState: 'error' })
     await nextTick()
     expect(wrapper.text()).toContain(EXPLORER_COPY.repositoryUnavailable)
-    expect(wrapper.text()).not.toContain(EXPLORER_COPY.branchesLoading)
+    expect(wrapper.find('[data-tree-key="section:local/note:loading"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(EXPLORER_COPY.remotesLoading)
   })
 
@@ -1506,16 +1522,22 @@ describe('GcWorkspaceSidebar remote host section', () => {
     let resolveSpecs: ((value: { status: 'ok'; data: RemoteHostSpecs }) => void) | null = null
     commands.remoteHostSpecs.mockImplementation(() => new Promise((resolve) => { resolveSpecs = resolve }))
     const { pinia, wrapper } = mountSidebar(true, { repoPath: PRIMARY_ENDPOINT })
+    const tasks = useBackgroundTasksStore(pinia)
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
     seedRemoteConnections(pinia)
     await nextTick()
     expect(commands.remoteHostSpecs).toHaveBeenCalledWith({ schemaVersion: 1, host: 'box-96core', user: 'marc', port: 22 })
-    const specs = wrapper.get(ui('explorer-remote-host-specs'))
-    expect(specs.text()).toBe(EXPLORER_COPY.hostSpecsLoading)
-    expect(specs.attributes('role')).toBe('status')
+    expect(wrapper.find(ui('explorer-remote-host-specs')).exists()).toBe(false)
+    expect(begin.mock.calls.filter(([start]) => start.subject === EXPLORER_COPY.hostSpecsLoading)).toHaveLength(1)
+    const task = tasks.tasks.find(item => item.subject === EXPLORER_COPY.hostSpecsLoading)
+    expect(task).toBeDefined()
     const resolved: RemoteHostSpecs = { schemaVersion: 1, cpuCount: 8, totalMemoryBytes: 16 * HOST_SPECS_BYTES_PER_GIBIBYTE, osKernel: 'Linux 6.9.0 x86_64' }
     expect(resolveSpecs).not.toBeNull()
     resolveSpecs!({ status: 'ok', data: resolved })
     await flushPromises()
+    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
     expect(wrapper.get(ui('explorer-remote-host-specs')).text()).toBe(EXPLORER_COPY.hostSpecsSummary(resolved))
   })
 

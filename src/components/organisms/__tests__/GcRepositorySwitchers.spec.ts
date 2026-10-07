@@ -45,10 +45,11 @@ describe('GcRepositorySwitchers', () => {
     const { wrapper, store } = mountSwitchers()
     store.$patch({ branches: [], branchesLoaded: false })
     await flushPromises()
-    expect(wrapper.get('[data-ui="branch.switch"]').text()).toContain(SWITCHER_COPY.branchesLoading)
+    expect(wrapper.get('[data-ui="branch.switch"]').text()).toContain(SWITCHER_COPY.branches)
+    expect(wrapper.get('[data-ui="branch.switch"]').text()).not.toMatch(/Loading branches/i)
     expect(wrapper.text()).not.toContain(SWITCHER_COPY.detached)
     await wrapper.get('[data-ui="branch.switch"]').trigger('click')
-    expect(popup().textContent).toContain(SWITCHER_COPY.branchesLoading)
+    expect(popup().textContent).not.toMatch(/Loading branches/i)
     expect(popup().textContent).not.toContain(SWITCHER_COPY.noBranches)
 
     store.branchLoadError = { code: 'repository_not_in_session', message: 'Session lost' }

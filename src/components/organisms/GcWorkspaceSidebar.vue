@@ -27,6 +27,7 @@ import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmatio
 import { explorerSectionKey, explorerStickySection, explorerTreeItemPositions, explorerTreeKeyTarget, EXPLORER_TREE_KEYS, isExpandableRow } from '@/composables/explorerTree'
 import type { ExplorerNoteAction, ExplorerNoteTone, ExplorerTreeItemAttrs, ExplorerTreeRow } from '@/composables/explorerTree'
 import { useExplorer } from '@/composables/useExplorer'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useExplorerTreeRows } from '@/composables/useExplorerTreeRows'
 import { useRepositoryProviderAccount } from '@/composables/repositoryProviderLink'
 import type { ExplorerWorktree } from '@/composables/useExplorer'
@@ -148,6 +149,12 @@ const navigation = useRepositoryNavigation()
 const repositoryCommands = useRepositoryCommands()
 const { pending: fetchPending, error: fetchError } = repositoryCommands
 const { repoPath, displayRepositoryPath, repositoryName, localBranches, branchesLoaded, remoteEntries, remoteEntriesLoaded, branchLoadError, remoteEntriesError, loadState, tags, status, worktreeRows, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => props.stashState === 'loading',
+  repoPath: () => repoPath.value, subject: () => STASH_COPY.loading,
+  failure: () => props.stashError?.message ?? null })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => worktreeLoadState.value === 'loading' && !props.managingWorktrees,
+  repoPath: () => repoPath.value, subject: () => WORKTREE_COPY.loading,
+  failure: () => worktreeError.value?.message ?? null })
 const shell = useShellStore()
 const agentRunOwners = ref<Record<string, AgentRunId>>({})
 let ownerGeneration = 0
@@ -209,6 +216,9 @@ const comparisonSelectedPath = ref<string | null>(null)
 const comparisonLoading = ref(false)
 const comparisonLoaded = ref(false)
 const comparisonError = ref<string | null>(null)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => comparisonLoading.value,
+  repoPath: () => repoPath.value, subject: () => WORKTREE_COPY.compareLoading,
+  identityKey: () => comparisonPath.value, failure: () => comparisonError.value })
 let comparisonGeneration = 0
 const comparisonRefs = computed(() => [...localBranches.value, ...store.remoteBranches, ...tags.value])
 const comparisonSelectedFile = computed(() => comparisonFiles.value.find(file => diffFilePath(file) === comparisonSelectedPath.value) ?? null)
@@ -337,6 +347,13 @@ const remoteHostSiblings = computed(() => (
 const remoteHostSpecsState = computed(() => (
   remoteHostRecord.value === null ? null : remoteConnections.hostSpecsFor(remoteHostRecord.value.endpoint)
 ))
+useBackgroundStatusTask({ kind: 'component-progress', active: () => remoteHostSpecsState.value?.status === 'loading',
+  repoPath: () => repoPath.value, subject: () => EXPLORER_COPY.hostSpecsLoading,
+  identityKey: () => remoteHostRecord.value?.endpoint ?? null,
+  failure: () => {
+    const state = remoteHostSpecsState.value
+    return state?.status === 'failed' ? state.message : null
+  } })
 watch(remoteHostRecord, (record) => {
   if (record !== null) void remoteConnections.loadHostSpecs(record.endpoint)
 }, { immediate: true })
@@ -678,18 +695,18 @@ watch([repoPath, () => store.loadGeneration], ([path]) => {
 
     <div v-show="!collapsed" class="flex shrink-0 flex-col gap-gc-8 border-b border-bd p-gc-8">
       <button
-        v-if="repoPath !== null"
+        v-if="repoPath !== null && headLabel !== null"
         type="button"
         data-ui="explorer-head"
         :disabled="headTarget === null"
-        :aria-label="headLabel === null ? EXPLORER_COPY.headLoading : EXPLORER_COPY.headChip(headLabel, headStatus)"
-        :title="headLabel === null ? EXPLORER_COPY.headLoading : EXPLORER_COPY.headChip(headLabel, headStatus)"
+        :aria-label="EXPLORER_COPY.headChip(headLabel, headStatus)"
+        :title="EXPLORER_COPY.headChip(headLabel, headStatus)"
         class="explorer-head flex h-gc-28 w-full min-w-0 items-center gap-gc-8 rounded-gc-6 border border-bd2 px-gc-8 font-mono text-gc-11 focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed"
         @click="revealHead"
       >
         <span class="inline-flex min-w-0 items-center gap-gc-5 text-teal">
           <GcIcon name="branch" size="branch" class="shrink-0" />
-          <span class="truncate">{{ headLabel ?? EXPLORER_COPY.headLoading }}</span>
+          <span class="truncate">{{ headLabel }}</span>
         </span>
         <GcAheadBehind v-if="head !== null && head.upstream !== null" :ahead="head.ahead" :behind="head.behind" />
         <span data-ui="explorer-head.status" class="ml-auto inline-flex shrink-0 items-center gap-gc-4" :class="workingChanges === null ? 'text-tx3' : workingChanges === 0 ? 'text-green' : 'text-amber'">
@@ -906,7 +923,6 @@ watch([repoPath, () => store.loadGeneration], ([path]) => {
             </datalist>
             <button type="submit" :disabled="comparisonLoading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-gc-12">{{ WORKTREE_COPY.compareLoad }}</button>
           </form>
-          <p v-if="comparisonLoading" role="status" class="p-gc-12 text-gc-12">{{ WORKTREE_COPY.compareLoading }}</p>
           <p v-if="comparisonError" role="alert" class="p-gc-12 text-gc-12 text-red">{{ comparisonError }}</p>
           <p v-if="comparisonLoaded && !comparisonLoading && !comparisonError && comparisonFiles.length === 0" class="p-gc-12 text-gc-12 text-tx3">{{ WORKTREE_COPY.compareEmpty }}</p>
           <template v-if="comparisonFiles.length > 0">

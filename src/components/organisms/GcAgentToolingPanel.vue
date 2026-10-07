@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import {
   AGENT_TOOLING_COPY as copy, AGENT_TOOLING_SCOPE_OPTIONS,
   agentToolingFailureLabel, toolDecisionLabel,
@@ -11,6 +12,9 @@ import type { AgentRunId, GitVaneTool } from '@/types/generated/bindings'
 
 const props = defineProps<{ repositoryPath: string; runId: AgentRunId }>()
 const tooling = useAgentToolingStore()
+useBackgroundStatusTask({ kind: 'component-progress', active: () => tooling.loading,
+  repoPath: () => props.repositoryPath, subject: () => copy.loading,
+  failure: () => tooling.error === null ? null : agentToolingFailureLabel(tooling.error) })
 const selectedTools = ref<GitVaneTool[]>([])
 const selectedServerId = ref('')
 
@@ -56,7 +60,6 @@ function activate(active: boolean): void {
 <template>
   <section class="flex flex-col gap-gc-12" data-ui="agent-tooling.panel">
     <h2 class="text-gc-14 font-semibold text-tx1">{{ copy.title }}</h2>
-    <p v-if="tooling.loading" data-ui="agent-tooling.loading">{{ copy.loading }}</p>
     <p v-if="tooling.error" class="text-gc-12 text-tx3" role="alert" data-ui="agent-tooling.error">{{ agentToolingFailureLabel(tooling.error) }}</p>
     <GcCard class="p-gc-14" data-ui="agent-tooling.scope">
       <label class="flex items-center gap-gc-8 text-gc-12 text-tx2">

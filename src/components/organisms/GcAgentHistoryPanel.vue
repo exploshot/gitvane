@@ -3,6 +3,7 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { getAgentRunDetail, readAgentArtifactChunk } from '@/api/agentRuns'
 import {
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS,
@@ -16,6 +17,9 @@ const phase = ref<'loading' | 'ready' | 'unavailable' | 'error'>('loading')
 const error = ref<string | null>(null)
 const downloading = ref<string | null>(null)
 let generation = 0
+useBackgroundStatusTask({ kind: 'component-progress', active: () => phase.value === 'loading',
+  subject: () => AGENT_RUN_COPY.historyLoading, identityKey: () => props.runId,
+  failure: () => error.value })
 
 async function load(reset = true): Promise<void> {
   const current = ++generation
@@ -44,8 +48,8 @@ async function load(reset = true): Promise<void> {
     if (current !== generation) return
     const code = typeof reason === 'object' && reason !== null && 'ipcError' in reason
       ? (reason.ipcError as { code?: string }).code : null
-    phase.value = code === 'agent_run_not_found' ? 'unavailable' : 'error'
     error.value = reason instanceof Error ? reason.message : AGENT_RUN_COPY.historyFailed
+    phase.value = code === 'agent_run_not_found' ? 'unavailable' : 'error'
   }
 }
 
@@ -87,7 +91,7 @@ onBeforeUnmount(() => { generation += 1 })
 <template>
   <GcCard class="p-gc-14" data-ui="agent-history.panel">
     <h2 class="text-gc-13 font-semibold text-tx2">{{ AGENT_RUN_COPY.history }}</h2>
-    <GcEmptyState v-if="phase === 'loading'" icon="spinner" :line="AGENT_RUN_COPY.historyLoading" />
+    <div v-if="phase === 'loading'" />
     <GcEmptyState v-else-if="phase === 'unavailable'" icon="warning" :line="AGENT_RUN_COPY.historyUnavailable" :detail="AGENT_RUN_COPY.historyUnavailableDetail" />
     <div v-else-if="phase === 'error'" data-ui="agent-history.error">
       <p>{{ AGENT_RUN_COPY.historyFailed }}</p>

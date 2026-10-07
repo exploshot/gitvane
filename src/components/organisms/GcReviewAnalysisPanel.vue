@@ -13,7 +13,6 @@ import { expansionNodeKey, useReviewDensity } from '@/composables/useReviewDensi
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_ANALYSIS_ICONS,
-  REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_DENSITY_OPTIONS,
   REVIEW_NODE_EXPANSION_BATCH_LIMIT,
   REVIEW_TREE_INDENT_PX,
@@ -22,8 +21,6 @@ import {
   REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
 } from '@/constants/reviewAnalysis'
 import type {
-  ReviewRepositoryPhase,
-  ReviewRepositoryProgress,
   ReviewAnalysis,
   ReviewAnalysisManifest,
   ReviewAnchor,
@@ -54,8 +51,6 @@ const props = withDefaults(defineProps<{
   showFailureDetail?: boolean
   recovery?: ReviewAnalysisRecovery | null
   loading?: boolean
-  phase?: ReviewRepositoryPhase | null
-  progress?: ReviewRepositoryProgress | null
   analyzing?: boolean
 }>(), {
   expandedNodeKeysByStackId: () => new Map(),
@@ -67,8 +62,6 @@ const props = withDefaults(defineProps<{
   recovery: null,
   loading: false,
   analyzing: false,
-  phase: null,
-  progress: null,
   manifest: null,
   pageErrors: () => ({}),
   pageLoading: () => ({}),
@@ -288,7 +281,6 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
 
 <template>
   <aside class="review-analysis-panel" :aria-label="copy.title">
-    <span v-if="busy && phase" class="sr-only" role="status">{{ REVIEW_REPOSITORY_PHASE_COPY[phase] }}</span>
     <header class="review-analysis-header">
       <div class="review-analysis-identity">
         <p class="review-analysis-kicker">{{ copy.title }}</p>

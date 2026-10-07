@@ -12,7 +12,6 @@ export const DIFF_COPY = {
   newSha: 'New commit SHA',
   load: 'Load diff',
   idle: 'Choose a comparison and load its diff.',
-  loading: 'Loading diff…',
   error: 'Unable to load diff',
   empty: 'No changes in this comparison.',
   binary: 'Binary file — text diff unavailable.',

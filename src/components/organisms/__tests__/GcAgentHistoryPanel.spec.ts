@@ -1,6 +1,8 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import GcAgentHistoryPanel from '@/components/organisms/GcAgentHistoryPanel.vue'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { AGENT_TEST_RUN_ID, agentRun } from '@/tests/support/agentRunFixtures'
 
@@ -8,6 +10,7 @@ const mocks = vi.hoisted(() => ({ getAgentRunDetail: vi.fn(), readAgentArtifactC
 vi.mock('@/api/agentRuns', () => mocks)
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   mocks.getAgentRunDetail.mockReset()
   mocks.readAgentArtifactChunk.mockReset()
   mocks.getAgentRunDetail.mockResolvedValue({
@@ -20,6 +23,23 @@ beforeEach(() => {
 })
 
 describe('GcAgentHistoryPanel', () => {
+  it('tracks one history load until it settles without inline progress', async () => {
+    let finish!: (value: unknown) => void
+    const detail = { run: agentRun(), worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null }
+    mocks.getAgentRunDetail.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const tasks = useBackgroundTasksStore()
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
+    const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
+    expect(begin.mock.calls.filter(([start]) => start.subject === AGENT_RUN_COPY.historyLoading)).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(AGENT_RUN_COPY.historyLoading)
+    const task = tasks.tasks.find(item => item.subject === AGENT_RUN_COPY.historyLoading)
+    finish(detail)
+    await flushPromises()
+    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+  })
+
   it('renders durable steps for a removed worktree', async () => {
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
     await flushPromises()

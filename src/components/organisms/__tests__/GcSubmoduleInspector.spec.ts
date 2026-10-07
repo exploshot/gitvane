@@ -216,10 +216,10 @@ describe('submodule inspector', () => {
     expect(wrapper.findAll('[data-ui="submodule-inspector.issue"]').map(node => node.text())).toEqual([SUBMODULE_ISSUE_LABELS.urlUnsupportedForm])
   })
 
-  it('announces loading and keeps the inspection advisory visible', () => {
+  it('omits the inline inspection progress and keeps the advisory visible', () => {
     const wrapper = render({ state: 'loading' })
     expect(wrapper.attributes('aria-busy')).toBe('true')
-    expect(hook(wrapper, 'loading').text()).toBe(SUBMODULE_COPY.loadingInspection)
+    expect(hook(wrapper, 'loading').exists()).toBe(false)
     expect(hook(wrapper, 'notice').text()).toBe(SUBMODULE_COPY.inspecting)
     expect(hook(wrapper, 'open-unavailable').exists()).toBe(false)
   })
@@ -283,7 +283,7 @@ describe('submodule inspector', () => {
     expect(hook(wrapper, 'action-sync-url').attributes('disabled')).toBeDefined()
     expect(hook(wrapper, 'action-update').attributes('disabled')).toBeDefined()
     expect(hook(wrapper, 'action-remove').attributes('disabled')).toBeDefined()
-    expect(hook(wrapper, 'action-pending').text()).toBe(SUBMODULE_COPY.actionPending)
+    expect(hook(wrapper, 'action-pending').exists()).toBe(false)
   })
 
   it('shows a typed action error', () => {
@@ -356,9 +356,9 @@ describe('submodule inspector', () => {
     expect(hook(wrapper, 'subtrees-loading').exists()).toBe(false)
   })
 
-  it.each(['loading', 'idle'] as const)('shows a loading state while the subtree listing is %s', (subtreeState) => {
+  it.each(['loading', 'idle'] as const)('omits an inline progress note while the subtree listing is %s', (subtreeState) => {
     const wrapper = render({ subtreeState, subtrees: [subtreeEntry()] })
-    expect(hook(wrapper, 'subtrees-loading').text()).toBe(SUBMODULE_COPY.subtreesLoading)
+    expect(hook(wrapper, 'subtrees-loading').exists()).toBe(false)
     expect(hook(wrapper, 'subtrees-empty').exists()).toBe(false)
     expect(wrapper.findAll('[data-ui="submodule-inspector.subtree"]')).toHaveLength(0)
   })

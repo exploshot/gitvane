@@ -9,7 +9,6 @@ import GcBackgroundTasks from '@/components/molecules/GcBackgroundTasks.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
-import { repositoryBranchLabel } from '@/composables/repositoryBranchLabel'
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { keyboardShortcutChord, KEYBOARD_SHORTCUTS_COPY, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { useRepositoryStore } from '@/stores/repository'
@@ -18,12 +17,6 @@ import { useShellStore } from '@/stores/shell'
 
 const { displayRepositoryPath, loadState, status, currentBranch, branchLoadError } = storeToRefs(useRepositoryStore())
 const branchUnavailable = computed(() => loadState.value === 'error' || branchLoadError.value !== null)
-const branchLabel = computed(() => repositoryBranchLabel(
-  branchUnavailable.value,
-  loadState.value === 'ready' && status.value !== null,
-  status.value?.head ?? null,
-  { unavailable: WORKBENCH_COPY.repositoryUnavailable, loading: WORKBENCH_COPY.repositoryLoading, detached: SHELL_COPY.detached },
-))
 const settings = useSettingsStore()
 const shell = useShellStore()
 const { sessionError, sessionNoticeDismissed } = storeToRefs(settings)
@@ -53,7 +46,7 @@ function openSessionSettings(): void {
   <footer class="flex h-full items-center gap-[var(--gc-shell-statusbar-gap)] overflow-hidden whitespace-nowrap border-t border-bd bg-panel px-[var(--gc-shell-statusbar-padding-x)] text-gc-11_5 text-tx3">
     <span v-if="shell.activeView === 'home'" class="truncate">{{ SHELL_COPY.workspaceOverview }}</span>
     <span v-else-if="reviewLabel" class="truncate">{{ reviewLabel }}</span>
-    <span v-else-if="branchUnavailable" class="truncate">{{ branchLabel }}</span>
+    <span v-else-if="branchUnavailable" class="truncate">{{ WORKBENCH_COPY.repositoryUnavailable }}</span>
     <template v-else-if="loadState === 'ready' && status !== null">
       <GcBranchChip v-if="status.head !== null" :name="status.head" />
       <span v-else-if="status.detached">{{ SHELL_COPY.detached }}</span>

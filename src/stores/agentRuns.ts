@@ -58,13 +58,13 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
 
   function fail(reason: unknown, path: string, epoch: number): void {
     if (!current(path, epoch) || phase.value === 'repositoryUnavailable') return
+    error.value = reason instanceof Error ? reason.message : AGENT_RUN_COPY.failed
     if (reason instanceof AgentRunApiError &&
       ['repository_not_found', 'repository_path_unavailable', 'repository_not_in_session'].includes(reason.ipcError.code)) {
       phase.value = 'repositoryUnavailable'
     } else {
       phase.value = 'error'
     }
-    error.value = reason instanceof Error ? reason.message : AGENT_RUN_COPY.failed
   }
 
   async function loadRows(path: string, epoch: number): Promise<void> {

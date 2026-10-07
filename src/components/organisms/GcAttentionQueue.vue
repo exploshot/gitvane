@@ -103,8 +103,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       <p v-else-if="caughtUp" class="flex items-start gap-gc-8 p-gc-14 text-gc-12 text-tx2"><GcIcon name="check" class="shrink-0 text-green" />{{ DASHBOARD_POLISH_COPY.caughtUp }}</p>
       <p v-else-if="!checking && hasStatus" class="p-gc-14 text-gc-12 text-tx2">{{ DASHBOARD_ATTENTION_COPY.partialClear }}</p>
       <p v-else-if="!checking" class="p-gc-14 text-gc-12 text-tx2">{{ DASHBOARD_ATTENTION_COPY.unavailable }}</p>
-      <p v-if="checking" role="status" class="p-gc-14 text-gc-12 text-tx2">{{ DASHBOARD_ATTENTION_COPY.checking }}</p>
-      <div v-else-if="incomplete > 0" class="px-gc-14 pb-gc-14 text-gc-12 text-tx2">
+      <div v-if="!checking && incomplete > 0" class="px-gc-14 pb-gc-14 text-gc-12 text-tx2">
         <p>{{ DASHBOARD_ATTENTION_COPY.incomplete(incomplete) }}</p>
         <button type="button" class="mt-gc-6 text-ac2 focus-visible:outline focus-visible:outline-ac" @click="dashboard.showStatusIssues()">{{ DASHBOARD_ATTENTION_COPY.showIncomplete(incomplete) }}</button>
       </div>

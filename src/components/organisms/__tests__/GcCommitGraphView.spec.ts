@@ -27,12 +27,11 @@ describe('CommitGraphView', () => {
     expect(wrapper.text()).toBe(REPOSITORY_COPY.idle)
   })
 
-  it('renders loading copy when the store begins loading', async () => {
+  it('does not render an inline repository loading note', async () => {
     const { store, wrapper } = mountGraphView()
-    store.loadState = 'loading'
+    store.$patch({ repoPath: '/repo', loadState: 'loading' })
     await nextTick()
-
-    expect(wrapper.text()).toBe(REPOSITORY_COPY.loading)
+    expect(wrapper.text()).not.toContain(REPOSITORY_COPY.loading)
   })
 
   it('renders the error heading and typed IPC error from the store', async () => {

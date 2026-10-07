@@ -69,8 +69,7 @@ function pull(subtree: SubtreeEntry): void {
 </script>
 
 <template>
-  <p v-if="subtreeState === 'loading' || subtreeState === 'idle'" role="status" :data-ui="`${namespace}.subtrees-loading`" class="text-tx3">{{ copy.subtreesLoading }}</p>
-  <template v-else>
+  <template v-if="subtreeState !== 'loading' && subtreeState !== 'idle'">
     <p v-if="subtreeError" role="alert" :data-ui="`${namespace}.subtree-error`" class="break-words text-red">{{ subtreeError.message }}</p>
     <p v-else-if="subtrees.length === 0" :data-ui="`${namespace}.subtrees-empty`" class="text-tx3">{{ copy.subtreesEmpty }}</p>
     <template v-else>

@@ -180,7 +180,8 @@ describe('GcDiffViewer', () => {
     expect(wrapper.findAll('article').length).toBeGreaterThan(0)
     const request = store.loadDiff()
     await nextTick()
-    expect(wrapper.get('[role="status"]').text()).toBe(DIFF_COPY.loading)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.find('[data-diff-empty]').exists()).toBe(false)
     expect(wrapper.findAll('article')).toHaveLength(0)
     resolve({ status: 'ok', data: [] })
     await request

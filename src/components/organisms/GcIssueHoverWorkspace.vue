@@ -7,10 +7,12 @@ import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBoot
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
 import { useIssueHovercard } from '@/composables/useIssueHovercard'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
 import type { IssueProviderContext } from '@/composables/issueReferences'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
 import { trackerFailureDetail } from '@/composables/issueErrors'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
@@ -219,6 +221,10 @@ provide(ISSUE_HOVER_CONTEXT, {
   },
   enter: hover.enter, leave: hover.leave, dismiss: hover.dismiss, focusCard: hover.focusCard,
 })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => hover.loading.value,
+  repoPath: () => path.value, subject: () => ISSUE_HOVER_COPY.loading,
+  identityKey: () => JSON.stringify([context.value, hover.target.value?.reference]),
+  failure: () => hover.outcome.value?.kind === 'unavailable' ? ISSUE_HOVER_COPY.unavailable : null })
 provide(REVIEW_ISSUE_REPOSITORY_CONTEXT, { reviewing, repositoryTabs, reviewRepository })
 async function open(reference: IssueHoverReference): Promise<void> {
   const repoPath = path.value

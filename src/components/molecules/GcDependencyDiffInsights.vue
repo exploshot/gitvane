@@ -5,6 +5,7 @@ import GcDependencyPopover from '@/components/molecules/GcDependencyPopover.vue'
 import GcDependencyDetailPane from '@/components/organisms/GcDependencyDetailPane.vue'
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import { useDependencyDiffInsights } from '@/composables/useDependencyDiffInsights'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
 import {
@@ -21,8 +22,20 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ details: [anchor: HTMLElement | null] }>()
 const insights = useDependencyDiffInsights(computed(() => props.context), () => props.embeddedPane === true)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => insights.status.value === 'loading',
+  repoPath: () => props.context.repoPath, subject: () => DEPENDENCY_STATUS_COPY.loading,
+  identityKey: () => JSON.stringify([props.context.headRevision, props.context.path]),
+  failure: () => insights.message.value })
 const shell = useShellStore()
 const { popover } = insights
+useBackgroundStatusTask({ kind: 'component-progress', active: () => popover.loading.value,
+  repoPath: () => props.context.repoPath, subject: () => DEPENDENCY_STATUS_COPY.loading,
+  identityKey: () => JSON.stringify([props.context.headRevision, props.context.path,
+    popover.target.value?.identity, popover.target.value?.version]),
+  failure: () => {
+    const failure = popover.failure.value
+    return failure === null ? null : DEPENDENCY_STATUS_COPY[failure]
+  } })
 async function details(identity: DependencyIdentity): Promise<void> {
   if (await insights.openDetails(identity)) emit('details', insights.returnFocusTo.value)
 }
@@ -41,6 +54,7 @@ async function details(identity: DependencyIdentity): Promise<void> {
       {{ COPY.history }}
     </p>
     <p
+      v-if="insights.status.value !== 'loading'"
       role="status"
       :data-state="insights.status.value"
     >

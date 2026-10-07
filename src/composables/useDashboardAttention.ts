@@ -34,11 +34,11 @@ export function useDashboardAttention() {
       const stale = row.phase === 'stale' || row.phase === 'loading'
       const checking = row.phase === 'loading'
       if (summary.conflicts > 0) {
-        attention.push({ ...context, id: `${row.path}:conflicts`, actionId: 'conflicts', icon: 'warning', title: WORKSPACE_COPY.conflicts(summary.conflicts), action: checking ? DASHBOARD_ATTENTION_COPY.checking : stale ? DASHBOARD_ATTENTION_COPY.staleAction : WORKSPACE_COPY.resolve, stale, checking })
+        attention.push({ ...context, id: `${row.path}:conflicts`, actionId: 'conflicts', icon: 'warning', title: WORKSPACE_COPY.conflicts(summary.conflicts), action: stale ? DASHBOARD_ATTENTION_COPY.staleAction : WORKSPACE_COPY.resolve, stale, checking })
       } else if (summary.changed > 0) {
-        attention.push({ ...context, id: `${row.path}:changes`, actionId: 'changes', icon: 'file', title: WORKSPACE_COPY.changes(summary.changed), action: checking ? DASHBOARD_ATTENTION_COPY.checking : stale ? DASHBOARD_ATTENTION_COPY.staleAction : WORKSPACE_COPY.reviewChanges, stale, checking })
+        attention.push({ ...context, id: `${row.path}:changes`, actionId: 'changes', icon: 'file', title: WORKSPACE_COPY.changes(summary.changed), action: stale ? DASHBOARD_ATTENTION_COPY.staleAction : WORKSPACE_COPY.reviewChanges, stale, checking })
       } else if (summary.detached) {
-        attention.push({ ...context, id: `${row.path}:branches`, actionId: 'branches', icon: 'branch', title: WORKSPACE_COPY.detached, action: checking ? DASHBOARD_ATTENTION_COPY.checking : stale ? DASHBOARD_ATTENTION_COPY.staleAction : WORKSPACE_COPY.inspectBranch, stale, checking })
+        attention.push({ ...context, id: `${row.path}:branches`, actionId: 'branches', icon: 'branch', title: WORKSPACE_COPY.detached, action: stale ? DASHBOARD_ATTENTION_COPY.staleAction : WORKSPACE_COPY.inspectBranch, stale, checking })
       }
     }
     return attention

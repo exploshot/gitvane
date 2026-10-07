@@ -282,5 +282,5 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     if (restoreError.value !== null) { activeKey = null; await activate() }
   }
   onScopeDispose(() => { void flush(); activeFlushers.delete(flush); disposed = true; generation += 1; clearTimer() })
-  return { restoring, error, notice, capture, flush, interact, retry, clearNotice }
+  return { restoring, error, restoreFailure: restoreError, notice, capture, flush, interact, retry, clearNotice }
 }

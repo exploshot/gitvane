@@ -20,7 +20,6 @@ import { REPOSITORY_COPY } from '@/constants/copy'
 import { COMMIT_HASH_COPY } from '@/constants/commitHash'
 import { CONTEXT_MENU_COPY, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
-import { DIFF_COPY } from '@/constants/diff'
 import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { useRepositoryStore } from '@/stores/repository'
@@ -213,13 +212,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
         </p>
       </div>
       <h3 class="mt-gc-12 border-t border-bd px-gc-16 pt-gc-12 text-gc-13 font-semibold text-tx">{{ REPOSITORY_INSPECTOR_COPY.changedFiles }}</h3>
-      <p
-        v-if="commitDiffLoadState === 'loading' && pathedFiles.length === 0"
-        role="status"
-        class="px-gc-16 py-gc-12 text-gc-12 text-tx3"
-      >
-        {{ DIFF_COPY.loading }}
-      </p>
+      <div v-if="commitDiffLoadState === 'loading' && pathedFiles.length === 0" />
       <p
         v-else-if="commitDiffError !== null && pathedFiles.length === 0"
         role="alert"
@@ -244,13 +237,6 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           class="px-gc-16 py-gc-8 text-gc-12 text-tx3"
         >
           {{ REPOSITORY_COPY.files(pathedFiles.length) }}
-        </p>
-        <p
-          v-if="commitDiffLoadState === 'loading'"
-          role="status"
-          class="px-gc-16 text-gc-12 text-tx3"
-        >
-          {{ DIFF_COPY.loading }}
         </p>
         <p
           v-if="commitDiffError !== null"

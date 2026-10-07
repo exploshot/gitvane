@@ -19,6 +19,7 @@ import {
 } from '@/api/reviewAnalysis'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { BACKGROUND_TASK_PERCENT } from '@/constants/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import {
@@ -37,6 +38,8 @@ import {
   REVIEW_PRECOMPUTE_POLL_MS,
   REVIEW_PAGE_PROGRESS_TOTAL,
   REVIEW_PROGRESS_PHASES,
+  reviewProgressFraction,
+  reviewProgressTaskDetail,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import type {
@@ -831,6 +834,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (accepted === null) return
       this.active.phase = accepted.phase
       this.active.progress = accepted
+      const review = this.activeReview
+      if (review === null) return
+      const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
+      const task = this.analysisTask(providerReviewTaskKey(review, account))
+      if (task === undefined) return
+      const tasks = useBackgroundTasksStore()
+      tasks.describe(task.taskId, reviewProgressTaskDetail(accepted.phase, accepted, this.active.analyzing))
+      tasks.report(task.taskId, Math.round(reviewProgressFraction(accepted, accepted.phase) * BACKGROUND_TASK_PERCENT), BACKGROUND_TASK_PERCENT)
     },
     activate(scope: ReviewAnalysisScope): ReviewAnalysisRecord {
       const key = reviewAnalysisScopeKey(scope)

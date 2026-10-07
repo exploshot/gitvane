@@ -17,7 +17,6 @@ export const INDEX_COPY = {
   historyLoadFailed: 'Couldn’t load commit history. Try loading it again.',
   retry: 'Retry',
   history: 'Indexed commit history',
-  loadingCommit: 'Loading commit',
   loadedSearch: 'Search covers loaded commits',
   loadingStatus: 'Loading working tree status…',
 } as const

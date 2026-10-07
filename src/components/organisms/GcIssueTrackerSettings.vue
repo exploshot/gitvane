@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { ISSUE_TRACKER_COPY as copy, ISSUE_TRACKER_LIMITS as limits } from '@/constants/issueTracker'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import type { TrackerConnection } from '@/types/generated/bindings'
 const tracker = useIssueTrackerStore()
+useBackgroundStatusTask({ kind: 'component-progress', active: () => tracker.loading,
+  repoPath: () => tracker.repoPath, subject: () => copy.loading, failure: () => tracker.error })
 const selectedId = ref('')
 const label = ref('')
 const baseUrl = ref('')
@@ -59,7 +62,6 @@ function prefixes(connectionId: string): void {
 <template>
   <section class="issue-settings" :aria-label="copy.title" :aria-busy="tracker.loading || tracker.pending">
     <h3>{{ copy.title }}</h3>
-    <p v-if="tracker.loading" role="status" class="loading">{{ copy.loading }}</p>
     <p v-if="validation || tracker.error" role="alert">{{ validation || tracker.error }} <button :disabled="tracker.pending" @click="tracker.load">{{ copy.retry }}</button></p>
     <p v-if="tracker.notice" role="status">{{ tracker.notice }}</p>
     <aside v-if="tracker.recovery" role="alert" class="partial">

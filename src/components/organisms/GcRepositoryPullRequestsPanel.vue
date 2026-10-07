@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
@@ -18,6 +19,9 @@ type PanelState =
   | { kind: 'resolved'; repository: ProviderRepository }
 
 const state = ref<PanelState>({ kind: 'loading' })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
+  repoPath: () => props.repoPath, subject: () => COPY.loading,
+  failure: () => state.value.kind === 'error' ? state.value.message : null })
 let generation = 0
 
 async function load(repoPath: string | null): Promise<void> {
@@ -50,7 +54,7 @@ watch(() => props.repoPath, path => { void load(path) }, { immediate: true })
 <template>
   <div class="flex min-h-0 flex-1 flex-col" :data-pr-panel-state="state.kind">
     <GcPullRequestDashboard v-if="state.kind === 'resolved'" :repository="state.repository" />
-    <GcEmptyState v-else-if="state.kind === 'loading'" icon="pullRequests" :line="COPY.loading" />
+    <div v-else-if="state.kind === 'loading'" />
     <GcEmptyState v-else-if="state.kind === 'notLinked'" icon="pullRequests" :line="COPY.notLinkedHeading" :detail="COPY.notLinkedReason[state.reason]" />
     <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousRepositoriesDetail}${state.candidates.map(candidate => candidate.fullPath).join(COPY.ambiguousListSeparator)}`" />
     <GcEmptyState v-else-if="state.kind === 'error'" icon="pullRequests" :line="COPY.errorHeading" :detail="state.message" />

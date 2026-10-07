@@ -8,6 +8,7 @@ export const REMOTE_SESSION_UNAVAILABLE_ERROR_CODES = new Set(['repository_not_i
 
 export const REPOSITORY_ISSUES_COPY = {
   navigation: 'Issues', title: 'Repository issues', loading: 'Loading repository issues…',
+  linkLoading: 'Finding issue provider…', trackerLoading: 'Loading tracker issues…',
   empty: 'No open issues in this repository.', continue: 'More provider results may contain issues. Continue to the next page.',
   refresh: 'Refresh', next: 'Next', previous: 'Previous',
   loadMore: 'Load more YouTrack issues',

@@ -3,9 +3,26 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
 import GcRemoteWorkerPanel from '@/components/molecules/GcRemoteWorkerPanel.vue'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { WORKER_COPY } from '@/constants/remoteWorkers'
 
 beforeEach(() => { setActivePinia(createPinia()) })
+it('tracks one private channel wait without inline progress', async () => {
+  const workers = useRemoteWorkersStore()
+  vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)
+  const tasks = useBackgroundTasksStore()
+  const begin = vi.spyOn(tasks, 'begin')
+  const settle = vi.spyOn(tasks, 'settle')
+  const wrapper = mount(GcRemoteWorkerPanel, { props: { endpoint: 'repo', worktreePath: '/repo', blocked: false } })
+  expect(begin.mock.calls.filter(([start]) => start.subject === WORKER_COPY.waiting)).toHaveLength(1)
+  expect(wrapper.text()).not.toContain(WORKER_COPY.waiting)
+  const task = tasks.tasks.find(item => item.subject === WORKER_COPY.waiting)
+  workers.subscriptionReady()
+  await flushPromises()
+  expect(settle).toHaveBeenCalledWith(task?.id)
+  expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+})
+
 it('keeps launch disabled before channel readiness and renders worker text without HTML', async () => {
   const store = useRemoteWorkersStore()
   vi.spyOn(store, 'loadProfiles').mockResolvedValue(undefined)

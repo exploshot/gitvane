@@ -59,6 +59,7 @@ import { useSubmodules } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBTREE_ADD_ACTION_KEY, SUBTREE_PULL_ACTION_KEY_PREFIX } from '@/constants/submodules'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
 import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import { WORKTREE_VIEW_SEARCH_MAX_LENGTH } from '@/constants/explorer'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
@@ -94,6 +95,10 @@ const integrationConflicts = useConflictStore()
 const branchIntegration = useBranchIntegrationStore()
 const { repoPath, selectedSha, selectedPath, selectedDiffFile, commitDiffLoadState, commitDiffError, remoteNames, status,
   diffFiles, diffFileSummaries, workingDiffPath, diffTarget, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(repository)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => repoPath.value !== null && repository.loadState === 'ready'
+  && !repository.remoteEntriesLoaded && repository.remoteEntriesError === null,
+  repoPath: () => repoPath.value, subject: () => copy.remoteLoading,
+  failure: () => repository.remoteEntriesError?.message ?? null })
 const shell = useShellStore()
 const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)
 const workspace = useWorkspaceStore()
@@ -247,6 +252,9 @@ function selectView(target: RepositorySurface): void {
 const inspection = useWorktreeInspection()
 const { path: inspectionPath, operationPath: inspectionOperationPath, comparison: inspectionComparison, entries: inspectionFiles,
   selectedPath: inspectionSelectedPath, row: inspectionRow, error: inspectionError, loading: inspectionLoading } = inspection
+useBackgroundStatusTask({ kind: 'component-progress', active: () => inspectionLoading.value,
+  repoPath: () => repoPath.value, subject: () => copy.loading,
+  identityKey: () => inspectionPath.value, failure: () => inspectionError.value?.message ?? null })
 const toasts = useToastStore()
 const submodules = useSubmodules()
 const stashStore = useStashStore()
@@ -256,6 +264,18 @@ const { entries: submoduleEntries, issues: submoduleIssues, truncation: submodul
   openable: submoduleOpenable, subtrees: submoduleSubtrees, subtreeState: submoduleSubtreeState,
   subtreeError: submoduleSubtreeError, actionError: submoduleActionError } = submodules
 const submoduleActionPending = computed(() => submodulePath.value !== null && submodules.isActionPending(submodulePath.value))
+useBackgroundStatusTask({ kind: 'component-progress', active: () => submoduleListState.value === 'loading',
+  repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.loading,
+  failure: () => submoduleListError.value?.message ?? null })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => submoduleInspectState.value === 'loading',
+  repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.loadingInspection,
+  identityKey: () => submodulePath.value, failure: () => submoduleInspectError.value?.message ?? null })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => submoduleSubtreeState.value === 'loading',
+  repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.subtreesLoading,
+  failure: () => submoduleSubtreeError.value?.message ?? null })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => submoduleActionPending.value,
+  repoPath: () => repoPath.value, subject: () => SUBMODULE_COPY.actionPending,
+  identityKey: () => submodulePath.value, failure: () => submoduleActionError.value?.message ?? null })
 const isSubtreePullPending = (prefix: string): boolean => submodules.isActionPending(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${prefix}`)
 const isAddSubtreePending = computed(() => submodules.isActionPending(SUBTREE_ADD_ACTION_KEY))
 const inspectorContent = ref<HTMLElement | null>(null)
@@ -933,6 +953,12 @@ const viewPersistence = useWorktreeViewPersistence({
   restore: restoreView,
 })
 const { restoring: restoringView, error: viewStateError, notice: viewStateNotice } = viewPersistence
+useBackgroundStatusTask({
+  kind: 'workspace-restore', active: () => restoringView.value,
+  repoPath: () => repoPath.value,
+  identityKey: () => JSON.stringify([repository.activeTabId, repository.loadGeneration]),
+  failure: () => viewPersistence.restoreFailure.value,
+})
 watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.value,
   repository.loadState, repository.worktreeLoadState, repository.loadGeneration] as const, () => {
   const request = workspace.commitRevealRequest
@@ -1026,7 +1052,6 @@ watch(tab, async value => {
       :resolving="surface === 'conflicts' || operation.kind === 'interactiveRebase' && rebaseMode"
       @resolve="resolveOperation" @continue="continueOperation" @abort="abortOperation" />
     <p v-if="repository.refreshError" :id="refreshErrorId" data-ui="repo.refresh-error" role="alert" class="refresh-error">{{ repository.refreshError.message }}</p>
-    <p v-if="restoringView" class="view-state-note" role="status">{{ VIEW_STATE_COPY.restoring }}</p>
     <GcRemoteConnectionBanner :repo-path="repoPath" />
     <GcBranchIntegrationDialog @inspect-conflicts="inspectIntegrationConflicts" />
     <div v-if="branchIntegration.sessions.length > 0" class="flex flex-wrap gap-gc-8 px-gc-8 py-gc-6">
@@ -1192,7 +1217,6 @@ watch(tab, async value => {
 .changes-content > .inspection-summary, .changes-content > .inspection-note { flex: none; }
 .inspector-composer { flex: none; max-height: 45%; overflow-y: auto; border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8); }
 .repo-workspace { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: var(--gc-island-gap); font-size: var(--gc-size-12); }
-.view-state-note { flex: none; padding: var(--gc-size-4) var(--gc-size-12); font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .repo-workspace > .repo-toolbar { flex-wrap: nowrap; white-space: nowrap; }
 .header-divider { flex: none; width: var(--gc-size-1); height: var(--gc-size-18); background: var(--gc-bd); }
 .header-pickers { display: flex; align-items: center; min-width: 0; }

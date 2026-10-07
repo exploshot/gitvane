@@ -1,5 +1,6 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { h, nextTick } from 'vue'
 
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
@@ -11,9 +12,12 @@ import type { AdvisoryFreshness } from '@/types/generated/bindings'
 import { DIFF_COPY, DIFF_ORIGINS } from '@/constants/diff'
 import type { DiffContextGap } from '@/constants/diffContext'
 import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
+import { VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import type { DiffHunk } from '@/types/generated/bindings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 enableAutoUnmount(afterEach)
+beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 function largeHunk(): DiffHunk {
@@ -321,7 +325,7 @@ describe('GcVirtualDiff', () => {
     await viewport.trigger('scroll')
     const extent = wrapper.get('.diff-content').attributes('style')
     await wrapper.setProps({ hunks: [{ ...hunk, lines: hunk.lines.slice() }] })
-    expect(wrapper.find('[role="status"]').exists()).toBe(true)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-split-row]')).toHaveLength(0)
     expect(wrapper.get('.diff-content').attributes('style')).toBe(extent)
     expect(viewport.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100)
@@ -350,13 +354,26 @@ describe('GcVirtualDiff', () => {
 
   it('yields during large split indexing and discards an older file after selection changes', async () => {
     vi.useFakeTimers()
+    const tasks = useBackgroundTasksStore()
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
     const wrapper = mount(GcVirtualDiff, { props: { hunks: [largeHunk()], mode: 'split' } })
-    expect(wrapper.get('[role="status"]').text()).toBe(DIFF_VIEWPORT_COPY.preparing)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.get('.diff-viewport').attributes('aria-busy')).toBe('true')
+    const restoreSurface = document.createElement('section')
+    restoreSurface.setAttribute('data-ui', 'repo.diff')
+    restoreSurface.append(wrapper.get('.diff-viewport').element.cloneNode())
+    expect(restoreSurface.querySelector(VIEW_STATE_SELECTORS.preparing)).not.toBeNull()
+    expect(begin.mock.calls.filter(([start]) => start.subject === DIFF_VIEWPORT_COPY.preparing)).toHaveLength(1)
+    const task = tasks.tasks.find(item => item.subject === DIFF_VIEWPORT_COPY.preparing)
+    expect(task).toBeDefined()
     expect(wrapper.findAll('[data-split-row]')).toHaveLength(0)
     await wrapper.setProps({ hunks: [mixedHunk], mode: 'unified' })
     await vi.runAllTimersAsync()
     await nextTick()
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
     expect(wrapper.findAllComponents(GcDiffLine)).toHaveLength(mixedHunk.lines.length)
     expect(wrapper.text()).toContain('removed')
     expect(wrapper.text()).not.toContain('line 20000')

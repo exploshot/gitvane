@@ -170,7 +170,7 @@ describe('Dashboard attention', () => {
     repository.loadState = 'loading'
     await wrapper.vm.$nextTick()
     expect(wrapper.findAll('li')).toHaveLength(1)
-    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.checking)
+    expect(wrapper.text()).not.toContain(DASHBOARD_ATTENTION_COPY.checking)
     expect(wrapper.get('li button').attributes('disabled')).toBeDefined()
     expect(wrapper.text()).toContain(WORKSPACE_COPY.stale)
     expect(wrapper.text()).not.toContain('Last checked status')

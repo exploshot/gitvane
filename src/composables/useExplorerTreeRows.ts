@@ -89,10 +89,10 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
       body: key => [
         note(key, 'daemon', 'muted', EXPLORER_COPY.daemonVersion(host.daemonVersion), { ui: 'explorer-remote-host-daemon' }),
         note(key, 'repositories', 'muted', EXPLORER_COPY.activeRepositories(repositories), { ui: 'explorer-remote-host-repositories' }),
-        host.specs.status === 'loaded' ? note(key, 'specs', 'muted', EXPLORER_COPY.hostSpecsSummary(host.specs.specs), specsUi)
-          : host.specs.status === 'loading' ? note(key, 'specs', 'status', EXPLORER_COPY.hostSpecsLoading, specsUi)
-            : host.specs.status === 'failed' ? note(key, 'specs', 'failure', EXPLORER_COPY.hostSpecsFailed(host.specs.message), specsUi)
-              : note(key, 'specs', 'muted', EXPLORER_COPY.hostSpecsUnknown, specsUi),
+        ...(host.specs.status === 'loading' ? [] : [host.specs.status === 'loaded'
+          ? note(key, 'specs', 'muted', EXPLORER_COPY.hostSpecsSummary(host.specs.specs), specsUi)
+          : host.specs.status === 'failed' ? note(key, 'specs', 'failure', EXPLORER_COPY.hostSpecsFailed(host.specs.message), specsUi)
+            : note(key, 'specs', 'muted', EXPLORER_COPY.hostSpecsUnknown, specsUi)]),
         ...host.siblings.map((sibling): ExplorerTreeRow => ({
           kind: 'host-sibling', key: `${key}/sibling:${sibling.endpoint}`, parentKey: key, depth: 0, endpoint: sibling.endpoint, label: sibling.label,
         })),
@@ -110,7 +110,7 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
       alwaysVisible: key => unavailable ? [note(key, 'error', 'muted', EXPLORER_COPY.repositoryUnavailable)] : [],
       body: key => {
         if (unavailable) return []
-        if (loading) return [note(key, 'loading', 'status', EXPLORER_COPY.branchesLoading)]
+        if (loading) return []
         const rows = refTreeRows(sources.branches(), { scope: 'local', parentKey: key, depth: 0, strip: '', expansion: sources.expansion(), forceExpanded: hasQuery.value })
         return rows.length > 0 ? rows : [note(key, 'empty', 'muted', noMatchesOr(REPOSITORY_COPY.noBranches))]
       },
@@ -127,7 +127,7 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
     return {
       id: 'remotes', count, defaultExpanded: unavailable || metadataError !== null || count !== 0,
       body: key => {
-        if (loading) return [note(key, 'loading', 'status', EXPLORER_COPY.remotesLoading)]
+        if (loading) return []
         if (unavailable) return [note(key, 'error', 'muted', EXPLORER_COPY.repositoryUnavailable)]
         if (metadataError !== null && !sources.branchesLoaded()) return [note(key, 'error', 'muted', EXPLORER_COPY.repositoryUnavailable)]
         if (open && !ready && metadataError === null) return []
@@ -147,7 +147,7 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
       id: 'tags', count, defaultExpanded: loading || hasEntries(count),
       body: key => {
         if (failed) return [note(key, 'error', 'muted', REPOSITORY_COPY.branchErrorHeading)]
-        if (loading) return [note(key, 'loading', 'status', EXPLORER_COPY.branchesLoading)]
+        if (loading) return []
         const rows = refTreeRows(sources.filteredTags(), { scope: 'tags', parentKey: key, depth: 0, strip: '', expansion: sources.expansion(), forceExpanded: hasQuery.value })
         return rows.length > 0 ? rows : [note(key, 'empty', 'muted', sources.tags().length === 0 ? REPOSITORY_COPY.noTags : EXPLORER_COPY.noMatches)]
       },
@@ -160,7 +160,7 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
     return {
       id: 'stashes', count, defaultExpanded: state === 'loading' || hasEntries(count),
       body: key => {
-        if (state === 'loading') return [note(key, 'loading', 'status', STASH_COPY.loading)]
+        if (state === 'loading') return []
         if (state !== 'ready') return []
         if (stashes.value.length > 0) return stashes.value.map((entry): ExplorerTreeRow => ({ kind: 'stash', key: `stash:${entry.index}:${entry.oid}`, parentKey: key, depth: 0, entry }))
         return [note(key, 'empty', 'muted', sources.stashes().length === 0 ? STASH_COPY.empty : EXPLORER_COPY.noMatches, { ui: 'explorer-stashes.empty' })]
@@ -179,7 +179,7 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
     return {
       id: 'worktrees', count, defaultExpanded: state === 'loading' || hasEntries(count),
       body: key => {
-        if (state === 'loading') return [note(key, 'loading', 'status', WORKTREE_COPY.loading)]
+        if (state === 'loading') return []
         if (state === 'error') return []
         if (trees.value.length > 0) return trees.value.flatMap(tree => worktreeRows(key, tree))
         return [note(key, 'empty', 'muted', sources.trees().length === 0 ? REPOSITORY_COPY.noWorktrees : EXPLORER_COPY.noMatches)]
@@ -195,7 +195,7 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
       id: 'submodules', count, defaultExpanded: state === 'loading' || issues.length > 0 || hasEntries(count),
       body: key => {
         if (sources.repoPath() === null || state === 'idle') return [note(key, 'idle', 'muted', SUBMODULE_COPY.idle, { ui: 'explorer-submodules-idle' })]
-        if (state === 'loading') return [note(key, 'loading', 'status', SUBMODULE_COPY.loading)]
+        if (state === 'loading') return []
         if (sources.submoduleError() !== null) return []
         const rows: ExplorerTreeRow[] = []
         if (sources.submodules().length === 0 && issues.length === 0) rows.push(note(key, 'empty', 'muted', SUBMODULE_COPY.empty, { ui: 'explorer-submodules-empty' }))
@@ -220,7 +220,7 @@ export function useExplorerTreeRows(sources: ExplorerTreeSources) {
     return {
       id: 'subtrees', count, defaultExpanded: state === 'loading' || hasEntries(count),
       body: key => {
-        if (state === 'loading') return [note(key, 'loading', 'status', SUBMODULE_COPY.subtreesLoading)]
+        if (state === 'loading') return []
         if (state !== 'ready') return []
         if (subtrees.value.length > 0) return subtrees.value.map((entry): ExplorerTreeRow => ({ kind: 'subtree', key: `subtree:${entry.prefix}`, parentKey: key, depth: 0, entry }))
         return [note(key, 'empty', 'muted', noMatchesOr(SUBMODULE_COPY.subtreesSidebarEmpty), { ui: 'explorer-subtrees.empty' })]

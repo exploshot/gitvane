@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { getLocalAgentReviewCapability, listLocalAgentReviews, settleLocalAgentSuggestion, startLocalAgentReview } from '@/api/localAgentReview'
 import type { AgentReviewUnavailable, LocalAgentReviewReport, LocalAgentSuggestion } from '@/api/localAgentReview'
 import { LOCAL_AGENT_REVIEW_COPY as agentCopy, LOCAL_AGENT_SUGGESTION_STATE_COPY as agentStateCopy } from '@/constants/localAgentReview'
@@ -48,6 +49,10 @@ const agentReports = ref<LocalAgentReviewReport[]>([])
 const agentUnavailable = ref<AgentReviewUnavailable | null>(null)
 const agentLoading = ref(false)
 const agentRunning = ref(false)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => agentRunning.value,
+  repoPath: () => props.review.identity.repoPath, subject: () => agentCopy.running,
+  identityKey: () => props.review.identity.localPullRequestId,
+  failure: () => agentUnavailable.value === null ? null : agentCopy.unavailable[agentUnavailable.value] })
 const agentSettling = ref<string | null>(null)
 const agentCapable = ref(false)
 const agentStartUnavailable = computed(() => agentUnavailable.value === 'repositoryUnavailable'
@@ -298,7 +303,6 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
         {{ agentCopy.start }}
       </GcButton>
       <p v-if="!agentCapable && !agentLoading && agentUnavailable === null" role="status">{{ agentCopy.capabilityUnavailable }}</p>
-      <p v-if="agentRunning" role="status">{{ agentCopy.running }}</p>
       <p v-if="agentUnavailable" role="status" data-ui="local-review.agent-unavailable">{{ agentCopy.unavailable[agentUnavailable] }}</p>
       <p>{{ agentCopy.checkNotice }}</p>
       <p v-if="!agentLoading && agentReports.length === 0">{{ agentCopy.noReports }}</p>

@@ -29,7 +29,7 @@ export const REPOSITORY_COMMAND_COPY = {
   deleteWarning: 'Delete this local branch reference. The current branch and branches used by worktrees cannot be deleted.',
   confirmDelete: 'I want to delete this branch', createHint: 'Creates a reference; your current checkout stays active.',
   remote: 'Remote', loadingRemotes: 'Loading remotes…', noRemotes: 'No configured remotes.',
-  loadingBranches: 'Loading branches…', repositoryUnavailable: 'Repository unavailable',
+  repositoryUnavailable: 'Repository unavailable',
   prune: 'Prune deleted remote references', tags: 'Download tags',
   pushHint: 'Push the current local branch to the same branch name on this remote. Force push is disabled.',
   detached: 'Check out a local branch before pushing.', working: 'Working…',

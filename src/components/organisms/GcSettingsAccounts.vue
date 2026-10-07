@@ -3,11 +3,14 @@ import { computed, onMounted, ref } from 'vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcProviderIcon from '@/components/atoms/GcProviderIcon.vue'
 import GcProviderConnectionForm from '@/components/organisms/GcProviderConnectionForm.vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import type { ProviderConnectRequest } from '@/types/generated/bindings'
 
 const providers = useProvidersStore()
+useBackgroundStatusTask({ kind: 'component-progress', active: () => providers.accountsLoading,
+  subject: () => copy.restoringAccounts, failure: () => providers.error })
 const showConnect = ref(false)
 const connectFormDismissed = ref(false)
 const connectFormVisible = computed(() => showConnect.value
@@ -35,7 +38,6 @@ function toggleConnect(): void {
 <template>
   <GcSettingsGroup :title="copy.title">
     <p v-if="providers.error" class="gc-settings-row gc-settings-description" role="alert">{{ providers.error }}</p>
-    <p v-if="providers.accountsLoading" class="gc-settings-row gc-settings-description" role="status" data-settings-accounts-loading>{{ copy.restoringAccounts }}</p>
     <template v-if="providers.unavailable.length">
       <div v-for="entry in providers.unavailable" :key="entry.connectionId" class="gc-settings-row" data-settings-accounts-unavailable>
         <div>

@@ -6,9 +6,12 @@ import GcModal from '@/components/atoms/GcModal.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { formatGrantedAt, REPOSITORY_GRANTS_COPY as copy } from '@/constants/repositoryGrants'
 import { useRepositoryGrants } from '@/composables/useRepositoryGrants'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import type { RepositoryGrantView } from '@/types/generated/bindings'
 
 const { grants, unreadableCount, authorizing, loading, error, revokingIdentity, staleIdentity, load, revoke, authorize } = useRepositoryGrants()
+useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
+  subject: () => copy.loading, failure: () => error.value?.message ?? null })
 const pendingRevoke = ref<RepositoryGrantView | null>(null)
 
 onMounted(load)
@@ -40,7 +43,6 @@ async function confirmRevoke(): Promise<void> {
     <p class="text-tx2">{{ copy.authorizationHelp }}</p>
     <GcButton data-ui="repo.grants.authorize" :disabled="authorizing || revokingIdentity !== null" @click="authorize">{{ authorizing ? copy.authorizing : copy.authorize }}</GcButton>
 
-    <p v-if="loading" data-ui="repo.grants.loading" role="status" class="text-tx2">{{ copy.loading }}</p>
 
     <div v-if="error !== null" data-ui="repo.grants.error" role="alert" class="flex items-center gap-gc-8 text-red">
       <span>{{ copy.loadErrorPrefix }}{{ error.message }}</span>

@@ -1,5 +1,6 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
@@ -22,6 +23,7 @@ const FILE_COUNT = 4
 const MIXED_STATS = { additions: 3, deletions: 1 }
 const EMPTY_STATS = { additions: 0, deletions: 0 }
 const filePath = diffFilePath(diffFile)
+beforeEach(() => setActivePinia(createPinia()))
 if (filePath === null) throw new Error('The diff fixture must carry a path')
 
 describe('GcCommitIdentity', () => {

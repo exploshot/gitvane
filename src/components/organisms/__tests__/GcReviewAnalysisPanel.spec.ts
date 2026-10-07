@@ -432,20 +432,15 @@ describe('GcReviewAnalysisPanel', () => {
     expect(labels).toContain(REVIEW_ANALYSIS_COPY.reanalyze)
   })
 
-  it('keeps analysis progress in the footer while preserving available stacks', () => {
+  it('omits inline analysis progress while preserving available stacks', () => {
     const preparing = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', analyzing: true } })
     expect(preparing.find('.review-analysis-busy').exists()).toBe(false)
     expect(preparing.text()).not.toContain(REVIEW_ANALYSIS_COPY.analyzing)
     const available = mount(GcReviewAnalysisPanel, { props: {
-      analysis: analysis(), density: '1x', analyzing: true, phase: 'analyzing',
-      progress: {
-        phase: 'analyzing', stage: 'buildingStacks', filesDone: 1200, filesTotal: 3145,
-        stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
-      },
+      analysis: analysis(), density: '1x', analyzing: true,
     } })
     expect(available.find('.review-analysis-stack-name').exists()).toBe(true)
     expect(available.find('.review-analysis-busy').exists()).toBe(false)
-    expect(available.text()).not.toContain('1200 / 3145 files')
   })
 
 })

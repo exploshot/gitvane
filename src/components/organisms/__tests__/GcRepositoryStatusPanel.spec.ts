@@ -106,7 +106,7 @@ describe('GcRepositoryStatusPanel', () => {
     expect(wrapper.text()).toContain(REPOSITORY_STATUS_COPY.idle)
   })
 
-  it('shows loading instead of stale changes', async () => {
+  it('hides stale changes without rendering an inline loading note', async () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ status: changedStatus, loadState: 'ready' })
     await nextTick()
@@ -114,7 +114,7 @@ describe('GcRepositoryStatusPanel', () => {
     store.loadState = 'loading'
     await nextTick()
     expect(wrapper.get('section').attributes('aria-busy')).toBe('true')
-    expect(wrapper.text()).toContain(REPOSITORY_COPY.loading)
+    expect(wrapper.text()).not.toContain(REPOSITORY_COPY.loading)
     expect(wrapper.findAll('li')).toHaveLength(0)
   })
 

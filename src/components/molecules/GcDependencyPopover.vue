@@ -148,6 +148,7 @@ onBeforeUnmount(() => {
             {{ DEPENDENCY_DETAIL_COPY.security }}
           </h3>
           <p
+            v-if="!loading"
             role="status"
             data-security-status
             :data-state="status"

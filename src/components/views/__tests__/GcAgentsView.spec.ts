@@ -6,6 +6,7 @@ import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
 import { AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { AgentRun } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -58,6 +59,22 @@ function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: str
 }
 
 describe('GcAgentsView', () => {
+  it('tracks one agent run listing and omits the inline loading note', async () => {
+    let finish!: (value: { rows: AgentRun[]; nextCursor: null }) => void
+    mocks.listAgentRuns.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    const tasks = useBackgroundTasksStore(pinia)
+    const loading = tasks.tasks.filter(task => task.subject === AGENT_RUN_COPY.loading)
+    expect(loading).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(AGENT_RUN_COPY.loading)
+    const settle = vi.spyOn(tasks, 'settle')
+    finish({ rows: [agentRun()], nextCursor: null })
+    await flushPromises()
+    expect(settle).toHaveBeenCalledWith(loading[0]?.id)
+    expect(tasks.tasks.some(task => task.id === loading[0]?.id)).toBe(false)
+  })
+
   it('starts an isolated author run at the checked out commit', async () => {
     vi.stubGlobal('crypto', { randomUUID: () => '00000000-0000-0000-0000-000000000001' })
     const { wrapper, repository } = mountView()

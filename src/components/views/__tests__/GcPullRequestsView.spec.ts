@@ -8,6 +8,7 @@ import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/consta
 import { PR_INBOX_BUCKETS } from '@/constants/pullRequestInbox'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
@@ -84,19 +85,22 @@ describe('GcPullRequestsView', () => {
     expect(useLocalPullRequestsStore().repoPath).toBe(nextPath)
   })
 
-  it('shows restoration pending instead of claiming no accounts before credential loading settles', async () => {
+  it('routes account restoration through one background task without claiming no accounts', async () => {
     let release!: (value: unknown) => void
     mockCommands.listProviderAccounts.mockImplementation(() => new Promise((resolve) => { release = resolve }))
     const wrapper = mount(GcPullRequestsView)
+    const tasks = useBackgroundTasksStore()
     expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(1)
     await flushPromises()
     expect(wrapper.findAll('h1')).toHaveLength(1)
     expect(wrapper.get('h1').text()).toBe(PROVIDER_COPY.title)
-    expect(wrapper.get('[data-ui="provider.accounts-loading"]').text()).toBe(PROVIDER_COPY.restoringAccounts)
+    expect(tasks.tasks.filter(task => task.subject === PROVIDER_COPY.restoringAccounts)).toHaveLength(1)
+    expect(wrapper.find('[data-ui="provider.accounts-loading"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="provider.no-accounts"]').exists()).toBe(false)
     release(ok({ accounts: [], unavailable: [] }))
     await flushPromises()
     expect(wrapper.find('[data-ui="provider.accounts-loading"]').exists()).toBe(false)
+    expect(tasks.tasks.filter(task => task.subject === PROVIDER_COPY.restoringAccounts)).toHaveLength(0)
     expect(wrapper.findAll('h1')).toHaveLength(1)
     expect(wrapper.get('[data-ui="provider.no-accounts"]').text()).toBe(PROVIDER_COPY.noAccountsSettings)
     expect(wrapper.find('[data-ui="pr-inbox"]').exists()).toBe(false)

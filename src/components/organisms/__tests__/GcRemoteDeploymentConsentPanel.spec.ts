@@ -1,10 +1,12 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia } from 'pinia'
 
 import GcRemoteDeploymentConsentPanel from '@/components/organisms/GcRemoteDeploymentConsentPanel.vue'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
 import { SSH_CONFIG_PORT } from '@/constants/remoteConnect'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { IpcError, RemoteDeploymentConsentGrant } from '@/types/generated/bindings'
 
 const { listRemoteDeploymentConsent, revokeRemoteDeploymentConsent } = vi.hoisted(() => ({
@@ -26,10 +28,22 @@ const GRANT_B: RemoteDeploymentConsentGrant = { ...GRANT_A, host: 'other-host' }
 const IPC_ERROR: IpcError = { code: 'ipc', message: 'refused' }
 
 function mountPanel() {
-  return mount(GcRemoteDeploymentConsentPanel, { global: { stubs: { teleport: true } } })
+  return mount(GcRemoteDeploymentConsentPanel, { global: { plugins: [createPinia()], stubs: { teleport: true } } })
 }
 
 describe('GcRemoteDeploymentConsentPanel', () => {
+  it('tracks one consent listing without rendering an inline loading note', async () => {
+    let finish!: (value: unknown) => void
+    listRemoteDeploymentConsent.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const wrapper = mountPanel()
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks.filter(task => task.subject === REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading)).toHaveLength(1)
+    expect(wrapper.find('[data-ui="remote-consent-grants.loading"]').exists()).toBe(false)
+    finish({ status: 'ok', data: { schemaVersion: 1, grants: [], unreadableCount: 0 } })
+    await flushPromises()
+    expect(tasks.tasks.filter(task => task.subject === REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.loading)).toHaveLength(0)
+  })
+
   it('labels a configured port in a saved approval', async () => {
     listRemoteDeploymentConsent.mockResolvedValue({
       status: 'ok', data: { schemaVersion: 1, grants: [{ ...GRANT_A, port: SSH_CONFIG_PORT }], unreadableCount: 0 },

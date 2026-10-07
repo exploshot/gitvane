@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import GcAgentBusPanel from '@/components/organisms/GcAgentBusPanel.vue'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const mocks = vi.hoisted(() => ({
   listBusInbox: vi.fn(), listRecentBusInbox: vi.fn(), sendBusMessage: vi.fn(),
@@ -42,6 +43,24 @@ beforeEach(() => {
 })
 
 describe('GcAgentBusPanel', () => {
+  it('tracks one mailbox load until it settles without inline progress', async () => {
+    let finish!: (value: { rows: (typeof incoming)[]; nextSeq: number; hasMore: boolean }) => void
+    mocks.listBusInbox.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const pinia = createPinia()
+    const tasks = useBackgroundTasksStore(pinia)
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
+    const wrapper = mount(GcAgentBusPanel, { props: { principalId: principal }, global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(begin.mock.calls.filter(([start]) => start.subject === AGENT_BUS_COPY.loading)).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(AGENT_BUS_COPY.loading)
+    const task = tasks.tasks.find(item => item.subject === AGENT_BUS_COPY.loading)
+    finish({ rows: [incoming], nextSeq: 1, hasMore: false })
+    await flushPromises()
+    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+  })
+
   it('renders HTML and markdown message bodies as literal text', async () => {
     const wrapper = mount(GcAgentBusPanel, { props: { principalId: principal }, global: { plugins: [createPinia()] } })
     await flushPromises()

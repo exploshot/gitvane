@@ -5,6 +5,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcAgentRunRow from '@/components/molecules/GcAgentRunRow.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import GcAgentToolingPanel from '@/components/organisms/GcAgentToolingPanel.vue'
 import GcAgentBusPanel from '@/components/organisms/GcAgentBusPanel.vue'
 import GcAgentHistoryPanel from '@/components/organisms/GcAgentHistoryPanel.vue'
@@ -38,6 +39,9 @@ const authorPending = ref(false)
 const publishPending = ref<AgentRunId | null>(null)
 const authorMessage = ref<string | null>(null)
 const authorError = ref<string | null>(null)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => agentRuns.phase === 'loading',
+  repoPath: () => repository.repoPath, subject: () => AGENT_RUN_COPY.loading,
+  failure: () => agentRuns.error })
 
 watch(() => repository.repoPath, path => {
   if (!firstRepository) selectedRunId.value = null
@@ -191,7 +195,6 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
       <GcButton v-if="repository.repoPath" class="mx-gc-14 mb-gc-12" @click="agentRuns.open(repository.repoPath)">{{ AGENT_RUN_COPY.retry }}</GcButton>
     </GcCard>
     <GcCard v-else-if="agentRuns.phase === 'loading'" data-ui="agent-runs.loading">
-      <GcEmptyState icon="spinner" :line="AGENT_RUN_COPY.loading" />
     </GcCard>
     <GcCard v-else-if="agentRuns.phase === 'error'" data-ui="agent-runs.error" class="p-gc-14">
       <p>{{ AGENT_RUN_COPY.failed }}</p>

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { PR_DASHBOARD_COPY, PR_SEARCH_DEBOUNCE_MS } from '@/constants/pullRequestDashboard'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { IpcError, NormalizedPullRequest, PrPageResponse, ProviderRepository } from '@/types/generated/bindings'
@@ -138,7 +139,7 @@ describe('GcPullRequestDashboard', () => {
     expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalledWith('account-1', { state: 'open' })
   })
 
-  it('shows the refresh spinner state while a sync is in flight and clears it after', async () => {
+  it('tracks one sync task without inline progress and clears the spinner after', async () => {
     api.listCachedPullRequests.mockResolvedValue(page())
     let resolveSync!: (value: unknown) => void
     api.syncPullRequests.mockImplementation(() => new Promise(resolve => { resolveSync = resolve }))
@@ -146,16 +147,24 @@ describe('GcPullRequestDashboard', () => {
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
 
     const trigger = wrapper.getComponent(GcButton).get('button')
+    const tasks = useBackgroundTasksStore()
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
 
     await trigger.trigger('click')
     expect(store.syncState).toBe('syncing')
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncing)
+    expect(wrapper.text()).not.toContain(PR_DASHBOARD_COPY.syncing)
+    expect(begin.mock.calls.filter(([start]) => start.subject === PR_DASHBOARD_COPY.syncing)).toHaveLength(1)
+    const task = tasks.tasks.find(item => item.subject === PR_DASHBOARD_COPY.syncing)
+    expect(task).toBeDefined()
     expect(wrapper.find('.pr-spin').exists()).toBe(true)
 
     resolveSync({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: 'account-1', teamMembership: { kind: 'refreshed', teams: 0 } })
     await vi.waitFor(() => expect(store.syncState).toBe('idle'))
     await wrapper.vm.$nextTick()
+    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
     expect(wrapper.find('.pr-spin').exists()).toBe(false)
   })
 

@@ -28,6 +28,18 @@ function panel(): HTMLElement | null {
 }
 
 describe('GcBackgroundTasks', () => {
+  it('shows a workspace restore in Background jobs until it settles', async () => {
+    const { tasks, wrapper } = setup()
+    const task = tasks.begin({ kind: 'workspace-restore', repoPath: '/repo' })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    expect(wrapper.get('[data-ui="background-tasks.label"]').text()).toBe(BACKGROUND_TASK_COPY.label('workspace-restore', null))
+    await wrapper.get(TRIGGER).trigger('click')
+    expect(panel()?.querySelectorAll('[data-ui="background-tasks.task"]')).toHaveLength(1)
+    tasks.settle(task)
+    await nextTick()
+    expect(wrapper.find(TRIGGER).exists()).toBe(false)
+  })
+
   it('renders nothing visible while idle but keeps a polite live region mounted', () => {
     const { wrapper } = setup()
     expect(wrapper.find(TRIGGER).exists()).toBe(false)

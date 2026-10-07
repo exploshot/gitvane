@@ -1,10 +1,12 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
 import { draftKey, readDraft, resetWorkingFileDrafts } from '@/stores/workingFileDrafts'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { IpcError, WorkingFileVersion } from '@/types/generated/bindings'
 
 const { getDiffContext, readWorkingFile } = vi.hoisted(() => ({ getDiffContext: vi.fn(), readWorkingFile: vi.fn() }))
@@ -40,6 +42,7 @@ function reply(content = ORIGINAL, version = VERSION, path = 'after.ts') {
 }
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   resetWorkingFileDrafts()
   getDiffContext.mockReset()
   readWorkingFile.mockReset()
@@ -59,6 +62,25 @@ async function openEditor(wrapper: ReturnType<typeof panel>['wrapper']) {
 }
 
 describe('working file editing in the diff panel', () => {
+  it('registers and settles one editor opening task without inline loading text', async () => {
+    let finish!: (value: ReturnType<typeof reply>) => void
+    readWorkingFile.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const tasks = useBackgroundTasksStore()
+    const begin = vi.spyOn(tasks, 'begin')
+    const settle = vi.spyOn(tasks, 'settle')
+    const { wrapper } = panel()
+    await wrapper.get(EDIT).trigger('click')
+    const task = tasks.tasks.find(item => item.subject === SOURCE_EDIT_COPY.loading)
+    expect(begin.mock.calls.filter(([start]) => start.subject === SOURCE_EDIT_COPY.loading)).toHaveLength(1)
+    expect(task).toBeDefined()
+    expect(wrapper.find('[data-ui="repo.diff.loading"]').exists()).toBe(false)
+    finish(reply())
+    await flushPromises()
+    expect(settle).toHaveBeenCalledTimes(1)
+    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
   it('marks a non-editable comparison read-only and offers no edit action', () => {
     const wrapper = mount(GcRepositoryDiffPanel, { props: base })
     expect(wrapper.find(EDIT).exists()).toBe(false)
@@ -317,7 +339,7 @@ it('keeps the same focused editor and draft through a same-path diff refresh', a
   expect(input.element.value).toBe(EDITED)
   expect(input.element.disabled).toBe(false)
   expect(input.element.readOnly).toBe(true)
-  expect(wrapper.find('[data-ui="repo.diff.loading"]').exists()).toBe(true)
+  expect(wrapper.find('[data-ui="repo.diff.loading"]').exists()).toBe(false)
   expect(wrapper.get(SAVE).attributes('disabled')).toBeDefined()
   await wrapper.setProps({ file: { ...diffFile }, loading: false, editPending: false })
   expect(wrapper.get(INPUT).element).toBe(input.element)

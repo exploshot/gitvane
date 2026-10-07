@@ -11,6 +11,7 @@ import {
 import type { AgentArtifact, AgentRunDetail, AgentRunId } from '@/types/generated/bindings'
 
 const props = defineProps<{ runId: AgentRunId; revision: number }>()
+const emit = defineEmits<{ state: [value: { phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }] }>()
 const detail = ref<AgentRunDetail | null>(null)
 const phase = ref<'loading' | 'ready' | 'unavailable' | 'error'>('loading')
 const error = ref<string | null>(null)
@@ -22,6 +23,7 @@ async function load(reset = true): Promise<void> {
   if (reset) {
     detail.value = null
     phase.value = 'loading'
+    emit('state', { phase: 'loading', detail: null })
   }
   error.value = null
   try {
@@ -40,11 +42,13 @@ async function load(reset = true): Promise<void> {
       artifacts: [...detail.value.artifacts, ...page.artifacts],
     }
     phase.value = 'ready'
+    emit('state', { phase: 'ready', detail: detail.value })
   } catch (reason) {
     if (current !== generation) return
     const code = typeof reason === 'object' && reason !== null && 'ipcError' in reason
       ? (reason.ipcError as { code?: string }).code : null
     phase.value = code === 'agent_run_not_found' ? 'unavailable' : 'error'
+    emit('state', { phase: phase.value, detail: detail.value })
     error.value = reason instanceof Error ? reason.message : AGENT_RUN_COPY.historyFailed
   }
 }

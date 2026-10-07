@@ -27,6 +27,42 @@ export const AGENT_AUTHOR_ARTIFACT_UNAVAILABLE_REASONS = [
 
 export const AGENT_RUN_GROUPS = ['queued', 'waiting', 'running', 'idle', 'paused', 'completed', 'failed', 'cancelled', 'blocked'] as const
 export type AgentRunGroup = typeof AGENT_RUN_GROUPS[number]
+export const AGENT_WORKSPACE_SURFACES = ['workbench', 'map', 'metrics', 'flows'] as const
+export type AgentWorkspaceSurface = typeof AGENT_WORKSPACE_SURFACES[number]
+
+export const AGENT_WORKSPACE_COPY = {
+  title: 'Agent workspace',
+  returnToRepository: 'Return to repository',
+  returnToHome: 'Return to home',
+  repositoryUnavailable: 'The originating repository tab is unavailable.',
+  surfaces: { workbench: 'Workbench', map: 'Map', metrics: 'Metrics', flows: 'Flows' },
+  run: 'Run',
+  repository: 'Repository',
+  worktree: 'Worktree',
+  lifecycle: 'Lifecycle',
+  stepTimeline: 'Recorded steps',
+  noWorktree: 'No worktree assigned',
+  worktreeAvailability: {
+    none: 'No worktree', available: 'Available', removed: 'Removed', missing: 'Missing', unavailable: 'Unavailable',
+  },
+  stepCount: 'Steps loaded',
+  artifactCount: 'Artifacts loaded',
+  artifactBytes: 'Artifact bytes loaded',
+  recordedSpan: 'Recorded span',
+  milliseconds: 'ms',
+  completedSteps: 'Completed steps loaded',
+  failedSteps: 'Failed steps loaded',
+  moreRecords: 'More history is available.',
+  noFlow: 'No recorded steps for this run.',
+  workspaceReceipts: 'Workspace message receipts',
+  workspaceReceiptsScope: 'GUI mailbox receipts are shown separately because messages do not identify a run.',
+  noReceipts: 'No workspace receipts loaded.',
+  receiptsUnavailable: 'Workspace receipts unavailable',
+  receiptsLoading: 'Loading workspace receipts…',
+  unavailable: 'Run history unavailable',
+  failed: 'Run history could not be loaded.',
+  loading: 'Loading run history…',
+} as const
 
 export function agentRunGroup(state: AgentRun['state'] | 'idle'): AgentRunGroup {
   switch (state) {

@@ -4,7 +4,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
-import { AGENT_RUN_COPY } from '@/constants/agentRuns'
+import { AGENT_RUN_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import type { AgentRun } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
@@ -13,6 +13,9 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { AGENT_TEST_REPOSITORY, agentOwners, agentReplay, agentRun } from '@/tests/support/agentRunFixtures'
 
 const WAITING_RESET_AT_MS = Date.UTC(2026, 9, 7, 12)
+const OTHER_REPOSITORY = '/work/other-repository'
+const LOCAL_REVIEW_ID = 'review-one'
+const PROVIDER_REVIEW_NUMBER = 1
 
 const mocks = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunReplay: vi.fn(),
@@ -22,11 +25,18 @@ const mocks = vi.hoisted(() => ({
   startAgentRun: vi.fn(), getAgentAuthorArtifact: vi.fn(),
 }))
 
+const busMocks = vi.hoisted(() => ({
+  listBusInbox: vi.fn(), listRecentBusInbox: vi.fn(), getBusMailboxMode: vi.fn(),
+  subscribeBusChanges: vi.fn(), setBusMailboxMode: vi.fn(), releaseHeldBusDelivery: vi.fn(), sendBusMessage: vi.fn(),
+}))
+
 const commands = vi.hoisted(() => ({
   openLocalPullRequest: vi.fn(), createLocalPullRequest: vi.fn(), advanceLocalPullRequest: vi.fn(),
+  resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(),
 }))
 
 vi.mock('@/api/agentRuns', () => ({ ...mocks, AgentRunApiError: class extends Error {} }))
+vi.mock('@/api/agentBus', () => ({ ...busMocks, AgentBusApiError: class extends Error {} }))
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
   return { commands: buildIpcCommands(commands) }
@@ -36,6 +46,7 @@ enableAutoUnmount(afterEach)
 afterEach(() => { vi.unstubAllGlobals() })
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset()
+  for (const mock of Object.values(busMocks)) mock.mockReset()
   for (const mock of Object.values(commands)) mock.mockReset()
   mocks.listAgentRuns.mockResolvedValue({ rows: [agentRun()], nextCursor: null })
   mocks.getAgentRunReplay.mockResolvedValue(agentReplay())
@@ -45,7 +56,15 @@ beforeEach(() => {
   mocks.pauseAgentRun.mockResolvedValue(agentRun({ state: 'paused', revision: 5 }))
   mocks.resumeAgentRun.mockResolvedValue(agentRun({ state: 'running', revision: 6 }))
   mocks.cancelAgentRun.mockResolvedValue(agentRun({ state: 'cancelled', revision: 7 }))
+  busMocks.listBusInbox.mockResolvedValue({ rows: [], nextSeq: 0, hasMore: false })
+  busMocks.listRecentBusInbox.mockResolvedValue({ rows: [], nextSeq: 0, hasMore: false })
+  busMocks.getBusMailboxMode.mockResolvedValue('accept')
+  busMocks.subscribeBusChanges.mockResolvedValue(vi.fn().mockResolvedValue(undefined))
   commands.openLocalPullRequest.mockResolvedValue({ status: 'ok', data: { kind: 'Missing' } })
+  commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: {
+    localRepositoryId: 'local-repository', repoPath: AGENT_TEST_REPOSITORY, grantRecoveryCount: 0,
+  } })
+  commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pull-request' })
 })
 
 function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: string | null = null) {
@@ -309,6 +328,237 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(agentRun().runId)
   })
 
+  it('owned_run_opens_map_metrics_and_flows_with_return_context', async () => {
+    const owned = agentRun({ state: 'running', disposition: 'active', worktreeId: '00000000000000000000000000000002',
+      worktreePath: '/work/agent', createdAtMs: 100, updatedAtMs: 300 })
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [owned], nextCursor: null })
+    mocks.listAgentWorktreeOwners.mockResolvedValueOnce({ state: 'available', value: { rows: [{
+      worktree: { path: '/work/agent', branchName: null, headOid: null, locked: false, lockReason: null, prunable: false },
+      owner: { repositoryId: AGENT_TEST_REPOSITORY, worktreeId: owned.worktreeId,
+        worktreePath: '/work/agent', runId: owned.runId, state: 'running' },
+      availability: 'available',
+    }] } })
+    mocks.getAgentRunDetail.mockResolvedValueOnce({
+      run: owned, worktreeAvailability: 'available',
+      steps: [
+        { runId: owned.runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,
+          runState: 'running', kind: 'admission', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null },
+        { runId: owned.runId, sequence: 2, eventSequence: 2, attempt: 1, revision: 2,
+          runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 150, finishedAtMs: 300, failure: null },
+      ],
+      artifacts: [{ id: 'a'.repeat(32), runId: owned.runId, stepSequence: 2,
+        kind: 'log', sha256Hex: 'b'.repeat(64), sizeBytes: 32, createdAtMs: 300, expiresAtMs: null }],
+      nextStepSequence: null, nextArtifactId: null,
+    })
+    const receipt = {
+      message: { seq: 1, id: 'message', threadId: 'thread', sender: 'human', provenance: 'human',
+        kind: 'note', body: 'Done', sentAtMs: 300 },
+      delivery: null,
+      receipts: [{ id: 'delivery', recipient: 'agent-principal', state: 'acked', ackedAtMs: 310, refusalReason: null }],
+    }
+    busMocks.listBusInbox.mockResolvedValueOnce({ rows: [receipt], nextSeq: 1, hasMore: false })
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    workspace.openRepositoryTab(AGENT_TEST_REPOSITORY)
+    useRepositoryStore(pinia).repoPath = AGENT_TEST_REPOSITORY
+    const shell = useShellStore(pinia)
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    const returnSurface = shell.repositorySurface
+    shell.openAgentRun(owned.runId)
+    const wrapper = mount(GcAgentsView, { props: { busPrincipalId: 'human' }, global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(owned.runId, null, null)
+    expect(wrapper.get('[data-ui="agent-workspace.workbench"]').text()).toContain(owned.runId)
+    expect(wrapper.get('[data-ui="agent-workspace"]').element.previousElementSibling?.tagName).toBe('H1')
+    expect(wrapper.get(`[data-ui="agent-runs.owner.${owned.runId}"]`).text()).toBe(owned.runId)
+
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain('/work/agent')
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain('admission')
+
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    const metrics = wrapper.get('[data-ui="agent-workspace.metrics.values"]').text()
+    expect(metrics).toContain(`${AGENT_WORKSPACE_COPY.stepCount}2`)
+    expect(metrics).toContain(`${AGENT_WORKSPACE_COPY.artifactBytes}32`)
+    expect(metrics).toContain(`${AGENT_WORKSPACE_COPY.recordedSpan}200 ${AGENT_WORKSPACE_COPY.milliseconds}`)
+
+    await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.flows.steps"]').text()).toContain('execution · running · succeeded')
+    expect(wrapper.get('[data-ui="agent-workspace.flows.receipts"]').text()).toContain(`agent-principal · ${AGENT_BUS_COPY.deliveryState.acked}`)
+    expect(wrapper.get('[data-ui="agent-workspace.flows"]').text()).toContain(AGENT_WORKSPACE_COPY.workspaceReceiptsScope)
+
+    await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
+    expect(shell.activeView).toBe('repository')
+    expect(shell.repositorySurface).toBe(returnSurface)
+  })
+
+  it.each(['home', 'review'] as const)('returns to the saved repository surface from %s', async origin => {
+    const pinia = createPinia()
+    useWorkspaceStore(pinia).openRepositoryTab(AGENT_TEST_REPOSITORY)
+    useRepositoryStore(pinia).repoPath = AGENT_TEST_REPOSITORY
+    const shell = useShellStore(pinia)
+    shell.navigate({ view: 'repository', surface: 'rebase' })
+    shell.navigate({ view: origin, surface: shell.repositorySurface })
+    shell.openAgentRun(agentRun().runId)
+    const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
+    await flushPromises()
+
+    expect(shell.canGoBack).toBe(true)
+    expect(shell.past[shell.past.length - 1]?.view).toBe(origin)
+    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToRepository)
+    await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
+    expect(shell.activeView).toBe('repository')
+    expect(shell.repositorySurface).toBe('rebase')
+  })
+
+  it('returns to the repository tab and its surface from a local review tab', async () => {
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    const repository = useRepositoryStore(pinia)
+    const shell = useShellStore(pinia)
+    const originTabId = workspace.openRepositoryTab(AGENT_TEST_REPOSITORY)
+    repository.repoPath = AGENT_TEST_REPOSITORY
+    shell.navigate({ view: 'repository', surface: 'rebase' })
+    const otherTabId = workspace.openRepositoryTab(OTHER_REPOSITORY)
+    repository.repoPath = OTHER_REPOSITORY
+    shell.navigate({ view: 'repository', surface: 'conflicts' })
+    const reviewTabId = workspace.openLocalReviewTab({ repoPath: AGENT_TEST_REPOSITORY, localPullRequestId: LOCAL_REVIEW_ID }, 'Review one')
+    shell.navigate({ view: 'review', surface: shell.repositorySurface })
+    shell.openAgentRun(agentRun().runId)
+    const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
+    await flushPromises()
+
+    expect(workspace.activeTabId).toBe(reviewTabId)
+    expect(repository.activeTabId).toBe(otherTabId)
+    await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
+    expect(workspace.activeTabId).toBe(originTabId)
+    expect(repository.activeTabId).toBe(originTabId)
+    expect(repository.repoPath).toBe(AGENT_TEST_REPOSITORY)
+    expect(shell.activeTabId).toBe(originTabId)
+    expect(shell.activeView).toBe('repository')
+    expect(shell.repositorySurface).toBe('rebase')
+  })
+
+  it('returns to the saved repository tab from a provider review tab', async () => {
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    const repository = useRepositoryStore(pinia)
+    const shell = useShellStore(pinia)
+    const originTabId = workspace.openRepositoryTab(AGENT_TEST_REPOSITORY)
+    repository.repoPath = AGENT_TEST_REPOSITORY
+    shell.navigate({ view: 'repository', surface: 'rebase' })
+    const reviewTabId = workspace.openReviewTab({ connectionId: 'account', remoteId: 'remote', fullPath: 'group/repository', number: PROVIDER_REVIEW_NUMBER }, 'Review one')
+    shell.navigate({ view: 'review', surface: shell.repositorySurface })
+    shell.openAgentRun(agentRun().runId)
+    const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
+    await flushPromises()
+
+    expect(workspace.activeTabId).toBe(reviewTabId)
+    await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
+    expect(workspace.activeTabId).toBe(originTabId)
+    expect(shell.activeView).toBe('repository')
+    expect(shell.repositorySurface).toBe('rebase')
+  })
+
+  it.each(['closed', 'unavailable'] as const)('shows an unavailable return target when the originating tab is %s', async state => {
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    const repository = useRepositoryStore(pinia)
+    const shell = useShellStore(pinia)
+    const originTabId = workspace.openRepositoryTab(AGENT_TEST_REPOSITORY)
+    repository.repoPath = AGENT_TEST_REPOSITORY
+    shell.navigate({ view: 'repository', surface: 'rebase' })
+    const reviewTabId = workspace.openLocalReviewTab({ repoPath: AGENT_TEST_REPOSITORY, localPullRequestId: LOCAL_REVIEW_ID }, 'Review one')
+    shell.navigate({ view: 'review', surface: shell.repositorySurface })
+    shell.openAgentRun(agentRun().runId)
+    const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
+    await flushPromises()
+
+    if (state === 'closed') workspace.closeTab(originTabId)
+    else workspace.setTabAvailability(originTabId, false)
+    await flushPromises()
+
+    expect(workspace.activeTabId).toBe(reviewTabId)
+    expect(wrapper.get('[data-ui="agent-workspace.return-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
+    await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
+    expect(shell.activeView).toBe('home')
+    expect(workspace.activeTabId).toBe(reviewTabId)
+  })
+
+  it('keeps historical run surfaces open when the repository disappears and returns home', async () => {
+    const pinia = createPinia()
+    const repository = useRepositoryStore(pinia)
+    useWorkspaceStore(pinia).openRepositoryTab(AGENT_TEST_REPOSITORY)
+    repository.repoPath = AGENT_TEST_REPOSITORY
+    const shell = useShellStore(pinia)
+    shell.navigate({ view: 'repository', surface: 'rebase' })
+    shell.navigate({ view: 'review', surface: shell.repositorySurface })
+    shell.openAgentRun(agentRun().runId)
+    const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(agentRun().runId)
+
+    repository.repoPath = null
+    await flushPromises()
+
+    expect(shell.canGoBack).toBe(true)
+    expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).toContain(AGENT_RUN_COPY.unavailable)
+    expect(wrapper.get('[data-ui="agent-workspace"]').text()).toContain(agentRun().runId)
+    expect(wrapper.find('[data-ui="agent-tooling.panel"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(agentRun().runId)
+    expect(wrapper.get('[data-ui="agent-workspace.workbench"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(agentRun().runId)
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.metrics.values"]').text()).toContain(agentRun().state)
+    await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.flows"]').text()).toContain(AGENT_WORKSPACE_COPY.noFlow)
+    expect(wrapper.get('[data-ui="agent-workspace.return-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-ui="agent-workspace.return"]').text()).toBe(AGENT_WORKSPACE_COPY.returnToHome)
+    await wrapper.get('[data-ui="agent-workspace.return"]').trigger('click')
+    expect(shell.activeView).toBe('home')
+  })
+
+  it('shows a typed unavailable state on every run surface when history is missing', async () => {
+    mocks.getAgentRunDetail.mockRejectedValueOnce({ ipcError: { code: 'agent_run_not_found' } })
+    const { wrapper } = mountView(null, agentRun().runId)
+    await flushPromises()
+    for (const surface of ['map', 'metrics', 'flows']) {
+      await wrapper.get(`[data-ui="agent-workspace.tab.${surface}"]`).trigger('click')
+      expect(wrapper.get(`[data-ui="agent-workspace.${surface}"]`).text()).toContain(AGENT_WORKSPACE_COPY.unavailable)
+    }
+  })
+
+  it('escapes bidi controls in the mapped historical worktree path', async () => {
+    const worktreePath = '/work/\u202eagent'
+    mocks.getAgentRunDetail.mockResolvedValueOnce({
+      run: agentRun({ worktreeId: '00000000000000000000000000000002', worktreePath, disposition: 'removed' }),
+      worktreeAvailability: 'removed', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null,
+    })
+    const { wrapper } = mountView(null, agentRun().runId)
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    const mapped = wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()
+    expect(mapped).toContain('/work/\\u202Eagent')
+    expect(mapped).not.toContain(worktreePath)
+  })
+
+  it('opens a newly targeted run while the Agents view stays mounted', async () => {
+    const otherId = '00000000000000000000000000000003'
+    mocks.getAgentRunDetail.mockResolvedValueOnce({
+      run: agentRun({ runId: otherId }), worktreeAvailability: 'none', steps: [], artifacts: [],
+      nextStepSequence: null, nextArtifactId: null,
+    })
+    const { wrapper, pinia } = mountView()
+    await flushPromises()
+    useShellStore(pinia).openAgentRun(otherId)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-workspace"]').text()).toContain(otherId)
+    expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(otherId, null, null)
+    expect(useShellStore(pinia).agentRunTarget).toBeNull()
+  })
+
   it('opens a historical run directly even when the repository is unavailable', async () => {
     mocks.getAgentRunDetail.mockResolvedValueOnce({
       run: agentRun({ disposition: 'removed' }), worktreeAvailability: 'removed', steps: [], artifacts: [],
@@ -319,6 +569,8 @@ describe('GcAgentsView', () => {
     expect(wrapper.find('[data-ui="agent-runs.unavailable"]').exists()).toBe(true)
     expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(agentRun().runId, null, null)
     expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(agentRun().runId)
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(AGENT_WORKSPACE_COPY.worktreeAvailability.removed)
   })
 
   it('keeps a linked author run history open while showing publication controls', async () => {

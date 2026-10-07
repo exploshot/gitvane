@@ -44,7 +44,9 @@ const INVALID_FRAME: &str = "invalid JSON-RPC frame";
 const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
 pub(crate) const MCP_STDIN_UNAVAILABLE: &str = "MCP tool input_file must name a file";
 const FILE_SAVE_TOOL: &str = "git.file.save";
+const FILE_READ_TOOL: &str = "git.file.read";
 const PATCH_APPLY_TOOL: &str = "git.patch.apply";
+const PATCH_FROM_COMMIT_TOOL: &str = "git.patch.from-commit";
 const CONFLICT_RESOLVE_TOOL: &str = "git.conflicts.resolve-plan";
 const INPUT_FILE_ARG: &str = "input_file";
 const STDIN_PATH: &str = "-";
@@ -60,6 +62,15 @@ const NESTED_COMMAND_ARG: &str = "command";
 const FIRST_POSITIONAL_INDEX: usize = 1;
 pub const MCP_LOG_PAGE_LIMIT: u32 = 50;
 pub const MCP_OUTPUT_BUDGET_BYTES: usize = 131_072;
+const MCP_READ_PAGE_BYTES: usize = 8 * 1024;
+const MCP_MIN_READ_PAGE_BYTES: usize = 1;
+const MCP_READ_OFFSET_ARG: &str = "offset";
+const MCP_READ_LIMIT_ARG: &str = "limit";
+const MCP_READ_RANGE_INVALID: &str = "invalid MCP read byte range";
+const MCP_READ_RANGE_BOUNDARY: &str = "MCP read offset must be a UTF-8 boundary";
+const MCP_READ_LIMIT_BOUNDARY: &str = "MCP read limit must include a full UTF-8 character";
+const MCP_RECEIPT_PATH_FIELDS: [&str; 3] = ["appliedPaths", "conflictedPaths", "skippedPaths"];
+const MCP_RECEIPT_INITIAL_PATHS: usize = 256;
 const MCP_VALUE_OVERHEAD_BYTES: usize = 16;
 const MCP_JSON_SEPARATOR_BYTES: usize = 1;
 const MCP_JSON_ESCAPE_MULTIPLIER: usize = 6;
@@ -94,6 +105,11 @@ struct ToolCall {
     arguments: Value,
     #[serde(default)]
     _meta: Option<Value>,
+}
+
+struct ReadRange {
+    offset: usize,
+    limit: usize,
 }
 
 #[derive(Serialize)]
@@ -225,6 +241,13 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             field["description"] = json!(help.to_string());
         }
         properties.insert(name.to_owned(), field);
+    }
+    if is_paged_read(tool) {
+        properties.insert(MCP_READ_OFFSET_ARG.to_owned(), json!({"type": "integer", "minimum": 0}));
+        properties.insert(
+            MCP_READ_LIMIT_ARG.to_owned(),
+            json!({"type": "integer", "minimum": MCP_MIN_READ_PAGE_BYTES, "maximum": MCP_READ_PAGE_BYTES}),
+        );
     }
     let mut schema = json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false});
     let groups: Vec<_> = command
@@ -450,12 +473,29 @@ async fn call(
     if call.arguments.get(INPUT_FILE_ARG).and_then(Value::as_str) == Some(STDIN_PATH) {
         return Ok(rpc_error(id, INVALID_PARAMS, MCP_STDIN_UNAVAILABLE));
     }
-    let arguments = match tool_arguments(tool, &call.arguments) {
+    let mut input = call.arguments.clone();
+    let range = match read_range(&call.name, &mut input) {
+        Ok(range) => range,
+        Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
+    };
+    let arguments = match tool_arguments(tool, &input) {
         Ok(arguments) => arguments,
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
     };
     let (mut reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
         Ok(mut output) => {
+            if !output.is_error() {
+                if let Some(range) = range {
+                    if let Err(error) = page_read_output(&mut output, range) {
+                        return tool_response(
+                            id,
+                            Reply::failure(&Failure::from(error)),
+                            true,
+                            &call.name,
+                        );
+                    }
+                }
+            }
             let is_error = output.is_error();
             if is_error && bound_output(&mut output)? {
                 output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
@@ -465,15 +505,93 @@ async fn call(
         Err(failure) => (Reply::failure(&failure), true),
     };
     bound_failure_reply(&mut reply)?;
-    tool_response(id, reply, is_error)
+    tool_response(id, reply, is_error, &call.name)
+}
+
+fn is_paged_read(name: &str) -> bool {
+    name == FILE_READ_TOOL || name == PATCH_FROM_COMMIT_TOOL
+}
+
+fn read_range(name: &str, input: &mut Value) -> Result<Option<ReadRange>, Error> {
+    if !is_paged_read(name) {
+        return Ok(None);
+    }
+    let fields = input.as_object_mut().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+    let offset = match fields.remove(MCP_READ_OFFSET_ARG) {
+        Some(value) => value.as_u64().and_then(|value| usize::try_from(value).ok()),
+        None => Some(0),
+    }
+    .ok_or_else(|| argument_error(MCP_READ_RANGE_INVALID))?;
+    let limit = match fields.remove(MCP_READ_LIMIT_ARG) {
+        Some(value) => value.as_u64().and_then(|value| usize::try_from(value).ok()),
+        None => Some(MCP_READ_PAGE_BYTES),
+    }
+    .filter(|limit| (MCP_MIN_READ_PAGE_BYTES..=MCP_READ_PAGE_BYTES).contains(limit))
+    .ok_or_else(|| argument_error(MCP_READ_RANGE_INVALID))?;
+    Ok(Some(ReadRange { offset, limit }))
+}
+
+fn page_read_output(output: &mut Output, range: ReadRange) -> Result<(), Error> {
+    let content = if output.command == FILE_READ_TOOL {
+        match output.result.get("kind").and_then(Value::as_str) {
+            Some("editable") => output.result.get("content").and_then(Value::as_str),
+            Some("unavailable") => return Ok(()),
+            _ => None,
+        }
+    } else {
+        output.result.as_str()
+    }
+    .ok_or_else(|| Error::Repo {
+        operation: JSON_OPERATION,
+        path: None,
+        detail: INVALID_TOOL_PARAMS.to_owned(),
+    })?;
+    let total_bytes = content.len();
+    if range.offset > total_bytes || !content.is_char_boundary(range.offset) {
+        return Err(argument_error(MCP_READ_RANGE_BOUNDARY));
+    }
+    let mut end = range.offset.saturating_add(range.limit).min(total_bytes);
+    while !content.is_char_boundary(end) {
+        end -= 1;
+    }
+    if end == range.offset && end < total_bytes {
+        return Err(argument_error(MCP_READ_LIMIT_BOUNDARY));
+    }
+    let page = content
+        .get(range.offset..end)
+        .ok_or_else(|| argument_error(MCP_READ_RANGE_BOUNDARY))?
+        .to_owned();
+    let next_offset = (end < total_bytes).then_some(end);
+    if output.command == FILE_READ_TOOL {
+        let fields =
+            output.result.as_object_mut().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        fields.insert("content".to_owned(), json!(page));
+        fields.insert("offset".to_owned(), json!(range.offset));
+        fields.insert("totalBytes".to_owned(), json!(total_bytes));
+        fields.insert("nextOffset".to_owned(), json!(next_offset));
+    } else {
+        output.result = json!({
+            "content": page,
+            "offset": range.offset,
+            "totalBytes": total_bytes,
+            "nextOffset": next_offset
+        });
+    }
+    Ok(())
 }
 
 pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
     bound_failure_reply_to_budget(reply, MCP_OUTPUT_BUDGET_BYTES)
 }
 
-fn tool_response(id: Value, mut reply: Reply, mut is_error: bool) -> Result<Value, Error> {
+fn tool_response(
+    id: Value,
+    mut reply: Reply,
+    mut is_error: bool,
+    name: &str,
+) -> Result<Value, Error> {
     let mut budget = MCP_OUTPUT_BUDGET_BYTES;
+    let mut kept_receipt_paths = None;
     loop {
         let text = reply.to_json()?;
         let structured: Value = serde_json::from_str(&text).map_err(json_error)?;
@@ -489,6 +607,15 @@ fn tool_response(id: Value, mut reply: Reply, mut is_error: bool) -> Result<Valu
         let response_bytes = serde_json::to_vec(&response).map_err(json_error)?.len();
         if response_bytes <= MCP_OUTPUT_BUDGET_BYTES {
             return Ok(response);
+        }
+        if !is_error && name == PATCH_APPLY_TOOL {
+            let total_paths = receipt_path_count(&reply)?;
+            let keep = kept_receipt_paths
+                .map(|count: usize| count / 2)
+                .unwrap_or(total_paths.min(MCP_RECEIPT_INITIAL_PATHS));
+            truncate_patch_receipt(&mut reply, total_paths, keep)?;
+            kept_receipt_paths = Some(keep);
+            continue;
         }
         if !is_error {
             reply = Reply::failure(&Failure::from(Error::Validation {
@@ -509,6 +636,42 @@ fn tool_response(id: Value, mut reply: Reply, mut is_error: bool) -> Result<Valu
         }
         bound_tool_reply_to_budget(&mut reply, budget)?;
     }
+}
+
+fn receipt_path_count(reply: &Reply) -> Result<usize, Error> {
+    let Reply::Success { result, .. } = reply else {
+        return Err(argument_error(INVALID_TOOL_PARAMS));
+    };
+    if let Some(count) = result.get("totalPathCount").and_then(Value::as_u64) {
+        return usize::try_from(count).map_err(|_| argument_error(INVALID_TOOL_PARAMS));
+    }
+    MCP_RECEIPT_PATH_FIELDS.iter().try_fold(0, |count, field| {
+        let paths = result
+            .get(field)
+            .and_then(Value::as_array)
+            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        Ok(count + paths.len())
+    })
+}
+
+fn truncate_patch_receipt(reply: &mut Reply, total_paths: usize, keep: usize) -> Result<(), Error> {
+    let Reply::Success { result, .. } = reply else {
+        return Err(argument_error(INVALID_TOOL_PARAMS));
+    };
+    let fields = result.as_object_mut().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+    let mut remaining = keep;
+    for field in MCP_RECEIPT_PATH_FIELDS {
+        let paths = fields
+            .get_mut(field)
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        let kept = paths.len().min(remaining);
+        paths.truncate(kept);
+        remaining -= kept;
+    }
+    fields.insert("totalPathCount".to_owned(), json!(total_paths));
+    fields.insert("truncated".to_owned(), json!(true));
+    Ok(())
 }
 
 fn bound_tool_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Error> {

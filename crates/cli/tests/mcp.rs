@@ -25,6 +25,7 @@ const PREVIOUS_MCP_FRAME_BYTES: usize = 65_536;
 const INLINE_CONFLICT_COUNT: usize = 5;
 const INLINE_CONFLICT_BYTES: usize = git_engine::MAX_MERGED_CONFLICT_CONTENT_BYTES / 4;
 const MCP_FRAME_OVERHEAD_BYTES: usize = 1024 * 1024;
+const READ_PAGE_BYTES: usize = 8 * 1024;
 const MERGED_CONTENT_BYTE: u8 = b'x';
 #[cfg(unix)]
 const MCP_RESPONSE_TIMEOUT_MS: i32 = 5_000;
@@ -66,6 +67,46 @@ fn mcp_patch_apply_accepts_large_inline_and_file_inputs() {
         std::fs::read_to_string(fixture.path.join(common::TRACKED)).unwrap(),
         format!("one\n{}\n", "y".repeat(INLINE_PATCH_BYTES))
     );
+}
+
+#[test]
+fn mcp_patch_apply_returns_a_bounded_truthful_receipt_after_publication() {
+    const PATH_COUNT: usize = 700;
+    const MIN_PUBLISHED_PATHS: usize = 600;
+    const PATH_PADDING: usize = 140;
+
+    let fixture = common::repository();
+    let paths: Vec<_> = (0..PATH_COUNT)
+        .map(|index| format!("receipt-{index:04}-{}.txt", "x".repeat(PATH_PADDING)))
+        .collect();
+    let patch = paths
+        .iter()
+        .map(|path| {
+            format!(
+                "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+published\n"
+            )
+        })
+        .collect::<String>();
+    let mut server = Server::start(&fixture.path);
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1545, "method": "tools/call",
+        "params": {"name": "git.patch.apply", "arguments": {"patch": patch, "yes": true}}
+    }));
+    let published = paths.iter().filter(|path| fixture.path.join(path).exists()).count();
+    assert!(published >= MIN_PUBLISHED_PATHS, "published {published} paths");
+    assert_eq!(published, PATH_COUNT);
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    let receipt = &response["result"]["structuredContent"];
+    assert_eq!(receipt["status"], "success", "{response}");
+    assert_eq!(receipt["result"]["totalPathCount"], PATH_COUNT);
+    assert_eq!(receipt["result"]["truncated"], true);
+    let kept = receipt["result"]["appliedPaths"].as_array().unwrap();
+    assert!(!kept.is_empty());
+    assert!(kept.len() < PATH_COUNT);
+    for (actual, expected) in kept.iter().zip(&paths) {
+        assert_eq!(actual.as_str(), Some(expected.as_str()));
+    }
+    assert!(serde_json::to_vec(&response).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
 }
 
 #[test]
@@ -1152,24 +1193,48 @@ fn mcp_size_refusal_fits_the_serialized_json_rpc_budget() {
 }
 
 #[test]
-fn mcp_large_file_read_and_commit_patch_refuse_instead_of_returning_partial_content() {
+fn mcp_large_file_read_and_commit_patch_return_complete_byte_pages() {
     const LINE_BYTES: usize = 100;
     const LINE_COUNT: usize = 2_000;
 
     let fixture = common::repository();
-    let content = format!("one\n{}", format!("{}\n", "x".repeat(LINE_BYTES)).repeat(LINE_COUNT));
+    let content =
+        format!("one\n{}", format!("{}\n", "é".repeat(LINE_BYTES / "é".len())).repeat(LINE_COUNT));
     assert!(content.len() > MCP_OUTPUT_BUDGET_BYTES);
     std::fs::write(fixture.path.join(common::TRACKED), &content).unwrap();
     let mut server = Server::start(&fixture.path);
-    let file = server.send(&json!({
-        "jsonrpc": "2.0", "id": 1543, "method": "tools/call",
-        "params": {"name": "git.file.read", "arguments": {"path": common::TRACKED}}
-    }));
-    let file_result = &file["result"];
-    assert_eq!(file_result["isError"], true, "{file}");
-    assert_failure(&file_result["structuredContent"], "validation", "invalid_input");
-    assert!(file_result["structuredContent"]["message"].as_str().unwrap().contains("reply limit"));
-    assert!(file_result["structuredContent"].get("result").is_none());
+    let mut read_content = String::new();
+    let mut offset = 0;
+    let mut version = None;
+    loop {
+        let file = server.send(&json!({
+            "jsonrpc": "2.0", "id": 1543, "method": "tools/call",
+            "params": {"name": "git.file.read", "arguments": {
+                "path": common::TRACKED, "offset": offset, "limit": READ_PAGE_BYTES
+            }}
+        }));
+        assert_eq!(file["result"]["isError"], false, "{file}");
+        assert!(serde_json::to_vec(&file).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
+        let page = &file["result"]["structuredContent"]["result"];
+        assert_eq!(page["kind"], "editable");
+        assert_eq!(page["offset"], offset);
+        assert_eq!(page["totalBytes"], content.len());
+        assert!(page["content"].as_str().unwrap().len() <= READ_PAGE_BYTES);
+        let current_version = page["version"].clone();
+        if let Some(previous) = &version {
+            assert_eq!(&current_version, previous);
+        }
+        version = Some(current_version);
+        read_content.push_str(page["content"].as_str().unwrap());
+        match page["nextOffset"].as_u64() {
+            Some(next) => {
+                assert!(next > offset);
+                offset = next;
+            }
+            None => break,
+        }
+    }
+    assert_eq!(read_content, content);
 
     let mut index = fixture.repo.index().unwrap();
     index.add_path(std::path::Path::new(common::TRACKED)).unwrap();
@@ -1181,16 +1246,91 @@ fn mcp_large_file_read_and_commit_patch_refuse_instead_of_returning_partial_cont
         .repo
         .commit(Some("HEAD"), &signature, &signature, "large file", &tree, &[&parent])
         .unwrap();
-    let patch = server.send(&json!({
-        "jsonrpc": "2.0", "id": 1544, "method": "tools/call",
-        "params": {"name": "git.patch.from-commit", "arguments": {"commit_oid": commit.to_string()}}
+    let (_, expected_patch) =
+        json_in(&fixture.path, ["git", "patch", "from-commit", &commit.to_string()]);
+    let mut read_patch = String::new();
+    let mut offset = 0;
+    loop {
+        let patch = server.send(&json!({
+            "jsonrpc": "2.0", "id": 1544, "method": "tools/call",
+            "params": {"name": "git.patch.from-commit", "arguments": {
+                "commit_oid": commit.to_string(), "offset": offset, "limit": READ_PAGE_BYTES
+            }}
+        }));
+        assert_eq!(patch["result"]["isError"], false, "{patch}");
+        assert!(serde_json::to_vec(&patch).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
+        let page = &patch["result"]["structuredContent"]["result"];
+        assert_eq!(page["offset"], offset);
+        assert_eq!(page["totalBytes"], expected_patch["result"].as_str().unwrap().len());
+        assert!(page["content"].as_str().unwrap().len() <= READ_PAGE_BYTES);
+        read_patch.push_str(page["content"].as_str().unwrap());
+        match page["nextOffset"].as_u64() {
+            Some(next) => {
+                assert!(next > offset);
+                offset = next;
+            }
+            None => break,
+        }
+    }
+    assert_eq!(read_patch, expected_patch["result"].as_str().unwrap());
+}
+
+#[test]
+fn mcp_read_pages_advertise_ranges_and_preserve_unavailable_files() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(common::TRACKED), "éa").unwrap();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1546, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    for name in ["git.file.read", "git.patch.from-commit"] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        let properties = &tool["inputSchema"]["properties"];
+        assert_eq!(properties["offset"]["type"], "integer");
+        assert_eq!(properties["limit"]["type"], "integer");
+        assert_eq!(properties["limit"]["maximum"], READ_PAGE_BYTES);
+    }
+    let read = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1547, "method": "tools/call",
+        "params": {"name": "git.file.read", "arguments": {"path": common::TRACKED}}
     }));
-    let patch_result = &patch["result"];
-    assert_eq!(patch_result["isError"], true, "{patch}");
-    assert_failure(&patch_result["structuredContent"], "validation", "invalid_input");
-    assert!(patch_result["structuredContent"]["message"].as_str().unwrap().contains("reply limit"));
-    assert!(patch_result["structuredContent"].get("result").is_none());
-    assert!(serde_json::to_vec(&patch).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
+    assert_eq!(read["result"]["isError"], false, "{read}");
+    let page = &read["result"]["structuredContent"]["result"];
+    assert_eq!(page["content"], "éa");
+    assert_eq!(page["totalBytes"], "éa".len());
+    assert_eq!(page["nextOffset"], Value::Null);
+    let invalid_offset = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1548, "method": "tools/call",
+        "params": {"name": "git.file.read", "arguments": {"path": common::TRACKED, "offset": 1}}
+    }));
+    assert_eq!(invalid_offset["result"]["isError"], true);
+    assert_failure(&invalid_offset["result"]["structuredContent"], "validation", "invalid_input");
+    let single_byte = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1551, "method": "tools/call",
+        "params": {"name": "git.file.read", "arguments": {
+            "path": common::TRACKED, "offset": "é".len(), "limit": 1
+        }}
+    }));
+    assert_eq!(single_byte["result"]["isError"], false, "{single_byte}");
+    assert_eq!(single_byte["result"]["structuredContent"]["result"]["content"], "a");
+    let split_character = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1552, "method": "tools/call",
+        "params": {"name": "git.file.read", "arguments": {"path": common::TRACKED, "limit": 1}}
+    }));
+    assert_eq!(split_character["result"]["isError"], true);
+    assert_failure(&split_character["result"]["structuredContent"], "validation", "invalid_input");
+    let invalid_limit = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1549, "method": "tools/call",
+        "params": {"name": "git.file.read", "arguments": {
+            "path": common::TRACKED, "limit": READ_PAGE_BYTES + 1
+        }}
+    }));
+    assert_eq!(invalid_limit["error"]["code"], -32602);
+    let missing = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1550, "method": "tools/call",
+        "params": {"name": "git.file.read", "arguments": {"path": "missing.txt"}}
+    }));
+    assert_eq!(missing["result"]["isError"], false, "{missing}");
+    assert_eq!(missing["result"]["structuredContent"]["result"]["kind"], "unavailable");
 }
 
 #[test]

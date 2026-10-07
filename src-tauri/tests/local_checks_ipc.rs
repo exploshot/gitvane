@@ -436,6 +436,7 @@ async fn local_check_ipc_missing_vm_and_repository_report_unavailable() {
     .await
     .expect_err("missing ungranted repository must remain denied");
     assert_eq!(ungranted.code, ngg::error::IpcErrorCode::RepositoryNotInSession);
+    drop(tree);
     drop(repository);
     std::fs::remove_dir_all(&path).expect("remove granted repository");
     let unavailable = ngg::local_check_commands::run_local_checks_with_runtime(

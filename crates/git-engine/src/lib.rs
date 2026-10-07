@@ -27,6 +27,7 @@ mod graph_pages;
 mod history_edit;
 pub mod history_purge;
 mod incremental_graph_layout;
+mod local_check_git_cache;
 mod local_check_worktree;
 mod local_pull_request;
 mod local_pull_request_merge;
@@ -139,6 +140,7 @@ pub use graph_pages::{
 };
 pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use incremental_graph_layout::IncrementalGraphLayout;
+pub use local_check_git_cache::stage_local_check_git_revision;
 pub use local_check_worktree::{
     LOCAL_CHECK_WORKTREE_ROOT_PREFIX, LocalCheckWorktree, create_local_check_worktree,
 };

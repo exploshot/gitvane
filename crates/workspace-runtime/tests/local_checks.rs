@@ -59,6 +59,9 @@ const ADVISORY_OPERATION: &str = shared_errors::AGENT_LEASE_ADVISORY_OPERATION;
 const NONZERO_EXIT: u8 = 7;
 const SECOND_MANIFEST_DIRECTORY: &str = "two";
 const GUEST_WORKTREE_PREFIX: &str = "/worktree/";
+const TEST_REGISTRY_ID: &str = "index.crates.io-fixture";
+const TEST_CRATE: &str = "serde-1.0.0";
+const UNRELATED_CRATE: &str = "other-1.0.0";
 
 fn guest_frame(payload: &[u8]) -> Vec<u8> {
     let mut frame = u32::try_from(payload.len()).expect("frame length").to_be_bytes().to_vec();
@@ -392,6 +395,85 @@ async fn review_start_schedules_every_manifest_and_propagates_failure() {
 }
 
 #[tokio::test]
+async fn failed_later_manifest_overrides_earlier_unavailable_lint() {
+    let fixture = Fixture::with_files(&[
+        ("one/Cargo.toml", "[package]\nname='one'\nversion='1.0.0'\n[dependencies]\nserde='1.0'\n"),
+        ("two/Cargo.toml", "[package]\nname='two'\nversion='1.0.0'\n"),
+    ]);
+    let sources = ReviewDependencySources::new(None, fixture.path().to_path_buf());
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::FailSecondPackage);
+    let outcome = run_review_check_suite_with_sources(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+        Some(&guest),
+        &sources,
+    )
+    .await
+    .expect("review checks");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    let lint = run.checks.iter().find(|check| check.name == "cargo-lint").expect("cargo lint");
+    assert_eq!(lint.status, LocalCheckStatus::Failed { exit_code: i32::from(NONZERO_EXIT) });
+    assert!(lint.output_excerpt.contains("one: Unavailable"));
+    assert!(lint.output_excerpt.contains("two: Failed"));
+    assert_eq!(guest.launches.lock().expect("launches").len(), 1);
+}
+
+#[tokio::test]
+async fn review_worktree_creation_failure_returns_typed_check_report() {
+    let fixture =
+        Fixture::with_files(&[("Cargo.toml", "[package]\nname='fixture'\nversion='1.0.0'\n")]);
+    let bare_root = tempfile::tempdir().expect("bare root");
+    let bare = bare_root.path().join("bare.git");
+    git2::build::RepoBuilder::new()
+        .bare(true)
+        .clone(fixture.path().to_str().expect("fixture path"), &bare)
+        .expect("bare fixture");
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
+    let outcome = run_review_check_suite_contained(
+        bare.to_str().expect("bare path"),
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.script_definition("custom", "true", NORMAL_TIMEOUT_SECS)],
+        Some(&guest),
+    )
+    .await
+    .expect("typed review report");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    assert_eq!(run.checks.len(), BUILTIN_LOCAL_CHECK_RESULTS + 1);
+    assert_eq!(run.checks[2].status, LocalCheckStatus::Passed);
+    for name in ["cargo-lint", "custom"] {
+        let check = run.checks.iter().find(|check| check.name == name).expect("check result");
+        assert!(matches!(check.status, LocalCheckStatus::Unavailable { .. }), "{name}");
+    }
+    assert!(guest.launches.lock().expect("launches").is_empty());
+}
+
+#[tokio::test]
+async fn local_check_worktree_creation_failure_is_unavailable() {
+    let fixture = Fixture::new();
+    let missing = fixture.path().join("missing");
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
+    let run = run_suite(
+        missing.to_str().expect("missing path"),
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.script_definition("custom", "true", NORMAL_TIMEOUT_SECS)],
+        Some(&guest),
+    )
+    .await
+    .expect("typed check report");
+    assert_eq!(run.checks.len(), 1);
+    assert!(matches!(run.checks[0].status, LocalCheckStatus::Unavailable { .. }));
+    assert!(guest.launches.lock().expect("launches").is_empty());
+}
+
+#[tokio::test]
 async fn review_start_reports_undetected_ecosystem_and_missing_guest_as_unavailable() {
     let fixture =
         Fixture::with_files(&[("Cargo.toml", "[package]\nname = 'fixture'\nversion = '1.0.0'\n")]);
@@ -516,6 +598,15 @@ async fn review_start_runs_dependency_and_linter_checks_with_status_reports() {
         .output()
         .expect("generate fixture lockfile");
     assert!(lock.status.success(), "{}", String::from_utf8_lossy(&lock.stderr));
+    let unrelated_git = cargo_home.join("git/db/unrelated-secret");
+    let unrelated = Repository::init_bare(&unrelated_git).expect("unrelated cached repository");
+    unrelated.remote("origin", "file:///unrelated").expect("unrelated remote");
+    unrelated
+        .config()
+        .expect("unrelated config")
+        .set_str("credential.helper", "secret-helper")
+        .expect("unrelated credential");
+    fs::write(cargo_home.join("credentials.toml"), "secret").expect("Cargo credential");
     fixture.commit_all();
     let installed = fixture.path().join("node_modules/fixture-helper");
     fs::create_dir_all(&installed).expect("installed npm module");
@@ -564,12 +655,80 @@ async fn review_start_runs_dependency_and_linter_checks_with_status_reports() {
             .any(|args| args.iter().any(|arg| arg.to_string_lossy().contains("npm run lint")))
     );
     assert!(cargo_home.join("git").is_dir());
+    let staged = guest.staged_cargo.lock().expect("staged Cargo cache");
+    assert_eq!(staged.len(), 1);
+    assert!(staged[0].len() >= 3, "staged Git cache population");
+    assert!(!staged[0].iter().any(|path| path.to_string_lossy().contains("unrelated")));
+    assert!(!staged[0].iter().any(|path| path.to_string_lossy().contains("credential")));
     assert_eq!(
         fs::read_to_string(installed.join("index.js")).expect("host npm module"),
         "exports.answer = 42\n"
     );
     assert_eq!(fixture.worktree_count(), 0);
     fixture.assert_active_checkout_untouched();
+}
+
+#[tokio::test]
+async fn cargo_lint_stages_only_locked_registry_packages() {
+    let fixture = Fixture::with_files(&[
+        ("Cargo.toml", "[package]\nname='fixture'\nversion='1.0.0'\n[dependencies]\nserde='1.0'\n"),
+        (
+            "Cargo.lock",
+            "version = 3\n[[package]]\nname = 'fixture'\nversion = '1.0.0'\ndependencies = ['serde']\n[[package]]\nname = 'serde'\nversion = '1.0.0'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n",
+        ),
+    ]);
+    let cache_root = tempfile::tempdir().expect("cache root");
+    let registry = cache_root.path().join("registry");
+    let source = registry.join("src").join(TEST_REGISTRY_ID);
+    let cache = registry.join("cache").join(TEST_REGISTRY_ID);
+    let index = registry.join("index").join(TEST_REGISTRY_ID).join(".cache");
+    for crate_name in [TEST_CRATE, UNRELATED_CRATE] {
+        fs::create_dir_all(source.join(crate_name)).expect("source package");
+        fs::write(source.join(crate_name).join("lib.rs"), crate_name).expect("source file");
+        fs::create_dir_all(&cache).expect("archive cache");
+        fs::write(cache.join(format!("{crate_name}.crate")), crate_name).expect("archive");
+    }
+    for (path, content) in [("se/rd/serde", "serde"), ("ot/he/other", "other")] {
+        let entry = index.join(path);
+        fs::create_dir_all(entry.parent().expect("index parent")).expect("index directory");
+        fs::write(entry, content).expect("index entry");
+    }
+    fs::write(registry.join("credentials.toml"), "secret").expect("cache credential");
+    let sources = ReviewDependencySources::new(
+        Some(cache_root.path().to_path_buf()),
+        fixture.path().to_path_buf(),
+    );
+    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
+    let outcome = run_review_check_suite_with_sources(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+        Some(&guest),
+        &sources,
+    )
+    .await
+    .expect("review report");
+    let RunLocalChecksOutcome::Started { run } = outcome else {
+        panic!("expected review report");
+    };
+    let lint = run.checks.iter().find(|check| check.name == "cargo-lint").expect("cargo lint");
+    assert_eq!(lint.status, LocalCheckStatus::Passed);
+    let snapshots = guest.staged_cargo.lock().expect("staged Cargo cache");
+    assert_eq!(snapshots.len(), 1);
+    let staged = &snapshots[0];
+    assert!(staged.len() >= 3, "staged cache population");
+    for path in [
+        format!("registry/cache/{TEST_REGISTRY_ID}/{TEST_CRATE}.crate"),
+        format!("registry/src/{TEST_REGISTRY_ID}/{TEST_CRATE}/lib.rs"),
+        format!("registry/index/{TEST_REGISTRY_ID}/.cache/se/rd/serde"),
+    ] {
+        assert!(staged.contains(&PathBuf::from(path)));
+    }
+    assert!(!staged.iter().any(|path| path.to_string_lossy().contains(UNRELATED_CRATE)));
+    assert!(!staged.iter().any(|path| path.to_string_lossy().contains("other")));
+    assert!(!staged.iter().any(|path| path.to_string_lossy().contains("credentials")));
+    assert!(!staged.iter().any(|path| path.starts_with("git")));
 }
 
 #[tokio::test]
@@ -723,6 +882,7 @@ struct FakeGuest {
     stopping: Arc<AtomicBool>,
     stop_gate: Arc<Notify>,
     attempted: Arc<AtomicBool>,
+    staged_cargo: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
 }
 
 impl FakeGuest {
@@ -734,6 +894,7 @@ impl FakeGuest {
             stopping: Arc::new(AtomicBool::new(false)),
             stop_gate: Arc::new(Notify::new()),
             attempted: Arc::new(AtomicBool::new(false)),
+            staged_cargo: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -754,6 +915,7 @@ impl LocalCheckGuest for FakeGuest {
             stopping: Arc::clone(&self.stopping),
             stop_gate: Arc::clone(&self.stop_gate),
             attempted: Arc::clone(&self.attempted),
+            staged_cargo: Arc::clone(&self.staged_cargo),
         }))
     }
 }
@@ -764,6 +926,7 @@ struct FakeBackend {
     stopping: Arc<AtomicBool>,
     stop_gate: Arc<Notify>,
     attempted: Arc<AtomicBool>,
+    staged_cargo: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
 }
 
 impl ContainedWorkerBackend for FakeBackend {
@@ -790,6 +953,12 @@ impl ContainedWorkerBackend for FakeBackend {
                 })
             });
         }
+        let cargo = launch.worktree().join(".gitvane-check-deps/cargo");
+        if cargo.is_dir() {
+            let mut entries = BTreeSet::new();
+            collect_cache_paths(&cargo, &cargo, &mut entries);
+            self.staged_cargo.lock().expect("staged Cargo cache").push(entries);
+        }
         let session = FakeSession {
             mode: self.mode,
             stopping: Arc::clone(&self.stopping),
@@ -811,6 +980,17 @@ impl ContainedWorkerBackend for FakeBackend {
 
     fn force_stop(&self, _id: &MicroVmSessionId) -> Result<(), Error> {
         Ok(())
+    }
+}
+
+fn collect_cache_paths(root: &Path, directory: &Path, paths: &mut BTreeSet<PathBuf>) {
+    for entry in fs::read_dir(directory).expect("staged cache directory") {
+        let entry = entry.expect("staged cache entry");
+        let path = entry.path();
+        paths.insert(path.strip_prefix(root).expect("relative cache entry").to_path_buf());
+        if path.is_dir() {
+            collect_cache_paths(root, &path, paths);
+        }
     }
 }
 

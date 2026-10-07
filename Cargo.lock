@@ -7671,6 +7671,8 @@ dependencies = [
  "store",
  "tempfile",
  "tokio",
+ "toml 0.8.23",
+ "url",
  "workspace-runtime",
 ]
 

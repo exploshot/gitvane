@@ -13,6 +13,7 @@ use agents::{
     WorktreeAuthority, start_owned_contained_worker,
 };
 use dependency_insights::revision;
+use serde::Deserialize;
 use shared_errors::{Error, MicroVmStage, WorkerError};
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate};
 use shared_types::{
@@ -51,6 +52,23 @@ const DEPENDENCY_COPY_DIRECTORY: &str = ".gitvane-check-deps";
 const CARGO_HOME_DIRECTORY: &str = "cargo";
 const CARGO_REGISTRY_DIRECTORY: &str = "registry";
 const CARGO_GIT_DIRECTORY: &str = "git";
+const CARGO_LOCK_FILE: &str = "Cargo.lock";
+const CARGO_CACHE_DIRECTORY: &str = "cache";
+const CARGO_SOURCE_DIRECTORY: &str = "src";
+const CARGO_INDEX_DIRECTORY: &str = "index";
+const CARGO_GIT_DATABASE_DIRECTORY: &str = "db";
+const CRATES_IO_GIT_SOURCE: &str = "registry+https://github.com/rust-lang/crates.io-index";
+const CRATES_IO_SPARSE_SOURCE: &str = "sparse+https://index.crates.io/";
+const CRATES_IO_INDEX_PREFIX: &str = "index.crates.io-";
+const CRATES_IO_GIT_INDEX_PREFIX: &str = "github.com-";
+const CRATES_IO_INDEX_CONFIG: &str = "{\"dl\":\"https://static.crates.io/crates\"}";
+const GIT_SOURCE_PREFIX: &str = "git+";
+const GIT_USERNAME: &str = "git";
+const MIN_INDEX_NAME_LENGTH: usize = 1;
+const TWO_INDEX_NAME_LENGTH: usize = 2;
+const SHORT_INDEX_NAME_LENGTH: usize = 3;
+const INDEX_PREFIX_LENGTH: usize = 2;
+const SECOND_INDEX_PREFIX_END: usize = 4;
 const NODE_MODULES_DIRECTORY: &str = "node_modules";
 const GUEST_WORKTREE_DIRECTORY: &str = "/worktree";
 const CARGO_HOME_ENVIRONMENT: &str = "CARGO_HOME";
@@ -64,6 +82,7 @@ const EXECUTABLE_BITS: u32 = 0o111;
 const GUEST_SCRIPT_OPTION: &str = "-c";
 const ECOSYSTEM_UNDETECTED: &str = "ecosystem manifest was not found at the reviewed commit";
 const REVIEW_SOURCE_UNAVAILABLE: &str = "reviewed revision could not be inspected";
+const CHECK_WORKTREE_UNAVAILABLE: &str = "check worktree is unavailable";
 const REVIEW_DOCUMENT_LIMIT: &str = "reviewed dependency documents exceeded their limit";
 const REVIEW_DOCUMENT_MISSING: &str = "reviewed dependency document is missing";
 const DEPENDENCY_UNAVAILABLE: &str = "dependency resolution is unavailable";
@@ -102,6 +121,18 @@ enum ReviewDependencies {
 struct CopyBudget {
     bytes: u64,
     entries: usize,
+}
+
+#[derive(Deserialize)]
+struct ReviewCargoLock {
+    package: Vec<ReviewCargoPackage>,
+}
+
+#[derive(Deserialize)]
+struct ReviewCargoPackage {
+    name: String,
+    version: String,
+    source: Option<String>,
 }
 
 struct BackendGuest {
@@ -385,8 +416,9 @@ pub async fn run_review_check_suite_with_sources(
                         &mut lint.output_excerpt,
                         &format!("{directory}: {:?}\n{}\n", result.status, result.output_excerpt),
                     );
-                    if matches!(&lint.status, LocalCheckStatus::Passed)
-                        && !matches!(&result.status, LocalCheckStatus::Passed)
+                    if matches!(&result.status, LocalCheckStatus::Failed { .. })
+                        || matches!(&lint.status, LocalCheckStatus::Passed)
+                            && !matches!(&result.status, LocalCheckStatus::Passed)
                     {
                         lint.status = result.status;
                     }
@@ -672,7 +704,10 @@ async fn run_one(
     sources: Option<&ReviewDependencySources>,
     dependencies: Option<(&str, ReviewDependencies)>,
 ) -> Result<LocalCheckResult, Error> {
-    let worktree = git_engine::create_local_check_worktree(repo_path, head_oid)?;
+    let worktree = match git_engine::create_local_check_worktree(repo_path, head_oid) {
+        Ok(worktree) => worktree,
+        Err(_) => return Ok(unavailable(&definition.name, CHECK_WORKTREE_UNAVAILABLE)),
+    };
     if let (Some(sources), Some((directory, dependencies))) = (sources, dependencies)
         && let Err(reason) =
             prepare_review_dependencies(worktree.path(), sources, directory, dependencies)
@@ -718,22 +753,8 @@ fn prepare_review_dependencies(
             fs::create_dir(&cargo).map_err(|_| CARGO_CACHE_UNAVAILABLE)?;
             if registry || git {
                 let home = sources.cargo_home.as_ref().ok_or(CARGO_CACHE_UNAVAILABLE)?;
-                if registry {
-                    copy_dependency_directory(
-                        &home.join(CARGO_REGISTRY_DIRECTORY),
-                        &cargo.join(CARGO_REGISTRY_DIRECTORY),
-                        &mut budget,
-                    )
+                stage_review_cargo_dependencies(worktree, directory, home, &cargo, &mut budget)
                     .map_err(|_| CARGO_CACHE_UNAVAILABLE)?;
-                }
-                if git {
-                    copy_dependency_directory(
-                        &home.join(CARGO_GIT_DIRECTORY),
-                        &cargo.join(CARGO_GIT_DIRECTORY),
-                        &mut budget,
-                    )
-                    .map_err(|_| CARGO_CACHE_UNAVAILABLE)?;
-                }
             }
         }
         ReviewDependencies::Npm => {
@@ -754,6 +775,179 @@ fn prepare_review_dependencies(
         ReviewDependencies::Unknown => return Err(DEPENDENCY_UNAVAILABLE),
     }
     Ok(())
+}
+
+fn stage_review_cargo_dependencies(
+    worktree: &Path,
+    directory: &str,
+    home: &Path,
+    destination: &Path,
+    budget: &mut CopyBudget,
+) -> Result<(), ()> {
+    let lock = review_cargo_lock(worktree, directory)?;
+    let mut staged_git = BTreeSet::new();
+    for package in lock.package {
+        let Some(source) = package.source.as_deref() else {
+            continue;
+        };
+        if source == CRATES_IO_GIT_SOURCE || source == CRATES_IO_SPARSE_SOURCE {
+            stage_registry_package(home, destination, &package, budget)?;
+        } else if let Some(git_source) = source.strip_prefix(GIT_SOURCE_PREFIX) {
+            let (source_url, revision) = git_source.rsplit_once('#').ok_or(())?;
+            let url = source_url.split_once('?').map_or(source_url, |(base, _)| base);
+            let parsed = url::Url::parse(url).map_err(|_| ())?;
+            if parsed.password().is_some()
+                || !matches!(parsed.username(), "" | GIT_USERNAME)
+                || !matches!(parsed.scheme(), "file" | "https" | "ssh" | "git")
+            {
+                return Err(());
+            }
+            if !staged_git.insert((url.to_owned(), revision.to_owned())) {
+                continue;
+            }
+            let target = destination.join(CARGO_GIT_DIRECTORY).join(CARGO_GIT_DATABASE_DIRECTORY);
+            let (entries, bytes) = git_engine::stage_local_check_git_revision(
+                &home.join(CARGO_GIT_DIRECTORY).join(CARGO_GIT_DATABASE_DIRECTORY),
+                &target,
+                url,
+                revision,
+                MAX_DEPENDENCY_COPY_ENTRIES.saturating_sub(budget.entries),
+                MAX_DEPENDENCY_COPY_BYTES.saturating_sub(budget.bytes),
+            )
+            .map_err(|_| ())?;
+            budget.entries = budget.entries.checked_add(entries).ok_or(())?;
+            budget.bytes = budget.bytes.checked_add(bytes).ok_or(())?;
+        } else {
+            return Err(());
+        }
+    }
+    Ok(())
+}
+
+fn review_cargo_lock(worktree: &Path, directory: &str) -> Result<ReviewCargoLock, ()> {
+    let relative = Path::new(directory);
+    if relative.is_absolute()
+        || !relative
+            .components()
+            .all(|component| matches!(component, Component::CurDir | Component::Normal(_)))
+    {
+        return Err(());
+    }
+    let mut path = worktree.join(relative);
+    loop {
+        let lock = path.join(CARGO_LOCK_FILE);
+        match fs::symlink_metadata(&lock) {
+            Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+                if metadata.len() > revision::MAX_REVISION_BYTES as u64 {
+                    return Err(());
+                }
+                let text = fs::read_to_string(lock).map_err(|_| ())?;
+                return toml::from_str(&text).map_err(|_| ());
+            }
+            Ok(_) => return Err(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(()),
+        }
+        if path == worktree {
+            return Err(());
+        }
+        path = path.parent().ok_or(())?.to_path_buf();
+    }
+}
+
+fn stage_registry_package(
+    home: &Path,
+    destination: &Path,
+    package: &ReviewCargoPackage,
+    budget: &mut CopyBudget,
+) -> Result<(), ()> {
+    if !valid_cache_component(&package.name) || !valid_cache_component(&package.version) {
+        return Err(());
+    }
+    let artifact = format!("{}-{}", package.name, package.version);
+    let index_entry = registry_index_entry(&package.name)?;
+    let registry = home.join(CARGO_REGISTRY_DIRECTORY);
+    let cache = registry.join(CARGO_CACHE_DIRECTORY);
+    let mut staged = false;
+    for entry in fs::read_dir(&cache).map_err(|_| ())? {
+        let entry = entry.map_err(|_| ())?;
+        let id = entry.file_name();
+        let id_text = id.to_str().ok_or(())?;
+        if !id_text.starts_with(CRATES_IO_INDEX_PREFIX)
+            && !id_text.starts_with(CRATES_IO_GIT_INDEX_PREFIX)
+        {
+            continue;
+        }
+        let source_cache = cache.join(&id).join(format!("{artifact}.crate"));
+        let source_tree = registry.join(CARGO_SOURCE_DIRECTORY).join(&id).join(&artifact);
+        let source_index =
+            registry.join(CARGO_INDEX_DIRECTORY).join(&id).join(".cache").join(&index_entry);
+        if !source_index.is_file() || !source_cache.is_file() && !source_tree.is_dir() {
+            continue;
+        }
+        let target_registry = destination.join(CARGO_REGISTRY_DIRECTORY);
+        let target_index = target_registry.join(CARGO_INDEX_DIRECTORY).join(&id);
+        fs::create_dir_all(target_index.join(".cache").join(index_entry.parent().ok_or(())?))
+            .map_err(|_| ())?;
+        fs::write(target_index.join("config.json"), CRATES_IO_INDEX_CONFIG).map_err(|_| ())?;
+        copy_dependency_file(
+            &source_index,
+            &target_index.join(".cache").join(&index_entry),
+            budget,
+        )?;
+        if source_cache.is_file() {
+            let target_cache = target_registry.join(CARGO_CACHE_DIRECTORY).join(&id);
+            fs::create_dir_all(&target_cache).map_err(|_| ())?;
+            copy_dependency_file(
+                &source_cache,
+                &target_cache.join(format!("{artifact}.crate")),
+                budget,
+            )?;
+        }
+        if source_tree.is_dir() {
+            let target_tree = target_registry.join(CARGO_SOURCE_DIRECTORY).join(&id);
+            fs::create_dir_all(&target_tree).map_err(|_| ())?;
+            copy_dependency_directory(&source_tree, &target_tree.join(&artifact), budget)?;
+        }
+        staged = true;
+    }
+    staged.then_some(()).ok_or(())
+}
+
+fn registry_index_entry(name: &str) -> Result<PathBuf, ()> {
+    let bytes = name.as_bytes();
+    match bytes.len() {
+        MIN_INDEX_NAME_LENGTH => Ok(PathBuf::from(MIN_INDEX_NAME_LENGTH.to_string()).join(name)),
+        TWO_INDEX_NAME_LENGTH => Ok(PathBuf::from(TWO_INDEX_NAME_LENGTH.to_string()).join(name)),
+        SHORT_INDEX_NAME_LENGTH => Ok(PathBuf::from(SHORT_INDEX_NAME_LENGTH.to_string())
+            .join(&name[..MIN_INDEX_NAME_LENGTH])
+            .join(name)),
+        _ if bytes.len() > SHORT_INDEX_NAME_LENGTH => {
+            Ok(PathBuf::from(&name[..INDEX_PREFIX_LENGTH])
+                .join(&name[INDEX_PREFIX_LENGTH..SECOND_INDEX_PREFIX_END])
+                .join(name))
+        }
+        _ => Err(()),
+    }
+}
+
+fn valid_cache_component(value: &str) -> bool {
+    !value.is_empty()
+        && !value.starts_with('.')
+        && !value.ends_with('.')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'+'))
+}
+
+fn copy_dependency_file(
+    source: &Path,
+    destination: &Path,
+    budget: &mut CopyBudget,
+) -> Result<(), ()> {
+    let root = source.parent().ok_or(())?.canonicalize().map_err(|_| ())?;
+    let relative = Path::new(source.file_name().ok_or(())?);
+    copy_dependency_entry(&root, relative, destination, budget, &mut BTreeSet::new(), 0)
 }
 
 fn copy_dependency_directory(

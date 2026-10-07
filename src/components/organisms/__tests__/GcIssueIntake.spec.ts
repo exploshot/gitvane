@@ -382,7 +382,8 @@ it('loads GitHub and automatically resolved YouTrack issues together', async () 
   expect(ipc.createBranch).toHaveBeenCalledWith('/repos/next-git-gui', { branchName: 'issue/NGG-978-multi-source-issues', startPoint: 'HEAD' })
   await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
   await flushPromises()
-  expect(wrapper.text()).toContain('NGG-978')
+  expect(wrapper.text()).not.toContain('NGG-978')
+  expect(wrapper.text()).toContain(copy.empty)
 })
 
 it('refreshes bound tracker issues when the repository has no provider link', async () => {

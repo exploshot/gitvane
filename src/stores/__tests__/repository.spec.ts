@@ -95,7 +95,9 @@ describe('useRepositoryStore', () => {
     expect(activeLoads).toHaveLength(1)
     expect(activeLoads[0]?.id).not.toBe(oldTask?.id)
     expect(activeLoads[0]?.repoPath).toBe('/new')
-    expect(store.pendingRepositoryLoad(TEST_TAB_ID)).toBe(newLoad)
+    const pending = store.pendingRepositoryLoad(TEST_TAB_ID)
+    expect(pending).not.toBeNull()
+    await expect(pending).resolves.toEqual({ status: 'ready' })
 
     await expect(newLoad).resolves.toEqual({ status: 'ready' })
     finishOldSeed(TOKEN)

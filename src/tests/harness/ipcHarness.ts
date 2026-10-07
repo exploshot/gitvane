@@ -28,6 +28,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getBusMailboxMode: notFixtured('getBusMailboxMode'),
   getAgentBusMailboxes: notFixtured('getAgentBusMailboxes'),
   setAgentBusMailboxMode: notFixtured('setAgentBusMailboxMode'),
+  listAgentBusHeldDeliveries: notFixtured('listAgentBusHeldDeliveries'),
+  releaseAgentBusHeldDelivery: notFixtured('releaseAgentBusHeldDelivery'),
   bridgeReviewBusComment: notFixtured('bridgeReviewBusComment'),
   sendBusMessage: notFixtured('sendBusMessage'),
   listBusInbox: notFixtured('listBusInbox'),

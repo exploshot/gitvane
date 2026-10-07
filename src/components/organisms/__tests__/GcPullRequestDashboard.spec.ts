@@ -143,7 +143,10 @@ describe('GcPullRequestDashboard', () => {
   it('tracks one sync task while keeping manual Sync available without inline progress', async () => {
     api.listCachedPullRequests.mockResolvedValue(page())
     let resolveSync!: (value: unknown) => void
-    api.syncPullRequests.mockImplementation(() => new Promise(resolve => { resolveSync = resolve }))
+    const summary = { kind: 'synced' as const, pagesWalked: 1, status: 'complete' as const,
+      providerAccountId: 'account-1', teamMembership: { kind: 'refreshed' as const, teams: 0 } }
+    api.syncPullRequests.mockImplementationOnce(() => new Promise(resolve => { resolveSync = resolve }))
+      .mockResolvedValue(summary)
     const { wrapper, store } = mountDashboard()
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
 
@@ -161,8 +164,9 @@ describe('GcPullRequestDashboard', () => {
     expect(task?.subject).toBe(repository.fullPath)
     expect(wrapper.find('.pr-spin').exists()).toBe(false)
 
-    resolveSync({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: 'account-1', teamMembership: { kind: 'refreshed', teams: 0 } })
+    resolveSync(summary)
     await vi.waitFor(() => expect(store.syncState).toBe('idle'))
+    await flushPromises()
     await wrapper.vm.$nextTick()
     expect(settle).toHaveBeenCalledWith(task?.id)
     expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)

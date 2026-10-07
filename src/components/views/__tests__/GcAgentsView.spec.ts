@@ -10,7 +10,7 @@ import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useAgentRunsStore } from '@/stores/agentRuns'
-import type { AgentRun } from '@/types/generated/bindings'
+import type { AgentRun, IpcErrorCode } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -307,7 +307,7 @@ describe('GcAgentsView', () => {
     ['the selected run session disappears', 'agent_run_session_unavailable'],
     ['the selected run worktree disappears', 'agent_run_worktree_changed'],
     ['the selected repository path is replaced', 'repository_path_unavailable'],
-  ])('shows unavailable and hides selected inboxes when %s', async (_situation, code) => {
+  ] as const satisfies ReadonlyArray<readonly [string, IpcErrorCode]>)('shows unavailable and hides selected inboxes when %s', async (_situation, code) => {
     const runId = agentRun().runId
     busMocks.getAgentBusMailboxes.mockResolvedValue([{ principalId: runId, kind: 'agentRun', mode: 'accept' }])
     const { wrapper } = mountView()
@@ -328,6 +328,7 @@ describe('GcAgentsView', () => {
     busMocks.getAgentBusMailboxes
       .mockResolvedValueOnce([runMailbox])
       .mockResolvedValueOnce([runMailbox, sessionMailbox])
+      .mockResolvedValueOnce([runMailbox, { ...sessionMailbox, mode: 'refuse' }])
       .mockResolvedValueOnce([runMailbox])
     const { wrapper } = mountView()
     await flushPromises()
@@ -341,9 +342,10 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentSession"]').setValue('refuse')
     await flushPromises()
     expect(busMocks.setAgentBusMailboxMode).toHaveBeenCalledWith(runId, sessionMailbox.principalId, 'refuse')
+    expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(3)
     receive(agentEvent({ state: 'running', revision: 6, sequence: 2 }))
     await flushPromises()
-    expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(3)
+    expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(4)
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentSession"]').exists()).toBe(false)
   })
 
@@ -628,7 +630,7 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="agent-author.form"]').exists()).toBe(false)
     await wrapper.get('[data-ui="agent-workspace.new-task"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-author.form"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="agent-author.form"]').exists()).toBe(true)
     await wrapper.get('[data-modal-close]').trigger('click')
     expect(wrapper.find('[data-ui="agent-author.form"]').exists()).toBe(false)
     expect(mocks.startAgentRun).not.toHaveBeenCalled()
@@ -669,7 +671,7 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.messages"]').attributes('style')).toContain('display: none')
     await wrapper.get('[data-ui="agent-workspace.detail.messages"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-workspace.messages"]').attributes('style')).not.toContain('display: none')
-    expect(wrapper.get('[data-ui="agent-bus.mode"]').element).toBeInstanceOf(HTMLSelectElement)
+    expect(wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').element).toBeInstanceOf(HTMLSelectElement)
   })
 
   it('expands worktree ownership in the rail and opens its run', async () => {
@@ -1359,7 +1361,7 @@ describe('GcAgentsView', () => {
     expect(wrapper.find('[data-ui="agent-tooling.panel"]').exists()).toBe(false)
     expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     expect(wrapper.find('[data-ui="agent-history.ready"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="agent-workspace.workbench"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="agent-workspace.workbench"]').exists()).toBe(true)
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-workspace.map"]').text()).toContain(AGENT_RUN_COPY.unavailable)
     await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ createBranch: vi.fn(), listRemotes: vi.fn() }))
@@ -108,7 +109,10 @@ describe('repository command panels', () => {
     await wrapper.get('form').trigger('submit')
     expect(commands.createBranch).toHaveBeenCalledTimes(1)
     await wrapper.get('.command-panel header button').trigger('click')
-    expect(wrapper.text()).toContain(copy.workingAction(copy.branch))
+    expect(wrapper.text()).not.toContain(copy.workingAction(copy.branch))
+    expect(useBackgroundTasksStore().tasks).toContainEqual(expect.objectContaining({
+      kind: 'component-progress', repoPath: '/repo', subject: copy.working,
+    }))
     expect(wrapper.get('[data-ui="repo.command.fetch"]').attributes('disabled')).toBeDefined()
     expect(branch.attributes('disabled')).toBeUndefined()
 

@@ -1884,6 +1884,9 @@ describe('GcStackPanel', () => {
     mockCommands.confirmStackImport.mockResolvedValue(ok(outcome))
 
     const { wrapper } = await importPreviewPanel(preview)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok(preview.stacks.map((stack) => ({
+      ...stack, provenance: { kind: 'imported' as const, record: outcome.record },
+    }))))
     await wrapper.get('[data-stack-confirm-import]').trigger('click')
     await flushPromises()
 

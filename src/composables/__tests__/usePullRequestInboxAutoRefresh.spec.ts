@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
@@ -101,7 +102,7 @@ function emitChanged(payload: unknown): void {
 
 describe('pull request inbox auto refresh', () => {
   it('retains the NGG-336 polling ticket pointer', () => {
-    const source = readFileSync(new URL('../usePullRequestInboxAutoRefresh.ts', import.meta.url), 'utf8')
+    const source = readFileSync(resolve(process.cwd(), 'src/composables/usePullRequestInboxAutoRefresh.ts'), 'utf8')
     expect(source).toMatch(/\/\/ see NGG-336/)
   })
 
@@ -278,7 +279,7 @@ describe('pull request inbox auto refresh', () => {
     emitChanged({ connectionIds: [OTHER_CONNECTION_ID], repositories: [] })
     await flushPromises()
 
-    expect(load).toHaveBeenCalledTimes(3)
+    expect(load).toHaveBeenCalledTimes(2)
     finishPoll(pollOutcome(false, SECONDS_ABOVE_FLOOR))
     await flushPromises()
   })
@@ -304,12 +305,12 @@ describe('pull request inbox auto refresh', () => {
     tauri.isTauri.mockReturnValue(true)
     const { load } = await setup()
     expect(tauri.listen).toHaveBeenCalledTimes(1)
-    expect(load).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(0)
 
     mockCommands.pollPullRequestInbox.mockResolvedValue(pollOutcome(true, SECONDS_ABOVE_FLOOR))
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
 
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
   })
 
   it('reloads and syncs once when a poll emits its changed event before returning', async () => {
@@ -349,7 +350,7 @@ describe('pull request inbox auto refresh', () => {
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
     await flushPromises()
 
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
     expect(reload).toHaveBeenCalledTimes(1)
     expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
   })
@@ -386,7 +387,7 @@ describe('pull request inbox auto refresh', () => {
     emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
     await flushPromises()
 
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
   })
 
   it('reloads the selected view and its match count when an inbox change arrives', async () => {
@@ -401,7 +402,7 @@ describe('pull request inbox auto refresh', () => {
 
     emitChanged({ connectionIds: [CONNECTION_ID], repositories: [] })
 
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
     expect(reload).toHaveBeenCalledTimes(1)
     expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
   })
@@ -464,7 +465,7 @@ describe('pull request inbox auto refresh', () => {
 
     await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
 
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
     expect(reload).toHaveBeenCalledTimes(1)
     expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
   })

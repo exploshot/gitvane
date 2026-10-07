@@ -315,7 +315,7 @@ it('requests one repository PR sync after a successful fetch or push to its prov
   dashboard.repoPath = '/repo'
   dashboard.loadState = 'ready'
   dashboard.freshness = { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) }
-  const autoRefresh = vi.spyOn(dashboard, 'autoRefresh').mockResolvedValue(undefined)
+  const triggerRefresh = vi.spyOn(dashboard, 'triggerRefresh').mockResolvedValue(undefined)
   mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [
     { name: 'origin', sanitizedUrl: 'git@github.com:group/project.git' },
     { name: 'other', sanitizedUrl: 'git@github.com:group/other.git' },
@@ -323,13 +323,13 @@ it('requests one repository PR sync after a successful fetch or push to its prov
   await actions.loadRemotes()
   mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', updates: [] } })
   expect(await actions.fetch('origin', false, true)).toBe(true)
-  expect(autoRefresh).toHaveBeenCalledTimes(1)
+  expect(triggerRefresh).toHaveBeenCalledTimes(1)
   mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', branchName: 'main', localOid: sha, advertisedRemoteOid: null, warnings: [] } })
   expect(await actions.push('origin')).toBe(true)
-  expect(autoRefresh).toHaveBeenCalledTimes(2)
+  expect(triggerRefresh).toHaveBeenCalledTimes(2)
   mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'other', updates: [] } })
   expect(await actions.fetch('other', false, true)).toBe(true)
-  expect(autoRefresh).toHaveBeenCalledTimes(2)
+  expect(triggerRefresh).toHaveBeenCalledTimes(2)
 })
 
 async function withRemote(actions: ReturnType<typeof useRepositoryCommands>): Promise<void> {

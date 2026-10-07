@@ -1,5 +1,6 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import { createPinia } from 'pinia'
 
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
@@ -10,7 +11,7 @@ import { diffFile, mixedHunk } from './diffFixtures'
 
 describe('diff molecules', () => {
   it('preserves old and new numbering across mixed context, deletion and addition lines', () => {
-    const wrapper = mount(GcDiffHunk, { props: { hunk: mixedHunk } })
+    const wrapper = mount(GcDiffHunk, { props: { hunk: mixedHunk }, global: { plugins: [createPinia()] } })
     const lines = wrapper.findAllComponents(GcDiffLine)
     expect(lines.length).toBeGreaterThan(0)
     expect(lines).toHaveLength(mixedHunk.lines.length)
@@ -25,7 +26,7 @@ describe('diff molecules', () => {
   })
 
   it('wraps escaped display content without changing source whitespace', () => {
-    const wrapper = mount(GcDiffHunk, { props: { hunk: mixedHunk } })
+    const wrapper = mount(GcDiffHunk, { props: { hunk: mixedHunk }, global: { plugins: [createPinia()] } })
     const content = wrapper.get('[data-origin="addition"] [data-content]')
     expect(content.element.textContent).toBe('<script>unsafe()</script>�\n')
     expect(content.find('script').exists()).toBe(false)
@@ -35,14 +36,14 @@ describe('diff molecules', () => {
   })
 
   it('bounds its viewport by default and releases the bound when the caller asks', async () => {
-    const wrapper = mount(GcDiffHunk, { props: { hunk: mixedHunk } })
+    const wrapper = mount(GcDiffHunk, { props: { hunk: mixedHunk }, global: { plugins: [createPinia()] } })
     expect(wrapper.get('.diff-viewport').classes()).toContain('bounded')
     await wrapper.setProps({ bounded: false })
     expect(wrapper.get('.diff-viewport').classes()).not.toContain('bounded')
   })
 
   it('renders one header for its single hunk and pins no duplicate over it', async () => {
-    const wrapper = mount(GcDiffHunk, { props: { hunk: mixedHunk } })
+    const wrapper = mount(GcDiffHunk, { props: { hunk: mixedHunk }, global: { plugins: [createPinia()] } })
     expect(wrapper.findAll('h3')).toHaveLength(1)
     expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
     const viewport = wrapper.get('.diff-viewport')

@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Channel } from '@tauri-apps/api/core'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
-import { REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useToastStore } from '@/stores/toasts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
@@ -31,7 +30,6 @@ vi.mock('@/types/generated/bindings', () => ({
 
 const REVIEW: WorkspaceReview = { connectionId: 'account', remoteId: '42', fullPath: 'owner/repo', number: 7 }
 const HEAD = 'b'.repeat(40)
-const MINIMUM_SURFACE_COUNT = 2
 const MINIMUM_RESOLUTION_COUNT = 2
 const MINIMUM_CHANNEL_COUNT = 2
 
@@ -62,19 +60,19 @@ beforeEach(() => {
 })
 
 describe('review repository preparation', () => {
-  it('preparing_repository_renders_in_panel_and_constellation', async () => {
+  it('preparing_repository_updates_phase_without_inline_progress', async () => {
     const response = deferred<Result<ReviewAnalysisManifest, IpcError>>()
     vi.mocked(commands.getReviewAnalysisManifest).mockReturnValue(response.promise)
     const store = useReviewAnalysisStore()
     const loading = store.load(REVIEW, HEAD)
     expect(store.active.phase).toBe('resolving')
     progressChannel(0).onmessage({ phase: 'preparingRepository' })
+    expect(store.active.phase).toBe('preparingRepository')
     const props = { analysis: store.active.analysis, density: store.active.density, loading: true, phase: store.active.phase }
     const panel = shallowMount(GcReviewAnalysisPanel, { props })
     const constellation = shallowMount(GcReviewConstellation, { props })
     const statuses = [...panel.findAll('[role="status"]'), ...constellation.findAll('[role="status"]')]
-    expect(statuses.length).toBeGreaterThanOrEqual(MINIMUM_SURFACE_COUNT)
-    for (const status of statuses) expect(status.text()).toContain(REVIEW_REPOSITORY_PHASE_COPY.preparingRepository)
+    expect(statuses).toHaveLength(0)
     expect(store.active.analysis).toBeNull()
     response.resolve(repositoryFailure())
     await loading

@@ -829,6 +829,7 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
                 <span v-else class="min-w-0 truncate text-red">{{ WORKTREE_COPY.unavailable }}</span>
                 <span data-ui="explorer-worktree-path" :title="visibleRepositoryText(row.tree.row.worktree.path)" class="explorer-worktree-path text-gc-10 text-tx3">{{ visibleRepositoryText(row.tree.row.worktree.path) }}</span>
                 <GcExplorerWorktreeBadge v-if="row.tree.row.worktree.unavailableReason == null" :path="row.tree.row.worktree.path" :dirty-count="row.tree.dirtyCount" :missing="row.tree.missing"
+                  :error="row.tree.row.error?.message"
                   :unloaded="row.tree.row.state === null && row.tree.row.error === null" @inspect="emit('inspectWorktree', $event)" />
                 <GcButton v-if="agentRunOwners[row.tree.row.worktree.path]" size="row"
                   :data-ui="`explorer-agent-run.${agentRunOwners[row.tree.row.worktree.path]}`"

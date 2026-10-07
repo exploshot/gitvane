@@ -47,7 +47,8 @@ describe('GcBackgroundTasks', () => {
     expect(panel()?.querySelectorAll('[data-ui="background-tasks.task"]')).toHaveLength(1)
     tasks.settle(task)
     await nextTick()
-    expect(wrapper.find(TRIGGER).exists()).toBe(false)
+    expect(panel()?.querySelector('[data-ui="background-tasks.task"]')).toBeNull()
+    expect(panel()?.querySelector('[data-ui="background-tasks.idle"]')?.textContent).toBe(BACKGROUND_TASK_COPY.idle)
   })
 
   it('labels agent run loading in Background tasks', async () => {

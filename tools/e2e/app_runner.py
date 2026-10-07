@@ -266,6 +266,19 @@ def stop_owned_process(identity, token):
             return
 
 
+def stop_adopted_children(token):
+    if not sys.platform.startswith('linux'):
+        return
+    for identity in scan_runner_processes(token):
+        try:
+            fields = (Path('/proc') / str(identity.pid) / 'stat').read_bytes().rpartition(b') ')[2].split()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if (fields[LINUX_PROC_START_FIELD].decode() == identity.started
+                and int(fields[LINUX_PROC_PARENT_FIELD]) == os.getpid()):
+            stop_owned_process(identity, token)
+
+
 def audit_host_processes(token, remaining_group=None):
     orphans = scan_runner_processes(token)
     for orphan in orphans:
@@ -294,6 +307,7 @@ def stop_app(process, pgid, token):
             group_remains = wait_for_process_group(pgid, time.monotonic() + SHUTDOWN_SECONDS)
     finally:
         try:
+            stop_adopted_children(token)
             audit_host_processes(token, pgid if group_remains else None)
         finally:
             if not group_remains:

@@ -153,14 +153,18 @@ describe('provider browser connection form', () => {
       mockClipboard()
       vi.useFakeTimers()
       try {
+        const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+        const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval')
         const { store } = setup()
         await flushPromises()
         store.signIn = deviceStatus({ expiresInSeconds: 30 })
         await flushPromises()
-        expect(vi.getTimerCount()).toBe(1)
+        expect(setIntervalSpy).toHaveBeenCalledTimes(1)
+        const countdownTimer = setIntervalSpy.mock.results[0]?.value
+        expect(countdownTimer).toBeDefined()
         store.signIn = deviceStatus({ state, expiresInSeconds: 30 })
         await flushPromises()
-        expect(vi.getTimerCount()).toBe(0)
+        expect(clearIntervalSpy).toHaveBeenCalledWith(countdownTimer)
       } finally {
         vi.useRealTimers()
       }

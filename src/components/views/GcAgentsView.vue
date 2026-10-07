@@ -192,6 +192,7 @@ watch(() => shell.agentRunTarget, runId => {
 onBeforeUnmount(() => { logGeneration += 1; agentRuns.stop() })
 
 function loadAgentRuns(path: string): void {
+  if (agentRuns.repositoryPath === path && (agentRuns.phase === 'loading' || agentRuns.phase === 'ready')) return
   void backgroundTasks.track({ kind: 'agentRuns', repoPath: path, subject: AGENT_RUN_COPY.loading }, () => agentRuns.open(path), {
     outcome: () => agentRuns.phase === 'error' ? taskFailed(AGENT_RUN_COPY.failed) : TASK_SETTLED,
   })

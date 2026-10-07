@@ -442,12 +442,12 @@ describe('useRepositoryNavigation', () => {
     const opening = useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })
     void opening.then(settled)
     await vi.waitFor(() => expect(status).toHaveBeenCalledOnce())
+    const finishStatus = pendingStatus.resolve
+    if (finishStatus === null) throw new Error('The index status request must be pending')
     try {
       await vi.waitFor(() => expect(settled).toHaveBeenCalledWith({ status: 'opened' }))
       expect(selectCommit).not.toHaveBeenCalled()
     } finally {
-      const finishStatus = pendingStatus.resolve
-      if (finishStatus === null) throw new Error('The index status request must be pending')
       finishStatus({ status: 'ok', data: { snapshot: INDEX_SNAPSHOT, indexedCount: 1, totalCount: 1, isComplete: true } })
     }
     expect(await opening).toEqual({ status: 'opened' })

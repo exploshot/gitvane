@@ -467,11 +467,12 @@ describe('repository worktree slice', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
-    await store.loadWorktrees()
-    expect(commands.listWorktrees).toHaveBeenCalledTimes(3)
+    const refresh = store.loadWorktrees()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
+    pending.resolve({ status: 'ok', data: records })
+    await refresh
     expect(store.worktreeLoadState).toBe('ready')
     expect(store.worktreeRows.map(row => row.worktree)).toEqual(records)
-    pending.resolve({ status: 'ok', data: [] })
     expect(await mutation).toBe(true)
     expect(store.worktreeRows.map(row => row.worktree)).toEqual(records)
     expect(store.worktreeMutationPending).toBe(false)
@@ -581,7 +582,7 @@ describe('repository worktree slice', () => {
     const store = useRepositoryStore()
     store.repoPath = '/repo'
     const oldLoad = store.loadWorktrees()
-    await Promise.resolve()
+    await vi.waitFor(() => expect(commands.getWorktreeStates).toHaveBeenCalledTimes(1))
     await store.loadWorktrees()
     slow.resolve({ status: 'error', error: failure })
     await oldLoad

@@ -340,8 +340,9 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       if (generation !== this.generation) return
       if (this.searchQuery.length > 0 || this.sort !== DEFAULT_PR_SORT) await this.loadSearchResults()
     },
-    pollIntervalMs(connectionId = this.repository?.connectionId): number {
-      const intervalMs = connectionId === undefined ? undefined : this.providerPollIntervalsMs[connectionId]
+    pollIntervalMs(connectionId?: string): number {
+      const selectedConnectionId = connectionId ?? this.repository?.connectionId
+      const intervalMs = selectedConnectionId === undefined ? undefined : this.providerPollIntervalsMs[selectedConnectionId]
       return intervalMs !== undefined && Number.isSafeInteger(intervalMs)
         ? Math.max(intervalMs, PR_AUTO_SYNC.minimumIntervalMs)
         : PR_AUTO_SYNC.minimumIntervalMs

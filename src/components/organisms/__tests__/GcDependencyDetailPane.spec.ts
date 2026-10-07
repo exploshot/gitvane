@@ -151,6 +151,7 @@ describe('GcDependencyDetailPane', () => {
   })
   it('renders all non-clear states with text and without a green token', async () => {
     const store = useDependencyInsightsStore()
+    await store.select(dependencySelection())
     const wrapper = mount(GcDependencyDetailPane)
     const states = Object.entries(DEPENDENCY_STATUS_COPY)
     expect(states.length).toBeGreaterThan(0)

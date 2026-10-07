@@ -256,6 +256,7 @@ describe('GcConflictResolutionPanel submission', () => {
       sourceRef: 'refs/heads/feature', targetRef: 'refs/heads/main',
       expectedSourceOid: 'a'.repeat(40), expectedTargetOid: 'b'.repeat(40), operation: 'rebase',
     } })
+    await flushPromises()
     await resolveAll(wrapper)
     commands.getMergeConflicts.mockResolvedValueOnce({ status: 'ok', data: [] })
     await wrapper.get('[data-submit]').trigger('click')

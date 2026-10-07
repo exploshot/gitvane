@@ -25,6 +25,7 @@ import {
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { STASH_COPY } from '@/constants/stash'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
+import { READ_LANE } from '@/constants/repositoryRefresh'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
 import type { BranchRef, DestructiveOperation, OperationConsequence, RemoteHostSpecs, RepositoryStatus, StashEntry, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
@@ -302,7 +303,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     await flushPromises()
 
     expect(commands.getWorktreeStates).toHaveBeenCalledOnce()
-    expect(commands.getWorktreeStates).toHaveBeenCalledWith(REPO_PATH, worktrees.map(worktree => worktree.path))
+    expect(commands.getWorktreeStates).toHaveBeenCalledWith(REPO_PATH, worktrees.map(worktree => worktree.path), READ_LANE.interactive)
     expect(store.worktreeLoadState).toBe('loading')
     expect(manager.get('[role="status"]').text()).toBe(WORKTREE_COPY.loading)
     expect(manager.findAll('[data-worktree-path]')).toHaveLength(0)
@@ -569,6 +570,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     await flushPromises()
     renderedRows()
     await wrapper.setProps({ submodules, submoduleState: 'ready' })
+    store.worktreeLoadState = 'ready'
     await flushPromises()
     expect(scroller.element.scrollTop).toBe(125)
     expect(workspace.explorerScrollFor(parent)).toBe(671)
@@ -598,6 +600,8 @@ describe('GcWorkspaceSidebar Explorer', () => {
 
   it('tracks one worktree listing without an inline explorer loading row', async () => {
     const { pinia, store, wrapper } = mountSidebar(true)
+    await flushPromises()
+    expect(store.worktreeLoadState).toBe('ready')
     const tasks = useBackgroundTasksStore(pinia)
     const begin = vi.spyOn(tasks, 'begin')
     const settle = vi.spyOn(tasks, 'settle')
@@ -912,8 +916,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     const linkedRow = rows.find((row) => row.text().includes(LINKED_BRANCH))
     expect(linkedRow).toBeDefined()
     expect(linkedRow!.text()).toContain(EXPLORER_COPY.statusUnknown)
-    const failures = wrapper.findAll('[role="status"]').filter(node => node.text() === 'Permission denied')
-    expect(failures.length).toBeGreaterThan(0)
+    expect(linkedRow!.get('[data-ui="explorer-worktree-badge"]').attributes('aria-label')).toContain('Permission denied')
     for (const row of rows) expect(row.text()).not.toContain(EXPLORER_COPY.clean)
   })
 

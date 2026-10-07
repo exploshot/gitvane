@@ -12,9 +12,9 @@ const reference = { connectionId: 'tracker', issueId: 'NGG-21' }
 const ACTIVE_CONTENT_SELECTOR = 'img,a'
 const UNTRUSTED_REGION_SELECTOR = 'h3,dl,ul'
 const MINIMUM_UNTRUSTED_REGIONS = 3
-const found: TrackerIssueOutcome = { kind: 'found', issue: {
+const found: Extract<TrackerIssueOutcome, { kind: 'found' }> = { kind: 'found', issue: {
   ...reference, summary: '<img src=x onerror=alert(1)> Fix graph', project: { key: 'NGG', name: 'GitVane', icon: { assetId: 'opaque-project' } },
-  issueType: { name: 'Bug', color: { red: 240, green: 20, blue: 30 } }, state: { name: 'In Progress', color: null }, priority: { name: 'Major', color: null },
+  issueType: { name: 'Bug', color: { red: 240, green: 20, blue: 30 } }, state: { name: 'In Progress', color: null }, stateCategory: 'inProgress', priority: { name: 'Major', color: null },
   assignees: [{ login: 'marc', name: 'Marc', avatar: { assetId: 'opaque-avatar' } }, { login: 'reviewer', name: null, avatar: null }],
   labels: [],
   dueDateMillis: 0, resolvedAtMillis: 86_400_000,

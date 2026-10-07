@@ -195,10 +195,12 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         }
         const run = early ?? { origin: value.origin, leaseId: value.leaseId, sequence: 0, logs: [], bytes: 0, truncated: false, outcome: null, error: null }
         this.runs[endpoint] = run
+        const insertedRun = this.runs[endpoint]
+        if (insertedRun === undefined) throw new Error(WORKER_COPY.invalid)
         this.abandonTask(endpoint)
         this.taskIds[endpoint] = useBackgroundTasksStore().begin({ kind: 'component-progress', repoPath: worktreePath,
           subject: WORKER_COPY.running, identityKey: endpoint })
-        this.finishTask(endpoint, run)
+        this.finishTask(endpoint, insertedRun)
         this.refreshLeases(endpoint)
         return true
       } catch { if (current()) this.launchErrors[endpoint] = WORKER_COPY.failed; return false }

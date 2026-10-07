@@ -429,9 +429,10 @@ describe('stack panel review regressions', () => {
     }
     await flushPromises()
     expect(wrapper.get('[data-branch="feature/a"]').text()).toContain(STACK_OUTCOME_LABELS.inSync)
-    mocks.reconcileStack.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'refresh unavailable' } })
+    mocks.reconcileStack.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: 'refresh unavailable' } })
     await stacks.reconcile(repoPath, stack)
     await flushPromises()
+    expect(mocks.reconcileStack).toHaveBeenCalledWith(repoPath, stack)
     expect(wrapper.findAll('[data-stack-row-error]')).toHaveLength(stack.nodes.length)
     expect(wrapper.get('[data-stack-row-error="feature/a"]').text()).toContain('refresh unavailable')
     expect(stack.nodes).toHaveLength(5)
@@ -440,12 +441,14 @@ describe('stack panel review regressions', () => {
     expect(wrapper.find('[data-stack-join-gate]').exists()).toBe(false)
     expect(wrapper.get('[data-branch="feature/join"]').text()).toContain('Not checked')
     let finish!: (value: unknown) => void
+    const recovered = { status: 'ok', data: stack.nodes.map((node) => ({ branchName: node.branchName, outcome: { kind: 'orphaned' } })) }
+    mocks.reconcileStack.mockResolvedValue(recovered)
     mocks.reconcileStack.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
     const retry = stacks.reconcile(repoPath, stack)
     await flushPromises()
     expect(wrapper.get('[data-stack-row-error="feature/a"]').text()).toContain('refresh unavailable')
     expect(wrapper.find('[data-stack-join-gate]').exists()).toBe(false)
-    finish({ status: 'ok', data: stack.nodes.map((node) => ({ branchName: node.branchName, outcome: { kind: 'orphaned' } })) })
+    finish(recovered)
     await retry
     await flushPromises()
     expect(wrapper.find('[data-stack-row-error="feature/a"]').exists()).toBe(false)

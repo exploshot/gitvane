@@ -56,7 +56,7 @@ export const IPC_ERROR_CODES = [
   'agent_run_input_unavailable', 'agent_run_artifact_reference_required',
   'agent_run_output_terminal_missing', 'agent_run_output_invalid', 'agent_run_output_unread',
   'agent_run_output_retention_capacity', 'conflict_agent_refused',
-  'agent_history_invalid_request', 'agent_history_artifact_missing',
+  'agent_history_invalid_request', 'agent_history_invalid_retention_settings', 'agent_history_artifact_missing',
   'agent_history_artifact_digest_mismatch', 'agent_history_storage_unavailable',
 ] as const satisfies readonly IpcErrorCode[]
 

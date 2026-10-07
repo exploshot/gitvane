@@ -31,6 +31,7 @@ function render(options: {
   issues?: SubmoduleIssue[]
   openable?: boolean
   subtrees?: SubtreeEntry[]
+  subtreeComplete?: boolean
   subtreeState?: SubmoduleLoadState
   subtreeError?: IpcError | null
   actionPending?: boolean
@@ -47,6 +48,7 @@ function render(options: {
       issues: options.issues ?? [],
       openable: options.openable ?? options.inspection != null,
       subtrees: options.subtrees ?? [],
+      subtreeComplete: options.subtreeComplete ?? true,
       subtreeState: options.subtreeState ?? 'ready',
       subtreeError: options.subtreeError ?? null,
       isSubtreePullPending: () => false,

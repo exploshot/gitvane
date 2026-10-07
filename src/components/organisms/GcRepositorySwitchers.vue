@@ -179,7 +179,7 @@ onBeforeUnmount(removeListeners)
             <em>{{ branch.isHead ? copy.current : occupiedPath(branch) ? copy.openWorktree : copy.checkout }}</em>
           </button>
           </GcTooltip>
-          <p v-else-if="repository.branchLoadError === null && !branches.length">{{ copy.noBranches }}</p>
+          <p v-if="repository.branchLoadError === null && repository.branchesLoaded && !branches.length">{{ copy.noBranches }}</p>
         </template>
       </div>
       <footer v-if="active === 'repositories'"><button type="button" data-switch-option :disabled="repositoryBusy" @click="openFolder"><GcIcon name="folder" size="control" />{{ copy.open }}</button></footer>

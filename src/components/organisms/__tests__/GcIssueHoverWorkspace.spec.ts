@@ -251,7 +251,7 @@ describe('workspace issue integration', () => {
     for (const request of [...pending].reverse()) {
       request.resolve({ status: 'ok', data: { kind: 'found', issue: {
         connectionId: request.connectionId, issueId: 'NGG-1', summary: String(connectionIds.indexOf(request.connectionId)),
-        project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null,
+        project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null, stateCategory: 'open',
         priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
       } } })
     }
@@ -261,7 +261,7 @@ describe('workspace issue integration', () => {
     for (const request of pending.slice(TRACKER_HOVER_LOOKUP_CONCURRENCY).reverse()) {
       request.resolve({ status: 'ok', data: { kind: 'found', issue: {
         connectionId: request.connectionId, issueId: 'NGG-1', summary: String(connectionIds.indexOf(request.connectionId)),
-        project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null,
+        project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null, stateCategory: 'open',
         priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null,
       } } })
     }

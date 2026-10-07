@@ -55,7 +55,9 @@ def record(**details):
     with (state / 'calls.jsonl').open('a') as output:
         output.write(json.dumps({'tool': tool, 'args': args, **details}) + '\\n')
 
-if tool == 'ssh-keygen':
+if tool in ('dbus-run-session', 'xvfb-run'):
+    os.execvp(args[1], args[1:])
+elif tool == 'ssh-keygen':
     record()
     key = Path(args[args.index('-f') + 1])
     key.write_text('private key')
@@ -185,7 +187,8 @@ class AutoFastTests(unittest.TestCase):
         executables.mkdir()
         state = root / 'state'
         state.mkdir()
-        for name in ('docker', 'ssh', 'ssh-keygen', 'e2e_fixtures', 'ps'):
+        for name in ('docker', 'ssh', 'ssh-keygen', 'e2e_fixtures', 'ps',
+                     'dbus-run-session', 'xvfb-run'):
             executable = executables / name
             executable.write_text(f'#!{sys.executable}\n{FAKE_EXECUTABLE}')
             executable.chmod(0o700)
@@ -735,9 +738,11 @@ else:
                                       side_effect=lambda _: events.append('group') or False):
                         with patch.object(app_runner, 'audit_host_processes',
                                           side_effect=lambda *_: events.append('audit')):
-                            with patch.object(app_runner.sys, 'platform', 'linux'):
-                                app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
-        self.assertEqual(events, ['owned', signal.SIGTERM, 'group', 'audit', 'reap'])
+                            with patch.object(app_runner, 'stop_adopted_children',
+                                              side_effect=lambda *_: events.append('adopted')):
+                                with patch.object(app_runner.sys, 'platform', 'linux'):
+                                    app_runner.stop_app(process, 42, TEST_RUN_TOKEN)
+        self.assertEqual(events, ['owned', signal.SIGTERM, 'group', 'adopted', 'audit', 'reap'])
 
     def test_linux_group_scan_ignores_unreaped_leader_but_sees_live_member(self):
         leader = [b'Z', b'1', b'42']
@@ -1558,6 +1563,12 @@ else:
         self.assertIn('gitvaneFastProbe.start', driver.request.call_args_list[1].args[1]['script'])
         connection.close.assert_called_once()
         stop.assert_called_once_with(process, process.pid, TEST_RUN_TOKEN)
+
+
+if sys.platform == 'darwin':
+    del AutoFastTests.test_linux_stop_app_reaps_detached_descendant_before_audit
+else:
+    del AutoFastTests.test_mac_runner_terminates_detached_child_outside_owned_group
 
 
 if __name__ == '__main__':

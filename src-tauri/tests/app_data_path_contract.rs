@@ -10,3 +10,27 @@ fn daemon_and_gui_resolve_the_same_app_data_path() {
     assert!(daemon_setup.contains(resolution));
     assert!(!gui_setup.contains(".app_data_dir()"));
 }
+
+#[test]
+fn agent_history_reads_resolve_the_shared_app_data_path() {
+    let commands = include_str!("../src/agent_run_commands.rs");
+    let detail = commands
+        .split("pub async fn get_agent_run_detail(")
+        .nth(1)
+        .expect("detail command")
+        .split("pub async fn get_model_pool_observability(")
+        .next()
+        .expect("detail body");
+    let chunk = commands
+        .split("pub async fn read_agent_artifact_chunk(")
+        .nth(1)
+        .expect("artifact command")
+        .split("pub async fn get_model_provider_snapshot(")
+        .next()
+        .expect("artifact body");
+    let resolution = "workspace_runtime::app_data::app_data_dir()";
+    assert!(detail.contains(resolution));
+    assert!(chunk.contains(resolution));
+    assert!(!detail.contains(".app_data_dir()"));
+    assert!(!chunk.contains(".app_data_dir()"));
+}

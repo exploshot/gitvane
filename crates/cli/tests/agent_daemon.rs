@@ -12,7 +12,7 @@ use shared_types::agent_runtime::{
 };
 use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::process::Command;
 use std::sync::Arc;
 use tokio::net::UnixListener;
@@ -147,6 +147,36 @@ fn call_bare(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {
     let output = command.output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn discovery_skips_unrelated_invalid_candidates() {
+    let fixture = fixture().await;
+    let runtime_base = fixture.runtime.path().parent().unwrap();
+    let invalid_directory = runtime_base.join("gv-invalid-directory");
+    std::fs::create_dir(&invalid_directory).unwrap();
+    std::fs::set_permissions(&invalid_directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let invalid_token = runtime_base.join("gv-invalid-token");
+    std::fs::create_dir(&invalid_token).unwrap();
+    std::fs::set_permissions(&invalid_token, std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .unwrap();
+    symlink(fixture.runtime.path().join("gitvane.sock"), invalid_token.join("gitvane.sock"))
+        .unwrap();
+    std::fs::write(invalid_token.join("token"), b"invalid").unwrap();
+    let invalid_handshake = runtime_base.join("gv-invalid-handshake");
+    std::fs::create_dir(&invalid_handshake).unwrap();
+    std::fs::set_permissions(
+        &invalid_handshake,
+        std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE),
+    )
+    .unwrap();
+    symlink(fixture.runtime.path().join("gitvane.sock"), invalid_handshake.join("gitvane.sock"))
+        .unwrap();
+    std::fs::write(invalid_handshake.join("token"), [SECRET[0] + 1; SECRET.len()]).unwrap();
+    let listed = call_bare(&fixture, &["list".to_owned()]);
+    assert_eq!(listed["status"], "success");
+    assert_eq!(listed["result"]["rows"].as_array().unwrap().len(), 0);
+    fixture.server.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]

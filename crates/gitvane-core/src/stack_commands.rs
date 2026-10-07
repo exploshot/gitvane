@@ -1292,9 +1292,7 @@ pub fn confirm_stack_import_impl(
         services,
         &store,
         &workspace.repository_identity,
-        &plan.imported_stacks,
-        &plan.rewritten_existing_stacks,
-        &plan.emptied_existing_stack_ids,
+        &plan,
         imported_at,
         expected_revision,
     )?;
@@ -1675,14 +1673,12 @@ fn stack_import_application(
     services: &StackServices,
     store: &store::SqlStore,
     repository_identity: &str,
-    imported_stacks: &[Stack],
-    rewritten_stacks: &[Stack],
-    removed_stack_ids: &[StackId],
+    plan: &git_engine::StackImportPlan,
     timestamp: i64,
     expected_revision: i64,
 ) -> shared_errors::Result<store::StackImportApplication> {
-    let mut imported = Vec::with_capacity(imported_stacks.len());
-    for stack in imported_stacks {
+    let mut imported = Vec::with_capacity(plan.imported_stacks.len());
+    for stack in &plan.imported_stacks {
         let created_at =
             stack_created_at(services, store, stack.id.as_str(), repository_identity, timestamp)?;
         let record = stack_to_stored(services, stack, created_at, timestamp)?;
@@ -1694,8 +1690,8 @@ fn stack_import_application(
         })?;
         imported.push(store::StackImportWrite { stack: record, import });
     }
-    let mut rewritten = Vec::with_capacity(rewritten_stacks.len());
-    for stack in rewritten_stacks {
+    let mut rewritten = Vec::with_capacity(plan.rewritten_existing_stacks.len());
+    for stack in &plan.rewritten_existing_stacks {
         let created_at =
             stack_created_at(services, store, stack.id.as_str(), repository_identity, timestamp)?;
         rewritten.push(stack_to_stored(services, stack, created_at, timestamp)?);
@@ -1705,7 +1701,11 @@ fn stack_import_application(
         expected_revision,
         imported,
         rewritten,
-        removed_stack_ids: removed_stack_ids.iter().map(|id| id.as_str().to_string()).collect(),
+        removed_stack_ids: plan
+            .emptied_existing_stack_ids
+            .iter()
+            .map(|id| id.as_str().to_string())
+            .collect(),
     })
 }
 

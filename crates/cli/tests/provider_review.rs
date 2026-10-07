@@ -187,13 +187,34 @@ fn invoke(
     json_output: bool,
 ) -> std::process::Output {
     let data_dir = fixture.temp.path().join("app-data");
-    drop(store::open_app_sql_store(&data_dir).unwrap());
+    drop(store::open_peer_sql_store(&data_dir).unwrap());
     let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
     command.args(arguments).arg("--repo").arg(&fixture.path);
     if json_output {
         command.arg("--json");
     }
     command.env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir).output().unwrap()
+}
+
+#[test]
+fn gv_review_peer_reopens_immediately_while_gui_owner_holds_lock() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("app-data");
+    let owner = store::open_app_sql_store(&data_dir).unwrap();
+    let output =
+        invoke(&fixture, &["review", "draft", "reconcile", "--review-draft-id", "missing"], true);
+    assert!(output.stderr.is_empty());
+    assert_ne!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["status"], "failure");
+    assert!(reply.get("result").is_none());
+    drop(store::open_peer_sql_store(&data_dir).unwrap());
+    assert!(matches!(
+        store::open_app_sql_store(&data_dir),
+        Err(Error::AgentBus { reason: shared_errors::AgentBusRejection::GuiOwnerBusy })
+    ));
+    drop(owner);
+    drop(store::open_app_sql_store(&data_dir).unwrap());
 }
 
 fn submission_payload() -> String {
@@ -919,7 +940,7 @@ async fn gv_review_tab_cleanup_waits_for_provider_submission() {
 fn gv_reconciles_reopens_and_confirms_a_persisted_review_draft() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("app-data");
-    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let sql = store::open_peer_sql_store(&data_dir).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let local_id = store::RecordId::generate().unwrap();
     let account_id = store::RecordId::generate().unwrap();
@@ -1010,7 +1031,7 @@ fn gv_reconciles_reopens_and_confirms_a_persisted_review_draft() {
     assert_eq!(human.status.code(), Some(0));
     assert!(human.stderr.is_empty());
 
-    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let sql = store::open_peer_sql_store(&data_dir).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime
         .block_on(sql.transition_review_draft_state(
@@ -1028,7 +1049,7 @@ fn gv_reconciles_reopens_and_confirms_a_persisted_review_draft() {
     assert_eq!(human.status.code(), Some(0));
     assert_eq!(human.stdout, b"review draft reopened\n".to_vec());
 
-    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let sql = store::open_peer_sql_store(&data_dir).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime
         .block_on(sql.transition_review_draft_state(
@@ -1045,7 +1066,7 @@ fn gv_reconciles_reopens_and_confirms_a_persisted_review_draft() {
     let reply: Value = serde_json::from_slice(&json_output.stdout).unwrap();
     assert_eq!(reply["command"], "review.draft.reopen");
     assert_eq!(reply["result"], true);
-    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let sql = store::open_peer_sql_store(&data_dir).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime
         .block_on(sql.transition_review_draft_state(
@@ -1062,7 +1083,7 @@ fn gv_reconciles_reopens_and_confirms_a_persisted_review_draft() {
     assert_eq!(human.status.code(), Some(0));
     assert_eq!(human.stdout, b"review draft submission confirmed\n".to_vec());
 
-    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let sql = store::open_peer_sql_store(&data_dir).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime
         .block_on(sql.transition_review_draft_state(
@@ -1079,7 +1100,7 @@ fn gv_reconciles_reopens_and_confirms_a_persisted_review_draft() {
     let reply: Value = serde_json::from_slice(&json_output.stdout).unwrap();
     assert_eq!(reply["command"], "review.draft.confirm");
     assert_eq!(reply["result"], true);
-    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    let sql = store::open_peer_sql_store(&data_dir).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let saved = runtime.block_on(sql.find_review_draft(draft_id)).unwrap().unwrap();
     assert_eq!(saved.state, store::ReviewDraftState::Submitted);

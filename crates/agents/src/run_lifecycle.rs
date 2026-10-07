@@ -2,7 +2,7 @@ use crate::AccountLease;
 use crate::microvm::session::McpHostChannel;
 use crate::model_lanes::LaneLaunch;
 use crate::process::{
-    ProcessIdentity, ProcessIdentityRecorder, process_identity_stopped,
+    ProcessExitRecorder, ProcessIdentity, ProcessIdentityRecorder, process_identity_stopped,
     start_owned_process_raw_recorded,
 };
 use crate::{
@@ -189,6 +189,7 @@ const STEP_SEQUENCE_OFFSET: u64 = 1;
 const UNASSIGNED_EVENT_SEQUENCE: u64 = 0;
 const SUCCESS_EXIT_CODE: u8 = 0;
 const FENCE_CHECKPOINT_QUEUE_CAPACITY: usize = 1;
+const PROCESS_EXIT_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunnerLiveness {
@@ -657,6 +658,10 @@ pub struct DirectProcessRunner {
     store: Arc<SqlStore>,
     #[cfg(feature = "test-support")]
     fail_start_after_exit: bool,
+    #[cfg(feature = "test-support")]
+    fail_identity_recording: bool,
+    #[cfg(feature = "test-support")]
+    fail_first_exit_recording: bool,
 }
 
 impl DirectProcessRunner {
@@ -666,12 +671,28 @@ impl DirectProcessRunner {
             store,
             #[cfg(feature = "test-support")]
             fail_start_after_exit: false,
+            #[cfg(feature = "test-support")]
+            fail_identity_recording: false,
+            #[cfg(feature = "test-support")]
+            fail_first_exit_recording: false,
         }
     }
 
     #[cfg(feature = "test-support")]
     pub fn fail_start_after_exit_for_test(mut self) -> Self {
         self.fail_start_after_exit = true;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_identity_recording_for_test(mut self) -> Self {
+        self.fail_identity_recording = true;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_first_exit_recording_for_test(mut self) -> Self {
+        self.fail_first_exit_recording = true;
         self
     }
 
@@ -718,6 +739,12 @@ impl AgentRunner for DirectProcessRunner {
         let store = Arc::clone(&self.store);
         #[cfg(feature = "test-support")]
         let fail_start_after_exit = self.fail_start_after_exit;
+        #[cfg(feature = "test-support")]
+        let fail_identity_recording = self.fail_identity_recording;
+        #[cfg(feature = "test-support")]
+        let fail_first_exit_recording = self.fail_first_exit_recording;
+        #[cfg(not(feature = "test-support"))]
+        let fail_first_exit_recording = false;
         Box::pin(async move {
             let runtime =
                 tokio::runtime::Handle::try_current().map_err(|_| runner_lost(context.run_id))?;
@@ -745,10 +772,15 @@ impl AgentRunner for DirectProcessRunner {
                 .map_err(|_| run_error(AgentRunError::InvalidRequest))?;
             launch.input = Some(WorkerTaskInput::try_from(input)?);
             let recording_store = Arc::clone(&store);
+            let recording_runtime = runtime.clone();
             let recorder: ProcessIdentityRecorder = Arc::new(move |identity| {
+                #[cfg(feature = "test-support")]
+                if fail_identity_recording {
+                    return Err(WorkerError::Operation(run_error(AgentRunError::Persistence)));
+                }
                 let identity_json = serde_json::to_string(&identity)
                     .map_err(|_| WorkerError::Operation(runner_lost(run_id)))?;
-                runtime
+                recording_runtime
                     .block_on(recording_store.record_agent_run_process_identity(
                         run_id,
                         attempt,
@@ -756,6 +788,46 @@ impl AgentRunner for DirectProcessRunner {
                         identity_json,
                     ))
                     .map_err(WorkerError::Operation)
+            });
+            let exit_store = Arc::clone(&store);
+            let exit_runtime = runtime.clone();
+            let exit_recorder: ProcessExitRecorder = Arc::new(move || {
+                let initial_write = if fail_first_exit_recording {
+                    Err(run_error(AgentRunError::Persistence))
+                } else {
+                    exit_runtime.block_on(exit_store.record_agent_run_process_exit(
+                        run_id,
+                        attempt,
+                        fence.get(),
+                    ))
+                };
+                match initial_write {
+                    Ok(()) => Ok(()),
+                    Err(error @ Error::AgentRun { reason: AgentRunError::Persistence }) => {
+                        let retry_store = Arc::clone(&exit_store);
+                        exit_runtime.spawn(async move {
+                            loop {
+                                tokio::time::sleep(PROCESS_EXIT_RETRY_INTERVAL).await;
+                                match retry_store
+                                    .record_agent_run_process_exit(run_id, attempt, fence.get())
+                                    .await
+                                {
+                                    Ok(()) => break,
+                                    Err(Error::AgentRun { reason: AgentRunError::Persistence }) => {
+                                    }
+                                    Err(error) => {
+                                        eprintln!(
+                                            "agent run process exit proof unavailable: {error}"
+                                        );
+                                        break;
+                                    }
+                                }
+                            }
+                        });
+                        Err(WorkerError::Operation(error))
+                    }
+                    Err(error) => Err(WorkerError::Operation(error)),
+                }
             });
             let (process, output) = tokio::task::spawn_blocking(move || {
                 start_owned_process_raw_recorded(
@@ -766,6 +838,7 @@ impl AgentRunner for DirectProcessRunner {
                     context.timing,
                     launch,
                     recorder,
+                    exit_recorder,
                 )
             })
             .await
@@ -805,6 +878,7 @@ impl AgentRunner for DirectProcessRunner {
                         store.record_agent_run_process_exit(run_id, attempt, fence.get()).await?;
                         Err(runner_lost(run_id))
                     }
+                    Err(_) if process.confirmed_failed_launch_stop() => Err(runner_lost(run_id)),
                     Err(_) => Err(stop_unconfirmed(run_id)),
                 };
             }
@@ -1605,13 +1679,17 @@ impl RunLifecycle {
         let cancelled =
             self.transition(run_id, intent.run.revision, RunTransition::Cancelled, now_ms).await?;
         if handle.is_some_and(|handle| handle.isolation() == IsolationClass::DirectProcess) {
-            self.runner
+            if let Err(error) = self
+                .runner
                 .complete_recovery(RunnerStopProof::owned_process_exited(
                     run_id,
                     current.run.attempt,
                     permit.grant().record().fence(),
                 ))
-                .await?;
+                .await
+            {
+                eprintln!("agent run cancel proof retirement unavailable: {error}");
+            }
         }
         Ok(cancelled)
     }

@@ -1251,13 +1251,23 @@ async fn live_fixture() -> Fixture {
 }
 
 async fn direct_runner_fixture(argument: &str) -> (Fixture, Arc<DirectProcessRunner>) {
+    direct_runner_fixture_with_recording_failures(argument, false).await
+}
+
+async fn direct_runner_fixture_with_recording_failures(
+    argument: &str,
+    fail_recording: bool,
+) -> (Fixture, Arc<DirectProcessRunner>) {
     let mut fixture = fixture_with_launch(process_config(argument)).await;
     let leases = Arc::new(
         LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
             .expect("lease service"),
     );
-    let runner =
-        Arc::new(DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&fixture.store)));
+    let mut direct = DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&fixture.store));
+    if fail_recording {
+        direct = direct.fail_identity_recording_for_test().fail_first_exit_recording_for_test();
+    }
+    let runner = Arc::new(direct);
     let service_runner: Arc<dyn AgentRunner> = runner.clone();
     fixture.services = RunServices::new(
         Arc::clone(&fixture.scope),
@@ -5473,6 +5483,90 @@ async fn cancelled_direct_process_runs_retire_exit_proofs() {
             .expect("exit proof lookup")
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn failed_cancel_proof_retirement_finishes_cleanup_and_retries() {
+    let (mut fixture, direct) = direct_runner_fixture(PROCESS_ARGUMENT).await;
+    let attempts = Arc::new(AtomicUsize::new(0));
+    fixture.services =
+        fixture.services.clone().with_runner_for_test(Arc::new(PauseRetirementRunner {
+            direct: Arc::clone(&direct),
+            attempts: Arc::clone(&attempts),
+        }));
+    let submitted = fixture.services.submit(request(&fixture.path)).await.expect("submit run");
+    let cancelled = fixture
+        .services
+        .cancel(submitted.run_id, submitted.revision)
+        .await
+        .expect("cancel after retirement failure");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_eq!(cancelled.disposition, WorktreeDisposition::Removed);
+    assert!(!PathBuf::from(cancelled.worktree_path.expect("worktree path")).exists());
+    assert!(attempts.load(Ordering::Acquire) >= 1);
+    let record = fixture.store.get_agent_run(submitted.run_id).await.expect("cancelled record");
+    let fence =
+        RepositoryLeaseFence::new(record.lease_fence.expect("lease fence")).expect("valid fence");
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        loop {
+            if attempts.load(Ordering::Acquire) >= 2
+                && direct
+                    .recover_lost(submitted.run_id, record.run.attempt, fence)
+                    .await
+                    .expect("exit proof lookup")
+                    .is_none()
+            {
+                break;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("retirement retry deadline");
+}
+
+#[tokio::test]
+async fn failed_identity_recording_keeps_confirmed_cleanup_recoverable() {
+    let (mut fixture, direct) =
+        direct_runner_fixture_with_recording_failures(PROCESS_ARGUMENT, true).await;
+    let attempts = Arc::new(AtomicUsize::new(0));
+    fixture.services =
+        fixture.services.clone().with_runner_for_test(Arc::new(PauseRetirementRunner {
+            direct: Arc::clone(&direct),
+            attempts: Arc::clone(&attempts),
+        }));
+    let requested = request(&fixture.path);
+    let run_id = requested.run_id;
+    assert!(matches!(
+        fixture.services.submit(requested).await,
+        Err(Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } })
+    ));
+    let pending = fixture.store.get_agent_run(run_id).await.expect("pending run");
+    assert!(matches!(pending.run.state, RunState::RecoveryBlocked | RunState::Failed));
+    let fence =
+        RepositoryLeaseFence::new(pending.lease_fence.expect("lease fence")).expect("valid fence");
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        loop {
+            fixture.services.reconcile().await.expect("reconcile confirmed cleanup");
+            let current = fixture.store.get_agent_run(run_id).await.expect("run state");
+            if current.run.state == RunState::Failed
+                && attempts.load(Ordering::Acquire) >= 2
+                && direct
+                    .recover_lost(run_id, pending.run.attempt, fence)
+                    .await
+                    .expect("retired cleanup proof")
+                    .is_none()
+            {
+                break;
+            }
+            tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+        }
+    })
+    .await
+    .expect("durable cleanup proof deadline");
+    let recovered = fixture.store.get_agent_run(run_id).await.expect("reconciled run");
+    assert_eq!(recovered.run.state, RunState::Failed);
+    assert_eq!(recovered.run.failure, Some(RunFailure::RunnerLost));
 }
 
 #[tokio::test]

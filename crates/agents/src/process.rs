@@ -92,6 +92,7 @@ pub(crate) struct ProcessIdentity {
 
 pub(crate) type ProcessIdentityRecorder =
     Arc<dyn Fn(ProcessIdentity) -> WorkerResult<()> + Send + Sync>;
+pub(crate) type ProcessExitRecorder = Arc<dyn Fn() -> WorkerResult<()> + Send + Sync>;
 
 fn process_boot_id() -> WorkerResult<String> {
     #[cfg(target_os = "linux")]
@@ -855,6 +856,7 @@ enum LaunchStatus {
     Pending,
     Ready,
     Failed,
+    FailedStopped,
 }
 impl OwnedProcess {
     #[cfg(feature = "test-support")]
@@ -867,6 +869,9 @@ impl OwnedProcess {
     pub fn cancel(&self) {
         self.worker.cancel();
     }
+    pub(crate) fn confirmed_failed_launch_stop(&self) -> bool {
+        *self.readiness.borrow() == LaunchStatus::FailedStopped
+    }
     pub async fn wait_started(&self) -> WorkerResult<()> {
         #[cfg(feature = "test-support")]
         if self.force_start_failure.load(Ordering::Acquire) {
@@ -877,7 +882,9 @@ impl OwnedProcess {
             let status = *readiness.borrow_and_update();
             match status {
                 LaunchStatus::Ready => return Ok(()),
-                LaunchStatus::Failed => return Err(WorkerError::JoinFailed),
+                LaunchStatus::Failed | LaunchStatus::FailedStopped => {
+                    return Err(WorkerError::JoinFailed);
+                }
                 LaunchStatus::Pending => {
                     readiness.changed().await.map_err(|_| WorkerError::JoinFailed)?;
                 }
@@ -905,8 +912,9 @@ pub fn start_owned_process(
     timing: WorkerTiming,
     launch: WorkerProcessLaunch,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
-    let (process, output, _) =
-        start_owned_process_inner(service, worktree, owner, task, timing, launch, false, None)?;
+    let (process, output, _) = start_owned_process_inner(
+        service, worktree, owner, task, timing, launch, false, None, None,
+    )?;
     Ok((process, output))
 }
 
@@ -918,6 +926,7 @@ pub(crate) fn start_owned_process_raw_recorded(
     timing: WorkerTiming,
     launch: WorkerProcessLaunch,
     recorder: ProcessIdentityRecorder,
+    exit_recorder: ProcessExitRecorder,
 ) -> WorkerResult<(OwnedProcess, RawOutputReceiver)> {
     let (process, _, raw) = start_owned_process_inner(
         service,
@@ -928,6 +937,7 @@ pub(crate) fn start_owned_process_raw_recorded(
         launch,
         true,
         Some(recorder),
+        Some(exit_recorder),
     )?;
     Ok((process, raw.ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))?))
 }
@@ -952,6 +962,7 @@ pub fn start_owned_process_with_recorder_for_test(
         launch,
         false,
         Some(record),
+        None,
     )?;
     Ok((process, output))
 }
@@ -965,6 +976,7 @@ fn start_owned_process_inner(
     launch: WorkerProcessLaunch,
     raw: bool,
     recorder: Option<ProcessIdentityRecorder>,
+    exit_recorder: Option<ProcessExitRecorder>,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver, Option<RawOutputReceiver>)> {
     if !cfg!(feature = "test-support") {
         return Err(WorkerError::Operation(Error::MicroVmRefused {
@@ -1005,7 +1017,7 @@ fn start_owned_process_inner(
         Supervision { timing, shutdown: ShutdownPolicy::ProcessDrain },
         move |context| {
             admitted.store(true, Ordering::Release);
-            run(context, launch, pinned, sink, recorded, ready_sender, recorder)
+            run(context, launch, pinned, sink, recorded, ready_sender, recorder, exit_recorder)
         },
         move || {
             if let Some(outcome) = final_outcome(&finished, &entered) {
@@ -1037,12 +1049,22 @@ fn run(
     outcome: Arc<OnceLock<WorkerOutcome>>,
     readiness: watch::Sender<LaunchStatus>,
     recorder: Option<ProcessIdentityRecorder>,
+    exit_recorder: Option<ProcessExitRecorder>,
 ) -> WorkerResult<()> {
     let (report, reported) = sync_channel(1);
     let recorded = Arc::clone(&outcome);
     let spawned = thread::Builder::new().name(MONITOR_NAME.to_owned()).spawn(move || {
         let result = match catch_unwind(AssertUnwindSafe(|| {
-            monitor_inner(context, &launch, &pinned, sink, &recorded, &readiness, recorder.as_ref())
+            monitor_inner(
+                context,
+                &launch,
+                &pinned,
+                sink,
+                &recorded,
+                &readiness,
+                recorder.as_ref(),
+                exit_recorder.as_ref(),
+            )
         })) {
             Ok(result) => result,
             Err(_) => {
@@ -1066,6 +1088,7 @@ fn monitor_inner(
     outcome: &OnceLock<WorkerOutcome>,
     readiness: &watch::Sender<LaunchStatus>,
     recorder: Option<&ProcessIdentityRecorder>,
+    exit_recorder: Option<&ProcessExitRecorder>,
 ) -> WorkerResult<()> {
     let started = context.begin_mutation().and_then(|permit| {
         let validated_directory = permit.validated_directory()?;
@@ -1097,8 +1120,19 @@ fn monitor_inner(
                         child.confirm_group_gone();
                         Ok(())
                     });
+                    let observation = match &cleanup {
+                        Ok(()) => match exit_recorder {
+                            Some(exit_recorder) => exit_recorder(),
+                            None => Ok(()),
+                        },
+                        Err(_) => Ok(()),
+                    };
                     let quarantine = if cleanup.is_err() { context.quarantine() } else { Ok(()) };
-                    readiness.send_replace(LaunchStatus::Failed);
+                    readiness.send_replace(if cleanup.is_ok() && observation.is_ok() {
+                        LaunchStatus::FailedStopped
+                    } else {
+                        LaunchStatus::Failed
+                    });
                     let failure = match cleanup {
                         Ok(()) => error,
                         Err(cleanup) => chain(error, cleanup),
@@ -1106,6 +1140,10 @@ fn monitor_inner(
                     let failure = match quarantine {
                         Ok(()) => failure,
                         Err(quarantine) => chain(failure, quarantine),
+                    };
+                    let failure = match observation {
+                        Ok(()) => failure,
+                        Err(observation) => chain(failure, observation),
                     };
                     return launch_failed(outcome, failure);
                 }

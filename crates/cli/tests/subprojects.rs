@@ -54,7 +54,7 @@ const FAKE_HOST_GRANT_ID: &str = "subproject-host-grant";
 #[cfg(unix)]
 const FAKE_REMOTE_URL: &str = "https://example.test/library.git";
 #[cfg(unix)]
-const EXPECTED_REMOTE_CALLS: usize = 2;
+const EXPECTED_REMOTE_CALLS: usize = 4;
 
 #[cfg(unix)]
 struct SubprojectHandler(Arc<Mutex<Vec<&'static str>>>);
@@ -132,6 +132,23 @@ impl ReadHandler for SubprojectHandler {
                         mainline_commit: None,
                         remote_hint: Some(request.remote_url),
                         last_sync_commit: "a".repeat(40),
+                    })),
+                )
+            }
+            RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
+                if request.git_ref != REMOTE_REF || request.squash {
+                    return Err(shared_errors::Error::Validation {
+                        reason: "subtree options mismatch".to_owned(),
+                    });
+                }
+                (
+                    "pull_subtree",
+                    RepositoryResult::Mutation(MutationResult::PullSubtree(SubtreeEntry {
+                        prefix: request.prefix,
+                        split_commit: None,
+                        mainline_commit: None,
+                        remote_hint: Some(request.remote_url),
+                        last_sync_commit: "b".repeat(40),
                     })),
                 )
             }
@@ -319,7 +336,7 @@ fn subproject_mutations_reject_in_repository_symlink_aliases() {
 }
 
 #[test]
-fn subtree_add_list_and_pull_use_local_remote_and_return_typed_entries() {
+fn subtree_add_and_pull_show_local_source_in_human_output_and_return_typed_entries() {
     let remote = remote_repository();
     let parent = common::repository();
     let human_parent = common::repository();
@@ -349,7 +366,9 @@ fn subtree_add_list_and_pull_use_local_remote_and_return_typed_entries() {
 
     let human = gv_in(&human_parent.path, ["subtree", "add", SUBTREE_PREFIX, url, REMOTE_REF]);
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
-    assert!(String::from_utf8(human.stdout).unwrap().contains(SUBTREE_PREFIX));
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.contains(SUBTREE_PREFIX), "{human}");
+    assert!(human.contains(&format!("from {url} at")), "{human}");
 
     let (exit, added) = json_in(&parent.path, ["subtree", "add", SUBTREE_PREFIX, url, REMOTE_REF]);
     assert_eq!(exit, 0, "{added}");
@@ -373,7 +392,9 @@ fn subtree_add_list_and_pull_use_local_remote_and_return_typed_entries() {
     let remote_tip = commit(&remote.repo, REMOTE_FILE, SECOND_COMMIT);
     let human = gv_in(&human_parent.path, ["subtree", "pull", SUBTREE_PREFIX, url, REMOTE_REF]);
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
-    assert!(String::from_utf8(human.stdout).unwrap().contains(SUBTREE_PREFIX));
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.contains(SUBTREE_PREFIX), "{human}");
+    assert!(human.contains(&format!("from {url} at")), "{human}");
     let (exit, pulled) =
         json_in(&parent.path, ["subtree", "pull", SUBTREE_PREFIX, url, REMOTE_REF]);
     assert_eq!(exit, 0, "{pulled}");
@@ -461,7 +482,7 @@ fn subproject_commands_route_remote_targets_without_opening_a_local_repository()
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn granted_remote_target_receives_submodule_reads_and_subtree_mutations() {
+async fn granted_remote_target_shows_network_subtree_source_and_routes_subprojects() {
     let runtime = tempfile::tempdir().unwrap();
     std::fs::write(runtime.path().join("token"), FAKE_DAEMON_TOKEN).unwrap();
     let listener = UnixListener::bind(runtime.path().join("gitvane.sock")).unwrap();
@@ -512,8 +533,30 @@ async fn granted_remote_target_receives_submodule_reads_and_subtree_mutations() 
     let entry: SubtreeEntry = assert_typed_result(&write, "subtree.add", "addSubtree");
     assert_eq!(entry.prefix, SUBTREE_PREFIX);
     assert_eq!(entry.remote_hint.as_deref(), Some(FAKE_REMOTE_URL));
+    for action in ["add", "pull"] {
+        let write = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime.path())
+            .args([
+                "--grant",
+                TEST_GRANT,
+                "subtree",
+                action,
+                SUBTREE_PREFIX,
+                FAKE_REMOTE_URL,
+                REMOTE_REF,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(write.status.code(), Some(0), "{}", String::from_utf8_lossy(&write.stderr));
+        let human = String::from_utf8(write.stdout).unwrap();
+        assert!(human.contains(&format!("from {FAKE_REMOTE_URL} at")), "{human}");
+    }
     serving.await.unwrap();
-    assert_eq!(seen.lock().unwrap().as_slice(), &["list_submodules", "add_subtree"]);
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        &["list_submodules", "add_subtree", "add_subtree", "pull_subtree"]
+    );
 }
 
 #[test]

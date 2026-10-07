@@ -80,9 +80,8 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 const LOCK_FAILED: &str = "remote session authority is unavailable";
 const SESSION_REFUSED: &str = "remote session is not active";
 const GRANT_REFUSED: &str = "remote repository grant is not active";
-const LOCAL_SOURCE_REFUSED: &str = "subtree local source has no active repository grant";
+const LOCAL_SOURCE_REFUSED: &str = "local source has no active repository grant";
 const SOURCE_SCHEME_SEPARATOR: &str = "://";
-const RELATIVE_SOURCE_PREFIXES: [&str; 2] = ["./", "../"];
 const REPOSITORY_IDENTITY_ENCODING: &str = "remote repository identity is not representable";
 const CAPACITY: &str = "remote session authority capacity reached";
 const RANDOM_FAILED: &str = "remote authority identifier generation failed";
@@ -946,20 +945,44 @@ impl DaemonReadBinding {
         Ok((bound.session, bound.grant))
     }
 
-    fn subtree_source_grant(
+    fn mutation_source_grant(
         &self,
         session: &Session,
+        destination: &Grant,
         operation: &RepositoryOperation,
-    ) -> Result<Option<(GrantOperation, String)>> {
-        let url = match operation {
+    ) -> Result<Option<(GrantOperation, Option<String>)>> {
+        let (url, rewrite) = match operation {
             RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
-                &request.remote_url
+                (Some(request.remote_url.clone()), true)
             }
             RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
-                &request.remote_url
+                (Some(request.remote_url.clone()), true)
+            }
+            RepositoryOperation::Mutation(MutationOperation::UpdateSubmoduleToRecordedCommit {
+                submodule_path,
+            }) => {
+                let path = destination.admission.canonical();
+                workspace_runtime::subproject_path::validate_subproject_path(
+                    path,
+                    Path::new(submodule_path),
+                )?;
+                let repository =
+                    path.to_str().ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
+                (git_engine::submodule_update_source(repository, submodule_path)?, false)
             }
             _ => return Ok(None),
         };
+        let Some(url) = url else { return Ok(None) };
+        Ok(self
+            .local_source_grant(session, &url)?
+            .map(|(guard, source)| (guard, rewrite.then_some(source))))
+    }
+
+    fn local_source_grant(
+        &self,
+        session: &Session,
+        url: &str,
+    ) -> Result<Option<(GrantOperation, String)>> {
         let path = if Path::new(url).is_absolute() {
             PathBuf::from(url)
         } else if url
@@ -970,10 +993,10 @@ impl DaemonReadBinding {
                 .local_path()
                 .ok_or_else(|| refusal(LOCAL_SOURCE_REFUSED))?
                 .to_path_buf()
-        } else if RELATIVE_SOURCE_PREFIXES.iter().any(|prefix| url.starts_with(prefix)) {
-            return Err(refusal(LOCAL_SOURCE_REFUSED));
-        } else {
+        } else if git_engine::remote_credential_identity(url)?.is_some() {
             return Ok(None);
+        } else {
+            return Err(refusal(LOCAL_SOURCE_REFUSED));
         };
         let canonical = path
             .canonicalize()
@@ -1961,9 +1984,9 @@ impl ReadHandler for DaemonReadBinding {
         }
         let (session, grant) = self.grant(&request)?;
         let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
-        let source_guard = self.subtree_source_grant(&session, &request.params)?;
+        let source_guard = self.mutation_source_grant(&session, &grant, &request.params)?;
         let mut request = request;
-        if let Some((_, canonical)) = &source_guard {
+        if let Some((_, Some(canonical))) = &source_guard {
             match &mut request.params {
                 RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
                     request.remote_url.clone_from(canonical);

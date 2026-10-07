@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use git2::{
-    Config, ConfigLevel, Index, ObjectType, Oid, Repository, RepositoryOpenFlags, Tree,
+    Config, ConfigLevel, ErrorCode, Index, ObjectType, Oid, Repository, RepositoryOpenFlags, Tree,
     TreeWalkMode, TreeWalkResult,
 };
 use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
@@ -75,6 +75,9 @@ const SUBMODULE_WORKTREE_FOREIGN_REASON: &str =
 const SUBMODULE_WORKTREE_ESCAPES_REASON: &str =
     "submodule worktree resolves outside the repository";
 const SUBMODULE_HEAD_TREE_OPERATION: &str = "submodule_head_tree";
+const SUBMODULE_DEFAULT_REMOTE: &str = "origin";
+const SUBMODULE_URL_CONFIG_SUFFIX: &str = ".url";
+const SUBMODULE_REMOTE_NAME_INVALID: &str = "submodule remote name is not UTF-8";
 
 struct Discovery<'repo> {
     configured: BTreeMap<String, Configured>,
@@ -316,6 +319,68 @@ pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Resul
         RemoteEndpoint::Local => {}
     }
     submodule.update(false, None).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
+}
+
+pub fn submodule_update_source(repo_path: &str, path: &str) -> Result<Option<String>, Error> {
+    let repository = open_repository(repo_path)?;
+    let workdir = canonical_workdir(&repository)?;
+    let Some(exact) = normalized_path(path) else {
+        return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
+    };
+    let name = configured_name(&repository, &workdir, &exact, SUBMODULE_UPDATE_OPERATION)?;
+    let submodule = repository
+        .find_submodule(&name)
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    submodule
+        .url()
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_string() })?;
+    match submodule.open() {
+        Ok(child) => {
+            let remote_name = match child.head() {
+                Ok(head) if head.is_branch() => {
+                    let name = head.name().ok_or_else(|| Error::Validation {
+                        reason: SUBMODULE_REMOTE_NAME_INVALID.to_string(),
+                    })?;
+                    match child.branch_upstream_remote(name) {
+                        Ok(remote) => remote
+                            .as_str()
+                            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
+                            .to_owned(),
+                        Err(error) if error.code() == ErrorCode::NotFound => {
+                            SUBMODULE_DEFAULT_REMOTE.to_owned()
+                        }
+                        Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+                    }
+                }
+                Ok(_) => SUBMODULE_DEFAULT_REMOTE.to_owned(),
+                Err(error) if error.code() == ErrorCode::UnbornBranch => {
+                    SUBMODULE_DEFAULT_REMOTE.to_owned()
+                }
+                Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+            };
+            match child.find_remote(&remote_name) {
+                Ok(remote) => {
+                    let url =
+                        remote.url().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+                    Ok(Some(url.to_owned()))
+                }
+                Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+                Err(error) => Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+            }
+        }
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            let config =
+                repository.config().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+            let key = format!("{SUBMODULE_CONFIG_PREFIX}{name}{SUBMODULE_URL_CONFIG_SUFFIX}");
+            match config.get_string(&key) {
+                Ok(url) => Ok(Some(url)),
+                Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+                Err(error) => Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+            }
+        }
+        Err(error) => Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+    }
 }
 
 fn missing_gitmodules_section(path: &str) -> Error {

@@ -22,20 +22,17 @@ pub fn list(listing: &SubtreeListing) -> String {
     rendered
 }
 
-pub fn entry(action: &str, entry: &SubtreeEntry) -> String {
-    match entry.remote_hint.as_deref() {
-        Some(remote) => format!(
-            "{action} {} from {} at {}\n",
-            sanitize(&entry.prefix),
-            sanitize(remote),
-            sanitize(&entry.last_sync_commit)
-        ),
-        None => format!(
-            "{action} {} at {}\n",
-            sanitize(&entry.prefix),
-            sanitize(&entry.last_sync_commit)
-        ),
-    }
+pub fn entry(action: &str, entry: &SubtreeEntry, requested_remote: &str) -> String {
+    let remote = match entry.remote_hint.as_deref() {
+        Some(remote) => remote,
+        None => requested_remote,
+    };
+    format!(
+        "{action} {} from {} at {}\n",
+        sanitize(&entry.prefix),
+        sanitize(remote),
+        sanitize(&entry.last_sync_commit)
+    )
 }
 
 fn row(entry: &SubtreeEntry) -> [String; 3] {

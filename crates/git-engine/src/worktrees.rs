@@ -1754,16 +1754,10 @@ fn validated_removal_provenance(
     let staged_checkout = provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY);
     match std::fs::symlink_metadata(&staged_checkout) {
         Ok(metadata) if metadata.is_dir() => {
-            let gitlink_path = staged_checkout.join(GITLINK_FILE);
-            let gitlink_metadata = std::fs::symlink_metadata(&gitlink_path)
-                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
-            if !gitlink_metadata.is_file() {
-                return Ok(None);
-            }
-            let gitlink = read_worktree_link(&gitlink_path)?;
-            if !matches!(gitlink, Some(link) if link.strip_prefix(GITDIR_PREFIX)
-                .is_some_and(|path| Path::new(path) == provenance.admin))
-            {
+            if !staged_checkout_gitlink_matches(
+                &staged_checkout.join(GITLINK_FILE),
+                &provenance.admin,
+            )? {
                 return Ok(None);
             }
         }
@@ -1785,6 +1779,50 @@ fn validated_removal_provenance(
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     }
     Ok(Some(provenance))
+}
+
+fn staged_checkout_gitlink_matches(gitlink_path: &Path, admin: &Path) -> Result<bool, Error> {
+    let metadata = match std::fs::symlink_metadata(gitlink_path) {
+        Ok(metadata) => metadata,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    };
+    if !metadata.is_file() {
+        return Ok(false);
+    }
+    let file = match std::fs::File::open(gitlink_path) {
+        Ok(file) => file,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
+    };
+    let mut bytes = Vec::new();
+    file.take((MAX_WORKTREE_LINK_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?;
+    if bytes.len() > MAX_WORKTREE_LINK_BYTES {
+        return Ok(false);
+    }
+    let Ok(link) = String::from_utf8(bytes) else {
+        return Ok(false);
+    };
+    Ok(link
+        .trim_end_matches('\n')
+        .strip_prefix(GITDIR_PREFIX)
+        .is_some_and(|path| Path::new(path) == admin))
 }
 
 fn absolute_normal_path(path: &Path) -> bool {

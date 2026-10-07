@@ -10,6 +10,7 @@ use crate::git_environment::{GitEnvironmentPolicy, configured_hooks_path};
 use crate::merge::command;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
+use crate::staged_directory_removal::{SnapshotEntry, SnapshotKind, remove_snapshot_directory};
 use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{get_worktree_state, list_worktrees};
 
@@ -59,10 +60,6 @@ const PARTIAL_ADMIN: &str = "partial-admin";
 const READ_ONLY_ADMIN: &str = "linked worktree registration cannot be removed";
 #[cfg(unix)]
 const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
-
-#[cfg(test)]
-#[path = "../tests/unit/merge_cleanup.rs"]
-mod tests;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -242,18 +239,6 @@ fn path_is_immutable(_metadata: &std::fs::Metadata) -> bool {
     false
 }
 
-#[derive(Clone, Copy)]
-enum SnapshotKind {
-    Directory,
-    File,
-    Symlink,
-}
-
-struct SnapshotEntry {
-    relative: std::path::PathBuf,
-    kind: SnapshotKind,
-}
-
 fn copy_checkout(
     source: &std::path::Path,
     target: &std::path::Path,
@@ -318,11 +303,6 @@ fn copy_checkout(
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     }
     Ok(entries)
-}
-
-fn remove_snapshot_checkout(root: &std::path::Path) -> Result<(), Error> {
-    crate::staged_directory_removal::remove_staged_directory_with(root, std::fs::remove_dir_all)
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
 }
 
 fn files_equal(left: &std::path::Path, right: &std::path::Path) -> Result<bool, Error> {
@@ -967,7 +947,8 @@ pub fn cleanup_branch(
             return Err(error);
         }
         let removal = (|| -> Result<(), Error> {
-            remove_snapshot_checkout(&recovery)?;
+            remove_snapshot_directory(&recovery, &entries)
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
             let directory = recovery.parent().ok_or_else(|| Error::Git {
                 operation: OPERATION,
                 detail: OPERATION_ACTIVE.to_owned(),

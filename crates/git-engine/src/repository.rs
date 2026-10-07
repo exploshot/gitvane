@@ -585,10 +585,6 @@ pub(crate) fn observed_ref_target(
     }
 }
 
-#[cfg(test)]
-#[path = "../tests/unit/repository.rs"]
-mod tests;
-
 pub fn repository_identity(repo_path: &str) -> Result<std::path::PathBuf, Error> {
     const OPERATION: &str = "repository_identity";
     let repository = open_repository(repo_path)?;

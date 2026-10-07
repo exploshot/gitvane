@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -154,6 +156,8 @@ struct RemovalProvenance {
 struct ValidatedRemovalProvenance {
     provenance: RemovalProvenance,
     staged_checkout_present: bool,
+    #[cfg(unix)]
+    staging_identity: (u64, u64),
 }
 
 struct AddRollback<'a> {
@@ -1651,12 +1655,22 @@ fn recover_staged_removals(repo: &Repository) -> Result<Vec<String>, Error> {
                 true
             }
             Some(validated) => {
-                crate::staged_directory_removal::remove_staged_directory_without_checkout(
-                    &validated.provenance.staging_directory,
-                    REMOVAL_PROVENANCE_FILE,
-                    MACOS_FINDER_FILE,
-                )
-                .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
+                #[cfg(unix)]
+                let result =
+                    crate::staged_directory_removal::remove_staged_directory_without_checkout(
+                        &validated.provenance.staging_directory,
+                        REMOVAL_PROVENANCE_FILE,
+                        MACOS_FINDER_FILE,
+                        validated.staging_identity,
+                    );
+                #[cfg(not(unix))]
+                let result =
+                    crate::staged_directory_removal::remove_staged_directory_without_checkout(
+                        &validated.provenance.staging_directory,
+                        REMOVAL_PROVENANCE_FILE,
+                        MACOS_FINDER_FILE,
+                    );
+                result.map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
             }
             None => false,
         };
@@ -1808,7 +1822,12 @@ fn validated_removal_provenance(
         }
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     };
-    Ok(Some(ValidatedRemovalProvenance { provenance, staged_checkout_present }))
+    Ok(Some(ValidatedRemovalProvenance {
+        provenance,
+        staged_checkout_present,
+        #[cfg(unix)]
+        staging_identity: (staging_metadata.dev(), staging_metadata.ino()),
+    }))
 }
 
 fn staged_checkout_gitlink_matches(gitlink_path: &Path, admin: &Path) -> Result<bool, Error> {

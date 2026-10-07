@@ -479,7 +479,7 @@ pub struct DaemonReadBinding {
 }
 
 struct JobOwner {
-    worktree: PathBuf,
+    admission: RepositoryAdmission,
     active: bool,
 }
 
@@ -612,10 +612,7 @@ impl DaemonReadBinding {
         owners.retain(|id, owner| {
             owner.active || !matches!(self.scheduler.poll(id), Err(Error::JobNotFound { .. }))
         });
-        owners.insert(
-            job.clone(),
-            JobOwner { worktree: admission.canonical().to_path_buf(), active: true },
-        );
+        owners.insert(job.clone(), JobOwner { admission: admission.clone(), active: true });
         Ok(JobOwnerLease {
             owners: Arc::clone(&self.job_owners),
             lifecycle: Arc::clone(&self.lifecycle),
@@ -625,7 +622,7 @@ impl DaemonReadBinding {
 
     fn job_worktree(&self, job: &JobId, admission: &RepositoryAdmission) -> Result<()> {
         let owners = lock(&self.job_owners)?;
-        if owners.get(job).is_some_and(|owner| owner.worktree == admission.canonical()) {
+        if owners.get(job).is_some_and(|owner| owner.admission.same_grant(admission)) {
             Ok(())
         } else {
             Err(Error::JobNotFound { query_key: job.query_key.clone(), sequence: job.sequence })
@@ -2157,20 +2154,24 @@ impl ReadHandler for DaemonReadBinding {
         };
         let request = match request.params {
             RepositoryOperation::JobProgress(job) => {
-                stop.checkpoint()?;
-                self.job_worktree(&job, &grant.admission)?;
-                return self
-                    .scheduler
-                    .poll_for_repository(&job, grant.admission.common())
-                    .map(RepositoryResult::JobProgress);
+                return self.scope.with_valid_admission(&grant.admission, || {
+                    operation_guard.checkpoint()?;
+                    stop.checkpoint()?;
+                    self.job_worktree(&job, &grant.admission)?;
+                    self.scheduler
+                        .poll_for_repository(&job, grant.admission.common())
+                        .map(RepositoryResult::JobProgress)
+                });
             }
             RepositoryOperation::JobCancel(request) => {
-                stop.checkpoint()?;
-                self.job_worktree(&request.job, &grant.admission)?;
-                return self
-                    .scheduler
-                    .cancel_for_repository(&request, grant.admission.common())
-                    .map(RepositoryResult::JobCancel);
+                return self.scope.with_valid_admission(&grant.admission, || {
+                    operation_guard.checkpoint()?;
+                    stop.checkpoint()?;
+                    self.job_worktree(&request.job, &grant.admission)?;
+                    self.scheduler
+                        .cancel_for_repository(&request, grant.admission.common())
+                        .map(RepositoryResult::JobCancel)
+                });
             }
             RepositoryOperation::LeaseControl(operation) => {
                 stop.checkpoint()?;

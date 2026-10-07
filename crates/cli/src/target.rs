@@ -106,6 +106,7 @@ pub enum Target {
 
 pub struct Local {
     scope: Arc<RepositoryScope>,
+    job_admission: RepositoryAdmission,
     common_directory: PathBuf,
     scheduler: GitScheduler,
     services: ReadServices,
@@ -382,6 +383,13 @@ impl Target {
     pub async fn job_progress(&self, job: &JobId) -> Result<JobProgress, Failure> {
         match self {
             Self::Local(local) => {
+                match local.scope.with_valid_admission(&local.job_admission, || {
+                    local.scheduler.poll_for_repository(job, local.job_admission.common())
+                }) {
+                    Ok(progress) => return Ok(progress),
+                    Err(Error::JobNotFound { .. }) => {}
+                    Err(error) => return Err(error.into()),
+                }
                 let remote = local.job_owner(job).await?;
                 match remote.request(RepositoryOperation::JobProgress(job.clone())).await? {
                     RepositoryResult::JobProgress(progress) if &progress.job == job => Ok(progress),
@@ -400,6 +408,13 @@ impl Target {
     pub async fn cancel_job(&self, request: &JobCancelRequest) -> Result<JobProgress, Failure> {
         match self {
             Self::Local(local) => {
+                match local.scope.with_valid_admission(&local.job_admission, || {
+                    local.scheduler.cancel_for_repository(request, local.job_admission.common())
+                }) {
+                    Ok(progress) => return Ok(progress),
+                    Err(Error::JobNotFound { .. }) => {}
+                    Err(error) => return Err(error.into()),
+                }
                 let remote = local.job_owner(&request.job).await?;
                 match remote.request(RepositoryOperation::JobCancel(request.clone())).await? {
                     RepositoryResult::JobCancel(progress) if progress.job == request.job => {
@@ -595,7 +610,8 @@ impl Local {
         let identity = repository_identity_from_directory(&canonical)?;
         let scope = Arc::new(RepositoryScope::default());
         scope.grant_repository_identity(identity, &canonical, GrantSource::HostConfiguration)?;
-        let common_directory = scope.admit(&canonical)?.common().to_path_buf();
+        let job_admission = scope.admit(&canonical)?;
+        let common_directory = job_admission.common().to_path_buf();
         let leases = LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
         let admission = LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases));
@@ -629,6 +645,7 @@ impl Local {
         let credential_guard = credential_source.operation_guard();
         Ok(Self {
             scope,
+            job_admission,
             common_directory,
             scheduler,
             services,
@@ -655,8 +672,7 @@ impl Local {
             return Err(job_owner_unavailable());
         }
         Remote::discover_for_repository_at(&self.path, self.owner_runtime.as_deref())
-            .await
-            .map_err(|_| job_owner_unavailable())?
+            .await?
             .ok_or_else(job_owner_unavailable)
     }
 

@@ -62,6 +62,8 @@ const MISSING_RUN_BINDING_COUNT: i64 = 3;
 const MISSING_RUN_STALE_BINDINGS: i64 = 2;
 const MISSING_RUN_RETAINED_COUNT: u32 = 1;
 const MISSING_RUN_BATCH_LIMIT: u32 = 1;
+const MISSING_RUN_RELEASED_AT_MS: i64 = CONFIGURED_NOW_MS + 1;
+const MISSING_RUN_PRUNE_AT_MS: i64 = MISSING_RUN_RELEASED_AT_MS + CONFIGURED_BINDING_AGE_MS + 1;
 
 fn configured_settings() -> PoolHistoryRetentionSettings {
     PoolHistoryRetentionSettings {
@@ -1230,6 +1232,128 @@ fn terminal_run_sweep_preserves_held_lease_until_settlement() {
         0,
         0,
     );
+}
+
+#[test]
+fn missing_run_binding_survives_startup_sweep_until_pool_lease_is_released() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let run = AgentRunId::from_bytes([MISSING_RUN_SEED; 16]);
+    let mut connection = open_in(directory.path());
+    seed_run(&mut connection, run);
+    drop(connection);
+    let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
+    store
+        .mutate_configured_account_registry(
+            revision,
+            AccountRegistryMutation::Add(AccountProfile {
+                id: account(ACCOUNT_IDS[0]),
+                tool: AccountToolKind::ClaudeCode,
+                label: "pool account".to_owned(),
+                credential: AccountCredentialReference::SubscriptionProfile,
+                enabled: true,
+                concurrency_cap: 1,
+                created_at_unix_seconds: 1,
+                updated_at_unix_seconds: 1,
+            }),
+        )
+        .expect("registered account");
+    store.set_pool_history_retention(configured_settings()).expect("retention settings");
+    let idle = state(None, &[], run);
+    assert!(store.compare_model_account_pool_state(None, idle.clone()).expect("idle pool"));
+    let leased = state(Some((0, LEASE_GENERATION as u64)), &[], run);
+    assert!(
+        store
+            .compare_model_account_pool_state_observed(
+                Some(idle),
+                leased.clone(),
+                Some(context(OBSERVED_AT_MS, None, Some(MODEL))),
+            )
+            .expect("held pool lease")
+    );
+    let mut connection = open_in(directory.path());
+    diesel::sql_query("DELETE FROM agent_runs WHERE run_id = ?")
+        .bind::<Text, _>(run.to_hex())
+        .execute(&mut connection)
+        .expect("remove run before reconciliation");
+    let missing: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs WHERE run_id = ?")
+            .bind::<Text, _>(run.to_hex())
+            .get_result(&mut connection)
+            .expect("missing run");
+    assert_eq!(missing.count, 0);
+    drop(connection);
+    drop(store);
+
+    let reopened = open_app_sql_store(directory.path()).expect("reopened store");
+    assert_eq!(
+        reopened.load_model_account_pool_state().expect("persisted pool state"),
+        Some(leased.clone())
+    );
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let first = runtime
+        .block_on(reopened.sweep_configured_agent_retention(
+            directory.path(),
+            CONFIGURED_NOW_MS,
+            MISSING_RUN_BATCH_LIMIT,
+        ))
+        .expect("startup sweep before reconciliation");
+    assert_eq!(first.removed_runs, 0);
+    assert!(!first.has_more);
+    let mut connection = open_in(directory.path());
+    let held_binding: CountRow = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ? AND generation = ? AND released_at_ms IS NULL",
+    )
+    .bind::<Text, _>(run.to_hex())
+    .bind::<BigInt, _>(LEASE_GENERATION)
+    .get_result(&mut connection)
+    .expect("binding retained during lease");
+    assert_eq!(held_binding.count, EXPECTED_SINGLE_ROW_COUNT);
+    drop(connection);
+
+    assert!(
+        reopened
+            .compare_model_account_pool_state_observed(
+                Some(leased),
+                state(None, &[], run),
+                Some(context(MISSING_RUN_RELEASED_AT_MS, None, None)),
+            )
+            .expect("reconcile held lease")
+    );
+    let mut connection = open_in(directory.path());
+    let released: CountRow = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ? AND generation = ? AND released_at_ms = ?",
+    )
+    .bind::<Text, _>(run.to_hex())
+    .bind::<BigInt, _>(LEASE_GENERATION)
+    .bind::<BigInt, _>(MISSING_RUN_RELEASED_AT_MS)
+    .get_result(&mut connection)
+    .expect("released binding");
+    assert_eq!(released.count, EXPECTED_SINGLE_ROW_COUNT);
+    let held: CountRow = diesel::sql_query(
+        "SELECT json_extract(state_json, '$.accounts[0].held') AS count FROM model_account_pool_state",
+    )
+    .get_result(&mut connection)
+    .expect("released pool slot");
+    assert_eq!(held.count, 0);
+    drop(connection);
+
+    let second = runtime
+        .block_on(reopened.sweep_configured_agent_retention(
+            directory.path(),
+            MISSING_RUN_PRUNE_AT_MS,
+            MISSING_RUN_BATCH_LIMIT,
+        ))
+        .expect("sweep after reconciliation");
+    assert_eq!(second.removed_runs, 0);
+    assert!(!second.has_more);
+    let mut connection = open_in(directory.path());
+    let remaining: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ?")
+            .bind::<Text, _>(run.to_hex())
+            .get_result(&mut connection)
+            .expect("pruned binding");
+    assert_eq!(remaining.count, 0);
 }
 
 #[test]

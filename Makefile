@@ -326,7 +326,7 @@ test-e2e-auto-fast: gate-lock-acquire
 			wait "$$runner" || :; \
 		fi; \
 		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
-	trap cleanup EXIT; trap 'forward_signal=INT; signal_status=130; [ -z "$$runner" ] || exit "$$signal_status"' INT; \
+	trap cleanup EXIT; trap 'forward_signal=TERM; signal_status=130; [ -z "$$runner" ] || exit "$$signal_status"' INT; \
 	trap 'forward_signal=TERM; signal_status=143; [ -z "$$runner" ] || exit "$$signal_status"' TERM; \
 	trap 'forward_signal=HUP; signal_status=129; [ -z "$$runner" ] || exit "$$signal_status"' HUP; \
 	test -x dist/e2e/e2e_fixtures || { echo 'Run make build-e2e-fixtures first' >&2; exit 1; }; \

@@ -1724,6 +1724,11 @@ fn recover_staged_removals(
         };
         #[cfg(unix)]
         if let Some(quarantine) = &provenance.quarantine {
+            if !quarantine_provenance_is_verifiable(&provenance, quarantine)? {
+                unrecovered_markers.push(path_as_string(&marker, PRUNE_OPERATION)?);
+                unrecovered_markers.push(path_as_string(&quarantine.path, PRUNE_OPERATION)?);
+                continue;
+            }
             let reconciliation =
                 crate::staged_directory_removal::reconcile_staged_directory_quarantine(
                     &provenance.staging_directory,
@@ -1970,8 +1975,39 @@ fn read_removal_provenance(
 fn validated_removal_provenance(
     provenance: RemovalProvenance,
 ) -> Result<Option<ValidatedRemovalProvenance>, Error> {
-    let staging_root = provenance
-        .staging_directory
+    let staging_directory = provenance.staging_directory.clone();
+    validated_removal_provenance_at(&provenance, &staging_directory, &staging_directory)
+}
+
+#[cfg(unix)]
+fn quarantine_provenance_is_verifiable(
+    provenance: &RemovalProvenance,
+    quarantine: &RemovalQuarantine,
+) -> Result<bool, Error> {
+    let expected = (quarantine.staging_device, quarantine.staging_inode);
+    let staged = &provenance.staging_directory;
+    if validated_removal_provenance_at(provenance, staged, staged)?
+        .is_some_and(|validated| validated.staging_identity == expected)
+    {
+        return Ok(true);
+    }
+    let moved = quarantine.path.join(&provenance.token);
+    for token_directory in [&moved, &quarantine.path] {
+        if validated_removal_provenance_at(provenance, &moved, token_directory)?
+            .is_some_and(|validated| validated.staging_identity == expected)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn validated_removal_provenance_at(
+    provenance: &RemovalProvenance,
+    staging_directory: &Path,
+    token_directory: &Path,
+) -> Result<Option<ValidatedRemovalProvenance>, Error> {
+    let staging_root = staging_directory
         .parent()
         .ok_or_else(|| invalid_worktree(PRUNE_OPERATION, INVALID_REMOVAL_PROVENANCE))?;
     let root_metadata = match std::fs::symlink_metadata(staging_root) {
@@ -1986,7 +2022,7 @@ fn validated_removal_provenance(
         }
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     };
-    let staging_metadata = match std::fs::symlink_metadata(&provenance.staging_directory) {
+    let staging_metadata = match std::fs::symlink_metadata(staging_directory) {
         Ok(metadata) => metadata,
         Err(error)
             if matches!(
@@ -2001,7 +2037,7 @@ fn validated_removal_provenance(
     if !root_metadata.is_dir() || !staging_metadata.is_dir() {
         return Ok(None);
     }
-    let token_path = provenance.staging_directory.join(REMOVAL_PROVENANCE_FILE);
+    let token_path = token_directory.join(REMOVAL_PROVENANCE_FILE);
     let token_metadata = match std::fs::symlink_metadata(&token_path) {
         Ok(metadata) => metadata,
         Err(error)
@@ -2022,7 +2058,7 @@ fn validated_removal_provenance(
     {
         return Ok(None);
     }
-    let staged_checkout = provenance.staging_directory.join(STAGED_CHECKOUT_DIRECTORY);
+    let staged_checkout = staging_directory.join(STAGED_CHECKOUT_DIRECTORY);
     #[cfg(unix)]
     let mut checkout_identity = None;
     #[cfg(unix)]
@@ -2042,7 +2078,7 @@ fn validated_removal_provenance(
             #[cfg(unix)]
             {
                 let recorded = crate::staged_directory_removal::record_staged_checkout_snapshot(
-                    &provenance.staging_directory,
+                    staging_directory,
                     STAGED_CHECKOUT_DIRECTORY,
                     (staging_metadata.dev(), staging_metadata.ino()),
                     (metadata.dev(), metadata.ino()),
@@ -2066,7 +2102,7 @@ fn validated_removal_provenance(
         }
         Ok(_) => return Ok(None),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            for entry in std::fs::read_dir(&provenance.staging_directory)
+            for entry in std::fs::read_dir(staging_directory)
                 .map_err(|error| worktree_err(PRUNE_OPERATION, &error.to_string()))?
             {
                 let entry =
@@ -2083,7 +2119,7 @@ fn validated_removal_provenance(
         Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
     };
     Ok(Some(ValidatedRemovalProvenance {
-        provenance,
+        provenance: provenance.clone(),
         staged_checkout_present,
         #[cfg(unix)]
         staging_identity: (staging_metadata.dev(), staging_metadata.ino()),

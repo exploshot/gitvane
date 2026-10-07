@@ -1207,16 +1207,7 @@ pub fn reconcile_staged_directory_quarantine(
             return Ok(QuarantineReconciliation::Unrecovered);
         }
     } else {
-        if moved_provenance {
-            if !provenance_matches(&quarantine_dir, provenance_name, staged_name)? {
-                return Ok(QuarantineReconciliation::Unrecovered);
-            }
-            unlinkat(&quarantine_dir, provenance_name, AtFlags::empty())
-                .map_err(io::Error::from)?;
-        }
-        if moved_sidecar {
-            unlinkat(&quarantine_dir, sidecar_name, AtFlags::empty()).map_err(io::Error::from)?;
-        }
+        return Ok(QuarantineReconciliation::Unrecovered);
     }
     let current_quarantine = match statat(&parent, quarantine_name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(metadata) => metadata,

@@ -73,6 +73,7 @@ const CROSS_PROCESS_PATH_VARIABLE: &str = "PATH";
 const CROSS_PROCESS_CREATED_AT_MS: i64 = 1;
 const CROSS_PROCESS_SIGNAL_CAPACITY: usize = 4;
 const CROSS_PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const CROSS_PROCESS_SETTLE_INTERVAL: Duration = Duration::from_secs(2);
 const WAKE_DEADLINE: Duration = Duration::from_secs(5);
 
 struct DoorbellGuest {
@@ -655,7 +656,7 @@ fn bus_send_release_and_mode_preserve_active_checkout() {
 }
 
 #[tokio::test]
-async fn gv_process_send_wakes_live_gui_run_services_recipient() {
+async fn gv_process_mailbox_mode_and_send_wake_live_gui_run_services_recipient() {
     let repository = common::repository();
     let root = repository.temp.path().join(CROSS_PROCESS_APP_DATA);
     let store = Arc::new(open_app_sql_store(&root).expect("GUI store"));
@@ -764,6 +765,39 @@ async fn gv_process_send_wakes_live_gui_run_services_recipient() {
         .expect("mailbox mode doorbell");
     assert!(mode_revision > 0);
     assert!(gui.pending_delivery_sequences(&recipient).await.expect("empty inbox").is_empty());
+    tokio::time::sleep(CROSS_PROCESS_SETTLE_INTERVAL).await;
+    while received.try_recv().is_ok() {}
+    let run_id = run.run_id.to_hex();
+    let held = scoped_json_success(
+        &root,
+        &repository.path,
+        &["mailbox-mode", &run_id, &run_id, "--set", "hold"],
+        "agent.bus.mailbox-mode",
+    );
+    assert_eq!(held, "hold");
+    let held_revision = tokio::time::timeout(WAKE_DEADLINE, received.recv())
+        .await
+        .expect("held mailbox deadline")
+        .expect("held mailbox doorbell");
+    assert!(held_revision > mode_revision);
+    assert!(gui.pending_delivery_sequences(&recipient).await.expect("empty held inbox").is_empty());
+    let mailboxes = gui.run_mailboxes(run.run_id).await.expect("durable mailbox mode");
+    assert!(mailboxes.len() >= PAGE_SIZE);
+    let mailbox =
+        mailboxes.iter().find(|mailbox| mailbox.principal_id == recipient).expect("run mailbox");
+    assert_eq!(mailbox.mode, shared_types::agent_bus::MailboxMode::Hold);
+    let accepted = scoped_json_success(
+        &root,
+        &repository.path,
+        &["mailbox-mode", &run_id, &run_id, "--set", "accept"],
+        "agent.bus.mailbox-mode",
+    );
+    assert_eq!(accepted, "accept");
+    let accepted_revision = tokio::time::timeout(WAKE_DEADLINE, received.recv())
+        .await
+        .expect("accepted mailbox deadline")
+        .expect("accepted mailbox doorbell");
+    assert!(accepted_revision > held_revision);
     let request = json!({
         "threadId": CROSS_PROCESS_THREAD,
         "recipients": [recipient.0.clone()],
@@ -806,7 +840,7 @@ async fn gv_process_send_wakes_live_gui_run_services_recipient() {
         .await
         .expect("delivery deadline")
         .expect("driver doorbell");
-    assert!(delivery_revision > mode_revision);
+    assert!(delivery_revision > accepted_revision);
     let pending = gui.pending_delivery_sequences(&recipient).await.expect("durable inbox");
     assert!(pending.contains(&sent_sequence));
     assert_eq!(services.get(run.run_id).await.expect("live run").state, RunState::Running);

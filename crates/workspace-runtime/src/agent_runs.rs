@@ -1733,9 +1733,11 @@ impl RunServices {
                                 Error::AgentTooling { reason: AgentToolingRejection::StaleGrant }
                             })?;
                             let recipient = BusPrincipalId(run_id.to_hex());
+                            let mut observed_mailboxes = bus.run_mailbox_revisions(&recipient).await?;
                             let (subscription, mut changes, mut stopped) = bus
                                 .subscribe_recipient(recipient.clone(), INBOX_START_SEQUENCE)?;
                             let delivery = async {
+                                bus.poll_run_mailbox_revisions(&recipient, &mut observed_mailboxes).await?;
                                 let mut observed = bus.pending_delivery_sequences(&recipient).await?;
                                 if !observed.is_empty() {
                                     bus.wake_pending_delivery(recipient.clone()).await?;
@@ -1763,10 +1765,12 @@ impl RunServices {
                                                 reason: AgentToolingRejection::StaleGrant,
                                             })?;
                                             observed = bus.pending_delivery_sequences(&recipient).await?;
+                                            observed_mailboxes = bus.run_mailbox_revisions(&recipient).await?;
                                             *changes.borrow_and_update()
                                         }
                                         _ = poll.tick() => {
                                             bus.poll_pending_delivery(&recipient, &mut observed).await?;
+                                            bus.poll_run_mailbox_revisions(&recipient, &mut observed_mailboxes).await?;
                                             continue;
                                         }
                                         changed = stopped.changed() => {

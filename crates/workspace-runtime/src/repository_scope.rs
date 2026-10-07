@@ -326,6 +326,20 @@ fn scope_lock_poisoned() -> shared_errors::Error {
 }
 
 impl RepositoryScope {
+    pub fn validate_stored_repository_grant(
+        &self,
+        source: &Path,
+        common: &Path,
+    ) -> shared_errors::Result<()> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        if entries.entries.values().any(|grant| {
+            grant.entry.canonical == source && grant.granted_common.as_deref() == Some(common)
+        }) {
+            return Ok(());
+        }
+        Err(refuse_repository(source))
+    }
+
     pub fn admitted_worktree_for_common_directory(
         &self,
         common_directory: &Path,

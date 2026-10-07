@@ -3375,7 +3375,11 @@ impl RunServices {
             return Err(invalid_transition(record.run.state, RunState::Cancelling));
         }
         if matches!(action, Control::Cancel) && record.run.state == RunState::Queued {
-            self.admit_record(&record)?;
+            let source = record.source_worktree_path.as_deref().ok_or_else(persistence)?;
+            self.scope.validate_stored_repository_grant(
+                Path::new(source),
+                Path::new(&record.run.repository_id),
+            )?;
             transition_record_async(self.store.as_ref(), &record, RunTransition::CancelRequested)
                 .await?;
             let intent = self.store.get_agent_run(run_id).await?;

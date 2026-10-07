@@ -1,4 +1,4 @@
-use diesel::dsl::max;
+use diesel::dsl::{max, min};
 use diesel::prelude::*;
 use diesel::result::{DatabaseErrorKind, Error as DieselError};
 use diesel::sql_types::{BigInt, Integer, Text};
@@ -966,8 +966,10 @@ impl AgentRunRepository {
         let rows: Vec<DbAgentRun> = agent_runs::table
             .inner_join(agent_run_steps::table)
             .filter(agent_runs::state.eq(encode(&RunState::Queued)?))
-            .filter(agent_run_steps::sequence.eq(positive_i64(FIRST_STEP_SEQUENCE)?))
-            .order(agent_run_steps::event_sequence.asc())
+            .filter(agent_run_steps::run_state.eq(encode(&RunState::Queued)?))
+            .filter(agent_run_steps::attempt.eq(agent_runs::attempt))
+            .group_by(agent_runs::run_id)
+            .order(min(agent_run_steps::event_sequence).asc())
             .select(agent_runs::all_columns)
             .load(connection)
             .map_err(|_| persistence())?;

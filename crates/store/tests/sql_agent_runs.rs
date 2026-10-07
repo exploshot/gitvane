@@ -42,6 +42,7 @@ const MIGRATION_READ_LIMIT: u32 = 10;
 const FIRST_MIGRATION_RUN_SEED: u8 = 1;
 const SECOND_MIGRATION_RUN_SEED: u8 = 2;
 const ADMISSION_ORDER_SEEDS: [u8; 3] = [3, 1, 2];
+const REQUEUE_ORDER_SEEDS: [u8; 3] = [40, 41, 42];
 const FIRST_MIGRATION_CREATED_AT_MS: i64 = 10;
 const SECOND_MIGRATION_CREATED_AT_MS: i64 = 20;
 const PRE_SOURCE_WORKTREE_RUN_INSERT: &str = "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
@@ -290,6 +291,89 @@ fn queued_runs_follow_durable_admission_order_when_timestamps_tie() {
     assert_eq!(queued.len(), ADMISSION_ORDER_SEEDS.len());
     let actual = queued.iter().map(|record| record.run.run_id).collect::<Vec<_>>();
     let expected = ADMISSION_ORDER_SEEDS.map(|seed| AgentRunId::from_bytes([seed; 16]));
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn queued_runs_follow_latest_queue_transition_after_pause_and_retry() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut paused = record(REQUEUE_ORDER_SEEDS[0], REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &paused).expect("insert paused candidate");
+    for (state, kind) in [
+        (RunState::Preparing, RunStepKind::Admission),
+        (RunState::Running, RunStepKind::RunnerStart),
+        (RunState::Pausing, RunStepKind::Pause),
+        (RunState::Paused, RunStepKind::Pause),
+    ] {
+        let (next, step) =
+            advance(&paused, state, kind, paused.run.revision + FIRST_TRANSITION_SEQUENCE);
+        AgentRunRepository::transition(
+            &mut connection,
+            paused.run.run_id,
+            paused.run.revision,
+            &next,
+            &step,
+        )
+        .expect("pause run");
+        paused = next;
+    }
+
+    let retried = record(REQUEUE_ORDER_SEEDS[1], REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &retried).expect("insert retry candidate");
+    let (blocked, step) = advance(
+        &retried,
+        RunState::RecoveryBlocked,
+        RunStepKind::Reconcile,
+        FIRST_TRANSITION_SEQUENCE,
+    );
+    AgentRunRepository::transition(
+        &mut connection,
+        retried.run.run_id,
+        retried.run.revision,
+        &blocked,
+        &step,
+    )
+    .expect("block retry candidate");
+
+    let waiting = record(REQUEUE_ORDER_SEEDS[2], REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &waiting).expect("insert waiting run");
+
+    for current in [&paused, &blocked] {
+        let (mut next, mut step) = advance(
+            current,
+            RunState::Queued,
+            RunStepKind::Reconcile,
+            current.run.revision + FIRST_TRANSITION_SEQUENCE,
+        );
+        next.run.attempt = RunAttempt::new(current.run.attempt.value() + 1);
+        step.attempt = next.run.attempt;
+        AgentRunRepository::transition(
+            &mut connection,
+            current.run.run_id,
+            current.run.revision,
+            &next,
+            &step,
+        )
+        .expect("requeue run");
+    }
+
+    let (still_waiting, step) =
+        advance(&waiting, RunState::Queued, RunStepKind::Reconcile, FIRST_TRANSITION_SEQUENCE);
+    AgentRunRepository::transition(
+        &mut connection,
+        waiting.run.run_id,
+        waiting.run.revision,
+        &still_waiting,
+        &step,
+    )
+    .expect("retain waiting run");
+
+    let queued = AgentRunRepository::list_queued_in_admission_order(&mut connection)
+        .expect("queued transition order");
+    assert_eq!(queued.len(), REQUEUE_ORDER_SEEDS.len());
+    let actual = queued.iter().map(|record| record.run.run_id).collect::<Vec<_>>();
+    let expected = [waiting.run.run_id, paused.run.run_id, retried.run.run_id];
     assert_eq!(actual, expected);
 }
 

@@ -5220,19 +5220,23 @@ async fn queued_cancel_refuses_revoked_repository_without_transition() {
 }
 
 #[tokio::test]
-async fn queued_cancel_reports_missing_repository_without_transition() {
+async fn queued_cancel_settles_without_opening_missing_repository() {
     let fixture = fixture().await;
     let queued =
         fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("queued run");
     std::fs::remove_dir_all(&fixture.path).expect("remove repository");
-    assert!(matches!(
-        fixture.services.cancel(queued.run_id, queued.revision).await,
-        Err(Error::RepositoryPathUnavailable { .. })
-    ));
-    assert_eq!(
-        fixture.store.get_agent_run(queued.run_id).await.expect("unchanged run").run,
-        queued
-    );
+    let cancelled = fixture
+        .services
+        .cancel(queued.run_id, queued.revision)
+        .await
+        .expect("cancel queued run with missing repository");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    let record = fixture.store.get_agent_run(queued.run_id).await.expect("cancelled row");
+    assert_eq!(record.run, cancelled);
+    assert!(record.lease_id.is_none());
+    assert!(record.owner_instance_id.is_none());
+    assert!(record.run.worktree_id.is_none());
+    assert_eq!(record.run.disposition, WorktreeDisposition::None);
 }
 
 #[tokio::test]

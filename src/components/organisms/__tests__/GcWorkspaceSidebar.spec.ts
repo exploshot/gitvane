@@ -28,7 +28,7 @@ import type { BranchRef, DestructiveOperation, OperationConsequence, RemoteHostS
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), removeWorktree: vi.fn(),
-  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), checkoutBranch: vi.fn(),
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
   remoteHostSpecs: vi.fn(),
   listAgentWorktreeOwners: vi.fn(),
@@ -202,6 +202,30 @@ describe('GcWorkspaceSidebar Explorer', () => {
 
     expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
     expect(commands.getWorktreeStates).toHaveBeenCalledTimes(2)
+  })
+
+  it('issues one worktree list request when checkout reloads the repository', async () => {
+    const { pinia, store } = mountSidebar(true)
+    useWorkspaceStore(pinia).openRepositoryTab(REPO_PATH)
+    await flushPromises()
+    commands.listWorktrees.mockClear()
+    const checkoutFeature = { ...feature, fullName: `refs/heads/${LINKED_BRANCH}` }
+    store.$patch({ branches: [head, checkoutFeature] })
+    commands.checkoutBranch.mockResolvedValue({
+      status: 'ok', data: { headOid: FEATURE_SHA, branchName: LINKED_BRANCH, refusalReason: null },
+    })
+    vi.spyOn(store, 'loadRepository').mockImplementation(async path => {
+      store.$patch({ repoPath: path, loadState: 'ready', loadGeneration: store.loadGeneration + 1,
+        branches: [{ ...head, isHead: false }, { ...checkoutFeature, isHead: true }], branchLoadError: null, graphLoadError: null })
+      return { status: 'ready' }
+    })
+
+    expect(await store.checkoutBranch(checkoutFeature.fullName)).toBe(true)
+    await flushPromises()
+
+    expect(commands.checkoutBranch).toHaveBeenCalledOnce()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    expect(commands.listWorktrees).toHaveBeenCalledWith(REPO_PATH)
   })
 
   it('puts each section action on its own header instead of a separate nav row or footer', async () => {

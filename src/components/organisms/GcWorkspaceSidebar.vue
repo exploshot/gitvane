@@ -616,7 +616,7 @@ async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<v
 }
 
 watch([repoPath, () => store.loadGeneration], ([path]) => {
-  if (path === null) return
+  if (path === null || store.branchCheckoutPending) return
   const owner = store.activeTabId
   const epoch = store.activeTabEpoch
   const loadGeneration = store.loadGeneration

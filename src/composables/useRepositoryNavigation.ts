@@ -1,6 +1,7 @@
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
+import { diffFilePath } from '@/composables/useDiffStats'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
@@ -73,18 +74,46 @@ export function useRepositoryNavigation() {
     const opened = target.state.repoPath === repoPath && target.state.loadState === 'ready' && pendingLoad === null
     const busy = target.state.loadState === 'loading' || target.state.branchCheckoutPending || pendingLoad !== null
     const resuming = opened || busy
+    const selection = opened ? {
+      loadGeneration: target.handles.loadGeneration,
+      selectedSha: target.state.selectedSha,
+      selectedPath: target.state.selectedPath,
+      historySelection: target.state.historySelection,
+    } : null
     if (!options.deferNavigation) shell.navigate({
       view: 'repository',
       surface: resuming ? shell.repositorySurface : DEFAULT_REPOSITORY_SURFACE,
     })
     if (opened && !options.reloadGranted) return { status: 'opened' }
     if (busy) return { status: 'pending' }
-    shell.managingWorktrees = false
+    if (!opened) shell.managingWorktrees = false
     const loaded = await repository.loadRepository(repoPath, tabId)
     if (loaded.status === 'unavailable') return loaded
     const current = repository.resolveTab(tabId)
-    if (current?.state.repoPath === repoPath && current.state.loadState === 'ready') return { status: 'opened' }
-    return { status: 'unavailable', error: current?.state.repoPath === repoPath ? current.state.error : null }
+    if (current?.state.repoPath === repoPath && current.state.loadState === 'ready') {
+      if (selection !== null && current.handles.loadGeneration === selection.loadGeneration + 1) {
+        const restoredGeneration = current.handles.loadGeneration
+        const history = selection.historySelection
+        const historyNode = history?.repoPath === repoPath
+          ? current.state.commitGraph.find(node => node.sha === history.sha) : undefined
+        if (history !== null && historyNode !== undefined) {
+          current.state.historySelection = { ...history, loadGeneration: restoredGeneration, node: historyNode }
+        }
+        if (selection.selectedSha !== null && current.state.commitGraph.some(node => node.sha === selection.selectedSha)) {
+          await repository.selectCommit(selection.selectedSha, tabId)
+          const selected = repository.resolveTab(tabId)
+          if (selected !== null && selected.state.repoPath === repoPath
+            && selected.handles.loadGeneration === restoredGeneration
+            && selected.state.selectedSha === selection.selectedSha && selection.selectedPath !== null
+            && selected.state.commitDiffFileSummaries.some(file => diffFilePath(file) === selection.selectedPath)) {
+            await repository.selectPath(selection.selectedPath, tabId)
+          }
+        }
+      }
+    }
+    const settled = repository.resolveTab(tabId)
+    if (settled?.state.repoPath === repoPath && settled.state.loadState === 'ready') return { status: 'opened' }
+    return { status: 'unavailable', error: settled?.state.repoPath === repoPath ? settled.state.error : null }
   }
 
   function hydrateRestoredTab(tabId: TabId): void {

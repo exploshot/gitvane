@@ -2,6 +2,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { childCommit, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
@@ -154,6 +156,101 @@ describe('useRepositoryNavigation', () => {
     expect(shell.managingWorktrees).toBe(true)
     expect(repository.selectedSha).toBe('commit')
     expect(repository.selectedPath).toBe('src/file.ts')
+  })
+
+  it('restores valid commit, file, history selection and worktree view after a grant renewal', async () => {
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    const historySelection = {
+      repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: rootCommit.sha,
+      path: diffFile.newPath, node: rootCommit, graphScrollTop: 240, diffScrollTop: 48, diffScrollLeft: 12,
+    }
+    repository.$patch({
+      repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit, rootCommit],
+      selectedSha: childCommit.sha, selectedPath: diffFile.newPath, historySelection,
+    })
+    const shell = useShellStore()
+    shell.repositorySurface = 'rebase'
+    shell.managingWorktrees = true
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({
+        repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, historySelection: null, commitGraph: [childCommit, rootCommit],
+      })
+      return { status: 'ready' }
+    })
+    const selectCommit = vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.$patch({ selectedSha: sha, commitDiffFileSummaries: [diffFile] })
+    })
+    const selectPath = vi.spyOn(repository, 'selectPath').mockImplementation(async path => {
+      repository.selectedPath = path
+    })
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+
+    expect(load).toHaveBeenCalledWith(SLOW_REPO, tabId)
+    expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId)
+    expect(selectPath).toHaveBeenCalledWith(diffFile.newPath, tabId)
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.selectedPath).toBe(diffFile.newPath)
+    expect(repository.historySelection).toEqual({ ...historySelection, loadGeneration: repository.loadGeneration })
+    expect(shell.repositorySurface).toBe('rebase')
+    expect(shell.managingWorktrees).toBe(true)
+  })
+
+  it('drops selections that are absent from the renewed repository snapshot', async () => {
+    useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    repository.$patch({
+      repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit],
+      selectedSha: childCommit.sha, selectedPath: diffFile.newPath,
+      historySelection: {
+        repoPath: SLOW_REPO, loadGeneration: repository.loadGeneration, sha: childCommit.sha,
+        path: diffFile.newPath, node: childCommit, graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      },
+    })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({
+        repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, historySelection: null, commitGraph: [rootCommit],
+      })
+      return { status: 'ready' }
+    })
+    const selectCommit = vi.spyOn(repository, 'selectCommit')
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+
+    expect(selectCommit).not.toHaveBeenCalled()
+    expect(repository.selectedSha).toBeNull()
+    expect(repository.selectedPath).toBeNull()
+    expect(repository.historySelection).toBeNull()
+  })
+
+  it('keeps the commit but drops a selected file missing after grant renewal', async () => {
+    useWorkspaceStore().openRepositoryTab(SLOW_REPO)
+    const repository = useRepositoryStore()
+    repository.$patch({
+      repoPath: SLOW_REPO, loadState: 'ready', commitGraph: [childCommit],
+      selectedSha: childCommit.sha, selectedPath: 'removed.ts',
+    })
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async path => {
+      repository.$patch({
+        repoPath: path, loadState: 'ready', loadGeneration: repository.loadGeneration + 1,
+        selectedSha: null, selectedPath: null, commitGraph: [childCommit],
+      })
+      return { status: 'ready' }
+    })
+    vi.spyOn(repository, 'selectCommit').mockImplementation(async sha => {
+      repository.$patch({ selectedSha: sha, selectedPath: diffFile.newPath, commitDiffFileSummaries: [diffFile] })
+    })
+    const selectPath = vi.spyOn(repository, 'selectPath')
+
+    expect(await useRepositoryNavigation().openPath(SLOW_REPO, null, { reloadGranted: true })).toEqual({ status: 'opened' })
+
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.selectedPath).toBe(diffFile.newPath)
+    expect(selectPath).not.toHaveBeenCalled()
   })
 
   it('loads a different exact path and resets repository-specific tools', async () => {

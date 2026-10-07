@@ -77,7 +77,7 @@ const REPLAY_COMMAND: &str = "agent.run.replay";
 const ARTIFACT_COMMAND: &str = "agent.run.artifact";
 const AUTHOR_COMMAND: &str = "agent.run.author";
 const SESSION_COMMAND: &str = "agent.run.session";
-const OWNERS_COMMAND: &str = "agent.run.owners";
+pub(crate) const OWNERS_COMMAND: &str = "agent.run.owners";
 const OWNER_FIELD_COMMAND: &str = "agent.run.owner-field";
 const OWNER_FIELD_UNAVAILABLE: &str = "unavailable";
 const OWNER_FIELD_ABSENT: &str = "field unavailable";
@@ -688,7 +688,7 @@ fn bounded_run_page(page: AgentRunPage) -> Result<AgentRunPage, Failure> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "kebab-case")]
 pub enum OwnershipField {
     Path,
     BranchName,
@@ -901,12 +901,7 @@ pub fn owner_field_output(
     };
     let path = decode_ownership_cursor(&cursor)?;
     let row = match rows.into_iter().find(|row| row.worktree.path == path) {
-        Some(row)
-            if row.availability
-                == shared_types::agent_runtime::AgentWorktreeAvailability::Available =>
-        {
-            row
-        }
+        Some(row) => row,
         _ => {
             return bounded_output(
                 OWNER_FIELD_COMMAND,

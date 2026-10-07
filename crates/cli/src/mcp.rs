@@ -1,3 +1,4 @@
+use crate::commands::agent::{OWNERS_COMMAND, OwnershipPage};
 use crate::commands::lease::{self, LeaseCommand};
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
@@ -425,7 +426,7 @@ async fn call(
     };
     let (mut reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
         Ok(mut output) => {
-            if bound_output(&mut output)? {
+            if call.name != OWNERS_COMMAND && bound_output(&mut output)? {
                 output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
             }
             (Reply::from_output(&output), output.is_error())
@@ -440,7 +441,7 @@ pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
     bound_failure_reply_to_budget(reply, MCP_OUTPUT_BUDGET_BYTES)
 }
 
-fn tool_response(id: Value, mut reply: Reply, is_error: bool) -> Result<Value, Error> {
+pub fn tool_response(id: Value, mut reply: Reply, is_error: bool) -> Result<Value, Error> {
     let mut budget = MCP_OUTPUT_BUDGET_BYTES;
     loop {
         let text = reply.to_json()?;
@@ -458,6 +459,9 @@ fn tool_response(id: Value, mut reply: Reply, is_error: bool) -> Result<Value, E
         if response_bytes <= MCP_OUTPUT_BUDGET_BYTES {
             return Ok(response);
         }
+        if trim_ownership_reply(&mut reply)? {
+            continue;
+        }
         budget = budget.saturating_sub(
             (response_bytes - MCP_OUTPUT_BUDGET_BYTES) / MCP_EMBEDDED_REPLY_COPIES + 1,
         );
@@ -470,6 +474,31 @@ fn tool_response(id: Value, mut reply: Reply, is_error: bool) -> Result<Value, E
         }
         bound_tool_reply_to_budget(&mut reply, budget)?;
     }
+}
+
+fn trim_ownership_reply(reply: &mut Reply) -> Result<bool, Error> {
+    let Reply::Success { command, result, .. } = reply else {
+        return Ok(false);
+    };
+    if *command != OWNERS_COMMAND {
+        return Ok(false);
+    }
+    let page: OwnershipPage = serde_json::from_value(result.clone()).map_err(json_error)?;
+    let OwnershipPage::AvailablePage { mut rows, .. } = page else {
+        return Ok(false);
+    };
+    if rows.len() <= 1 {
+        return Err(Error::Repo {
+            operation: JSON_OPERATION,
+            path: None,
+            detail: MCP_RESPONSE_TOO_LARGE.to_owned(),
+        });
+    }
+    rows.pop();
+    let next_cursor = rows.last().map(|row| row.path_cursor.clone());
+    *result = serde_json::to_value(OwnershipPage::AvailablePage { rows, next_cursor })
+        .map_err(json_error)?;
+    Ok(true)
 }
 
 fn bound_tool_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Error> {

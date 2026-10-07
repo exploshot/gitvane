@@ -108,7 +108,7 @@ fn mailbox_revision_migration_preserves_existing_mailboxes() {
     assert_eq!(applied.to_string(), MAILBOX_REVISION_VERSION);
     let initial: i64 =
         diesel::sql_query("SELECT COUNT(*) AS count FROM bus_mailboxes WHERE revision = ?")
-            .bind::<BigInt, _>(INITIAL_MAILBOX_REVISION)
+            .bind::<diesel::sql_types::BigInt, _>(INITIAL_MAILBOX_REVISION)
             .get_result::<CountRow>(&mut connection)
             .expect("migrated mailboxes")
             .count;

@@ -1,4 +1,8 @@
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::mpsc;
+#[cfg(unix)]
+use std::time::Duration;
 
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::repository_provider_links::{
@@ -10,7 +14,7 @@ use gitvane_core::repository_provider_links::{
 #[cfg(unix)]
 use gitvane_core::repository_provider_links::{
     checked_admitted_repository_link_discovery, checked_relink_repository_link_discovery,
-    checked_repository_link_discovery,
+    checked_repository_link_discovery, discover_admitted_repository_link,
 };
 use shared_errors::{Error, PullRequestStartRejection};
 use shared_types::provider::ProviderRepository;
@@ -33,6 +37,68 @@ const REPLACED_CHECKOUT: &str = "checkout";
 const DISPLACED_CHECKOUT: &str = "displaced";
 #[cfg(unix)]
 const REMOTE_NAME: &str = "origin";
+#[cfg(unix)]
+const FOREIGN_REMOTE_URL: &str = "https://github.com/foreign/checkout.git";
+#[cfg(unix)]
+const REPLACEMENT_WAIT: Duration = Duration::from_secs(5);
+
+#[cfg(unix)]
+#[test]
+fn relink_discovery_reports_unavailable_when_checkout_changes_after_admission_validation() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let checkout = directory.path().join(REPLACED_CHECKOUT);
+    let displaced = directory.path().join(DISPLACED_CHECKOUT);
+    let foreign = directory.path().join("foreign");
+    let repository = git2::Repository::init(&checkout).expect("repository initialized");
+    repository.remote(REMOTE_NAME, REMOTE_URL).expect("remote configured");
+    let replacement = git2::Repository::init(&foreign).expect("foreign repository initialized");
+    replacement.remote(REMOTE_NAME, FOREIGN_REMOTE_URL).expect("foreign remote configured");
+    let expected_git_dir = repository.path().canonicalize().expect("git directory");
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&checkout).expect("checkout identity");
+    scope
+        .grant_repository_identity(identity, &checkout, GrantSource::UserDialog)
+        .expect("checkout granted");
+    let admission = scope.admit(&checkout).expect("checkout admitted");
+    scope.validate_repository_admission(&admission).expect("admission validated");
+    drop(repository);
+    drop(replacement);
+
+    let (start_swap, swap_start) = mpsc::channel();
+    let (swapped, swap_finished) = mpsc::channel();
+    let (restore, restore_start) = mpsc::channel();
+    std::thread::scope(|threads| {
+        let worker_checkout = &checkout;
+        let worker_displaced = &displaced;
+        let worker_foreign = &foreign;
+        let worker = threads.spawn(move || {
+            swap_start.recv_timeout(REPLACEMENT_WAIT).expect("swap requested");
+            std::fs::rename(worker_checkout, worker_displaced)
+                .expect("admitted checkout displaced");
+            std::fs::rename(worker_foreign, worker_checkout).expect("foreign checkout installed");
+            swapped.send(()).expect("swap completed");
+            restore_start.recv_timeout(REPLACEMENT_WAIT).expect("restore requested");
+            std::fs::rename(worker_checkout, worker_foreign).expect("foreign checkout restored");
+            std::fs::rename(worker_displaced, worker_checkout).expect("admitted checkout restored");
+        });
+        start_swap.send(()).expect("request swap");
+        let swapped_result = swap_finished.recv_timeout(REPLACEMENT_WAIT);
+        let discovery = discover_admitted_repository_link(&admission, &expected_git_dir);
+        restore.send(()).expect("request restore");
+        worker.join().expect("replacement worker completed");
+        swapped_result.expect("checkout replaced during discovery");
+        assert!(matches!(
+            discovery,
+            Err(Error::RepositoryPathUnavailable { path }) if path == checkout
+        ));
+    });
+    scope.validate_repository_admission(&admission).expect("restored admission validated");
+    let restored =
+        checked_admitted_repository_link_discovery(&scope, &admission, &expected_git_dir)
+            .expect("restored checkout discovered");
+    assert_eq!(restored.identities.len(), 1);
+    assert_eq!(restored.identities[0].full_path, "team/project");
+}
 
 #[cfg(unix)]
 #[test]

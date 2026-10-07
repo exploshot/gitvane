@@ -686,16 +686,32 @@ pub fn checked_admitted_repository_link_discovery(
     expected_git_dir: &Path,
 ) -> shared_errors::Result<RepositoryLinkDiscovery> {
     validate_relink_admission(scope, admission)?;
-    let discovery = admission.with_binding(|| {
-        let repo_path = admission.canonical();
-        let path = repo_path
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })?;
-        let identity = git_engine::repository_identity(path)?;
-        checked_repository_link_discovery(repo_path, &identity, expected_git_dir)
-    });
+    let discovery = discover_admitted_repository_link(admission, expected_git_dir);
     validate_relink_admission(scope, admission)?;
     discovery
+}
+
+pub fn discover_admitted_repository_link(
+    admission: &RepositoryAdmission,
+    expected_git_dir: &Path,
+) -> shared_errors::Result<RepositoryLinkDiscovery> {
+    admission
+        .with_binding(|| {
+            let repo_path = admission.canonical();
+            let unavailable =
+                || Error::RepositoryPathUnavailable { path: admission.local().to_path_buf() };
+            let directory = std::fs::File::open(repo_path).map_err(|_| unavailable())?;
+            if !admission.matches_directory(&directory).map_err(|_| unavailable())? {
+                return Err(unavailable());
+            }
+            checked_repository_link_discovery(repo_path, admission.common(), expected_git_dir)
+        })
+        .map_err(|error| match error {
+            Error::Validation { .. } | Error::Repo { .. } | Error::RepositoryNotFound { .. } => {
+                Error::RepositoryPathUnavailable { path: admission.local().to_path_buf() }
+            }
+            other => other,
+        })
 }
 
 pub fn checked_relink_repository_link_discovery(

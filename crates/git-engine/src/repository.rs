@@ -1,5 +1,5 @@
 use crate::validation::canonical_input_path;
-use git2::{ErrorCode, Repository, Worktree};
+use git2::{ErrorCode, Oid, Repository, Worktree};
 use shared_errors::Error;
 use std::cell::RefCell;
 use std::ffi::OsStr;
@@ -34,6 +34,68 @@ const INDEX_FILE_NAME: &str = "index";
 const OBJECTS_DIRECTORY_NAME: &str = "objects";
 const EXTERNAL_INDEX_UNSUPPORTED: &str = "conflict resolution does not support an external index";
 const LOCAL_CHECK_CACHE_OPERATION: &str = "stage_local_check_git_revision";
+
+pub(crate) struct LocalCheckCacheRepository {
+    pub(crate) repository: Repository,
+    path: PathBuf,
+    #[cfg(unix)]
+    pin: std::fs::File,
+    #[cfg(unix)]
+    objects_pin: std::fs::File,
+}
+
+impl LocalCheckCacheRepository {
+    pub(crate) fn verify(&self) -> Result<(), Error> {
+        #[cfg(unix)]
+        {
+            let identity = |file: &std::fs::File| {
+                file_identity(file)
+                    .map_err(|error| local_check_cache_error(&self.path, error.to_string()))
+            };
+            let expected = identity(&self.pin)?;
+            for directory in
+                [self.path.as_path(), self.repository.path(), self.repository.commondir()]
+            {
+                let actual = open_local_check_cache_directory(directory)?;
+                if identity(&actual)? != expected {
+                    return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+                }
+            }
+            let objects =
+                open_local_check_cache_directory(&self.path.join(OBJECTS_DIRECTORY_NAME))?;
+            if identity(&objects)? != identity(&self.objects_pin)? {
+                return Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED));
+            }
+            Ok(())
+        }
+        #[cfg(not(unix))]
+        Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED))
+    }
+
+    pub(crate) fn attach_pinned_object_database(&self) -> Result<(), Error> {
+        #[cfg(unix)]
+        {
+            self.verify()?;
+            let path = format!("{FD_DIRECTORY_PREFIX}/{}", self.objects_pin.as_raw_fd());
+            let odb = git2::Odb::open_ext(Path::new(&path), self.repository.object_format())
+                .map_err(|error| local_check_cache_error(&self.path, error.to_string()))?;
+            self.repository
+                .set_odb(&odb)
+                .map_err(|error| local_check_cache_error(&self.path, error.to_string()))?;
+            self.verify()
+        }
+        #[cfg(not(unix))]
+        Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED))
+    }
+
+    pub(crate) fn update_reference(&self, name: &str, oid: Oid) -> Result<(), Error> {
+        self.verify()?;
+        self.repository
+            .reference(name, oid, true, LOCAL_CHECK_CACHE_OPERATION)
+            .map_err(|error| local_check_cache_error(&self.path, error.to_string()))?;
+        self.verify()
+    }
+}
 
 #[derive(PartialEq, Eq)]
 struct RepositorySelection {
@@ -520,49 +582,59 @@ pub(crate) fn open_captured_repository(
     open_repository_directory(Path::new(repository_id), operation)
 }
 
-pub(crate) fn open_local_check_cache_repository(path: &Path) -> Result<Repository, Error> {
+pub(crate) fn open_local_check_cache_repository(
+    path: &Path,
+) -> Result<LocalCheckCacheRepository, Error> {
     #[cfg(unix)]
     return open_local_check_cache_repository_with(path, |candidate| {
         Repository::open_bare(candidate)
     });
     #[cfg(not(unix))]
-    Err(Error::Repo {
-        operation: LOCAL_CHECK_CACHE_OPERATION,
-        path: Some(path.to_path_buf()),
-        detail: REPOSITORY_METADATA_CHANGED.to_owned(),
-    })
+    Err(local_check_cache_error(path, REPOSITORY_METADATA_CHANGED))
 }
 
 #[cfg(unix)]
 fn open_local_check_cache_repository_with(
     path: &Path,
     open: impl FnOnce(&Path) -> Result<Repository, git2::Error>,
-) -> Result<Repository, Error> {
-    let error = |detail: String| Error::Repo {
+) -> Result<LocalCheckCacheRepository, Error> {
+    let pinned = open_local_check_cache_directory(path)?;
+    let repository =
+        open(path).map_err(|error| local_check_cache_error(path, error.to_string()))?;
+    if !repository.is_bare() || repository.workdir().is_some() {
+        return Err(local_check_cache_error(path, REPOSITORY_METADATA_CHANGED));
+    }
+    let objects_path = PathBuf::from(format!(
+        "{FD_DIRECTORY_PREFIX}/{}/{}",
+        pinned.as_raw_fd(),
+        OBJECTS_DIRECTORY_NAME
+    ));
+    let objects_pin = open_local_check_cache_directory(&objects_path)?;
+    let guarded = LocalCheckCacheRepository {
+        repository,
+        path: path.to_path_buf(),
+        pin: pinned,
+        objects_pin,
+    };
+    guarded.verify()?;
+    Ok(guarded)
+}
+
+#[cfg(unix)]
+fn open_local_check_cache_directory(path: &Path) -> Result<std::fs::File, Error> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(path)
+        .map_err(|error| local_check_cache_error(path, error.to_string()))
+}
+
+fn local_check_cache_error(path: &Path, detail: impl Into<String>) -> Error {
+    Error::Repo {
         operation: LOCAL_CHECK_CACHE_OPERATION,
         path: Some(path.to_path_buf()),
-        detail,
-    };
-    let open_directory = |directory: &Path| {
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
-            .open(directory)
-            .map_err(|failure| error(failure.to_string()))
-    };
-    let pinned = open_directory(path)?;
-    let expected = file_identity(&pinned).map_err(|failure| error(failure.to_string()))?;
-    let repository = open(path).map_err(|failure| error(failure.to_string()))?;
-    if !repository.is_bare() || repository.workdir().is_some() {
-        return Err(error(REPOSITORY_METADATA_CHANGED.to_owned()));
+        detail: detail.into(),
     }
-    for directory in [path, repository.path(), repository.commondir()] {
-        let actual = open_directory(directory)?;
-        if file_identity(&actual).map_err(|failure| error(failure.to_string()))? != expected {
-            return Err(error(REPOSITORY_METADATA_CHANGED.to_owned()));
-        }
-    }
-    Ok(repository)
 }
 
 pub(crate) fn open_repository_worktree(

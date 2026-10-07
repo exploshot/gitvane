@@ -71,5 +71,5 @@ fn stages_only_locked_git_revision_without_source_credentials() {
     let config = fs::read_to_string(target.path().join("config")).expect("staged config");
     assert!(!config.contains("credential"));
     assert!(!config.contains("secret-helper"));
-    assert_eq!(target.find_remote("origin").expect("staged remote").url(), Some(SOURCE_URL));
+    assert_eq!(target.find_remote("origin").expect("staged remote").url().ok(), Some(SOURCE_URL));
 }

@@ -516,6 +516,7 @@ pub async fn run_review_check_suite_with_sources_and_checkpoint(
     .await
 }
 
+#[expect(clippy::too_many_arguments, reason = "a review check states its full guest envelope")]
 async fn run_review_check_suite_with_sources_and_gate(
     repo_path: &str,
     pr_id: &str,
@@ -833,6 +834,7 @@ fn reviewed_npm_registry_package(manifest: &str, documents: &BTreeMap<String, Ve
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "a review check states its full guest envelope")]
 async fn run_review_linter(
     repo_path: &str,
     head_oid: &str,
@@ -954,6 +956,7 @@ fn local_check_run(
     })
 }
 
+#[expect(clippy::too_many_arguments, reason = "a review check states its full guest envelope")]
 async fn run_one(
     repo_path: &str,
     head_oid: &str,
@@ -1596,7 +1599,7 @@ fn copy_dependency_entry(
         if metadata.len() > remaining {
             return Err(());
         }
-        let mut input = File::open(source).map_err(|_| ())?;
+        let input = File::open(source).map_err(|_| ())?;
         let mut output = File::create(destination).map_err(|_| ())?;
         let copied = std::io::copy(&mut input.take(remaining + 1), &mut output).map_err(|_| ())?;
         output.flush().map_err(|_| ())?;

@@ -1,4 +1,4 @@
-use shared_types::remote_protocol::{MAX_CHUNKED_REQUEST_BYTES, RpcMethod, RpcOperation};
+use shared_types::remote_protocol::{MAX_CHUNKED_REQUEST_WIRE_BYTES, RpcMethod, RpcOperation};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
@@ -61,7 +61,7 @@ impl RequestChunks {
         };
         if frame.len() > limit
             || payload.is_empty()
-            || payload.len() > MAX_CHUNKED_REQUEST_BYTES - self.bytes.len()
+            || payload.len() > MAX_CHUNKED_REQUEST_WIRE_BYTES - self.bytes.len()
         {
             return Err(transport("request chunk exceeds limit"));
         }

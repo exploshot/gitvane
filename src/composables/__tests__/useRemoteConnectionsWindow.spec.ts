@@ -130,6 +130,20 @@ describe('useRemoteConnectionsWindow', () => {
     expect(job?.completedUnits).toBe(5)
   })
 
+  it('applies a terminal clone frame from daemon protocol version 14', async () => {
+    expect(REMOTE_PROTOCOL_VERSION).toBe(14)
+    const { clones } = setup()
+    await flushPromises()
+    seedCloneJob(clones)
+    emit(REMOTE_CLONE_PROGRESS_EVENT, {
+      jsonrpc: '2.0', protocolVersion: REMOTE_PROTOCOL_VERSION, method: 'clone.progress',
+      sessionId: SESSION, incarnation: INCARNATION, jobId: JOB, sequence: '1',
+      update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: '/srv/repo' } },
+    })
+    await flushPromises()
+    expect(clones.jobFor(JOB)?.status).toBe('succeeded')
+  })
+
   it('closes the window and releases the listener on unmount', async () => {
     setup()
     await flushPromises()

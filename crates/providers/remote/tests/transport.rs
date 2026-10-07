@@ -573,20 +573,14 @@ async fn malformed_session_grant_and_oversize_frames_have_no_handler_effects() -
 }
 
 #[tokio::test]
-async fn chunked_mutation_reaches_the_transfer_cap_and_rejects_the_next_byte_unsent() -> TestResult
-{
+async fn chunked_mutation_accepts_four_mibibytes_and_rejects_the_next_byte_unsent() -> TestResult {
     let state = Arc::new(State::default());
     let mut bounded = limits();
     bounded.request_bytes = MAX_REQUEST_BYTES;
-    bounded.buffered_bytes = MAX_CHUNKED_REQUEST_BYTES * 2 + bounded.response_bytes;
+    bounded.buffered_bytes = MAX_CHUNKED_REQUEST_WIRE_BYTES * 2 + bounded.response_bytes;
     let (client, task) =
         connect_with(server(Arc::clone(&state), bounded.clone())?, bounded).await?;
-    let mut widest = request(client.welcome())?;
-    widest.id = RequestId::new(u64::MAX)?;
-    widest.method = RpcMethod::RepositoryMutation;
-    widest.params = Operation::PaddedMutation { padding: String::new() };
-    let padding = MAX_CHUNKED_REQUEST_BYTES - serde_json::to_vec(&widest)?.len();
-    assert!(padding > MAX_REQUEST_BYTES);
+    let padding = MAX_CHUNKED_REQUEST_BYTES;
     let response = timeout(
         WAIT,
         client.request(grant()?, Operation::PaddedMutation { padding: "x".repeat(padding) }),
@@ -621,10 +615,14 @@ async fn oversized_or_interrupted_request_chunks_never_execute() -> TestResult {
         } else {
             let mut chunk = vec![b'x'; request_bytes];
             chunk[0] = 0;
-            for _ in 0..MAX_CHUNKED_REQUEST_BYTES / (request_bytes - 1) {
+            let chunk_payload_bytes = request_bytes - 1;
+            for _ in 0..MAX_CHUNKED_REQUEST_WIRE_BYTES / chunk_payload_bytes {
                 socket.send(Message::Binary(chunk.clone().into())).await?;
             }
-            socket.send(Message::Binary(vec![1, b'x', b'x', b'x', b'x', b'x'].into())).await?;
+            let remainder = MAX_CHUNKED_REQUEST_WIRE_BYTES % chunk_payload_bytes;
+            let mut final_chunk = vec![b'x'; remainder + 2];
+            final_chunk[0] = 1;
+            socket.send(Message::Binary(final_chunk.into())).await?;
         }
         let result = timeout(WAIT, task).await??;
         let Err(Error::RemoteTransport { reason }) = result else {

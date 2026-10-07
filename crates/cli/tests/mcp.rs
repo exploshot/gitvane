@@ -120,6 +120,9 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "issue.tracker.assigned",
         "issue.tracker.open",
         "feedback.kinds",
+        "pr.inbox.list",
+        "pr.inbox.filter.list",
+        "pr.view.list",
     ] {
         assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
     }
@@ -167,6 +170,14 @@ fn granted_mcp_advertises_provider_issue_reads_with_repository_admission() {
     assert!(tools.iter().any(|tool| tool["name"] == "account.provider.map"));
     for name in ["issue.provider.list", "issue.provider.show"] {
         assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
+    }
+    for name in
+        ["pr.inbox.list", "pr.view.list", "pr.view.upsert", "pr.view.delete", "pr.link.resolve"]
+    {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
+    }
+    for name in ["pr.inbox.filter.list", "pr.inbox.filter.upsert"] {
+        assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
     }
     for name in [
         "issue.tracker.bindings",

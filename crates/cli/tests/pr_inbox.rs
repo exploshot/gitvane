@@ -1,0 +1,798 @@
+use clap::Parser;
+use gitvane_cli::{
+    Cli,
+    commands::pr::{InboxCommand, PrCommand, ViewCommand},
+};
+use serde_json::Value;
+use shared_types::pr_query::{PrQuery, PrQueryState};
+use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxListRequest};
+use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
+use shared_types::saved_pr_view_ipc::SavedPrViewInput;
+use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
+use std::future::Future;
+use std::path::Path;
+use std::pin::Pin;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use store::{
+    CredentialReference, ProviderAccountRecord, ProviderHost, RecordId, StoredDeployment,
+    StoredProviderKind,
+};
+
+const ACCOUNT_ONE: &str = "one";
+const ACCOUNT_TWO: &str = "two";
+const PROVIDER_HOST: &str = "github.com";
+const PROVIDER_ORIGIN: &str = "https://github.com:443";
+const FILTER_NAME: &str = "Needles";
+const VIEW_NAME: &str = "Shared name";
+
+fn json_command(data_dir: &Path, arguments: &[&str]) -> (i32, Value) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--json")
+        .args(arguments)
+        .env("GITVANE_DATA_DIR", data_dir)
+        .output()
+        .expect("gv output");
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (
+        output.status.code().expect("gv exit code"),
+        serde_json::from_slice(&output.stdout).expect("gv JSON reply"),
+    )
+}
+
+fn human_command(data_dir: &Path, arguments: &[&str]) -> (i32, String) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(arguments)
+        .env("GITVANE_DATA_DIR", data_dir)
+        .output()
+        .expect("gv output");
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (
+        output.status.code().expect("gv exit code"),
+        String::from_utf8(output.stdout).expect("gv human output"),
+    )
+}
+
+fn account(sql: &store::SqlStore, remote_account_id: &str) -> String {
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(account_async(sql, remote_account_id))
+}
+
+async fn account_async(sql: &store::SqlStore, remote_account_id: &str) -> String {
+    let id = RecordId::generate().expect("account id");
+    sql.upsert_provider_account(ProviderAccountRecord {
+        id: id.clone(),
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: ProviderHost::parse(PROVIDER_HOST).expect("provider host"),
+        origin: PROVIDER_ORIGIN.to_owned(),
+        remote_account_id: remote_account_id.to_owned(),
+        credential_reference: CredentialReference::parse(&format!(
+            "keychain:{PROVIDER_HOST}/{remote_account_id}"
+        ))
+        .expect("credential reference"),
+        login: Some(remote_account_id.to_owned()),
+    })
+    .await
+    .expect("provider account");
+    id.as_str().to_owned()
+}
+
+fn view_input() -> String {
+    serde_json::to_string(&SavedPrViewInput {
+        id: None,
+        name: VIEW_NAME.to_owned(),
+        filter: PrQuery::State(PrQueryState::Open),
+        sort_order: 40,
+    })
+    .expect("view payload")
+}
+
+#[test]
+fn pr_inbox_command_tree_and_existing_commands_parse() {
+    for arguments in [
+        vec!["gv", "pr", "list"],
+        vec!["gv", "pr", "sync"],
+        vec!["gv", "pr", "inbox", "sweep"],
+        vec!["gv", "pr", "inbox", "poll"],
+        vec!["gv", "pr", "inbox", "list"],
+        vec!["gv", "pr", "inbox", "filter", "list"],
+        vec!["gv", "pr", "inbox", "filter", "upsert", "--payload", "{}"],
+        vec!["gv", "pr", "inbox", "filter", "delete", "--filter-id", "filter"],
+        vec!["gv", "pr", "view", "list", "--provider-account-id", ACCOUNT_ONE],
+        vec!["gv", "pr", "view", "upsert", "--provider-account-id", ACCOUNT_ONE, "--payload", "{}"],
+        vec![
+            "gv",
+            "pr",
+            "view",
+            "delete",
+            "--provider-account-id",
+            ACCOUNT_ONE,
+            "--view-id",
+            "view",
+        ],
+        vec![
+            "gv",
+            "pr",
+            "view",
+            "reorder",
+            "--provider-account-id",
+            ACCOUNT_ONE,
+            "--ordered-id",
+            "view",
+        ],
+        vec!["gv", "pr", "view", "preview", "--provider-account-id", ACCOUNT_ONE, "--query", "{}"],
+        vec!["gv", "pr", "view", "matches", "--provider-account-id", ACCOUNT_ONE, "--query", "{}"],
+        vec!["gv", "pr", "link", "resolve"],
+        vec!["gv", "pr", "link", "local", "--remote-url", "https://github.com/a/b"],
+        vec!["gv", "pr", "link", "local", "--local-repository-id", "repository"],
+        vec![
+            "gv",
+            "pr",
+            "link",
+            "branch",
+            "--remote-ref-name",
+            "refs/remotes/origin/topic",
+            "--expected-oid",
+            "a",
+        ],
+        vec![
+            "gv",
+            "pr",
+            "start-check",
+            "--remote-ref-name",
+            "refs/remotes/origin/topic",
+            "--expected-oid",
+            "a",
+        ],
+    ] {
+        assert!(Cli::try_parse_from(arguments).is_ok());
+    }
+    let mut scoped = PrCommand::Inbox {
+        command: InboxCommand::List {
+            bucket: gitvane_cli::commands::pr::InboxBucketArg::Authored,
+            limit: 1,
+            provider_account_id: None,
+            include_drafts: false,
+            query: None,
+        },
+    };
+    scoped.enforce_mcp_account_scope(ACCOUNT_ONE).expect("grant injected");
+    assert!(scoped.enforce_mcp_account_scope(ACCOUNT_TWO).is_err());
+    let mut foreign = PrCommand::View {
+        command: ViewCommand::List { provider_account_id: ACCOUNT_TWO.to_owned() },
+    };
+    assert!(foreign.enforce_mcp_account_scope(ACCOUNT_ONE).is_err());
+}
+
+#[test]
+fn existing_pr_list_and_sync_keep_repository_scoping() {
+    let fixture = crate::common::repository();
+    let data_dir = fixture.temp.path().join("app");
+    drop(store::open_app_sql_store(&data_dir).expect("store"));
+    let repository = fixture.path.to_str().expect("repository path");
+    for command in ["list", "sync"] {
+        let (exit, reply) = json_command(&data_dir, &["pr", command, "--repo", repository]);
+        assert_eq!(exit, 3, "{reply}");
+        assert_eq!(reply["code"], "record_not_found");
+    }
+}
+
+#[test]
+fn inbox_filter_crud_has_typed_json_and_human_listing() {
+    let directory = tempfile::tempdir().expect("directory");
+    let data_dir = directory.path().join("app");
+    drop(store::open_app_sql_store(&data_dir).expect("store"));
+    let payload = serde_json::to_string(&SavedPrInboxFilterInput {
+        id: None,
+        name: FILTER_NAME.to_owned(),
+        filter: PrInboxFilter { query: None, include_drafts: true },
+        sort_order: 3,
+    })
+    .expect("filter payload");
+    let (created_exit, created) =
+        json_command(&data_dir, &["pr", "inbox", "filter", "upsert", "--payload", &payload]);
+    assert_eq!(created_exit, 0, "{created}");
+    let id = created["result"]["id"].as_str().expect("filter id");
+    let (listed_exit, listed) = json_command(&data_dir, &["pr", "inbox", "filter", "list"]);
+    assert_eq!(listed_exit, 0, "{listed}");
+    let filters = listed["result"]["filters"].as_array().expect("filter array");
+    assert_eq!(filters.len(), 1);
+    assert_eq!(filters[0]["id"], id);
+    assert_eq!(filters[0]["name"], FILTER_NAME);
+    let (human_exit, human) = human_command(&data_dir, &["pr", "inbox", "filter", "list"]);
+    assert_eq!(human_exit, 0);
+    assert!(human.contains("Saved inbox filters"));
+    assert!(human.contains(FILTER_NAME));
+    let (deleted_exit, deleted) =
+        json_command(&data_dir, &["pr", "inbox", "filter", "delete", "--filter-id", id]);
+    assert_eq!(deleted_exit, 0, "{deleted}");
+    let (empty_exit, empty) = json_command(&data_dir, &["pr", "inbox", "filter", "list"]);
+    assert_eq!(empty_exit, 0);
+    assert_eq!(empty["result"]["filters"].as_array().expect("filter array").len(), 0);
+}
+
+#[test]
+fn empty_inbox_list_has_typed_page_and_human_table() {
+    let directory = tempfile::tempdir().expect("directory");
+    let data_dir = directory.path().join("app");
+    drop(store::open_app_sql_store(&data_dir).expect("store"));
+    let (json_exit, page) = json_command(&data_dir, &["pr", "inbox", "list", "--limit", "1"]);
+    assert_eq!(json_exit, 0, "{page}");
+    assert_eq!(page["result"]["bucket"], "authored");
+    assert_eq!(page["result"]["items"].as_array().expect("inbox items").len(), 0);
+    let (human_exit, human) = human_command(&data_dir, &["pr", "inbox", "list"]);
+    assert_eq!(human_exit, 0);
+    assert!(human.starts_with("Pull request inbox (0 of 0)\n"));
+    assert!(human.contains("NUMBER"));
+    let (sweep_exit, sweep) = json_command(&data_dir, &["pr", "inbox", "sweep"]);
+    assert_eq!(sweep_exit, 0, "{sweep}");
+    assert_eq!(sweep["result"]["changed"], false);
+    assert_eq!(sweep["result"]["accounts"].as_array().expect("sweep accounts").len(), 0);
+    let (poll_exit, poll) = json_command(&data_dir, &["pr", "inbox", "poll"]);
+    assert_eq!(poll_exit, 0, "{poll}");
+    assert_eq!(poll["result"]["changed"], false);
+    assert!(poll["result"]["nextPollAfterSeconds"].as_u64().expect("poll delay") > 0);
+}
+
+#[test]
+fn saved_views_order_deterministically_and_reject_cross_account_mutation() {
+    let directory = tempfile::tempdir().expect("directory");
+    let data_dir = directory.path().join("app");
+    let sql = store::open_app_sql_store(&data_dir).expect("store");
+    let first = account(&sql, ACCOUNT_ONE);
+    let second = account(&sql, ACCOUNT_TWO);
+    assert_ne!(first, second);
+    drop(sql);
+    let payload = view_input();
+    let (first_exit, first_created) = json_command(
+        &data_dir,
+        &["pr", "view", "upsert", "--provider-account-id", &first, "--payload", &payload],
+    );
+    assert_eq!(first_exit, 0, "{first_created}");
+    let first_view = first_created["result"]["id"].as_str().expect("first view id");
+    let (second_exit, second_created) = json_command(
+        &data_dir,
+        &["pr", "view", "upsert", "--provider-account-id", &second, "--payload", &payload],
+    );
+    assert_eq!(second_exit, 0, "{second_created}");
+    let second_view = second_created["result"]["id"].as_str().expect("second view id");
+    assert_ne!(first_view, second_view);
+    let (list_exit, first_list) =
+        json_command(&data_dir, &["pr", "view", "list", "--provider-account-id", &first]);
+    assert_eq!(list_exit, 0, "{first_list}");
+    let views = first_list["result"]["views"].as_array().expect("saved views");
+    assert!(views.len() >= 1);
+    assert!(views.iter().any(|view| view["id"] == first_view));
+    assert!(views.iter().all(|view| view["id"] != second_view));
+    let query = serde_json::to_string(&PrQuery::State(PrQueryState::Open)).expect("query payload");
+    let (preview_exit, preview) = json_command(
+        &data_dir,
+        &["pr", "view", "preview", "--provider-account-id", &first, "--query", &query],
+    );
+    assert_eq!(preview_exit, 0, "{preview}");
+    assert_eq!(preview["result"]["matched"], 0);
+    let (matches_exit, matches) = json_command(
+        &data_dir,
+        &["pr", "view", "matches", "--provider-account-id", &first, "--query", &query],
+    );
+    assert_eq!(matches_exit, 0, "{matches}");
+    assert_eq!(matches["result"]["rows"].as_array().expect("view matches").len(), 0);
+    let mut argv = vec![
+        OsString::from("pr"),
+        OsString::from("view"),
+        OsString::from("reorder"),
+        OsString::from("--provider-account-id"),
+        OsString::from(first.as_str()),
+    ];
+    for view in views.iter().rev() {
+        argv.push(OsString::from("--ordered-id"));
+        argv.push(OsString::from(view["id"].as_str().expect("saved view id")));
+    }
+    let reordered = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--json")
+        .args(&argv)
+        .env("GITVANE_DATA_DIR", &data_dir)
+        .output()
+        .expect("reorder output");
+    assert_eq!(reordered.status.code(), Some(0), "{}", String::from_utf8_lossy(&reordered.stdout));
+    let (relisted_exit, relisted) =
+        json_command(&data_dir, &["pr", "view", "list", "--provider-account-id", &first]);
+    assert_eq!(relisted_exit, 0, "{relisted}");
+    let ordered = relisted["result"]["views"].as_array().expect("reordered views");
+    assert_eq!(ordered.len(), views.len());
+    assert_eq!(
+        ordered.first().expect("first ordered")["id"],
+        views.last().expect("last original")["id"]
+    );
+    let (foreign_exit, foreign) = json_command(
+        &data_dir,
+        &["pr", "view", "delete", "--provider-account-id", &second, "--view-id", first_view],
+    );
+    assert_ne!(foreign_exit, 0, "{foreign}");
+    let (still_exit, still_list) =
+        json_command(&data_dir, &["pr", "view", "list", "--provider-account-id", &first]);
+    assert_eq!(still_exit, 0);
+    assert!(
+        still_list["result"]["views"]
+            .as_array()
+            .expect("saved views")
+            .iter()
+            .any(|view| view["id"] == first_view)
+    );
+}
+
+#[test]
+fn two_account_inbox_pages_keep_account_statuses_isolated() {
+    let directory = tempfile::tempdir().expect("directory");
+    let sql = store::open_app_sql_store(&directory.path().join("app")).expect("store");
+    let first = account(&sql, ACCOUNT_ONE);
+    let second = account(&sql, ACCOUNT_TWO);
+    assert_ne!(first, second);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let request = PrInboxListRequest {
+        bucket: PrInboxBucket::Authored,
+        filter: PrInboxFilter { query: None, include_drafts: true },
+        limit: 1,
+    };
+    let first_page = runtime
+        .block_on(gitvane_core::pull_request_inbox::list_pull_request_inbox_with(
+            &sql,
+            &[gitvane_core::provider_service::InboxAccountId {
+                connection_id: ACCOUNT_ONE.to_owned(),
+                provider_account_id: RecordId::parse(&first).expect("first account id"),
+            }],
+            &[],
+            request.clone(),
+            &providers::contract::time::SystemClock,
+        ))
+        .expect("first inbox page");
+    let second_page = runtime
+        .block_on(gitvane_core::pull_request_inbox::list_pull_request_inbox_with(
+            &sql,
+            &[gitvane_core::provider_service::InboxAccountId {
+                connection_id: ACCOUNT_TWO.to_owned(),
+                provider_account_id: RecordId::parse(&second).expect("second account id"),
+            }],
+            &[],
+            request,
+            &providers::contract::time::SystemClock,
+        ))
+        .expect("second inbox page");
+    assert_eq!(first_page.accounts.len(), gitvane_core::pull_request_inbox::PR_INBOX_BUCKETS.len());
+    assert_eq!(
+        second_page.accounts.len(),
+        gitvane_core::pull_request_inbox::PR_INBOX_BUCKETS.len()
+    );
+    assert!(first_page.accounts.iter().all(|status| {
+        status.provider_account_id.as_deref() == Some(first.as_str())
+            && status.connection_id == ACCOUNT_ONE
+    }));
+    assert!(second_page.accounts.iter().all(|status| {
+        status.provider_account_id.as_deref() == Some(second.as_str())
+            && status.connection_id == ACCOUNT_TWO
+    }));
+}
+
+#[test]
+fn repository_link_reports_two_account_ambiguity_in_json() {
+    let fixture = crate::common::repository();
+    fixture.repo.remote("origin", "https://github.com/owner/repo.git").expect("origin remote");
+    let data_dir = fixture.temp.path().join("app");
+    let sql = store::open_app_sql_store(&data_dir).expect("store");
+    let first = account(&sql, ACCOUNT_ONE);
+    let second = account(&sql, ACCOUNT_TWO);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    for (id, remote_account, remote_id) in
+        [(&first, ACCOUNT_ONE, "remote-one"), (&second, ACCOUNT_TWO, "remote-two")]
+    {
+        let registered = runtime
+            .block_on(
+                sql.register_pull_request_cache(store::PullRequestCacheRegistration {
+                    provider_kind: StoredProviderKind::GitHub,
+                    deployment: StoredDeployment::Cloud,
+                    host: ProviderHost::parse(PROVIDER_HOST).expect("provider host"),
+                    origin: PROVIDER_ORIGIN.to_owned(),
+                    remote_account_id: remote_account.to_owned(),
+                    credential_reference: CredentialReference::parse(&format!(
+                        "keychain:{PROVIDER_HOST}/{remote_account}"
+                    ))
+                    .expect("credential reference"),
+                    login: Some(remote_account.to_owned()),
+                    remote_repository_id: remote_id.to_owned(),
+                    display_name: "owner/repo".to_owned(),
+                    full_path: "owner/repo".to_owned(),
+                }),
+            )
+            .expect("provider repository");
+        assert_eq!(registered.account.id.as_str(), id);
+    }
+    drop(sql);
+    let repository = fixture.path.to_str().expect("repository path");
+    let (exit, link) = json_command(&data_dir, &["pr", "link", "resolve", "--repo", repository]);
+    assert_eq!(exit, 0, "{link}");
+    assert_eq!(link["result"]["resolution"]["kind"], "ambiguous");
+    let candidates =
+        link["result"]["resolution"]["candidates"].as_array().expect("ambiguous candidates");
+    assert_eq!(candidates.len(), 2);
+    assert!(
+        candidates
+            .iter()
+            .any(|candidate| candidate["providerAccountId"].as_str() == Some(first.as_str()))
+    );
+    assert!(
+        candidates
+            .iter()
+            .any(|candidate| candidate["providerAccountId"].as_str() == Some(second.as_str()))
+    );
+}
+
+#[test]
+fn local_link_lookup_reports_typed_unavailable_state() {
+    let fixture = crate::common::repository();
+    let data_dir = fixture.temp.path().join("app");
+    drop(store::open_app_sql_store(&data_dir).expect("store"));
+    let repository = fixture.path.to_str().expect("repository path");
+    let missing = RecordId::generate().expect("missing repository id");
+    let (exit, result) = json_command(
+        &data_dir,
+        &["pr", "link", "local", "--local-repository-id", missing.as_str(), "--repo", repository],
+    );
+    assert_eq!(exit, 0, "{result}");
+    assert_eq!(result["result"]["kind"], "unavailable");
+    assert_eq!(result["result"]["reason"], "local repository is not recorded");
+    let (remote_exit, remote) = json_command(
+        &data_dir,
+        &["pr", "link", "local", "--remote-url", "https://github.com/owner/repo.git"],
+    );
+    assert_eq!(remote_exit, 0, "{remote}");
+    assert_eq!(remote["result"]["kind"], "unconnectedHost");
+}
+
+type FakeFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, shared_errors::Error>> + Send + 'a>>;
+
+struct ScriptedInboxSource {
+    scope: providers::contract::identity::AccountScope,
+    pages:
+        Mutex<HashMap<PrInboxBucket, VecDeque<providers::contract::inbox::PullRequestInboxPage>>>,
+    signal: providers::transport::conditional::InboxSignalPoll,
+    committed: AtomicUsize,
+    cursors: Mutex<Vec<Option<String>>>,
+}
+
+impl ScriptedInboxSource {
+    fn new(remote_account: &str, signal: providers::contract::inbox::InboxSignal) -> Self {
+        let instance = providers::contract::identity::ProviderInstance::new(
+            providers::contract::identity::ProviderKind::GitHub,
+            providers::contract::identity::Deployment::Cloud,
+            providers::transport::origin::InstanceOrigin::parse("https://api.github.com")
+                .expect("API origin"),
+            providers::transport::origin::InstanceOrigin::parse("https://github.com")
+                .expect("web origin"),
+        );
+        let scope = providers::contract::identity::AccountScope::new(
+            instance,
+            providers::contract::identity::AccountId::new(remote_account).expect("account id"),
+        );
+        let validator = shared_types::pull_request_inbox::ConditionalValidatorRecord::new(
+            scope.id(),
+            format!("https://api.github.com/{remote_account}/notifications"),
+            Some("\"fixture-etag\"".to_owned()),
+            None,
+            1_700_000_000,
+        )
+        .expect("validator");
+        Self {
+            scope,
+            pages: Mutex::new(HashMap::new()),
+            signal: providers::transport::conditional::InboxSignalPoll {
+                signal,
+                pending: vec![providers::transport::conditional::ValidatorCapture::Stored(
+                    Box::new(validator),
+                )],
+            },
+            committed: AtomicUsize::new(0),
+            cursors: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn page(
+        &self,
+        bucket: PrInboxBucket,
+        number: u32,
+        next: Option<&str>,
+    ) -> providers::contract::inbox::PullRequestInboxPage {
+        let item = providers::contract::inbox::PullRequestInboxItem {
+            repository: providers::contract::inbox::InboxRepositoryRef::parse(
+                u64::from(number),
+                &format!("owner/repo-{number}"),
+            )
+            .expect("repository"),
+            item: providers::contract::sync::PullRequestSyncItem {
+                full_database_id: providers::contract::sync::FullDatabaseId::parse(
+                    &serde_json::json!(number),
+                )
+                .expect("request id"),
+                number,
+                title: format!("Pull request {number}"),
+                state: providers::contract::sync::PullRequestSyncState::Open,
+                head_oid: "a".repeat(40),
+                base_oid: Some("b".repeat(40)),
+                author: Some("reviewer".to_owned()),
+                review_decision: None,
+                labels: Vec::new(),
+                reviewers: None,
+                facts: Default::default(),
+                updated_at: providers::contract::time::Timestamp::from_epoch_seconds(1_700_000_000)
+                    .expect("update time"),
+            },
+            is_draft: false,
+        };
+        let next = next.map(|cursor| {
+            providers::contract::inbox::PullRequestInboxCursor::next(&self.scope, bucket, cursor)
+                .expect("next cursor")
+        });
+        providers::contract::inbox::PullRequestInboxPage::new(
+            vec![item],
+            next,
+            providers::transport::pagination::RateLimit::default(),
+        )
+        .expect("inbox page")
+    }
+
+    fn script(
+        &self,
+        bucket: PrInboxBucket,
+        page: providers::contract::inbox::PullRequestInboxPage,
+    ) {
+        self.pages.lock().expect("page lock").entry(bucket).or_default().push_back(page);
+    }
+}
+
+impl gitvane_core::pull_request_teams::TeamMembershipSource for ScriptedInboxSource {
+    fn viewer_teams(&self) -> FakeFuture<'_, shared_types::ViewerTeamsOutcome> {
+        Box::pin(async {
+            Ok(shared_types::ViewerTeamsOutcome::Available(shared_types::ViewerTeams::none()))
+        })
+    }
+}
+
+impl gitvane_core::pull_request_inbox::PullRequestInboxSource for ScriptedInboxSource {
+    fn scope(&self) -> &providers::contract::identity::AccountScope {
+        &self.scope
+    }
+
+    fn fetch_page(
+        &self,
+        bucket: PrInboxBucket,
+        cursor: providers::contract::inbox::PullRequestInboxCursor,
+    ) -> FakeFuture<
+        '_,
+        providers::contract::capability::CapabilityOutcome<
+            providers::contract::inbox::PullRequestInboxPage,
+        >,
+    > {
+        self.cursors.lock().expect("cursor lock").push(cursor.checkpoint().map(str::to_owned));
+        let page =
+            self.pages.lock().expect("page lock").get_mut(&bucket).and_then(VecDeque::pop_front);
+        Box::pin(async move {
+            let page = page.expect("scripted page");
+            Ok(providers::contract::capability::CapabilityOutcome::Available(page))
+        })
+    }
+
+    fn poll_signal(&self) -> FakeFuture<'_, providers::transport::conditional::InboxSignalPoll> {
+        let signal = self.signal.clone();
+        Box::pin(async move { Ok(signal) })
+    }
+
+    fn commit_signal(
+        &self,
+        _pending: &[providers::transport::conditional::ValidatorCapture],
+    ) -> Result<(), shared_errors::Error> {
+        self.committed.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+struct NoopInboxSink;
+
+impl gitvane_core::pull_request_inbox::PrInboxChangeSink for NoopInboxSink {
+    fn inbox_changed(
+        &self,
+        _event: shared_types::pull_request_inbox::PrInboxChangedEvent,
+    ) -> Result<(), shared_errors::Error> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn two_account_paged_sweep_and_poll_keep_validators_isolated() {
+    let directory = tempfile::tempdir().expect("directory");
+    let sql = store::open_app_sql_store(&directory.path().join("app")).expect("store");
+    let first = account_async(&sql, ACCOUNT_ONE).await;
+    let second = account_async(&sql, ACCOUNT_TWO).await;
+    let first_source = ScriptedInboxSource::new(
+        ACCOUNT_ONE,
+        providers::contract::inbox::InboxSignal::Changed { poll_interval: None },
+    );
+    let second_source = ScriptedInboxSource::new(
+        ACCOUNT_TWO,
+        providers::contract::inbox::InboxSignal::Unchanged { poll_interval: None },
+    );
+    first_source.script(
+        PrInboxBucket::Authored,
+        first_source.page(PrInboxBucket::Authored, 1, Some("second-page")),
+    );
+    first_source
+        .script(PrInboxBucket::Authored, first_source.page(PrInboxBucket::Authored, 2, None));
+    second_source
+        .script(PrInboxBucket::Authored, second_source.page(PrInboxBucket::Authored, 3, None));
+    for source in [&first_source, &second_source] {
+        source.script(
+            PrInboxBucket::ReviewRequested,
+            providers::contract::inbox::PullRequestInboxPage::new(
+                Vec::new(),
+                None,
+                providers::transport::pagination::RateLimit::default(),
+            )
+            .expect("review page"),
+        );
+    }
+    first_source.script(
+        PrInboxBucket::Authored,
+        providers::contract::inbox::PullRequestInboxPage::new(
+            Vec::new(),
+            None,
+            providers::transport::pagination::RateLimit::default(),
+        )
+        .expect("poll page"),
+    );
+    first_source.script(
+        PrInboxBucket::ReviewRequested,
+        providers::contract::inbox::PullRequestInboxPage::new(
+            Vec::new(),
+            None,
+            providers::transport::pagination::RateLimit::default(),
+        )
+        .expect("poll review page"),
+    );
+    let first_scope = first_source.scope.clone();
+    let second_scope = second_source.scope.clone();
+    let accounts = vec![
+        gitvane_core::pull_request_inbox::InboxAccount {
+            id: gitvane_core::provider_service::InboxAccountId {
+                connection_id: ACCOUNT_ONE.to_owned(),
+                provider_account_id: RecordId::parse(&first).expect("first id"),
+            },
+            source: Ok(first_source),
+        },
+        gitvane_core::pull_request_inbox::InboxAccount {
+            id: gitvane_core::provider_service::InboxAccountId {
+                connection_id: ACCOUNT_TWO.to_owned(),
+                provider_account_id: RecordId::parse(&second).expect("second id"),
+            },
+            source: Ok(second_source),
+        },
+    ];
+    let gate = gitvane_core::pull_request_inbox::PullRequestInboxGate::default();
+    let swept = gitvane_core::pull_request_inbox::sweep_pull_request_inbox_with(
+        &sql,
+        &gate,
+        &accounts,
+        &[],
+        &providers::contract::time::SystemClock,
+    )
+    .await
+    .expect("paged sweep");
+    assert!(swept.changed);
+    assert_eq!(swept.accounts.len(), 4);
+    let connected = accounts.iter().map(|account| account.id.clone()).collect::<Vec<_>>();
+    let page = gitvane_core::pull_request_inbox::list_pull_request_inbox_with(
+        &sql,
+        &connected,
+        &[],
+        PrInboxListRequest {
+            bucket: PrInboxBucket::Authored,
+            filter: PrInboxFilter { query: None, include_drafts: true },
+            limit: 1,
+        },
+        &providers::contract::time::SystemClock,
+    )
+    .await
+    .expect("bounded inbox page");
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.authored_count, 3);
+    assert!(page.truncated);
+    assert!(gitvane_cli::views::pr_inbox(&page).contains("Pull request"));
+    let first_cursors =
+        accounts[0].source.as_ref().expect("first source").cursors.lock().expect("cursors").clone();
+    assert_eq!(first_cursors[0], None);
+    assert_eq!(first_cursors[1].as_deref(), Some("second-page"));
+    let polled = gitvane_core::pull_request_inbox::poll_pull_request_inbox_with(
+        &sql,
+        &gate,
+        &accounts,
+        &NoopInboxSink,
+        &providers::contract::time::SystemClock,
+    )
+    .await
+    .expect("poll");
+    assert!(polled.changed);
+    assert_eq!(
+        accounts[0].source.as_ref().expect("first source").committed.load(Ordering::SeqCst),
+        1
+    );
+    assert_eq!(
+        accounts[1].source.as_ref().expect("second source").committed.load(Ordering::SeqCst),
+        0
+    );
+    assert_eq!(
+        sql.load_conditional_validators(first_scope.id()).await.expect("first validators").len(),
+        1
+    );
+    assert_eq!(
+        sql.load_conditional_validators(second_scope.id()).await.expect("second validators").len(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn stale_inbox_cursor_does_not_commit_or_persist_signal_validator() {
+    let directory = tempfile::tempdir().expect("directory");
+    let sql = store::open_app_sql_store(&directory.path().join("app")).expect("store");
+    let account_id = account_async(&sql, ACCOUNT_ONE).await;
+    let source = ScriptedInboxSource::new(
+        ACCOUNT_ONE,
+        providers::contract::inbox::InboxSignal::Changed { poll_interval: None },
+    );
+    let foreign = ScriptedInboxSource::new(
+        ACCOUNT_TWO,
+        providers::contract::inbox::InboxSignal::Unchanged { poll_interval: None },
+    );
+    let stale = providers::contract::inbox::PullRequestInboxCursor::next(
+        &foreign.scope,
+        PrInboxBucket::Authored,
+        "foreign-page",
+    )
+    .expect("foreign cursor");
+    source.script(
+        PrInboxBucket::Authored,
+        providers::contract::inbox::PullRequestInboxPage::new(
+            Vec::new(),
+            Some(stale),
+            providers::transport::pagination::RateLimit::default(),
+        )
+        .expect("stale page"),
+    );
+    source.script(
+        PrInboxBucket::ReviewRequested,
+        providers::contract::inbox::PullRequestInboxPage::new(
+            Vec::new(),
+            None,
+            providers::transport::pagination::RateLimit::default(),
+        )
+        .expect("review page"),
+    );
+    let scope_id = source.scope.id();
+    let accounts = vec![gitvane_core::pull_request_inbox::InboxAccount {
+        id: gitvane_core::provider_service::InboxAccountId {
+            connection_id: ACCOUNT_ONE.to_owned(),
+            provider_account_id: RecordId::parse(&account_id).expect("account id"),
+        },
+        source: Ok(source),
+    }];
+    let gate = gitvane_core::pull_request_inbox::PullRequestInboxGate::default();
+    gitvane_core::pull_request_inbox::poll_pull_request_inbox_with(
+        &sql,
+        &gate,
+        &accounts,
+        &NoopInboxSink,
+        &providers::contract::time::SystemClock,
+    )
+    .await
+    .expect("poll with stale cursor");
+    assert_eq!(accounts[0].source.as_ref().expect("source").committed.load(Ordering::SeqCst), 0);
+    assert_eq!(sql.load_conditional_validators(scope_id).await.expect("validators").len(), 0);
+}

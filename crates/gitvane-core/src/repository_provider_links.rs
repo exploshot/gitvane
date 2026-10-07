@@ -4,6 +4,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use providers::contract::identity;
 use serde::Serialize;
 use shared_errors::{Error, PullRequestStartRejection};
 use shared_types::provider::ProviderRepository;
@@ -38,6 +39,17 @@ const REVIEW_TAB_STALE_LINK_CHANGED: &str = "stale repository provider link chan
 const MALFORMED_PROVIDER_ORIGIN: &str = "stored provider origin is malformed";
 const DEFAULT_SSH_PORT: u16 = 22;
 const DEFAULT_HTTPS_PORT: u16 = 443;
+const LOCAL_REPOSITORY_NOT_FOUND: &str = "local repository is not recorded";
+const LOCAL_REPOSITORY_NOT_ADMITTED: &str = "local repository has no admitted worktree";
+const REMOTE_BRANCH_REVIEW_REPOSITORY_CHANGED: &str =
+    "remote branch review repository identity changed during inspection";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum LocalRepositoryIdResolution {
+    Resolved { repo_path: String },
+    Unavailable { reason: &'static str },
+}
 
 fn remote_matches_repository(
     remote: &RemoteRepositoryIdentitySnapshot,
@@ -152,6 +164,270 @@ pub trait PullRequestStartSource<E>: RemoteBranchReviewSource<E> {
         target: &'a RemoteBranchReviewProviderTarget,
         source_branch: &'a str,
     ) -> ReviewFuture<'a, String, E>;
+}
+
+pub fn snapshot_remote_branch_review_at(
+    canonical_git_dir: &Path,
+    remote_ref_name: String,
+) -> Result<RemoteBranchReviewSnapshotOutcome, Error> {
+    let canonical_git_dir = canonical_git_dir
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })?;
+    let snapshot =
+        git_engine::capture_remote_tracking_snapshot(canonical_git_dir, &remote_ref_name)?;
+    Ok(match snapshot {
+        git_engine::RemoteTrackingSnapshotOutcome::Snapshot(snapshot) => {
+            RemoteBranchReviewSnapshotOutcome::Snapshot(RemoteBranchReviewSnapshot {
+                canonical_git_dir: canonical_git_dir.to_string(),
+                remote_ref_name: snapshot.remote_ref_name,
+                remote_url: snapshot.sanitized_remote_url,
+                source_branch: snapshot.source_branch,
+                observed_oid: snapshot.observed_oid,
+            })
+        }
+        git_engine::RemoteTrackingSnapshotOutcome::InvalidReference => {
+            RemoteBranchReviewSnapshotOutcome::Unavailable(
+                RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
+            )
+        }
+        git_engine::RemoteTrackingSnapshotOutcome::MissingRemote => {
+            RemoteBranchReviewSnapshotOutcome::Unavailable(
+                RemoteBranchReviewUnavailableReason::MissingSelectedRemote,
+            )
+        }
+    })
+}
+
+pub async fn resolve_remote_branch_review_provider_target(
+    store: &store::SqlStore,
+    provider: &crate::provider_service::ProviderService,
+    snapshot: &RemoteBranchReviewSnapshot,
+) -> Result<Result<RemoteBranchReviewProviderTarget, RemoteBranchReviewUnavailableReason>, Error> {
+    let remote_identity = match providers::parse_remote_repository_identity(&snapshot.remote_url) {
+        Ok(identity) => identity,
+        Err(_) => return Ok(Err(RemoteBranchReviewUnavailableReason::UnrecognizedSelectedRemote)),
+    };
+    let accounts = provider.registered_inbox_accounts().await?;
+    resolve_remote_branch_review_provider_target_with_accounts(
+        store,
+        provider,
+        snapshot,
+        remote_identity,
+        accounts,
+    )
+    .await
+}
+
+pub async fn resolve_remote_branch_review_provider_target_with_accounts(
+    store: &store::SqlStore,
+    provider: &crate::provider_service::ProviderService,
+    snapshot: &RemoteBranchReviewSnapshot,
+    remote_identity: providers::RemoteRepositoryIdentity,
+    accounts: Vec<crate::provider_service::InboxAccountId>,
+) -> Result<Result<RemoteBranchReviewProviderTarget, RemoteBranchReviewUnavailableReason>, Error> {
+    let host = store::ProviderHost::parse(remote_identity.host())?;
+    let mut matching_accounts = Vec::new();
+    for account in accounts {
+        let identity =
+            match provider.registered_connected_account_identity(&account.connection_id).await {
+                Ok(identity) => identity,
+                Err(Error::Validation { reason })
+                    if reason == crate::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+        if identity.0.host != host {
+            continue;
+        }
+        let Some(stored) = store.find_provider_account(identity.1.clone()).await? else {
+            continue;
+        };
+        if stored.provider_kind != identity.0.provider_kind
+            || stored.deployment != identity.0.deployment
+            || stored.host != identity.0.host
+            || stored.remote_account_id != identity.0.remote_account_id
+        {
+            continue;
+        }
+        matching_accounts.push((account.connection_id, stored));
+    }
+    if matching_accounts.is_empty() {
+        return Ok(Err(RemoteBranchReviewUnavailableReason::DisconnectedAccount));
+    }
+    if matching_accounts.len() != 1 {
+        return Ok(Err(RemoteBranchReviewUnavailableReason::AmbiguousProviderRepository));
+    }
+    let (connection_id, account) = matching_accounts.remove(0);
+    let full_path = remote_identity.full_path();
+    let Some(repository) =
+        store.find_provider_repository_by_full_path(account.id.clone(), full_path.clone()).await?
+    else {
+        return Ok(Err(RemoteBranchReviewUnavailableReason::ProviderRepositoryNotCached));
+    };
+    let local = store::LocalDirectoryPath::parse(&snapshot.canonical_git_dir)?;
+    let Some(local) = store.find_repository_by_canonical_git_dir(local).await? else {
+        return Ok(Err(RemoteBranchReviewUnavailableReason::RepositoryNotLinked));
+    };
+    let link =
+        store.find_repository_provider_link_by_provider_repository(repository.id.clone()).await?;
+    if !matches!(link, Some(link) if link.local_repository_id == local.id) {
+        return Ok(Err(RemoteBranchReviewUnavailableReason::RepositoryNotLinked));
+    }
+    Ok(Ok(RemoteBranchReviewProviderTarget {
+        provider_account_id: account.id,
+        repository: ProviderRepository {
+            connection_id,
+            remote_id: repository.remote_repository_id,
+            full_path,
+            web_url: String::new(),
+            can_write: false,
+        },
+    }))
+}
+
+pub async fn start_pull_request_url_for_target(
+    provider: &crate::provider_service::ProviderService,
+    target: &RemoteBranchReviewProviderTarget,
+    source_branch: &str,
+) -> Result<String, Error> {
+    let connection = provider.connection(&target.repository.connection_id).await.map_err(
+        |error| match error {
+            Error::Validation { reason }
+                if reason == crate::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED =>
+            {
+                Error::PullRequestStart { reason: PullRequestStartRejection::DisconnectedAccount }
+            }
+            other => other,
+        },
+    )?;
+    let scope = connection.adapter.scope();
+    let locator = identity::RepositoryLocator::parse(&target.repository.full_path)?;
+    let detail = connection.adapter.repository(&locator).await?;
+    if detail.remote_id.as_str() != target.repository.remote_id
+        || detail.full_path != target.repository.full_path
+    {
+        return Err(Error::PullRequestStart { reason: PullRequestStartRejection::RemoteNotLinked });
+    }
+    let url = providers::pull_request_start::new_change_request_url(
+        scope.instance().kind(),
+        scope.instance().deployment(),
+        scope.instance().web_origin(),
+        &detail.full_path,
+        detail.default_branch.as_deref(),
+        source_branch,
+    )?;
+    crate::provider_commands::validate_change_request_browser_url(
+        scope.instance().web_origin(),
+        &url,
+    )
+}
+
+pub struct LocalRemoteBranchReviewSource<'a> {
+    pub store: &'a store::SqlStore,
+    pub provider: &'a crate::provider_service::ProviderService,
+    pub canonical_git_dir: &'a Path,
+}
+
+impl RemoteBranchReviewSource<Error> for LocalRemoteBranchReviewSource<'_> {
+    fn snapshot(
+        &self,
+        repo_path: String,
+        remote_ref_name: String,
+    ) -> ReviewFuture<'_, RemoteBranchReviewSnapshotOutcome, Error> {
+        Box::pin(async move {
+            let metadata = git_engine::repository_metadata(&repo_path)?;
+            if metadata.common() != self.canonical_git_dir {
+                return Err(Error::Validation {
+                    reason: REMOTE_BRANCH_REVIEW_REPOSITORY_CHANGED.to_string(),
+                });
+            }
+            snapshot_remote_branch_review_at(self.canonical_git_dir, remote_ref_name)
+        })
+    }
+
+    fn target<'a>(
+        &'a self,
+        snapshot: &'a RemoteBranchReviewSnapshot,
+    ) -> ReviewFuture<
+        'a,
+        Result<RemoteBranchReviewProviderTarget, RemoteBranchReviewUnavailableReason>,
+        Error,
+    > {
+        Box::pin(resolve_remote_branch_review_provider_target(self.store, self.provider, snapshot))
+    }
+
+    fn resolve_live<'a>(
+        &'a self,
+        target: &'a RemoteBranchReviewProviderTarget,
+        source_branch: &'a str,
+        observed_oid: &'a str,
+    ) -> ReviewFuture<'a, ResolveRemoteBranchReviewResolution, Error> {
+        Box::pin(self.provider.resolve_live_remote_branch_review(
+            &target.provider_account_id,
+            target.repository.clone(),
+            source_branch,
+            observed_oid,
+        ))
+    }
+
+    fn account_connected<'a>(
+        &'a self,
+        target: &'a RemoteBranchReviewProviderTarget,
+    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+        Box::pin(async move {
+            self.provider
+                .require_connection_registered_account(
+                    &target.repository.connection_id,
+                    &target.provider_account_id,
+                )
+                .await
+                .is_ok()
+        })
+    }
+}
+
+impl PullRequestStartSource<Error> for LocalRemoteBranchReviewSource<'_> {
+    fn start_url<'a>(
+        &'a self,
+        target: &'a RemoteBranchReviewProviderTarget,
+        source_branch: &'a str,
+    ) -> ReviewFuture<'a, String, Error> {
+        Box::pin(start_pull_request_url_for_target(self.provider, target, source_branch))
+    }
+}
+
+pub async fn resolve_remote_branch_review_for_local(
+    store: &store::SqlStore,
+    provider: &crate::provider_service::ProviderService,
+    canonical_git_dir: &Path,
+    request: ResolveRemoteBranchReviewRequest,
+) -> Result<ResolveRemoteBranchReviewResolution, Error> {
+    let source = LocalRemoteBranchReviewSource { store, provider, canonical_git_dir };
+    let first = source.snapshot(request.repo_path.clone(), request.remote_ref_name.clone()).await?;
+    resolve_remote_branch_review_impl(&source, request, first).await
+}
+
+pub async fn start_pull_request_url_for_local(
+    store: &store::SqlStore,
+    provider: &crate::provider_service::ProviderService,
+    canonical_git_dir: &Path,
+    request: ResolveRemoteBranchReviewRequest,
+) -> Result<String, Error> {
+    let source = LocalRemoteBranchReviewSource { store, provider, canonical_git_dir };
+    let first = source.snapshot(request.repo_path.clone(), request.remote_ref_name.clone()).await?;
+    start_pull_request_url_impl(&source, request, first).await
+}
+
+pub async fn check_start_pull_request_for_local(
+    store: &store::SqlStore,
+    provider: &crate::provider_service::ProviderService,
+    canonical_git_dir: &Path,
+    request: ResolveRemoteBranchReviewRequest,
+) -> Result<(), Error> {
+    start_pull_request_url_for_local(store, provider, canonical_git_dir, request).await?;
+    Ok(())
 }
 
 fn start_refused<E: From<Error>>(reason: PullRequestStartRejection) -> E {
@@ -308,6 +584,43 @@ pub fn repository_link_discovery(
     let remotes = git_engine::list_remotes(&repo_path)?;
     let (identities, failures) = partition_remote_identities(&remotes);
     Ok(RepositoryLinkDiscovery { canonical_git_dir, identities, failures })
+}
+
+pub async fn resolve_forward_link_for_local(
+    store: &store::SqlStore,
+    repo_path: &Path,
+    canonical_git_dir: &Path,
+) -> Result<ForwardRepositoryLinkOutcome, Error> {
+    let discovery = repository_link_discovery(repo_path, canonical_git_dir)?;
+    resolve_forward_link(store, discovery).await
+}
+
+pub async fn resolve_reverse_link_for_remote_url(
+    store: &store::SqlStore,
+    remote_url: &str,
+) -> Result<ReverseRepositoryLinkResolution, Error> {
+    let identity = providers::parse_remote_repository_identity(remote_url)?;
+    let host = store::ProviderHost::parse(identity.host())?;
+    resolve_reverse_link(store, host, identity.port(), identity.is_ssh(), identity.full_path())
+        .await
+}
+
+pub async fn resolve_local_repository_id_with_admission<A: ReviewTabRepositoryAdmission>(
+    store: &store::SqlStore,
+    local_repository_id: &str,
+    admission: &A,
+) -> Result<LocalRepositoryIdResolution, Error> {
+    let id = store::RecordId::parse(local_repository_id)?;
+    let Some(repository) = store.find_repository(id).await? else {
+        return Ok(LocalRepositoryIdResolution::Unavailable { reason: LOCAL_REPOSITORY_NOT_FOUND });
+    };
+    let Some(repo_path) = admission.worktree(Path::new(repository.canonical_git_dir.as_str()))?
+    else {
+        return Ok(LocalRepositoryIdResolution::Unavailable {
+            reason: LOCAL_REPOSITORY_NOT_ADMITTED,
+        });
+    };
+    Ok(LocalRepositoryIdResolution::Resolved { repo_path })
 }
 
 fn now_unix_seconds() -> shared_errors::Result<i64> {

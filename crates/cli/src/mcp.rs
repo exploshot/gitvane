@@ -57,6 +57,14 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
 ];
 const GRANTED_PROVIDER_TOOLS: &[&str] =
     &["account.provider.map", "issue.provider.list", "issue.provider.show"];
+const REMOTE_PR_HIDDEN_TOOLS: &[&str] = &[
+    "pr.inbox.filter.list",
+    "pr.inbox.filter.upsert",
+    "pr.inbox.filter.delete",
+    "pr.link.local",
+    "pr.link.branch",
+    "pr.start-check",
+];
 const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.bindings",
     "issue.tracker.preview",
@@ -170,6 +178,7 @@ fn collect_tools(
                 let name = path.join(".");
                 if !OPERATOR_ONLY_TOOLS.contains(&name.as_str())
                     && (!LOCAL_TRACKER_TOOLS.contains(&name.as_str()) || global.remote.is_none())
+                    && (!REMOTE_PR_HIDDEN_TOOLS.contains(&name.as_str()) || global.remote.is_none())
                     && (!GRANTED_PROVIDER_TOOLS.contains(&name.as_str())
                         || (global.remote.is_some() && global.grant.is_some()))
                 {
@@ -900,10 +909,17 @@ async fn run_tool(
 }
 
 async fn run_contained(
-    command: Command,
+    mut command: Command,
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
+    if let Command::Pr { command: pr_command } = &mut command
+        && pr_command.needs_mcp_account_scope()
+        && global.remote.is_some()
+    {
+        let granted_id = granted_pr_account_id(global).await?;
+        pr_command.enforce_mcp_account_scope(&granted_id)?;
+    }
     if let Command::Account {
         command:
             AccountCommand::Provider {
@@ -931,6 +947,37 @@ async fn run_contained(
         lease,
     )
     .await
+}
+
+async fn granted_pr_account_id(global: &GlobalArgs) -> Result<String, Failure> {
+    let target = Target::open(global).await?;
+    let remotes = match target.read(ReadOperation::Remotes {}).await {
+        Ok(ReadResult::Remotes(remotes)) => Ok(remotes),
+        Ok(_) => Err(Error::ProviderRepositoryNotAdmitted {
+            repository: global
+                .grant
+                .clone()
+                .ok_or_else(|| Error::Validation { reason: GLOBAL_OVERRIDE.to_owned() })?,
+        }
+        .into()),
+        Err(error) => Err(error),
+    };
+    let remotes = Failure::settle(remotes, target.close().await)?;
+    let sql = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
+    let link = gitvane_core::repository_provider_links::resolve_remote_forward_link(&sql, &remotes)
+        .await?;
+    match link.resolution {
+        shared_types::ForwardRepositoryLinkResolution::Resolved { repository } => {
+            Ok(repository.provider_account_id)
+        }
+        _ => Err(Error::ProviderRepositoryNotAdmitted {
+            repository: global
+                .grant
+                .clone()
+                .ok_or_else(|| Error::Validation { reason: GLOBAL_OVERRIDE.to_owned() })?,
+        }
+        .into()),
+    }
 }
 
 async fn admit_provider_issue(

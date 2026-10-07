@@ -3,10 +3,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use gitvane_core::provider_commands::ProviderCommandConnection;
-use providers::contract::identity;
-use shared_errors::{Error, PullRequestStartRejection};
-use shared_types::provider::ProviderRepository;
+use shared_errors::Error;
 use shared_types::{
     ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution,
     RemoteBranchReviewUnavailableReason, RepositoryEndpoint, ResolveRemoteBranchReviewRequest,
@@ -33,8 +30,6 @@ type RemoteBranchReviewSnapshot =
 type RemoteBranchReviewSnapshotOutcome =
     gitvane_core::repository_provider_links::RemoteBranchReviewSnapshotOutcome;
 
-const LOCAL_REPOSITORY_NOT_FOUND: &str = "local repository is not recorded";
-const LOCAL_REPOSITORY_NOT_ADMITTED: &str = "local repository has no admitted worktree";
 const REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED: &str =
     "review tab repository identity changed during inspection";
 
@@ -171,15 +166,9 @@ pub async fn resolve_local_repository_for_provider_remote(
     remote_url: String,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<ReverseRepositoryLinkResolution, IpcError> {
-    let identity =
-        providers::parse_remote_repository_identity(&remote_url).map_err(IpcError::from)?;
-    let host = store::ProviderHost::parse(identity.host()).map_err(IpcError::from)?;
-    gitvane_core::repository_provider_links::resolve_reverse_link(
+    gitvane_core::repository_provider_links::resolve_reverse_link_for_remote_url(
         store.inner(),
-        host,
-        identity.port(),
-        identity.is_ssh(),
-        identity.full_path(),
+        &remote_url,
     )
     .await
     .map_err(IpcError::from)
@@ -189,21 +178,21 @@ pub async fn resolve_local_repository_id_impl(
     store: &store::SqlStore,
     local_repository_id: String,
 ) -> Result<String, IpcError> {
-    let id = store::RecordId::parse(&local_repository_id).map_err(IpcError::from)?;
-    let repository = store
-        .find_repository(id)
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::not_found(LOCAL_REPOSITORY_NOT_FOUND))?;
-    let root =
-        admitted_worktree_for_common_directory(Path::new(repository.canonical_git_dir.as_str()))
-            .map_err(|error| match error {
-                Error::RepositoryNotInSession { .. } => {
-                    IpcError::not_found(LOCAL_REPOSITORY_NOT_ADMITTED)
-                }
-                other => IpcError::from(other),
-            })?;
-    repository_path_str(&root).map(str::to_string).map_err(IpcError::from)
+    match gitvane_core::repository_provider_links::resolve_local_repository_id_with_admission(
+        store,
+        &local_repository_id,
+        &ReviewTabAdmission,
+    )
+    .await
+    .map_err(IpcError::from)?
+    {
+        gitvane_core::repository_provider_links::LocalRepositoryIdResolution::Resolved {
+            repo_path,
+        } => Ok(repo_path),
+        gitvane_core::repository_provider_links::LocalRepositoryIdResolution::Unavailable {
+            reason,
+        } => Err(IpcError::not_found(reason)),
+    }
 }
 
 #[tauri::command]
@@ -229,30 +218,10 @@ fn snapshot_remote_branch_review_at(
     canonical_git_dir: std::path::PathBuf,
     remote_ref_name: String,
 ) -> shared_errors::Result<RemoteBranchReviewSnapshotOutcome> {
-    let canonical_git_dir = repository_path_str(&canonical_git_dir)?;
-    let snapshot =
-        git_engine::capture_remote_tracking_snapshot(canonical_git_dir, &remote_ref_name)?;
-    Ok(match snapshot {
-        git_engine::RemoteTrackingSnapshotOutcome::Snapshot(snapshot) => {
-            RemoteBranchReviewSnapshotOutcome::Snapshot(RemoteBranchReviewSnapshot {
-                canonical_git_dir: canonical_git_dir.to_string(),
-                remote_ref_name: snapshot.remote_ref_name,
-                remote_url: snapshot.sanitized_remote_url,
-                source_branch: snapshot.source_branch,
-                observed_oid: snapshot.observed_oid,
-            })
-        }
-        git_engine::RemoteTrackingSnapshotOutcome::InvalidReference => {
-            RemoteBranchReviewSnapshotOutcome::Unavailable(
-                RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
-            )
-        }
-        git_engine::RemoteTrackingSnapshotOutcome::MissingRemote => {
-            RemoteBranchReviewSnapshotOutcome::Unavailable(
-                RemoteBranchReviewUnavailableReason::MissingSelectedRemote,
-            )
-        }
-    })
+    gitvane_core::repository_provider_links::snapshot_remote_branch_review_at(
+        &canonical_git_dir,
+        remote_ref_name,
+    )
 }
 
 async fn resolve_remote_branch_review_provider_target(
@@ -284,74 +253,15 @@ async fn resolve_remote_branch_review_provider_target_with_accounts(
     accounts: Vec<crate::pull_request_inbox_commands::InboxAccountId>,
 ) -> Result<Result<RemoteBranchReviewProviderTarget, RemoteBranchReviewUnavailableReason>, IpcError>
 {
-    let host = store::ProviderHost::parse(remote_identity.host()).map_err(IpcError::from)?;
-    let mut matching_accounts = Vec::new();
-    for account in accounts {
-        let identity =
-            match provider.registered_connected_account_identity(&account.connection_id).await {
-                Ok(identity) => identity,
-                Err(shared_errors::Error::Validation { reason })
-                    if reason == crate::provider_commands::PROVIDER_ACCOUNT_NOT_CONNECTED =>
-                {
-                    continue;
-                }
-                Err(error) => return Err(IpcError::from(error)),
-            };
-        if identity.0.host != host {
-            continue;
-        }
-        let stored =
-            store.find_provider_account(identity.1.clone()).await.map_err(IpcError::from)?;
-        let Some(stored) = stored else {
-            continue;
-        };
-        if stored.provider_kind != identity.0.provider_kind
-            || stored.deployment != identity.0.deployment
-            || stored.host != identity.0.host
-            || stored.remote_account_id != identity.0.remote_account_id
-        {
-            continue;
-        }
-        matching_accounts.push((account.connection_id, stored));
-    }
-    if matching_accounts.is_empty() {
-        return Ok(Err(RemoteBranchReviewUnavailableReason::DisconnectedAccount));
-    }
-    if matching_accounts.len() != 1 {
-        return Ok(Err(RemoteBranchReviewUnavailableReason::AmbiguousProviderRepository));
-    }
-    let (connection_id, account) = matching_accounts.remove(0);
-    let full_path = remote_identity.full_path();
-    let repository = store
-        .find_provider_repository_by_full_path(account.id.clone(), full_path.clone())
-        .await
-        .map_err(IpcError::from)?;
-    let Some(repository) = repository else {
-        return Ok(Err(RemoteBranchReviewUnavailableReason::ProviderRepositoryNotCached));
-    };
-    let local =
-        store::LocalDirectoryPath::parse(&snapshot.canonical_git_dir).map_err(IpcError::from)?;
-    let local = store.find_repository_by_canonical_git_dir(local).await.map_err(IpcError::from)?;
-    let Some(local) = local else {
-        return Ok(Err(RemoteBranchReviewUnavailableReason::RepositoryNotLinked));
-    };
-    let link = store
-        .find_repository_provider_link_by_provider_repository(repository.id.clone())
-        .await
-        .map_err(IpcError::from)?;
-    if !matches!(link, Some(link) if link.local_repository_id == local.id) {
-        return Ok(Err(RemoteBranchReviewUnavailableReason::RepositoryNotLinked));
-    }
-    Ok(Ok(RemoteBranchReviewProviderTarget {
-        provider_account_id: account.id,
-        repository: ProviderRepository {
-            connection_id,
-            remote_id: repository.remote_repository_id,
-            full_path,
-            web_url: String::new(),
-            can_write: false,
-        },
-    }))
+    gitvane_core::repository_provider_links::resolve_remote_branch_review_provider_target_with_accounts(
+        store,
+        provider,
+        snapshot,
+        remote_identity,
+        accounts,
+    )
+    .await
+    .map_err(IpcError::from)
 }
 
 struct RemoteBranchReviewServices<'a> {
@@ -433,33 +343,12 @@ impl gitvane_core::repository_provider_links::PullRequestStartSource<IpcError>
         source_branch: &'a str,
     ) -> gitvane_core::repository_provider_links::ReviewFuture<'a, String, IpcError> {
         Box::pin(async move {
-            let connection = self
-                .provider
-                .connection(&target.repository.connection_id)
-                .await
-                .map_err(start_connection_error)?;
-            let scope = connection.scope();
-            let locator = identity::RepositoryLocator::parse(&target.repository.full_path)
-                .map_err(IpcError::from)?;
-            let detail = connection.repository(&locator).await.map_err(IpcError::from)?;
-            if detail.remote_id.as_str() != target.repository.remote_id
-                || detail.full_path != target.repository.full_path
-            {
-                return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
-            }
-            let url = providers::pull_request_start::new_change_request_url(
-                scope.instance().kind(),
-                scope.instance().deployment(),
-                scope.instance().web_origin(),
-                &detail.full_path,
-                detail.default_branch.as_deref(),
+            gitvane_core::repository_provider_links::start_pull_request_url_for_target(
+                self.provider,
+                target,
                 source_branch,
             )
-            .map_err(IpcError::from)?;
-            gitvane_core::provider_commands::validate_change_request_browser_url(
-                scope.instance().web_origin(),
-                &url,
-            )
+            .await
             .map_err(IpcError::from)
         })
     }
@@ -479,21 +368,6 @@ pub async fn resolve_remote_branch_review_impl(
         first,
     )
     .await
-}
-
-fn start_refused(reason: PullRequestStartRejection) -> IpcError {
-    IpcError::from(Error::PullRequestStart { reason })
-}
-
-pub fn start_connection_error(error: Error) -> IpcError {
-    match error {
-        Error::Validation { reason }
-            if reason == crate::provider_commands::PROVIDER_ACCOUNT_NOT_CONNECTED =>
-        {
-            start_refused(PullRequestStartRejection::DisconnectedAccount)
-        }
-        error => IpcError::from(error),
-    }
 }
 
 pub async fn start_pull_request_url_impl(

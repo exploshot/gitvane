@@ -1,0 +1,802 @@
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use providers::contract::{
+    capability::CapabilityOutcome,
+    identity::{AccountScope, ProviderKind},
+    inbox::{InboxSignal, PullRequestInboxCursor, PullRequestInboxItem, PullRequestInboxPage},
+    time::Clock,
+};
+use providers::transport::conditional::{InboxSignalPoll, ValidatorCapture};
+use shared_errors::Error;
+use shared_types::pull_request_inbox::{
+    MIN_PR_INBOX_LIST_LIMIT, PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket,
+    PrInboxChangedEvent, PrInboxFilter, PrInboxListRequest, PrInboxPage, PrInboxPollOutcome,
+    PrInboxProviderFailure, PrInboxRow, PrInboxStaleReason, PrInboxSyncSummary,
+};
+use shared_types::{PrTeamMembershipStatus, PrTeamMembershipUnavailableReason};
+use workspace_runtime::pull_request_inbox_sweep::{
+    self, InboxFetch, InboxPage, InboxPageSource, InboxSweepAccount,
+};
+
+use crate::inbox_filters::validated_query;
+use crate::pr_fact_refresh::FactRefreshEmitter;
+use crate::provider_service::{Connection, ProviderService};
+use crate::pull_request_sync::{
+    classify_error_to_sync_failure, map_observation, partial_sync_in_progress,
+};
+use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
+use crate::pull_requests::normalize_pull_request;
+
+pub const MIN_PR_INBOX_POLL_SECONDS: u32 = 60;
+pub const PR_INBOX_FALLBACK_SWEEP_SECONDS: i64 = 300;
+pub use workspace_runtime::pull_request_inbox_sweep::{PR_INBOX_BUCKETS, PullRequestInboxGate};
+
+const INBOX_STATE_TABLE: &str = "pull_request_inbox_state";
+const DERIVE_INBOX_STATE_OPERATION: &str = "derive_pr_inbox_account_state";
+const FAILED_STATE_WITHOUT_REASON: &str = "failed inbox state missing failure reason";
+const UNLISTED_INBOX_ACCOUNT: &str = "inbox row belongs to an account that was not requested";
+const MISSING_NEXT_CHECKPOINT: &str = "pull request inbox next cursor carries no checkpoint";
+const POLL_INTERVAL_UNREPRESENTABLE: &str = "provider poll interval is unrepresentable as u32";
+const POLL_SCHEDULE_UNREPRESENTABLE: &str = "provider poll schedule is unrepresentable";
+const INBOX_ACCOUNT_NOT_CONNECTED: &str = "inbox account is not connected";
+
+type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
+
+pub use crate::provider_service::{InboxAccountId, ReconnectAccount};
+
+pub struct InboxAccount<S> {
+    pub id: InboxAccountId,
+    pub source: Result<S, Error>,
+}
+
+pub trait PullRequestInboxSource: TeamMembershipSource + Send + Sync {
+    fn scope(&self) -> &AccountScope;
+
+    fn fetch_page(
+        &self,
+        bucket: PrInboxBucket,
+        cursor: PullRequestInboxCursor,
+    ) -> SourceFuture<'_, CapabilityOutcome<PullRequestInboxPage>>;
+
+    fn poll_signal(&self) -> SourceFuture<'_, InboxSignalPoll>;
+
+    fn commit_signal(&self, pending: &[ValidatorCapture]) -> Result<(), Error>;
+}
+
+pub struct ConnectionInboxSource {
+    connection: Arc<Connection>,
+}
+
+impl ConnectionInboxSource {
+    pub fn new(connection: Arc<Connection>) -> Self {
+        Self { connection }
+    }
+}
+
+impl TeamMembershipSource for ConnectionInboxSource {
+    fn viewer_teams(&self) -> SourceFuture<'_, shared_types::ViewerTeamsOutcome> {
+        Box::pin(self.connection.adapter.viewer_teams())
+    }
+}
+
+impl PullRequestInboxSource for ConnectionInboxSource {
+    fn scope(&self) -> &AccountScope {
+        self.connection.adapter.scope()
+    }
+
+    fn fetch_page(
+        &self,
+        bucket: PrInboxBucket,
+        cursor: PullRequestInboxCursor,
+    ) -> SourceFuture<'_, CapabilityOutcome<PullRequestInboxPage>> {
+        Box::pin(self.connection.adapter.list_pull_request_inbox_page(bucket, cursor))
+    }
+
+    fn poll_signal(&self) -> SourceFuture<'_, InboxSignalPoll> {
+        Box::pin(self.connection.adapter.poll_inbox_signal())
+    }
+
+    fn commit_signal(&self, pending: &[ValidatorCapture]) -> Result<(), Error> {
+        self.connection.adapter.commit_inbox_signal(pending)
+    }
+}
+
+pub trait PrInboxChangeSink: Send + Sync {
+    fn inbox_changed(&self, event: PrInboxChangedEvent) -> Result<(), Error>;
+}
+
+struct AccountPoll {
+    changed: bool,
+    poll_interval: Option<Duration>,
+}
+
+fn settled(status: store::PullRequestInboxStatus) -> bool {
+    matches!(
+        status,
+        store::PullRequestInboxStatus::Complete | store::PullRequestInboxStatus::Truncated
+    )
+}
+
+fn every_bucket_filter() -> PrInboxFilter {
+    PrInboxFilter { query: None, include_drafts: true }
+}
+
+fn observation(item: PullRequestInboxItem) -> Result<store::PullRequestInboxObservation, Error> {
+    Ok(store::PullRequestInboxObservation {
+        repository_remote_id: item.repository.remote_id().as_str().to_string(),
+        repository_full_path: item.repository.locator().full_path(),
+        is_draft: item.is_draft,
+        pull_request: map_observation(item.item)?,
+    })
+}
+
+fn checked_next(
+    next: &PullRequestInboxCursor,
+    scope: &AccountScope,
+    bucket: PrInboxBucket,
+) -> Result<(), Error> {
+    next.verify(scope, bucket)?;
+    next.checkpoint()
+        .ok_or_else(|| Error::Validation { reason: MISSING_NEXT_CHECKPOINT.to_string() })?;
+    Ok(())
+}
+
+struct InboxSweepSource<'a, S>(&'a S);
+
+impl<S: PullRequestInboxSource> InboxPageSource for InboxSweepSource<'_, S> {
+    type Cursor = PullRequestInboxCursor;
+
+    fn first_cursor(&self, bucket: PrInboxBucket) -> Self::Cursor {
+        PullRequestInboxCursor::first(self.0.scope(), bucket)
+    }
+
+    fn fetch_page(
+        &self,
+        bucket: PrInboxBucket,
+        cursor: Self::Cursor,
+    ) -> SourceFuture<'_, InboxFetch<Self::Cursor>> {
+        Box::pin(async move {
+            match self.0.fetch_page(bucket, cursor).await? {
+                CapabilityOutcome::Available(page) => {
+                    let (items, next, _) = page.into_parts();
+                    let observations =
+                        items.into_iter().map(observation).collect::<Result<_, _>>()?;
+                    Ok(InboxFetch::Page(InboxPage { observations, next }))
+                }
+                CapabilityOutcome::Unavailable { capability, detail } => {
+                    Ok(InboxFetch::Unavailable {
+                        capability: capability.label().to_owned(),
+                        detail,
+                    })
+                }
+            }
+        })
+    }
+
+    fn verify_next(&self, next: &Self::Cursor, bucket: PrInboxBucket) -> Result<(), Error> {
+        checked_next(next, self.0.scope(), bucket)
+    }
+
+    fn classify_failure(&self, error: &Error) -> store::PullRequestSyncFailure {
+        classify_error_to_sync_failure(error)
+    }
+
+    fn refresh_membership<'a>(
+        &'a self,
+        store: &'a store::SqlStore,
+        account: &'a store::RecordId,
+        now: &'a (dyn Fn() -> Result<i64, Error> + Send + Sync),
+    ) -> SourceFuture<'a, PrTeamMembershipStatus> {
+        Box::pin(async move {
+            if self.0.scope().instance().kind() == ProviderKind::GitLab {
+                Ok(PrTeamMembershipStatus::Unavailable {
+                    reason: PrTeamMembershipUnavailableReason::UnsupportedProvider,
+                })
+            } else {
+                refresh_viewer_teams(store, account, self.0, now()?).await
+            }
+        })
+    }
+}
+
+async fn sweep_account<S: PullRequestInboxSource>(
+    store: &store::SqlStore,
+    account: &InboxAccountId,
+    source: &S,
+    clock: &dyn Clock,
+) -> Result<Vec<pull_request_inbox_sweep::BucketSweep>, Error> {
+    pull_request_inbox_sweep::sweep_account(
+        store,
+        &account.provider_account_id,
+        &InboxSweepSource(source),
+        &|| clock.unix_seconds(),
+    )
+    .await
+}
+
+async fn record_account_failure(
+    store: &store::SqlStore,
+    account: &InboxAccountId,
+    error: &Error,
+    clock: &dyn Clock,
+) -> Result<(), Error> {
+    pull_request_inbox_sweep::record_account_failure(
+        store,
+        &account.provider_account_id,
+        classify_error_to_sync_failure(error),
+        &|| clock.unix_seconds(),
+    )
+    .await
+}
+
+async fn account_states(
+    store: &store::SqlStore,
+    ids: Vec<store::RecordId>,
+) -> Result<Vec<store::PullRequestInboxState>, Error> {
+    let listing = store
+        .list_pull_request_inbox(
+            ids,
+            PrInboxBucket::Authored.into(),
+            every_bucket_filter(),
+            MIN_PR_INBOX_LIST_LIMIT,
+        )
+        .await?;
+    Ok(listing.states)
+}
+
+fn provider_account_ids(accounts: &[InboxAccountId]) -> Vec<store::RecordId> {
+    accounts.iter().map(|account| account.provider_account_id.clone()).collect()
+}
+
+fn stale_reason(failure: &store::PullRequestSyncFailure) -> PrInboxStaleReason {
+    match failure {
+        store::PullRequestSyncFailure::Authentication => PrInboxStaleReason::Authentication,
+        store::PullRequestSyncFailure::RateLimited => PrInboxStaleReason::RateLimited,
+        store::PullRequestSyncFailure::InvalidPage => PrInboxStaleReason::InvalidPage,
+        store::PullRequestSyncFailure::PageCap => PrInboxStaleReason::PageCap,
+        store::PullRequestSyncFailure::Offline => PrInboxStaleReason::Offline,
+        store::PullRequestSyncFailure::Provider(cause) => {
+            PrInboxStaleReason::Provider(PrInboxProviderFailure {
+                code: cause.code().to_owned(),
+                status_code: cause.status_code(),
+                message: cause.message().to_owned(),
+            })
+        }
+    }
+}
+
+fn account_state(
+    state: &store::PullRequestInboxState,
+    now: i64,
+) -> Result<PrInboxAccountState, Error> {
+    match state.status {
+        store::PullRequestInboxStatus::Complete => Ok(PrInboxAccountState::Complete),
+        store::PullRequestInboxStatus::Truncated => Ok(PrInboxAccountState::Truncated),
+        store::PullRequestInboxStatus::Partial => {
+            if partial_sync_in_progress(state.last_attempt_at, now) {
+                Ok(PrInboxAccountState::Partial)
+            } else {
+                Ok(PrInboxAccountState::Failed { reason: PrInboxStaleReason::RefreshStalled })
+            }
+        }
+        store::PullRequestInboxStatus::Failed => match state.failure.as_ref() {
+            Some(failure) => Ok(PrInboxAccountState::Failed { reason: stale_reason(failure) }),
+            None => Err(Error::Store {
+                operation: DERIVE_INBOX_STATE_OPERATION,
+                table: INBOX_STATE_TABLE.to_string(),
+                detail: FAILED_STATE_WITHOUT_REASON.to_string(),
+            }),
+        },
+    }
+}
+
+fn find_state<'a>(
+    states: &'a [store::PullRequestInboxState],
+    provider_account_id: &store::RecordId,
+    bucket: PrInboxBucket,
+) -> Option<&'a store::PullRequestInboxState> {
+    let bucket = store::PullRequestInboxBucket::from(bucket);
+    states
+        .iter()
+        .find(|state| state.provider_account_id == *provider_account_id && state.bucket == bucket)
+}
+
+fn oldest_completion(
+    states: &[store::PullRequestInboxState],
+    provider_account_id: &store::RecordId,
+) -> Option<i64> {
+    PR_INBOX_BUCKETS
+        .iter()
+        .map(|bucket| {
+            find_state(states, provider_account_id, *bucket)
+                .and_then(|state| state.last_complete_at)
+        })
+        .collect::<Option<Vec<i64>>>()?
+        .into_iter()
+        .min()
+}
+
+async fn account_statuses(
+    store: &store::SqlStore,
+    connected: &[InboxAccountId],
+    connected_states: &[store::PullRequestInboxState],
+    reconnect: &[ReconnectAccount],
+    clock: &dyn Clock,
+    team_memberships: &HashMap<String, PrTeamMembershipStatus>,
+) -> Result<Vec<PrInboxAccountStatus>, Error> {
+    let now = clock.unix_seconds()?;
+    let mut statuses =
+        Vec::with_capacity(connected.len() * PR_INBOX_BUCKETS.len() + reconnect.len());
+    for account in connected {
+        for bucket in PR_INBOX_BUCKETS {
+            let (state, last_complete_at) =
+                match find_state(connected_states, &account.provider_account_id, bucket) {
+                    Some(stored) => (account_state(stored, now)?, stored.last_complete_at),
+                    None => (PrInboxAccountState::NeverSynced, None),
+                };
+            statuses.push(PrInboxAccountStatus {
+                connection_id: account.connection_id.clone(),
+                provider_account_id: Some(account.provider_account_id.as_str().to_string()),
+                bucket: Some(bucket),
+                state,
+                last_complete_at,
+                team_membership: team_memberships.get(&account.connection_id).cloned(),
+            });
+        }
+    }
+    let registered =
+        reconnect.iter().filter_map(|account| account.provider_account_id.clone()).collect();
+    let reconnect_states = account_states(store, registered).await?;
+    for account in reconnect {
+        let last_complete_at = account
+            .provider_account_id
+            .as_ref()
+            .and_then(|id| oldest_completion(&reconnect_states, id));
+        statuses.push(PrInboxAccountStatus {
+            connection_id: account.connection_id.clone(),
+            provider_account_id: account
+                .provider_account_id
+                .as_ref()
+                .map(|id| id.as_str().to_string()),
+            bucket: None,
+            state: PrInboxAccountState::ReconnectRequired,
+            last_complete_at,
+            team_membership: None,
+        });
+    }
+    Ok(statuses)
+}
+
+pub async fn sweep_pull_request_inbox_with<S: PullRequestInboxSource>(
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    accounts: &[InboxAccount<S>],
+    reconnect: &[ReconnectAccount],
+    clock: &dyn Clock,
+) -> Result<PrInboxSyncSummary, Error> {
+    let adapted: Vec<_> = accounts
+        .iter()
+        .map(|account| InboxSweepAccount {
+            connection_id: &account.id.connection_id,
+            provider_account_id: &account.id.provider_account_id,
+            source: account.source.as_ref().map(InboxSweepSource),
+        })
+        .collect();
+    let result = pull_request_inbox_sweep::sweep_connected_accounts(
+        store,
+        gate,
+        &adapted,
+        &|| clock.unix_seconds(),
+        classify_error_to_sync_failure,
+    )
+    .await?;
+    let connected: Vec<InboxAccountId> =
+        accounts.iter().map(|account| account.id.clone()).collect();
+    let states = account_states(store, provider_account_ids(&connected)).await?;
+    let statuses =
+        account_statuses(store, &connected, &states, reconnect, clock, &result.team_memberships)
+            .await?;
+    Ok(PrInboxSyncSummary { accounts: statuses, changed: result.changed })
+}
+
+fn fallback_sweep_due(
+    states: &[store::PullRequestInboxState],
+    account: &InboxAccountId,
+    now: i64,
+) -> bool {
+    PR_INBOX_BUCKETS.iter().any(|bucket| {
+        match find_state(states, &account.provider_account_id, *bucket) {
+            Some(state) => match state.last_complete_at {
+                Some(completed) => now.saturating_sub(completed) >= PR_INBOX_FALLBACK_SWEEP_SECONDS,
+                None => true,
+            },
+            None => true,
+        }
+    })
+}
+
+fn all_buckets_settled(states: &[store::PullRequestInboxState], account: &InboxAccountId) -> bool {
+    PR_INBOX_BUCKETS.iter().all(|bucket| {
+        find_state(states, &account.provider_account_id, *bucket)
+            .is_some_and(|state| settled(state.status))
+    })
+}
+
+async fn persist_validators(
+    store: &store::SqlStore,
+    pending: &[ValidatorCapture],
+) -> Result<(), Error> {
+    for capture in pending {
+        match capture {
+            ValidatorCapture::Stored(record) => {
+                store.upsert_conditional_validator(record.as_ref().clone()).await?;
+            }
+            ValidatorCapture::Absent(slot) | ValidatorCapture::Rejected(slot) => {
+                store
+                    .delete_conditional_validator(
+                        slot.account_scope().to_string(),
+                        slot.request_key().to_string(),
+                    )
+                    .await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn poll_account<S: PullRequestInboxSource>(
+    store: &store::SqlStore,
+    account: &InboxAccountId,
+    source: &S,
+    clock: &dyn Clock,
+) -> Result<AccountPoll, Error> {
+    let states = account_states(store, vec![account.provider_account_id.clone()]).await?;
+    let polled = match source.poll_signal().await {
+        Ok(polled) => polled,
+        Err(error) => {
+            record_account_failure(store, account, &error, clock).await?;
+            return Ok(AccountPoll { changed: false, poll_interval: None });
+        }
+    };
+    let now = clock.unix_seconds()?;
+    let (triggered, poll_interval) = match &polled.signal {
+        InboxSignal::Changed { poll_interval } => (true, *poll_interval),
+        InboxSignal::Unchanged { poll_interval } => (false, *poll_interval),
+        InboxSignal::Unsupported => (fallback_sweep_due(&states, account, now), None),
+    };
+    if all_buckets_settled(&states, account) && !triggered {
+        return Ok(AccountPoll { changed: false, poll_interval });
+    }
+    let sweeps = sweep_account(store, account, source, clock).await?;
+    let changed = sweeps.iter().any(|sweep| sweep.changed);
+    if sweeps.iter().all(|sweep| settled(sweep.state.status)) {
+        source.commit_signal(&polled.pending)?;
+        persist_validators(store, &polled.pending).await?;
+    }
+    Ok(AccountPoll { changed, poll_interval })
+}
+
+fn poll_seconds(poll_interval: Option<Duration>) -> Result<u32, Error> {
+    let requested = match poll_interval {
+        Some(interval) => u32::try_from(interval.as_secs())
+            .map_err(|_| Error::Validation { reason: POLL_INTERVAL_UNREPRESENTABLE.to_string() })?,
+        None => MIN_PR_INBOX_POLL_SECONDS,
+    };
+    Ok(requested.max(MIN_PR_INBOX_POLL_SECONDS))
+}
+
+pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxChangeSink>(
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    accounts: &[InboxAccount<S>],
+    sink: &K,
+    clock: &dyn Clock,
+) -> Result<PrInboxPollOutcome, Error> {
+    poll_pull_request_inbox_with_selection(store, gate, accounts, sink, clock, true).await
+}
+
+async fn poll_pull_request_inbox_with_selection<S: PullRequestInboxSource, K: PrInboxChangeSink>(
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    accounts: &[InboxAccount<S>],
+    sink: &K,
+    clock: &dyn Clock,
+    retain_connected_polls: bool,
+) -> Result<PrInboxPollOutcome, Error> {
+    let mut changed_connection_ids = Vec::new();
+    let connection_ids: Vec<String> =
+        accounts.iter().map(|account| account.id.connection_id.clone()).collect();
+    if retain_connected_polls {
+        gate.retain_account_polls(&connection_ids).await;
+    }
+    for account in accounts {
+        let lock = gate.account_lock(&account.id.connection_id).await;
+        let _held = lock.lock().await;
+        let now = clock.unix_seconds()?;
+        if !gate.account_poll_due(&account.id.connection_id, now).await {
+            continue;
+        }
+        let poll_interval = match &account.source {
+            Ok(source) => {
+                let polled = poll_account(store, &account.id, source, clock).await?;
+                if polled.changed {
+                    changed_connection_ids.push(account.id.connection_id.clone());
+                }
+                poll_seconds(polled.poll_interval)?
+            }
+            Err(error) => {
+                record_account_failure(store, &account.id, error, clock).await?;
+                MIN_PR_INBOX_POLL_SECONDS
+            }
+        };
+        let scheduled_at = clock.unix_seconds()?;
+        let next_poll = scheduled_at.checked_add(i64::from(poll_interval)).ok_or_else(|| {
+            Error::Validation { reason: POLL_SCHEDULE_UNREPRESENTABLE.to_owned() }
+        })?;
+        gate.schedule_account_poll(&account.id.connection_id, next_poll).await;
+    }
+    let now = clock.unix_seconds()?;
+    let next_poll_after_seconds = match gate.next_poll_delay_seconds(&connection_ids, now).await? {
+        Some(delay) => delay.max(MIN_PR_INBOX_POLL_SECONDS),
+        None => MIN_PR_INBOX_POLL_SECONDS,
+    };
+    let changed = !changed_connection_ids.is_empty();
+    if changed {
+        sink.inbox_changed(PrInboxChangedEvent { connection_ids: changed_connection_ids })?;
+    }
+    Ok(PrInboxPollOutcome { changed, next_poll_after_seconds })
+}
+
+pub async fn list_pull_request_inbox_with(
+    store: &store::SqlStore,
+    connected: &[InboxAccountId],
+    reconnect: &[ReconnectAccount],
+    request: PrInboxListRequest,
+    clock: &dyn Clock,
+) -> Result<PrInboxPage, Error> {
+    if let Some(query) = &request.filter.query {
+        validated_query(query)?;
+    }
+    let listing = store
+        .list_pull_request_inbox(
+            provider_account_ids(connected),
+            request.bucket.into(),
+            request.filter,
+            request.limit,
+        )
+        .await?;
+    let connections: HashMap<&store::RecordId, &str> = connected
+        .iter()
+        .map(|account| (&account.provider_account_id, account.connection_id.as_str()))
+        .collect();
+    let mut items = Vec::with_capacity(listing.rows.len());
+    for row in listing.rows {
+        let connection_id =
+            connections.get(&row.provider_account_id).ok_or_else(|| Error::Validation {
+                reason: format!("{UNLISTED_INBOX_ACCOUNT}: {}", row.provider_account_id.as_str()),
+            })?;
+        let change_size_too_large = crate::pull_requests::is_gitlab_change_size_too_large(
+            row.provider_kind,
+            &row.pull_request.facts,
+            &row.pull_request.head_oid,
+            row.pull_request.base_oid.as_ref(),
+        );
+        items.push(PrInboxRow {
+            ci_status: row.pull_request.facts.ci_status.clone(),
+            additions: row.pull_request.facts.additions,
+            deletions: row.pull_request.facts.deletions,
+            changes_count: row.pull_request.facts.changes_count,
+            change_size_too_large,
+            connection_id: (*connection_id).to_string(),
+            provider_account_id: row.provider_account_id.as_str().to_string(),
+            provider_kind: match row.provider_kind {
+                store::StoredProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
+                store::StoredProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
+            },
+            provider_host: row.provider_host.as_str().to_string(),
+            is_draft: row.is_draft,
+            repository_remote_id: row.repository_remote_id,
+            repository_full_path: row.repository_full_path,
+            pull_request: normalize_pull_request(row.pull_request),
+        });
+    }
+    let accounts =
+        account_statuses(store, connected, &listing.states, reconnect, clock, &HashMap::new())
+            .await?;
+    Ok(PrInboxPage {
+        bucket: request.bucket,
+        items,
+        authored_count: listing.authored_count,
+        review_requested_count: listing.review_requested_count,
+        all_count: listing.all_count,
+        truncated: listing.truncated,
+        accounts,
+    })
+}
+
+fn connected_ids(
+    listing: &shared_types::provider::ProviderAccountListing,
+) -> Result<Vec<InboxAccountId>, Error> {
+    listing
+        .accounts
+        .iter()
+        .map(|view| {
+            Ok(InboxAccountId {
+                connection_id: view.connection_id.clone(),
+                provider_account_id: store::RecordId::parse(&view.provider_account_id)?,
+            })
+        })
+        .collect()
+}
+
+async fn connected_accounts(
+    provider: &ProviderService,
+    provider_account_id: Option<&store::RecordId>,
+) -> Result<Vec<InboxAccount<ConnectionInboxSource>>, Error> {
+    let listing = provider.accounts().await?;
+    let ids = select_connected_ids(connected_ids(&listing)?, provider_account_id);
+    let mut accounts = Vec::with_capacity(ids.len());
+    for id in ids {
+        let source = provider.connection(&id.connection_id).await.map(ConnectionInboxSource::new);
+        accounts.push(InboxAccount { id, source });
+    }
+    Ok(accounts)
+}
+
+fn fact_refresh_account_ids<S>(accounts: &[InboxAccount<S>]) -> Vec<String> {
+    accounts
+        .iter()
+        .filter(|account| account.source.is_ok())
+        .map(|account| account.id.provider_account_id.as_str().to_owned())
+        .collect()
+}
+
+async fn enqueue_fact_refreshes(
+    provider: &ProviderService,
+    accounts: &[InboxAccount<ConnectionInboxSource>],
+    emit: FactRefreshEmitter,
+) {
+    enqueue_fact_refresh_account_ids(provider, fact_refresh_account_ids(accounts), emit).await;
+}
+
+async fn enqueue_fact_refresh_account_ids(
+    provider: &ProviderService,
+    provider_account_ids: Vec<String>,
+    emit: FactRefreshEmitter,
+) {
+    for provider_account_id in provider_account_ids {
+        provider.enqueue_fact_refresh_for_account(provider_account_id, Arc::clone(&emit)).await;
+    }
+}
+
+fn select_connected_ids(
+    accounts: Vec<InboxAccountId>,
+    provider_account_id: Option<&store::RecordId>,
+) -> Vec<InboxAccountId> {
+    match provider_account_id {
+        Some(id) => {
+            accounts.into_iter().filter(|account| &account.provider_account_id == id).collect()
+        }
+        None => accounts,
+    }
+}
+
+fn select_reconnect_accounts(
+    reconnect: Vec<ReconnectAccount>,
+    provider_account_id: Option<&store::RecordId>,
+) -> Vec<ReconnectAccount> {
+    match provider_account_id {
+        Some(id) => reconnect
+            .into_iter()
+            .filter(|account| account.provider_account_id.as_ref() == Some(id))
+            .collect(),
+        None => reconnect,
+    }
+}
+
+fn require_selected_account(
+    provider_account_id: Option<&store::RecordId>,
+    connected_count: usize,
+    reconnect_count: usize,
+) -> Result<(), Error> {
+    if provider_account_id.is_some() && connected_count == 0 && reconnect_count == 0 {
+        return Err(Error::Validation { reason: INBOX_ACCOUNT_NOT_CONNECTED.to_owned() });
+    }
+    Ok(())
+}
+
+pub async fn sweep_pull_request_inbox_service(
+    provider: &ProviderService,
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    clock: &dyn Clock,
+) -> Result<PrInboxSyncSummary, Error> {
+    sweep_pull_request_inbox_service_scoped(provider, store, gate, None, clock).await
+}
+
+pub async fn sweep_pull_request_inbox_service_scoped(
+    provider: &ProviderService,
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    provider_account_id: Option<&str>,
+    clock: &dyn Clock,
+) -> Result<PrInboxSyncSummary, Error> {
+    let scope = provider_account_id.map(store::RecordId::parse).transpose()?;
+    let accounts = connected_accounts(provider, scope.as_ref()).await?;
+    let reconnect = select_reconnect_accounts(provider.reconnect_required().await?, scope.as_ref());
+    require_selected_account(scope.as_ref(), accounts.len(), reconnect.len())?;
+    sweep_pull_request_inbox_with(store, gate, &accounts, &reconnect, clock).await
+}
+
+pub async fn poll_pull_request_inbox_service<K: PrInboxChangeSink>(
+    provider: &ProviderService,
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    sink: &K,
+    clock: &dyn Clock,
+) -> Result<PrInboxPollOutcome, Error> {
+    poll_pull_request_inbox_service_scoped(provider, store, gate, None, sink, clock).await
+}
+
+pub async fn poll_pull_request_inbox_service_scoped<K: PrInboxChangeSink>(
+    provider: &ProviderService,
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    provider_account_id: Option<&str>,
+    sink: &K,
+    clock: &dyn Clock,
+) -> Result<PrInboxPollOutcome, Error> {
+    let scope = provider_account_id.map(store::RecordId::parse).transpose()?;
+    let accounts = connected_accounts(provider, scope.as_ref()).await?;
+    let reconnect_count = match scope.as_ref() {
+        Some(id) => select_reconnect_accounts(provider.reconnect_required().await?, Some(id)).len(),
+        None => 0,
+    };
+    require_selected_account(scope.as_ref(), accounts.len(), reconnect_count)?;
+    poll_pull_request_inbox_with_selection(
+        store,
+        gate,
+        &accounts,
+        sink,
+        clock,
+        provider_account_id.is_none(),
+    )
+    .await
+}
+
+pub async fn list_pull_request_inbox_service(
+    provider: &ProviderService,
+    store: &store::SqlStore,
+    request: PrInboxListRequest,
+    clock: &dyn Clock,
+) -> Result<PrInboxPage, Error> {
+    list_pull_request_inbox_service_scoped(provider, store, None, request, clock).await
+}
+
+pub async fn list_pull_request_inbox_service_scoped(
+    provider: &ProviderService,
+    store: &store::SqlStore,
+    provider_account_id: Option<&str>,
+    request: PrInboxListRequest,
+    clock: &dyn Clock,
+) -> Result<PrInboxPage, Error> {
+    let scope = provider_account_id.map(store::RecordId::parse).transpose()?;
+    let listing = provider.accounts().await?;
+    let connected = select_connected_ids(connected_ids(&listing)?, scope.as_ref());
+    let reconnect = select_reconnect_accounts(provider.reconnect_required().await?, scope.as_ref());
+    require_selected_account(scope.as_ref(), connected.len(), reconnect.len())?;
+    list_pull_request_inbox_with(store, &connected, &reconnect, request, clock).await
+}
+
+pub async fn enqueue_fact_refreshes_for_connected_accounts(
+    provider: &ProviderService,
+    emit: FactRefreshEmitter,
+) -> Result<(), Error> {
+    let accounts = connected_accounts(provider, None).await?;
+    enqueue_fact_refreshes(provider, &accounts, emit).await;
+    Ok(())
+}

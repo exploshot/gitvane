@@ -2581,6 +2581,24 @@ fn provider_link_path_responses_require_repository_scope_admission() {
         let (_, body) = &universe.commands[command];
         assert!(history_call_names(body).contains(&implementation));
         let implementation = functions.get(&implementation).expect("path resolver must exist");
+        if command == "resolve_local_repository_id" {
+            assert!(
+                history_call_names(&implementation.block)
+                    .contains("resolve_local_repository_id_with_admission")
+            );
+            let worktree = impl_method(&source, "ReviewTabAdmission", "worktree");
+            assert!(
+                history_call_names(&worktree.block)
+                    .contains("admitted_worktree_for_common_directory")
+            );
+            let core = parse("../crates/gitvane-core/src/repository_provider_links.rs");
+            let core_functions = free_functions(&core);
+            let resolver = core_functions
+                .get("resolve_local_repository_id_with_admission")
+                .expect("core local ID resolver must exist");
+            assert!(history_call_names(&resolver.block).contains("worktree"));
+            continue;
+        }
         assert!(
             history_call_names(&implementation.block)
                 .contains("admitted_worktree_for_common_directory"),

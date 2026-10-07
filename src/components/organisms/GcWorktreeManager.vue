@@ -112,15 +112,21 @@ function refreshWorktrees(): void {
 
 // NGG-150: a tab switch alone must not re-trigger a load.
 watch(
-  () => [store.activeTabId, repoPath.value, loadGeneration.value, loadState.value] as const,
-  ([tabId, , generation]) => {
+  () => ({ tabId: store.activeTabId, path: repoPath.value, generation: loadGeneration.value,
+    state: loadState.value, checkoutPending: store.branchCheckoutPending }),
+  ({ tabId, generation, checkoutPending }, previous) => {
     const key = tabId ?? UNATTACHED_TAB_KEY
     if (!repositoryReady.value) {
       loadedGeneration.delete(key)
       return
     }
+    if (checkoutPending) return
     if (loadedGeneration.get(key) === generation) return
     loadedGeneration.set(key, generation)
+    if (previous?.checkoutPending && worktreeLoadState.value === 'ready') {
+      void store.loadAgentWorktreeLeases()
+      return
+    }
     refreshWorktrees()
   },
   { immediate: true },

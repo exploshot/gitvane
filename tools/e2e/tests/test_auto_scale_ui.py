@@ -3,7 +3,10 @@ import json
 import os
 import re
 import tempfile
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -66,6 +69,46 @@ class AutoScaleUiTests(unittest.TestCase):
                         with patch.object(auto_scale_ui.os, 'killpg'):
                             auto_scale_ui.run_started('/tmp/large.git', Path('/tmp/ngg'), groups)
         self.assertEqual(groups, [84])
+
+    def test_concurrent_scale_ui_runs_hold_token_and_bridge_lock_until_app_stops(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first_entered = threading.Event()
+            second_started = threading.Event()
+            release_first = threading.Event()
+            process = Mock(pid=84)
+
+            def stop_app(_process):
+                if not first_entered.is_set():
+                    first_entered.set()
+                    if not release_first.wait(2):
+                        raise RuntimeError('first QA app was not released')
+
+            def second_run():
+                second_started.set()
+                auto_scale_ui.run_started('/tmp/large.git', Path('/tmp/ngg'))
+
+            with patch.object(auto_scale_ui, 'UI_LOCK_PATH', Path(directory) / 'ui.lock'):
+                with patch.object(auto_scale_ui, 'rotate_private_token', return_value='a' * 64) as rotate:
+                    with patch.object(auto_scale_ui, 'load_bridge', return_value=Mock()):
+                        with patch.object(auto_scale_ui.subprocess, 'Popen', return_value=process):
+                            with patch.object(auto_scale_ui, 'wait_for_app_bridge'):
+                                with patch.object(auto_scale_ui, 'run'):
+                                    with patch.object(auto_scale_ui, 'stop_app',
+                                                      side_effect=stop_app) as stop:
+                                        with ThreadPoolExecutor(max_workers=2) as pool:
+                                            first = pool.submit(auto_scale_ui.run_started,
+                                                                '/tmp/large.git', Path('/tmp/ngg'))
+                                            self.assertTrue(first_entered.wait(2))
+                                            second = pool.submit(second_run)
+                                            self.assertTrue(second_started.wait(2))
+                                            time.sleep(0.1)
+                                            self.assertEqual(rotate.call_count, 1)
+                                            self.assertEqual(stop.call_count, 1)
+                                            release_first.set()
+                                            first.result(timeout=2)
+                                            second.result(timeout=2)
+                                        self.assertEqual(rotate.call_count, 2)
+                                        self.assertEqual(stop.call_count, 2)
 
     def test_qa_mcp_picker_accepts_only_debug_fixture_path(self):
         source = RUST_IPC.read_text(encoding='utf8')

@@ -69,6 +69,7 @@ MIN_GIT_VERSION = (2, 40)
 
 BOOT_TIMEOUT_SECONDS = 90
 DOWN_TIMEOUT_SECONDS = 15
+KILL_WAIT_SECONDS = 5
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DAEMON_BUNDLE_BINARY_NAME = 'gitvane-daemon'
@@ -770,6 +771,11 @@ def stop_vm(port, meta):
             os.kill(pid, 9)
         except ProcessLookupError:
             pass
+    deadline = time.monotonic() + KILL_WAIT_SECONDS
+    while pid_matches_vm(port, pid) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if pid_matches_vm(port, pid):
+        raise SystemExit(f'vm: qemu pid {pid} remains alive after shutdown')
 
 
 def cmd_up(args):
@@ -962,18 +968,20 @@ def cmd_down(args):
     run_dir = run_dir_for(port)
     meta = read_meta(port)
     assert_port_owner(port, meta)
-    if os.environ.get(PORT_OWNER_ENV) is not None and meta is None:
-        raise SystemExit(f'vm: owned VM metadata is missing on port {port}')
     if meta is None:
         if not run_dir.exists():
             log(f'no tracked VM on port {port}')
             return
         live_pid = scan_proc_for_identity(qemu_identity_token(port))
         if live_pid is not None:
-            raise SystemExit(
-                f'vm: no meta.json on port {port} but pid {live_pid} matches a live qemu for this '
-                'port; refusing to remove run state out from under it'
-            )
+            if os.environ.get(PORT_OWNER_ENV) is None:
+                raise SystemExit(
+                    f'vm: no meta.json on port {port} but pid {live_pid} matches a live qemu for this '
+                    'port; refusing to remove run state out from under it'
+                )
+            stop_vm(port, {'pid': live_pid})
+            if scan_proc_for_identity(qemu_identity_token(port)) is not None:
+                raise SystemExit(f'vm: qemu remains alive on port {port} after recovery shutdown')
         log(f'no meta.json on port {port}; clearing stale run state (including any start lock)')
         subprocess.run(['rm', '-rf', str(run_dir)], check=True)
         return
@@ -1031,6 +1039,7 @@ def cmd_ssh(args):
 def cmd_screenshot(args):
     port = args.port
     meta = running_meta(port)
+    assert_port_owner(port, meta)
     if meta is None:
         raise SystemExit(f'vm: no VM running on port {port}; run `vm up` first')
     qmp_sock = run_dir_for(port) / 'qmp.sock'

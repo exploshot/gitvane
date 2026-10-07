@@ -24,6 +24,7 @@ PUSH_BUDGET_MS = 150
 MINIMUM_PUSH_SAMPLES = 7
 VM_TIMEOUT_SECONDS = 900
 PUSH_TIMEOUT_SECONDS = 120
+FIXTURE_TRANSFER_TIMEOUT_SECONDS = 3600
 AUDIT_TIMEOUT_SECONDS = 15
 HOST_PROCESS_AUDIT_TIMEOUT_SECONDS = 5
 HOST_PROCESS_AUDIT_POLL_SECONDS = 0.05
@@ -32,6 +33,7 @@ PORT_OWNER_BYTES = 16
 BUNDLE_SCHEMA_VERSION = 1
 VM_SSH_HOST = '127.0.0.1'
 VM_SSH_USER = 'gitvane'
+GUEST_SCALE_REPOSITORY = f'/home/{VM_SSH_USER}/scale.git'
 EXPECTED_DAEMON_TARGETS = {
     ('Linux', 'x86_64'): 'x86_64-unknown-linux-musl',
     ('Darwin', 'arm64'): 'aarch64-unknown-linux-musl',
@@ -98,6 +100,14 @@ def reserve_port(state_dir, owner):
     raise RuntimeError('could not reserve a free headless QEMU port')
 
 
+def process_group_alive(pgid):
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 class ScaleRunner:
     def __init__(self, args):
         self.args = args
@@ -121,7 +131,25 @@ class ScaleRunner:
             try:
                 stdout, stderr = process.communicate(input=input_text, timeout=timeout)
             except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                deadline = time.monotonic() + HOST_PROCESS_AUDIT_TIMEOUT_SECONDS
+                try:
+                    process.communicate(timeout=HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
+                except subprocess.TimeoutExpired:
+                    pass
+                while process_group_alive(process.pid):
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    time.sleep(min(HOST_PROCESS_AUDIT_POLL_SECONDS, remaining))
+                if process_group_alive(process.pid):
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
                 process.communicate(timeout=HOST_PROCESS_AUDIT_TIMEOUT_SECONDS)
                 raise
             returncode = process.returncode
@@ -162,15 +190,43 @@ class ScaleRunner:
         self.vm('status')
         return value
 
+    def provision_scale_fixture(self):
+        metadata = self.metadata()
+        source = self.args.repository.resolve()
+        bare = self.command(['git', '-C', str(source), 'rev-parse', '--is-bare-repository'],
+                            AUDIT_TIMEOUT_SECONDS)
+        if bare != 'true':
+            raise RuntimeError('scale repository must be bare for guest transfer')
+        expected = int(self.command(['git', '-C', str(source), 'rev-list', '--count', '--all'],
+                                    FIXTURE_TRANSFER_TIMEOUT_SECONDS))
+        if expected < auto_scale_incus.MINIMUM_COMMITS:
+            raise RuntimeError('host scale repository has too few commits')
+        self.command([
+            'scp', '-r', '-i', metadata['ssh_key'], '-P', str(self.port),
+            '-o', f'UserKnownHostsFile={metadata["known_hosts"]}',
+            '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes',
+            '-o', 'ConnectTimeout=5', str(source),
+            f'{VM_SSH_USER}@{VM_SSH_HOST}:{GUEST_SCALE_REPOSITORY}',
+        ], FIXTURE_TRANSFER_TIMEOUT_SECONDS, track_process_group=True)
+        actual = int(self.command([
+            sys.executable, str(VM), 'ssh', '--port', str(self.port),
+            'git', '-C', GUEST_SCALE_REPOSITORY, 'rev-list', '--count', '--all',
+        ], FIXTURE_TRANSFER_TIMEOUT_SECONDS, environment=self.environment))
+        if actual != expected:
+            raise RuntimeError(f'QEMU scale fixture commit count mismatch: {actual} != {expected}')
+        self.guest_repository = GUEST_SCALE_REPOSITORY
+
     def measure_push(self):
         metadata = self.metadata()
+        if not hasattr(self, 'guest_repository'):
+            raise RuntimeError('QEMU scale fixture was not verified')
         environment = dict(self.environment,
                            GITVANE_LIVE_SSH_HOST=VM_SSH_HOST,
                            GITVANE_LIVE_SSH_PORT=str(self.port),
                            GITVANE_LIVE_SSH_USER=VM_SSH_USER,
                            GITVANE_LIVE_SSH_KEY=metadata['ssh_key'],
                            GITVANE_LIVE_SSH_KNOWN_HOSTS=metadata['known_hosts'],
-                           GITVANE_LIVE_REPO_PATH=metadata['repo_path'],
+                           GITVANE_LIVE_REPO_PATH=self.guest_repository,
                            GITVANE_LIVE_DAEMON_BUNDLE=str(self.args.daemon_bundle))
         output = self.command([str(self.args.push_probe)], PUSH_TIMEOUT_SECONDS,
                               environment=environment, track_process_group=True)
@@ -185,10 +241,12 @@ class ScaleRunner:
                      self.environment)
 
     def shutdown(self):
-        if self.boot_attempted and (self.run_dir / 'meta.json').is_file():
-            value = json.loads((self.run_dir / 'meta.json').read_text())
-            if not isinstance(value, dict) or value.get('owner_token') != self.owner:
-                raise RuntimeError('refusing to shut down an unowned headless QEMU VM')
+        if self.boot_attempted:
+            path = self.run_dir / 'meta.json'
+            if path.is_file():
+                value = json.loads(path.read_text())
+                if not isinstance(value, dict) or value.get('owner_token') != self.owner:
+                    raise RuntimeError('refusing to shut down an unowned headless QEMU VM')
             self.vm('down')
 
     def release_port(self):
@@ -237,6 +295,7 @@ def run(runner):
         runner.fixture()
         runner.boot()
         booted = True
+        runner.provision_scale_fixture()
         maximum = assert_release_push(runner.measure_push(), runner.digest)
         runner.run_ui()
     except Exception as error:
@@ -247,9 +306,16 @@ def run(runner):
                 runner.audit_guest()
             except Exception as error:
                 failures.append(error)
-        for cleanup in (runner.shutdown, runner.audit_host, runner.release_port):
+        cleaned = True
+        for cleanup in (runner.shutdown, runner.audit_host):
             try:
                 cleanup()
+            except Exception as error:
+                failures.append(error)
+                cleaned = False
+        if cleaned:
+            try:
+                runner.release_port()
             except Exception as error:
                 failures.append(error)
     if failures:

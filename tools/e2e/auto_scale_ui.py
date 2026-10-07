@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 import argparse
+import fcntl
 import importlib.util
 import json
 import math
 import os
 import secrets
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from contextlib import contextmanager
 
 
 MINIMUM_COMMITS = 1_000_000
@@ -25,6 +28,21 @@ APP_SHUTDOWN_TIMEOUT_SECONDS = 10
 TOKEN_BYTES = 32
 BRIDGE_PATH = Path(__file__).resolve().parents[1] / 'tauri-mcp' / 'headless_driver.py'
 BENCHMARK_PATH = Path(__file__).resolve().parents[1] / 'benchmarks' / 'indexed_history_scale.js'
+UI_LOCK_PATH = Path(tempfile.gettempdir()) / f'gitvane-scale-ui-{os.getuid()}.lock'
+
+
+@contextmanager
+def ui_stage_lock():
+    descriptor = os.open(UI_LOCK_PATH, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(descriptor)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600):
+            raise RuntimeError('scale UI lock is not an owned private file')
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
 
 
 def load_bridge():
@@ -100,24 +118,25 @@ def stop_app(process):
 
 def run_started(repository_path, app_binary, process_groups=None):
     repository_path = canonical_repository_path(repository_path)
-    token = rotate_private_token()
-    bridge = load_bridge()
-    environment = dict(os.environ, GITVANE_MCP_ENABLED='1', GITVANE_MCP_TOKEN=token,
-                       GITVANE_E2E_REPOSITORY_PATH=repository_path)
-    command = [str(app_binary)]
-    if sys.platform.startswith('linux'):
-        command = ['dbus-run-session', '--', 'xvfb-run', '-a', *command]
-    process = subprocess.Popen(command, cwd=Path(__file__).resolve().parents[2],
-                               env=environment, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               start_new_session=True)
-    if process_groups is not None:
-        process_groups.append(process.pid)
-    try:
-        wait_for_app_bridge(bridge, token, process)
-        run(repository_path, SUPPORTED_PROFILE)
-    finally:
-        stop_app(process)
+    with ui_stage_lock():
+        token = rotate_private_token()
+        bridge = load_bridge()
+        environment = dict(os.environ, GITVANE_MCP_ENABLED='1', GITVANE_MCP_TOKEN=token,
+                           GITVANE_E2E_REPOSITORY_PATH=repository_path)
+        command = [str(app_binary)]
+        if sys.platform.startswith('linux'):
+            command = ['dbus-run-session', '--', 'xvfb-run', '-a', *command]
+        process = subprocess.Popen(command, cwd=Path(__file__).resolve().parents[2],
+                                   env=environment, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   start_new_session=True)
+        if process_groups is not None:
+            process_groups.append(process.pid)
+        try:
+            wait_for_app_bridge(bridge, token, process)
+            run(repository_path, SUPPORTED_PROFILE)
+        finally:
+            stop_app(process)
 
 
 def validate_result(kind, result, path):

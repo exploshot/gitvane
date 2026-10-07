@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -56,7 +57,8 @@ class AutoScaleIncusTests(unittest.TestCase):
     def test_auto_scale_measures_release_push_and_leaves_no_resources(self):
         calls = []
         runner = Mock(digest='a' * 64)
-        for name in ('fixture', 'boot', 'run_ui', 'audit_guest', 'shutdown', 'audit_host'):
+        for name in ('fixture', 'boot', 'provision_scale_fixture', 'run_ui',
+                     'audit_guest', 'shutdown', 'audit_host'):
             getattr(runner, name).side_effect = lambda step=name: calls.append(step)
         runner.release_port.side_effect = lambda: calls.append('release_port')
         runner.measure_push.side_effect = lambda: (calls.append('measure_push') or {
@@ -65,7 +67,8 @@ class AutoScaleIncusTests(unittest.TestCase):
         })
         with redirect_stdout(io.StringIO()) as output:
             auto_scale.run(runner)
-        self.assertEqual(calls, ['fixture', 'boot', 'measure_push', 'run_ui',
+        self.assertEqual(calls, ['fixture', 'boot', 'provision_scale_fixture',
+                                 'measure_push', 'run_ui',
                                  'audit_guest', 'shutdown', 'audit_host', 'release_port'])
         self.assertIn('maximum release push event', output.getvalue())
 
@@ -136,6 +139,71 @@ class AutoScaleIncusTests(unittest.TestCase):
             (runner.run_dir / 'meta.json').write_text(auto_scale.json.dumps(metadata))
             self.assertEqual(runner.metadata(), metadata)
             runner.vm.assert_called_once_with('status')
+
+    def test_scale_fixture_is_copied_into_qemu_and_counted_before_probe(self):
+        runner = object.__new__(auto_scale.ScaleRunner)
+        runner.port = 2222
+        runner.args = Mock(repository=Path('/tmp/large.git'), push_probe=Path('/tmp/probe'),
+                           daemon_bundle=Path('/tmp/bundle'))
+        runner.environment = {'GITVANE_REMOTE_VM_PORT_OWNER': 'this-run'}
+        runner.metadata = Mock(return_value={
+            'ssh_key': '/tmp/key', 'known_hosts': '/tmp/hosts',
+            'repo_path': '/home/gitvane/fixture-repo',
+        })
+        count = str(auto_scale_incus.MINIMUM_COMMITS)
+        runner.command = Mock(side_effect=['true', count, '', count, '{}'])
+        runner.provision_scale_fixture()
+        transfer = runner.command.call_args_list[2]
+        self.assertEqual(transfer.args[0][0], 'scp')
+        self.assertEqual(transfer.args[0][-1],
+                         f'{auto_scale.VM_SSH_USER}@{auto_scale.VM_SSH_HOST}:'
+                         f'{auto_scale.GUEST_SCALE_REPOSITORY}')
+        guest_count = runner.command.call_args_list[3]
+        self.assertEqual(guest_count.args[0][-6:],
+                         ['git', '-C', auto_scale.GUEST_SCALE_REPOSITORY,
+                          'rev-list', '--count', '--all'])
+        runner.measure_push()
+        self.assertEqual(runner.command.call_args.kwargs['environment']['GITVANE_LIVE_REPO_PATH'],
+                         auto_scale.GUEST_SCALE_REPOSITORY)
+
+    def test_scale_fixture_rejects_qemu_count_mismatch_before_probe(self):
+        runner = object.__new__(auto_scale.ScaleRunner)
+        runner.port = 2222
+        runner.args = Mock(repository=Path('/tmp/large.git'))
+        runner.environment = {}
+        runner.metadata = Mock(return_value={'ssh_key': '/tmp/key', 'known_hosts': '/tmp/hosts'})
+        runner.command = Mock(side_effect=['true', str(auto_scale_incus.MINIMUM_COMMITS), '', '8'])
+        with self.assertRaisesRegex(RuntimeError, 'QEMU scale fixture commit count mismatch'):
+            runner.provision_scale_fixture()
+        self.assertFalse(hasattr(runner, 'guest_repository'))
+
+    def test_timed_out_probe_kills_and_reaps_process_group(self):
+        runner = object.__new__(auto_scale.ScaleRunner)
+        runner.probe_groups = []
+        process = Mock(pid=73)
+        timeout = subprocess.TimeoutExpired(['probe'], 1)
+        process.communicate.side_effect = [timeout, ('', ''), ('', '')]
+        with patch.object(auto_scale.subprocess, 'Popen', return_value=process):
+            with patch.object(auto_scale.os, 'killpg') as kill:
+                with patch.object(auto_scale, 'process_group_alive', return_value=True):
+                    with patch.object(auto_scale, 'HOST_PROCESS_AUDIT_TIMEOUT_SECONDS', 0):
+                        with self.assertRaises(subprocess.TimeoutExpired):
+                            runner.command(['probe'], 1, track_process_group=True)
+        self.assertEqual(kill.call_args_list, [
+            unittest.mock.call(73, auto_scale.signal.SIGTERM),
+            unittest.mock.call(73, auto_scale.signal.SIGKILL),
+        ])
+        self.assertEqual(process.communicate.call_count, 3)
+        self.assertEqual(runner.probe_groups, [73])
+
+    def test_shutdown_without_metadata_still_stops_owned_qemu(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = object.__new__(auto_scale.ScaleRunner)
+            runner.run_dir = Path(directory)
+            runner.boot_attempted = True
+            runner.vm = Mock()
+            runner.shutdown()
+            runner.vm.assert_called_once_with('down')
 
     def test_push_probe_process_group_is_recorded(self):
         runner = object.__new__(auto_scale.ScaleRunner)
@@ -210,6 +278,22 @@ class AutoScaleIncusTests(unittest.TestCase):
         runner.shutdown.assert_called_once()
         runner.audit_host.assert_called_once()
         runner.release_port.assert_called_once()
+
+    def test_scale_keeps_port_reservation_when_vm_cleanup_fails(self):
+        runner = Mock()
+        runner.boot.side_effect = RuntimeError('boot timed out')
+        runner.shutdown.side_effect = RuntimeError('QEMU still running')
+        with self.assertRaisesRegex(ExceptionGroup, 'scale E2E failed'):
+            auto_scale.run(runner)
+        runner.release_port.assert_not_called()
+
+    def test_scale_keeps_port_reservation_when_host_audit_fails(self):
+        runner = Mock()
+        runner.boot.side_effect = RuntimeError('boot timed out')
+        runner.audit_host.side_effect = RuntimeError('QEMU still running')
+        with self.assertRaisesRegex(ExceptionGroup, 'scale E2E failed'):
+            auto_scale.run(runner)
+        runner.release_port.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -43,6 +43,7 @@ const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
 const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
 const AGENT_HISTORY_RETENTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
+const POOL_HISTORY_RETENTION_INPUT_MAX_BYTES: usize = 512;
 
 pub struct AgentHistoryRetentionTask {
     handle: tauri::async_runtime::JoinHandle<()>,
@@ -79,6 +80,27 @@ impl AgentHistoryRetentionTask {
 pub struct AgentRunLifecycleEvent {
     pub repository_path: String,
     pub replay: AgentRunReplay,
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(transparent)]
+#[specta(transparent)]
+pub struct PoolHistoryRetentionInput(
+    #[specta(type = PoolHistoryRetentionSettings)] serde_json::Value,
+);
+
+impl PoolHistoryRetentionInput {
+    pub fn into_settings(self) -> Result<PoolHistoryRetentionSettings> {
+        let invalid = || Error::AgentHistory {
+            reason: shared_errors::AgentHistoryRejection::InvalidRetentionSettings,
+        };
+        if serde_json::to_vec(&self.0).map_err(|_| invalid())?.len()
+            > POOL_HISTORY_RETENTION_INPUT_MAX_BYTES
+        {
+            return Err(invalid());
+        }
+        serde_json::from_value(self.0).map_err(|_| invalid())
+    }
 }
 
 pub fn initialize(
@@ -253,11 +275,13 @@ pub fn get_pool_history_retention(
 #[tauri::command]
 #[specta::specta]
 pub async fn set_pool_history_retention(
-    settings: String,
+    settings: PoolHistoryRetentionInput,
     app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> std::result::Result<PoolHistoryRetentionSettings, IpcError> {
-    let applied = store.set_pool_history_retention_json(settings).map_err(IpcError::from)?;
+    let applied = store
+        .set_pool_history_retention(settings.into_settings().map_err(IpcError::from)?)
+        .map_err(IpcError::from)?;
     if let Ok(root) = app.path().app_data_dir()
         && let Err(error) =
             AgentHistoryService::new(Arc::clone(store.inner()), root).sweep_configured_tick().await

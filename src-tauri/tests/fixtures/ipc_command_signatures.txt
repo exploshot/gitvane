@@ -21,6 +21,8 @@ async acceptConflictAgentProposal(repoPath: string, operationId: string, branchN
 async getAgentRun(runId: AgentRunId) : Promise<Result<AgentRun, IpcError>> {
 async getAgentRunDetail(runId: AgentRunId, afterStepSequence: number | null, afterArtifactId: string | null, limit: number) : Promise<Result<AgentRunDetail, IpcError>> {
 async getModelPoolObservability(runId: AgentRunId) : Promise<Result<ModelPoolObservability, IpcError>> {
+async getPoolHistoryRetention() : Promise<Result<PoolHistoryRetentionSettings, IpcError>> {
+async setPoolHistoryRetention(settings: PoolHistoryRetentionInput) : Promise<Result<PoolHistoryRetentionSettings, IpcError>> {
 async readAgentArtifactChunk(artifactId: string, offset: number, maxBytes: number) : Promise<Result<AgentArtifactChunk, IpcError>> {
 async getModelProviderSnapshot() : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async addModelProviderAccount(profile: AccountProfile, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {

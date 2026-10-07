@@ -11,5 +11,5 @@ export async function getPoolHistoryRetention(): Promise<PoolHistoryRetentionSet
 export async function setPoolHistoryRetention(
   settings: PoolHistoryRetentionSettings,
 ): Promise<PoolHistoryRetentionSettings> {
-  return unwrapIpc(await commands.setPoolHistoryRetention(JSON.stringify(settings)), PoolHistoryRetentionApiError)
+  return unwrapIpc(await commands.setPoolHistoryRetention(settings), PoolHistoryRetentionApiError)
 }

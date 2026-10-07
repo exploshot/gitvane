@@ -21,7 +21,6 @@ pub const MAX_HISTORY_AGE_MS: i64 = 10 * 365 * 24 * 60 * 60 * 1_000;
 pub const MAX_TERMINAL_RUNS: u32 = 100_000;
 pub const MAX_POOL_BINDINGS: u32 = 1_000_000;
 const RECORD_KEY: i32 = 1;
-const MAX_SETTINGS_JSON_BYTES: usize = 512;
 const OPERATION: &str = "pool_history_retention";
 const TABLE: &str = "pool_history_retention_settings";
 
@@ -122,16 +121,5 @@ impl SqlStore {
                 Ok(settings)
             })
         })
-    }
-
-    pub fn set_pool_history_retention_json(
-        &self,
-        value: String,
-    ) -> Result<PoolHistoryRetentionSettings> {
-        if value.len() > MAX_SETTINGS_JSON_BYTES {
-            return Err(invalid());
-        }
-        let settings = serde_json::from_str(&value).map_err(|_| invalid())?;
-        self.set_pool_history_retention(settings)
     }
 }

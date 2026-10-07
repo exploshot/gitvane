@@ -562,7 +562,7 @@ impl SqlStore {
                         None => i64::MAX,
                     };
                     let bindings: Vec<RetainedBinding> = diesel::sql_query(
-                        "SELECT run_id, generation FROM (SELECT b.run_id, b.generation, COALESCE(b.released_at_ms, b.taken_at_ms) AS observed_at_ms, ROW_NUMBER() OVER (ORDER BY COALESCE(b.released_at_ms, b.taken_at_ms) DESC, b.run_id DESC, b.generation DESC) AS rank FROM model_pool_bindings b JOIN agent_runs r ON r.run_id = b.run_id WHERE r.state IN (?, ?, ?)) AS candidates WHERE observed_at_ms < ? OR rank > ? ORDER BY observed_at_ms ASC, run_id ASC, generation ASC LIMIT ?",
+                        "SELECT run_id, generation FROM (SELECT b.run_id, b.generation, COALESCE(b.released_at_ms, b.taken_at_ms, r.updated_at_ms) AS observed_at_ms, ROW_NUMBER() OVER (ORDER BY COALESCE(b.released_at_ms, b.taken_at_ms, r.updated_at_ms) DESC, b.run_id DESC, b.generation DESC) AS rank FROM model_pool_bindings b JOIN agent_runs r ON r.run_id = b.run_id WHERE r.state IN (?, ?, ?)) AS candidates WHERE observed_at_ms < ? OR rank > ? ORDER BY observed_at_ms ASC, run_id ASC, generation ASC LIMIT ?",
                     )
                     .bind::<Text, _>(TERMINAL_COMPLETED)
                     .bind::<Text, _>(TERMINAL_FAILED)

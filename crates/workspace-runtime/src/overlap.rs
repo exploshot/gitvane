@@ -72,6 +72,9 @@ impl OverlapCoordinator {
         if previous > sequence {
             return Err(superseded(sequence));
         }
+        if alias_sequences.get(repo_path).is_some_and(|latest| *latest == sequence) {
+            alias_sequences.remove(repo_path);
+        }
         aliases.insert(repo_path.to_owned(), common);
         Ok(OverlapRequest { repository, sequence })
     }
@@ -90,7 +93,8 @@ impl OverlapCoordinator {
 
     fn cancel_alias(&self, repo_path: &str, sequence: u32) -> Result<(), Error> {
         let mut state = self.state.lock().map_err(|_| coordinator_error())?;
-        state.alias_sequences.insert(repo_path.to_owned(), sequence);
+        let latest = state.alias_sequences.entry(repo_path.to_owned()).or_insert(sequence);
+        *latest = (*latest).max(sequence);
         if let Some(repository) =
             state.aliases.get(repo_path).and_then(|identity| state.repositories.get(identity))
         {

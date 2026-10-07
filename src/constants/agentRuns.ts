@@ -4,6 +4,8 @@ export const AGENT_RUN_PAGE_LIMIT = 100
 export const AGENT_RUN_ALREADY_ADMITTED_CODE = 'agent_run_already_admitted'
 export const AGENT_HISTORY_CHUNK_MAX_BYTES = 64 * 1024
 export const AGENT_HISTORY_MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
+export const AGENT_LOG_ARTIFACT_KIND = 'log'
+export const AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX = 'run-output-'
 export const AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS = 60_000
 export const AGENT_POOL_OBSERVABILITY_REFRESH_MS = 15_000
 export const AGENT_HISTORY_INVALID_CURSOR = 'Invalid agent history cursor or limit'
@@ -29,8 +31,77 @@ export const AGENT_AUTHOR_ARTIFACT_UNAVAILABLE_REASONS = [
 
 export const AGENT_RUN_GROUPS = ['queued', 'waiting', 'running', 'idle', 'paused', 'completed', 'failed', 'cancelled', 'blocked'] as const
 export type AgentRunGroup = typeof AGENT_RUN_GROUPS[number]
+export const AGENT_RAIL_GROUPS = ['running', 'waiting', 'failed', 'blocked', 'queued', 'idle', 'paused', 'completed', 'cancelled'] as const
 export const AGENT_WORKSPACE_SURFACES = ['workbench', 'map', 'metrics', 'flows'] as const
 export type AgentWorkspaceSurface = typeof AGENT_WORKSPACE_SURFACES[number]
+export const AGENT_DETAIL_TABS = ['overview', 'timeline', 'events', 'messages', 'tools'] as const
+export const AGENT_CONSOLE_TABS = ['output', 'comments', 'raw'] as const
+export const AGENT_MAP_NODE_GAP = { top: 48, repoX: 32, runX: 620, worktreeX: 330, row: 104, nodeWidth: 260, nodeCenterY: 35, shortId: 8, canvasWidth: 960 } as const
+export const AGENT_MAP_ZOOM_MIN = 0.5
+export const AGENT_MAP_ZOOM_MAX = 1.5
+export const AGENT_MAP_ZOOM_STEP = 0.1
+export const AGENT_METRICS_DAY_LIMIT = 7
+export const AGENT_DATE_KEY_LENGTH = 10
+
+export const AGENT_WORKBENCH_COPY = {
+  newTask: 'New agent task',
+  workspaceAgents: 'Workspace agents',
+  searchRuns: 'Search runs, kinds or worktrees',
+  noMatches: 'No matching agent runs.',
+  selectRun: 'Select a run to inspect its activity.',
+  runningCount: 'running',
+  queuedCount: 'queued',
+  attention: 'Attention required',
+  runKinds: { localTask: 'Local task', author: 'Agent as author', reviewer: 'Review', conflict: 'Conflict resolution' },
+  detailTabs: { overview: 'Overview', timeline: 'Timeline', events: 'All events', messages: 'Messages', tools: 'Tools & audit' },
+  consoleTabs: { output: 'Output', comments: 'Comments', raw: 'Raw log' },
+  provider: 'Provider',
+  role: 'Role',
+  autopilot: 'Autopilot',
+  isolation: 'Isolation',
+  currentStep: 'Current step',
+  currentStepLoaded: 'Latest loaded step',
+  unknown: 'Unavailable',
+  latestUpdate: 'Latest agent update',
+  noUpdate: 'No step has been recorded yet.',
+  noUpdateLoaded: 'No step in loaded history yet.',
+  partialSteps: (count: number) => `Showing first ${count} recorded steps; more history is available.`,
+  partialArtifacts: (count: number) => `Showing first ${count} recorded artifacts; more history is available.`,
+  openWorktree: 'Open worktree',
+  noWorktree: 'No available worktree',
+  worktreeOpenFailed: 'The worktree could not be opened.',
+  viewFlow: 'View flow execution',
+  logLoading: 'Loading recorded log.',
+  logUnavailable: 'Recorded log unavailable for this run.',
+  logPartial: 'Recorded log is incomplete while more history is available.',
+  noRecordedLines: 'No recorded log lines.',
+  commentsUnlinked: 'Messages are available in the Messages tab. They are not linked to a run.',
+  noMatchingLines: 'No matching lines.',
+  filterLog: 'Filter recorded lines',
+  source: 'Recorded log',
+  sourceScope: 'Recorded log artifacts for this run.',
+  ownership: 'Worktree ownership',
+  ownershipEmpty: 'No worktrees reported.',
+  mapTitle: 'Orchestration map',
+  mapInstructions: 'Drag the canvas to pan. Use the controls to zoom.',
+  mapInspector: 'Run inspector',
+  openWorkbench: 'Open in Workbench',
+  zoomIn: 'Zoom in',
+  zoomOut: 'Zoom out',
+  resetMap: 'Reset map',
+  metricsTitle: 'Execution health',
+  whereWorkRan: 'Where work ran',
+  throughput: 'Run throughput',
+  runsStartedPerDay: 'Runs started per day',
+  runLedger: 'Run ledger',
+  noRuns: 'No runs reported for this repository.',
+  flowExecutions: 'Flow executions',
+  designer: 'Designer',
+  execution: 'Execution',
+  definitionsUnavailable: 'Flow definitions are unavailable through the current IPC surface.',
+  recordedPath: 'Recorded execution path',
+  ticketUnavailable: 'Ticket unavailable',
+} as const
 
 export const AGENT_WORKSPACE_COPY = {
   title: 'Agent workspace',
@@ -61,6 +132,7 @@ export const AGENT_WORKSPACE_COPY = {
   noReceipts: 'No workspace receipts loaded.',
   receiptsUnavailable: 'Workspace receipts unavailable',
   receiptsLoading: 'Loading workspace receipts…',
+  selectedRunUnavailable: 'Selected run unavailable for this repository.',
   unavailable: 'Run history unavailable',
   failed: 'Run history could not be loaded.',
   loading: 'Loading run history…',

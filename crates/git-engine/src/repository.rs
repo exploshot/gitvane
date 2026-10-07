@@ -38,6 +38,8 @@ static REPOSITORY_SELECTION: OnceLock<RepositorySelection> = OnceLock::new();
 #[derive(Clone)]
 struct RepositoryBinding {
     workdir: PathBuf,
+    resolved_workdir: PathBuf,
+    workdir_identity: RepositoryFileIdentity,
     metadata: RepositoryMetadata,
 }
 
@@ -92,10 +94,16 @@ pub fn with_repository_binding<T>(
             });
         }
     }
-    if workdir.canonicalize().as_deref() != Ok(workdir) {
-        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
-    }
-    let current = RepositoryBinding { workdir: workdir.to_path_buf(), metadata: metadata.clone() };
+    let resolved_workdir = workdir
+        .canonicalize()
+        .map_err(|_| Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() })?;
+    let workdir_identity = directory_identity(workdir)?;
+    let current = RepositoryBinding {
+        workdir: workdir.to_path_buf(),
+        resolved_workdir,
+        workdir_identity,
+        metadata: metadata.clone(),
+    };
     let restore = Restore(REPOSITORY_BINDING.with(|binding| binding.replace(Some(current))));
     let result = operation();
     drop(restore);
@@ -119,7 +127,10 @@ fn validate_bound_repository(
 }
 
 fn validate_bound_workdir(binding: &RepositoryBinding) -> Result<(), Error> {
-    if binding.workdir.canonicalize().as_deref() != Ok(binding.workdir.as_path()) {
+    if binding.workdir.canonicalize().as_deref() != Ok(binding.resolved_workdir.as_path()) {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    if directory_identity(&binding.workdir)? != binding.workdir_identity {
         return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
     }
     Ok(())

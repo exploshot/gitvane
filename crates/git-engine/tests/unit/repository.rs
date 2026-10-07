@@ -125,8 +125,72 @@ fn bound_open_rejects_checkout_redirected_to_sibling_worktree() {
         Ok(())
     })
     .expect("bound checks");
-    assert!(matches!(
-        with_repository_binding(&first, &admitted, || Ok(())),
-        Err(Error::Validation { .. })
-    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn bound_open_accepts_checkout_through_symlinked_parent() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let parent = root.path().join("actual");
+    std::fs::create_dir(&parent).expect("checkout parent");
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(&parent, &alias).expect("parent alias");
+    let checkout = parent.join("checkout");
+    git2::Repository::init(&checkout).expect("repository");
+    let aliased_checkout = alias.join("checkout");
+    let admitted = repository_directories(
+        &git2::Repository::open(&aliased_checkout).expect("aliased repository"),
+    )
+    .expect("admitted metadata");
+    let aliased_text = aliased_checkout.to_str().expect("aliased checkout path");
+    let resolved_checkout = checkout.canonicalize().expect("resolved checkout path");
+    let canonical_text = resolved_checkout.to_str().expect("canonical checkout path");
+
+    with_repository_binding(&aliased_checkout, &admitted, || {
+        open_repository(aliased_text)?;
+        open_repository(canonical_text)?;
+        Ok(())
+    })
+    .expect("bound opens through symlinked parent");
+}
+
+#[cfg(unix)]
+#[test]
+fn bound_open_rejects_sibling_worktree_replaced_at_same_checkout_path() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().expect("temporary directory");
+    let main = git2::Repository::init(root.path().join("main")).expect("main repository");
+    let tree_id = main.treebuilder(None).expect("tree builder").write().expect("empty tree");
+    let tree = main.find_tree(tree_id).expect("tree");
+    let signature = git2::Signature::now("Test", "test@example.com").expect("signature");
+    main.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+        .expect("initial commit");
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    main.worktree("first", &first, None).expect("first worktree");
+    main.worktree("second", &second, None).expect("second worktree");
+    let opened_first = git2::Repository::open(&first).expect("first open");
+    let admitted = repository_directories(&opened_first).expect("admitted metadata");
+    let original_path = first.canonicalize().expect("original path");
+    let original_directory = std::fs::metadata(&first).expect("original directory");
+
+    with_repository_binding(&first, &admitted, || {
+        std::fs::rename(&first, root.path().join("parked-first")).expect("park first worktree");
+        std::fs::rename(&second, &first).expect("replace first with sibling worktree");
+        std::os::unix::fs::symlink(&first, &second).expect("preserve sibling backpointer");
+        assert_eq!(first.canonicalize().expect("replacement path"), original_path);
+        let replacement_directory = std::fs::metadata(&first).expect("replacement directory");
+        assert_ne!(
+            (replacement_directory.dev(), replacement_directory.ino()),
+            (original_directory.dev(), original_directory.ino())
+        );
+        git2::Repository::open(&first).expect("replacement repository can be opened");
+        assert!(matches!(
+            open_repository_directory(&first, OPERATION),
+            Err(Error::Validation { .. })
+        ));
+        Ok(())
+    })
+    .expect("bound replacement check");
 }

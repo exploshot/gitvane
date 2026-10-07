@@ -83,6 +83,8 @@ const STACK_ABOUT: &str = "Inspect and manage stacked branches";
 const MCP_ABOUT: &str = "Serve commands as MCP tools over stdio";
 const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository command";
 const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log selection";
+const GRAPH_INDEX_PAGING_ERROR: &str =
+    "graph paging options cannot be used with indexed subcommands";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
@@ -432,7 +434,15 @@ async fn dispatch(
             .await
         }
         Command::Show { revision } => show::run(target, &revision).await,
-        Command::Graph { command: Some(command), .. } => graph::run_indexed(target, command).await,
+        Command::Graph { command: Some(command), limit, cursor } => {
+            if limit.is_some() || cursor.is_some() {
+                return Err(shared_errors::Error::Validation {
+                    reason: GRAPH_INDEX_PAGING_ERROR.to_owned(),
+                }
+                .into());
+            }
+            graph::run_indexed(target, command).await
+        }
         Command::Graph { command: None, limit, cursor } => graph::run(target, limit, cursor).await,
         Command::History { command } => history::run(command, target).await,
         Command::Diff { staged, commit, range, hunks: true, paths, literal_first_path, .. } => {

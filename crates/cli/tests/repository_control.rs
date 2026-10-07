@@ -225,6 +225,47 @@ fn local_index_snapshot_reads_rebuild_but_progress_reports_unavailable_owner() {
     assert_eq!(position["result"], 0);
 }
 
+fn assert_index_subcommands_reject_parent_option(option: &str, value: &str) {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("path");
+    let indexed = json(data.path(), &["--repo", path, "--json", "graph", "index-status"]);
+    assert_eq!(indexed["status"], "success", "{indexed}");
+    let snapshot = indexed["result"]["snapshot"].as_str().expect("snapshot");
+    let sha = fixture.head.to_string();
+    let commands: [&[&str]; 4] = [
+        &["index-status"],
+        &["index-progress", snapshot],
+        &["range", snapshot, "0", "1"],
+        &["position", snapshot, &sha],
+    ];
+    for command in commands {
+        let mut args = vec!["--repo", path, "--json", "graph", option, value];
+        args.extend_from_slice(command);
+        let rejected = json(data.path(), &args);
+        assert_eq!(rejected["status"], "failure", "{rejected}");
+        assert_eq!(rejected["code"], "validation", "{rejected}");
+        assert_eq!(rejected["class"], "invalid_input", "{rejected}");
+        assert!(
+            rejected["message"]
+                .as_str()
+                .expect("message")
+                .contains("graph paging options cannot be used with indexed subcommands"),
+            "{rejected}"
+        );
+    }
+}
+
+#[test]
+fn graph_index_subcommands_reject_parent_limit() {
+    assert_index_subcommands_reject_parent_option("--limit", "1");
+}
+
+#[test]
+fn graph_index_subcommands_reject_parent_cursor() {
+    assert_index_subcommands_reject_parent_option("--cursor", "ignored:0");
+}
+
 #[test]
 fn local_index_reads_bind_snapshot_to_the_requested_filter_and_current_refs() {
     let fixture = common::repository();
@@ -411,6 +452,33 @@ fn settings_set_rejects_partial_top_level_and_nested_objects_without_resetting_s
         let rejected = json(data.path(), &["--json", "repo", "settings", "set", &encoded]);
         assert_eq!(rejected["status"], "failure", "{rejected}");
         assert_eq!(rejected["code"], "validation");
+        let loaded = json(data.path(), &["--json", "repo", "settings", "show"]);
+        assert_eq!(loaded["result"], saved["result"]);
+    }
+}
+
+#[test]
+fn settings_set_rejects_unknown_top_level_and_nested_fields_without_saving() {
+    let data = tempfile::tempdir().expect("data");
+    let mut settings = AppSettings::default();
+    settings.general.restore_session_on_launch = true;
+    let complete = serde_json::to_string(&settings).expect("complete settings");
+    let saved = json(data.path(), &["--json", "repo", "settings", "set", &complete]);
+    assert_eq!(saved["status"], "success", "{saved}");
+
+    let mut top_level = serde_json::to_value(&settings).expect("settings value");
+    top_level.as_object_mut().expect("settings object").insert("generel".to_owned(), Value::Null);
+    let mut nested = serde_json::to_value(&settings).expect("settings value");
+    nested["general"]
+        .as_object_mut()
+        .expect("general object")
+        .insert("restoreSessionOnLauch".to_owned(), Value::Bool(false));
+    for invalid in [top_level, nested] {
+        let encoded = serde_json::to_string(&invalid).expect("invalid settings JSON");
+        let rejected = json(data.path(), &["--json", "repo", "settings", "set", &encoded]);
+        assert_eq!(rejected["status"], "failure", "{rejected}");
+        assert_eq!(rejected["code"], "validation", "{rejected}");
+        assert_eq!(rejected["class"], "invalid_input", "{rejected}");
         let loaded = json(data.path(), &["--json", "repo", "settings", "show"]);
         assert_eq!(loaded["result"], saved["result"]);
     }

@@ -230,7 +230,7 @@ pub fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Output, F
                     .map_err(|_| Error::Validation { reason: SETTINGS_INVALID.to_owned() })?;
                 let expected = serde_json::to_value(AppSettings::default())
                     .map_err(|_| Error::Validation { reason: SETTINGS_INVALID.to_owned() })?;
-                if !settings_fields_complete(&value, &expected) {
+                if !settings_fields_exact(&value, &expected) {
                     return Err(Error::Validation { reason: SETTINGS_INVALID.to_owned() }.into());
                 }
                 let parsed: AppSettings = serde_json::from_value(value)
@@ -243,12 +243,17 @@ pub fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Output, F
     }
 }
 
-fn settings_fields_complete(value: &Value, expected: &Value) -> bool {
+fn settings_fields_exact(value: &Value, expected: &Value) -> bool {
     match expected {
         Value::Object(fields) => match value {
-            Value::Object(given) => fields.iter().all(|(key, expected_value)| {
-                given.get(key).is_some_and(|value| settings_fields_complete(value, expected_value))
-            }),
+            Value::Object(given) => {
+                given.len() == fields.len()
+                    && fields.iter().all(|(key, expected_value)| {
+                        given
+                            .get(key)
+                            .is_some_and(|value| settings_fields_exact(value, expected_value))
+                    })
+            }
             _ => false,
         },
         _ => true,

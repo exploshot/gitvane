@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
-use std::sync::{Arc, Mutex};
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -34,6 +35,11 @@ const CHANGED_START: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const TOKEN: &str = "self-managed-fixture-token";
 const CREATED: &str = "2026-09-06T12:00:00Z";
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn review_lock_dir() -> &'static Path {
+    static DIRECTORY: OnceLock<tempfile::TempDir> = OnceLock::new();
+    DIRECTORY.get_or_init(|| tempfile::tempdir().unwrap()).path()
+}
 
 struct FixtureReply {
     body: Value,
@@ -397,7 +403,10 @@ async fn private_notes_publish_as_one_bulk_after_the_head_is_reverified() {
     let adapter = server.adapter(scope.clone());
     let notes = vec![inline_note("first"), GitlabDraftNote::body("summary").unwrap()];
     assert!(matches!(
-        adapter.publish_review_notes(&identity(&scope), 7, HEAD, notes).await.unwrap(),
+        adapter
+            .publish_review_notes(review_lock_dir(), &identity(&scope), 7, HEAD, notes)
+            .await
+            .unwrap(),
         WriteOutcome::Confirmed(())
     ));
     assert!(matches!(
@@ -450,7 +459,8 @@ async fn a_head_that_moves_discards_only_this_submissions_drafts() {
     let scope = server.scope("1");
     let adapter = server.adapter(scope.clone());
     let notes = vec![inline_note("first"), GitlabDraftNote::body("summary").unwrap()];
-    let refused = adapter.publish_review_notes(&identity(&scope), 7, HEAD, notes).await;
+    let refused =
+        adapter.publish_review_notes(review_lock_dir(), &identity(&scope), 7, HEAD, notes).await;
     assert!(
         matches!(&refused, Err(Error::Validation { reason }) if reason.contains("review head changed")),
         "{refused:?}"
@@ -471,8 +481,15 @@ async fn pre_existing_unpublished_draft_notes_block_the_submission_before_any_wr
     let server = LocalGitlab::start(|_| vec![FixtureReply::json(json!([{"id":3}]))]);
     let scope = server.scope("1");
     let adapter = server.adapter(scope.clone());
-    let refused =
-        adapter.publish_review_notes(&identity(&scope), 7, HEAD, vec![inline_note("first")]).await;
+    let refused = adapter
+        .publish_review_notes(
+            review_lock_dir(),
+            &identity(&scope),
+            7,
+            HEAD,
+            vec![inline_note("first")],
+        )
+        .await;
     assert!(
         matches!(&refused, Err(Error::Validation { reason }) if reason.contains("unpublished")),
         "{refused:?}"

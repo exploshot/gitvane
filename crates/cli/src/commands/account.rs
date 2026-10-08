@@ -14,6 +14,8 @@ const TOKEN_ENV_MISSING: &str = "provider token environment variable is unavaila
 const TRUSTED_ROOT_OPERATION: &str = "read_provider_trusted_root";
 const TRUSTED_ROOT_TOO_LARGE: &str = "provider trusted root exceeds its size limit";
 const TRUSTED_ROOT_NOT_UTF8: &str = "provider trusted root must be UTF-8";
+const VERIFY_OPENED: &str = "Verification page opened\n";
+const CALLBACK_DELIVERED: &str = "Provider callback delivered\n";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum AccountCommand {
@@ -235,19 +237,11 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
         }
         ProviderAccountCommand::Oauth { command: OAuthCommand::Verify { attempt_id } } => {
             crate::oauth_session::verify(attempt_id.clone()).await?;
-            Output::new(
-                "account.provider.oauth.verify",
-                &attempt_id,
-                "Verification page opened\n".to_owned(),
-            )
+            Output::new("account.provider.oauth.verify", &attempt_id, VERIFY_OPENED.to_owned())
         }
         ProviderAccountCommand::Oauth { command: OAuthCommand::Callback } => {
             crate::oauth_session::callback().await?;
-            Output::new(
-                "account.provider.oauth.callback",
-                &(),
-                "Provider callback delivered\n".to_owned(),
-            )
+            Output::new("account.provider.oauth.callback", &(), CALLBACK_DELIVERED.to_owned())
         }
         ProviderAccountCommand::Oauth { command: OAuthCommand::Poll { attempt_id } } => {
             let status = crate::oauth_session::poll(attempt_id).await?;

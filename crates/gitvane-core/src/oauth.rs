@@ -115,14 +115,44 @@ pub enum SessionRequest {
 #[serde(deny_unknown_fields)]
 pub struct SessionResponse {
     pub status: Option<ProviderSignInStatus>,
-    pub error: Option<String>,
+    pub error: Option<SessionError>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum SessionError {
+    Validation { reason: String },
+    Ipc { detail: String },
+    Provider { provider: String, detail: String },
+    Other { detail: String },
+}
+
+impl From<Error> for SessionError {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Validation { reason } => Self::Validation { reason },
+            Error::Ipc { detail } => Self::Ipc { detail },
+            Error::Provider { provider, detail } => Self::Provider { provider, detail },
+            other => Self::Other { detail: other.to_string() },
+        }
+    }
+}
+
+impl SessionError {
+    fn into_error(self) -> Error {
+        match self {
+            Self::Validation { reason } => Error::Validation { reason },
+            Self::Ipc { detail } | Self::Other { detail } => Error::Ipc { detail },
+            Self::Provider { provider, detail } => Error::Provider { provider, detail },
+        }
+    }
 }
 
 impl SessionResponse {
     pub fn status(self) -> shared_errors::Result<ProviderSignInStatus> {
         match (self.status, self.error) {
             (Some(status), None) => Ok(status),
-            (None, Some(reason)) => Err(Error::Validation { reason }),
+            (None, Some(error)) => Err(error.into_error()),
             _ => Err(session_protocol()),
         }
     }
@@ -130,7 +160,7 @@ impl SessionResponse {
     pub fn completed(self) -> shared_errors::Result<()> {
         match (self.status, self.error) {
             (None, None) => Ok(()),
-            (None, Some(reason)) => Err(Error::Validation { reason }),
+            (None, Some(error)) => Err(error.into_error()),
             _ => Err(session_protocol()),
         }
     }

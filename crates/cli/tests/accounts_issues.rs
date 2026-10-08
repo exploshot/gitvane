@@ -12,7 +12,20 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::process::Stdio;
 #[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+use gitvane_core::oauth::{SessionError, SessionRequest, SessionResponse};
+#[cfg(unix)]
+use providers::oauth::attempt::{BrowserOpener, ConnectFuture, SignInCompletion, SignInSink};
+#[cfg(unix)]
+use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, TransportFault};
+#[cfg(unix)]
+use reqwest::{Method, Request, StatusCode, header::HeaderMap};
+#[cfg(unix)]
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use clap::{CommandFactory, Parser};
 use gitvane_cli::{Cli, commands::Command};
@@ -38,6 +51,139 @@ const SOCKET_READY_DEADLINE: Duration = Duration::from_secs(10);
 const SOCKET_READY_POLL: Duration = Duration::from_millis(20);
 #[cfg(unix)]
 const BROWSER_SCRIPT_PERMISSIONS: u32 = 0o755;
+#[cfg(unix)]
+const BROWSER_COMMAND_DEADLINE: Duration = Duration::from_secs(20);
+#[cfg(unix)]
+const OAUTH_CODE: &str = "fixture-authorized-code";
+#[cfg(unix)]
+const OAUTH_ACCESS: &str = "fixture-access-token";
+
+#[cfg(unix)]
+struct BrowserRelease(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Drop for BrowserRelease {
+    fn drop(&mut self) {
+        std::fs::write(&self.0, "release").unwrap();
+    }
+}
+
+#[cfg(unix)]
+struct CodeExchangeFixture {
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+#[cfg(unix)]
+impl HttpTransport for CodeExchangeFixture {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        let valid = request.method() == Method::POST
+            && request.url().as_str() == providers::oauth::config::GITLAB_TOKEN_URL
+            && request
+                .body()
+                .and_then(reqwest::Body::as_bytes)
+                .is_some_and(|body| String::from_utf8_lossy(body).contains(OAUTH_CODE));
+        self.requests.lock().unwrap().push(request.url().to_string());
+        Box::pin(async move {
+            if !valid {
+                return Err(TransportFault::with_error(
+                    providers::transport::diagnostics::ConnectionFailure::Protocol,
+                    shared_errors::Error::Ipc { detail: "unexpected code exchange".to_owned() },
+                ));
+            }
+            Ok(HttpResponse {
+                status: StatusCode::OK,
+                headers: HeaderMap::new(),
+                body: serde_json::json!({
+                    "access_token": OAUTH_ACCESS,
+                    "refresh_token": "fixture-refresh-token",
+                    "expires_in": 7200,
+                    "scope": "api"
+                })
+                .to_string()
+                .into_bytes(),
+            })
+        })
+    }
+}
+
+#[cfg(unix)]
+struct CodeBrowser {
+    urls: Arc<Mutex<Vec<String>>>,
+}
+
+#[cfg(unix)]
+impl BrowserOpener for CodeBrowser {
+    fn open(&self, url: &str) -> shared_errors::Result<()> {
+        self.urls.lock().unwrap().push(url.to_owned());
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+struct ConnectedSink;
+
+#[cfg(unix)]
+impl SignInSink for ConnectedSink {
+    fn connect(&self, completion: SignInCompletion) -> ConnectFuture<'_> {
+        Box::pin(async move {
+            let guard = completion.publication.acquire().await?;
+            let account = ProviderAccount {
+                connection_id: "gitlab|https://gitlab.com:443/api/v4|4242".to_owned(),
+                kind: ProviderKind::GitLab,
+                deployment: ProviderDeployment::Cloud,
+                account_id: "4242".to_owned(),
+                login: "fixture-user".to_owned(),
+                api_origin: "https://gitlab.com:443/api/v4".to_owned(),
+                web_origin: "https://gitlab.com:443".to_owned(),
+                server_version: None,
+            };
+            let view = shared_types::provider::ProviderAccountView::new(
+                account,
+                "provider_account:fixture".to_owned(),
+            );
+            guard.complete(view.clone()).await;
+            Ok(view)
+        })
+    }
+}
+
+#[cfg(unix)]
+async fn serve_code_fixture(
+    listener: tokio::net::UnixListener,
+    registry: Arc<providers::oauth::attempt::SignInRegistry>,
+) {
+    loop {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let registry = Arc::clone(&registry);
+        tokio::spawn(async move {
+            let mut body = Vec::new();
+            stream.read_to_end(&mut body).await.unwrap();
+            let request: SessionRequest = serde_json::from_slice(&body).unwrap();
+            let result = match request {
+                SessionRequest::Begin { kind, scope_profile } => {
+                    registry.begin(kind, scope_profile).await.map(Some)
+                }
+                SessionRequest::Poll { attempt_id } => registry.status(&attempt_id).await.map(Some),
+                SessionRequest::Cancel { attempt_id } => {
+                    registry.cancel(&attempt_id).await.map(Some)
+                }
+                SessionRequest::Verify { attempt_id } => {
+                    registry.reopen_verification(&attempt_id).await.map(|()| None)
+                }
+                SessionRequest::Callback { url } => {
+                    registry.deliver_callback(&url).await.map(|()| None)
+                }
+            };
+            let response = match result {
+                Ok(status) => SessionResponse { status, error: None },
+                Err(error) => {
+                    SessionResponse { status: None, error: Some(SessionError::from(error)) }
+                }
+            };
+            stream.write_all(&serde_json::to_vec(&response).unwrap()).await.unwrap();
+        });
+    }
+}
 
 #[cfg(unix)]
 fn oauth_browser(temp: &tempfile::TempDir) -> (std::ffi::OsString, std::path::PathBuf) {
@@ -516,13 +662,38 @@ fn oauth_service_startup_holds_the_lock_before_replacing_a_stale_socket() {
 fn oauth_gitlab_browser_callback_reaches_the_session_registry() {
     let temp = tempfile::tempdir().unwrap();
     let (path, browser_log) = oauth_browser(&temp);
-    let begin = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+    let release = BrowserRelease(temp.path().join("browser-release"));
+    for name in ["open", "xdg-open"] {
+        std::fs::write(
+            temp.path().join("bin").join(name),
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$GITVANE_BROWSER_LOG\"\nwhile [ ! -e \"$GITVANE_BROWSER_RELEASE\" ]; do sleep 0.05; done\n",
+        )
+        .unwrap();
+    }
+    let mut begin = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["account", "provider", "oauth", "begin", "git-lab", "--json"])
         .env("GITVANE_DATA_DIR", temp.path())
         .env("GITVANE_BROWSER_LOG", &browser_log)
+        .env("GITVANE_BROWSER_RELEASE", &release.0)
         .env("PATH", &path)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
+    let deadline = Instant::now() + BROWSER_COMMAND_DEADLINE;
+    loop {
+        if begin.try_wait().unwrap().is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            std::fs::write(&release.0, "release").unwrap();
+            begin.kill().unwrap();
+            begin.wait().unwrap();
+            panic!("GitLab begin waited for the browser opener");
+        }
+        std::thread::sleep(SOCKET_READY_POLL);
+    }
+    let begin = begin.wait_with_output().unwrap();
     assert_eq!(begin.status.code(), Some(0), "{}", String::from_utf8_lossy(&begin.stdout));
     let reply: serde_json::Value = serde_json::from_slice(&begin.stdout).unwrap();
     assert_eq!(reply["result"]["kind"], "gitLab");
@@ -573,6 +744,72 @@ fn oauth_gitlab_browser_callback_reaches_the_session_registry() {
     assert_eq!(cancel.status.code(), Some(0));
     let terminal: serde_json::Value = serde_json::from_slice(&cancel.stdout).unwrap();
     assert_eq!(terminal["result"]["state"], "denied");
+    let second = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "begin", "git-lab", "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(second.status.code(), Some(0));
+    let second: serde_json::Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(second["result"]["state"], "waiting");
+    let second_attempt = second["result"]["attemptId"].as_str().unwrap();
+    let cancel = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "cancel", "--attempt-id", second_attempt, "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(cancel.status.code(), Some(0));
+    let cancelled: serde_json::Value = serde_json::from_slice(&cancel.stdout).unwrap();
+    assert_eq!(cancelled["result"]["state"], "cancelled");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_gitlab_authorized_callback_exchanges_code_and_connects() {
+    let temp = tempfile::tempdir().unwrap();
+    let listener = tokio::net::UnixListener::bind(temp.path().join("oauth-session.sock")).unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let urls = Arc::new(Mutex::new(Vec::new()));
+    let registry = gitvane_core::oauth::sign_in_registry_with_transport(
+        Arc::new(CodeExchangeFixture { requests: Arc::clone(&requests) }),
+        Arc::new(CodeBrowser { urls: Arc::clone(&urls) }),
+        Arc::new(ConnectedSink),
+    );
+    let service = tokio::spawn(serve_code_fixture(listener, registry));
+    let begin = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "begin", "git-lab", "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(begin.status.code(), Some(0), "{}", String::from_utf8_lossy(&begin.stdout));
+    let reply: serde_json::Value = serde_json::from_slice(&begin.stdout).unwrap();
+    assert_eq!(reply["result"]["state"], "waiting");
+    let attempt = reply["result"]["attemptId"].as_str().unwrap();
+    let opened = urls.lock().unwrap();
+    assert_eq!(opened.len(), 1);
+    let authorize = reqwest::Url::parse(&opened[0]).unwrap();
+    let state = authorize
+        .query_pairs()
+        .find(|(name, _)| name == "state")
+        .map(|(_, value)| value.into_owned())
+        .unwrap();
+    drop(opened);
+    let callback = format!("dev.gitvane.app://oauth/gitlab?state={state}&code={OAUTH_CODE}");
+    let delivered = oauth_callback_cli(temp.path(), &callback);
+    assert_eq!(delivered.status.code(), Some(0));
+    let connected = oauth_wait_for_state(temp.path(), attempt, "connected");
+    assert_eq!(connected["result"]["account"]["login"], "fixture-user");
+    assert_eq!(connected["result"]["account"]["kind"], "gitLab");
+    assert_eq!(
+        connected["result"]["account"]["connectionId"],
+        "gitlab|https://gitlab.com:443/api/v4|4242"
+    );
+    assert!(connected["result"]["failure"].is_null());
+    let exchanged = requests.lock().unwrap();
+    assert_eq!(exchanged.len(), 1);
+    assert_eq!(exchanged[0], providers::oauth::config::GITLAB_TOKEN_URL);
+    assert!(!connected.to_string().contains(OAUTH_ACCESS));
+    service.abort();
 }
 
 #[cfg(unix)]
@@ -654,7 +891,8 @@ fn oauth_gitlab_begin_reports_browser_launch_failure() {
     let temp = tempfile::tempdir().unwrap();
     let (path, browser_log) = oauth_browser(&temp);
     for name in ["open", "xdg-open"] {
-        std::fs::write(temp.path().join("bin").join(name), "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::write(temp.path().join("bin").join(name), "#!/missing-browser-interpreter\n")
+            .unwrap();
     }
     let begin = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["account", "provider", "oauth", "begin", "git-lab", "--json"])
@@ -737,6 +975,18 @@ fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() 
     let opened: serde_json::Value = serde_json::from_slice(&verify.stdout).unwrap();
     assert_eq!(opened["command"], "account.provider.oauth.verify");
     assert_eq!(std::fs::read_to_string(&browser_log).unwrap(), "https://github.com/login/device\n");
+    for name in ["open", "xdg-open"] {
+        std::fs::write(temp.path().join("bin").join(name), "#!/missing-browser-interpreter\n")
+            .unwrap();
+    }
+    let unavailable = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["account", "provider", "oauth", "verify", attempt, "--json"])
+        .env("GITVANE_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(unavailable.status.code(), Some(1));
+    let unavailable: serde_json::Value = serde_json::from_slice(&unavailable.stdout).unwrap();
+    common::assert_failure(&unavailable, "ipc", "internal");
     let poll = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["account", "provider", "oauth", "poll", "--attempt-id", attempt])
         .env("GITVANE_DATA_DIR", temp.path())

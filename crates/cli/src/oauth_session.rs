@@ -36,18 +36,51 @@ const READY_RETRIES: usize = 150;
 const READY_RETRY_MILLIS: u64 = 100;
 const SOCKET_PERMISSIONS: u32 = 0o600;
 
+fn reap_browser(mut child: std::process::Child) -> shared_errors::Result<()> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    if std::thread::Builder::new()
+        .spawn(move || {
+            for mut child in receiver {
+                let _ = child.wait();
+            }
+        })
+        .is_err()
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() });
+    }
+    if let Err(error) = sender.send(child) {
+        let mut child = error.0;
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() });
+    }
+    Ok(())
+}
+
 struct SystemBrowser;
 
 impl BrowserOpener for SystemBrowser {
     fn open(&self, url: &str) -> shared_errors::Result<()> {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
-            let status = std::process::Command::new(BROWSER_COMMAND)
+            let mut child = std::process::Command::new(BROWSER_COMMAND)
                 .arg(url)
-                .status()
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
                 .map_err(|_| Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() })?;
-            if status.success() {
-                return Ok(());
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => return Ok(()),
+                Ok(Some(_)) => {}
+                pending => {
+                    reap_browser(child)?;
+                    if pending.is_ok() {
+                        return Ok(());
+                    }
+                }
             }
         }
         Err(Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() })
@@ -310,7 +343,10 @@ async fn handle(
     };
     let response = match result {
         Ok(status) => SessionResponse { status, error: None },
-        Err(error) => SessionResponse { status: None, error: Some(error.to_string()) },
+        Err(error) => SessionResponse {
+            status: None,
+            error: Some(gitvane_core::oauth::SessionError::from(error)),
+        },
     };
     let body = serde_json::to_vec(&response).map_err(|_| session_protocol())?;
     stream.write_all(&body).await.map_err(|_| session_unavailable())

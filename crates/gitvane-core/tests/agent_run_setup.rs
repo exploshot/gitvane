@@ -1,9 +1,12 @@
 use agents::microvm::session::McpHostChannel;
 use agents::{AccountPool, LeaseService, ModelAccount, SystemAccountPoolClock, SystemLeaseClock};
 use gitvane_core::agent_run_setup::{
-    initialize_run_services, packaged_cli_resource_directory, submit_agent_run,
+    guest_image_installed, initialize_run_services, locate_installed_bundle,
+    packaged_cli_resource_directory, submit_agent_run,
 };
-use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, Result};
+use shared_errors::{
+    AgentRunError, ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
+};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
@@ -42,12 +45,14 @@ fn cli_resources_follow_macos_bundle_and_explicit_override() {
     std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
         .expect("guest manifest");
     assert_eq!(
-        packaged_cli_resource_directory(&executable, None, None, None, None),
+        packaged_cli_resource_directory(&executable, None, None, None, None)
+            .expect("resource discovery"),
         Some(resources.clone())
     );
     let override_directory = directory.path().join("override");
     assert_eq!(
-        packaged_cli_resource_directory(&executable, Some(&override_directory), None, None, None),
+        packaged_cli_resource_directory(&executable, Some(&override_directory), None, None, None)
+            .expect("resource discovery"),
         Some(override_directory)
     );
     std::fs::remove_file(resources.join("guest-image/manifest.json")).expect("remove manifest");
@@ -57,7 +62,8 @@ fn cli_resources_follow_macos_bundle_and_explicit_override() {
     std::fs::write(installed.join("guest-image/manifest.json"), b"fixture")
         .expect("installed guest manifest");
     assert_eq!(
-        packaged_cli_resource_directory(&executable, None, None, Some(&home), None),
+        packaged_cli_resource_directory(&executable, None, None, Some(&home), None)
+            .expect("resource discovery"),
         Some(installed)
     );
 }
@@ -73,7 +79,8 @@ fn cli_resources_follow_linux_bundle_and_appimage_layout() {
     std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
         .expect("guest manifest");
     assert_eq!(
-        packaged_cli_resource_directory(&executable, None, None, None, None),
+        packaged_cli_resource_directory(&executable, None, None, None, None)
+            .expect("resource discovery"),
         Some(executable.parent().expect("bin directory").join("../lib/GitVane"))
     );
     let appdir = directory.path().join("appdir");
@@ -83,7 +90,8 @@ fn cli_resources_follow_linux_bundle_and_appimage_layout() {
         .expect("appimage guest manifest");
     std::fs::remove_file(resources.join("guest-image/manifest.json")).expect("remove manifest");
     assert_eq!(
-        packaged_cli_resource_directory(&executable, None, Some(&appdir), None, None),
+        packaged_cli_resource_directory(&executable, None, Some(&appdir), None, None)
+            .expect("resource discovery"),
         Some(app_resources)
     );
     let override_directory = directory.path().join("override");
@@ -94,7 +102,8 @@ fn cli_resources_follow_linux_bundle_and_appimage_layout() {
             Some(&appdir),
             None,
             None
-        ),
+        )
+        .expect("resource discovery"),
         Some(override_directory)
     );
 }
@@ -109,9 +118,81 @@ fn standalone_cli_finds_running_gui_appimage_resources_without_appdir() {
     std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
         .expect("guest manifest");
     assert_eq!(
-        packaged_cli_resource_directory(&executable, None, None, None, Some(&resources)),
+        packaged_cli_resource_directory(&executable, None, None, None, Some(&resources))
+            .expect("resource discovery"),
         Some(resources)
     );
+}
+
+#[test]
+fn absent_guest_image_selects_no_bundle() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let resources = directory.path().join("resources");
+    std::fs::create_dir_all(&resources).expect("resource directory");
+    assert!(!guest_image_installed(&resources).expect("absent guest image"));
+    assert!(!guest_image_installed(&directory.path().join("missing")).expect("missing resources"));
+    assert!(matches!(locate_installed_bundle(&resources, directory.path()), Ok(None)));
+}
+
+#[test]
+fn installed_invalid_guest_bundle_reports_typed_refusal() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let resources = directory.path().join("resources");
+    std::fs::create_dir_all(resources.join("guest-image")).expect("guest directory");
+    std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
+        .expect("guest manifest");
+    assert!(guest_image_installed(&resources).expect("installed guest image"));
+    assert!(matches!(
+        locate_installed_bundle(&resources, directory.path()),
+        Err(Error::MicroVmRefused { stage: MicroVmStage::Artifact, .. })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_guest_manifest_reports_typed_refusal() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let resources = directory.path().join("resources");
+    std::fs::create_dir_all(resources.join("guest-image")).expect("guest directory");
+    std::os::unix::fs::symlink(
+        directory.path().join("absent-manifest.json"),
+        resources.join("guest-image/manifest.json"),
+    )
+    .expect("dangling manifest");
+    assert!(guest_image_installed(&resources).expect("installed guest image"));
+    assert!(matches!(
+        locate_installed_bundle(&resources, directory.path()),
+        Err(Error::MicroVmRefused { stage: MicroVmStage::Artifact, .. })
+    ));
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn unreadable_guest_image_probe_reports_typed_refusal() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let executable = directory.path().join("standalone/gv");
+    let resources = directory.path().join("resources");
+    std::fs::create_dir_all(&resources).expect("resource directory");
+    std::fs::write(resources.join("guest-image"), b"not a directory").expect("guest file");
+    assert!(artifact_refused(&guest_image_installed(&resources)));
+    assert!(artifact_refused(&locate_installed_bundle(&resources, directory.path())));
+    assert!(artifact_refused(&packaged_cli_resource_directory(
+        &executable,
+        None,
+        None,
+        None,
+        Some(&resources)
+    )));
+}
+
+fn artifact_refused<T>(result: &Result<T>) -> bool {
+    matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        })
+    )
 }
 
 fn profile(id: &str) -> AccountProfile {

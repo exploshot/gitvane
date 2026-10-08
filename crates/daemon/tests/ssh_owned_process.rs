@@ -878,6 +878,7 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
     assert!(!runtime.exists());
     assert!(!local.parent().unwrap().exists());
     assert!(runtime_base.is_dir());
+    assert!(runtime_base.join("gitvane-data/state.sqlite3").is_file());
     assert_eq!(fs::symlink_metadata(&installed).unwrap().ino(), installed_inode);
     assert_eq!(format!("{:x}", Sha256::digest(fs::read(&installed).unwrap())), digest);
     assert_eq!(fs::read(bundle.join("gitvane-daemon")).unwrap(), image);

@@ -236,6 +236,7 @@ pub fn file_history_with_index(
                     parent_sha: parent.map(|value| value.to_string()),
                     summary: commit
                         .summary()
+                        .map_err(|_| refused(path, INVALID_TEXT))?
                         .ok_or_else(|| refused(path, INVALID_TEXT))?
                         .to_owned(),
                     timestamp: commit.author().when().seconds(),
@@ -269,7 +270,7 @@ pub fn file_blame(
         .blame_file(&relative, Some(&mut options))
         .map_err(|error| git_err(OPERATION, error))?;
     let mut lines = Vec::new();
-    let mut parent_paths = HashMap::new();
+    let mut parent_paths: HashMap<(Oid, String), Option<String>> = HashMap::new();
     for (index, content) in source.lines().enumerate() {
         checkpoint()?;
         let number = index + 1;
@@ -296,7 +297,11 @@ pub fn file_blame(
             original_path,
             original_line: hunk.orig_start_line() + number - hunk.final_start_line(),
             timestamp: origin.author().when().seconds(),
-            summary: origin.summary().ok_or_else(|| refused(path, INVALID_TEXT))?.to_owned(),
+            summary: origin
+                .summary()
+                .map_err(|_| refused(path, INVALID_TEXT))?
+                .ok_or_else(|| refused(path, INVALID_TEXT))?
+                .to_owned(),
             parent_sha: if origin.parent_count() == 0 {
                 None
             } else {

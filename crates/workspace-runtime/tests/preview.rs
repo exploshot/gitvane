@@ -10,11 +10,14 @@ use shared_types::preview::{
 };
 use shared_types::repository_configuration::ConfigurationScope;
 use store::open_app_sql_store;
-use workspace_runtime::preview::{PreviewService, prepare_preview_workspace};
+use workspace_runtime::preview::{
+    PreviewService, prepare_preview_workspace, prepare_preview_workspace_recorded,
+};
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const FIRST_CONTENT: &str = "first revision\n";
 const SECOND_CONTENT: &str = "active revision\n";
+const REGISTRATION_REFUSED: &str = "registration refused";
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");
@@ -94,6 +97,157 @@ fn preview_workspace_uses_exact_detached_revision_without_switching_active_check
         SECOND_CONTENT
     );
     workspace.remove().expect("cleanup");
+}
+
+#[test]
+fn preview_snapshot_is_registered_before_revision_bytes_are_written() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = Repository::init(directory.path()).expect("repository");
+    let revision = commit(&repository, directory.path(), FIRST_CONTENT);
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: revision.to_string(),
+    };
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(
+            identity.clone(),
+            shared_types::preview::PreviewLocalAuthorization {
+                proposal_sha256: configured.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorize");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    let authorization =
+        PreviewStartAuthorization::reviewer_action(identity.clone()).expect("action");
+    let snapshot = prepare_preview_workspace_recorded(
+        &authorization,
+        directory.path().to_str().expect("path"),
+        &configured,
+        |path| {
+            assert!(path.is_dir());
+            assert!(!path.join("web").exists());
+            store.record_preview_snapshot(
+                identity.clone(),
+                session.generation,
+                path.to_str().expect("snapshot path").to_owned(),
+            )
+        },
+    )
+    .expect("snapshot");
+    let registered = store.list_preview_recovery_snapshots().expect("registered snapshots");
+    assert_eq!(registered.len(), 1);
+    assert_eq!(Path::new(&registered[0].path), snapshot.path());
+    assert_eq!(
+        std::fs::read_to_string(snapshot.path().join("web/index.html")).expect("snapshot content"),
+        FIRST_CONTENT
+    );
+    std::mem::forget(snapshot);
+    let service = PreviewService::new(Arc::clone(&store));
+    assert_eq!(
+        service.session(identity).expect("recovered session"),
+        PreviewSessionOutcome::Session(shared_types::preview::PreviewSession {
+            phase: PreviewPhase::Stopped,
+            stop_reason: Some(PreviewStopReason::Restarted),
+            cleanup_error: false,
+            connection: shared_types::preview::PreviewConnection::Disconnected,
+            ..session
+        })
+    );
+}
+
+#[test]
+fn failed_snapshot_extraction_clears_registered_ownership() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = Repository::init(directory.path()).expect("repository");
+    let revision = commit(
+        &repository,
+        directory.path(),
+        "version https://git-lfs.github.com/spec/v1\noid sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsize 5\n",
+    );
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: revision.to_string(),
+    };
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(
+            identity.clone(),
+            shared_types::preview::PreviewLocalAuthorization {
+                proposal_sha256: configured.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorize");
+    let service = PreviewService::new(Arc::clone(&store));
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    service.register_preparing_for_test(&session).expect("register preparation");
+    let authorization =
+        PreviewStartAuthorization::reviewer_action(identity.clone()).expect("action");
+    let result = prepare_preview_workspace_recorded(
+        &authorization,
+        directory.path().to_str().expect("path"),
+        &configured,
+        |path| {
+            store.record_preview_snapshot(
+                identity.clone(),
+                session.generation,
+                path.to_str().expect("snapshot path").to_owned(),
+            )
+        },
+    );
+    assert!(result.is_err());
+    let pending = store.list_preview_recovery_snapshots().expect("pending snapshot");
+    assert_eq!(pending.len(), 1);
+    assert!(!Path::new(&pending[0].path).exists());
+    service.fail_preparing_for_test(&session, false).expect("settle failed preparation");
+    assert_eq!(store.list_preview_recovery_snapshots().expect("settled snapshot").len(), 0);
+    let failed = store.get_preview_session(identity).expect("load session").expect("session");
+    assert_eq!(failed.phase, PreviewPhase::Failed);
+    assert_eq!(failed.failure, Some(shared_types::preview::PreviewFailure::Workspace));
+    assert!(!failed.cleanup_error);
+}
+
+#[test]
+fn refused_snapshot_registration_leaves_no_extracted_directory() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = Repository::init(directory.path()).expect("repository");
+    let revision = commit(&repository, directory.path(), FIRST_CONTENT);
+    let authorization = PreviewStartAuthorization::reviewer_action(PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: revision.to_string(),
+    })
+    .expect("authorization");
+    let mut attempted_path = None;
+    let refused = prepare_preview_workspace_recorded(
+        &authorization,
+        directory.path().to_str().expect("path"),
+        &proposal(),
+        |path| {
+            attempted_path = Some(path.to_path_buf());
+            assert!(!path.join("web").exists());
+            Err(shared_errors::Error::Validation { reason: REGISTRATION_REFUSED.to_owned() })
+        },
+    );
+    assert!(
+        matches!(refused, Err(shared_errors::Error::Validation { reason }) if reason == REGISTRATION_REFUSED)
+    );
+    assert!(!attempted_path.expect("attempted snapshot path").exists());
 }
 
 #[test]

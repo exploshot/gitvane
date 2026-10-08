@@ -30,10 +30,20 @@ pub fn prepare_preview_workspace(
     repository_path: &str,
     proposal: &PreviewProposal,
 ) -> Result<git_engine::PreviewSnapshot> {
+    prepare_preview_workspace_recorded(authorization, repository_path, proposal, |_| Ok(()))
+}
+
+pub fn prepare_preview_workspace_recorded(
+    authorization: &PreviewStartAuthorization,
+    repository_path: &str,
+    proposal: &PreviewProposal,
+    record: impl FnOnce(&Path) -> Result<()>,
+) -> Result<git_engine::PreviewSnapshot> {
     proposal.validate().map_err(|_| invalid())?;
-    let workspace = git_engine::materialize_preview_revision(
+    let workspace = git_engine::materialize_preview_revision_with_record(
         repository_path,
         &authorization.identity().revision,
+        record,
     )?;
     let root = if proposal.project_root == "." {
         match std::fs::symlink_metadata(workspace.path()) {
@@ -127,7 +137,34 @@ impl PreviewService {
         self.discard_preparation(session, workspace, PreviewStopReason::Cancelled)
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn fail_preparing_for_test(
+        &self,
+        session: &PreviewSession,
+        cleanup_error: bool,
+    ) -> Result<()> {
+        self.fail_preparation(session, cleanup_error)
+    }
+
     fn fail_preparation(&self, session: &PreviewSession, cleanup_error: bool) -> Result<()> {
+        let recovery_failed = match self.store.list_preview_recovery_snapshots() {
+            Ok(snapshots) => snapshots
+                .into_iter()
+                .find(|snapshot| {
+                    snapshot.identity == session.identity
+                        && snapshot.generation == session.generation
+                })
+                .is_some_and(|snapshot| {
+                    git_engine::recover_preview_snapshot(Path::new(&snapshot.path))
+                        .and_then(|()| {
+                            self.store
+                                .clear_preview_snapshot(snapshot.identity, snapshot.generation)
+                        })
+                        .is_err()
+                }),
+            Err(_) => true,
+        };
+        let cleanup_error = cleanup_error || recovery_failed;
         let mut live = self.live.lock().map_err(|_| state_error())?;
         let cancelled = match live.remove(&session.identity).ok_or_else(state_error)? {
             PreviewWorkspace::Preparing { cancelled } => cancelled,
@@ -385,38 +422,49 @@ impl PreviewService {
         Self::register_preparing(&mut live, &session)?;
         drop(live);
         let repository_path = request.repository_path;
+        let store = Arc::clone(&self.store);
+        let snapshot_identity = session.identity.clone();
+        let snapshot_generation = session.generation;
         let prepared = tokio::task::spawn_blocking(move || {
-            prepare_preview_workspace(&authorization, &repository_path, &proposal)
+            let mut record_failed = false;
+            let result = prepare_preview_workspace_recorded(
+                &authorization,
+                &repository_path,
+                &proposal,
+                |path| {
+                    let path = path.to_str().ok_or_else(invalid)?;
+                    store
+                        .record_preview_snapshot(
+                            snapshot_identity,
+                            snapshot_generation,
+                            path.to_owned(),
+                        )
+                        .map_err(|error| {
+                            record_failed = true;
+                            error
+                        })
+                },
+            );
+            (result, record_failed)
         })
         .await;
         let workspace = match prepared {
-            Ok(Ok(workspace)) => workspace,
-            Ok(Err(error)) => {
+            Ok((Ok(workspace), _)) => workspace,
+            Ok((Err(error), record_failed)) => {
                 let cleanup_error = matches!(error, Error::LocalCheckCleanupFailed { .. });
                 self.fail_preparation(&session, cleanup_error)?;
-                return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Workspace));
+                let unavailable = if record_failed {
+                    PreviewUnavailable::Storage
+                } else {
+                    PreviewUnavailable::Workspace
+                };
+                return Ok(PreviewStartOutcome::Unavailable(unavailable));
             }
             Err(_) => {
                 self.fail_preparation(&session, true)?;
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Workspace));
             }
         };
-        let Some(worktree_path) = workspace.path().to_str() else {
-            self.discard_preparation(session, workspace, PreviewStopReason::Disconnected)?;
-            return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Workspace));
-        };
-        if self
-            .store
-            .record_preview_snapshot(
-                session.identity.clone(),
-                session.generation,
-                worktree_path.to_owned(),
-            )
-            .is_err()
-        {
-            self.discard_preparation(session, workspace, PreviewStopReason::Disconnected)?;
-            return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage));
-        }
         let pull_request_id = RecordId::parse(&session.identity.pull_request_id)?;
         let latest = self.store.find_pull_request(pull_request_id).await;
         match latest {

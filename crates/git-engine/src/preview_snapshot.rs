@@ -64,6 +64,14 @@ pub fn materialize_preview_revision(
     repo_path: &str,
     revision: &str,
 ) -> Result<PreviewSnapshot, Error> {
+    materialize_preview_revision_with_record(repo_path, revision, |_| Ok(()))
+}
+
+pub fn materialize_preview_revision_with_record(
+    repo_path: &str,
+    revision: &str,
+    record: impl FnOnce(&Path) -> Result<(), Error>,
+) -> Result<PreviewSnapshot, Error> {
     let repository = open_repository(repo_path)?;
     let oid = Oid::from_str(revision).map_err(|_| invalid(INVALID_REVISION))?;
     let commit =
@@ -87,12 +95,32 @@ pub fn materialize_preview_revision(
         .map_err(|_| io_error())?;
     let directory =
         Builder::new().prefix(SNAPSHOT_PREFIX).tempdir_in(&root).map_err(|_| io_error())?;
+    if let Err(error) = record(directory.path()) {
+        return Err(cleanup_failed_materialization(directory, error));
+    }
     let mut budget = MaterializationBudget { files: 0, bytes: 0 };
-    write_tree(&repository, &tree, directory.path(), 0, &mut budget)?;
+    if let Err(error) = write_tree(&repository, &tree, directory.path(), 0, &mut budget) {
+        return Err(cleanup_failed_materialization(directory, error));
+    }
     if budget.files == 0 {
-        return Err(invalid(UNSUPPORTED_CONTENT));
+        return Err(cleanup_failed_materialization(directory, invalid(UNSUPPORTED_CONTENT)));
     }
     Ok(PreviewSnapshot { directory })
+}
+
+fn cleanup_failed_materialization(directory: TempDir, error: Error) -> Error {
+    let path = directory.path().to_path_buf();
+    match directory.close() {
+        Ok(()) => error,
+        Err(_) => Error::LocalCheckCleanupFailed {
+            check: Box::new(error),
+            cleanup: Box::new(Error::Repo {
+                operation: MATERIALIZE_OPERATION,
+                path: Some(path),
+                detail: INVALID_REVISION.to_owned(),
+            }),
+        },
+    }
 }
 
 struct MaterializationBudget {

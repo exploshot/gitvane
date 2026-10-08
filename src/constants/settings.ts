@@ -58,6 +58,9 @@ export const SETTINGS_SHORTCUT_KEY = ','
 
 export const FIRST_PERSIST_GENERATION = 0
 export const FIRST_SESSION_COUNT_SEQUENCE = 0
+export const MIN_UI_FONT_SIZE_PX = 12
+export const MAX_UI_FONT_SIZE_PX = 18
+export const DEFAULT_UI_FONT_SIZE_PX = 13
 
 export const SETTINGS_COPY = {
   prAutoSyncLabel: PR_AUTO_SYNC_COPY.label,
@@ -78,6 +81,15 @@ export const SETTINGS_COPY = {
   densityHint: 'Adjusts the shell, tab strip, navigation rail and settings row spacing.',
   themeLabel: 'Color theme',
   themeHint: 'Choose a light or dark appearance, or follow your system preference.',
+  accentLabel: 'Accent colour',
+  accentHint: 'Colours used for selection, focus and actions.',
+  fontSizeLabel: 'UI font size',
+  fontSizeHint: `Adjust interface text from ${MIN_UI_FONT_SIZE_PX} to ${MAX_UI_FONT_SIZE_PX} pixels.`,
+  contentWidthLabel: 'Content width',
+  contentWidthHint: 'Choose a full-width or narrower reading layout.',
+  previewTitle: 'Appearance preview',
+  previewText: 'Review changes in a layout that feels comfortable to read.',
+  previewAction: 'Preview action',
   keyboardHint: 'Every shortcut GitVane currently binds. Custom shortcuts are coming soon.',
   sessionPersistenceFailed: 'The workspace session is not being kept up to date',
   sessionReadFailed: 'Could not read the saved session for Settings',
@@ -107,6 +119,10 @@ export const SETTINGS_TOAST_KEYS = {
 
 export const THEME_DOCUMENT_ATTRIBUTE = 'gcTheme'
 export const THEME_PREFERENCE_DOCUMENT_ATTRIBUTE = 'gcThemePreference'
+export const ACCENT_DOCUMENT_ATTRIBUTE = 'gcAccent'
+export const CONTENT_WIDTH_DOCUMENT_ATTRIBUTE = 'gcContentWidth'
+export const UI_FONT_SIZE_TOKEN = '--gc-ui-font-size'
+export const UI_FONT_OFFSET_TOKEN = '--gc-ui-font-offset'
 export const THEME_OPTIONS = [
   { value: 'system', label: 'System' },
   { value: 'light', label: 'Light' },
@@ -114,15 +130,29 @@ export const THEME_OPTIONS = [
 ] as const
 
 export const DENSITY_OPTIONS = [
-  { value: 'comfortable', label: 'Comfortable' },
   { value: 'compact', label: 'Compact' },
+  { value: 'comfortable', label: 'Comfortable' },
+  { value: 'spacious', label: 'Spacious' },
+] as const
+
+export const ACCENT_OPTIONS = [
+  { value: 'violet', label: 'Violet' },
+  { value: 'blue', label: 'Blue' },
+  { value: 'teal', label: 'Teal' },
+  { value: 'rose', label: 'Rose' },
+  { value: 'amber', label: 'Amber' },
+] as const
+
+export const CONTENT_WIDTH_OPTIONS = [
+  { value: 'fluid', label: 'Fluid' },
+  { value: 'readable', label: 'Readable' },
 ] as const
 
 export const DENSITY_DOCUMENT_ATTRIBUTE = 'gcDensity'
 
 export const SETTINGS_DESCRIPTIONS = {
   general: 'Choose how GitVane opens and restores your workspace.',
-  appearance: 'Adjust the spacing of the interface.',
+  appearance: 'Adjust the colours, type and spacing of the interface.',
   keyboard: 'Keyboard shortcuts available throughout GitVane.',
   engine: 'Inspect the configured remotes of the active repository, run fetch or push, and manage remote deployment approvals.',
   signing: 'Configure the identity used to sign commits.',
@@ -158,6 +188,9 @@ export const SETTINGS_DETAIL_COPY = {
   sessionOffEffect: 'The next launch will start without reopening the saved workspace.',
   density: 'Current density', densityEffect: 'Applied to the shell, tabs, navigation and settings.',
   theme: 'Current theme', themeEffect: 'Applied across the entire interface.',
+  accent: 'Current accent',
+  fontSize: 'Current font size',
+  contentWidth: 'Current content width',
   shortcuts: 'Available shortcuts', keyboardEffect: 'Coming soon: custom shortcuts.',
   storeRecords: 'Durable records', application: 'This installation',
   telemetry: 'Runtime data unavailable', telemetryReason: 'This section has no connected telemetry source yet.',

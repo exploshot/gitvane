@@ -10,7 +10,7 @@ const commands = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
-const compactSettings = { general: { restoreSessionOnLaunch: true }, appearance: { density: 'compact' as const, theme: 'system' as const } }
+const compactSettings = { general: { restoreSessionOnLaunch: true }, appearance: { density: 'compact' as const, theme: 'system' as const, accent: 'violet' as const, fontSizePx: 13, contentWidth: 'fluid' as const } }
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -39,10 +39,40 @@ describe('settings store', () => {
     expect(await settings.setTheme('light')).toBe(true)
     expect(commands.saveAppSettings).toHaveBeenCalledWith({
       ...compactSettings,
-      appearance: { density: 'compact', theme: 'light' },
+      appearance: { ...compactSettings.appearance, theme: 'light' },
     })
     expect(settings.theme).toBe('light')
     expect(document.documentElement.dataset.gcTheme).toBe('light')
+  })
+
+  it('restores accent, font size and content width after a fresh settings load', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    expect(await settings.setAccent('teal')).toBe(true)
+    expect(await settings.setFontSizePx(18)).toBe(true)
+    expect(await settings.setContentWidth('readable')).toBe(true)
+    expect(commands.saveAppSettings).toHaveBeenLastCalledWith({
+      ...compactSettings,
+      appearance: { ...compactSettings.appearance, accent: 'teal', fontSizePx: 18, contentWidth: 'readable' },
+    })
+    expect(document.documentElement.dataset.gcAccent).toBe('teal')
+    expect(document.documentElement.dataset.gcContentWidth).toBe('readable')
+    expect(document.documentElement.style.getPropertyValue('--gc-ui-font-size')).toBe('18px')
+
+    commands.getAppSettings.mockResolvedValueOnce({ status: 'ok', data: structuredClone(settings.settings) })
+    const fresh = useSettingsStore(createPinia())
+    expect(await fresh.load()).toBe(true)
+    expect(fresh.accent).toBe('teal')
+    expect(fresh.fontSizePx).toBe(18)
+    expect(fresh.contentWidth).toBe('readable')
+  })
+
+  it('rejects out-of-range font sizes before writing settings', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    expect(await settings.setFontSizePx(11)).toBe(false)
+    expect(await settings.setFontSizePx(19)).toBe(false)
+    expect(commands.saveAppSettings).not.toHaveBeenCalled()
   })
 
   it('tracks system color preference changes while System is selected', async () => {
@@ -94,7 +124,7 @@ describe('settings store', () => {
     const settings = useSettingsStore()
     await settings.load()
     expect(await settings.setDensity('comfortable')).toBe(true)
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...compactSettings, appearance: { density: 'comfortable', theme: 'system' } })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...compactSettings, appearance: { ...compactSettings.appearance, density: 'comfortable' } })
     expect(settings.error).toBeNull()
   })
 
@@ -284,10 +314,10 @@ describe('settings store', () => {
 
     expect([first, second]).toEqual([true, true])
     expect(writes).toEqual([
-      { ...compactSettings, appearance: { density: 'comfortable', theme: 'system' } },
-      { ...compactSettings, general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system' } },
+      { ...compactSettings, appearance: { ...compactSettings.appearance, density: 'comfortable' } },
+      { ...compactSettings, general: { restoreSessionOnLaunch: false }, appearance: { ...compactSettings.appearance, density: 'comfortable' } },
     ])
-    expect(settings.settings).toEqual({ ...compactSettings, general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system' } })
+    expect(settings.settings).toEqual({ ...compactSettings, general: { restoreSessionOnLaunch: false }, appearance: { ...compactSettings.appearance, density: 'comfortable' } })
   })
 
   it('does not roll a failed write back over a newer settled value', async () => {

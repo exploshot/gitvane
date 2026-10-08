@@ -28,7 +28,7 @@ enableAutoUnmount(afterEach)
 const identity = { fileName: 'workspace-test.redb', schemaVersion: 7, commitGraphCacheRows: 23, worktreeViewStateRows: 4, appSettingsRows: 1, workspaceSessionRows: 2 }
 const head = 'a'.repeat(40)
 const remote = { name: 'origin', sanitizedUrl: 'https://forge.example/repo.git' }
-const appearance = { density: 'comfortable', theme: 'system' }
+const appearance = { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' }
 const defaults = { general: { restoreSessionOnLaunch: false }, appearance, dependencyInsights: defaultDependencyInsightSettings(), branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true } }
 
 beforeEach(() => {
@@ -325,13 +325,13 @@ describe('GcSettingsView', () => {
     const densityGroup = wrapper.get(`[aria-label="${SETTINGS_COPY.densityLabel}"]`)
     const options = densityGroup.findAll('button')
     expect(options.length).toBeGreaterThan(0)
-    expect(options).toHaveLength(2)
+    expect(options).toHaveLength(3)
     commands.saveAppSettings.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Disk is full' } })
-    await options[1].trigger('click')
+    await options[0].trigger('click')
     await flushPromises()
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...defaults, appearance: { density: 'compact', theme: 'system' } })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...defaults, appearance: { ...appearance, density: 'compact' } })
     expect(document.documentElement.dataset.gcDensity).toBe('comfortable')
-    expect(options[0].attributes('aria-pressed')).toBe('true')
+    expect(options[1].attributes('aria-pressed')).toBe('true')
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain('Comfortable')
     expect(useToastStore().items.map(toast => toast.message)).toContain(SETTINGS_COPY.saveFailed)
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
@@ -347,8 +347,39 @@ describe('GcSettingsView', () => {
     expect(options.map(option => option.text())).toEqual(['System', 'Light', 'Dark'])
     await options[1].trigger('click')
     await flushPromises()
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...defaults, appearance: { density: 'comfortable', theme: 'light' } })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...defaults, appearance: { ...appearance, theme: 'light' } })
     expect(document.documentElement.dataset.gcTheme).toBe('light')
+  })
+
+  it('previews and persists accent, font size, spacious density and readable width', async () => {
+    const { wrapper } = await panel()
+    await wrapper.get('[data-settings-section="appearance"]').trigger('click')
+    expect(wrapper.get('[data-settings-appearance-preview]').text()).toContain(SETTINGS_COPY.previewText)
+    const accents = wrapper.get(`[aria-label="${SETTINGS_COPY.accentLabel}"]`).findAll('button')
+    expect(accents.map(option => option.text())).toEqual(['Violet', 'Blue', 'Teal', 'Rose', 'Amber'])
+    expect(wrapper.findAll('.gc-settings-accent-swatch')).toHaveLength(5)
+    await accents[2].trigger('click')
+    await flushPromises()
+    expect(document.documentElement.dataset.gcAccent).toBe('teal')
+    commands.saveAppSettings.mockClear()
+    const fontSize = wrapper.get('#gc-ui-font-size')
+    await fontSize.setValue('18')
+    expect(commands.saveAppSettings).not.toHaveBeenCalled()
+    expect(document.documentElement.style.getPropertyValue('--gc-ui-font-size')).toBe('18px')
+    await fontSize.trigger('change')
+    await flushPromises()
+    expect(document.documentElement.style.getPropertyValue('--gc-ui-font-size')).toBe('18px')
+    await wrapper.get(`[aria-label="${SETTINGS_COPY.contentWidthLabel}"]`).findAll('button')[1].trigger('click')
+    await flushPromises()
+    expect(document.documentElement.dataset.gcContentWidth).toBe('readable')
+    await wrapper.get(`[aria-label="${SETTINGS_COPY.densityLabel}"]`).findAll('button')[2].trigger('click')
+    await flushPromises()
+    expect(document.documentElement.dataset.gcDensity).toBe('spacious')
+    expect(commands.saveAppSettings).toHaveBeenLastCalledWith({
+      ...defaults,
+      appearance: { ...appearance, density: 'spacious', accent: 'teal', fontSizePx: 18, contentWidth: 'readable' },
+    })
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain('Spacious')
   })
 
   it('shows repeated save and session failures after their toasts are dismissed', async () => {

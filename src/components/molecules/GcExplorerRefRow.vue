@@ -133,8 +133,6 @@ function contextActions(): ContextMenuAction[] {
     conditionalItem(integratable, 'rebase-current-onto', labels.rebaseCurrentOnto, unavailable.branchMutation),
     menuItem('copy', labels.copyBranchName),
     ...(worktree === undefined ? [] : [menuItem('open-worktree', labels.openWorktree)]),
-    disabledItem('pull', labels.pull, unavailable.pullFromMenu),
-    disabledItem('push', labels.push, unavailable.pushFromMenu),
     actionItem(actions.upstreamReason.value, 'upstream', labels.setUpstream),
     menuItem('create-branch', labels.createBranchHere),
     ...resetActions(),
@@ -146,14 +144,12 @@ function contextActions(): ContextMenuAction[] {
     menuSeparator('separator-commit'),
     actionItem(mutationReason.value, 'edit-message', labels.editCommitMessage),
     actionItem(revertReason.value, 'revert', labels.revertCommit, true),
-    disabledItem('recompose', labels.recomposeCommit, unavailable.aiCommit),
     actionItem(mutationReason.value, 'drop', labels.dropCommit, true),
     actionItem(mutationReason.value, 'move-down', labels.moveCommitDown),
     menuSeparator('separator-review'),
     conditionalItem(startPullRequest.reason.value === null, 'pull-request',
       remote ? labels.pullRequestTo(props.branch.fullName) : labels.startPullRequest,
       startPullRequest.reason.value ?? unavailable.remoteNotLinked),
-    disabledItem('explain', labels.explainBranchChanges, unavailable.aiReview),
     ...(remote ? [
       remoteReviewAction('view-changes', labels.viewPullRequestChanges),
       remoteReviewAction('review', labels.openPullRequestInBrowser),
@@ -236,7 +232,7 @@ async function chooseContextAction(action: string): Promise<void> {
 </script>
 
 <template>
-  <GcContextMenu :actions="contextActions()" @open="remoteReview.open(); startPullRequest.check()" @close="remoteReview.close(); startPullRequest.close()" @select="chooseContextAction">
+  <GcContextMenu :actions="contextActions()" :label="branch.name" @open="remoteReview.open(); startPullRequest.check()" @close="remoteReview.close(); startPullRequest.close()" @select="chooseContextAction">
     <div data-ui="explorer-ref" :data-ref="branch.fullName" :data-valid-drop="integration.validTarget(branch.fullName)"
       :title="integration.targetReason(branch.fullName) ?? undefined"
       :draggable="branch.kind === 'localBranch'" class="explorer-ref-row flex h-full min-w-0 items-center px-gc-4"

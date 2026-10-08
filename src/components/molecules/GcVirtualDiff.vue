@@ -16,7 +16,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { diffSyntaxLanguage, visibleWordEmphasis } from '@/composables/diffPresentation'
 import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
-import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
+import { DIFF_CONTEXT_COPY, contextControlLabel } from '@/constants/diffContext'
 import type { DiffContextGap } from '@/constants/diffContext'
 import { DIFF_COPY, DIFF_ORIGINS } from '@/constants/diff'
 import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
@@ -286,18 +286,18 @@ watch(() => props.activeLine, (line) => {
       <template v-for="row in rows" :key="row.index">
         <div v-if="row.kind === 'header'" class="hunk-header" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" data-diff-hunk>
           <h3>{{ row.hunk.header }}</h3>
-          <span v-if="selectable && lineSelection.count(row.hunk) > 0" class="selected-summary">{{ lineSelection.count(row.hunk) }} {{ LINE_SELECTION_COPY.selected }} <button type="button" :disabled="selectionDisabled || preparing" @click="lineSelection.clear(row.hunk)">{{ LINE_SELECTION_COPY.clear }}</button></span>
+          <span v-if="selectable && lineSelection.count(row.hunk) > 0" class="selected-summary">{{ LINE_SELECTION_COPY.selected(lineSelection.count(row.hunk)) }} <button type="button" :disabled="selectionDisabled || preparing" @click="lineSelection.clear(row.hunk)">{{ LINE_SELECTION_COPY.clear }}</button></span>
           <slot v-if="!preparing" name="actions" :hunk="row.hunk" :selection="lineSelection.selection(row.hunk)" :selected-count="lineSelection.count(row.hunk)" />
         </div>
         <div v-else-if="row.kind === 'gap' && row.gap" class="context-gap" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-context-gap="row.gap.id">
           <GcTooltip v-if="row.gap.allowUp && row.gap.count > 0" v-slot="{ describedBy }" :text="DIFF_CONTEXT_COPY.above">
-            <button type="button" data-context-up :aria-label="DIFF_CONTEXT_COPY.above" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'up')"><GcIcon name="chevronUp" aria-hidden="true" /></button>
+            <button type="button" data-context-up :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.above, filePath, row.gap)" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'up')"><GcIcon name="chevronUp" aria-hidden="true" /></button>
           </GcTooltip>
           <GcTooltip v-if="row.gap.allowDown && row.gap.count > 0" v-slot="{ describedBy }" :text="DIFF_CONTEXT_COPY.below">
-            <button type="button" data-context-down :aria-label="DIFF_CONTEXT_COPY.below" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'down')"><GcIcon name="chevronDown" aria-hidden="true" /></button>
+            <button type="button" data-context-down :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.below, filePath, row.gap)" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'down')"><GcIcon name="chevronDown" aria-hidden="true" /></button>
           </GcTooltip>
           <span v-if="!row.gap.loading">{{ row.gap.count > 0 ? `${row.gap.count} ${DIFF_CONTEXT_COPY.unchanged}` : DIFF_CONTEXT_COPY.allShown }}</span>
-          <button v-if="row.gap.head.length + row.gap.tail.length > 0" type="button" data-context-less :disabled="preparing || row.gap.loading" @click="emit('lessContext', row.gap.id)">{{ DIFF_CONTEXT_COPY.less }}</button>
+          <button v-if="row.gap.head.length + row.gap.tail.length > 0" type="button" data-context-less :aria-label="contextControlLabel(DIFF_CONTEXT_COPY.less, filePath, row.gap)" :disabled="preparing || row.gap.loading" @click="emit('lessContext', row.gap.id)">{{ DIFF_CONTEXT_COPY.less }}</button>
           <span v-if="row.gap.error" role="alert" class="context-error">{{ row.gap.error }}</span>
         </div>
         <div v-else-if="row.kind === 'unified' && row.line" class="diff-line" :class="{ 'selected-line': lineSelection.selected(row.hunk, row.oldIndex), 'review-anchor-line': matchesAnchor(row.line), 'active-line': matchesExpandedLine(row.line) }" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-expanded-line="matchesExpandedLine(row.line) ? '' : undefined">
@@ -360,7 +360,7 @@ h3 { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; font
 .diff-line { display: flex; flex-direction: column; min-height: var(--diff-row-height); }
 .diff-line-row { display: flex; line-height: var(--diff-row-height); }
 .line-content { flex: 1; min-width: 0; }
-.diff-line :deep(.line-comment-affordance), .split-row :deep(.line-comment-affordance) { width: var(--gc-size-20); height: var(--gc-size-20); flex: none; align-self: center; border-radius: var(--gc-size-4); color: var(--gc-tx3); font: inherit; line-height: 1; opacity: 0; pointer-events: none; }
+.diff-line :deep(.line-comment-affordance), .split-row :deep(.line-comment-affordance) { width: var(--gc-size-24); height: var(--gc-size-24); flex: none; align-self: center; border-radius: var(--gc-size-4); color: var(--gc-tx3); font: inherit; line-height: 1; opacity: 0; pointer-events: none; }
 .diff-line.active-line :deep(.line-comment-affordance), .split-row>div.active-line :deep(.line-comment-affordance) { opacity: var(--gc-dimmed); pointer-events: auto; }
 .diff-line:hover :deep(.line-comment-affordance), .diff-line :deep(.line-comment-affordance:focus-visible), .split-row>div:hover :deep(.line-comment-affordance), .split-row :deep(.line-comment-affordance:focus-visible) { opacity: 1; pointer-events: auto; background: var(--gc-elev2); color: var(--gc-tx2); }
 .diff-line :deep(.line-comment-affordance:focus-visible), .split-row :deep(.line-comment-affordance:focus-visible) { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(var(--gc-size-1) * -1); }

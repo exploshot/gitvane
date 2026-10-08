@@ -77,6 +77,7 @@ const {
   commentActionsDisabled,
   lineKey,
   commentLineLabel,
+  commentAffordanceLabel,
   commentActionTitle,
   commentsFor,
   publishedThreadFor,
@@ -97,6 +98,7 @@ useBackgroundStatusTask({ kind: 'component-progress',
   repoPath: () => props.linkedRepositoryPath ?? null, subject: () => draftCopy.saving,
   identityKey: () => props.reviewTabId ?? null })
 function openComposer(line: DiffLine, event: MouseEvent): void {
+  if (commentActionsDisabled.value) return
   const path = selectedFile.value?.path
   if (path === undefined) return
   lineComments.openComposer(path, line, event.currentTarget instanceof HTMLElement ? event.currentTarget : null, () => lineComposer.value?.focus())
@@ -629,11 +631,11 @@ function downloadPatch(): void {
                       #line-affordance="{ line }"
                     >
                       <button
-                        v-if="line && commentLineLabel(line)"
+                        v-if="line && selectedFile && commentAffordanceLabel(selectedFile.path, line)"
                         type="button"
                         class="line-comment-affordance"
-                        :disabled="commentActionsDisabled"
-                        :aria-label="commentLineLabel(line)"
+                        :aria-disabled="commentActionsDisabled ? 'true' : undefined"
+                        :aria-label="commentAffordanceLabel(selectedFile.path, line)"
                         :title="commentActionTitle()"
                         @click="openComposer(line, $event)"
                       >

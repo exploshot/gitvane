@@ -5,7 +5,7 @@ import { nextTick } from 'vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import {
   CONTEXT_MENU_COPY, CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS,
-  disabledItem, menuItem, menuSeparator,
+  disabledItem, menuItem, menuSeparator, withoutEmptySeparatorGroups,
 } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 
@@ -46,7 +46,11 @@ async function open(wrapper: ReturnType<typeof mountMenu>, x = 40, y = 40) {
 }
 
 function commands(wrapper: ReturnType<typeof mountMenu>) {
-  return wrapper.findAll('[role="menuitem"]:not([disabled])')
+  return wrapper.findAll('[role="menuitem"]:not([aria-disabled="true"])')
+}
+
+function menuItems(wrapper: ReturnType<typeof mountMenu>) {
+  return wrapper.findAll('[role="menuitem"]')
 }
 
 function press(key: string): void {
@@ -82,6 +86,48 @@ describe('GcContextMenu', () => {
     expect(wrapper.emitted('open')).toEqual([[]])
   })
 
+  it('NGG-1659 names the menu after its target when a label is given', async () => {
+    const wrapper = mount(GcContextMenu, {
+      attachTo: document.body,
+      props: { actions, label: 'feature/login' },
+      slots: { default: '<button type="button" data-invoker>Row</button>' },
+      global: { stubs: { teleport: true } },
+    })
+    await open(wrapper)
+    expect(wrapper.get('[data-ui="context-menu"]').attributes('aria-label')).toBe(CONTEXT_MENU_COPY.labelFor('feature/login'))
+    expect(CONTEXT_MENU_COPY.labelFor('feature/login')).not.toBe(CONTEXT_MENU_COPY.label)
+  })
+
+  it('NGG-1659 keeps disabled items keyboard-focusable and describes them with their reason', async () => {
+    const wrapper = mountMenu()
+    await open(wrapper)
+    press(CONTEXT_MENU_KEYS.last)
+    const focused = document.activeElement
+    const disabled = wrapper.get('[role="menuitem"][aria-disabled="true"]')
+    expect(focused).toBe(disabled.element)
+    expect(disabled.attributes('disabled')).toBeUndefined()
+    const describedBy = disabled.attributes('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    expect(document.getElementById(describedBy ?? '')?.textContent).toBe(unavailable.fileStash)
+  })
+
+  it('NGG-1659 does not swallow the native menu when only separators remain', async () => {
+    const wrapper = mount(GcContextMenu, {
+      attachTo: document.body,
+      props: { actions: [menuSeparator('a'), menuSeparator('b')] },
+      slots: { default: '<button type="button" data-invoker>Row</button>' },
+      global: { stubs: { teleport: true } },
+    })
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 })
+    wrapper.get('[data-invoker]').element.dispatchEvent(event)
+    await nextTick()
+    expect(event.defaultPrevented).toBe(false)
+    expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(false)
+    const mousedown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 })
+    wrapper.get('[data-invoker]').element.dispatchEvent(mousedown)
+    expect(mousedown.defaultPrevented).toBe(false)
+  })
+
   it('emits close only after an open menu closes', async () => {
     const wrapper = mountMenu()
     expect(wrapper.emitted('close')).toBeUndefined()
@@ -94,7 +140,8 @@ describe('GcContextMenu', () => {
   it('moves roving focus with the arrow, Home and End keys and wraps at both ends', async () => {
     const wrapper = mountMenu()
     await open(wrapper)
-    const items = commands(wrapper)
+    const items = menuItems(wrapper)
+    expect(items).toHaveLength(ITEM_COUNT)
     expect(items.length).toBeGreaterThan(2)
     press(CONTEXT_MENU_KEYS.next)
     expect(document.activeElement).toBe(items[1].element)
@@ -216,7 +263,7 @@ describe('GcContextMenu', () => {
   it('emits the chosen command and leaves disabled items inert', async () => {
     const wrapper = mountMenu()
     const invoker = await open(wrapper)
-    const disabled = wrapper.findAll('[role="menuitem"][disabled]')
+    const disabled = wrapper.findAll('[role="menuitem"][aria-disabled="true"]')
     expect(disabled).toHaveLength(ITEM_COUNT - COMMAND_COUNT)
     expect(disabled[0].text()).toBe(labels.stashFile)
     await disabled[0].trigger('click')
@@ -228,5 +275,31 @@ describe('GcContextMenu', () => {
     expect(wrapper.emitted('select')).toEqual([['copy-path']])
     expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(false)
     expect(document.activeElement).toBe(invoker)
+  })
+})
+
+describe('empty separator groups', () => {
+  it('drops leading, trailing and adjacent separators and keeps a single separator between groups', () => {
+    const first = menuItem('first', labels.openDiff)
+    const second = menuItem('second', labels.copyFilePath)
+    const input: ContextMenuAction[] = [
+      menuSeparator('lead'), first, menuSeparator('a'), menuSeparator('b'), second, menuSeparator('tail'),
+    ]
+    const output = withoutEmptySeparatorGroups(input)
+    expect(output.map((action) => action.id)).toEqual(['first', 'a', 'second'])
+    expect(withoutEmptySeparatorGroups([menuSeparator('only')])).toEqual([])
+  })
+
+  it('renders no adjacent separators', async () => {
+    const wrapper = mount(GcContextMenu, {
+      attachTo: document.body,
+      props: { actions: [menuItem('a', labels.openDiff), menuSeparator('x'), menuSeparator('y'), menuItem('b', labels.copyFilePath)] },
+      slots: { default: '<button type="button" data-invoker>Row</button>' },
+      global: { stubs: { teleport: true } },
+    })
+    await wrapper.get('[data-invoker]').trigger('contextmenu', { clientX: 10, clientY: 10 })
+    await nextTick()
+    expect(wrapper.findAll('[role="menuitem"]')).toHaveLength(2)
+    expect(wrapper.findAll('[role="separator"]')).toHaveLength(1)
   })
 })

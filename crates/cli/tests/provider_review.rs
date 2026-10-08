@@ -1031,8 +1031,7 @@ impl ReviewTabRepositoryAdmission for MissingReviewTabAdmission {
         _: store::RepositoryRecord,
         _: store::ProviderRepositoryRecord,
         _: Option<store::RepositoryProviderLinkRecord>,
-        _: String,
-        _: u16,
+        _: gitvane_core::repository_provider_links::ProviderEndpoint,
         _: i64,
     ) -> ReviewFuture<'a, store::RepositoryProviderLinkOutcome, Error> {
         Box::pin(async { Err(Error::Validation { reason: "unexpected persistence".to_owned() }) })

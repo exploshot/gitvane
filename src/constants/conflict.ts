@@ -1,5 +1,6 @@
 import type { StatusTone } from '@/constants/shell'
 import type { ConflictResolutionChoice } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 export const CONFLICT_CASES = ['bothModified', 'addAdd', 'modifyDelete', 'deleteModify'] as const
 export type ConflictCase = typeof CONFLICT_CASES[number]
@@ -39,9 +40,11 @@ export const CONFLICT_COPY = {
   submitFailed: 'Applying the resolutions failed. Your merged edits are kept.',
   loadFailed: 'The merge conflict request failed.',
   merging: (theirs: string, ours: string) => `merging ${theirs} into ${ours}`,
+  mergingInto: (ours: string) => `merging into ${ours}`,
+  sideWithBranch: (side: string, branch: string) => `${side}: ${branch}`,
   rebasing: (source: string, target: string) => `rebasing ${source} onto ${target}`,
-  resolvedOf: (resolved: number, total: number) => `${resolved} of ${total} files resolved`,
-  remaining: (count: number) => count === HUNK_STEP ? '1 conflict remaining' : `${count} conflicts remaining`,
+  resolvedOf: (resolved: number, total: number) => `${resolved} of ${pluralize(total, 'file')} resolved`,
+  remaining: (count: number) => `${pluralize(count, 'conflict')} remaining`,
   hunkPosition: (index: number, total: number) => `Hunk ${index} of ${total}`,
   wholeFile: 'Whole file',
   noSelection: 'Select a conflicted file.',

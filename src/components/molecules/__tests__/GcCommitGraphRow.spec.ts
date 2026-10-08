@@ -15,6 +15,7 @@ import { GRAPH_COLUMN_DEFAULTS, GRAPH_WORKSPACE_COPY } from '@/constants/graphWo
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
 import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
+import { COMMIT_ROW_KEYS } from '@/constants/commitGraphRow'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ACTION_IDS, EMITTED_COMMIT_ACTIONS } from '@/constants/commitActions'
@@ -27,7 +28,7 @@ const CHANGE_COUNT = 3
 const ELAPSED_HOURS = 1
 const REPOSITORY_KEY = '/tmp/next-git-gui'
 const CONTEXT_KEY = 'context-key'
-const EXPECTED_DISABLED_IDS = ['pull', 'push', 'pull-request', 'explain']
+const EXPECTED_DISABLED_IDS = ['pull-request']
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -116,10 +117,40 @@ describe('GcCommitGraphRow', () => {
     const wrapper = mountRow([], true)
     const button = wrapper.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`)
     expect(button.attributes('aria-current')).toBe('true')
-    expect(button.attributes('aria-label')).toBe(childCommit.summary)
+    expect(button.attributes('aria-label')).toContain(childCommit.summary)
+    expect(button.attributes('aria-pressed')).toBe('true')
     expect(button.attributes('title')).toBeUndefined()
     await wrapper.setProps({ selected: false })
     expect(button.attributes('aria-current')).toBeUndefined()
+    expect(button.attributes('aria-pressed')).toBe('false')
+  })
+
+  it('names the commit button with subject, refs, author, date and short sha', () => {
+    const branch = makeBranch('feature/a11y', childCommit.sha, 'localBranch')
+    const wrapper = mountRow([branch])
+    const name = wrapper.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`).attributes('aria-label') ?? ''
+    expect(name).toContain(childCommit.summary)
+    expect(name).toContain('feature/a11y')
+    expect(name).toContain(childCommit.author.name)
+    expect(name).toContain(childCommit.sha.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH))
+  })
+
+  it('keeps the ref trigger out of the tab order and reaches it with arrow keys', async () => {
+    const branch = makeBranch('feature/a11y', childCommit.sha, 'localBranch')
+    const wrapper = mount(GcCommitGraphRow, {
+      props: { commit: childCommit, refs: [branch], selected: false, now: FIXTURE_NOW_MS },
+      attrs: { tabindex: 0 },
+      attachTo: document.body,
+    })
+    const trigger = wrapper.get('[data-ref-menu-trigger]')
+    const select = wrapper.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`)
+    expect(select.attributes('tabindex')).toBe('0')
+    expect(trigger.attributes('tabindex')).toBe('-1')
+    await select.trigger('keydown', { key: COMMIT_ROW_KEYS.focusRefs })
+    expect(document.activeElement).toBe(trigger.element)
+    await trigger.trigger('keydown', { key: COMMIT_ROW_KEYS.focusCommit })
+    expect(document.activeElement).toBe(select.element)
+    wrapper.unmount()
   })
 
   it('keeps a detached worktree marker separate from unrelated refs', () => {

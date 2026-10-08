@@ -9,6 +9,17 @@ pub enum SurfaceDensity {
 }
 
 #[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AppearanceTheme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
 )]
 #[serde(rename_all = "camelCase", default)]
@@ -22,6 +33,7 @@ pub struct GeneralSettings {
 #[serde(rename_all = "camelCase", default)]
 pub struct AppearanceSettings {
     pub density: SurfaceDensity,
+    pub theme: AppearanceTheme,
 }
 
 #[derive(

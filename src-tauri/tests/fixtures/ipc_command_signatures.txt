@@ -17,11 +17,11 @@ async startAgentRun(request: AgentRunRequest) : Promise<Result<AgentRun, IpcErro
 async getAgentAuthorArtifact(runId: AgentRunId) : Promise<Result<AuthorArtifact, IpcError>> {
 async conflictAgentAvailable(repoPath: string) : Promise<Result<ConflictAgentLane | null, IpcError>> {
 async getConflictAgentBundle(repoPath: string, operationId: string, branchName: string) : Promise<Result<ConflictAgentBundle, IpcError>> {
-async dispatchConflictAgent(repoPath: string, operationId: string, branchName: string, accountId: string, modelId: string) : Promise<Result<AgentRun, IpcError>> {
-async getConflictAgentProposal(repoPath: string, operationId: string, branchName: string, runId: AgentRunId) : Promise<Result<ConflictAgentProposal, IpcError>> {
+async dispatchConflictAgent(target: ConflictAgentTargetRequest, accountId: string, modelId: string) : Promise<Result<AgentRun, IpcError>> {
+async getConflictAgentProposal(target: ConflictAgentTargetRequest, runId: AgentRunId) : Promise<Result<ConflictAgentProposal, IpcError>> {
 async getConflictAgentDraft(repoPath: string, operationId: string, branchName: string) : Promise<Result<ConflictAgentDraft | null, IpcError>> {
 async discardConflictAgentProposal(repoPath: string, operationId: string, branchName: string, runId: AgentRunId) : Promise<Result<null, IpcError>> {
-async acceptConflictAgentProposal(repoPath: string, operationId: string, branchName: string, runId: AgentRunId, accepted: boolean) : Promise<Result<null, IpcError>> {
+async acceptConflictAgentProposal(target: ConflictAgentTargetRequest, runId: AgentRunId, accepted: boolean) : Promise<Result<null, IpcError>> {
 async getAgentRun(runId: AgentRunId) : Promise<Result<AgentRun, IpcError>> {
 async getAgentRunDetail(runId: AgentRunId, afterStepSequence: number | null, afterArtifactId: string | null, limit: number) : Promise<Result<AgentRunDetail, IpcError>> {
 async getModelPoolObservability(runId: AgentRunId) : Promise<Result<ModelPoolObservability, IpcError>> {
@@ -139,10 +139,10 @@ async cancelProviderSignIn(attemptId: string) : Promise<Result<ProviderSignInSta
 async openProviderSignInVerification(attemptId: string) : Promise<Result<null, IpcError>> {
 async getFeedbackKinds() : Promise<Result<FeedbackKind[], IpcError>> {
 async submitFeedback(draft: FeedbackDraft) : Promise<Result<FeedbackReceipt, IpcError>> {
-async getCommitGraph(repoPath: string, seedFilter: GraphSeedFilter | null, pinnedSha: string | null, lane: JobLane) : Promise<Result<CommitGraph, IpcError>> {
+async getCommitGraph(repoPath: string, request: CommitGraphReadRequest) : Promise<Result<CommitGraph, IpcError>> {
 async getCommitIndexStatus(repoPath: string, seedFilter: GraphSeedFilter | null, retryFailed: boolean) : Promise<Result<HistoryIndexStatus, IpcError>> {
 async getCommitIndexProgress(repoPath: string, snapshot: string) : Promise<Result<HistoryIndexStatus, IpcError>> {
-async getCommitRange(repoPath: string, snapshot: string, start: number, count: number, pinnedSha: string | null) : Promise<Result<CommitRange, IpcError>> {
+async getCommitRange(repoPath: string, request: CommitRangeReadRequest) : Promise<Result<CommitRange, IpcError>> {
 async getCommitPosition(repoPath: string, snapshot: string, sha: string) : Promise<Result<number | null, IpcError>> {
 async getCommitGraphPage(repoPath: string, request: GraphPageRequest, job: JobId) : Promise<Result<GraphPage, IpcError>> {
 async issueJobSequence() : Promise<Result<number, IpcError>> {

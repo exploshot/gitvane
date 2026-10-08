@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { isWorkingDiffTarget } from '@/composables/useDiffTarget'
-import { STAGING_COPY, stagingKey } from '@/constants/staging'
+import { hunkControlLabel, hunkDiscardText, hunkStageText, stagingKey } from '@/constants/staging'
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 
@@ -10,7 +10,6 @@ import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
-import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import { useDiffContext } from '@/composables/useDiffContext'
 import { DIFF_CONTEXT_COPY, expandedContextLines } from '@/constants/diffContext'
@@ -114,12 +113,12 @@ function updateSha(event: Event, field: 'oldSha' | 'newSha'): void {
               </template>
             </GcDependencyDiffInsights>
             <GcVirtualDiff v-else :key="selectedPath ?? ''" :file-path="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="diffContextKey" :gaps="gaps" :selectable="isWorkingDiffTarget(diffTarget)" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" bounded @expand-context="context.expand" @less-context="context.showLess">
-                <template #actions="{ selection, selectedCount }">
+                <template #actions="{ hunk, selection, selectedCount }">
                   <div v-if="selection !== null && isWorkingDiffTarget(diffTarget)" class="flex gap-gc-8 p-gc-6">
-                    <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" @click="store.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">
-                      {{ diffTarget.kind === 'indexToHead' ? (selectedCount ? LINE_SELECTION_COPY.unstage : STAGING_COPY.unstage) : (selectedCount ? LINE_SELECTION_COPY.stage : STAGING_COPY.stage) }}
+                    <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" :aria-label="hunkControlLabel(hunkStageText(diffTarget.kind === 'indexToHead', selectedCount), selectedPath ?? '', hunk)" @click="store.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">
+                      {{ hunkStageText(diffTarget.kind === 'indexToHead', selectedCount) }}
                     </GcButton>
-                    <GcButton v-if="diffTarget.kind === 'workdirToIndex'" :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" data-staging-verb="discard" @click="store.requestDiscard(selection.id, null, selection.lines)">{{ selectedCount ? LINE_SELECTION_COPY.discard : STAGING_COPY.discard }}</GcButton>
+                    <GcButton v-if="diffTarget.kind === 'workdirToIndex'" :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" data-staging-verb="discard" :aria-label="hunkControlLabel(hunkDiscardText(selectedCount), selectedPath ?? '', hunk)" @click="store.requestDiscard(selection.id, null, selection.lines)">{{ hunkDiscardText(selectedCount) }}</GcButton>
                   </div>
                 </template>
             </GcVirtualDiff>

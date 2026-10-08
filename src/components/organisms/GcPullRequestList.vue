@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia'
 import { computed, nextTick } from 'vue'
 
+import GcButton from '@/components/atoms/GcButton.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -25,7 +26,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { NormalizedPullRequest } from '@/types/generated/bindings'
 
 const store = usePullRequestDashboardStore()
-const { displayItems, selectedIndex, emptyState, repository, viewRows, truncated, hasMore } = storeToRefs(store)
+const { displayItems, selectedIndex, emptyState, repository, viewRows, truncated, hasMore, syncState } = storeToRefs(store)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => store.loadState === 'loading',
   subject: () => PR_DASHBOARD_COPY.loading, identityKey: () => repository.value?.remoteId ?? null,
   failure: () => store.listError })
@@ -97,7 +98,9 @@ function onKeydown(event: KeyboardEvent): void {
   <div class="pr-list" data-ui="pull-request-list">
     <GcEmptyState v-if="emptyState === 'syncUnsupported'" icon="warning" :line="PR_DASHBOARD_COPY.syncUnsupported" :detail="PR_DASHBOARD_COPY.syncUnsupportedDetail" />
     <GcEmptyState v-else-if="emptyState === 'offline'" icon="warning" :line="PR_DASHBOARD_COPY.offline" :detail="PR_DASHBOARD_COPY.offlineDetail" />
-    <GcEmptyState v-else-if="emptyState === 'syncError'" icon="failed" :line="PR_DASHBOARD_COPY.syncError" :detail="PR_DASHBOARD_COPY.syncErrorDetail" />
+    <GcEmptyState v-else-if="emptyState === 'syncError'" icon="failed" :line="repository === null ? PR_DASHBOARD_COPY.syncError : PR_DASHBOARD_COPY.syncErrorFor(repository.fullPath)" :detail="PR_DASHBOARD_COPY.syncErrorDetail">
+      <GcButton class="mt-gc-8" data-ui="pull-request-list.retry-sync" :disabled="syncState === 'syncing'" @click="store.refresh()">{{ PR_DASHBOARD_COPY.retrySync }}</GcButton>
+    </GcEmptyState>
     <GcEmptyState v-else-if="emptyState === 'listError'" icon="failed" :line="PR_DASHBOARD_COPY.listError" :detail="PR_DASHBOARD_COPY.listErrorDetail" />
     <div v-else-if="emptyState === 'loading'" />
     <GcEmptyState v-else-if="emptyState === 'noOpenPrs'" icon="pullRequests" :line="PR_DASHBOARD_COPY.noOpenPrs" :detail="PR_DASHBOARD_COPY.noOpenPrsDetail" />

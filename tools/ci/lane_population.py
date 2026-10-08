@@ -25,7 +25,7 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 77),
-    'git-engine': ('git_engine_integration', 2098),
+    'git-engine': ('git_engine_integration', 2103),
     'agents': ('agents_integration', 203),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 863),
@@ -47,8 +47,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-daemon', 'daemon_unit', 29),
     ('gitvane-daemon', 'owned_process', 19),
 )
-TOOLS_CI_TEST_COUNT = 225
-TOOLS_CI_TEST_DIGEST = '45e203a3e592bcb7007010097e6536808b7e9f400018402a691a8ad57a3ec2a4'
+TOOLS_CI_TEST_COUNT = 228
+TOOLS_CI_TEST_DIGEST = '76bfdb99892423c27f8ba97f829fac245f16c9ee4b14c77eb9a9e8ee5f95aeab'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -69,7 +69,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 759)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
-    'git-engine': '66e52a36887cff9db4874dd8c23be834b5b4daf797f8c649a1c9edf90b04f7de',
+    'git-engine': '252b490ff4e96e53aa73aceeca388c7d359047d0627d8aa8a27d02d9ca059672',
     'agents': '029e26fd1c0c03c4da36c04aed1a40ec8f176ea0e888bbb11459c68d6ea15a56',
     'ngg': '28b8742d1b62e2ed066b8bf90fee490bd6f5ec61b0735541dbf889bc55b27525',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
@@ -91,7 +91,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-cli': '0393996aaa47e13b86c293cc983e8eba2d0bc4647c885428bb91cebe8dacbf77',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2097),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2102),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 862),
 }
 REQUIRED_TEST_NAMES = {
@@ -99,6 +99,8 @@ REQUIRED_TEST_NAMES = {
         'repository_discovery::git_dir_discovery_does_not_pollute_the_shared_test_process',
         'branches_batch::independent_pairs_stop_at_their_own_shared_history',
         'diff_renames::selected_workdir_rename_retains_edited_hunk_without_listing_first',
+        'conflicts::resolve_started_merge_accepts_ours_and_continues',
+        'conflicts::resolve_started_merge_accepts_theirs_and_continues',
     ),
 }
 

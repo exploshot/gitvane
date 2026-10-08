@@ -394,7 +394,7 @@ describe('useRepositoryNavigation', () => {
     const position = vi.spyOn(commands, 'getCommitPosition').mockImplementation(async (_path, _snapshot, sha) => ({
       status: 'ok', data: sha === rootCommit.sha ? 0 : sha === childCommit.sha ? 1 : null,
     }))
-    const range = vi.spyOn(commands, 'getCommitRange').mockImplementation(async (_path, snapshot, start) => ({
+    const range = vi.spyOn(commands, 'getCommitRange').mockImplementation(async (_path, { snapshot, start }) => ({
       status: 'ok', data: { snapshot, start, nodes: [start === 0 ? rootCommit : childCommit], layout: [],
         indexedCount: 2, isComplete: true, layoutPending: false },
     }))
@@ -478,7 +478,7 @@ describe('useRepositoryNavigation', () => {
     vi.spyOn(commands, 'getCommitPosition').mockImplementation(async (_path, _snapshot, sha) => ({
       status: 'ok', data: sha === childCommit.sha ? 0 : 1,
     }))
-    vi.spyOn(commands, 'getCommitRange').mockImplementation(async (_path, snapshot, start) => ({
+    vi.spyOn(commands, 'getCommitRange').mockImplementation(async (_path, { snapshot, start }) => ({
       status: 'ok', data: { snapshot, start, nodes: [start === 0 ? childCommit : rootCommit], layout: [],
         indexedCount: 2, isComplete: true, layoutPending: false },
     }))
@@ -857,7 +857,7 @@ describe('useRepositoryNavigation', () => {
       if (!complete) return { status: 'ok', data: null }
       return { status: 'ok', data: sha === rootCommit.sha ? 0 : 1 }
     })
-    vi.spyOn(commands, 'getCommitRange').mockImplementation(async (_path, snapshot, start) => ({
+    vi.spyOn(commands, 'getCommitRange').mockImplementation(async (_path, { snapshot, start }) => ({
       status: 'ok', data: { snapshot, start, nodes: [start === 0 ? rootCommit : childCommit], layout: [],
         indexedCount: 2, isComplete: true, layoutPending: false },
     }))

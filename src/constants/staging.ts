@@ -1,4 +1,6 @@
-import type { HunkLineSelection } from '@/types/generated/bindings'
+import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
+import type { DiffHunk, HunkLineSelection } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 export const WORKING_CHANGES_OVERSCAN_ROWS = 8
 
@@ -23,8 +25,10 @@ export const STAGING_COPY = {
   unstageGlyph: '−',
   stageFile: (path: string) => `Stage ${path}`,
   unstageFile: (path: string) => `Unstage ${path}`,
+  hunkRange: (first: number, last: number) => `lines ${first}-${last}`,
+  hunkControl: (action: string, path: string, range: string) => `${action} in ${path}, ${range}`,
   progress: (verb: string, current: number, total: number) => `${verb} ${current} of ${total}…`,
-  failureCount: (count: number) => count === 1 ? '1 file failed.' : `${count} files failed.`,
+  failureCount: (count: number) => `${pluralize(count, 'file')} failed.`,
   failureDetail: (path: string, message: string) => `${path}: ${message}`,
 } as const
 
@@ -51,4 +55,24 @@ export interface DiscardConfirmation {
 
 export function stagingKey(kind: 'file' | 'hunk' | 'source' | 'ignore', id: string): string {
   return JSON.stringify([kind, id])
+}
+
+export function hunkLineRange(hunk: Pick<DiffHunk, 'oldStart' | 'oldLines' | 'newStart' | 'newLines'>): string {
+  const [start, lines] = hunk.newLines > 0 ? [hunk.newStart, hunk.newLines] : [hunk.oldStart, hunk.oldLines]
+  return STAGING_COPY.hunkRange(start, start + Math.max(lines, 1) - 1)
+}
+
+export function hunkStageText(unstage: boolean, selectedCount: number): string {
+  if (unstage) return selectedCount > 0 ? LINE_SELECTION_COPY.unstage : STAGING_COPY.unstage
+  return selectedCount > 0 ? LINE_SELECTION_COPY.stage : STAGING_COPY.stage
+}
+
+export function hunkDiscardText(selectedCount: number): string {
+  return selectedCount > 0 ? LINE_SELECTION_COPY.discard : STAGING_COPY.discard
+}
+
+export function hunkControlLabel(
+  action: string, path: string, hunk: Pick<DiffHunk, 'oldStart' | 'oldLines' | 'newStart' | 'newLines'>,
+): string {
+  return STAGING_COPY.hunkControl(action, path, hunkLineRange(hunk))
 }

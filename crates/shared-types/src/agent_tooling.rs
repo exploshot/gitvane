@@ -694,19 +694,31 @@ pub struct ToolCallRecord {
     elapsed_ms: u64,
 }
 
+pub struct ToolCallRecordInput {
+    pub run_id: AgentRunId,
+    pub fence: u64,
+    pub sequence: u64,
+    pub server: String,
+    pub tool: String,
+    pub decision: ToolDecision,
+    pub argument_sha256: String,
+    pub result_sha256: Option<String>,
+    pub elapsed_ms: u64,
+}
+
 impl ToolCallRecord {
-    #[expect(clippy::too_many_arguments, reason = "a tool call record states every audited field")]
-    pub fn new(
-        run_id: AgentRunId,
-        fence: u64,
-        sequence: u64,
-        server: String,
-        tool: String,
-        decision: ToolDecision,
-        argument_sha256: String,
-        result_sha256: Option<String>,
-        elapsed_ms: u64,
-    ) -> Result<Self> {
+    pub fn new(input: ToolCallRecordInput) -> Result<Self> {
+        let ToolCallRecordInput {
+            run_id,
+            fence,
+            sequence,
+            server,
+            tool,
+            decision,
+            argument_sha256,
+            result_sha256,
+            elapsed_ms,
+        } = input;
         if fence == 0
             || sequence == 0
             || !valid_identifier(&server, MAX_TOOL_IDENTIFIER_BYTES)

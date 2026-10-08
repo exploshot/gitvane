@@ -241,8 +241,7 @@ pub(crate) async fn scan_dependencies_online_impl(
         providers::release::ReqwestReleaseHttp::new()?,
     );
     gitvane_core::dependency_local::scan_rows(
-        scope,
-        head,
+        gitvane_core::dependency_local::ScanRows { scope, head },
         &visible,
         &configured,
         false,

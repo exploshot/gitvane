@@ -1,4 +1,5 @@
 import { UI_LOCALE } from '@/constants/locale'
+import { pluralize } from '@/utils/pluralize'
 
 export const GRANT_DATE_FORMAT = { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' } as const
 
@@ -20,6 +21,6 @@ export const REPOSITORY_GRANTS_COPY = {
   loadErrorPrefix: 'Repository access: ',
   retry: 'Retry',
   authorize: 'Choose folder to authorize', authorizing: 'Choosing folder…',
-  unreadable: (count: number) => `${count} saved repository access record${count === 1 ? '' : 's'} could not be read. Access was not restored from these records. They are preserved for recovery.`,
+  unreadable: (count: number) => `${pluralize(count, 'saved repository access record')} could not be read. Access was not restored from these records. They are preserved for recovery.`,
   authorizationHelp: 'Choose the repository again in the system folder picker to grant access, then return to its saved tab and retry loading it.',
 } as const

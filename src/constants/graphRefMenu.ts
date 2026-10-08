@@ -1,4 +1,5 @@
 import type { RefKind } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 export const GRAPH_REF_MENU_ROW_HEIGHT_PX = 30
 export const GRAPH_REF_MENU_OVERSCAN_ROWS = 4
@@ -36,7 +37,7 @@ export const GRAPH_REF_KIND_COPY = {
 } as const satisfies Record<RefKind, string>
 
 export const GRAPH_REF_MENU_COPY = {
-  trigger: (count: number) => `Inspect ${count} ${count === 1 ? 'ref' : 'refs'} on this commit`,
+  trigger: (count: number) => `Inspect ${pluralize(count, 'ref')} on this commit`,
   heading: 'Refs on this commit',
   current: 'Current',
   worktree: (path: string) => `Checked out in ${path}`,

@@ -18,8 +18,9 @@ import { COMMIT_ACTION_IDS, isEmittedCommitAction } from '@/constants/commitActi
 import type { CommitActionRequest } from '@/constants/commitActions'
 import { ROOT_COMMIT_PARENT_COUNT } from '@/constants/historyActions'
 import { COMMIT_HOVER_KEYS, commitHovercardId } from '@/constants/commitHover'
-import { CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
+import { CONTEXT_MENU_COPY, conditionalItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
+import { COMMIT_ROW_COPY, COMMIT_ROW_KEYS } from '@/constants/commitGraphRow'
 import { COMMIT_ROW_SELECT_ATTRIBUTE, GRAPH_REF_MENU_ATTRIBUTE, GRAPH_REF_MENU_COPY, GRAPH_REF_MENU_GEOMETRY, GRAPH_REF_MENU_KEYS, GRAPH_REF_MENU_TRIGGER_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_IDS, GRAPH_REF_PREVIEW_LIMIT, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
@@ -48,13 +49,18 @@ const rootAttrs = () => ({ class: attrs.class, style: attrs.style })
 const selectionAttrs = () => Object.fromEntries(
   Object.entries(attrs).filter(([key]) => key !== 'class' && key !== 'style' && key !== 'title'),
 )
-const triggerTabindex = () => typeof attrs.tabindex === 'string' || typeof attrs.tabindex === 'number' ? attrs.tabindex : -1
+const selectButton = ref<HTMLButtonElement | null>(null)
 const selectionTemplate = computed(() => GRAPH_COLUMN_IDS.slice(1).map((column) => `${props.widths[column]}px`).join(' '))
 
 const author = computed(() => signatureLabel(props.commit.author))
 const when = computed(() => relativeShort(props.commit.author.timestamp, props.now))
 const shortSha = computed(() => props.commit.sha.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH))
 const labels = computed(() => props.refs.map(refLabel).join(', '))
+const accessibleName = computed(() => COMMIT_ROW_COPY.name([
+  props.commit.summary,
+  ...(props.refs.length > 0 ? [COMMIT_ROW_COPY.refs(labels.value)] : []),
+  COMMIT_ROW_COPY.author(author.value), when.value, COMMIT_ROW_COPY.commit(shortSha.value),
+]))
 const previewRefs = computed(() => {
   const names = new Set(props.worktreeBranches.filter(tree => props.worktreePaths.includes(tree.path)).map(tree => tree.branchName))
   const linked = props.refs.find(branch => branch.kind === 'localBranch' && names.has(branch.name))
@@ -191,6 +197,12 @@ function onCommitEnter(event: Event): void {
   if (event.currentTarget instanceof HTMLElement) emit('commitHover', event.currentTarget)
 }
 function onCommitCardKeydown(event: KeyboardEvent): void {
+  if (event.key === COMMIT_ROW_KEYS.focusRefs && triggerRef.value !== null && !event.altKey) {
+    event.preventDefault()
+    event.stopPropagation()
+    triggerRef.value.focus()
+    return
+  }
   if (event.key !== COMMIT_HOVER_KEYS.open || !event.altKey || !(event.currentTarget instanceof HTMLElement)) return
   event.preventDefault()
   event.stopPropagation()
@@ -209,8 +221,6 @@ function commitActions(): ContextMenuAction[] {
     menuItem(COMMIT_ACTION_IDS.select, menuLabels.selectCommit),
     menuItem(COMMIT_ACTION_IDS.copySha, menuLabels.copyCommitSha),
     menuSeparator('separator-branch'),
-    disabledItem('pull', menuLabels.pull, unavailable.pullFromBar),
-    disabledItem('push', menuLabels.push, unavailable.pushFromBar),
     menuItem(COMMIT_ACTION_IDS.createBranch, menuLabels.createBranchHere),
     menuItem(COMMIT_ACTION_IDS.checkoutCommit, menuLabels.checkoutCommit),
     menuItem(COMMIT_ACTION_IDS.createWorktree, menuLabels.createWorktreeFromCommit),
@@ -228,7 +238,6 @@ function commitActions(): ContextMenuAction[] {
     menuSeparator('separator-review'),
     conditionalItem(startPullRequest.reason.value === null, 'pull-request', menuLabels.startPullRequest,
       startPullRequest.reason.value ?? unavailable.remoteNotLinked),
-    disabledItem('explain', menuLabels.explainBranchChanges, unavailable.aiReview),
     menuSeparator('separator-view'),
     menuItem(COMMIT_ACTION_IDS.compare, menuLabels.compareWithWorkingDirectory),
     conditionalItem(primaryRef.value !== null, COMMIT_ACTION_IDS.pin,
@@ -255,6 +264,12 @@ function onTriggerClick(): void {
 }
 
 async function onTriggerKeydown(event: KeyboardEvent): Promise<void> {
+  if (event.key === COMMIT_ROW_KEYS.focusCommit) {
+    event.preventDefault()
+    event.stopPropagation()
+    selectButton.value?.focus()
+    return
+  }
   if (event.key !== GRAPH_REF_MENU_KEYS.open) return
   event.preventDefault()
   event.stopPropagation()
@@ -279,7 +294,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 
 <template>
   <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" :data-hover-origin="hoverOrigin === true" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :draggable="reorderModifierHeld"
-    :actions="commitActions()" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
+    :actions="commitActions()" :label="commit.summary" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
     @open="startPullRequest.check()" @close="startPullRequest.close()"
     class="commit-row graph-hover-row grid items-center border-b text-gc-12"
     :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px` }"
@@ -287,7 +302,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
     <span data-ref-column @mouseenter="issueText?.dismiss()" @focusin="issueText?.dismiss()" :title="labels" class="flex min-w-0 items-center gap-gc-4 overflow-hidden whitespace-nowrap px-gc-8">
       <span v-if="unlinkedWorktreePaths.length > 0" :title="unlinkedWorktreePaths.join(', ')" data-worktree-marker class="shrink-0 text-teal"><GcIcon name="worktree" size="tiny" /></span>
       <button v-if="entries.length > 0" ref="triggerRef" type="button" :[GRAPH_REF_MENU_TRIGGER_ATTRIBUTE]="commit.sha"
-        :tabindex="triggerTabindex()" aria-haspopup="dialog" :aria-expanded="menuOpen" :aria-controls="menuOpen ? menuId : undefined"
+        tabindex="-1" aria-haspopup="dialog" :aria-expanded="menuOpen" :aria-controls="menuOpen ? menuId : undefined"
         :aria-label="GRAPH_REF_MENU_COPY.trigger(entries.length)"
         class="flex min-w-0 items-center gap-gc-4 overflow-hidden rounded-gc-4 focus-visible:outline focus-visible:outline-ac"
         @click="onTriggerClick" @keydown="onTriggerKeydown" @focus="onTriggerFocus" @blur="hoverBlocked = false" @mouseenter="onTriggerEnter" @mouseleave="onTriggerLeave">
@@ -296,7 +311,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
       </button>
     </span>
     <button v-bind="selectionAttrs()" type="button" :[COMMIT_ROW_SELECT_ATTRIBUTE]="commit.sha"
-      :aria-label="commit.summary" :aria-current="selected ? 'true' : undefined" aria-haspopup="dialog" :aria-expanded="commitCardOpen === true" :aria-controls="commitCardOpen ? commitHovercardId(commit.sha) : undefined" :aria-keyshortcuts="COMMIT_HOVER_KEYS.shortcut"
+      ref="selectButton" :aria-label="accessibleName" :aria-pressed="selected" :aria-current="selected ? 'true' : undefined" aria-haspopup="dialog" :aria-expanded="commitCardOpen === true" :aria-controls="commitCardOpen ? commitHovercardId(commit.sha) : undefined" :aria-keyshortcuts="COMMIT_HOVER_KEYS.shortcut"
       @mouseenter="onCommitEnter" @focus="onCommitEnter" @mouseleave="emit('commitHover', null)" @blur="emit('commitHover', null)" @keydown="onCommitCardKeydown"
       class="row-start-1 col-start-2 -col-end-1 grid h-full items-center text-left focus-visible:outline focus-visible:outline-ac"
       :style="{ gridTemplateColumns: selectionTemplate }" @click="emit('select', commit.sha)">

@@ -657,11 +657,13 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
             scope.clone(),
             &scheduler,
             admission.clone(),
-            MutationOperation::StageFile { path: "file.txt".into() },
-            None,
             gate.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            None,
+            workspace_runtime::mutations::AdmittedMutationRequest {
+                operation: MutationOperation::StageFile { path: "file.txt".into() },
+                job: None,
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                submodule_source: None,
+            },
             || Ok(()),
         )
         .await;
@@ -691,11 +693,13 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
         scope.clone(),
         &scheduler,
         Arc::new(scope.admit(&path).unwrap()),
-        MutationOperation::StageFile { path: "file.txt".into() },
-        None,
         gate.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        None,
+        workspace_runtime::mutations::AdmittedMutationRequest {
+            operation: MutationOperation::StageFile { path: "file.txt".into() },
+            job: None,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            submodule_source: None,
+        },
         || Ok(()),
     )
     .await

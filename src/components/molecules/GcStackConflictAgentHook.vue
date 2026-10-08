@@ -94,7 +94,7 @@ async function poll(current: number): Promise<void> {
     const run: AgentRun = result.data
     if (run.state === 'completed') {
       const proposal = await commands.getConflictAgentProposal(
-        props.repoPath, props.operationId, props.branchName, id,
+        { repoPath: props.repoPath, operationId: props.operationId, branchName: props.branchName }, id,
       )
       if (current !== generation) return
       if (proposal.status === 'error') {
@@ -131,7 +131,7 @@ async function start(): Promise<void> {
   const current = generation
   try {
     const result = await commands.dispatchConflictAgent(
-      props.repoPath, props.operationId, props.branchName, selected.id, selected.model,
+      { repoPath: props.repoPath, operationId: props.operationId, branchName: props.branchName }, selected.id, selected.model,
     )
     if (current !== generation) return
     if (result.status === 'error') {
@@ -159,7 +159,7 @@ async function accept(): Promise<void> {
   const current = generation
   try {
     const result = await commands.acceptConflictAgentProposal(
-      props.repoPath, props.operationId, props.branchName, id, true,
+      { repoPath: props.repoPath, operationId: props.operationId, branchName: props.branchName }, id, true,
     )
     if (current !== generation) return
     busy.value = false

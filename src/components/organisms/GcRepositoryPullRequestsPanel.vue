@@ -57,7 +57,9 @@ watch(() => props.repoPath, path => { void load(path) }, { immediate: true })
       <p v-if="state.staleRemoteUrl" class="gc-settings-description px-gc-12 py-gc-8" role="status" data-pr-panel-stale-remote>{{ COPY.staleRemoteUrl(state.staleRemoteUrl.remoteFullPath, state.staleRemoteUrl.currentFullPath) }}</p>
       <GcPullRequestDashboard :repository="state.repository" :repo-path="repoPath" />
     </template>
-    <div v-else-if="state.kind === 'loading'" />
+    <div v-else-if="state.kind === 'loading'" role="status" aria-busy="true" :aria-label="COPY.loading" data-pr-panel-loading class="flex flex-col gap-gc-8 p-gc-16">
+      <span v-for="row in COPY.loadingRows" :key="row" aria-hidden="true" class="h-gc-32 animate-pulse rounded-gc-6 bg-elev motion-reduce:animate-none" />
+    </div>
     <GcEmptyState v-else-if="state.kind === 'notLinked'" icon="pullRequests" :line="COPY.notLinkedHeading" :detail="COPY.notLinkedReason[state.reason]" />
     <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousRepositoriesDetail}${state.candidates.map(candidate => candidate.fullPath).join(COPY.ambiguousListSeparator)}`" />
     <GcEmptyState v-else-if="state.kind === 'error'" icon="pullRequests" :line="COPY.errorHeading" :detail="state.message" />

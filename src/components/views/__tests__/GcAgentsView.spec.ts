@@ -539,6 +539,30 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.map"]').text()).toContain(AGENT_RUN_COPY.unavailable)
   })
 
+  it('renders raw log text without template indentation', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    const lines = wrapper.get('[data-ui="agent-workspace.console.lines"]').element.textContent ?? ''
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines).toBe(lines.trim())
+  })
+
+  it('shows one select-a-run empty state and no run chrome when no run exists', async () => {
+    mocks.listAgentRuns.mockResolvedValue({ rows: [], nextCursor: null })
+    const { wrapper } = mountView()
+    await flushPromises()
+    const prompts = wrapper.findAll('[data-ui="agent-tooling.prompt"]')
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]?.text()).toBe(AGENT_WORKBENCH_COPY.selectRun)
+    expect(wrapper.findAll('[data-ui^="agent-workspace.detail."]')).toHaveLength(0)
+    expect(wrapper.find('[data-ui="agent-workspace.console.lines"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="agent-workspace.messages"]').exists()).toBe(false)
+  })
+
+  it('words the unavailable flow definitions for users', () => {
+    expect(AGENT_WORKBENCH_COPY.definitionsUnavailable).not.toMatch(/IPC|surface/)
+  })
+
   it('reads recorded log artifacts into Output and filters Raw log lines', async () => {
     const log = 'booting\nexecution result\nfinished'
     const artifactId = 'a'.repeat(32)
@@ -751,6 +775,17 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
     expect(wrapper.get('.agents-metrics-columns').text()).toContain('2026-10-07')
     expect(wrapper.get('.agents-metrics-columns').text()).toContain('Runs started per day')
+  })
+
+  it('renders the metrics panel content without an inert template element', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    const panel = wrapper.get('[data-ui="agent-workspace.metrics"]')
+    expect(panel.findAll('template')).toHaveLength(0)
+    expect(panel.findAll('.agents-stats > *').length).toBeGreaterThan(0)
+    expect(panel.get('.agents-stats').text()).toContain(AGENT_WORKBENCH_COPY.runLedger)
+    expect(panel.find('.agents-metrics-columns').exists()).toBe(true)
   })
 
   it('zooms and pans the orchestration map', async () => {
@@ -1117,7 +1152,8 @@ describe('GcAgentsView', () => {
     const { wrapper } = mountView(null)
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-runs.unavailable"]').text()).toContain(AGENT_RUN_COPY.unavailable)
-    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.logUnavailable)
+    expect(wrapper.get('[data-ui="agent-tooling.prompt"]').text()).toBe(AGENT_WORKBENCH_COPY.selectRun)
+    expect(wrapper.find('[data-ui="agent-workspace.console.lines"]').exists()).toBe(false)
     expect(wrapper.get('[data-ui="agent-workspace.counts"]').text()).toBe(AGENT_RUN_COPY.unavailable)
     expect(wrapper.get('[data-ui="agent-bus.unavailable"]').text()).toContain(AGENT_BUS_COPY.unavailable)
     await wrapper.get('[data-ui="agent-workspace.new-task"]').trigger('click')

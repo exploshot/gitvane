@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use gitvane_core::remote_loss::{
@@ -18,6 +19,11 @@ const RECORD_TAIL_BYTES: usize = 500;
 const DAEMON_EXIT_CODE: i32 = 3;
 const TUNNEL_EXIT_CODE: i32 = 1;
 const MINIMUM_VARIANTS: usize = 4;
+const LOOSE_DIRECTORY_MODE: u32 = 0o777;
+const LOOSE_FILE_MODE: u32 = 0o666;
+const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
+const PRIVATE_FILE_MODE: u32 = 0o600;
+const MODE_BITS: u32 = 0o777;
 
 fn variants(name: &str) -> Vec<String> {
     let syntax = syn::parse_file(SHARED_TYPES_SOURCE).unwrap();
@@ -159,6 +165,7 @@ fn stderr_tail_text_is_bounded_valid_and_free_of_control_characters() {
     }
     assert!(bytes.len() > TAIL_TEXT_BYTES);
     let tail = loss_tail(&SshStderrTail { bytes, truncated: false }).unwrap();
+    assert!(!tail.text.is_empty());
     assert!(tail.text.len() <= TAIL_TEXT_BYTES);
     assert!(tail.truncated);
     assert!(
@@ -167,6 +174,15 @@ fn stderr_tail_text_is_bounded_valid_and_free_of_control_characters() {
             .all(|character| !character.is_control() || character == '\n' || character == '\t')
     );
     assert!(tail.text.contains('\n'));
+}
+
+#[test]
+fn stderr_tail_replaces_bidi_formatting_and_direction_marks() {
+    let text = "left\u{061c}\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}right";
+    let tail =
+        loss_tail(&SshStderrTail { bytes: text.as_bytes().to_vec(), truncated: false }).unwrap();
+    assert_eq!(tail.text, format!("left{}right", "\u{fffd}".repeat(12)));
+    assert!(!tail.truncated);
 }
 
 #[test]
@@ -219,6 +235,68 @@ fn newest_record_lands_in_the_current_file_with_session_and_cause() {
     assert_eq!(record["cause"]["exitCode"], DAEMON_EXIT_CODE);
     assert_eq!(record["cause"]["limit"], "peerClosed");
     assert!(record["recordedAtUnixMs"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn existing_loss_log_permissions_are_enforced_on_each_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let current = directory.path().join(LOG_FILE_NAME);
+    std::fs::write(&current, b"old\n").unwrap();
+    let log = RemoteLossLog::at(directory.path().to_path_buf(), DEFAULT_ROTATION);
+    for _ in 0..2 {
+        std::fs::set_permissions(
+            directory.path(),
+            std::fs::Permissions::from_mode(LOOSE_DIRECTORY_MODE),
+        )
+        .unwrap();
+        std::fs::set_permissions(&current, std::fs::Permissions::from_mode(LOOSE_FILE_MODE))
+            .unwrap();
+        log.record(SESSION_ID, &cause_with_tail(0)).unwrap();
+        let directory_mode = std::fs::metadata(directory.path()).unwrap().permissions().mode();
+        let file_mode = std::fs::metadata(&current).unwrap().permissions().mode();
+        assert_eq!(directory_mode & MODE_BITS, PRIVATE_DIRECTORY_MODE);
+        assert_eq!(file_mode & MODE_BITS, PRIVATE_FILE_MODE);
+    }
+}
+
+#[test]
+fn symlinked_log_directory_is_rejected_without_changing_target_permissions() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(LOOSE_DIRECTORY_MODE))
+        .unwrap();
+    let log_directory = directory.path().join("logs");
+    std::os::unix::fs::symlink(&target, &log_directory).unwrap();
+    let log = RemoteLossLog::at(log_directory, DEFAULT_ROTATION);
+
+    let error = log.record(SESSION_ID, &cause_with_tail(0)).unwrap_err();
+
+    assert!(matches!(
+        error,
+        RemoteConnectError::Io { operation: "secure_remote_loss_log_directory", .. }
+    ));
+    let target_mode = std::fs::metadata(&target).unwrap().permissions().mode();
+    assert_eq!(target_mode & MODE_BITS, LOOSE_DIRECTORY_MODE);
+    assert!(!target.join(LOG_FILE_NAME).exists());
+}
+
+#[test]
+fn symlinked_current_log_is_rejected_without_changing_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("target.log");
+    std::fs::write(&target, b"outside\n").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(LOOSE_FILE_MODE)).unwrap();
+    let current = directory.path().join(LOG_FILE_NAME);
+    std::os::unix::fs::symlink(&target, &current).unwrap();
+    let log = RemoteLossLog::at(directory.path().to_path_buf(), DEFAULT_ROTATION);
+
+    let error = log.record(SESSION_ID, &cause_with_tail(0)).unwrap_err();
+
+    assert!(matches!(error, RemoteConnectError::Io { operation: "open_remote_loss_log", .. }));
+    assert_eq!(std::fs::read(&target).unwrap(), b"outside\n");
+    let target_mode = std::fs::metadata(&target).unwrap().permissions().mode();
+    assert_eq!(target_mode & MODE_BITS, LOOSE_FILE_MODE);
 }
 
 #[test]

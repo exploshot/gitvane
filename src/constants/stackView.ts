@@ -1,4 +1,5 @@
 import type { StackBranchUnavailable, StackNodeOutcome, StackOperation, StackOperationStep } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 export const STACK_VIEW_COPY = {
   overview: 'Overview',
@@ -86,12 +87,12 @@ export const STACK_ROW_COPY = {
   branchDetailsLoading: 'Loading branch details…',
   branchDetailsError: 'Branch details could not be loaded.',
   unavailable: 'Unavailable',
-  commits: (count: number) => `${count} commits`,
+  commits: (count: number) => pluralize(count, 'commit'),
   showCommits: 'Show commits',
   hideCommits: 'Hide commits',
   moreCommits: 'Showing the newest commits only.',
   aheadBehind: (ahead: number, behind: number) => `${ahead} ahead · ${behind} behind`,
-  changeSize: (files: number, additions: number, deletions: number) => `${files} files · +${additions} −${deletions}`,
+  changeSize: (files: number, additions: number, deletions: number) => `${pluralize(files, 'file')} · +${additions} −${deletions}`,
   checkout: 'Checkout',
   checkedOut: 'Checked out',
   restack: 'Restack from here',

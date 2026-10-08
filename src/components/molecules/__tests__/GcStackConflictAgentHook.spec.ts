@@ -76,7 +76,7 @@ describe('GcStackConflictAgentHook', () => {
     await wrapper.get('[data-stack-conflict-agent-start]').trigger('click')
     await flushPromises()
     expect(commands.dispatchConflictAgent).toHaveBeenCalledWith(
-      props.repoPath, props.operationId, props.branchName, 'account-b', 'claude',
+      { repoPath: props.repoPath, operationId: props.operationId, branchName: props.branchName }, 'account-b', 'claude',
     )
     wrapper.unmount()
   })
@@ -89,7 +89,7 @@ describe('GcStackConflictAgentHook', () => {
     await wrapper.get('[data-stack-conflict-agent-accept]').trigger('click')
     await flushPromises()
     expect(commands.acceptConflictAgentProposal).toHaveBeenCalledWith(
-      props.repoPath, props.operationId, props.branchName, 'a'.repeat(32), true,
+      { repoPath: props.repoPath, operationId: props.operationId, branchName: props.branchName }, 'a'.repeat(32), true,
     )
     expect(wrapper.emitted('applied')).toHaveLength(1)
     expect(wrapper.find('[data-stack-conflict-agent-start]').exists()).toBe(false)
@@ -133,7 +133,7 @@ describe('GcStackConflictAgentHook', () => {
     await wrapper.get('[data-stack-conflict-agent-accept]').trigger('click')
     await flushPromises()
     expect(commands.acceptConflictAgentProposal).toHaveBeenCalledWith(
-      props.repoPath, props.operationId, props.branchName, 'a'.repeat(32), true,
+      { repoPath: props.repoPath, operationId: props.operationId, branchName: props.branchName }, 'a'.repeat(32), true,
     )
     expect(commands.dispatchConflictAgent).not.toHaveBeenCalled()
     wrapper.unmount()
@@ -151,7 +151,7 @@ describe('GcStackConflictAgentHook', () => {
     const remounted = await mountReady()
     expect(commands.getAgentRun).toHaveBeenCalledWith('a'.repeat(32))
     expect(commands.getConflictAgentProposal).toHaveBeenCalledWith(
-      props.repoPath, props.operationId, props.branchName, 'a'.repeat(32),
+      { repoPath: props.repoPath, operationId: props.operationId, branchName: props.branchName }, 'a'.repeat(32),
     )
     expect(remounted.find('[data-stack-conflict-agent-accept]').exists()).toBe(true)
     remounted.unmount()
@@ -165,7 +165,7 @@ describe('GcStackConflictAgentHook', () => {
     const wrapper = await mountReady()
     expect(commands.getAgentRun).toHaveBeenCalledWith('a'.repeat(32))
     expect(commands.getConflictAgentProposal).toHaveBeenCalledWith(
-      props.repoPath, props.operationId, props.branchName, 'a'.repeat(32),
+      { repoPath: props.repoPath, operationId: props.operationId, branchName: props.branchName }, 'a'.repeat(32),
     )
     expect(wrapper.find('[data-stack-conflict-agent-accept]').exists()).toBe(true)
     expect(commands.dispatchConflictAgent).not.toHaveBeenCalled()

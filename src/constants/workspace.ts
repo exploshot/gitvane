@@ -1,4 +1,5 @@
 import type { IconName } from '@/constants/shell'
+import { pluralNoun } from '@/utils/pluralize'
 
 export const WORKSPACE_TAB_ID_PREFIX = 'tab-'
 export const REPOSITORY_TAB_KIND = 'repository'
@@ -68,7 +69,7 @@ export const WORKSPACE_TAB_COPY = {
 } as const
 
 export const WORKSPACE_TAB_AGENT_BADGE_COPY = {
-  label: (count: number) => `${count} active agent${count === 1 ? '' : 's'}`,
+  label: (count: number) => `${count} active ${pluralNoun(count, 'agent')}`,
 } as const
 
 export const WORKSPACE_TAB_STATUS_LAYOUT_CLASSES = 'flex shrink-0 items-center gap-gc-6 pl-gc-6'

@@ -6,7 +6,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId,
 
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
-import { REPOSITORY_COPY } from '@/constants/copy'
+import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -15,7 +15,6 @@ import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.
 import GcRemoteConnectionBanner from '@/components/molecules/GcRemoteConnectionBanner.vue'
 import GcRepositoryOperationBanner from '@/components/molecules/GcRepositoryOperationBanner.vue'
 import GcRepositoryViewSwitcher from '@/components/molecules/GcRepositoryViewSwitcher.vue'
-import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
 import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
 import GcRebasePreview from '@/components/molecules/GcRebasePreview.vue'
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
@@ -65,7 +64,6 @@ import { WORKTREE_VIEW_SEARCH_MAX_LENGTH } from '@/constants/explorer'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
 import { VIEW_STATE_COPY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_RENDER_FRAMES, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
-import { CONFLICT_COPY } from '@/constants/conflict'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { DIFF_COPY } from '@/constants/diff'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
@@ -76,7 +74,7 @@ import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { STASH_COPY } from '@/constants/stash'
-import { STAGING_COPY, stagingKey } from '@/constants/staging'
+import { hunkControlLabel, hunkDiscardText, hunkStageText, stagingKey } from '@/constants/staging'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { retainOpenWorktreeTabs } from '@/utils/worktreeLoadCache'
 import { useRepositoryStore } from '@/stores/repository'
@@ -115,6 +113,12 @@ const repositoryFailure = computed(() => {
 const repositoryUnavailable = computed(() => (remoteRepository.value && sessionGrantRequired.value)
   || (repositoryFailure.value !== null && repositoryFailure.value !== undefined
     && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repositoryFailure.value.code)))
+const unavailableMessage = computed(() => {
+  const failure = repositoryFailure.value
+  if (remoteRepository.value) return failure?.message ?? REPOSITORY_COPY.unavailableDetail
+  const code = sessionGrantRequired.value ? repository.error?.code : failure?.code
+  return (code === undefined ? undefined : REPOSITORY_UNAVAILABLE_COPY[code]) ?? REPOSITORY_COPY.unavailableDetail
+})
 async function removeUnavailableRepository(): Promise<void> {
   const path = repoPath.value
   if (path === null) return
@@ -1022,16 +1026,19 @@ watch(tab, async value => {
 
 <template>
   <div v-if="sessionGrantRequired && !remoteRepository" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
-    <p role="alert">{{ repository.error?.message }}</p>
+    <h2>{{ REPOSITORY_COPY.unavailableHeading }}</h2>
+    <p role="alert">{{ unavailableMessage }}</p>
+    <p class="break-all" data-ui="repo.unavailable-path">{{ repoPath }}</p>
     <button type="button" data-ui="repo.grant-action" class="gc-settings-button" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.sessionGrantAction }}</button>
     <p v-if="picker.error.value" role="alert" class="text-red">{{ picker.error.value }}</p>
   </div>
   <div v-else-if="repositoryUnavailable" data-ui="repo.unavailable" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
     <h2>{{ REPOSITORY_COPY.unavailableHeading }}</h2>
-    <p role="alert">{{ repository.refreshError?.message ?? repository.error?.message ?? REPOSITORY_COPY.unavailableDetail }}</p>
+    <p role="alert">{{ unavailableMessage }}</p>
     <p class="break-all">{{ repoPath }}</p>
     <GcRemoteConnectionBanner :repo-path="repoPath" :unavailable-reason="repositoryFailure?.code ?? null" />
     <div class="flex gap-gc-8">
+      <button v-if="!remoteRepository" type="button" data-ui="repo.reopen" class="gc-settings-button" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.reopenRepository }}</button>
       <button v-if="!remoteRepository" type="button" data-ui="repo.locate" class="gc-settings-button" :disabled="picker.opening.value" @click="picker.openRepository()">{{ REPOSITORY_COPY.locateRepository }}</button>
       <button type="button" data-ui="repo.remove-unavailable" class="gc-settings-button" @click="removeUnavailableRepository">{{ REPOSITORY_COPY.removeUnavailable }}</button>
     </div>
@@ -1126,10 +1133,10 @@ watch(tab, async value => {
           <GcResizeHandle v-if="showDiff && !focused" :model-value="displayedDiffHeight" axis="y" @update:model-value="diffHeight = $event" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="availableDiffHeight" :label="copy.resizeDiff" />
           <div v-if="showDiff" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${displayedDiffHeight}px` }">
             <GcRepositoryDiffPanel :repo-path="inspectionPath !== null ? inspectionOperationPath : repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :hydration-status="hydrationStatus" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :target="comparisonTarget" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused" @retry="retryDiff">
-              <template #actions="{ selection, selectedCount }">
+              <template #actions="{ hunk, selection, selectedCount }">
                 <div v-if="canStage && selection !== null" class="hunk-actions">
-                  <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" @click="repository.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">{{ diffTarget.kind === 'indexToHead' ? (selectedCount ? LINE_SELECTION_COPY.unstage : STAGING_COPY.unstage) : (selectedCount ? LINE_SELECTION_COPY.stage : STAGING_COPY.stage) }}</GcButton>
-                  <GcButton v-if="diffTarget.kind === 'workdirToIndex'" :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" @click="repository.requestDiscard(selection.id, null, selection.lines)">{{ selectedCount ? LINE_SELECTION_COPY.discard : STAGING_COPY.discard }}</GcButton>
+                  <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" :aria-label="hunkControlLabel(hunkStageText(diffTarget.kind === 'indexToHead', selectedCount), filePath ?? DIFF_COPY.heading, hunk)" @click="repository.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">{{ hunkStageText(diffTarget.kind === 'indexToHead', selectedCount) }}</GcButton>
+                  <GcButton v-if="diffTarget.kind === 'workdirToIndex'" :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :aria-label="hunkControlLabel(hunkDiscardText(selectedCount), filePath ?? DIFF_COPY.heading, hunk)" @click="repository.requestDiscard(selection.id, null, selection.lines)">{{ hunkDiscardText(selectedCount) }}</GcButton>
                 </div>
               </template>
             </GcRepositoryDiffPanel>
@@ -1216,7 +1223,7 @@ watch(tab, async value => {
           :scope-repo-path="integrationConflictSourcePath !== null || branchIntegration.mergeRequest !== null ? repoPath : null"
           :source-worktree-path="integrationConflictSourcePath" :merge-request="branchIntegration.mergeRequest"
           :rebase-request="branchIntegration.rebaseRequest" :rebase-pause="branchIntegration.rebasePause"
-          :our-label="CONFLICT_COPY.sides.ours" :their-label="CONFLICT_COPY.sides.theirs" />
+          :our-label="repository.currentBranch?.name ?? null" />
       </div>
     </div>
   </div>

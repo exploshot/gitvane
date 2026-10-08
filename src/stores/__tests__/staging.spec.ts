@@ -117,6 +117,33 @@ describe('NGG-80 staging', () => {
     expect(commands.stageHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection', lines: { kind: 'wholeHunk' as const } })
   })
 
+  it('marks the repository unavailable when a status scan fails after staging a hunk', async () => {
+    const store = readyStore()
+    const refused = { code: 'repository_path_unavailable' as const, message: 'Repository path is unavailable.' }
+    commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'error', error: refused })
+    await store.mutateHunk('opaque-selection', 'stage')
+    await vi.waitFor(() => expect(store.loadState).toBe('error'))
+    expect(commands.stageHunk).toHaveBeenCalledOnce()
+    expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+    expect(store.error).toEqual(refused)
+    expect(store.stagingError).toEqual(refused)
+  })
+
+  it.each(['repository_path_unavailable', 'repository_not_in_session'] as const)(
+    'marks the repository unavailable when status IPC rejects with %s after staging a hunk', async code => {
+      const store = readyStore()
+      const refused = { code, message: 'Repository is unavailable.' }
+      commands.getRepositoryStatus.mockRejectedValueOnce(refused)
+
+      await store.mutateHunk('opaque-selection', 'stage')
+
+      expect(commands.stageHunk).toHaveBeenCalledOnce()
+      expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+      expect(store.loadState).toBe('error')
+      expect(store.error).toEqual(refused)
+      expect(store.stagingError).toEqual(refused)
+    })
+
   it('unstage hunk sends the selection id and explicit whole-hunk scope', async () => {
     const store = readyStore()
     store.diffTarget = { kind: 'indexToHead' }

@@ -10,7 +10,7 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
-import { STAGING_COPY } from '@/constants/staging'
+import { STAGING_COPY, hunkControlLabel } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
 import type { DiffTarget } from '@/types/generated/bindings'
 
@@ -45,13 +45,29 @@ function setup(owned = false) {
 }
 
 describe('NGG-80 staging surfaces', () => {
+  it('NGG-1675 gives every hunk stage and discard control a name unique to its file and line range', async () => {
+    const { store, global } = setup()
+    const first = diffFile.hunks[0]!
+    const second = { ...structuredClone(first), selection: { id: 'second-selection', lines: first.selection!.lines }, newStart: 40, oldStart: 40 }
+    store.diffFiles = structuredClone([{ ...diffFile, hunks: [first, second] }])
+    const wrapper = mount(GcDiffViewer, { global })
+    const controls = wrapper.findAll('[data-staging-verb="stage"], [data-staging-verb="discard"]')
+    expect(controls).toHaveLength(4)
+    const names = controls.map(control => control.attributes('aria-label'))
+    expect(new Set(names).size).toBe(controls.length)
+    for (const name of names) expect(name).toContain(diffFile.newPath)
+    expect(names).toContain(hunkControlLabel(STAGING_COPY.stage, diffFile.newPath, second))
+    expect(names).toContain(hunkControlLabel(STAGING_COPY.discard, diffFile.newPath, first))
+  })
+
   it('changes the action to selected lines and requires explicit confirmation before discarding them', async () => {
     const { global } = setup()
     const wrapper = mount(GcDiffViewer, { global })
     await wrapper.get('[data-line-selection="2"]').setValue(true)
     expect(wrapper.get('[data-staging-verb="stage"]').text()).toBe('Stage selected lines')
     await wrapper.get('[data-staging-verb="discard"]').trigger('click')
-    expect(wrapper.get('[role="alertdialog"]').text()).toContain('1 lines selected')
+    expect(wrapper.get('[role="alertdialog"]').text()).toContain('1 line selected')
+    expect(wrapper.get('[role="alertdialog"]').text()).not.toContain('1 lines selected')
     expect(commands.discardHunk).not.toHaveBeenCalled()
     await wrapper.get('[data-confirm-discard]').trigger('click')
     await flushPromises()

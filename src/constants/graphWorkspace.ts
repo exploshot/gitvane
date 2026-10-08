@@ -1,4 +1,5 @@
 import { COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX } from '@/constants/graph'
+import { pluralize } from '@/utils/pluralize'
 
 export const GRAPH_COLUMN_IDS = ['refs', 'graph', 'message', 'author', 'when', 'sha'] as const
 export type GraphColumnId = typeof GRAPH_COLUMN_IDS[number]
@@ -24,10 +25,10 @@ export const GRAPH_WORKSPACE_COPY = {
   sha: 'SHA',
   wip: 'WIP',
   openWorktree: 'Open Worktree',
-  conflicted: (count: number) => `${count} conflicted files`,
-  modified: (count: number) => `${count} modified files`,
-  added: (count: number) => `${count} added files`,
-  deleted: (count: number) => `${count} deleted files`,
+  conflicted: (count: number) => pluralize(count, 'conflicted file'),
+  modified: (count: number) => pluralize(count, 'modified file'),
+  added: (count: number) => pluralize(count, 'added file'),
+  deleted: (count: number) => pluralize(count, 'deleted file'),
   current: 'Current workspace',
   inspect: (path: string) => `Inspect working changes in ${path}`,
   history: 'Commit history',

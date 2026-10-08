@@ -11,6 +11,7 @@ import type {
   ReviewNoTextualChangeReason,
   ReviewPriority,
 } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 export type ReviewKindGroup = 'code' | 'support' | 'noise'
 
@@ -19,10 +20,6 @@ export const REVIEW_FAILURE_TOAST_PREFIX = 'review-analysis:'
 export const REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS = 180_000
 export const REVIEW_FIRST_PAGE_ORDINAL = 0
 export const REVIEW_SECOND_PAGE_ORDINAL = 1
-
-export function reviewCountLabel(count: number, singular: string, plural: string): string {
-  return `${count} ${count === 1 ? singular : plural}`
-}
 
 export const REVIEW_ANALYSIS_COPY = {
   title: 'Review plan',
@@ -38,9 +35,9 @@ export const REVIEW_ANALYSIS_COPY = {
   retry: 'Retry analysis',
   linkLocalRepository: 'Link a local repository',
   analyzing: 'Preparing review plan…',
-  progressFiles: (done: number, total: number) => `${done} / ${total} files`,
-  progressStacks: (done: number, total: number) => `${done} / ${total} stacks`,
-  progressPersisted: (done: number) => `${reviewCountLabel(done, 'stack', 'stacks')} saved`,
+  progressFiles: (done: number, total: number) => `${done} / ${pluralize(total, 'file')}`,
+  progressStacks: (done: number, total: number) => `${done} / ${pluralize(total, 'stack')}`,
+  progressPersisted: (done: number) => `${pluralize(done, 'stack')} saved`,
   progressPartition: 'Grouping changed files…',
   progressDetail: 'Building review stacks…',
   progressPublishing: 'Saving review stacks…',
@@ -72,19 +69,19 @@ export const REVIEW_ANALYSIS_COPY = {
   moreAnchors: (count: number) => `+${count} more`,
   stackOrdinal: (index: number) => String(index + 1).padStart(2, '0'),
   stackCounts: (fileCount: number, changedLineCount: number | null) => changedLineCount === null
-    ? `${reviewCountLabel(fileCount, 'file', 'files')} · ${REVIEW_UNKNOWN_COUNT} lines`
-    : `${reviewCountLabel(fileCount, 'file', 'files')} · ${reviewCountLabel(changedLineCount, 'line', 'lines')}`,
+    ? `${pluralize(fileCount, 'file')} · ${REVIEW_UNKNOWN_COUNT} lines`
+    : `${pluralize(fileCount, 'file')} · ${pluralize(changedLineCount, 'line')}`,
   selectStack: (title: string) => `Show only ${title}`,
   foldCardSummary: (sections: number, lines: number) =>
-    `${reviewCountLabel(sections, 'section', 'sections')} · ${reviewCountLabel(lines, 'changed line', 'changed lines')}`,
+    `${pluralize(sections, 'section')} · ${pluralize(lines, 'changed line')}`,
   unfoldGroup: (priority: string, kind: string) => `Unfold ${priority} ${kind}`,
-  densityAnnouncement: (label: string, visible: number, folded: number) => `${label} · ${reviewCountLabel(visible, 'node', 'nodes')} · ${folded} folded`,
+  densityAnnouncement: (label: string, visible: number, folded: number) => `${label} · ${pluralize(visible, 'node')} · ${folded} folded`,
   renamedFrom: (path: string) => `from ${path}`,
   nodeCardLabel: (path: string, title: string, explanation: string) => `Review section for ${path}: ${title}. ${explanation}`,
   toggleFile: (path: string, expanded: boolean) => `${expanded ? 'Collapse' : 'Expand'} ${path}`,
   toggleSection: (title: string, expanded: boolean) => `${expanded ? 'Collapse' : 'Expand'} ${title}`,
   selectAnchor: (start: number, end: number) => start === end ? `Go to line ${start}` : `Go to lines ${start} through ${end}`,
-  sectionAnchors: (count: number) => count === 1 ? '1 changed range' : `${count} changed ranges`,
+  sectionAnchors: (count: number) => pluralize(count, 'changed range'),
 } as const
 
 export const REVIEW_MODES = ['files', 'constellation'] as const
@@ -128,8 +125,8 @@ export const REVIEW_CONSTELLATION_COPY = {
   pageTaskDetail: (ordinal: number, total: number, phase: string) => `Stack ${ordinal + 1} of ${total} · ${phase}`,
   movedTo: (title: string, step: number, total: number) => `Moved to ${title}, step ${step} of ${total}`,
   foldPreview: (title: string) => `First: ${title}`,
-  relationOverflow: (count: number) => `${reviewCountLabel(count, 'relation edge', 'relation edges')} hidden past the display limit`,
-  relationDropped: (count: number) => `${reviewCountLabel(count, 'relation', 'relations')} dropped for a missing node`,
+  relationOverflow: (count: number) => `${pluralize(count, 'relation edge')} hidden past the display limit`,
+  relationDropped: (count: number) => `${pluralize(count, 'relation')} dropped for a missing node`,
 } as const
 
 export const REVIEW_CANVAS_ARIA = {

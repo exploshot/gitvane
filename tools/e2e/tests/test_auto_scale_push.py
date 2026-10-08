@@ -2,9 +2,13 @@ import hashlib
 import importlib.util
 import json
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_constants import PROTOCOL_VERSION
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'auto_scale_push.py'
@@ -86,10 +90,11 @@ class ScalePushProbeTests(unittest.TestCase):
             self.assertTrue(all(sample <= auto_scale_push.PUSH_BUDGET_MS for sample in samples))
 
     def test_matching_invalidation_requires_ref_change_and_exact_head(self):
-        welcome = {'sessionId': 's' * 32, 'incarnation': 'i' * 32}
+        welcome = {'sessionId': 's' * 32, 'incarnation': 'i' * 32,
+                   'protocolVersion': PROTOCOL_VERSION}
         grant = {'grantId': 'g' * 32}
         base = {'method': 'repository.invalidated', 'protocolVersion':
-                auto_scale_push.PROTOCOL_VERSION, 'sessionId': welcome['sessionId'],
+                PROTOCOL_VERSION, 'sessionId': welcome['sessionId'],
                 'incarnation': welcome['incarnation'], 'grantId': grant['grantId'],
                 'kind': 'changed', 'updatedRefs': ['refs/heads/main']}
         with patch.object(auto_scale_push, 'receive_json', side_effect=[
@@ -111,7 +116,7 @@ class ScalePushProbeTests(unittest.TestCase):
             binary.write_bytes(b'wrong binary')
             with patch.object(auto_scale_push.subprocess, 'Popen') as launch:
                 with self.assertRaisesRegex(RuntimeError, 'digest differs'):
-                    auto_scale_push.run(binary, Path(directory), 'a' * 64)
+                    auto_scale_push.run(binary, Path(directory), 'a' * 64, PROTOCOL_VERSION)
             launch.assert_not_called()
 
     def test_verified_binary_starts_daemon_and_stops_it_after_measurement(self):
@@ -124,7 +129,7 @@ class ScalePushProbeTests(unittest.TestCase):
             connection = MagicMock()
             catalog = {'grantId': 'g' * 32, 'repositoryPath': str(Path(directory))}
             identity = json.dumps({'product': 'gitvane-daemon',
-                                   'protocolVersion': auto_scale_push.PROTOCOL_VERSION})
+                                   'protocolVersion': PROTOCOL_VERSION})
             with patch.object(auto_scale_push, 'checked', return_value=identity) as checked:
                 with patch.object(auto_scale_push.subprocess, 'Popen', return_value=process) as launch:
                     with patch.object(auto_scale_push.Path, 'home', return_value=Path(directory)):
@@ -133,11 +138,36 @@ class ScalePushProbeTests(unittest.TestCase):
                                     connection, {'sessionId': 's' * 32}, catalog)):
                                 with patch.object(auto_scale_push, 'measure',
                                                   return_value=[1] * auto_scale_push.SAMPLES) as measure:
-                                    with patch.object(auto_scale_push.os, 'killpg') as kill:
-                                        samples = auto_scale_push.run(binary, Path(directory), digest)
+                                    with patch.object(auto_scale_push, 'close_daemon') as close:
+                                        with patch.object(auto_scale_push.os, 'killpg') as kill:
+                                            samples = auto_scale_push.run(
+                                                binary, Path(directory), digest, PROTOCOL_VERSION)
             self.assertEqual(samples, [1] * auto_scale_push.SAMPLES)
             checked.assert_called_once_with([str(binary), '--probe'])
             self.assertEqual(launch.call_args.args[0][0], str(binary))
             measure.assert_called_once()
+            close.assert_called_once_with(connection)
             kill.assert_called_once_with(42, auto_scale_push.signal.SIGTERM)
             process.communicate.assert_called_once()
+
+    def test_close_handshake_is_sent_and_drained_until_the_daemon_hangs_up(self):
+        connection = MagicMock()
+        connection.recv.side_effect = [b'late event', b'']
+        auto_scale_push.close_daemon(connection)
+        sent = connection.sendall.call_args.args[0]
+        self.assertEqual(sent[0], auto_scale_push.WEBSOCKET_FIN | auto_scale_push.WEBSOCKET_CLOSE)
+        self.assertEqual(connection.recv.call_count, 2)
+
+    def test_daemon_protocol_must_match_the_release_bundle_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'daemon'
+            binary.write_bytes(b'release binary')
+            digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+            identity = json.dumps({'product': 'gitvane-daemon',
+                                   'protocolVersion': PROTOCOL_VERSION})
+            with patch.object(auto_scale_push, 'checked', return_value=identity):
+                with patch.object(auto_scale_push.subprocess, 'Popen') as launch:
+                    with self.assertRaisesRegex(RuntimeError, 'expected daemon protocol'):
+                        auto_scale_push.run(binary, Path(directory), digest,
+                                            PROTOCOL_VERSION - 1)
+            launch.assert_not_called()

@@ -805,7 +805,7 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
               @select="selectStash(row.entry)" @apply="applyStash(row.entry)" @pop="popStash(row.entry)"
               @request-drop="stashDrop.request(row.entry)" @confirm-drop="confirmStashDrop(row.entry)" @cancel-drop="stashDrop.cancel()" />
 
-            <GcContextMenu v-else-if="row.kind === 'worktree'" class="h-full" :actions="worktreeContextActions(row.tree)" @select="chooseWorktreeAction($event, row.tree.row)">
+            <GcContextMenu v-else-if="row.kind === 'worktree'" class="h-full" :label="row.tree.row.worktree.path" :actions="worktreeContextActions(row.tree)" @select="chooseWorktreeAction($event, row.tree.row)">
               <div data-ui="explorer-worktree" class="flex h-full min-w-0 items-center gap-gc-2 px-gc-4"
                 :title="row.tree.row.worktree.unavailableReason != null ? WORKTREE_UNAVAILABLE_REASON_COPY[row.tree.row.worktree.unavailableReason] : worktreeReason(row.tree.row.worktree.branchName) ?? undefined"
                 :draggable="row.tree.row.worktree.unavailableReason == null && worktreeBranch(row.tree.row.worktree.branchName) !== null"

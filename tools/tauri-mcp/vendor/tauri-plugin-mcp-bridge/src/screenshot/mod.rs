@@ -1,4 +1,5 @@
 use std::env;
+use std::future::Future;
 use std::io::Cursor;
 
 use image::imageops::FilterType;
@@ -23,6 +24,9 @@ mod android;
 
 /// Environment variable name for default max width
 const ENV_MAX_WIDTH: &str = "TAURI_MCP_SCREENSHOT_MAX_WIDTH";
+pub const DISPLAY_SNAPSHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+#[cfg(target_os = "macos")]
+const UNKNOWN_DISPLAY: &str = "unknown display";
 
 /// Screenshot result containing the image data
 #[derive(Debug)]
@@ -63,6 +67,18 @@ pub enum ScreenshotError {
 
     #[error("Timeout exceeded")]
     Timeout,
+
+    #[error("Snapshot timed out on display: {0}")]
+    DisplayTimeout(String),
+}
+
+pub async fn timeout_snapshot<T, F>(display_name: String, snapshot: F) -> Result<T, ScreenshotError>
+where
+    F: Future<Output = Result<T, ScreenshotError>>,
+{
+    tokio::time::timeout(DISPLAY_SNAPSHOT_TIMEOUT, snapshot)
+        .await
+        .map_err(|_| ScreenshotError::DisplayTimeout(display_name))?
 }
 
 /// Get the effective max_width value.
@@ -145,10 +161,18 @@ pub async fn capture_viewport_screenshot<R: Runtime>(
         .map_err(|e| ScreenshotError::CaptureFailed(format!("Failed to get scale factor: {e}")))?;
     let css_width = physical_size.width as f64 / scale_factor;
     let css_height = physical_size.height as f64 / scale_factor;
+    #[cfg(target_os = "macos")]
+    let display_name = match window.current_monitor() {
+        Ok(Some(monitor)) => match monitor.name() {
+            Some(name) => name.to_owned(),
+            None => UNKNOWN_DISPLAY.to_owned(),
+        },
+        Ok(None) | Err(_) => UNKNOWN_DISPLAY.to_owned(),
+    };
 
     // Dispatch to platform-specific implementation
     #[cfg(target_os = "macos")]
-    let screenshot = macos::capture_viewport(window)?;
+    let screenshot = macos::capture_viewport(window, display_name).await?;
 
     #[cfg(target_os = "windows")]
     let screenshot = windows::capture_viewport(window)?;

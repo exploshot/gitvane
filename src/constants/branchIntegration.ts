@@ -1,4 +1,5 @@
 import type { BranchIntegrationBlockReason, BranchIntegrationOperation } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 const LOCAL_BRANCH_PREFIX = 'refs/heads/'
 
@@ -7,7 +8,7 @@ export function integrationBranchName(reference: string): string {
 }
 
 function commits(count: number): string {
-  return `${count} ${count === 1 ? 'commit' : 'commits'}`
+  return pluralize(count, 'commit')
 }
 
 export const BRANCH_INTEGRATION_COPY = {

@@ -1,4 +1,5 @@
 import type { PullRefusalReason, PullStatus } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 export const REPOSITORY_COMMAND_LOCK = 'repository-command'
 export const SIGNATURE_MILLISECONDS_PER_SECOND = 1000
@@ -19,7 +20,7 @@ export const REPOSITORY_COMMAND_COPY = {
   loadingIdentity: 'Loading Git identity…', identityFailed: 'Could not load Git identity.',
   identityMissing: 'Git user.name or user.email is missing. Enter an author for this commit.',
   identity: (name: string, email: string) => `Author: ${name} <${email}>`,
-  staged: 'staged files', noStaged: 'Stage changes before committing.',
+  stagedFiles: (count: number) => pluralize(count, 'staged file'), noStaged: 'Stage changes before committing.',
   amend: 'Amend the current commit', amendWarning: 'Replace HEAD with these staged changes, message and author. This rewrites the commit.',
   amendHeadChanged: 'The commit you chose to amend is no longer HEAD. Amend the new HEAD instead, or turn amend off to commit normally. Your message is kept.',
   amendHeadUnknown: 'The current commit is unknown, so amend has no target. Turn amend off to commit normally.',

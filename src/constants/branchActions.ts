@@ -1,4 +1,5 @@
 import { HISTORY_PROMPT_COPY } from '@/constants/historyActions'
+import { pluralize } from '@/utils/pluralize'
 
 export const BRANCH_ACTION_PROMPT_KINDS = ['upstream', 'rename', 'reword', 'tag', 'annotatedTag', 'patch'] as const
 export type BranchActionPromptKind = typeof BRANCH_ACTION_PROMPT_KINDS[number]
@@ -7,10 +8,6 @@ export interface BranchActionPrompt {
   kind: BranchActionPromptKind
   text: string
   annotation: string
-}
-
-function plural(count: number, singular: string, many: string): string {
-  return `${count} ${count === 1 ? singular : many}`
 }
 
 export const BRANCH_ACTION_COPY = {
@@ -55,9 +52,9 @@ export const BRANCH_ACTION_COPY = {
   removeLinkedBranchSucceeded: (branch: string) => `Deleted ${branch} and its linked worktree.`,
   restoreBranch: 'Undo branch deletion',
   restoreBranchSucceeded: (branch: string) => `Restored ${branch}. The worktree remains removed.`,
-  patchApplied: (count: number) => `${plural(count, 'path', 'paths')} applied`,
-  patchConflicted: (count: number) => `${plural(count, 'path', 'paths')} conflicted`,
-  patchSkipped: (count: number) => `${plural(count, 'path', 'paths')} skipped`,
+  patchApplied: (count: number) => `${pluralize(count, 'path')} applied`,
+  patchConflicted: (count: number) => `${pluralize(count, 'path')} conflicted`,
+  patchSkipped: (count: number) => `${pluralize(count, 'path')} skipped`,
 } as const
 
 type PromptCopyKey = keyof typeof BRANCH_ACTION_COPY.prompts

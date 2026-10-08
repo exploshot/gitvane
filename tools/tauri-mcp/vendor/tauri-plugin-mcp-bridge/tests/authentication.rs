@@ -3,7 +3,9 @@ use tauri_plugin_mcp_bridge::authentication::AuthPolicy;
 use tauri_plugin_mcp_bridge::screenshot::{
     timeout_snapshot, ScreenshotError, DISPLAY_SNAPSHOT_TIMEOUT,
 };
-use tauri_plugin_mcp_bridge::websocket::{run_bounded_commands, MAX_CONCURRENT_COMMANDS};
+use tauri_plugin_mcp_bridge::websocket::{
+    enqueue_command_or_report_overload, run_bounded_commands, MAX_CONCURRENT_COMMANDS,
+};
 use tokio_tungstenite::tungstenite::handshake::server::Request;
 use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, HOST, ORIGIN};
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
@@ -133,6 +135,41 @@ async fn bounded_command_dispatch_cancels_connection_work_when_input_closes() {
         .await
         .expect("command task was cancelled")
         .expect("cancellation signal received");
+}
+
+#[tokio::test]
+async fn full_command_queue_returns_protocol_error_for_overflowed_request() {
+    use tokio::sync::mpsc;
+
+    let (command_tx, _command_rx) = mpsc::channel(MAX_CONCURRENT_COMMANDS);
+    let (response_tx, mut response_rx) = mpsc::channel(MAX_CONCURRENT_COMMANDS);
+    for id in 0..MAX_CONCURRENT_COMMANDS {
+        command_tx
+            .send(serde_json::json!({"id": id.to_string()}))
+            .await
+            .expect("fill command queue");
+    }
+
+    assert!(
+        enqueue_command_or_report_overload(
+            &command_tx,
+            &response_tx,
+            serde_json::json!({"id": "overflow"}),
+        )
+        .await
+    );
+    let response: serde_json::Value = serde_json::from_str(
+        &response_rx.recv().await.expect("overflow response delivered"),
+    )
+    .expect("valid protocol response");
+    assert_eq!(
+        response,
+        serde_json::json!({
+            "id": "overflow",
+            "success": false,
+            "error": "Command queue is full"
+        })
+    );
 }
 
 fn request() -> Request {

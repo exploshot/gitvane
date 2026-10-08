@@ -762,6 +762,49 @@ fn index_snapshot(
 }
 
 impl HistoryIndexService {
+    pub fn completed_commit_order(
+        &self,
+        admission: &HistoryAdmission,
+    ) -> Result<Option<Vec<String>>> {
+        self.validate(admission)?;
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        let Some(entry) = entries.values().find(|entry| {
+            entry.authority.owner == admission.owner
+                && entry.canonical_repo.as_path() == admission.repository_key()
+                && !entry.cancel.load(Ordering::Acquire)
+        }) else {
+            return Ok(None);
+        };
+        if entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.is_some() {
+            return Ok(None);
+        }
+        let Some(status) = store::get_commit_index_status(&self.db, &entry.store_key)? else {
+            return Ok(None);
+        };
+        if !status.is_complete || status.snapshot != entry.snapshot {
+            return Ok(None);
+        }
+        let mut commits = Vec::new();
+        let mut start = 0;
+        while start < status.indexed_count {
+            admission.checkpoint()?;
+            let page = store::get_commit_range(
+                &self.db,
+                &entry.store_key,
+                &entry.snapshot,
+                start,
+                BATCH_SIZE as u32,
+            )?;
+            if page.nodes.is_empty() {
+                return Err(invalid("completed history index has a missing page"));
+            }
+            start += page.nodes.len() as u64;
+            commits.extend(page.nodes.into_iter().map(|node| node.sha));
+        }
+        self.validate(admission)?;
+        Ok(Some(commits))
+    }
+
     fn reserve_retiring_pin_workers<'a>(
         &self,
         entries: impl IntoIterator<Item = &'a Entry>,

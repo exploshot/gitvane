@@ -13,6 +13,7 @@ const LARGE_PATH: &str = "large.txt";
 const LARGE_BYTES: usize = 1024 * 1024 + 1;
 const EXPECTED_RENAME_HISTORY: usize = 2;
 const EXPECTED_MERGE_LINES: usize = 2;
+const SPARSE_ANCESTORS: usize = 10_001;
 
 fn commit(repo: &Repository, parents: &[Oid], subject: &str) -> Oid {
     let mut index = repo.index().unwrap();
@@ -30,7 +31,7 @@ fn stage(repo: &Repository, path: &str) {
 }
 
 #[test]
-fn file_history_follows_rename_and_opens_each_revision_path() {
+fn file_history_follows_rename_with_diff_renames_disabled_and_opens_each_revision_path() {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();
     std::fs::write(temp.path().join(OLD_PATH), CONTENT).unwrap();
@@ -43,6 +44,7 @@ fn file_history_follows_rename_and_opens_each_revision_path() {
     index.add_path(Path::new(NEW_PATH)).unwrap();
     index.write().unwrap();
     let renamed = commit(&repo, &[original], "renamed");
+    repo.config().unwrap().set_bool("diff.renames", false).unwrap();
     let path = temp.path().to_str().unwrap();
     let history = git_engine::file_history(path, NEW_PATH, None, &|| Ok(())).unwrap();
     assert_eq!(history.len(), EXPECTED_RENAME_HISTORY);
@@ -77,7 +79,7 @@ fn file_history_follows_rename_and_opens_each_revision_path() {
 }
 
 #[test]
-fn file_history_includes_deletion_when_path_is_absent_at_head() {
+fn file_history_includes_deletion_after_many_unchanged_ancestors() {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();
     std::fs::write(temp.path().join(OLD_PATH), CONTENT).unwrap();
@@ -88,6 +90,15 @@ fn file_history_includes_deletion_when_path_is_absent_at_head() {
     index.remove_path(Path::new(OLD_PATH)).unwrap();
     index.write().unwrap();
     let deleted = commit(&repo, &[original], "deleted");
+    let tree = repo.find_commit(deleted).unwrap().tree().unwrap();
+    let signature = Signature::now("File history", "file@example.invalid").unwrap();
+    let mut previous = deleted;
+    for _ in 0..SPARSE_ANCESTORS {
+        let parent = repo.find_commit(previous).unwrap();
+        previous = repo
+            .commit(Some("HEAD"), &signature, &signature, "unrelated", &tree, &[&parent])
+            .unwrap();
+    }
     let path = temp.path().to_str().unwrap();
     let history = git_engine::file_history(path, OLD_PATH, None, &|| Ok(())).unwrap();
     assert_eq!(history.len(), EXPECTED_RENAME_HISTORY);
@@ -102,7 +113,7 @@ fn file_history_includes_deletion_when_path_is_absent_at_head() {
 }
 
 #[test]
-fn blame_over_merge_attributes_lines_to_the_contributing_commits() {
+fn history_and_blame_over_merge_include_contributing_commits() {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();
     std::fs::write(temp.path().join(OLD_PATH), "one\ntwo\n").unwrap();
@@ -121,6 +132,10 @@ fn blame_over_merge_attributes_lines_to_the_contributing_commits() {
     stage(&repo, OLD_PATH);
     let merge = commit(&repo, &[main, side], "merge");
     let path = temp.path().to_str().unwrap();
+    let history =
+        git_engine::file_history(path, OLD_PATH, Some(&merge.to_string()), &|| Ok(())).unwrap();
+    assert!(history.len() >= EXPECTED_RENAME_HISTORY);
+    assert!(history.iter().any(|entry| entry.sha == side.to_string()));
     let blame =
         git_engine::file_blame(path, OLD_PATH, Some(&merge.to_string()), &|| Ok(())).unwrap();
     assert_eq!(blame.lines.len(), EXPECTED_MERGE_LINES);

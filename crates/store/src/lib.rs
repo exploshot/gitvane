@@ -25,7 +25,6 @@ mod error;
 #[cfg(test)]
 #[path = "../tests/unit/error.rs"]
 mod error_tests;
-mod file_inspection_cache;
 mod job_sequence_ledger;
 mod provider_profiles;
 mod provider_refresh_lock;
@@ -107,9 +106,6 @@ pub use durable::{
     get_scheduled_advisory_corpus_snapshot, get_workspace_session, put_app_settings,
     put_scheduled_advisory_corpus_snapshot, put_workspace_session, store_identity,
 };
-pub use file_inspection_cache::{
-    file_inspection_cache_key, get_file_inspection_cache, put_file_inspection_cache,
-};
 pub use provider_refresh_lock::ProviderRefreshLock;
 pub use pull_request_inbox_lock::{PullRequestInboxLock, PullRequestInboxLockGuard};
 pub use recovery::{
@@ -123,10 +119,10 @@ pub use redb_sqlite_migration::{
 pub use schema::{
     APP_SETTINGS_CURRENT_KEY, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE,
     CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE, CACHE_TOTAL_BYTES_TABLE,
-    COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, FILE_INSPECTION_CACHE_TABLE, META_TABLE,
-    SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT,
-    WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key,
-    durable_table_registry, worktree_view_state_key,
+    COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE, SCHEMA_VERSION,
+    SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT, WORKSPACE_SESSION_TABLE,
+    WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key, durable_table_registry,
+    worktree_view_state_key,
 };
 pub use view_state::{
     WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateLoad,

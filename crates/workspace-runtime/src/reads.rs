@@ -966,23 +966,23 @@ fn dispatch_read(
             Ok(ReadResult::WorkingFile(git_engine::read_working_file(path, &file)?))
         }
         ReadOperation::FileHistory { path: file, revision } => {
+            let history_admission = services
+                .history_index
+                .as_ref()
+                .map(|_| authority.history_admission())
+                .transpose()?;
             Ok(ReadResult::FileHistory(crate::file_inspection::history(
                 path,
                 &file,
                 revision.as_deref(),
-                services.graph_cache.as_deref(),
+                services.history_index.as_deref(),
+                history_admission.as_ref(),
                 checkpoint,
             )?))
         }
-        ReadOperation::FileBlame { path: file, revision } => {
-            Ok(ReadResult::FileBlame(crate::file_inspection::blame(
-                path,
-                &file,
-                revision.as_deref(),
-                services.graph_cache.as_deref(),
-                checkpoint,
-            )?))
-        }
+        ReadOperation::FileBlame { path: file, revision } => Ok(ReadResult::FileBlame(
+            crate::file_inspection::blame(path, &file, revision.as_deref(), checkpoint)?,
+        )),
         ReadOperation::GraphPage { request } => {
             let pages = services
                 .graph_pages

@@ -27,6 +27,7 @@ pub mod pull_request_cache;
 pub mod pull_request_inbox;
 mod pull_request_inbox_poll;
 pub use pull_request_inbox_poll::PullRequestInboxPollClaim;
+mod preview;
 pub mod pull_request_inbox_filters;
 pub mod pull_request_sync;
 mod recent_repositories;

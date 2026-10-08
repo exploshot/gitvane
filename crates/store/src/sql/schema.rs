@@ -1,6 +1,33 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
+    preview_settings (repository_identity, provider_repository_id, pull_request_id, revision) {
+        repository_identity -> Text,
+        provider_repository_id -> Text,
+        pull_request_id -> Text,
+        revision -> Text,
+        schema_version -> Integer,
+        proposal_json -> Text,
+        local_authorization_json -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    preview_sessions (repository_identity, provider_repository_id, pull_request_id, revision) {
+        repository_identity -> Text,
+        provider_repository_id -> Text,
+        pull_request_id -> Text,
+        revision -> Text,
+        generation -> BigInt,
+        phase -> Text,
+        connection -> Text,
+        failure -> Nullable<Text>,
+        stop_reason -> Nullable<Text>,
+        cleanup_error -> Integer,
+    }
+}
+
+diesel::table! {
     mcp_approval_scope (singleton) {
         singleton -> Integer,
         scope -> Text,

@@ -444,6 +444,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(Arc::clone(&registry));
     register_oauth_deep_link(app, registry)?;
     seed_scope_and_recover_stacks(&sql_store)?;
+    app.manage(Arc::new(workspace_runtime::preview::PreviewService::new(Arc::clone(&sql_store))));
     let agent_resource_dir = match app.path().resource_dir() {
         Ok(path) => Some(path),
         Err(error) => {

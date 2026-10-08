@@ -10,12 +10,16 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 315
+COMMAND_COUNT = 321
 BASELINE_COMMAND_COUNT = 315
 PRIOR_COMMAND_COUNT = 313
 NEW_COMMANDS = (
-    "getPoolHistoryRetention",
-    "setPoolHistoryRetention",
+    "savePreviewProposal",
+    "authorizePreviewConfiguration",
+    "getPreviewConfiguration",
+    "startPreview",
+    "getPreviewSession",
+    "stopPreview",
 )
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
@@ -64,12 +68,12 @@ class IpcBindingsContractTests(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
-        self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)
-        self.assertEqual(COMMAND_COUNT, BASELINE_COMMAND_COUNT)
+        self.assertEqual(BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT, 2)
+        self.assertEqual(len(NEW_COMMANDS), COMMAND_COUNT - BASELINE_COMMAND_COUNT)
         for name in NEW_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
-        self.assertEqual(names, expected)
+        self.assertEqual([name for name in names if name not in NEW_COMMANDS], expected)
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

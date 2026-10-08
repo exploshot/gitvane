@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gitvane_core::pr_fact_refresh::FactRefreshEmitter;
 use providers::oauth::attempt::{
-    BrowserOpener, ConnectFuture, SignInCompletion, SignInRegistry, SignInSink,
+    BrowserExit, BrowserOpener, ConnectFuture, SignInCompletion, SignInRegistry, SignInSink,
 };
 use shared_errors::Error;
 use shared_types::provider::{
@@ -18,9 +18,10 @@ const BROWSER_UNAVAILABLE: &str = "the system browser could not be opened";
 pub struct SystemBrowserOpener;
 
 impl BrowserOpener for SystemBrowserOpener {
-    fn open(&self, url: &str) -> shared_errors::Result<()> {
+    fn open(&self, url: &str) -> shared_errors::Result<BrowserExit> {
         tauri_plugin_opener::open_url(url, None::<&str>)
-            .map_err(|_| Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() })
+            .map_err(|_| Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() })?;
+        Ok(Box::pin(std::future::ready(Ok(()))))
     }
 }
 
@@ -59,9 +60,10 @@ pub fn sign_in_registry(
 
 pub async fn deliver_oauth_callback(
     registry: &Arc<SignInRegistry>,
+    directory: &std::path::Path,
     url: &str,
 ) -> shared_errors::Result<()> {
-    gitvane_core::oauth::deliver_oauth_callback(registry, url).await
+    gitvane_core::oauth::deliver_oauth_callback_with_session(registry, directory, url).await
 }
 
 #[tauri::command]

@@ -26,10 +26,11 @@ pub const MAX_ACTIVE_ATTEMPTS: usize = 4;
 pub const MAX_RETAINED_ATTEMPTS: usize = 16;
 pub const MAX_ATTEMPT_LIFETIME_SECONDS: u64 = 60 * 15;
 pub const ATTEMPT_ID_CHARACTERS: usize = ATTEMPT_ID_BYTES * 2;
+const BROWSER_LAUNCH_CHECK: Duration = Duration::from_millis(100);
 
 const INVALID_ATTEMPT_ID: &str = "provider sign-in attempt identifier is invalid";
 const UNKNOWN_ATTEMPT: &str = "provider sign-in attempt is unknown or already finished";
-const UNMATCHED_CALLBACK: &str = "provider OAuth callback did not match a pending sign-in";
+pub const UNMATCHED_CALLBACK: &str = "provider OAuth callback did not match a pending sign-in";
 const ATTEMPT_NOT_DEVICE_CODE: &str = "provider sign-in attempt is not a device-code sign-in";
 const ATTEMPT_ALREADY_TERMINAL: &str = "provider sign-in attempt has already finished";
 const ATTEMPT_NO_VERIFICATION_URL: &str = "provider sign-in attempt has no verification page yet";
@@ -50,9 +51,10 @@ const MESSAGE_UNKNOWN: &str = "the sign-in could not be completed";
 const MESSAGE_SCOPES: &str = "the provider granted fewer permissions than GitVane requires";
 
 pub type ConnectFuture<'a> = Pin<Box<dyn Future<Output = Result<ProviderAccountView>> + Send + 'a>>;
+pub type BrowserExit = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
 
 pub trait BrowserOpener: Send + Sync {
-    fn open(&self, url: &str) -> Result<()>;
+    fn open(&self, url: &str) -> Result<BrowserExit>;
 }
 
 pub struct SignInCompletion {
@@ -397,7 +399,19 @@ impl SignInRegistry {
         let verification_url = attempt.record.lock().await.verification_url.clone();
         let verification_url = verification_url
             .ok_or_else(|| Error::Validation { reason: ATTEMPT_NO_VERIFICATION_URL.to_owned() })?;
-        self.opener.open(&verification_url)
+        let mut launched = self.opener.open(&verification_url)?;
+        drop(_poll);
+        match tokio::time::timeout(BROWSER_LAUNCH_CHECK, &mut launched).await {
+            Ok(result) => result,
+            Err(_) => {
+                tokio::spawn(async move {
+                    if launched.await.is_err() {
+                        attempt.note(failure(ProviderSignInErrorCode::BrowserLaunchFailed)).await;
+                    }
+                });
+                Ok(())
+            }
+        }
     }
 
     pub async fn deliver_callback(&self, raw: &str) -> Result<()> {
@@ -517,8 +531,16 @@ impl SignInRegistry {
             record.poll_interval_seconds =
                 Some(seconds_as_u32(seconds_as_i64(authorization.interval_seconds)));
         }
-        if self.opener.open(&authorization.verification_url).is_err() {
-            attempt.note(failure(ProviderSignInErrorCode::BrowserLaunchFailed)).await;
+        match self.opener.open(&authorization.verification_url) {
+            Ok(launched) => {
+                let attempt = Arc::clone(attempt);
+                tokio::spawn(async move {
+                    if launched.await.is_err() {
+                        attempt.note(failure(ProviderSignInErrorCode::BrowserLaunchFailed)).await;
+                    }
+                });
+            }
+            Err(_) => attempt.note(failure(ProviderSignInErrorCode::BrowserLaunchFailed)).await,
         }
         let mut interval = authorization.interval_seconds;
         loop {
@@ -609,19 +631,41 @@ impl SignInRegistry {
             attempt.pending.lock().await.take();
             return Ok(());
         }
-        if self.opener.open(&authorize_url).is_err() {
-            attempt.pending.lock().await.take();
-            attempt
-                .finish(
-                    ProviderSignInState::Failed,
-                    Some(failure(ProviderSignInErrorCode::BrowserLaunchFailed)),
-                )
-                .await;
-            return Ok(());
-        }
+        let launched = match self.opener.open(&authorize_url) {
+            Ok(launched) => launched,
+            Err(_) => {
+                attempt.pending.lock().await.take();
+                attempt
+                    .finish(
+                        ProviderSignInState::Failed,
+                        Some(failure(ProviderSignInErrorCode::BrowserLaunchFailed)),
+                    )
+                    .await;
+                return Ok(());
+            }
+        };
         attempt.advance(ProviderSignInState::Waiting).await;
         drop(_poll);
-        let outcome = self.await_callback(attempt, receiver).await;
+        let callback = self.await_callback(attempt, receiver);
+        tokio::pin!(callback);
+        let outcome = tokio::select! {
+            biased;
+            outcome = &mut callback => outcome,
+            result = launched => {
+                if result.is_err() {
+                    if attempt.pending.lock().await.take().is_some() {
+                        attempt
+                            .finish(
+                                ProviderSignInState::Failed,
+                                Some(failure(ProviderSignInErrorCode::BrowserLaunchFailed)),
+                            )
+                            .await;
+                        return Ok(());
+                    }
+                }
+                callback.await
+            }
+        };
         attempt.pending.lock().await.take();
         let callback = match outcome {
             CallbackDelivery::Cancelled => return Ok(()),

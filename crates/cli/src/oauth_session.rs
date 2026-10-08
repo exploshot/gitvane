@@ -7,29 +7,29 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use providers::oauth::attempt::{BrowserOpener, ConnectFuture, SignInCompletion, SignInSink};
+use gitvane_core::oauth::{SessionRequest, SessionResponse, session_protocol, session_unavailable};
+use providers::oauth::attempt::{
+    BrowserExit, BrowserOpener, ConnectFuture, SignInCompletion, SignInSink,
+};
 use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use rustix::fs::{FlockOperation, flock};
-use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-use shared_types::provider::{
-    ProviderAccountView, ProviderKind, ProviderScopeProfile, ProviderSignInRequest,
-    ProviderSignInStatus,
-};
+use shared_types::provider::{ProviderAccountView, ProviderSignInRequest, ProviderSignInStatus};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::data_dir;
 
-const SOCKET_NAME: &str = "oauth-session.sock";
 const SOCKET_LOCK_NAME: &str = "oauth-session.lock";
 const SERVICE_ARGUMENT: &str = "--oauth-session-service";
-const SERVICE_UNAVAILABLE: &str = "provider sign-in session is unavailable";
-const SERVICE_PROTOCOL: &str = "provider sign-in session response is invalid";
-const DEVICE_FLOW_REQUIRED: &str = "gv sign-in requires a provider device flow";
-const SERVICE_REQUEST_LIMIT: u64 = 4096;
-const SERVICE_REPLY_LIMIT: u64 = 8192;
+const BROWSER_UNAVAILABLE: &str = "the system browser could not be opened";
+const CALLBACK_INPUT_INVALID: &str = "provider callback input is invalid";
+const CALLBACK_LINE_END_BYTES: usize = 2;
+#[cfg(target_os = "macos")]
+const BROWSER_COMMAND: &str = "open";
+#[cfg(target_os = "linux")]
+const BROWSER_COMMAND: &str = "xdg-open";
 const SERVICE_IDLE_SECONDS: u64 = 60 * 15;
 const FIXTURE_IDLE_SECONDS: u64 = 60;
 const START_RETRIES: usize = 100;
@@ -38,26 +38,67 @@ const READY_RETRIES: usize = 150;
 const READY_RETRY_MILLIS: u64 = 100;
 const SOCKET_PERMISSIONS: u32 = 0o600;
 
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "operation", rename_all = "camelCase", deny_unknown_fields)]
-enum Request {
-    Begin { kind: ProviderKind, scope_profile: ProviderScopeProfile },
-    Poll { attempt_id: String },
-    Cancel { attempt_id: String },
+fn browser_unavailable() -> Error {
+    Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Response {
-    status: Option<ProviderSignInStatus>,
-    error: Option<String>,
+fn reap_browser(mut child: std::process::Child) -> shared_errors::Result<BrowserExit> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let (result_sender, result_receiver) = tokio::sync::oneshot::channel();
+    if std::thread::Builder::new()
+        .spawn(move || {
+            let result = receiver
+                .recv()
+                .map_err(|_| browser_unavailable())
+                .and_then(|mut child| child.wait().map_err(|_| browser_unavailable()))
+                .and_then(
+                    |status| {
+                        if status.success() { Ok(()) } else { Err(browser_unavailable()) }
+                    },
+                );
+            let _ = result_sender.send(result);
+        })
+        .is_err()
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(browser_unavailable());
+    }
+    if let Err(error) = sender.send(child) {
+        let mut child = error.0;
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(browser_unavailable());
+    }
+    Ok(Box::pin(async move { result_receiver.await.map_err(|_| browser_unavailable())? }))
 }
 
-struct NoBrowser;
+struct SystemBrowser;
 
-impl BrowserOpener for NoBrowser {
-    fn open(&self, _: &str) -> shared_errors::Result<()> {
-        Ok(())
+impl BrowserOpener for SystemBrowser {
+    fn open(&self, url: &str) -> shared_errors::Result<BrowserExit> {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            let mut child = std::process::Command::new(BROWSER_COMMAND)
+                .arg(url)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|_| browser_unavailable())?;
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => {
+                    return Ok(Box::pin(std::future::ready(Ok(()))));
+                }
+                Ok(Some(_)) => return Err(browser_unavailable()),
+                Ok(None) => return reap_browser(child),
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+        Err(browser_unavailable())
     }
 }
 
@@ -107,16 +148,8 @@ impl SignInSink for AccountSink {
     }
 }
 
-fn session_unavailable() -> Error {
-    Error::RemoteTransport { reason: SERVICE_UNAVAILABLE }
-}
-
-fn session_protocol() -> Error {
-    Error::Validation { reason: SERVICE_PROTOCOL.to_owned() }
-}
-
 fn socket_path() -> shared_errors::Result<PathBuf> {
-    Ok(data_dir::app_data_dir()?.join(SOCKET_NAME))
+    Ok(data_dir::app_data_dir()?.join(gitvane_core::oauth::SESSION_SOCKET_NAME))
 }
 
 fn lock_socket(directory: &std::path::Path) -> shared_errors::Result<std::fs::File> {
@@ -143,34 +176,12 @@ async fn listener_is_live(path: &std::path::Path) -> shared_errors::Result<bool>
     }
 }
 
-async fn exchange(request: &Request) -> shared_errors::Result<ProviderSignInStatus> {
-    let mut stream =
-        UnixStream::connect(socket_path()?).await.map_err(|_| session_unavailable())?;
-    let body = serde_json::to_vec(request).map_err(|_| session_protocol())?;
-    stream.write_all(&body).await.map_err(|_| session_unavailable())?;
-    stream.shutdown().await.map_err(|_| session_unavailable())?;
-    let mut response = Vec::new();
-    stream
-        .take(SERVICE_REPLY_LIMIT + 1)
-        .read_to_end(&mut response)
-        .await
-        .map_err(|_| session_unavailable())?;
-    if response.len() as u64 > SERVICE_REPLY_LIMIT {
-        return Err(session_protocol());
-    }
-    let response: Response = serde_json::from_slice(&response).map_err(|_| session_protocol())?;
-    match (response.status, response.error) {
-        (Some(status), None) => Ok(status),
-        (None, Some(reason)) => Err(Error::Validation { reason }),
-        _ => Err(session_protocol()),
-    }
+async fn exchange(request: &SessionRequest) -> shared_errors::Result<ProviderSignInStatus> {
+    gitvane_core::oauth::exchange_session(&data_dir::app_data_dir()?, request).await?.status()
 }
 
 pub async fn begin(request: ProviderSignInRequest) -> shared_errors::Result<ProviderSignInStatus> {
-    if request.kind != ProviderKind::GitHub {
-        return Err(Error::Validation { reason: DEVICE_FLOW_REQUIRED.to_owned() });
-    }
-    let wire = Request::Begin { kind: request.kind, scope_profile: request.scope_profile };
+    let wire = SessionRequest::Begin { kind: request.kind, scope_profile: request.scope_profile };
     match exchange(&wire).await {
         Ok(status) => return ready_status(status).await,
         Err(Error::RemoteTransport { .. }) => {}
@@ -209,11 +220,37 @@ async fn ready_status(
 }
 
 pub async fn poll(attempt_id: String) -> shared_errors::Result<ProviderSignInStatus> {
-    exchange(&Request::Poll { attempt_id }).await
+    exchange(&SessionRequest::Poll { attempt_id }).await
 }
 
 pub async fn cancel(attempt_id: String) -> shared_errors::Result<ProviderSignInStatus> {
-    exchange(&Request::Cancel { attempt_id }).await
+    exchange(&SessionRequest::Cancel { attempt_id }).await
+}
+
+pub async fn verify(attempt_id: String) -> shared_errors::Result<()> {
+    gitvane_core::oauth::exchange_session(
+        &data_dir::app_data_dir()?,
+        &SessionRequest::Verify { attempt_id },
+    )
+    .await?
+    .completed()
+}
+
+pub async fn callback() -> shared_errors::Result<()> {
+    use std::io::Read;
+
+    let mut url = String::new();
+    std::io::stdin()
+        .take((providers::oauth::code::MAX_CALLBACK_BYTES + CALLBACK_LINE_END_BYTES) as u64)
+        .read_to_string(&mut url)
+        .map_err(|_| Error::Validation { reason: CALLBACK_INPUT_INVALID.to_owned() })?;
+    if url.ends_with('\n') {
+        url.pop();
+        if url.ends_with('\r') {
+            url.pop();
+        }
+    }
+    gitvane_core::oauth::deliver_oauth_callback_to_session(&data_dir::app_data_dir()?, &url).await
 }
 
 pub fn is_service_argument(arguments: &[std::ffi::OsString]) -> bool {
@@ -245,7 +282,7 @@ pub async fn serve() -> shared_errors::Result<()> {
     };
     let registry = gitvane_core::oauth::sign_in_registry_with_transport(
         transport,
-        Arc::new(NoBrowser),
+        Arc::new(SystemBrowser),
         Arc::new(AccountSink { database }),
     );
     let idle_seconds = if fixture { FIXTURE_IDLE_SECONDS } else { SERVICE_IDLE_SECONDS };
@@ -285,32 +322,46 @@ async fn handle(
 ) -> shared_errors::Result<()> {
     let mut body = Vec::new();
     (&mut stream)
-        .take(SERVICE_REQUEST_LIMIT + 1)
+        .take(gitvane_core::oauth::SESSION_REQUEST_LIMIT + 1)
         .read_to_end(&mut body)
         .await
         .map_err(|_| session_protocol())?;
-    if body.len() as u64 > SERVICE_REQUEST_LIMIT {
+    if body.len() as u64 > gitvane_core::oauth::SESSION_REQUEST_LIMIT {
         return Err(session_protocol());
     }
-    let request: Request = serde_json::from_slice(&body).map_err(|_| session_protocol())?;
+    let request: SessionRequest = serde_json::from_slice(&body).map_err(|_| session_protocol())?;
     let result = match request {
-        Request::Begin { kind, scope_profile } => {
+        SessionRequest::Begin { kind, scope_profile } => {
             gitvane_core::oauth::begin_provider_sign_in_impl(
                 &registry,
                 ProviderSignInRequest { kind, scope_profile },
             )
             .await
+            .map(Some)
         }
-        Request::Poll { attempt_id } => {
-            gitvane_core::oauth::poll_provider_sign_in_impl(&registry, &attempt_id).await
+        SessionRequest::Poll { attempt_id } => {
+            gitvane_core::oauth::poll_provider_sign_in_impl(&registry, &attempt_id).await.map(Some)
         }
-        Request::Cancel { attempt_id } => {
-            gitvane_core::oauth::cancel_provider_sign_in_impl(&registry, &attempt_id).await
+        SessionRequest::Cancel { attempt_id } => {
+            gitvane_core::oauth::cancel_provider_sign_in_impl(&registry, &attempt_id)
+                .await
+                .map(Some)
+        }
+        SessionRequest::Verify { attempt_id } => {
+            gitvane_core::oauth::open_provider_sign_in_verification_impl(&registry, &attempt_id)
+                .await
+                .map(|()| None)
+        }
+        SessionRequest::Callback { url } => {
+            gitvane_core::oauth::deliver_oauth_callback(&registry, &url).await.map(|()| None)
         }
     };
     let response = match result {
-        Ok(status) => Response { status: Some(status), error: None },
-        Err(error) => Response { status: None, error: Some(error.to_string()) },
+        Ok(status) => SessionResponse { status, error: None },
+        Err(error) => SessionResponse {
+            status: None,
+            error: Some(gitvane_core::oauth::SessionError::from(error)),
+        },
     };
     let body = serde_json::to_vec(&response).map_err(|_| session_protocol())?;
     stream.write_all(&body).await.map_err(|_| session_unavailable())

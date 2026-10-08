@@ -119,8 +119,8 @@ impl OAuthCredentialStore for OAuthCredentials {
 struct IgnoredBrowser;
 
 impl BrowserOpener for IgnoredBrowser {
-    fn open(&self, _: &str) -> Result<(), Error> {
-        Ok(())
+    fn open(&self, _: &str) -> Result<providers::oauth::attempt::BrowserExit, Error> {
+        Ok(Box::pin(std::future::ready(Ok(()))))
     }
 }
 

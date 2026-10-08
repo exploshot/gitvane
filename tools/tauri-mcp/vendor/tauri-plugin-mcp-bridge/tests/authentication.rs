@@ -1,10 +1,10 @@
 use std::net::SocketAddr;
 use tauri_plugin_mcp_bridge::authentication::AuthPolicy;
 use tauri_plugin_mcp_bridge::screenshot::{
-    timeout_snapshot, ScreenshotError, DISPLAY_SNAPSHOT_TIMEOUT,
+    DISPLAY_SNAPSHOT_TIMEOUT, ScreenshotError, timeout_snapshot,
 };
 use tauri_plugin_mcp_bridge::websocket::{
-    enqueue_command_or_report_overload, run_bounded_commands, MAX_CONCURRENT_COMMANDS,
+    MAX_CONCURRENT_COMMANDS, enqueue_command_or_report_overload, run_bounded_commands,
 };
 use tokio_tungstenite::tungstenite::handshake::server::Request;
 use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, HOST, ORIGIN};
@@ -84,10 +84,9 @@ async fn bounded_command_dispatch_runs_independent_commands_concurrently() {
         }
         drop(command_tx);
     };
-    tokio::time::timeout(
-        std::time::Duration::from_secs(1),
-        tokio::join!(run_bounded_commands(command_rx, response_tx, dispatch), producer),
-    )
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        tokio::join!(run_bounded_commands(command_rx, response_tx, dispatch), producer)
+    })
     .await
     .expect("bounded command dispatch completed");
     assert_eq!(maximum_active.load(Ordering::SeqCst), MAX_CONCURRENT_COMMANDS);
@@ -158,10 +157,9 @@ async fn full_command_queue_returns_protocol_error_for_overflowed_request() {
         )
         .await
     );
-    let response: serde_json::Value = serde_json::from_str(
-        &response_rx.recv().await.expect("overflow response delivered"),
-    )
-    .expect("valid protocol response");
+    let response: serde_json::Value =
+        serde_json::from_str(&response_rx.recv().await.expect("overflow response delivered"))
+            .expect("valid protocol response");
     assert_eq!(
         response,
         serde_json::json!({

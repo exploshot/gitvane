@@ -258,7 +258,7 @@ pub async fn map_linked_provider_repository(
 ) -> Result<MappedProviderRepository, IpcError> {
     core::map_linked_provider_repository_impl(
         &**state,
-        &**sql,
+        &sql,
         core::LinkedRepositoryRequest {
             connection_id,
             provider_account_id,

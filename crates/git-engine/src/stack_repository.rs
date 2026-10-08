@@ -171,24 +171,22 @@ impl StackRepository {
         let config = self.repository.config().map_err(|error| git_err(OPERATION, error))?;
         match config.get_string(DEFAULT_BRANCH_CONFIG) {
             Ok(branch) => {
-                if let Some(tip) = local_tips.get(&branch) {
-                    if let Some(discovery) =
+                if let Some(tip) = local_tips.get(&branch)
+                    && let Some(discovery) =
                         self.candidate_trunk_discovery(repository_identity, &branch, *tip)?
-                    {
-                        return Ok(Some(discovery));
-                    }
+                {
+                    return Ok(Some(discovery));
                 }
             }
             Err(error) if error.code() == ErrorCode::NotFound => {}
             Err(error) => return Err(git_err(OPERATION, error)),
         }
         for branch in COMMON_TRUNK_BRANCHES {
-            if let Some(tip) = local_tips.get(branch) {
-                if let Some(discovery) =
+            if let Some(tip) = local_tips.get(branch)
+                && let Some(discovery) =
                     self.candidate_trunk_discovery(repository_identity, branch, *tip)?
-                {
-                    return Ok(Some(discovery));
-                }
+            {
+                return Ok(Some(discovery));
             }
         }
         Ok(None)

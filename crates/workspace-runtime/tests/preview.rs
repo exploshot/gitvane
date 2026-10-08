@@ -16,8 +16,8 @@ use shared_types::repository_configuration::ConfigurationScope;
 use store::open_app_sql_store;
 use workspace_runtime::preview::{
     PREVIEW_IDLE_TIMEOUT, PREVIEW_LOG_CAPACITY_BYTES, PreviewClock, PreviewGuest,
-    PreviewGuestLauncher, PreviewGuestLimits, PreviewGuestStop, PreviewService,
-    prepare_preview_workspace, prepare_preview_workspace_recorded,
+    PreviewGuestLauncher, PreviewGuestLimits, PreviewGuestStop, PreviewLaunchRequest,
+    PreviewService, prepare_preview_workspace, prepare_preview_workspace_recorded,
 };
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -1014,15 +1014,12 @@ impl FakeLauncher {
 impl PreviewGuestLauncher for FakeLauncher {
     fn launch(
         &self,
-        _snapshot: File,
-        snapshot_path: &Path,
-        image: &str,
-        toolchain: &str,
-        install: &PreviewCommand,
-        start: &PreviewCommand,
-        limits: PreviewGuestLimits,
+        request: PreviewLaunchRequest<'_>,
         record: &dyn Fn(agents::microvm::preview::PreviewVmOwnership) -> shared_errors::Result<()>,
     ) -> shared_errors::Result<Arc<dyn PreviewGuest>> {
+        let PreviewLaunchRequest {
+            snapshot_path, image, toolchain, install, start, limits, ..
+        } = request;
         if self.double_record.load(Ordering::SeqCst) {
             let root = snapshot_path.parent().expect("snapshot root");
             let ownership = agents::microvm::preview::PreviewVmOwnership {

@@ -59,15 +59,19 @@ pub enum PreviewGuestStop {
 pub trait PreviewGuestLauncher: Send + Sync {
     fn launch(
         &self,
-        snapshot: File,
-        snapshot_path: &Path,
-        image: &str,
-        toolchain: &str,
-        install: &PreviewCommand,
-        start: &PreviewCommand,
-        limits: PreviewGuestLimits,
+        request: PreviewLaunchRequest<'_>,
         record: &dyn Fn(PreviewVmOwnership) -> Result<()>,
     ) -> Result<Arc<dyn PreviewGuest>>;
+}
+
+pub struct PreviewLaunchRequest<'a> {
+    pub snapshot: File,
+    pub snapshot_path: &'a Path,
+    pub image: &'a str,
+    pub toolchain: &'a str,
+    pub install: &'a PreviewCommand,
+    pub start: &'a PreviewCommand,
+    pub limits: PreviewGuestLimits,
 }
 
 #[derive(Clone)]
@@ -136,13 +140,7 @@ pub struct UnavailablePreviewLauncher;
 impl PreviewGuestLauncher for UnavailablePreviewLauncher {
     fn launch(
         &self,
-        _snapshot: File,
-        _snapshot_path: &Path,
-        _image: &str,
-        _toolchain: &str,
-        _install: &PreviewCommand,
-        _start: &PreviewCommand,
-        _limits: PreviewGuestLimits,
+        _request: PreviewLaunchRequest<'_>,
         _record: &dyn Fn(PreviewVmOwnership) -> Result<()>,
     ) -> Result<Arc<dyn PreviewGuest>> {
         Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))
@@ -203,15 +201,11 @@ impl MicroVmPreviewLauncher {
 impl PreviewGuestLauncher for MicroVmPreviewLauncher {
     fn launch(
         &self,
-        snapshot: File,
-        snapshot_path: &Path,
-        image: &str,
-        _toolchain: &str,
-        install: &PreviewCommand,
-        start: &PreviewCommand,
-        limits: PreviewGuestLimits,
+        request: PreviewLaunchRequest<'_>,
         record: &dyn Fn(PreviewVmOwnership) -> Result<()>,
     ) -> Result<Arc<dyn PreviewGuest>> {
+        let PreviewLaunchRequest { snapshot, snapshot_path, image, install, start, limits, .. } =
+            request;
         let config = self.config.as_ref().map_err(|(stage, reason)| refused(*stage, *reason))?;
         let (resources, max_processes) = preview_resources(limits)?;
         supported_preview_command(install)?;
@@ -398,10 +392,10 @@ impl PreviewGuest for MicroVmPreviewGuest {
         let Ok(mut reader) = self.reader.lock() else {
             return PreviewGuestStop::Residue { guest_running: false };
         };
-        if let Some(handle) = reader.take() {
-            if handle.join().is_err() {
-                return PreviewGuestStop::Residue { guest_running: false };
-            }
+        if let Some(handle) = reader.take()
+            && handle.join().is_err()
+        {
+            return PreviewGuestStop::Residue { guest_running: false };
         }
         drop(reader);
         let Ok(mut scratch) = self.scratch.lock() else {

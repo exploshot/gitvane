@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use agents::microvm::preview::PreviewVmOwnership;
 pub use agents::microvm::preview::{
-    PreviewGuest, PreviewGuestLauncher, PreviewGuestStop, UnavailablePreviewLauncher,
+    PreviewGuest, PreviewGuestLauncher, PreviewGuestStop, PreviewLaunchRequest,
+    UnavailablePreviewLauncher,
 };
 use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
@@ -779,13 +780,15 @@ impl PreviewService {
                 reason: PREVIEW_PROJECT_ROOT_UNAVAILABLE.to_owned(),
             })?;
             let result = launcher.launch(
-                held,
-                &directory,
-                &launch_proposal.image,
-                &launch_proposal.toolchain,
-                &launch_proposal.install,
-                &launch_proposal.start,
-                PreviewGuestLimits::default(),
+                PreviewLaunchRequest {
+                    snapshot: held,
+                    snapshot_path: &directory,
+                    image: &launch_proposal.image,
+                    toolchain: &launch_proposal.toolchain,
+                    install: &launch_proposal.install,
+                    start: &launch_proposal.start,
+                    limits: PreviewGuestLimits::default(),
+                },
                 &|ownership| {
                     let recorded = if ownership.launched {
                         store.record_preview_vm_process(

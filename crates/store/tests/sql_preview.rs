@@ -334,10 +334,10 @@ fn proposal_update_revokes_local_authorization_and_invalid_input_is_not_saved() 
         "11111111111111111111111111111111",
         "22222222222222222222222222222222",
     );
-    let proposal = proposal();
-    put_proposal(&store, identity.clone(), proposal.clone()).expect("proposal");
-    store.set_preview_authorization(identity.clone(), authorization(&proposal)).expect("authorize");
-    put_proposal(&store, identity.clone(), proposal.clone()).expect("unchanged proposal");
+    let original = proposal();
+    put_proposal(&store, identity.clone(), original.clone()).expect("proposal");
+    store.set_preview_authorization(identity.clone(), authorization(&original)).expect("authorize");
+    put_proposal(&store, identity.clone(), original.clone()).expect("unchanged proposal");
     assert!(
         store
             .get_preview_settings(identity.clone())
@@ -346,7 +346,7 @@ fn proposal_update_revokes_local_authorization_and_invalid_input_is_not_saved() 
             .local_authorization
             .is_some()
     );
-    let mut changed = proposal;
+    let mut changed = original;
     changed.start.args.push("serve".to_owned());
     put_proposal(&store, identity.clone(), changed).expect("new proposal");
     assert!(

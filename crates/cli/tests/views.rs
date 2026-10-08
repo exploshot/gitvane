@@ -6,8 +6,7 @@ use shared_types::provider::{
     ProviderCapability, ProviderCompatibility, ProviderCompatibilityVerdict,
 };
 use shared_types::{
-    DeleteRemoteBranchOutcome, ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution,
-    LinkedProviderRepository, PushOutcome, PushWarning, StaleRemoteUrl, SubmoduleIssue,
+    DeleteRemoteBranchOutcome, PushOutcome, PushWarning, StaleRemoteUrl, SubmoduleIssue,
     SubmoduleIssueReason, SubmoduleListing, SubmoduleTruncation, SubtreeEntry, SubtreeListing,
     Worktree,
 };

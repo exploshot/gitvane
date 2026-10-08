@@ -1,3 +1,4 @@
+use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -81,9 +82,8 @@ fn preview_workspace_uses_exact_detached_revision_without_switching_active_check
         &proposal(),
     )
     .expect("workspace");
-    let isolated = Repository::open(workspace.path()).expect("isolated repository");
-    assert_eq!(isolated.head().expect("head").target(), Some(reviewed));
-    assert!(!isolated.head().expect("head").is_branch());
+    assert!(!workspace.path().join(".git").exists());
+    assert_eq!(repository.worktrees().expect("worktrees").len(), 0);
     assert_eq!(
         std::fs::read_to_string(workspace.path().join("web/index.html")).expect("reviewed file"),
         FIRST_CONTENT
@@ -93,7 +93,6 @@ fn preview_workspace_uses_exact_detached_revision_without_switching_active_check
         std::fs::read_to_string(directory.path().join("web/index.html")).expect("active file"),
         SECOND_CONTENT
     );
-    drop(isolated);
     workspace.remove().expect("cleanup");
 }
 
@@ -123,7 +122,100 @@ fn preview_workspace_rejects_missing_project_root_and_cleans_up() {
 }
 
 #[test]
-fn stop_during_preparation_cancels_and_removes_the_managed_worktree() {
+fn preview_snapshot_rejects_lfs_pointer_without_fetching_host_credentials() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = Repository::init(directory.path()).expect("repository");
+    let revision = commit(
+        &repository,
+        directory.path(),
+        "version https://git-lfs.github.com/spec/v1\noid sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsize 5\n",
+    );
+    let authorization = PreviewStartAuthorization::reviewer_action(PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: revision.to_string(),
+    })
+    .expect("authorization");
+    assert!(
+        prepare_preview_workspace(
+            &authorization,
+            directory.path().to_str().expect("path"),
+            &proposal(),
+        )
+        .is_err()
+    );
+    assert_eq!(repository.worktrees().expect("registrations").len(), 0);
+}
+
+#[test]
+fn preview_snapshot_rejects_symlink_to_host_path() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = Repository::init(directory.path()).expect("repository");
+    let web = directory.path().join("web");
+    std::fs::create_dir_all(&web).expect("web");
+    symlink("../../host-secret", web.join("index.html")).expect("symlink");
+    let mut index = repository.index().expect("index");
+    index.add_path(Path::new("web/index.html")).expect("stage");
+    let tree = repository.find_tree(index.write_tree().expect("tree id")).expect("tree");
+    let signature = Signature::now("Preview Test", "preview@gitvane.invalid").expect("signature");
+    let revision = repository
+        .commit(Some("HEAD"), &signature, &signature, "symlink", &tree, &[])
+        .expect("commit");
+    let authorization = PreviewStartAuthorization::reviewer_action(PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: revision.to_string(),
+    })
+    .expect("authorization");
+    assert!(
+        prepare_preview_workspace(
+            &authorization,
+            directory.path().to_str().expect("path"),
+            &proposal(),
+        )
+        .is_err()
+    );
+    assert_eq!(repository.worktrees().expect("registrations").len(), 0);
+}
+
+#[test]
+fn preview_snapshot_rejects_gitlink_submodule() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = Repository::init(directory.path()).expect("repository");
+    let original = commit(&repository, directory.path(), FIRST_CONTENT);
+    let mut web = repository.treebuilder(None).expect("web builder");
+    web.insert("dependency", original, 0o160000).expect("gitlink");
+    let web_id = web.write().expect("web tree");
+    let mut root = repository.treebuilder(None).expect("root builder");
+    root.insert("web", web_id, 0o040000).expect("web directory");
+    let tree = repository.find_tree(root.write().expect("root tree")).expect("tree");
+    let parent = repository.find_commit(original).expect("parent");
+    let signature = Signature::now("Preview Test", "preview@gitvane.invalid").expect("signature");
+    let revision = repository
+        .commit(Some("HEAD"), &signature, &signature, "gitlink", &tree, &[&parent])
+        .expect("commit");
+    let authorization = PreviewStartAuthorization::reviewer_action(PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: revision.to_string(),
+    })
+    .expect("authorization");
+    assert!(
+        prepare_preview_workspace(
+            &authorization,
+            directory.path().to_str().expect("path"),
+            &proposal(),
+        )
+        .is_err()
+    );
+    assert_eq!(repository.worktrees().expect("registrations").len(), 0);
+}
+
+#[test]
+fn stop_during_preparation_cancels_and_removes_the_snapshot() {
     let directory = tempfile::tempdir().expect("directory");
     let repository = Repository::init(directory.path()).expect("repository");
     let revision = commit(&repository, directory.path(), FIRST_CONTENT);
@@ -220,7 +312,7 @@ fn missing_recovery_repository_is_a_typed_unavailable_session() {
 }
 
 #[test]
-fn startup_recovers_the_registered_preview_worktree() {
+fn startup_recovers_the_registered_preview_snapshot() {
     let directory = tempfile::tempdir().expect("directory");
     let repository = Repository::init(directory.path()).expect("repository");
     let revision = commit(&repository, directory.path(), FIRST_CONTENT);
@@ -255,22 +347,73 @@ fn startup_recovers_the_registered_preview_worktree() {
     .expect("workspace");
     let path = workspace.path().to_path_buf();
     store
-        .record_preview_workspace(
+        .record_preview_snapshot(
             identity.clone(),
             session.generation,
-            workspace.common_repository_path().to_str().expect("common").to_owned(),
-            workspace.name().to_owned(),
             path.to_str().expect("path").to_owned(),
         )
         .expect("record");
     std::mem::forget(workspace);
-    assert_eq!(repository.worktrees().expect("registrations").len(), 1);
+    assert_eq!(repository.worktrees().expect("registrations").len(), 0);
     let service = PreviewService::new(Arc::clone(&store));
     assert!(!path.exists());
     assert_eq!(repository.worktrees().expect("registrations").len(), 0);
-    assert!(store.list_preview_recovery_workspaces().expect("pending").is_empty());
+    assert!(store.list_preview_recovery_snapshots().expect("pending").is_empty());
     assert_eq!(
         service.session(identity).expect("outcome"),
+        PreviewSessionOutcome::Session(shared_types::preview::PreviewSession {
+            phase: PreviewPhase::Stopped,
+            stop_reason: Some(PreviewStopReason::Restarted),
+            cleanup_error: false,
+            connection: shared_types::preview::PreviewConnection::Disconnected,
+            ..session
+        })
+    );
+}
+
+#[test]
+fn missing_snapshot_on_restart_is_cleanly_recovered() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+    };
+    let proposal = proposal();
+    put_proposal(&store, identity.clone(), proposal.clone()).expect("proposal");
+    store
+        .set_preview_authorization(
+            identity.clone(),
+            shared_types::preview::PreviewLocalAuthorization {
+                proposal_sha256: proposal.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorization");
+    let session = store.begin_preview_session(identity.clone()).expect("begin");
+    store
+        .record_preview_snapshot(
+            identity.clone(),
+            session.generation,
+            std::env::temp_dir()
+                .canonicalize()
+                .expect("temporary root")
+                .join(git_engine::PREVIEW_SNAPSHOT_ROOT)
+                .join(format!(
+                    "revision-{}",
+                    shared_types::AgentRunId::generate().expect("unique name").to_hex()
+                ))
+                .to_str()
+                .expect("path")
+                .to_owned(),
+        )
+        .expect("record");
+    let service = PreviewService::new(Arc::clone(&store));
+    assert_eq!(
+        service.session(identity).expect("session"),
         PreviewSessionOutcome::Session(shared_types::preview::PreviewSession {
             phase: PreviewPhase::Stopped,
             stop_reason: Some(PreviewStopReason::Restarted),

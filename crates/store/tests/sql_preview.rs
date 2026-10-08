@@ -158,6 +158,33 @@ fn interrupted_session_keeps_worktree_identity_until_cleanup_is_recorded() {
 }
 
 #[test]
+fn snapshot_path_survives_restart_until_cleanup_is_recorded() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity(
+        "directory:1:2",
+        "11111111111111111111111111111111",
+        "22222222222222222222222222222222",
+    );
+    let proposal = proposal();
+    put_proposal(&store, identity.clone(), proposal.clone()).expect("proposal");
+    store.set_preview_authorization(identity.clone(), authorization(&proposal)).expect("authorize");
+    let session = store.begin_preview_session(identity.clone()).expect("begin");
+    let path = "/tmp/gitvane-preview-snapshots-v1/revision-abcdef";
+    store
+        .record_preview_snapshot(identity.clone(), session.generation, path.to_owned())
+        .expect("record snapshot");
+    let pending = store.list_preview_recovery_snapshots().expect("pending");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].identity, identity);
+    assert_eq!(pending[0].path, path);
+    assert_eq!(store.recover_preview_sessions().expect("recover unowned"), 0);
+    store.clear_preview_snapshot(identity.clone(), session.generation).expect("clear snapshot");
+    assert_eq!(store.recover_preview_sessions().expect("recover"), 1);
+    assert!(store.list_preview_recovery_snapshots().expect("cleared").is_empty());
+}
+
+#[test]
 fn migration_preserves_existing_proposal_as_repository_scope() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

@@ -58,11 +58,33 @@ struct RecoveryRow {
     worktree_path: String,
 }
 
+#[derive(QueryableByName)]
+struct SnapshotRecoveryRow {
+    #[diesel(sql_type = Text)]
+    repository_identity: String,
+    #[diesel(sql_type = Text)]
+    provider_repository_id: String,
+    #[diesel(sql_type = Text)]
+    pull_request_id: String,
+    #[diesel(sql_type = Text)]
+    revision: String,
+    #[diesel(sql_type = BigInt)]
+    generation: i64,
+    #[diesel(sql_type = Text)]
+    snapshot_path: String,
+}
+
 pub struct PreviewRecoveryWorkspace {
     pub identity: PreviewIdentity,
     pub generation: u64,
     pub common_path: String,
     pub name: String,
+    pub path: String,
+}
+
+pub struct PreviewRecoverySnapshot {
+    pub identity: PreviewIdentity,
+    pub generation: u64,
     pub path: String,
 }
 
@@ -486,6 +508,108 @@ impl SqlStore {
         })
     }
 
+    pub fn record_preview_snapshot(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+        path: String,
+    ) -> Result<()> {
+        valid_identity(&identity)?;
+        self.call_blocking(move |connection| {
+            let changed = diesel::sql_query(
+                "UPDATE preview_sessions SET snapshot_path = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND phase IN (?, ?)",
+            )
+            .bind::<Text, _>(&path)
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .bind::<Text, _>(enum_text(&PreviewPhase::Preparing)?)
+            .bind::<Text, _>(enum_text(&PreviewPhase::Stopping)?)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            if changed != EXPECTED_ROWS {
+                return Err(invalid_input());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn list_preview_recovery_snapshots(&self) -> Result<Vec<PreviewRecoverySnapshot>> {
+        self.call_blocking(|connection| {
+            let rows: Vec<SnapshotRecoveryRow> = diesel::sql_query(
+                "SELECT repository_identity, provider_repository_id, pull_request_id, revision, generation, snapshot_path FROM preview_sessions WHERE snapshot_path IS NOT NULL",
+            )
+            .load(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            rows.into_iter()
+                .map(|row| {
+                    let identity = PreviewIdentity {
+                        repository_identity: row.repository_identity,
+                        provider_repository_id: row.provider_repository_id,
+                        pull_request_id: row.pull_request_id,
+                        revision: row.revision,
+                    };
+                    valid_identity(&identity)?;
+                    Ok(PreviewRecoverySnapshot {
+                        identity,
+                        generation: u64::try_from(row.generation)
+                            .map_err(|_| corrupt(SESSIONS_TABLE))?,
+                        path: row.snapshot_path,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    pub fn clear_preview_snapshot(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
+        valid_identity(&identity)?;
+        self.call_blocking(move |connection| {
+            let changed = diesel::sql_query(
+                "UPDATE preview_sessions SET snapshot_path = NULL WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+            )
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            if changed != EXPECTED_ROWS {
+                return Err(invalid_input());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn complete_preview_snapshot_recovery(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+    ) -> Result<()> {
+        valid_identity(&identity)?;
+        self.call_blocking(move |connection| {
+            let changed = diesel::sql_query(
+                "UPDATE preview_sessions SET phase = ?, connection = ?, stop_reason = ?, cleanup_error = 0, snapshot_path = NULL WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND snapshot_path IS NOT NULL",
+            )
+            .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
+            .bind::<Text, _>(enum_text(&PreviewConnection::Disconnected)?)
+            .bind::<Text, _>(enum_text(&PreviewStopReason::Restarted)?)
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            if changed != EXPECTED_ROWS {
+                return Err(invalid_input());
+            }
+            Ok(())
+        })
+    }
+
     pub fn list_preview_recovery_workspaces(&self) -> Result<Vec<PreviewRecoveryWorkspace>> {
         self.call_blocking(|connection| {
             let rows: Vec<RecoveryRow> = diesel::sql_query(
@@ -566,7 +690,7 @@ impl SqlStore {
     pub fn recover_preview_sessions(&self) -> Result<usize> {
         self.call_blocking(|connection| {
             diesel::sql_query(
-                "UPDATE preview_sessions SET phase = ?, connection = ?, stop_reason = ?, cleanup_error = 1 WHERE phase <> ? AND worktree_name IS NULL",
+                "UPDATE preview_sessions SET phase = ?, connection = ?, stop_reason = ?, cleanup_error = 1 WHERE phase <> ? AND worktree_name IS NULL AND snapshot_path IS NULL",
             )
             .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
             .bind::<Text, _>(enum_text(&PreviewConnection::Disconnected)?)

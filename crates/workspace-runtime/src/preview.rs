@@ -29,9 +29,9 @@ pub fn prepare_preview_workspace(
     authorization: &PreviewStartAuthorization,
     repository_path: &str,
     proposal: &PreviewProposal,
-) -> Result<git_engine::LocalCheckWorktree> {
+) -> Result<git_engine::PreviewSnapshot> {
     proposal.validate().map_err(|_| invalid())?;
-    let workspace = git_engine::create_local_check_worktree(
+    let workspace = git_engine::materialize_preview_revision(
         repository_path,
         &authorization.identity().revision,
     )?;
@@ -70,7 +70,7 @@ pub struct PreviewService {
 
 enum PreviewWorkspace {
     Preparing { cancelled: bool },
-    Live(git_engine::LocalCheckWorktree),
+    Live(git_engine::PreviewSnapshot),
 }
 
 impl PreviewService {
@@ -86,6 +86,15 @@ impl PreviewService {
             .map_err(|_| PreviewUnavailable::Workspace)?;
             store
                 .complete_preview_recovery(workspace.identity, workspace.generation)
+                .map_err(|_| PreviewUnavailable::Storage)?;
+        }
+        let snapshots =
+            store.list_preview_recovery_snapshots().map_err(|_| PreviewUnavailable::Storage)?;
+        for snapshot in snapshots {
+            git_engine::recover_preview_snapshot(Path::new(&snapshot.path))
+                .map_err(|_| PreviewUnavailable::Workspace)?;
+            store
+                .complete_preview_snapshot_recovery(snapshot.identity, snapshot.generation)
                 .map_err(|_| PreviewUnavailable::Storage)?;
         }
         store.recover_preview_sessions().map_err(|_| PreviewUnavailable::Storage)?;
@@ -113,7 +122,7 @@ impl PreviewService {
     pub fn finish_preparing_for_test(
         &self,
         session: PreviewSession,
-        workspace: git_engine::LocalCheckWorktree,
+        workspace: git_engine::PreviewSnapshot,
     ) -> Result<()> {
         self.discard_preparation(session, workspace, PreviewStopReason::Cancelled)
     }
@@ -149,7 +158,7 @@ impl PreviewService {
     fn discard_preparation(
         &self,
         session: PreviewSession,
-        workspace: git_engine::LocalCheckWorktree,
+        workspace: git_engine::PreviewSnapshot,
         reason: PreviewStopReason,
     ) -> Result<()> {
         let mut live = self.live.lock().map_err(|_| state_error())?;
@@ -176,7 +185,7 @@ impl PreviewService {
         transition?;
         match cleanup {
             Ok(()) => {
-                self.store.clear_preview_workspace(session.identity.clone(), session.generation)?;
+                self.store.clear_preview_snapshot(session.identity.clone(), session.generation)?;
                 self.store.advance_preview_session(
                     session.identity,
                     session.generation,
@@ -392,21 +401,15 @@ impl PreviewService {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Workspace));
             }
         };
-        let Some(common_path) = workspace.common_repository_path().to_str() else {
-            self.discard_preparation(session, workspace, PreviewStopReason::Disconnected)?;
-            return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Workspace));
-        };
         let Some(worktree_path) = workspace.path().to_str() else {
             self.discard_preparation(session, workspace, PreviewStopReason::Disconnected)?;
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Workspace));
         };
         if self
             .store
-            .record_preview_workspace(
+            .record_preview_snapshot(
                 session.identity.clone(),
                 session.generation,
-                common_path.to_owned(),
-                workspace.name().to_owned(),
                 worktree_path.to_owned(),
             )
             .is_err()
@@ -494,7 +497,7 @@ impl PreviewService {
         };
         match workspace.remove() {
             Ok(()) => {
-                self.store.clear_preview_workspace(identity.clone(), generation)?;
+                self.store.clear_preview_snapshot(identity.clone(), generation)?;
                 self.store
                     .advance_preview_session(
                         identity,

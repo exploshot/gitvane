@@ -355,7 +355,7 @@ fn automatic_local_discovery_excludes_an_older_two_branch_chain() {
     assert_eq!(node_names(&stack), CURRENT_CHAIN);
     assert_eq!(edge_of(&stack, BRANCH_A, MAIN_BRANCH).fork_oid, current_trunk.to_string());
 
-    branch_commit(repo, OTHER_LEAF_BRANCH, &[older_top]);
+    branch_commit(&repo, OTHER_LEAF_BRANCH, &[older_top]);
     repo.config().unwrap().set_str("init.defaultBranch", OTHER_BOTTOM_BRANCH).unwrap();
     let configured_stack =
         only_stack(repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap());

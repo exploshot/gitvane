@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   KEYBOARD_SHORTCUT_GROUP_ORDER,
   KEYBOARD_SHORTCUTS,
   keyboardShortcutChord,
+  ignoresKeyboardShortcutTarget,
   matchesKeyboardShortcut,
+  PUSH_SHORTCUT,
   VIEW_SHORTCUTS,
 } from '@/constants/keyboardShortcuts'
 import type { KeyboardShortcut, KeyboardShortcutGroup } from '@/constants/keyboardShortcuts'
@@ -20,6 +22,8 @@ function chordKey(shortcut: KeyboardShortcut): string {
 function keydown(init: KeyboardEventInit): KeyboardEvent {
   return new KeyboardEvent('keydown', init)
 }
+
+afterEach(() => vi.unstubAllEnvs())
 
 describe('KEYBOARD_SHORTCUTS registry', () => {
   it('has at least the currently known population of real shortcuts', () => {
@@ -60,12 +64,47 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
     }
   })
 
-  it('matches the platform Mod modifier against both metaKey and ctrlKey', () => {
+  it('matches Mod to Cmd on macOS and Ctrl elsewhere', () => {
     const shortcut = KEYBOARD_SHORTCUTS.find(item => item.id === 'workspace-open-shortcuts')
     expect(shortcut).toBeDefined()
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
     expect(matchesKeyboardShortcut(keydown({ key: '/', metaKey: true }), shortcut!)).toBe(true)
+    expect(matchesKeyboardShortcut(keydown({ key: '/', ctrlKey: true }), shortcut!)).toBe(false)
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
     expect(matchesKeyboardShortcut(keydown({ key: '/', ctrlKey: true }), shortcut!)).toBe(true)
+    expect(matchesKeyboardShortcut(keydown({ key: '/', metaKey: true }), shortcut!)).toBe(false)
     expect(matchesKeyboardShortcut(keydown({ key: '/' }), shortcut!)).toBe(false)
+  })
+
+  it('ignores shortcut events from editors and menu controls', () => {
+    const targets: HTMLElement[] = [
+      document.createElement('input'), document.createElement('textarea'), document.createElement('select'),
+    ]
+    const contenteditable = document.createElement('div')
+    contenteditable.contentEditable = 'true'
+    targets.push(contenteditable)
+    const menu = document.createElement('div')
+    menu.setAttribute('role', 'menu')
+    const menuitem = document.createElement('button')
+    menuitem.setAttribute('role', 'menuitem')
+    menu.append(menuitem)
+    targets.push(menu, menuitem)
+    expect(targets.length).toBeGreaterThan(4)
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
+    const shortcut = KEYBOARD_SHORTCUTS.find(item => item.id === 'navigation-close-tab')
+    expect(shortcut).toBeDefined()
+    for (const target of targets) {
+      const event = keydown({ key: 'w', ctrlKey: true })
+      target.dispatchEvent(event)
+      expect(ignoresKeyboardShortcutTarget(target)).toBe(true)
+      expect(matchesKeyboardShortcut(event, shortcut!)).toBe(false)
+    }
+  })
+
+  it('keeps the Push binding clear of the Linux Unicode input chord', () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
+    expect(matchesKeyboardShortcut(keydown({ key: 'u', code: 'KeyU', ctrlKey: true, shiftKey: true }), PUSH_SHORTCUT)).toBe(false)
+    expect(matchesKeyboardShortcut(keydown({ key: 'p', code: 'KeyP', ctrlKey: true, altKey: true }), PUSH_SHORTCUT)).toBe(true)
   })
 
   it('matches an Alt-modified shortcut only with altKey held', () => {
@@ -87,7 +126,10 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
   it('matches the global search shortcut on Mod+K from any surface', () => {
     const shortcut = KEYBOARD_SHORTCUTS.find(item => item.id === 'navigation-open-global-search')
     expect(shortcut).toBeDefined()
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
     expect(matchesKeyboardShortcut(keydown({ key: 'k', metaKey: true }), shortcut!)).toBe(true)
+    expect(matchesKeyboardShortcut(keydown({ key: 'k', ctrlKey: true }), shortcut!)).toBe(false)
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
     expect(matchesKeyboardShortcut(keydown({ key: 'k', ctrlKey: true }), shortcut!)).toBe(true)
     expect(matchesKeyboardShortcut(keydown({ key: 'k' }), shortcut!)).toBe(false)
   })

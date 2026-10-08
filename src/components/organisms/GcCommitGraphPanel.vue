@@ -64,6 +64,7 @@ const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const modes = useRepositoryModes()
 let selectionGesture: CommitSelectionGesture = 'replace'
+const indexedGraph = ref<InstanceType<typeof GcIndexedCommitGraph> | null>(null)
 const refOperationPending = ref(false)
 const refOperationError = ref<string | null>(null)
 let refScopeEpoch = 0
@@ -365,12 +366,17 @@ function onSelectionClick(event: MouseEvent): void {
 function endSelectionClick(): void {
   selectionGesture = 'replace'
 }
-function onSelect(sha: string): void {
+async function onSelect(sha: string): Promise<void> {
   const gesture = selectionGesture
   selectionGesture = 'replace'
   const anchor = store.selectedSha
   if (gesture !== 'replace' && anchor !== null && anchor !== sha) {
-    if (gesture === 'range') emit('selectRange', { end: sha, shas: commitRange(commitGraph.value.map(node => node.sha), anchor, sha) })
+    if (gesture === 'range') {
+      const result = indexedGraph.value !== null
+        ? await indexedGraph.value.resolveCommitRange(anchor, sha)
+        : commitRange(commitGraph.value.map(node => node.sha), anchor, sha)
+      if (result.status === 'resolved') emit('selectRange', { end: sha, shas: result.shas })
+    }
     else emit('extendSelection', sha)
     return
   }
@@ -384,7 +390,7 @@ function onSelect(sha: string): void {
     <div class="flex min-h-0 flex-1 flex-col" :style="{ minWidth: `${graphMinimumWidth(widths) + scrollbarWidth}px` }">
       <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize" />
       <GcCommitGraphView v-if="store.graphLoadError !== null" class="min-h-0 flex-1" />
-      <GcIndexedCommitGraph v-else-if="repoPath !== null && !query.trim()" :repository-key="repoPath" :context-key="refContextKey" :seed-filter="seedFilter" :reveal-target="revealTarget" :layout="commitGraphLayout"
+      <GcIndexedCommitGraph v-else-if="repoPath !== null && !query.trim()" ref="indexedGraph" :repository-key="repoPath" :context-key="refContextKey" :seed-filter="seedFilter" :reveal-target="revealTarget" :layout="commitGraphLayout"
         :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :compare-sha="compareSha" :range-shas="rangeShas" :now="now" :widths="widths" :worktrees="worktrees" :selected-worktree="selectedWorktree"
         :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" :reorderable-shas="reorderableShas" :reorder-reason="reorderReason" @reorder="reorderCommit"
         @hydrate="rememberIndexedNode" @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="actOnRef($event, 'switch')" @open-worktree="openGraphWorktree" @open-ref-worktree="actOnRef($event, 'openWorktree')" @commit-action="actOnCommit" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" />

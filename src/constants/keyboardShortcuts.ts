@@ -1,4 +1,5 @@
 import type { ShellView } from '@/constants/shell'
+import { isMacOsPlatform } from '@/composables/usePlatform'
 
 export type KeyboardShortcutModifier = 'Mod' | 'Alt' | 'Shift'
 
@@ -50,7 +51,7 @@ export const PULL_SHORTCUT: KeyboardShortcut = {
 
 export const PUSH_SHORTCUT: KeyboardShortcut = {
   id: 'repo-push', group: 'Repo actions', label: 'Push the current branch',
-  modifiers: ['Mod', 'Shift'], keys: ['U'], code: 'KeyU',
+  modifiers: ['Mod', 'Alt'], keys: ['P'], code: 'KeyP',
 }
 
 export const REFRESH_REPOSITORY_SHORTCUT: KeyboardShortcut = {
@@ -219,14 +220,26 @@ export const KEYBOARD_SHORTCUT_GROUP_ORDER: readonly KeyboardShortcutGroup[] = [
 ]
 
 export function matchesKeyboardShortcut(event: KeyboardEvent, shortcut: KeyboardShortcut): boolean {
-  const hasMod = event.metaKey || event.ctrlKey
+  if (ignoresKeyboardShortcutTarget(event.target)) return false
+  const isMac = isMacOsPlatform()
+  const hasMod = isMac ? event.metaKey : event.ctrlKey
+  const hasOtherMod = isMac ? event.ctrlKey : event.metaKey
   const requiresMod = shortcut.modifiers.includes('Mod')
   const requiresAlt = shortcut.modifiers.includes('Alt')
   const requiresShift = shortcut.modifiers.includes('Shift')
   const matchesKey = shortcut.code === undefined
     ? shortcut.keys.includes(event.key)
     : event.code === shortcut.code
-  return hasMod === requiresMod && event.altKey === requiresAlt && (!requiresShift || event.shiftKey) && matchesKey
+  return hasMod === requiresMod && !hasOtherMod && event.altKey === requiresAlt
+    && event.shiftKey === requiresShift && matchesKey
+}
+
+export function ignoresKeyboardShortcutTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  const editable = target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
+  if (editable !== null) return true
+  const menuControl = target.closest('[role="menu"], [role="menuitem"]')
+  return menuControl !== null || target instanceof HTMLElement && target.isContentEditable
 }
 
 const KEY_DISPLAY_OVERRIDES: Record<string, string> = {

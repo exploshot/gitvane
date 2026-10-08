@@ -1,4 +1,7 @@
 export type CommitSelectionGesture = 'replace' | 'toggleCompare' | 'range'
+export type CommitRangeResult =
+  | { readonly status: 'resolved'; readonly shas: readonly string[] }
+  | { readonly status: 'unresolved'; readonly reason: 'endpoint-missing' | 'index-unavailable' }
 
 interface SelectionModifiers {
   readonly shiftKey: boolean
@@ -12,11 +15,11 @@ export function commitSelectionGesture(modifiers: SelectionModifiers): CommitSel
   return 'replace'
 }
 
-export function commitRange(order: readonly string[], anchor: string, target: string): readonly string[] {
+export function commitRange(order: readonly string[], anchor: string, target: string): CommitRangeResult {
   const anchorIndex = order.indexOf(anchor)
   const targetIndex = order.indexOf(target)
-  if (anchorIndex < 0 || targetIndex < 0) return [anchor, target]
-  return order.slice(Math.min(anchorIndex, targetIndex), Math.max(anchorIndex, targetIndex) + 1)
+  if (anchorIndex < 0 || targetIndex < 0) return { status: 'unresolved', reason: 'endpoint-missing' }
+  return { status: 'resolved', shas: order.slice(Math.min(anchorIndex, targetIndex), Math.max(anchorIndex, targetIndex) + 1) }
 }
 
 export function toggleComparePartner(current: string | null, sha: string): string | null {

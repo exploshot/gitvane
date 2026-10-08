@@ -30,7 +30,7 @@ import type { BranchRef, CommitNode } from '@/types/generated/bindings'
 defineOptions({ inheritAttrs: false })
 
 const props = withDefaults(defineProps<{
-  commit: CommitNode; refs: readonly BranchRef[]; selected: boolean; now: number; widths?: GraphColumnWidths
+  commit: CommitNode; refs: readonly BranchRef[]; selected: boolean; current?: boolean; rangeMember?: boolean; now: number; widths?: GraphColumnWidths
   worktreePaths?: readonly string[]; worktreeBranches?: readonly GraphRefWorktree[]; repositoryKey?: string | null
   contextKey?: string | null; activeRefSha?: string | null; pinnedRef?: string | null
   dimmed?: boolean; highlighted?: boolean; hoverOrigin?: boolean; reorderModifierHeld?: boolean
@@ -43,6 +43,7 @@ const emit = defineEmits<{
   hover: [sha: string | null]; select: [sha: string]; refMenuOpen: [sha: string]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]
   commitAction: [request: CommitActionRequest]; commitHover: [anchor: HTMLElement | null]; commitCardFocus: [anchor: HTMLElement]; issueHover: []
 }>()
+const isCurrent = computed(() => props.current ?? props.selected)
 
 const issueText = ref<InstanceType<typeof GcIssueText> | null>(null)
 const attrs = useAttrs()
@@ -294,7 +295,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 </script>
 
 <template>
-  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" :data-hover-origin="hoverOrigin === true" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :draggable="reorderModifierHeld"
+  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" :data-hover-origin="hoverOrigin === true" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :data-range-member="rangeMember || undefined" :draggable="reorderModifierHeld"
     :actions="commitActions()" :label="commit.summary" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
     @open="startPullRequest.check()" @close="startPullRequest.close()"
     class="commit-row graph-hover-row grid items-center border-b text-gc-12"
@@ -312,7 +313,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
       </button>
     </span>
     <button v-bind="selectionAttrs()" type="button" :[COMMIT_ROW_SELECT_ATTRIBUTE]="commit.sha"
-      ref="selectButton" :aria-label="accessibleName" :aria-pressed="selected" :aria-current="selected ? 'true' : undefined" aria-haspopup="dialog" :aria-expanded="commitCardOpen === true" :aria-controls="commitCardOpen ? commitHovercardId(commit.sha) : undefined" :aria-keyshortcuts="COMMIT_HOVER_KEYS.shortcut"
+      ref="selectButton" :aria-label="accessibleName" :aria-pressed="selected" :aria-current="isCurrent ? 'true' : undefined" aria-haspopup="dialog" :aria-expanded="commitCardOpen === true" :aria-controls="commitCardOpen ? commitHovercardId(commit.sha) : undefined" :aria-keyshortcuts="COMMIT_HOVER_KEYS.shortcut"
       @mouseenter="onCommitEnter" @focus="onCommitEnter" @mouseleave="emit('commitHover', null)" @blur="emit('commitHover', null)" @keydown="onCommitCardKeydown"
       class="row-start-1 col-start-2 -col-end-1 grid h-full items-center text-left focus-visible:outline focus-visible:outline-ac"
       :style="{ gridTemplateColumns: selectionTemplate }" @click="emit('select', commit.sha)">
@@ -337,4 +338,5 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 <style scoped>
 .commit-row { border-color: color-mix(in srgb, var(--gc-bd2) 45%, transparent); }
 .commit-row[data-selected="true"] { box-shadow: inset var(--gc-size-2) 0 0 var(--gc-ac); }
+.commit-row[data-range-member="true"] { background-color: var(--gc-elev); }
 </style>

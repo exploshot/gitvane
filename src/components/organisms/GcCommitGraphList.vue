@@ -272,7 +272,7 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
           @ref-menu-open="activeRefSha = $event; commitHover?.dismiss()" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)"
           @commit-hover="commitHover?.onHover(row.commit, $event)" @commit-card-focus="commitHover?.focus(row.commit, $event)" @issue-hover="commitHover?.dismiss()"
           :commit-card-open="commitCardSha === row.commit.sha"
-          :worktree-paths="worktreePathsByHead.get(row.commit.sha) ?? []" :selected="(selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead) || row.commit.sha === compareSha || rangeShas.has(row.commit.sha)" :now="now" :widths="widths" class="absolute inset-x-0"
+          :worktree-paths="worktreePathsByHead.get(row.commit.sha) ?? []" :current="selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead" :selected="(selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead) || row.commit.sha === compareSha" :range-member="rangeShas.has(row.commit.sha)" :now="now" :widths="widths" class="absolute inset-x-0"
           :[COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE]="row.graph.row" :tabindex="row.graph.row === focusedIndex ? 0 : -1"
           :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px` }" @select="emit('select', $event)" />
         <GcUncommittedRow :lane="row.graph.lane" v-else :path="row.worktree.path" :counts="row.worktree.counts" :pending="refActionPending" :change-count="row.worktree.changeCount"

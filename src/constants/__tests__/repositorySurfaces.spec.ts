@@ -7,18 +7,18 @@ import { REPOSITORY_VIEW_TABS } from '@/constants/repositoryHeader'
 import { REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import { RAIL_DESTINATIONS } from '@/constants/shell'
 
-const MIN_SURFACES = 7
-
 describe('repository surface icons (NGG-1678)', () => {
   it('gives every repository surface its own icon', () => {
-    expect(REPOSITORY_SURFACES.length).toBeGreaterThanOrEqual(MIN_SURFACES)
+    expect(REPOSITORY_VIEW_TABS.length).toBeGreaterThan(0)
+    expect(REPOSITORY_SURFACES.length).toBeGreaterThan(REPOSITORY_VIEW_TABS.length)
     const names = REPOSITORY_SURFACES.map(surface => surface.icon)
+    expect(names.length).toBeGreaterThan(REPOSITORY_VIEW_TABS.length)
     expect(new Set(names).size).toBe(names.length)
   })
 
   it('renders different markup for every surface icon', () => {
     const markup = REPOSITORY_SURFACES.map(surface => mount(GcIcon, { props: { name: surface.icon } }).html())
-    expect(markup).toHaveLength(REPOSITORY_SURFACES.length)
+    expect(markup.length).toBeGreaterThan(REPOSITORY_VIEW_TABS.length)
     expect(new Set(markup).size).toBe(markup.length)
   })
 

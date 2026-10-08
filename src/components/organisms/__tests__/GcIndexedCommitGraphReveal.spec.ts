@@ -73,6 +73,41 @@ it('opens the commit card in unfiltered indexed history and focuses it from the 
   expect(button.attributes('aria-expanded')).toBe('false')
 })
 
+it('resolves deep selection ranges from indexed commit positions and keeps missing endpoints unresolved', async () => {
+  const firstPosition = 7000
+  const lastPosition = 7002
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    snapshot: 'deep-range', indexedCount: 10_000, totalCount: 10_000, isComplete: true,
+  } })
+  commands.getCommitPosition.mockImplementation(async (_repo, _snapshot, sha) => ({
+    status: 'ok', data: sha === 'missing' ? null : Number.parseInt(sha, 16),
+  }))
+  commands.getCommitRange.mockImplementation(async (_repo, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, layoutPending: false, indexedCount: 10_000, isComplete: true,
+    nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset)),
+  } }))
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'deep-range', seedFilter: null,
+      commits: [commitAt(0)], layout: layoutFor(1), refsBySha: new Map(), selectedSha: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } },
+  })
+  await vi.advanceTimersByTimeAsync(50)
+  const resolved = await wrapper.vm.resolveCommitRange(commitAt(firstPosition).sha, commitAt(lastPosition).sha)
+  expect(resolved).toEqual({ status: 'resolved', shas: [
+    commitAt(firstPosition).sha, commitAt(firstPosition + 1).sha, commitAt(lastPosition).sha,
+  ] })
+  const unresolved = await wrapper.vm.resolveCommitRange('missing', commitAt(lastPosition).sha)
+  expect(unresolved).toEqual({ status: 'unresolved', reason: 'endpoint-missing' })
+  const rangeCalls = commands.getCommitRange.mock.calls
+  expect(rangeCalls.length).toBeGreaterThan(0)
+  expect(rangeCalls.some(([, , start]) => start === firstPosition)).toBe(true)
+})
+
 it('retries a failed commit index and clears its repository error', async () => {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)

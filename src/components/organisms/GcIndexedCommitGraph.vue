@@ -26,8 +26,12 @@ import type { GraphColumnWidths } from '@/constants/graphWorkspace'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { useToastStore } from '@/stores/toasts'
 import { useRepositoryStore } from '@/stores/repository'
+import { commands } from '@/types/generated/bindings'
+import { commitRange, type CommitRangeResult } from '@/utils/commitSelection'
 import { useIndexedHistory, anchoredPhysicalScroll, logicalScroll, physicalScroll, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT } from '@/composables/useIndexedHistory'
 import type { BranchRef, CommitNode, GraphLayoutRow, GraphSeedFilter } from '@/types/generated/bindings'
+
+const COMMIT_RANGE_BATCH_SIZE = 1024
 
 const props = defineProps<{
   revealTarget?: GraphRevealTarget | null
@@ -346,6 +350,40 @@ watch([history.nodes, revealSha], ([, target]) => {
   if (node !== undefined) emit('hydrate', node)
 })
 function select(node: CommitNode): void { emit('hydrate', node); emit('select', node.sha) }
+async function resolveCommitRange(anchor: string, target: string): Promise<CommitRangeResult> {
+  const repository = props.repositoryKey
+  const token = history.snapshot.value
+  if (repository === null || token === null) return { status: 'unresolved', reason: 'index-unavailable' }
+  try {
+    const positions = await Promise.all([
+      commands.getCommitPosition(repository, token, anchor),
+      commands.getCommitPosition(repository, token, target),
+    ])
+    const startResult = positions[0]
+    const endResult = positions[1]
+    if (startResult.status === 'error' || endResult.status === 'error') return { status: 'unresolved', reason: 'index-unavailable' }
+    const startPosition = startResult.data
+    const endPosition = endResult.data
+    if (startPosition === null || endPosition === null) return { status: 'unresolved', reason: 'endpoint-missing' }
+    if (![startPosition, endPosition].every(position => Number.isSafeInteger(position) && position >= 0 && position < history.indexedCount.value)) {
+      return { status: 'unresolved', reason: 'endpoint-missing' }
+    }
+    const first = Math.min(startPosition, endPosition)
+    const last = Math.max(startPosition, endPosition)
+    const nodes: CommitNode[] = []
+    for (let position = first; position <= last; position += COMMIT_RANGE_BATCH_SIZE) {
+      const count = Math.min(COMMIT_RANGE_BATCH_SIZE, last - position + 1)
+      const result = await commands.getCommitRange(repository, token, position, count, props.pinnedSha)
+      if (result.status === 'error' || result.data.snapshot !== token || result.data.start !== position
+        || result.data.nodes.length !== count) return { status: 'unresolved', reason: 'index-unavailable' }
+      nodes.push(...result.data.nodes)
+    }
+    return commitRange(nodes.map(node => node.sha), anchor, target)
+  } catch {
+    return { status: 'unresolved', reason: 'index-unavailable' }
+  }
+}
+defineExpose({ resolveCommitRange })
 function action(node: CommitNode, request: CommitActionRequest): void { emit('hydrate', node); emit('commitAction', request) }
 function onFocus(event: FocusEvent): void {
   if (!(event.target instanceof Element)) return
@@ -389,7 +427,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
         <GcCommitGraphCanvas :dimmed-shas="hover.dimmed.value" :dim-unrelated="hover.dimUnrelated.value" :ancestry="hover.ancestry.value" class="absolute z-[1] pointer-events-none" :row-count="rows.length" :rows="visibleGraphRows" :edge-rows="graphRows" :row-offset="first" :row-height="INDEX_ROW_HEIGHT" :lane-count="laneCount" :style="{ top: `${scroll + first * INDEX_ROW_HEIGHT - logical}px`, left: `${widths.refs}px` }" />
         <template v-for="row in rows" :key="`${history.snapshot.value}:${row.index}`">
           <GcUncommittedRow :lane="worktreeLaneByPath.get(row.worktree.path) ?? 0" v-if="row.worktree !== undefined" :path="row.worktree.path" :counts="row.worktree.counts" :pending="refActionPending" :change-count="row.worktree.changeCount" :current="row.worktree.isCurrent" :selected="selectedWorktree === row.worktree.path" :widths="widths" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @hover="$event ? hover.enter(`worktree:${row.worktree.path}`) : hover.leave()" :dimmed="hover.dimmed.value.has(`worktree:${row.worktree.path}`)" :highlighted="hover.target.value === `worktree:${row.worktree.path}`" @open="emit('openWorktree', { path: row.worktree.path, repositoryKey, contextKey })" @select="emit('inspectWorktree', row.worktree.path)" />
-          <GcCommitGraphRow v-else-if="row.node !== undefined" :commit="row.node" :reorder-modifier-held="reorderModifierHeld" :data-index-commit-sha="row.node.sha" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.node.sha)" :highlighted="hover.ancestry.value?.has(row.node.sha)" :hover-origin="hover.target.value === row.node.sha" :refs="refsBySha.get(row.node.sha) ?? []" :selected="(selectedWorktree === null ? selectedSha === row.node.sha : !selectedWorktreeHasRow && row.node.sha === selectedWorktreeHead) || compareSha === row.node.sha || rangeShas?.has(row.node.sha) === true" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktree-paths="worktrees.filter(tree => tree.headOid === row.node?.sha).map(tree => tree.path)" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef" :commit-card-open="commitCardSha === row.node.sha" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @select="select(row.node)" @ref-menu-open="activeRefSha = $event; commitHover?.dismiss()" @commit-hover="commitHover?.onHover(row.node, $event)" @commit-card-focus="commitHover?.focus(row.node, $event)" @issue-hover="commitHover?.dismiss()" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="action(row.node, $event)" />
+          <GcCommitGraphRow v-else-if="row.node !== undefined" :commit="row.node" :reorder-modifier-held="reorderModifierHeld" :data-index-commit-sha="row.node.sha" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.node.sha)" :highlighted="hover.ancestry.value?.has(row.node.sha)" :hover-origin="hover.target.value === row.node.sha" :refs="refsBySha.get(row.node.sha) ?? []" :current="selectedWorktree === null ? selectedSha === row.node.sha : !selectedWorktreeHasRow && row.node.sha === selectedWorktreeHead" :selected="(selectedWorktree === null ? selectedSha === row.node.sha : !selectedWorktreeHasRow && row.node.sha === selectedWorktreeHead) || compareSha === row.node.sha" :range-member="rangeShas?.has(row.node.sha) === true" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktree-paths="worktrees.filter(tree => tree.headOid === row.node?.sha).map(tree => tree.path)" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef" :commit-card-open="commitCardSha === row.node.sha" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @select="select(row.node)" @ref-menu-open="activeRefSha = $event; commitHover?.dismiss()" @commit-hover="commitHover?.onHover(row.node, $event)" @commit-card-focus="commitHover?.focus(row.node, $event)" @issue-hover="commitHover?.dismiss()" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="action(row.node, $event)" />
           <div v-else class="absolute inset-x-0 border-b border-bd px-gc-14 text-gc-12 text-tx3" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px`, height: `${INDEX_ROW_HEIGHT}px` }" aria-busy="true" />
         </template>
       </div>

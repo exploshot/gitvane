@@ -43,11 +43,6 @@ const DISCARD_COMMAND: &str = "agent.conflict.discard";
 const ACCEPT_COMMAND: &str = "agent.conflict.accept";
 const HEADLESS_HOST: &str = "persistent conflict agent run host";
 const DAEMON_HOST_MISSING: &str = "no running daemon grants this repository";
-const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
-#[cfg(target_os = "macos")]
-const HOME_ENV: &str = "HOME";
-#[cfg(target_os = "linux")]
-const APPDIR_ENV: &str = "APPDIR";
 const UNAVAILABLE_TEXT: &str = "unavailable";
 const DISCARDED_TEXT: &str = "discarded";
 const ACCEPTED_TEXT: &str = "accepted";
@@ -455,33 +450,15 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         Arc::clone(&store),
         bus.clone(),
     ));
-    let override_dir = std::env::var_os(RESOURCE_DIRECTORY_ENV).map(std::path::PathBuf::from);
-    let executable = if override_dir.is_some() {
-        std::path::PathBuf::new()
-    } else {
-        std::env::current_exe().map_err(|_| host_unavailable())?
-    };
-    #[cfg(target_os = "linux")]
-    let appdir = std::env::var_os(APPDIR_ENV).map(std::path::PathBuf::from);
-    #[cfg(not(target_os = "linux"))]
-    let appdir: Option<std::path::PathBuf> = None;
-    #[cfg(target_os = "macos")]
-    let home = std::env::var_os(HOME_ENV).map(std::path::PathBuf::from);
-    #[cfg(not(target_os = "macos"))]
-    let home: Option<std::path::PathBuf> = None;
     let gui_resources =
         gitvane_core::conflict_host::discover_resource_directory(root.clone()).await?;
-    let resource_dir = gitvane_core::agent_run_setup::packaged_cli_resource_directory(
-        &executable,
-        override_dir.as_deref(),
-        appdir.as_deref(),
-        home.as_deref(),
+    let resource_dir = gitvane_core::agent_run_setup::discover_packaged_resource_directory(
         gui_resources.as_deref(),
-    )?;
+    );
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         store,
         &root,
-        resource_dir.as_deref(),
+        resource_dir,
         scope,
         scheduler,
         leases,

@@ -2,10 +2,11 @@ use agents::microvm::session::McpHostChannel;
 use agents::{AccountPool, LeaseService, ModelAccount, SystemAccountPoolClock, SystemLeaseClock};
 use gitvane_core::agent_run_setup::{
     guest_image_installed, initialize_run_services, locate_installed_bundle,
-    packaged_cli_resource_directory, submit_agent_run,
+    locate_installed_worker_backend, packaged_cli_resource_directory, submit_agent_run,
 };
 use shared_errors::{
-    AgentRunError, ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
+    AgentRunError, ConflictAgentRefusal, Error, GuestImageProbeFailure, MicroVmRefusal,
+    MicroVmStage, Result,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
@@ -132,6 +133,7 @@ fn absent_guest_image_selects_no_bundle() {
     assert!(!guest_image_installed(&resources).expect("absent guest image"));
     assert!(!guest_image_installed(&directory.path().join("missing")).expect("missing resources"));
     assert!(matches!(locate_installed_bundle(&resources, directory.path()), Ok(None)));
+    assert!(matches!(locate_installed_worker_backend(&resources, directory.path()), Ok(None)));
 }
 
 #[test]
@@ -190,7 +192,7 @@ fn artifact_refused<T>(result: &Result<T>) -> bool {
         result,
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::InvalidGuestDigest,
+            reason: MicroVmRefusal::GuestImageUnreadable(GuestImageProbeFailure::NotADirectory),
         })
     )
 }
@@ -294,7 +296,7 @@ async fn desktop_setup_keeps_runs_available_without_vm_and_refuses_conflict_subm
     let (services, runner) = initialize_run_services(
         Arc::clone(&store),
         directory.path(),
-        Some(&missing_resources),
+        Ok(Some(missing_resources)),
         Arc::new(RepositoryScope::default()),
         GitScheduler::default(),
         leases,
@@ -326,4 +328,45 @@ async fn desktop_setup_keeps_runs_available_without_vm_and_refuses_conflict_subm
         store.get_agent_run(run_id).await,
         Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
     ));
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn probe_failure_disables_isolation_only_like_the_override_path() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let resources = directory.path().join("resources");
+    std::fs::create_dir_all(&resources).expect("resource directory");
+    std::fs::write(resources.join("guest-image"), b"not a directory").expect("guest file");
+    let executable = directory.path().join("standalone/gv");
+    let discoveries = [
+        packaged_cli_resource_directory(&executable, None, None, None, Some(&resources)),
+        packaged_cli_resource_directory(&executable, Some(&resources), None, None, None),
+    ];
+    assert!(discoveries[0].is_err());
+    assert_eq!(discoveries[1].as_ref().expect("override"), &Some(resources.clone()));
+    let mut outcomes = Vec::new();
+    for discovery in discoveries {
+        let data = tempfile::tempdir().expect("data directory");
+        let store = Arc::new(open_app_sql_store(data.path()).expect("sql store"));
+        let bus = BusService::new(store.bus().expect("bus store"));
+        let leases = Arc::new(
+            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("leases"),
+        );
+        let (services, runner) = initialize_run_services(
+            store,
+            data.path(),
+            discovery,
+            Arc::new(RepositoryScope::default()),
+            GitScheduler::default(),
+            leases,
+            Arc::new(TestMcpHost),
+            Some(bus),
+        )
+        .expect("run services survive an unreadable guest image");
+        outcomes.push((runner.is_none(), services.conflict_available()));
+    }
+    assert_eq!(outcomes.len(), 2);
+    assert_eq!(outcomes[0], outcomes[1]);
+    assert_eq!(outcomes[0], (true, false));
 }

@@ -108,24 +108,16 @@ fn daemon_progress_placeholder_comment_is_ticket_only() {
 #[test]
 fn daemon_run_host_and_worker_bundle_use_packaged_resources() {
     let source = include_str!("../src/main.rs");
-    let lookup = source
-        .split("fn packaged_resource_directory()")
-        .nth(1)
-        .and_then(|body| body.split("fn main()").next())
-        .expect("packaged resource lookup");
-    assert!(lookup.contains("gitvane_core::agent_run_setup::packaged_cli_resource_directory"));
-    let worker = source
-        .split("fn worker_bundle(")
-        .nth(1)
-        .and_then(|body| body.split("fn packaged_resource_directory()").next())
-        .expect("worker bundle initialization");
+    let lookup = function_body(source, "fn packaged_resource_directory()");
+    assert!(!lookup.trim().is_empty());
+    assert!(lookup.contains("gitvane_core::agent_run_setup::discover_packaged_resource_directory"));
+    let worker = function_body(source, "fn worker_bundle(");
+    assert!(!worker.trim().is_empty());
     assert!(worker.contains("packaged_resource_directory()?"));
-    let host = source
-        .split("async fn initialize_agent_runs(")
-        .nth(1)
-        .and_then(|body| body.split("// see NGG-241").next())
-        .expect("run host initialization");
-    assert!(host.contains("packaged_resource_directory()?"));
+    let host = function_body(source, "async fn initialize_agent_runs(");
+    assert!(!host.trim().is_empty());
+    assert!(host.contains("packaged_resource_directory(),"));
+    assert!(!host.contains("packaged_resource_directory()?"));
     assert!(host.contains("open_cli_bus_sql_store"));
 }
 
@@ -146,7 +138,7 @@ fn daemon_drains_sessions_before_stopping_history_index() {
     assert!(drained.unwrap() < index_joined.unwrap());
 }
 
-const NEXT_FUNCTION_MARKERS: [&str; 3] = ["\nfn ", "\npub fn ", "\nasync fn "];
+const NEXT_FUNCTION_MARKERS: [&str; 4] = ["\nfn ", "\npub fn ", "\nasync fn ", "\npub async fn "];
 
 fn function_body<'a>(source: &'a str, signature: &str) -> &'a str {
     let start = source.find(signature).expect("function signature");
@@ -172,4 +164,17 @@ fn daemon_guest_uses_configured_provider_gateway() {
     assert!(!shared.trim().is_empty());
     assert!(shared.contains("ProviderSessionGateway::configured(Arc::clone(&store))"));
     assert!(!shared.contains("NoEgressGateway"));
+}
+
+#[test]
+fn function_body_stops_before_the_next_public_async_function() {
+    let shared = function_body(
+        include_str!("../../gitvane-core/src/agent_run_setup.rs"),
+        "pub fn initialize_run_services(",
+    );
+    assert!(shared.contains("ProviderSessionGateway::configured"));
+    assert!(!shared.contains("fn submit_agent_run"));
+    assert!(!shared.contains("pub async fn "));
+    let synthetic = function_body("fn first() {\n}\npub async fn second() {\n}", "fn first()");
+    assert_eq!(synthetic, " {\n}");
 }

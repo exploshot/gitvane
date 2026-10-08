@@ -94,10 +94,57 @@ pub enum MicroVmRefusal {
     DiskLimit,
     StaleFence,
     HarvestRefused,
+    GuestImageUnreadable(GuestImageProbeFailure),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GuestImageProbeFailure {
+    PermissionDenied,
+    NotADirectory,
+    InvalidInput,
+    Interrupted,
+    TimedOut,
+    Unsupported,
+    OutOfMemory,
+    Other,
+}
+
+impl From<std::io::ErrorKind> for GuestImageProbeFailure {
+    fn from(kind: std::io::ErrorKind) -> Self {
+        match kind {
+            std::io::ErrorKind::PermissionDenied => Self::PermissionDenied,
+            std::io::ErrorKind::NotADirectory => Self::NotADirectory,
+            std::io::ErrorKind::InvalidInput => Self::InvalidInput,
+            std::io::ErrorKind::Interrupted => Self::Interrupted,
+            std::io::ErrorKind::TimedOut => Self::TimedOut,
+            std::io::ErrorKind::Unsupported => Self::Unsupported,
+            std::io::ErrorKind::OutOfMemory => Self::OutOfMemory,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl fmt::Display for GuestImageProbeFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::PermissionDenied => "permission denied",
+            Self::NotADirectory => "not a directory",
+            Self::InvalidInput => "invalid input",
+            Self::Interrupted => "interrupted",
+            Self::TimedOut => "timed out",
+            Self::Unsupported => "unsupported",
+            Self::OutOfMemory => "out of memory",
+            Self::Other => "other",
+        })
+    }
 }
 
 impl fmt::Display for MicroVmRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Self::GuestImageUnreadable(failure) = self {
+            return write!(formatter, "guest image unreadable: {failure}");
+        }
         formatter.write_str(match self {
             Self::InvalidSessionId => "invalid session ID",
             Self::InvalidGuestDigest => "invalid guest digest",
@@ -117,6 +164,7 @@ impl fmt::Display for MicroVmRefusal {
             Self::DiskLimit => "disk limit exceeded",
             Self::StaleFence => "stale fence",
             Self::HarvestRefused => "harvest refused",
+            Self::GuestImageUnreadable(_) => "guest image unreadable",
         })
     }
 }

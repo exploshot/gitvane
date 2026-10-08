@@ -43,7 +43,7 @@ fn browser_unavailable() -> Error {
 }
 
 fn reap_browser(mut child: std::process::Child) -> shared_errors::Result<BrowserExit> {
-    let (sender, receiver) = std::sync::mpsc::channel();
+    let (sender, receiver) = std::sync::mpsc::channel::<std::process::Child>();
     let (result_sender, result_receiver) = tokio::sync::oneshot::channel();
     if std::thread::Builder::new()
         .spawn(move || {

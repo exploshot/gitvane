@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { sizeGate } from '../src/resource-sizing.ts'
+import { sizeGate, sizeReleaseBuild } from '../src/resource-sizing.ts'
 import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
 
 const GIB = 1024 ** 3
@@ -89,6 +89,46 @@ test('invalid probes and explicit zero overrides fail closed', () => {
   let rejected = 0
   for (const args of invalid) {
     assert.throws(() => sizeGate(...args))
+    rejected += 1
+  }
+  assert.ok(rejected > 0)
+  assert.equal(rejected, invalid.length)
+})
+
+test('release LTO sizing fits fat-LTO link memory and fails closed', () => {
+  const measured = { cpu_count: 10, memory_bytes: 12528381952 }
+  const cases = [
+    { capacity: measured, override: -1, expected: 2 },
+    { capacity: measured, override: 1, expected: 1 },
+    { capacity: measured, override: 2, expected: 2 },
+    { capacity: { cpu_count: 4, memory_bytes: 8 * GIB }, override: -1, expected: 1 },
+    { capacity: { cpu_count: 64, memory_bytes: 128 * GIB }, override: -1, expected: 31 },
+    { capacity: { cpu_count: 2, memory_bytes: 128 * GIB }, override: -1, expected: 1 },
+  ]
+  let checked = 0
+  for (const { capacity, override, expected } of cases) {
+    assert.equal(sizeReleaseBuild(capacity, override), expected)
+    checked += 1
+  }
+  assert.ok(checked > 0)
+  assert.equal(checked, cases.length)
+  assert.ok(sizeReleaseBuild(measured) < sizeGate(measured).cargoJobs)
+})
+
+test('release LTO sizing rejects impossible capacity and invalid overrides', () => {
+  const measured = { cpu_count: 10, memory_bytes: 12528381952 }
+  const invalid = [
+    [{ cpu_count: 8, memory_bytes: 4 * GIB }, -1],
+    [{ cpu_count: 8, memory_bytes: 5 * GIB }, -1],
+    [measured, 3],
+    [measured, 0],
+    [measured, 1.5],
+    [{ ...measured, cpu_count: 0 }, -1],
+    [{ ...measured, memory_bytes: 0 }, -1],
+  ]
+  let rejected = 0
+  for (const args of invalid) {
+    assert.throws(() => sizeReleaseBuild(...args))
     rejected += 1
   }
   assert.ok(rejected > 0)

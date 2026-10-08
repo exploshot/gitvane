@@ -1,5 +1,6 @@
 const GIB = 1024 ** 3
 const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = GIB
+const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
 const ENGINE_CPU_HEADROOM = 2
 const ENGINE_MEMORY_HEADROOM_BYTES = GIB
@@ -66,4 +67,21 @@ export function sizeGate(
   }
   if (best === undefined) throw new Error('Engine CPU or memory budget cannot fit the requested verification lanes and jobs')
   return best
+}
+
+export function sizeReleaseBuild(capacity: EngineCapacity, cargoJobsOverride: number = AUTO_SIZING): number {
+  const cpus = positiveSafeInteger(capacity.cpu_count, 'Engine CPU count')
+  const memory = positiveSafeInteger(capacity.memory_bytes, 'Engine memory bytes')
+  if (!Number.isSafeInteger(cargoJobsOverride) || (cargoJobsOverride !== AUTO_SIZING && cargoJobsOverride <= 0)) {
+    throw new Error('Cargo jobs override must be a positive safe integer')
+  }
+  const availableCpus = Math.max(1, cpus - ENGINE_CPU_HEADROOM)
+  const availableMemory = memory - ENGINE_MEMORY_HEADROOM_BYTES - VERIFY_LANE_PROCESS_RESERVE_BYTES
+  const memoryJobs = Math.floor(availableMemory / RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES)
+  const requestedJobs = cargoJobsOverride === AUTO_SIZING ? availableCpus : cargoJobsOverride
+  const jobs = Math.min(requestedJobs, memoryJobs, availableCpus)
+  if (jobs < 1 || (cargoJobsOverride !== AUTO_SIZING && jobs < cargoJobsOverride)) {
+    throw new Error('Engine CPU or memory budget cannot fit the requested release build jobs')
+  }
+  return jobs
 }

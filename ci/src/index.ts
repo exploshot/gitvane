@@ -2,7 +2,7 @@ import { Container, Directory, File, Secret, type Platform, argument, dag, func,
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { guestImage } from './guest_image.js'
 import { sidecarBundle } from './sidecar_bundle.js'
-import { AUTO_SIZING, sizeGate, type EngineCapacity } from './resource-sizing.js'
+import { AUTO_SIZING, sizeGate, sizeReleaseBuild, type EngineCapacity } from './resource-sizing.js'
 import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { verifyLanes } from './verify-lanes.js'
 
@@ -294,6 +294,10 @@ export class Ci {
     return sizeGate(await this.engineCapacity(source), override).cargoJobs
   }
 
+  private async probedReleaseCargoJobs(source: Directory, override: number = AUTO_SIZING): Promise<number> {
+    return sizeReleaseBuild(await this.engineCapacity(source), override)
+  }
+
   private muslPlatform(target: string): Platform {
     const platform = MUSL_PLATFORMS[target]
     if (platform === undefined) throw new Error(MUSL_TARGET_UNSUPPORTED)
@@ -333,7 +337,7 @@ export class Ci {
   @func()
   async daemonBundle(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<Directory> {
     const release = `/src/target/${target}/release`
-    const builder = this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_RELEASE_CACHE}`, await this.probedCargoJobs(source))
+    const builder = this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_RELEASE_CACHE}`, await this.probedReleaseCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', DAEMON_PACKAGE, '--target', target, '--bin', 'gitvane-daemon', '--test', 'probe', '--test', 'process', '--test', 'dependency_boundary', '--test', 'prepare_bootstrap', '--test', 'owned_process', '--test', MUSL_GATED_TEST, '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'shared-types', '-p', 'providers-remote', '--target', target, '--test', 'daemon_artifact', '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bins', '--target', target])
@@ -805,7 +809,7 @@ export class Ci {
   @func()
   async restackRenameMeasurement(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string): Promise<string> {
     if (runId.length === 0) throw new Error('Restack rename measurement run ID is required')
-    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
+    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedReleaseCargoJobs(source)), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'stack_restack_renames', '--', '--test-threads=1'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'stack_restack_renames', 'measure_rename_detection_cost', '--', '--exact', '--ignored', '--nocapture', '--test-threads=1'])
       .stdout()
@@ -814,7 +818,7 @@ export class Ci {
   @func()
   async restackRepresentativeMeasurement(@argument({ ignore: SOURCE_IGNORE }) source: Directory, snapshot: File, runId: string): Promise<string> {
     if (runId.length === 0) throw new Error('Representative restack measurement run ID is required')
-    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
+    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedReleaseCargoJobs(source)), runId)
       .withFile('/tmp/restack-snapshot.tar', snapshot)
       .withExec(['sh', '-ec', 'echo "7ff330bb7b35e8fea3fd79616dd7266d2b8824ea768a676e4ca4a239a51064bd  /tmp/restack-snapshot.tar" | sha256sum --check'])
       .withExec(['mkdir', '/tmp/restack-snapshot'])
@@ -828,7 +832,7 @@ export class Ci {
   @func()
   async historyIndexRangeBenchmark(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string, revisionLabel: string): Promise<string> {
     if (runId.length === 0 || revisionLabel.length === 0) throw new Error('Benchmark run ID and revision label are required')
-    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+    return this.rustToolchainContainer(source, await this.probedReleaseCargoJobs(source))
       .withEnvVariable('HISTORY_BENCH_RUN_ID', runId)
       .withEnvVariable('HISTORY_BENCH_REVISION', revisionLabel)
       .withExec([...CARGO_SNAPSHOT, 'bench', '--locked', '-p', 'store', '--bench', 'commit_index_range'])
@@ -1186,7 +1190,7 @@ export class Ci {
 
   @func()
   async daemonMacosBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory): Promise<Directory> {
-    const cargoJobs = await this.probedCargoJobs(source)
+    const cargoJobs = await this.probedReleaseCargoJobs(source)
     const builder = dag.container().from(RUST_IMAGE)
       .withExec(['apt-get', 'update'])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
@@ -1259,7 +1263,7 @@ export class Ci {
   @func()
   async tauriBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, qaMcp: boolean = false): Promise<Directory> {
     this.requireLinuxTauriTarget(target)
-    const cargoJobs = await this.probedCargoJobs(source)
+    const cargoJobs = await (qaMcp ? this.probedCargoJobs(source) : this.probedReleaseCargoJobs(source))
     const flags = qaMcp ? ['--debug', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json'] : []
     const profile = qaMcp ? 'debug' : 'release'
     const builder = this.linuxTauriBuilder(source, target, cargoJobs, profile, [], flags)
@@ -1278,7 +1282,7 @@ export class Ci {
     if (sidecarArch === undefined) throw new Error(TAURI_LINUX_TARGET_UNSUPPORTED)
     const sidecars = await sidecarBundle(source, sidecarArch)
     const guest = await guestImage(source, sidecarArch)
-    const cargoJobs = await this.probedCargoJobs(source)
+    const cargoJobs = await this.probedReleaseCargoJobs(source)
     const bundles = `${CARGO_TARGET_PATH}/${target}/release/bundle`
     const builder = this.linuxTauriBuilder(source, target, cargoJobs, 'release', [TAURI_LINUX_BUNDLES], [], sidecars, guest)
       .withExec(['sh', '-ec', [
@@ -1392,7 +1396,7 @@ export class Ci {
     this.requireSourceRevision(sourceRevision)
     const architecture = TAURI_MACOS_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(TAURI_MACOS_TARGET_UNSUPPORTED)
-    const cargoJobs = await this.probedCargoJobs(source)
+    const cargoJobs = await (qaMcp ? this.probedCargoJobs(source) : this.probedReleaseCargoJobs(source))
     const frontend = this.frontendContainer(source, cargoJobs)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'build'])

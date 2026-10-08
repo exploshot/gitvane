@@ -23,14 +23,37 @@ class ResourceSizingWiringTests(unittest.TestCase):
         for constructor in ['rustToolchainContainer', 'muslContainer',
                             'frontendContainer', 'rawGeneratedTypes']:
             self.assertNotIn(f'this.{constructor}(source)', source)
-        for name in ['cliBuild', 'tauriMacosExperimentalBuild']:
-            body = self.method(source, name)
-            self.assertIn('await this.probedCargoJobs(source)', body)
-            self.assertIn(".withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))", body)
-        for name in ['cliBuildLinux', 'tauriBuild', 'daemonBundle', 'clippy', 'test']:
+        body = self.method(source, 'cliBuild')
+        self.assertIn('await this.probedCargoJobs(source)', body)
+        self.assertIn(".withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))", body)
+        self.assertIn(".withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))",
+                      self.method(source, 'tauriMacosExperimentalBuild'))
+        for name in ['cliBuildLinux', 'clippy', 'test']:
             self.assertIn('await this.probedCargoJobs(source)', self.method(source, name))
         for name in ['vitest', 'typecheck']:
             self.assertIn('await this.probedCargoJobs(source, cargoJobs)', self.method(source, name))
+
+    def test_release_lto_paths_use_the_release_job_sizing(self):
+        source = SOURCE.read_text()
+        release_helper = self.method(source, 'probedReleaseCargoJobs')
+        self.assertIn('sizeReleaseBuild(await this.engineCapacity(source), override)', release_helper)
+        release_only = ['daemonBundle', 'daemonMacosBuild', 'tauriLinuxBundle',
+                        'restackRenameMeasurement', 'restackRepresentativeMeasurement',
+                        'historyIndexRangeBenchmark']
+        for name in release_only:
+            body = self.method(source, name)
+            self.assertIn('await this.probedReleaseCargoJobs(source)', body, name)
+            self.assertNotIn('probedCargoJobs', body, name)
+        profile_split = 'await (qaMcp ? this.probedCargoJobs(source) : this.probedReleaseCargoJobs(source))'
+        profile_split_names = ['tauriBuild', 'tauriMacosExperimentalBuild']
+        for name in profile_split_names:
+            self.assertIn(profile_split, self.method(source, name), name)
+        for name in ['cliBuild', 'cliBuildLinux', 'tauriWdio']:
+            self.assertNotIn('probedReleaseCargoJobs', self.method(source, name), name)
+        self.assertEqual(len(release_only) + len(profile_split_names), 8)
+        sizing = (ROOT / 'ci/src/resource-sizing.ts').read_text()
+        self.assertIn('const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB', sizing)
+        self.assertEqual(sizing.count('RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES'), 2)
 
     def test_cargo_containers_install_the_pinned_toolchain_before_the_source_mount(self):
         source = SOURCE.read_text()

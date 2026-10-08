@@ -148,6 +148,9 @@ const MUSL_PLATFORMS: Record<string, Platform | undefined> = { [MUSL_TARGET_AARC
 const MUSL_NATIVE_TARGETS: Record<string, string | undefined> = { [ENGINE_PLATFORM_ARM64]: MUSL_TARGET_AARCH64, [ENGINE_PLATFORM_AMD64]: MUSL_TARGET_X86_64 }
 const MUSL_TARGET_CFLAGS: Record<string, string | undefined> = { [MUSL_TARGET_AARCH64]: '-mno-outline-atomics' }
 const MUSL_TARGET_UNSUPPORTED = 'musl lanes require aarch64-unknown-linux-musl or x86_64-unknown-linux-musl'
+const TEST_BINARY_ARCHITECTURES = ['x86_64', 'aarch64']
+const TEST_BINARY_PLATFORMS: Record<string, Platform | undefined> = { x86_64: ENGINE_PLATFORM_AMD64, aarch64: ENGINE_PLATFORM_ARM64 }
+const TEST_BINARY_ARCH_UNSUPPORTED = 'test binaries support x86_64, aarch64, or native architecture'
 const MUSL_LINT_TARGET = 'x86_64-unknown-linux-musl'
 const MUSL_GATED_TEST_SOURCE = 'crates/daemon/tests/ssh_owned_process.rs'
 const MUSL_DAEMON_TESTS = ['probe', 'process', 'dependency_boundary', 'prepare_bootstrap', 'owned_process', 'ssh_owned_process']
@@ -395,8 +398,8 @@ export class Ci {
   }
 
   @func()
-  async remoteLiveTestBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory, testName: string): Promise<File> {
-    const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+  async remoteLiveTestBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory, testName: string, arch: string = 'native'): Promise<File> {
+    const builder = await this.testBinaryRustContainer(source, arch)
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', REMOTE_LIVE_PACKAGE, '--test', testName, '--no-run', '--message-format=json'])
     const executablePath = remoteLiveTestExecutablePath(await builder.stdout(), testName)
     const bundlePath = `/bundle/${testName}`
@@ -406,8 +409,8 @@ export class Ci {
   }
 
   @func()
-  async microvmMeasurementTestBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<File> {
-    const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+  async microvmMeasurementTestBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = 'native'): Promise<File> {
+    const builder = await this.testBinaryRustContainer(source, arch)
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', MICROVM_MEASUREMENT_PACKAGE, '--test', MICROVM_MEASUREMENT_TEST, '--no-run', '--message-format=json'])
     const executablePath = remoteLiveTestExecutablePath(await builder.stdout(), MICROVM_MEASUREMENT_TEST)
     const bundlePath = `/bundle/${MICROVM_MEASUREMENT_TEST}`
@@ -417,11 +420,19 @@ export class Ci {
   }
 
   @func()
-  async e2eFixtureBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<File> {
-    const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+  async e2eFixtureBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = 'native'): Promise<File> {
+    const builder = await this.testBinaryRustContainer(source, arch)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', E2E_FIXTURE_PACKAGE, '--bin', E2E_FIXTURE_BINARY])
       .withExec(['install', '-D', `target/debug/${E2E_FIXTURE_BINARY}`, `/e2e-output/${E2E_FIXTURE_BINARY}`])
     return builder.file(`/e2e-output/${E2E_FIXTURE_BINARY}`)
+  }
+
+  private async testBinaryRustContainer(source: Directory, arch: string): Promise<Container> {
+    if (arch !== 'native' && !TEST_BINARY_ARCHITECTURES.includes(arch)) throw new Error(TEST_BINARY_ARCH_UNSUPPORTED)
+    const platform = arch === 'native' ? await dag.defaultPlatform() : TEST_BINARY_PLATFORMS[arch]
+    if (platform === undefined) throw new Error(TEST_BINARY_ARCH_UNSUPPORTED)
+    const cache = `${CARGO_CACHE_PREFIX}-test-binaries-${arch}`
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source), cache, platform)
   }
 
   @func()
@@ -505,9 +516,8 @@ export class Ci {
       .withExec(['cargo', '--version'])
   }
 
-  private rustToolchainContainer(source: Directory, cargoJobs: number, cacheVolume: string = CARGO_TARGET_VOLUME): Container {
-    const packaged = dag
-      .container()
+  private rustToolchainContainer(source: Directory, cargoJobs: number, cacheVolume: string = CARGO_TARGET_VOLUME, platform?: Platform): Container {
+    const packaged = (platform === undefined ? dag.container() : dag.container({ platform }))
       .from(RUST_IMAGE)
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
       .withExec(['apt-get', 'update'])
@@ -780,6 +790,7 @@ export class Ci {
       .stdout()
   }
 
+  @func()
   async reviewContracts(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])

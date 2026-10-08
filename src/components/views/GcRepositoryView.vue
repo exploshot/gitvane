@@ -1248,7 +1248,8 @@ watch(tab, async value => {
           :scope-repo-path="integrationConflictSourcePath !== null || branchIntegration.mergeRequest !== null ? repoPath : null"
           :source-worktree-path="integrationConflictSourcePath" :merge-request="branchIntegration.mergeRequest"
           :rebase-request="branchIntegration.rebaseRequest" :rebase-pause="branchIntegration.rebasePause"
-          :our-label="repository.currentBranch?.name ?? null" />
+          :our-label="repository.status?.head ?? null"
+          :their-label="repository.status?.mergeState?.sourceRef ?? null" />
       </div>
     </div>
   </div>

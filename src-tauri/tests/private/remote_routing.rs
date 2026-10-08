@@ -416,6 +416,7 @@ fn status() -> RepositoryStatus {
         head: Some(BRANCH.to_owned()),
         head_sha: Some(COMMIT_SHA.to_owned()),
         detached: false,
+        merge_state: None,
         entries: Vec::new(),
     }
 }

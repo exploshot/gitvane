@@ -52,7 +52,9 @@ const oursBranch = computed(() => {
 })
 const theirsBranch = computed(() => {
   const request = props.rebaseRequest ?? props.mergeRequest
-  return request === null ? props.theirLabel : integrationBranchName(request.sourceRef)
+  return request === null
+    ? props.theirLabel === null ? null : integrationBranchName(props.theirLabel)
+    : integrationBranchName(request.sourceRef)
 })
 const mergingLabel = computed(() => {
   if (oursBranch.value === null) return null

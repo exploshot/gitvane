@@ -34,6 +34,18 @@ const PREVIEW_TARGET_LIMIT: usize = 1024;
 const HOST_FAILURE_CODE: &str = "runtime_host_unavailable";
 
 #[test]
+fn mcp_advertises_revert_abort_on_conflict() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1546, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let revert = tools.iter().filter(|tool| tool["name"] == "revert").collect::<Vec<_>>();
+
+    assert_eq!(revert.len(), 1);
+    assert_eq!(revert[0]["inputSchema"]["properties"]["abort_on_conflict"]["type"], "boolean");
+}
+
+#[test]
 fn mcp_advertises_integration_paged_git_and_local_provider_tools_together() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

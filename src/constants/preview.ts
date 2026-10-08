@@ -6,6 +6,9 @@ export const PREVIEW_PANEL_DEFAULT_WIDTH_PX = 440
 export const PREVIEW_PANEL_MIN_WIDTH_PX = 320
 export const PREVIEW_PANEL_MAX_VIEWPORT_FRACTION = 0.65
 export const PREVIEW_RESIZE_STEP_PX = 24
+export const PREVIEW_VIEWPORT_THROTTLE_MS = 80
+export const PREVIEW_TABLET_WIDTH_PX = 768
+export const PREVIEW_MOBILE_WIDTH_PX = 390
 
 export const PREVIEW_COPY = {
   action: 'Preview',
@@ -27,7 +30,7 @@ export const PREVIEW_COPY = {
   noConfiguration: 'This review has no preview configuration.',
   authorization: 'Preview configuration needs local authorization.',
   unsupported: 'This configuration does not support a browser preview.',
-  browserUnavailable: 'The embedded browser is unavailable until permission requests can be denied by the webview runtime.',
+  browserUnavailable: 'The embedded preview browser is unavailable.',
   endpointUnavailable: 'The preview endpoint is unavailable.',
   noSession: 'No preview session is running.',
   logs: 'Build and runtime logs',

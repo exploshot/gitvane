@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 323
+COMMAND_COUNT = 327
 BASELINE_COMMAND_COUNT = 316
 NEW_COMMANDS = (
     "savePreviewProposal",
@@ -20,6 +20,10 @@ NEW_COMMANDS = (
     "startPreview",
     "getPreviewSession",
     "stopPreview",
+    "openPreviewWebview",
+    "setPreviewViewport",
+    "navigatePreview",
+    "closePreviewWebview",
 )
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40

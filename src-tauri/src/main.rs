@@ -476,6 +476,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         preview_launcher,
         Arc::new(workspace_runtime::preview::SystemPreviewClock),
     )));
+    app.manage(ngg::preview_commands::PreviewWebviews::default());
     let tooling_service = ngg::agent_tooling_commands::initialize(Arc::clone(&sql_store));
     let mcp_host = Arc::new(ngg::agent_tooling_commands::initialize_mcp_host(
         tooling_service.as_ref(),

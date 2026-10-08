@@ -133,6 +133,10 @@ async resolvePreviewIdentity(repositoryPath: string, pullRequestId: string, revi
 async startPreview(request: StartPreviewRequest) : Promise<Result<PreviewStartOutcome, IpcError>> {
 async getPreviewSession(identity: PreviewIdentity) : Promise<Result<PreviewSessionOutcome, IpcError>> {
 async stopPreview(identity: PreviewIdentity, generation: number) : Promise<Result<PreviewSessionOutcome, IpcError>> {
+async openPreviewWebview(sessionId: string) : Promise<Result<null, IpcError>> {
+async setPreviewViewport(sessionId: string, bounds: PreviewBounds) : Promise<Result<null, IpcError>> {
+async navigatePreview(sessionId: string, direction: PreviewNavigation) : Promise<Result<null, IpcError>> {
+async closePreviewWebview(sessionId: string) : Promise<Result<null, IpcError>> {
 async startLocalAgentReview(request: StartLocalAgentReviewRequest) : Promise<Result<LocalAgentReviewOutcome, IpcError>> {
 async getLocalAgentReviewCapability() : Promise<Result<boolean, IpcError>> {
 async listLocalAgentReviews(request: ListLocalAgentReviewsRequest) : Promise<Result<LocalAgentReviewListOutcome, IpcError>> {

@@ -33,10 +33,9 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
     case 'unrecognizedRemotes': return { kind: 'notLinked', reason: 'unrecognizedRemotes' }
     case 'unconnectedHost': return { kind: 'notLinked', reason: 'unconnectedHost' }
     case 'ambiguous': return { kind: 'ambiguousRepositories', candidates: resolution.candidates }
-    // see NGG-347: a single candidate with no cached provider-repository row
-    // to confirm it never joins the resolved arm below. see NGG-1642: a
-    // persisted link names the numeric project id, so a renamed cache path
-    // still reaches the by-id check.
+    // see NGG-347: an unconfirmed single candidate stays unresolved.
+    // see NGG-1642: a persisted numeric project id still reaches the by-id
+    // check after a rename.
     case 'unverified': return allowUnverified || resolution.linkedRemoteId !== undefined
       ? connectedLink(resolution.repository, resolution.linkedRemoteId)
       : { kind: 'notLinked', reason: 'unverifiedCandidate' }

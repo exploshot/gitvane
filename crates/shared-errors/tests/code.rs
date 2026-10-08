@@ -6,8 +6,9 @@ use shared_errors::{
     PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 274;
+const EXPECTED_ERROR_CODE_COUNT: usize = 275;
 const EXPECTED_CLASS_COUNT: usize = 9;
+const PROVIDER_RESPONSE_CODE: &str = "provider_response";
 const HELPER_MISSING: &str = "missing";
 
 #[test]
@@ -34,6 +35,24 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Unavailable,
         ),
         (Error::Validation { reason: "bad".into() }, "validation", ErrorClass::InvalidInput),
+        (
+            Error::ProviderResponse {
+                provider: "gitlab".into(),
+                status_code: 404,
+                detail: "the requested project was not found".into(),
+            },
+            "provider_not_found",
+            ErrorClass::NotFound,
+        ),
+        (
+            Error::ProviderResponse {
+                provider: "gitlab".into(),
+                status_code: 500,
+                detail: "boom".into(),
+            },
+            PROVIDER_RESPONSE_CODE,
+            ErrorClass::Transport,
+        ),
         (
             Error::RecordNotFound { table: "stack", detail: "missing".into() },
             "record_not_found",

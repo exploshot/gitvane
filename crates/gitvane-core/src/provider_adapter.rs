@@ -22,9 +22,11 @@ use providers::oauth::session::{
 };
 use providers::review_capture::ReviewCaptureOutcome;
 use providers::review_repository::{ReviewRepositoryCredentialSource, ReviewRepositoryIdentity};
+use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
     ApiClient, HttpTransport, ReqwestTransport, TransportConfig,
     conditional::{InboxSignalPoll, ValidatorCapture},
+    diagnostics::CredentialSource,
     pagination::{Page, PageCursor},
     refresh::{MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS, RefreshLimiter},
 };
@@ -38,7 +40,7 @@ use shared_types::provider::{
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
 
-use crate::provider_commands::{profile_scope, repository_identity};
+use crate::provider_commands::{mapped_repository, profile_scope, repository_identity};
 use crate::pull_request_sync::{self, PullRequestPageSource};
 use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::sync_pull_requests_impl;
@@ -129,6 +131,32 @@ impl Adapter {
             identity::ProviderKind::GitHub => Self::GitHub(GithubAdapter::new(client)?),
             identity::ProviderKind::GitLab => Self::GitLab(GitlabAdapter::new(client)?),
         })
+    }
+
+    pub async fn repository_within_token_scope(
+        &self,
+        locator: &identity::RepositoryLocator,
+    ) -> Result<domain::RepositorySummary, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.repository(locator).await,
+            Self::GitLab(adapter) => adapter.repository_within_token_scope(locator).await,
+        }
+    }
+
+    pub async fn mapped_repository_within_token_scope(
+        &self,
+        full_path: &str,
+    ) -> Result<ProviderRepository, Error> {
+        let locator = identity::RepositoryLocator::parse(full_path)?;
+        let summary = self.repository_within_token_scope(&locator).await?;
+        mapped_repository(&self.scope().id(), &locator, summary)
+    }
+
+    pub async fn token_write_access(&self) -> Result<TokenWriteAccess, Error> {
+        match self {
+            Self::GitHub(_) => Ok(TokenWriteAccess::Granted),
+            Self::GitLab(adapter) => adapter.token_write_access().await,
+        }
     }
 
     pub async fn verify_connection(&self) -> Result<ServerVersion, Error> {
@@ -559,6 +587,7 @@ pub fn oauth_refresh_limiter(clock: Arc<dyn Clock>) -> Result<Arc<RefreshLimiter
 pub enum AdapterCredential<'a> {
     Stored { credentials: &'a dyn ApiCredentialStore, sessions: &'a SessionDependencies },
     Token(ApiToken),
+    Supplied(ApiToken),
 }
 
 pub struct RestoredAdapter {
@@ -609,6 +638,11 @@ pub fn restore_adapter_with_transport(
     };
     let (client, session) = match (credential, &profile.oauth) {
         (AdapterCredential::Token(token), _) => (ApiClient::new(bind(token)?, transport)?, None),
+        (AdapterCredential::Supplied(token), _) => (
+            ApiClient::new(bind(token)?, transport)?
+                .with_credential_source(CredentialSource::Supplied),
+            None,
+        ),
         (AdapterCredential::Stored { credentials, .. }, None) => {
             (ApiClient::new(bind(credentials.load(&scope)?)?, transport)?, None)
         }
@@ -637,7 +671,6 @@ pub fn restore_adapter_with_transport(
 // see NGG-505
 pub fn headless_token(
     profile: &ProviderProfile,
-    supplied: Option<ApiToken>,
     credentials: &dyn ApiCredentialStore,
 ) -> Result<ApiToken, Error> {
     let scope = profile_scope(profile)?;
@@ -645,10 +678,9 @@ pub fn headless_token(
         host: scope.instance().web_origin().host().to_owned(),
         username: None,
     };
-    match (supplied, &profile.oauth) {
-        (Some(token), _) => Ok(token),
-        (None, Some(_)) => Err(missing()),
-        (None, None) => credentials.load(&scope),
+    match &profile.oauth {
+        Some(_) => Err(missing()),
+        None => credentials.load(&scope),
     }
 }
 

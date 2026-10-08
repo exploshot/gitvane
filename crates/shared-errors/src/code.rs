@@ -5,6 +5,8 @@ use crate::{
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
 pub const PROVIDER_FAILURE_CODE: &str = "provider";
+pub const PROVIDER_NOT_FOUND_CODE: &str = "provider_not_found";
+pub const PROVIDER_NOT_FOUND_STATUS: u16 = 404;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorClass {
@@ -247,6 +249,7 @@ define_error_codes! {
     Error::HunkIdStale { .. } => "hunk_id_stale", Conflict,
     Error::RateLimited { .. } => "rate_limited", Transport,
     Error::YouTrackRateLimited { .. } => "youtrack_rate_limited", Transport,
+    Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. } => PROVIDER_NOT_FOUND_CODE, NotFound,
     Error::ProviderResponse { .. } => PROVIDER_RESPONSE_FAILURE_CODE, Transport,
     Error::ProviderRefused { .. } => "provider_refused", Refused,
     Error::Provider { .. } => PROVIDER_FAILURE_CODE, Transport,

@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use git2::{
-    Branch, BranchType, CheckoutNotificationType, ErrorClass, ErrorCode, Repository,
+    Branch, BranchType, CheckoutNotificationType, ConfigLevel, ErrorClass, ErrorCode, Repository,
     build::CheckoutBuilder,
 };
 use shared_errors::Error;
@@ -284,12 +284,25 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
 }
 
 fn remove_branch_config(repo: &Repository, branch_name: &str) -> Result<(), Error> {
-    let section = format!("branch.{branch_name}");
-    match repo.config().and_then(|mut config| config.remove_section(&section)) {
-        Ok(()) => Ok(()),
-        Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
-        Err(err) => Err(git_err(DELETE, err)),
+    let prefix = format!("branch.{branch_name}.");
+    let mut config = repo
+        .config()
+        .and_then(|config| config.open_level(ConfigLevel::Local))
+        .map_err(|err| git_err(DELETE, err))?;
+    let mut names = Vec::new();
+    let mut entries = config.entries(None).map_err(|err| git_err(DELETE, err))?;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|err| git_err(DELETE, err))?;
+        let name = String::from_utf8_lossy(entry.name_bytes());
+        if name.strip_prefix(&prefix).is_some_and(|variable| !variable.contains('.')) {
+            names.push(name.into_owned());
+        }
     }
+    drop(entries);
+    for name in names {
+        config.remove_multivar(&name, ".*").map_err(|err| git_err(DELETE, err))?;
+    }
+    Ok(())
 }
 
 pub fn inspect_context_target(

@@ -1,21 +1,24 @@
-use providers::preview_route::{preview_route_status, probe_preview_route};
-use reqwest::StatusCode;
+use providers::preview_route::{preview_route_navigable, preview_route_status};
 use shared_types::preview::PreviewRouteAvailability;
 
 #[test]
-fn preview_route_status_distinguishes_missing_from_unavailable() {
-    assert_eq!(preview_route_status(StatusCode::OK), PreviewRouteAvailability::Available);
-    assert_eq!(preview_route_status(StatusCode::NOT_FOUND), PreviewRouteAvailability::Absent);
-    assert_eq!(
-        preview_route_status(StatusCode::SERVICE_UNAVAILABLE),
-        PreviewRouteAvailability::Unavailable
-    );
+fn preview_route_status_distinguishes_absence_from_uncertainty() {
+    assert_eq!(preview_route_status(200), PreviewRouteAvailability::Available);
+    assert_eq!(preview_route_status(204), PreviewRouteAvailability::Available);
+    assert_eq!(preview_route_status(302), PreviewRouteAvailability::Available);
+    assert_eq!(preview_route_status(308), PreviewRouteAvailability::Available);
+    assert_eq!(preview_route_status(404), PreviewRouteAvailability::Absent);
+    assert_eq!(preview_route_status(410), PreviewRouteAvailability::Absent);
+    assert_eq!(preview_route_status(401), PreviewRouteAvailability::Unknown);
+    assert_eq!(preview_route_status(403), PreviewRouteAvailability::Unknown);
+    assert_eq!(preview_route_status(500), PreviewRouteAvailability::Unknown);
+    assert_eq!(preview_route_status(503), PreviewRouteAvailability::Unknown);
 }
 
-#[tokio::test]
-async fn preview_route_probe_refuses_non_loopback_addresses() {
-    assert_eq!(
-        probe_preview_route("http://example.com:3000/private").await,
-        PreviewRouteAvailability::Unavailable
-    );
+#[test]
+fn uncertain_routes_remain_navigable() {
+    assert!(preview_route_navigable(PreviewRouteAvailability::Available));
+    assert!(preview_route_navigable(PreviewRouteAvailability::Unknown));
+    assert!(!preview_route_navigable(PreviewRouteAvailability::Absent));
+    assert!(!preview_route_navigable(PreviewRouteAvailability::Unavailable));
 }

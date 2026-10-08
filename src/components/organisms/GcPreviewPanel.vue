@@ -31,7 +31,8 @@ const surface = ref<HTMLElement | null>(null)
 const browserReady = ref(false)
 const browserUnavailable = ref(false)
 const route = ref('/')
-const routeAvailability = ref<'available' | 'absent' | 'unknown' | 'unavailable' | null>(null)
+type RouteAvailability = 'available' | 'absent' | 'unknown' | 'unavailable'
+const routeResult = ref<{ route: string; sessionId: string | null; revision: string; availability: RouteAvailability } | null>(null)
 const logs = computed(() => {
   const bytes = state.value?.session?.logs
   if (bytes === undefined) return ''
@@ -52,6 +53,11 @@ const sessionId = computed(() => {
   const session = state.value?.session
   if (endpoint.value === null || session === null || session === undefined) return null
   return JSON.stringify({ identity: session.identity, generation: session.generation })
+})
+const visibleRouteResult = computed(() => {
+  const result = routeResult.value
+  return result !== null && result.route === route.value
+    && result.sessionId === sessionId.value && result.revision === props.revision ? result : null
 })
 const status = computed(() => {
   const current = state.value
@@ -147,7 +153,7 @@ watch(sessionId, (id) => {
   ++routeEpoch
   browserReady.value = false
   browserUnavailable.value = false
-  routeAvailability.value = null
+  routeResult.value = null
   waitingForBounds = false
   const previous = attachedSessionId
   attachedSessionId = null
@@ -158,6 +164,7 @@ watch(sessionId, (id) => {
 }, { immediate: true })
 
 watch(viewport, scheduleViewport)
+watch(route, () => { ++routeEpoch; routeResult.value = null }, { flush: 'sync' })
 watch(viewport, value => emit('viewportChange', value))
 watch(() => props.comparisonViewport, value => {
   if (value !== undefined && viewport.value !== value) viewport.value = value
@@ -241,15 +248,17 @@ async function openRoute(path: string): Promise<void> {
   const request = ++routeEpoch
   const id = attachedSessionId
   if (id === null || sessionId.value !== id) {
-    routeAvailability.value = 'unavailable'
+    routeResult.value = { route: path, sessionId: sessionId.value, revision: props.revision, availability: 'unavailable' }
     return
   }
   try {
     const availability = await navigatePreview(id, { route: { path } })
-    if (sessionId.value === id && routeEpoch === request) routeAvailability.value = availability
+    if (sessionId.value === id && routeEpoch === request && route.value === path) {
+      routeResult.value = { route: path, sessionId: id, revision: props.revision, availability }
+    }
   } catch {
-    if (sessionId.value === id && routeEpoch === request) {
-      routeAvailability.value = 'unavailable'
+    if (sessionId.value === id && routeEpoch === request && route.value === path) {
+      routeResult.value = { route: path, sessionId: id, revision: props.revision, availability: 'unavailable' }
       void store.refresh(props.tabId)
     }
   }
@@ -312,8 +321,9 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       </label>
       <GcButton :disabled="!browserReady" :aria-label="copy.openRoute" @click="navigateRoute">{{ copy.openRoute }}</GcButton>
     </div>
-    <p v-if="routeAvailability === 'absent'" role="status" data-ui="preview.route-absent">{{ copy.routeAbsent(route) }}</p>
-    <p v-else-if="routeAvailability === 'unavailable'" role="status" data-ui="preview.route-unavailable">{{ copy.routeUnavailable }}</p>
+    <p v-if="visibleRouteResult?.availability === 'absent'" role="status" data-ui="preview.route-absent">{{ copy.routeAbsent(visibleRouteResult.route) }}</p>
+    <p v-else-if="visibleRouteResult?.availability === 'unknown'" role="status" data-ui="preview.route-unknown">{{ copy.routeUnknown }}</p>
+    <p v-else-if="visibleRouteResult?.availability === 'unavailable'" role="status" data-ui="preview.route-unavailable">{{ copy.routeUnavailable }}</p>
     <div ref="surface" class="preview-surface" role="status" data-ui="preview.surface">
       <p v-if="status && !browserReady">{{ status }}</p>
       <p v-if="active && endpoint !== null && browserUnavailable">{{ copy.browserUnavailable }}</p>

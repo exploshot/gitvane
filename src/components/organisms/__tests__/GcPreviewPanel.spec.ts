@@ -1,3 +1,4 @@
+import { reactive } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
@@ -212,6 +213,53 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.get('[data-ui="preview.route-absent"]').text()).toBe(PREVIEW_COPY.routeAbsent('/removed'))
     expect(browser.navigatePreview).toHaveBeenCalledWith(expect.stringContaining(REVISION),
       { route: { path: '/removed' } })
+  })
+
+  it('hides the previous route result as soon as the route input changes', async () => {
+    runningSession()
+    measuredSurface()
+    browser.navigatePreview.mockResolvedValueOnce('absent')
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    const input = wrapper.get(`input[aria-label="${PREVIEW_COPY.route}"]`)
+    await input.setValue('/removed')
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.route-absent"]').text()).toBe(PREVIEW_COPY.routeAbsent('/removed'))
+    await input.setValue('/new-route')
+    expect(wrapper.find('[data-ui="preview.route-absent"]').exists()).toBe(false)
+  })
+
+  it('hides a route result when a new session starts at the same revision', async () => {
+    runningSession()
+    preview.records = reactive(preview.records)
+    measuredSurface()
+    browser.navigatePreview.mockResolvedValueOnce('absent')
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    await wrapper.get(`input[aria-label="${PREVIEW_COPY.route}"]`).setValue('/removed')
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.route-absent"]').text()).toBe(PREVIEW_COPY.routeAbsent('/removed'))
+    const current = preview.records.review as { session: { generation: number } }
+    current.session.generation += 1
+    await flushPromises()
+    expect(wrapper.find('[data-ui="preview.route-absent"]').exists()).toBe(false)
+  })
+
+  it('keeps navigation available when route existence is unknown', async () => {
+    runningSession()
+    measuredSurface()
+    browser.navigatePreview.mockResolvedValueOnce('unknown')
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    await wrapper.get(`input[aria-label="${PREVIEW_COPY.route}"]`).setValue('/private')
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
+    await flushPromises()
+    expect(browser.navigatePreview).toHaveBeenCalledWith(expect.stringContaining(REVISION),
+      { route: { path: '/private' } })
+    expect(wrapper.get('[data-ui="preview.route-unknown"]').text()).toBe(PREVIEW_COPY.routeUnknown)
+    expect(wrapper.find('[data-ui="preview.route-absent"]').exists()).toBe(false)
   })
 
   it('discards a late route result after the preview revision changes', async () => {

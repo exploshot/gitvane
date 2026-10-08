@@ -8,6 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::preview::validate_preview_route;
 
 use super::backend::{BackendHandle, PREVIEW_PORT, VmStream};
 
@@ -23,6 +24,7 @@ const MAX_STATUS_LINE_BYTES: u64 = 128;
 const HTTP_STATUS_DIGITS: usize = 3;
 const HTTP_INFORMATIONAL_START: u16 = 100;
 const HTTP_SUCCESS_START: u16 = 200;
+const HTTP_REDIRECT_START: u16 = 300;
 const HTTP_SWITCHING_PROTOCOLS: u16 = 101;
 const HTTP_EARLY_HINTS: u16 = 103;
 const MAX_INFORMATIONAL_HEADS: usize = 8;
@@ -207,7 +209,16 @@ impl PreviewForwarder {
     }
 
     pub fn probe_once(&self, route: &str) -> Result<()> {
-        if !route.starts_with('/') || route.contains('\r') || route.contains('\n') {
+        if (HTTP_SUCCESS_START..HTTP_REDIRECT_START).contains(&self.probe_status(route)?) {
+            Ok(())
+        } else {
+            return Err(failure());
+        }
+    }
+
+    pub fn probe_status(&self, route: &str) -> Result<u16> {
+        validate_preview_route(route).map_err(|_| failure())?;
+        if !self.is_available() {
             return Err(failure());
         }
         let mut guest = self.backend.connect_vsock(PREVIEW_PORT)?;
@@ -223,17 +234,14 @@ impl PreviewForwarder {
         let mut parts = status.split_ascii_whitespace();
         let version = parts.next();
         let code = parts.next();
-        if matches!(version, Some("HTTP/1.0" | "HTTP/1.1"))
-            && code.is_some_and(|value| {
-                value.len() == HTTP_STATUS_DIGITS
-                    && value.starts_with('2')
-                    && value.bytes().all(|byte| byte.is_ascii_digit())
-            })
-        {
-            Ok(())
-        } else {
-            Err(failure())
+        if !matches!(version, Some("HTTP/1.0" | "HTTP/1.1")) {
+            return Err(failure());
         }
+        let code = code.ok_or_else(failure)?;
+        if code.len() != HTTP_STATUS_DIGITS || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(failure());
+        }
+        code.parse().map_err(|_| failure())
     }
 
     pub fn stop(&mut self) -> Result<()> {

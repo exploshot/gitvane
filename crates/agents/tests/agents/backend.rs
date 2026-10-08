@@ -741,6 +741,24 @@ fn preview_forwarding_rejects_invalid_port_and_guest_readiness_claim() {
 }
 
 #[test]
+fn preview_route_probe_reads_guest_status_without_browser_capability() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
+        seen: Arc::clone(&seen),
+        status: 404,
+        response_bytes: 0,
+        body_delay: Duration::ZERO,
+    })));
+    let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
+    assert_eq!(forwarder.probe_status("/missing").expect("guest status"), 404);
+    assert!(forwarder.probe_once("/missing").is_err());
+    let observed = seen.lock().expect("observations");
+    assert_eq!(observed.len(), 2);
+    assert!(observed.iter().all(|entry| entry.2.starts_with("GET /missing HTTP/1.1")));
+    assert!(observed.iter().all(|entry| !entry.2.contains("__gitvane_preview_capability")));
+}
+
+#[test]
 fn preview_forwarding_caps_response_bytes() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {

@@ -525,6 +525,27 @@ impl PreviewService {
         }
     }
 
+    pub fn probe_route(
+        &self,
+        identity: &PreviewIdentity,
+        generation: u64,
+        route: &str,
+    ) -> Result<Option<u16>> {
+        let PreviewSessionOutcome::Session(session) = self.session(identity.clone())? else {
+            return Ok(None);
+        };
+        if session.generation != generation
+            || !matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
+        {
+            return Ok(None);
+        }
+        let live = self.live.lock().map_err(|_| state_error())?;
+        match live.get(identity) {
+            Some(PreviewWorkspace::Live { guest, .. }) => guest.probe_route(route).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     fn poll_session(
         &self,
         identity: PreviewIdentity,

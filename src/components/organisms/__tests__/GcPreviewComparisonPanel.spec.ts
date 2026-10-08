@@ -44,6 +44,23 @@ beforeEach(() => {
 })
 
 describe('GcPreviewComparisonPanel', () => {
+  it('uses one shared session when Before and After have the same OID', async () => {
+    const wrapper = mount(GcPreviewComparisonPanel, { props: { ...props, baseRevision: HEAD } })
+    const sides = wrapper.findAllComponents(GcPreviewPanel)
+    expect(sides).toHaveLength(1)
+    expect(sides[0]?.props('revision')).toBe(HEAD)
+    expect(sides[0]?.props('tabId')).toBe(headId)
+    expect(sides[0]?.props('sideLabel')).toBe(PREVIEW_COPY.identicalRevisions)
+    expect(wrapper.get('[data-ui="preview.identical-revisions"]').text()).toBe(PREVIEW_COPY.sharedSession)
+    expect(wrapper.find('[data-ui="preview.before"]').exists()).toBe(false)
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
+    await flushPromises()
+    expect(store.stop).toHaveBeenCalledTimes(1)
+    expect(store.stop).toHaveBeenCalledWith(headId)
+    wrapper.unmount()
+    expect(store.stop).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps the exact before and after commits when the PR is force pushed', async () => {
     store.records[headId] = { session: { phase: 'ready', identity: { revision: HEAD }, generation: 2 } }
     const wrapper = mount(GcPreviewComparisonPanel, { props })

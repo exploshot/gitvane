@@ -346,8 +346,13 @@ pub async fn navigate_preview(
     };
     if let PreviewNavigation::Route { path } = &direction {
         let requested = preview_route_url(&endpoint, path)?;
-        let availability = providers::preview_route::probe_preview_route(requested.as_str()).await;
-        if availability != PreviewRouteAvailability::Available {
+        let status =
+            service.probe_route(&key.identity, key.generation, path).map_err(|_| refused())?;
+        let availability = match status {
+            Some(status) => providers::preview_route::preview_route_status(status),
+            None => PreviewRouteAvailability::Unavailable,
+        };
+        if !providers::preview_route::preview_route_navigable(availability) {
             return Ok(availability);
         }
         if live_endpoint(&key, &service)? != endpoint {

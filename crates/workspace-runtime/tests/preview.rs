@@ -969,6 +969,10 @@ impl PreviewGuest for FakeGuest {
         Ok(None)
     }
 
+    fn probe_route(&self, _route: &str) -> shared_errors::Result<u16> {
+        Ok(200)
+    }
+
     fn stop(&self) -> PreviewGuestStop {
         let mut state = self.state.lock().expect("guest state");
         state.stopped += 1;
@@ -1263,6 +1267,31 @@ async fn running_fixture(
     assert_eq!(session.phase, PreviewPhase::Running);
     assert_eq!(session.endpoint.as_deref(), Some("http://127.0.0.1:3000"));
     (fixture, session.generation)
+}
+
+#[tokio::test]
+async fn preview_route_probe_uses_only_the_live_session_generation() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (fixture, generation) = running_fixture(launcher, Arc::new(FakeClock::new())).await;
+    assert_eq!(
+        fixture.service.probe_route(&fixture.identity, generation, "/private").expect("probe"),
+        Some(200)
+    );
+    assert_eq!(
+        fixture
+            .service
+            .probe_route(&fixture.identity, generation + 1, "/private")
+            .expect("stale probe"),
+        None
+    );
+    fixture.service.stop(fixture.identity.clone(), generation).expect("stop");
+    assert_eq!(
+        fixture
+            .service
+            .probe_route(&fixture.identity, generation, "/private")
+            .expect("stopped probe"),
+        None
+    );
 }
 
 #[tokio::test]

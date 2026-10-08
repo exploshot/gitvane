@@ -25,6 +25,8 @@ const pair = ref({ tabId: props.tabId, repositoryPath: props.repositoryPath,
   pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision })
 const baseId = computed(() => `${pair.value.tabId}:preview:before:${pair.value.baseRevision}`)
 const headId = computed(() => `${pair.value.tabId}:preview:after:${pair.value.headRevision}`)
+const identicalRevisions = computed(() => pair.value.baseRevision !== null
+  && pair.value.baseRevision === pair.value.headRevision)
 const baseState = computed(() => store.records[baseId.value] ?? null)
 const headState = computed(() => store.records[headId.value] ?? null)
 const basePane = ref<InstanceType<typeof GcPreviewPanel> | null>(null)
@@ -69,6 +71,10 @@ const seedData = computed(() => [baseState.value?.settings?.proposal, headState.
   .some(proposal => proposal?.requirements.some(requirement => requirement.seedData)))
 
 async function stopBoth(): Promise<void> {
+  if (identicalRevisions.value) {
+    await store.stop(headId.value)
+    return
+  }
   await Promise.allSettled([store.stop(baseId.value), store.stop(headId.value)])
 }
 
@@ -79,7 +85,7 @@ async function closeComparison(): Promise<void> {
   emit('close')
 }
 
-onUnmounted(() => { void stopBoth() })
+onUnmounted(() => { if (!closing.value) void stopBoth() })
 
 async function refreshPair(): Promise<void> {
   if (closing.value) return
@@ -130,28 +136,31 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <GcButton ref="closeButton" :aria-label="copy.close" @click="closeComparison">{{ copy.close }}</GcButton>
     </header>
     <div class="comparison-controls">
-      <GcButton :aria-pressed="view === 'sideBySide'" @click="view = 'sideBySide'">{{ copy.sideBySide }}</GcButton>
-      <GcButton :aria-pressed="view === 'before'" @click="view = 'before'">{{ copy.beforeOnly }}</GcButton>
-      <GcButton :aria-pressed="view === 'after'" @click="view = 'after'">{{ copy.afterOnly }}</GcButton>
-      <GcButton v-if="active(baseState)" @click="store.stop(baseId)">{{ copy.stopBefore }}</GcButton>
-      <GcButton v-if="active(headState)" @click="store.stop(headId)">{{ copy.stopAfter }}</GcButton>
+      <template v-if="!identicalRevisions">
+        <GcButton :aria-pressed="view === 'sideBySide'" @click="view = 'sideBySide'">{{ copy.sideBySide }}</GcButton>
+        <GcButton :aria-pressed="view === 'before'" @click="view = 'before'">{{ copy.beforeOnly }}</GcButton>
+        <GcButton :aria-pressed="view === 'after'" @click="view = 'after'">{{ copy.afterOnly }}</GcButton>
+        <GcButton v-if="active(baseState)" @click="store.stop(baseId)">{{ copy.stopBefore }}</GcButton>
+        <GcButton v-if="active(headState)" @click="store.stop(headId)">{{ copy.stopAfter }}</GcButton>
+      </template>
       <GcButton v-if="stale" data-ui="preview.refresh-pair" @click="refreshPair">{{ copy.refreshPair }}</GcButton>
     </div>
     <p v-if="stale" role="status" data-ui="preview.stale-pair">{{ copy.stalePair }}</p>
-    <p v-if="onDemand" data-ui="preview.on-demand">{{ copy.onDemand }}</p>
-    <p v-if="configurationMatch !== null" data-ui="preview.configuration-comparison">
+    <p v-if="identicalRevisions" data-ui="preview.identical-revisions">{{ copy.sharedSession }}</p>
+    <p v-if="onDemand && !identicalRevisions" data-ui="preview.on-demand">{{ copy.onDemand }}</p>
+    <p v-if="!identicalRevisions && configurationMatch !== null" data-ui="preview.configuration-comparison">
       {{ configurationMatch ? copy.configurationMatch : copy.configurationDifference }}
     </p>
-    <p v-if="seedData" data-ui="preview.data-difference">{{ copy.dataDifference }}</p>
-    <p>{{ copy.independentState }}</p>
-    <div class="comparison-route">
+    <p v-if="!identicalRevisions && seedData" data-ui="preview.data-difference">{{ copy.dataDifference }}</p>
+    <p v-if="!identicalRevisions">{{ copy.independentState }}</p>
+    <div v-if="!identicalRevisions" class="comparison-route">
       <input v-model="route" :aria-label="copy.routeToSync" />
       <GcButton :disabled="stale || pair.baseRevision === null || view !== 'sideBySide'" @click="syncRoute">{{ copy.syncRoute }}</GcButton>
     </div>
     <p v-if="copiedFrom !== null" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
     <p v-if="configurationError !== null" role="status">{{ configurationError }}</p>
-    <div class="comparison-sides" :class="{ 'comparison-sides--single': view !== 'sideBySide' }">
-      <section v-if="view !== 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
+    <div class="comparison-sides" :class="{ 'comparison-sides--single': identicalRevisions || view !== 'sideBySide' }">
+      <section v-if="!identicalRevisions && view !== 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
         <p v-if="pair.baseRevision === null" role="status">{{ copy.baseAbsent }}</p>
         <template v-else>
           <GcPreviewPanel ref="basePane" :key="baseId" :tab-id="baseId"
@@ -165,11 +174,11 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
           </GcButton>
         </template>
       </section>
-      <section v-if="view !== 'before'" class="comparison-side" :aria-label="copy.after" data-ui="preview.after">
+      <section v-if="identicalRevisions || view !== 'before'" class="comparison-side" :aria-label="identicalRevisions ? copy.identicalRevisions : copy.after" data-ui="preview.after">
         <GcPreviewPanel ref="headPane" :key="headId" :tab-id="headId"
           :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
           :revision="pair.headRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
-          :side-label="copy.after" :comparison-stale="stale" :start-allowed="canStart('head')"
+          :side-label="identicalRevisions ? copy.identicalRevisions : copy.after" :comparison-stale="stale" :start-allowed="canStart('head')"
           :comparison-viewport="viewport" @viewport-change="viewport = $event" @close="closeComparison" />
       </section>
     </div>

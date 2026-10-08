@@ -1257,6 +1257,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   open_repository: (): { kind: 'local'; path: string } | null => control.dialogPath === null
     ? null
     : { kind: 'local', path: control.dialogPath },
+  pick_clone_destination: (): string | null => control.dialogPath,
   canonicalize_repository_path: (args): string => {
     if (typeof args?.path !== 'string') throw { code: 'validation', message: CANONICALIZE_PATH_REQUIRED } satisfies IpcError
     return args.path

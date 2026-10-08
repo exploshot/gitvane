@@ -334,7 +334,7 @@ fn delete_refuses_a_branch_that_advanced_after_confirmation() {
     let moved_tip = fixture.local.head().unwrap().target().unwrap();
     fixture
         .local
-        .find_branch(TOPIC, BranchType::Local)
+        .find_reference(TOPIC_REF)
         .unwrap()
         .set_target(moved_tip, "branch advanced")
         .unwrap();
@@ -436,7 +436,7 @@ fn delete_at_tip_waits_for_checkout_reservation_and_rechecks_head() {
     assert!(
         matches!(result, Err(Error::BranchMutationRefused { branch_name, .. }) if branch_name == TOPIC)
     );
-    assert_eq!(fixture.local.head().unwrap().name(), Some(TOPIC_REF));
+    assert_eq!(fixture.local.head().unwrap().name().unwrap(), TOPIC_REF);
     assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
 }
 

@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
     BranchRef, CommitNode, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
-    DiffTarget, GraphPage, GraphPageRequest, GraphSeedFilter, JobId, RepositoryStatus,
-    WorkingFileRead,
+    DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphSeedFilter, JobId,
+    RepositoryStatus, WorkingFileRead,
 };
 
 use crate::graph_cache::GraphCacheService;
@@ -181,6 +181,14 @@ pub enum ReadOperation {
     WorkingFile {
         path: String,
     },
+    FileHistory {
+        path: String,
+        revision: Option<String>,
+    },
+    FileBlame {
+        path: String,
+        revision: Option<String>,
+    },
     GraphPage {
         request: GraphPageRequest,
     },
@@ -249,6 +257,8 @@ pub enum ReadResult {
     DiffPath(Vec<DiffFile>),
     DiffContext(Vec<DiffLine>),
     WorkingFile(WorkingFileRead),
+    FileHistory(Vec<FileHistoryEntry>),
+    FileBlame(FileBlame),
     GraphPage(GraphPage),
     LogPage { page: GraphPage, text: Option<String> },
 }
@@ -312,6 +322,8 @@ impl ReadOperation {
             Self::DiffPath { .. } => "get_diff_path",
             Self::DiffContext { .. } => "get_diff_context",
             Self::WorkingFile { .. } => "read_working_file",
+            Self::FileHistory { .. } => "get_file_history",
+            Self::FileBlame { .. } => "get_file_blame",
             Self::GraphPage { .. } => "get_commit_graph_page",
             Self::LogPage { .. } => "get_log_page",
         }
@@ -371,6 +383,7 @@ impl ReadOperation {
             Self::DiffPath { .. } => GitOperationKind::HeavyRead,
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
+            Self::FileHistory { .. } | Self::FileBlame { .. } => GitOperationKind::HeavyRead,
             Self::GraphPage { .. } => GitOperationKind::HeavyRead,
             Self::LogPage { .. } => GitOperationKind::HeavyRead,
         }
@@ -425,6 +438,8 @@ impl ReadResult {
         into_diff_path => DiffPath: Vec<DiffFile>,
         into_diff_context => DiffContext: Vec<DiffLine>,
         into_working_file => WorkingFile: WorkingFileRead,
+        into_file_history => FileHistory: Vec<FileHistoryEntry>,
+        into_file_blame => FileBlame: FileBlame,
         into_graph_page => GraphPage: GraphPage,
     );
 
@@ -496,6 +511,8 @@ impl ReadResult {
                 | (Self::DiffPath(_), ReadOperation::DiffPath { .. })
                 | (Self::DiffContext(_), ReadOperation::DiffContext { .. })
                 | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
+                | (Self::FileHistory(_), ReadOperation::FileHistory { .. })
+                | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
                 | (Self::LogPage { .. }, ReadOperation::LogPage { .. })
         )
@@ -947,6 +964,24 @@ fn dispatch_read(
         }
         ReadOperation::WorkingFile { path: file } => {
             Ok(ReadResult::WorkingFile(git_engine::read_working_file(path, &file)?))
+        }
+        ReadOperation::FileHistory { path: file, revision } => {
+            Ok(ReadResult::FileHistory(crate::file_inspection::history(
+                path,
+                &file,
+                revision.as_deref(),
+                services.graph_cache.as_deref(),
+                checkpoint,
+            )?))
+        }
+        ReadOperation::FileBlame { path: file, revision } => {
+            Ok(ReadResult::FileBlame(crate::file_inspection::blame(
+                path,
+                &file,
+                revision.as_deref(),
+                services.graph_cache.as_deref(),
+                checkpoint,
+            )?))
         }
         ReadOperation::GraphPage { request } => {
             let pages = services

@@ -316,6 +316,8 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::list_diff_files,
             ipc::resolve_merge_base,
             ipc::get_diff_file,
+            ipc::get_file_history,
+            ipc::get_file_blame,
             ipc::get_diff_file_stats,
             ipc::get_diff_context,
             ipc::read_working_file,

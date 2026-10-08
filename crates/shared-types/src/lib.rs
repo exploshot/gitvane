@@ -336,6 +336,39 @@ pub struct CommitNode {
     pub body: Option<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FileHistoryEntry {
+    pub sha: String,
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub parent_sha: Option<String>,
+    pub summary: String,
+    pub timestamp: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FileBlameLine {
+    pub number: usize,
+    pub content: String,
+    pub sha: String,
+    pub original_path: String,
+    pub original_line: usize,
+    pub timestamp: i64,
+    pub summary: String,
+    pub parent_sha: Option<String>,
+    pub parent_path: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FileBlame {
+    pub revision: String,
+    pub path: String,
+    pub lines: Vec<FileBlameLine>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphLayoutEdge {

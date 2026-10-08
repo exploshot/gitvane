@@ -13,6 +13,42 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "log";
 pub const DEFAULT_LIMIT: u32 = 50;
+const BLAME_COMMAND: &str = "blame";
+const SHORT_FILE_SHA: usize = 8;
+
+pub async fn follow(target: &Target, path: &str) -> Result<Output, Failure> {
+    let path = target.path_argument(path)?;
+    let result = target.read(ReadOperation::FileHistory { path, revision: None }).await?;
+    let ReadResult::FileHistory(entries) = result else { return Err(result_mismatch(COMMAND)) };
+    let mut text = String::new();
+    for entry in &entries {
+        text.push_str(&format!(
+            "{} {} {}\n",
+            entry.sha.chars().take(SHORT_FILE_SHA).collect::<String>(),
+            views::sanitize(&entry.path),
+            views::sanitize(&entry.summary)
+        ));
+    }
+    Output::new(COMMAND, &ReadResult::FileHistory(entries), text)
+}
+
+pub async fn blame(target: &Target, path: &str, revision: Option<&str>) -> Result<Output, Failure> {
+    let path = target.path_argument(path)?;
+    let result = target
+        .read(ReadOperation::FileBlame { path, revision: revision.map(str::to_owned) })
+        .await?;
+    let ReadResult::FileBlame(blame) = result else { return Err(result_mismatch(BLAME_COMMAND)) };
+    let mut text = String::new();
+    for line in &blame.lines {
+        text.push_str(&format!(
+            "{} {} {}\n",
+            line.sha.chars().take(SHORT_FILE_SHA).collect::<String>(),
+            line.number,
+            views::sanitize(&line.content)
+        ));
+    }
+    Output::new(BLAME_COMMAND, &ReadResult::FileBlame(blame), text)
+}
 const CURSOR_SEPARATOR: char = ':';
 const SELECTION_SEPARATOR: char = '~';
 const HIDDEN_REF_PREFIX: char = '^';

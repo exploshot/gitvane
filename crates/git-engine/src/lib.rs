@@ -21,6 +21,7 @@ mod credentials;
 mod diff;
 mod diff_context;
 mod diff_stats;
+mod file_inspection;
 mod git_directory_case;
 mod git_environment;
 mod graph_layout;
@@ -133,6 +134,7 @@ pub use diff::{
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::{MAX_STATS_PATHS, get_diff_file_stats, get_diff_file_stats_with_checkpoint};
+pub use file_inspection::{file_blame, file_history};
 pub use git_environment::GitEnvironmentPolicy;
 pub use graph_layout::layout_commits;
 pub use graph_pages::{

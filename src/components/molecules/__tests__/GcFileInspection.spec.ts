@@ -1,0 +1,66 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcFileInspection from '@/components/molecules/GcFileInspection.vue'
+
+const commands = vi.hoisted(() => ({
+  getFileHistory: vi.fn(),
+  getFileBlame: vi.fn(),
+  getDiffFile: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const selected = { repoPath: '/repo', path: 'new.txt', revision: 'revision' }
+
+describe('GcFileInspection', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('opens a rename history entry using its commit and historical path', async () => {
+    commands.getFileHistory.mockResolvedValue({ status: 'ok', data: [{
+      sha: '1234567890', path: 'old.txt', previousPath: null,
+      parentSha: null, summary: 'created', timestamp: 100,
+    }] })
+    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: { hunks: [] } })
+    const wrapper = mount(GcFileInspection, { props: selected, global: { stubs: { GcCommitDiffPreview: true } } })
+    await wrapper.findAll('button').find(button => button.text() === 'File history')?.trigger('click')
+    await flushPromises()
+    expect(commands.getFileHistory).toHaveBeenCalledWith('/repo', 'new.txt', 'revision')
+    await wrapper.findAll('button').find(button => button.text() === 'created')?.trigger('click')
+    await flushPromises()
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/repo', { kind: 'emptyTreeToTree', newSha: '1234567890' }, 'old.txt')
+  })
+
+  it('opens blame at a line parent and navigates to its commit', async () => {
+    commands.getFileBlame.mockResolvedValue({ status: 'ok', data: {
+      revision: 'revision', path: 'new.txt', lines: [{ number: 1, content: 'line', sha: '1234567890',
+        originalPath: 'new.txt', originalLine: 1, timestamp: 100, summary: 'changed', parentSha: 'parent', parentPath: 'old.txt' }],
+    } })
+    const wrapper = mount(GcFileInspection, { props: selected })
+    await wrapper.findAll('button').find(button => button.text() === 'Blame')?.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === '12345678')?.trigger('click')
+    expect(wrapper.emitted('navigate')).toEqual([['1234567890']])
+    await wrapper.findAll('button').find(button => button.text() === 'Blame before this change')?.trigger('click')
+    await flushPromises()
+    expect(commands.getFileBlame).toHaveBeenLastCalledWith('/repo', 'old.txt', 'parent')
+  })
+
+  it('shows an unavailable state when the repository disappears', async () => {
+    const wrapper = mount(GcFileInspection, { props: selected })
+    await wrapper.setProps({ repoPath: null })
+    await wrapper.findAll('button').find(button => button.text() === 'Blame')?.trigger('click')
+    expect(wrapper.get('[role="alert"]').text()).toBe('File inspection is unavailable.')
+    expect(commands.getFileBlame).not.toHaveBeenCalled()
+  })
+
+  it('discards a history response after the repository changes', async () => {
+    let finish: ((value: unknown) => void) | null = null
+    commands.getFileHistory.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const wrapper = mount(GcFileInspection, { props: selected })
+    await wrapper.findAll('button').find(button => button.text() === 'File history')?.trigger('click')
+    await wrapper.setProps({ repoPath: '/another' })
+    finish?.({ status: 'ok', data: [{ sha: '1234567890', path: 'old.txt', summary: 'stale', timestamp: 100 }] })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('stale')
+  })
+})

@@ -1,0 +1,156 @@
+use std::path::Path;
+
+use git2::{Oid, Repository, Signature};
+use shared_errors::Error;
+
+const OLD_PATH: &str = "before.txt";
+const NEW_PATH: &str = "after.txt";
+const CONTENT: &str = "alpha\nbeta\ngamma\n";
+const CHANGED: &str = "alpha\nbeta changed\ngamma\n";
+const BINARY_PATH: &str = "bytes.bin";
+const BINARY_CONTENT: &[u8] = b"alpha\0beta";
+const LARGE_PATH: &str = "large.txt";
+const LARGE_BYTES: usize = 1024 * 1024 + 1;
+const EXPECTED_RENAME_HISTORY: usize = 2;
+const EXPECTED_MERGE_LINES: usize = 2;
+
+fn commit(repo: &Repository, parents: &[Oid], subject: &str) -> Oid {
+    let mut index = repo.index().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = Signature::now("File history", "file@example.invalid").unwrap();
+    let parents = parents.iter().map(|oid| repo.find_commit(*oid).unwrap()).collect::<Vec<_>>();
+    let borrowed = parents.iter().collect::<Vec<_>>();
+    repo.commit(Some("HEAD"), &signature, &signature, subject, &tree, &borrowed).unwrap()
+}
+
+fn stage(repo: &Repository, path: &str) {
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(path)).unwrap();
+    index.write().unwrap();
+}
+
+#[test]
+fn file_history_follows_rename_and_opens_each_revision_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), CONTENT).unwrap();
+    stage(&repo, OLD_PATH);
+    let original = commit(&repo, &[], "original");
+    std::fs::rename(temp.path().join(OLD_PATH), temp.path().join(NEW_PATH)).unwrap();
+    std::fs::write(temp.path().join(NEW_PATH), CHANGED).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(OLD_PATH)).unwrap();
+    index.add_path(Path::new(NEW_PATH)).unwrap();
+    index.write().unwrap();
+    let renamed = commit(&repo, &[original], "renamed");
+    let path = temp.path().to_str().unwrap();
+    let history = git_engine::file_history(path, NEW_PATH, None, &|| Ok(())).unwrap();
+    assert_eq!(history.len(), EXPECTED_RENAME_HISTORY);
+    assert_eq!(history[0].sha, renamed.to_string());
+    assert_eq!(history[0].previous_path.as_deref(), Some(OLD_PATH));
+    assert_eq!(history[1].sha, original.to_string());
+    assert_eq!(history[1].path, OLD_PATH);
+    for item in &history {
+        let target = match &item.parent_sha {
+            Some(parent) => shared_types::DiffTarget::TreeToTree {
+                old_sha: parent.clone(),
+                new_sha: item.sha.clone(),
+            },
+            None => shared_types::DiffTarget::EmptyTreeToTree { new_sha: item.sha.clone() },
+        };
+        let file = git_engine::get_diff_file(path, &target, &item.path).unwrap();
+        assert_eq!(file.new_path.as_deref(), Some(item.path.as_str()));
+    }
+    let blame = git_engine::file_blame(path, NEW_PATH, None, &|| Ok(())).unwrap();
+    assert_eq!(blame.lines[1].sha, renamed.to_string());
+    assert_eq!(blame.lines[1].parent_path.as_deref(), Some(OLD_PATH));
+    let historical_path = git_engine::file_history(path, OLD_PATH, None, &|| Ok(())).unwrap();
+    assert_eq!(historical_path.len(), EXPECTED_RENAME_HISTORY);
+    assert_eq!(historical_path[0].sha, renamed.to_string());
+    assert_eq!(historical_path[1].sha, original.to_string());
+    let target = shared_types::DiffTarget::TreeToTree {
+        old_sha: original.to_string(),
+        new_sha: renamed.to_string(),
+    };
+    let file = git_engine::get_diff_file(path, &target, OLD_PATH).unwrap();
+    assert_eq!(file.old_path.as_deref(), Some(OLD_PATH));
+}
+
+#[test]
+fn file_history_includes_deletion_when_path_is_absent_at_head() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), CONTENT).unwrap();
+    stage(&repo, OLD_PATH);
+    let original = commit(&repo, &[], "original");
+    std::fs::remove_file(temp.path().join(OLD_PATH)).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(OLD_PATH)).unwrap();
+    index.write().unwrap();
+    let deleted = commit(&repo, &[original], "deleted");
+    let path = temp.path().to_str().unwrap();
+    let history = git_engine::file_history(path, OLD_PATH, None, &|| Ok(())).unwrap();
+    assert_eq!(history.len(), EXPECTED_RENAME_HISTORY);
+    assert_eq!(history[0].sha, deleted.to_string());
+    assert_eq!(history[1].sha, original.to_string());
+    let target = shared_types::DiffTarget::TreeToTree {
+        old_sha: original.to_string(),
+        new_sha: deleted.to_string(),
+    };
+    let file = git_engine::get_diff_file(path, &target, OLD_PATH).unwrap();
+    assert_eq!(file.old_path.as_deref(), Some(OLD_PATH));
+}
+
+#[test]
+fn blame_over_merge_attributes_lines_to_the_contributing_commits() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), "one\ntwo\n").unwrap();
+    stage(&repo, OLD_PATH);
+    let base = commit(&repo, &[], "base");
+    std::fs::write(temp.path().join(OLD_PATH), "one side\ntwo\n").unwrap();
+    stage(&repo, OLD_PATH);
+    let side = commit(&repo, &[base], "side");
+    repo.reference("refs/heads/side", side, true, "side").unwrap();
+    repo.reference("refs/heads/main", base, true, "main").unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), "one\ntwo main\n").unwrap();
+    stage(&repo, OLD_PATH);
+    let main = commit(&repo, &[base], "main");
+    std::fs::write(temp.path().join(OLD_PATH), "one side\ntwo main\n").unwrap();
+    stage(&repo, OLD_PATH);
+    let merge = commit(&repo, &[main, side], "merge");
+    let path = temp.path().to_str().unwrap();
+    let blame =
+        git_engine::file_blame(path, OLD_PATH, Some(&merge.to_string()), &|| Ok(())).unwrap();
+    assert_eq!(blame.lines.len(), EXPECTED_MERGE_LINES);
+    assert_eq!(blame.lines[0].sha, side.to_string());
+    assert_eq!(blame.lines[1].sha, main.to_string());
+    assert_eq!(blame.lines[0].summary, "side");
+    let before =
+        git_engine::file_blame(path, OLD_PATH, blame.lines[1].parent_sha.as_deref(), &|| Ok(()))
+            .unwrap();
+    assert_eq!(before.lines[1].sha, base.to_string());
+}
+
+#[test]
+fn binary_and_large_files_return_typed_refusals() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(BINARY_PATH), BINARY_CONTENT).unwrap();
+    std::fs::write(temp.path().join(LARGE_PATH), vec![b'x'; LARGE_BYTES]).unwrap();
+    stage(&repo, BINARY_PATH);
+    stage(&repo, LARGE_PATH);
+    commit(&repo, &[], "files");
+    let path = temp.path().to_str().unwrap();
+    for selected in [BINARY_PATH, LARGE_PATH] {
+        let result = git_engine::file_blame(path, selected, None, &|| Ok(()));
+        assert!(
+            matches!(result, Err(Error::FileInspectionRefused { path, .. }) if path == selected)
+        );
+        let result = git_engine::file_history(path, selected, None, &|| Ok(()));
+        assert!(
+            matches!(result, Err(Error::FileInspectionRefused { path, .. }) if path == selected)
+        );
+    }
+}

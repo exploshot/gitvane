@@ -153,6 +153,7 @@ macro_rules! define_error_codes {
 }
 
 define_error_codes! {
+    Error::FileInspectionRefused { .. } => "file_inspection_refused", Refused,
     Error::MicroVmRefused { .. } => "microvm_refused", Refused,
     Error::MicroVmFailed { .. } => "microvm_failed", Internal,
     Error::MicroVmTeardown { .. } => "microvm_teardown", Internal,

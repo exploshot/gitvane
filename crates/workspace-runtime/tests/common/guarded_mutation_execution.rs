@@ -33,11 +33,13 @@ pub async fn execute_mutation(
         scope,
         scheduler,
         admission,
-        operation,
-        job,
         gate,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        None,
+        workspace_runtime::mutations::AdmittedMutationRequest {
+            operation,
+            job,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            submodule_source: None,
+        },
         || Ok(()),
     )
     .await

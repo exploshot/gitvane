@@ -262,7 +262,7 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
           </select>
         </label>
         <article v-if="selectedFile" class="local-review-diff">
-          <GcContextMenu :actions="[menuItem('purge-history', HISTORY_PURGE_COPY.action, true)]" @select="selectedPath !== null && historyPurge.open(review.identity.repoPath, [selectedPath])">
+          <GcContextMenu :label="selectedPath" :actions="[menuItem('purge-history', HISTORY_PURGE_COPY.action, true)]" @select="selectedPath !== null && historyPurge.open(review.identity.repoPath, [selectedPath])">
             <GcDiffFileHeader :file="selectedFile" />
           </GcContextMenu>
           <p v-if="selectedFile.binary" class="local-review-empty">{{ DIFF_COPY.binary }}</p>

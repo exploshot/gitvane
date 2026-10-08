@@ -527,11 +527,13 @@ fn continue_restack_inner<J: StackOperationJournal + ?Sized>(
     let target = match resolve(
         &session.repository,
         &mut anchors,
-        context.worktree_root,
-        &session.operation.id,
-        &session.lines,
-        &line,
-        reason,
+        pause::PauseResolution {
+            worktree_root: context.worktree_root,
+            operation_id: &session.operation.id,
+            lines: &session.lines,
+            line: &line,
+            reason,
+        },
         &mut *session.journal,
     )? {
         Resolution::Resolved { tip, tier } => Target::Resolved { tip, tier },

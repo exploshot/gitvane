@@ -19,8 +19,10 @@ import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import GcAppShell from '@/components/templates/GcAppShell.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { PROVIDER_COPY } from '@/constants/providers'
+import { SETTINGS_COPY } from '@/constants/settings'
 import {
   MACOS_PLATFORM_TOKENS,
+  MIN_HIT_TARGET_CLASSES,
   NAVIGATION_RAIL_BASE_TOP_INSET_CLASS,
   NAVIGATION_RAIL_TOP_INSET_CLASS,
   RAIL_DESTINATIONS,
@@ -158,6 +160,15 @@ describe('GcNavigationRail', () => {
     manage?.click()
     expect(shell.activeView).toBe('settings')
     expect(shell.settingsSection).toBe('accounts')
+  })
+
+  it('NGG-1676 gives the feedback and settings buttons a 24 px hit target', () => {
+    const wrapper = mount(GcNavigationRail, { global: { plugins: [createPinia()] } })
+    const targets = [wrapper.get('[data-ui="feedback.open"]'), wrapper.get(`[aria-label="${SETTINGS_COPY.open}"]`)]
+    expect(targets).toHaveLength(2)
+    for (const target of targets) expect(target.classes()).toEqual(expect.arrayContaining(MIN_HIT_TARGET_CLASSES.split(' ')))
+    expect(MIN_HIT_TARGET_CLASSES).toContain('h-gc-24')
+    expect(MIN_HIT_TARGET_CLASSES).toContain('w-gc-24')
   })
 
   it('labels the empty avatar menu as disconnected', () => {

@@ -18,7 +18,7 @@ const APP_EVENT_NAMES = [PR_INBOX_CHANGED_EVENT, ADVISORY_CORPUS_STATUS_EVENT, A
 
 vi.mock('@/types/generated/bindings', () => ({
   commands: {
-    getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } } }),
+    getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system' } } }),
     getScheduledAdvisoryCorpusStatus: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
   },
   PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 },

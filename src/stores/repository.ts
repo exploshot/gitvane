@@ -30,7 +30,7 @@ import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { READ_LANE } from '@/constants/repositoryRefresh'
+import { READ_LANE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
@@ -83,6 +83,14 @@ export type RepositoryLoadResult =
   | { status: 'ready' }
   | { status: 'unavailable'; error: IpcError | null }
 
+function repositoryIpcError(reason: unknown, fallback: string): IpcError {
+  if (isRecord(reason) && typeof reason.code === 'string'
+    && isIpcErrorCode(reason.code) && typeof reason.message === 'string') {
+    return { code: reason.code, message: reason.message }
+  }
+  return toIpcError(reason, fallback)
+}
+
 function pinnedShaFor(path: string, branches: readonly BranchRef[]): string | null {
   const pinnedRef = graphPinFor(path)
   return branches.find(branch => branch.fullName === pinnedRef)?.targetSha ?? null
@@ -106,6 +114,7 @@ interface RepositoryRefreshEntry {
   loadGeneration: number
   refreshGeneration: number
   skipGraph: boolean
+  task: BackgroundTaskId
   result: Promise<boolean>
 }
 
@@ -123,6 +132,23 @@ function stagingBlocked(state: RepositoryTabState, holdsCommandLock: boolean): b
 const repositoryRefreshes = new WeakMap<object, Map<string, RepositoryRefreshEntry>>()
 const repositoryDiffReads = new WeakMap<object, ReturnType<typeof createLatestReadQueue<symbol>>>()
 const worktreeLoads = new WeakMap<object, Map<string, Promise<Result<Worktree[], IpcError>>>>()
+const stagingStatusTasks = new WeakMap<object, Map<string, BackgroundTaskId>>()
+
+function statusTaskEntries(store: object): Map<string, BackgroundTaskId> {
+  const existing = stagingStatusTasks.get(store)
+  if (existing !== undefined) return existing
+  const created = new Map<string, BackgroundTaskId>()
+  stagingStatusTasks.set(store, created)
+  return created
+}
+
+function abandonStatusTask(store: object, key: string): void {
+  const entries = statusTaskEntries(store)
+  const task = entries.get(key)
+  if (task === undefined) return
+  useBackgroundTasksStore().abandon(task)
+  entries.delete(key)
+}
 
 function worktreeLoadEntries(store: object): Map<string, Promise<Result<Worktree[], IpcError>>> {
   const existing = worktreeLoads.get(store)
@@ -649,9 +675,13 @@ export const useRepositoryStore = defineStore('repository', {
       return true
     },
     discardTab(tabId: TabId): void {
+      abandonStatusTask(toRaw(this), tabId)
       delete this.tabStates[tabId]
       delete this.tabHandles[tabId]
-      refreshEntries(toRaw(this)).delete(tabId)
+      const refreshes = refreshEntries(toRaw(this))
+      const refresh = refreshes.get(tabId)
+      if (refresh !== undefined) useBackgroundTasksStore().abandon(refresh.task)
+      refreshes.delete(tabId)
       if (this.activeTabId !== tabId) return
       this.activeTabId = null
       this.activeTabEpoch += 1
@@ -752,10 +782,18 @@ export const useRepositoryStore = defineStore('repository', {
       }
     },
     cancelRepositoryRefresh(tabId: TabId | null = null): void {
-      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
       if (tab === null) return
       ++tab.handles.refreshGeneration
       if (tab.state.refreshState === 'loading') tab.state.refreshState = 'idle'
+      const entries = refreshEntries(toRaw(this))
+      const key = scope ?? UNATTACHED_TAB_KEY
+      const pending = entries.get(key)
+      if (pending !== undefined) {
+        useBackgroundTasksStore().abandon(pending.task)
+        entries.delete(key)
+      }
     },
     async refreshRepository(tabId: TabId | null = null, skipGraph = false, options: RefreshOptions = {}): Promise<boolean> {
       const scope = tabId ?? this.activeTabId
@@ -869,6 +907,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (!sameWorktrees) settled.state.worktreeRows = rows
           ++settled.handles.worktreeGeneration
           ++settled.handles.statusGeneration
+          abandonStatusTask(toRaw(this), entryKey)
           const confirmation = settled.state.worktreeConfirmation
           if (confirmation !== null && confirmation.kind === 'remove' && confirmation.repoPath === repoPath) {
             const [path] = confirmation.paths
@@ -898,7 +937,8 @@ export const useRepositoryStore = defineStore('repository', {
             && slice.state.refreshState === 'loading') slice.state.refreshState = 'idle'
         }
       })()
-      entries.set(entryKey, { repoPath, loadGeneration, refreshGeneration: generation, skipGraph, result: promise })
+      if (pending !== undefined) tasks.abandon(pending.task)
+      entries.set(entryKey, { repoPath, loadGeneration, refreshGeneration: generation, skipGraph, task, result: promise })
       void promise.then(refreshed => {
         if (entries.get(entryKey)?.result === promise) entries.delete(entryKey)
         const slice = this.resolveTab(scope)
@@ -910,7 +950,7 @@ export const useRepositoryStore = defineStore('repository', {
       })
       return promise
     },
-    async mutateStaging(key: string, operation: () => Promise<Result<unknown, IpcError>>, tabId: TabId | null = null): Promise<boolean> {
+    async mutateStaging(key: string, operation: () => Promise<Result<unknown, IpcError>>, tabId: TabId | null = null, waitForRefresh = true): Promise<boolean> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return false
@@ -935,7 +975,15 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.stagingError = result.error
           return false
         }
-        await Promise.all([this.refreshStagingStatus(scope), this.loadDiff(false, scope)])
+        if (!waitForRefresh) live.state.status = null
+        const refreshed = Promise.all([this.refreshStagingStatus(scope), this.loadDiff(false, scope)])
+        if (waitForRefresh) await refreshed
+        else void refreshed.catch((reason: unknown) => {
+          const settled = this.resolveTab(scope)
+          if (settled !== null && generation === settled.handles.loadGeneration && repoPath === settled.state.repoPath) {
+            settled.state.stagingError = toIpcError(reason, STAGING_COPY.failed)
+          }
+        })
         return true
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
@@ -958,27 +1006,49 @@ export const useRepositoryStore = defineStore('repository', {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
+      this.cancelRepositoryRefresh(scope)
       const repoPath = tab.state.repoPath
+      const taskKey = scope ?? UNATTACHED_TAB_KEY
+      abandonStatusTask(toRaw(this), taskKey)
       const generation = ++tab.handles.statusGeneration
       const repositoryGeneration = tab.handles.loadGeneration
       if (repoPath === null) return
+      const tasks = useBackgroundTasksStore()
+      const task = tasks.begin({ kind: 'refresh', repoPath })
+      statusTaskEntries(toRaw(this)).set(taskKey, task)
       try {
         const result = await fetchRepositoryStatus(repoPath)
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.statusGeneration
-          || repositoryGeneration !== live.handles.loadGeneration) return
+          || repositoryGeneration !== live.handles.loadGeneration) { tasks.abandon(task); return }
         if (result.status === 'error') {
           live.state.stagingError = result.error
+          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) {
+            live.state.error = result.error
+            live.state.loadState = 'error'
+          }
+          tasks.fail(task, result.error.message, null)
         } else if (!isRepositoryStatus(result.data)) {
           live.state.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
+          tasks.fail(task, SHELL_COPY.invalidDto, null)
         } else {
           live.state.status = result.data
+          tasks.settle(task)
         }
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.statusGeneration
-          || repositoryGeneration !== live.handles.loadGeneration) return
-        live.state.stagingError = toIpcError(reason, SHELL_COPY.ipcFailed)
+          || repositoryGeneration !== live.handles.loadGeneration) { tasks.abandon(task); return }
+        const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
+        live.state.stagingError = error
+        if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
+          live.state.error = error
+          live.state.loadState = 'error'
+        }
+        tasks.fail(task, error.message, null)
+      } finally {
+        const entries = statusTaskEntries(toRaw(this))
+        if (entries.get(taskKey) === task) entries.delete(taskKey)
       }
     },
     async mutateFiles(paths: readonly string[], verb: StagingVerb, tabId: TabId | null = null): Promise<void> {
@@ -1107,7 +1177,7 @@ export const useRepositoryStore = defineStore('repository', {
       }
       const selection = { id, lines: copyHunkLines(lines) }
       await this.mutateStaging(stagingKey('hunk', id), () => verb === 'stage'
-        ? commands.stageHunk(repoPath, selection) : commands.unstageHunk(repoPath, selection), scope)
+        ? commands.stageHunk(repoPath, selection) : commands.unstageHunk(repoPath, selection), scope, false)
     },
     requestDiscard(id: string, tabId: TabId | null = null, lines: HunkLineSelection = { kind: 'wholeHunk' }): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
@@ -1142,7 +1212,7 @@ export const useRepositoryStore = defineStore('repository', {
         return
       }
       await this.mutateStaging(stagingKey('hunk', confirmation.id),
-        () => commands.discardHunk(confirmation.repoPath, { id: confirmation.id, lines: copyHunkLines(confirmation.lines) }), scope)
+        () => commands.discardHunk(confirmation.repoPath, { id: confirmation.id, lines: copyHunkLines(confirmation.lines) }), scope, false)
     },
 
     resetWorktrees(tabId: TabId | null = null): void {
@@ -1924,6 +1994,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.stagingPending = {}
       tab.state.stagingError = null
       tab.state.stagingBatch = emptyFileStagingBatch()
+      abandonStatusTask(toRaw(this), scope)
       const startupStatusGeneration = ++tab.handles.statusGeneration
       this.resetWorktrees(scope)
       this.resetDiff(scope)
@@ -1958,57 +2029,74 @@ export const useRepositoryStore = defineStore('repository', {
         recordIndexFailure(toIpcError(reason, SHELL_COPY.ipcFailed))
       })
 
-      let changeToken: string | null
-      try {
-        changeToken = await fetchRepositoryChangeTokenSeed(repoPath)
-      } catch (reason: unknown) {
-        const live = this.resolveTab(scope)
-        if (live !== null && generation === live.handles.loadGeneration && live.state.repoPath === repoPath) {
-          live.state.error = isRecord(reason) && typeof reason.code === 'string'
-            && isIpcErrorCode(reason.code) && typeof reason.message === 'string'
-            ? { code: reason.code, message: reason.message }
-            : toIpcError(reason, SHELL_COPY.ipcFailed)
-          live.state.loadState = 'error'
-        }
-        return
-      }
-
-      const seeded = this.resolveTab(scope)
-      if (seeded === null || generation !== seeded.handles.loadGeneration) return
-
       const current = () => {
         const live = this.resolveTab(scope)
         return live !== null && generation === live.handles.loadGeneration
           && live.state.repoPath === repoPath ? live : null
       }
+      void Promise.resolve().then(() => fetchRepositoryChangeTokenSeed(repoPath)).then(token => {
+        const live = current()
+        if (live !== null && startupRefreshGeneration === live.handles.refreshGeneration) live.state.loadChangeToken = token
+      }).catch((reason: unknown) => {
+        const live = current()
+        if (live === null || startupRefreshGeneration !== live.handles.refreshGeneration) return
+        const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
+        if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
+          live.state.error = error
+          live.state.loadState = 'error'
+        } else {
+          live.state.refreshError = error
+          live.state.refreshState = 'error'
+        }
+      })
+      const statusTasks = useBackgroundTasksStore()
+      const statusTask = statusTasks.begin({ kind: 'repository-status', repoPath })
+      statusTaskEntries(toRaw(this)).set(scope, statusTask)
       const statusPromise = Promise.resolve().then(() => fetchRepositoryStatus(repoPath)).then(result => {
         const live = current()
-        if (live === null || startupStatusGeneration !== live.handles.statusGeneration) return
+        if (live === null || startupStatusGeneration !== live.handles.statusGeneration) {
+          statusTasks.abandon(statusTask)
+          return
+        }
         if (result.status === 'error') {
           live.state.stagingError = result.error
-          if (result.error.code === 'repository_not_in_session') {
+          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) {
             live.state.error = result.error
             live.state.loadState = 'error'
           }
+          statusTasks.fail(statusTask, result.error.message, null)
         } else if (!isRepositoryStatus(result.data)) {
           live.state.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
+          statusTasks.fail(statusTask, SHELL_COPY.invalidDto, null)
         } else {
           live.state.status = result.data
           live.state.worktreeRows = live.state.worktreeRows.map(row => row.worktree.path === repoPath
             ? { ...row, state: { worktree: row.worktree, isCurrent: true, status: result.data }, error: null }
             : row)
+          statusTasks.settle(statusTask)
         }
       }).catch((reason: unknown) => {
         const live = current()
         if (live !== null && startupStatusGeneration === live.handles.statusGeneration) {
-          live.state.stagingError = toIpcError(reason, SHELL_COPY.ipcFailed)
+          const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
+          live.state.stagingError = error
+          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
+            live.state.error = error
+            live.state.loadState = 'error'
+          }
+          statusTasks.fail(statusTask, error.message, null)
+        } else {
+          statusTasks.abandon(statusTask)
         }
+      }).finally(() => {
+        const entries = statusTaskEntries(toRaw(this))
+        if (entries.get(scope) === statusTask) entries.delete(scope)
       })
       const unpinnedGraphRead = graphPinFor(repoPath) === null
         ? Promise.resolve().then(() => fetchCommitGraph(repoPath, null)) : null
       const branchRead: Promise<Result<BranchRef[], IpcError>> = Promise.resolve()
         .then(() => fetchBranches(repoPath))
-        .catch((reason: unknown) => ({ status: 'error' as const, error: toIpcError(reason, SHELL_COPY.ipcFailed) }))
+        .catch((reason: unknown) => ({ status: 'error' as const, error: repositoryIpcError(reason, SHELL_COPY.ipcFailed) }))
       const graphRead: Promise<Result<CommitGraph, IpcError> | null> = unpinnedGraphRead ?? branchRead.then(async branches => {
         if (branches.status === 'error' || !isRefreshBranches(branches.data)) return null
         return fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data))
@@ -2017,38 +2105,40 @@ export const useRepositoryStore = defineStore('repository', {
         const live = current()
         if (live === null) return
         if (result === null) {
-          if (live.state.error?.code !== 'repository_not_in_session') live.state.loadState = 'ready'
+          if (live.state.error === null) live.state.loadState = 'ready'
           return
         }
         if (result.status === 'error') {
           live.state.graphLoadError = result.error
-          if (result.error.code === 'repository_not_in_session') live.state.error = result.error
-          live.state.loadState = live.state.error?.code === 'repository_not_in_session' ? 'error' : 'ready'
+          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) live.state.error = result.error
+          live.state.loadState = live.state.error !== null ? 'error' : 'ready'
           return
         }
         if (!isRefreshGraph(result.data)) {
           const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
           live.state.graphLoadError = error
-          if (live.state.error?.code !== 'repository_not_in_session') live.state.loadState = 'ready'
+          if (live.state.error === null) live.state.loadState = 'ready'
           return
         }
         live.state.commitGraph = result.data.nodes
         live.state.commitGraphLayout = result.data.layout
-        live.state.loadChangeToken = changeToken
-        if (live.state.error?.code !== 'repository_not_in_session') live.state.loadState = 'ready'
+        if (live.state.error === null) live.state.loadState = 'ready'
       }).catch((reason: unknown) => {
         const live = current()
         if (live === null) return
-        const error = toIpcError(reason, SHELL_COPY.ipcFailed)
+        const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
         live.state.graphLoadError = error
-        if (live.state.error?.code !== 'repository_not_in_session') live.state.loadState = 'ready'
+        if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
+          live.state.error = error
+          live.state.loadState = 'error'
+        } else if (live.state.error === null) live.state.loadState = 'ready'
       })
       const branchesPromise = branchRead.then(result => {
         const live = current()
         if (live === null || startupRefreshGeneration !== live.handles.refreshGeneration) return
         if (result.status === 'error') {
           live.state.branchLoadError = result.error
-          if (result.error.code === 'repository_not_in_session') {
+          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) {
             live.state.error = result.error
             live.state.loadState = 'error'
           }
@@ -2063,7 +2153,8 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.branchesLoaded = true
       })
       void this.loadRemoteEntries(scope)
-      await Promise.all([graphPromise, branchesPromise, statusPromise])
+      void statusPromise
+      await Promise.all([graphPromise, branchesPromise])
       const live = current()
       if (live === null || live.state.loadState !== 'ready' || live.state.graphLoadError !== null) return
       useRecentRepositories().recordRepository(repoPath)

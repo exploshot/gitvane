@@ -11,14 +11,16 @@ import { errorMessage } from '@/utils/ipcError'
 export type RepositoryProviderLink =
   | { kind: 'notLinked'; reason: NotLinkedReason }
   | { kind: 'ambiguousRepositories'; candidates: LinkedProviderRepository[] }
-  | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string }
+  | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string; linkedRemoteId?: string }
   | { kind: 'error'; message: string }
 
-async function connectedLink(linked: LinkedProviderRepository): Promise<RepositoryProviderLink> {
+async function connectedLink(linked: LinkedProviderRepository, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
   await bootstrapProviderAccounts()
   const match = useProvidersStore().accounts.find(account => account.providerAccountId === linked.providerAccountId)
   if (match === undefined) return { kind: 'notLinked', reason: 'unconnectedAccount' }
-  return { kind: 'connected', repository: linked, connectionId: match.connectionId }
+  return linkedRemoteId === undefined
+    ? { kind: 'connected', repository: linked, connectionId: match.connectionId }
+    : { kind: 'connected', repository: linked, connectionId: match.connectionId, linkedRemoteId }
 }
 
 async function resolveProviderLink(repoPath: string, allowUnverified: boolean): Promise<RepositoryProviderLink> {
@@ -31,10 +33,11 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
     case 'unrecognizedRemotes': return { kind: 'notLinked', reason: 'unrecognizedRemotes' }
     case 'unconnectedHost': return { kind: 'notLinked', reason: 'unconnectedHost' }
     case 'ambiguous': return { kind: 'ambiguousRepositories', candidates: resolution.candidates }
-    // see NGG-347: a single candidate with no cached provider-repository row
-    // to confirm it never joins the resolved arm below.
-    case 'unverified': return allowUnverified
-      ? connectedLink(resolution.repository)
+    // see NGG-347: an unconfirmed single candidate stays unresolved.
+    // see NGG-1642: a persisted numeric project id still reaches the by-id
+    // check after a rename.
+    case 'unverified': return allowUnverified || resolution.linkedRemoteId !== undefined
+      ? connectedLink(resolution.repository, resolution.linkedRemoteId)
       : { kind: 'notLinked', reason: 'unverifiedCandidate' }
     // see NGG-330 review: both only arise after the same cache confirmation
     // as `resolved` (repository_provider_link_commands.rs:196-199,113-119);

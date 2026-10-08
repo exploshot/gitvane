@@ -462,8 +462,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         scope,
         scheduler,
         leases,
-        host,
-        Some(bus),
+        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host: host, bus: Some(bus) },
     )
     .map_err(|_| host_unavailable())?;
     let services = Arc::new(

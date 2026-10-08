@@ -237,7 +237,7 @@ export function useRepositoryNavigation() {
                   if (!Number.isSafeInteger(position.data) || position.data < 0) {
                     return failLookup({ code: 'validation', message: INDEX_COPY.invalidPosition }, current)
                   }
-                  const range = await commands.getCommitRange(repoPath, index.token, position.data, COMMIT_LOOKUP_RANGE_SIZE, null)
+                  const range = await commands.getCommitRange(repoPath, { snapshot: index.token, start: position.data, count: COMMIT_LOOKUP_RANGE_SIZE, pinnedSha: null })
                   if (current() === null) return null
                   if (range.status === 'error') return failLookup(range.error, current)
                   if (range.data?.snapshot !== index.token || range.data.start !== position.data

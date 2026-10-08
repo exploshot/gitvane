@@ -46,6 +46,14 @@ impl Reply {
     fn ok(body: Value) -> Self {
         Self { status: 200, body }
     }
+
+    fn no_content() -> Self {
+        Self { status: 204, body: Value::Null }
+    }
+
+    fn rejected(message: &str) -> Self {
+        Self { status: 400, body: json!({"message":message}) }
+    }
 }
 
 struct CapturedRequest {
@@ -115,11 +123,15 @@ impl MockGitlab {
                 };
                 observed.lock().unwrap().push(CapturedRequest { method, path, body });
                 let reply = replies.pop_front().expect("unexpected provider request");
-                let payload = reply
-                    .body
-                    .to_string()
-                    .replace("https://gitlab.com/", &format!("https://localhost:{port}/"));
-                let payload = payload.into_bytes();
+                let payload = if reply.status == 204 {
+                    Vec::new()
+                } else {
+                    reply
+                        .body
+                        .to_string()
+                        .replace("https://gitlab.com/", &format!("https://localhost:{port}/"))
+                        .into_bytes()
+                };
                 let headers = format!(
                     "HTTP/1.1 {} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     reply.status,
@@ -223,7 +235,7 @@ fn certificate() -> (SslAcceptor, Vec<u8>) {
 
 fn merge_request() -> Value {
     json!({"id":900,"iid":NUMBER,"title":"Review","description":"body","state":"opened","draft":false,
-        "author":{"username":"author"},"source_project_id":99,"target_project_id":42,
+        "author":{"username":"author"},"source_project_id":42,"target_project_id":42,
         "source_branch":"topic","target_branch":"main","sha":HEAD,
         "diff_refs":{"head_sha":HEAD,"base_sha":BASE,"start_sha":START},
         "web_url":"https://gitlab.com/group/project/-/merge_requests/7",
@@ -235,12 +247,12 @@ fn changed_files() -> Value {
         "renamed_file":true,"new_file":false,"deleted_file":false}])
 }
 
-fn discussion() -> Value {
-    json!({"id":"discussion","notes":[{"id":1,"author":{"username":"reviewer"},
-        "body":"inline","created_at":CREATED,"resolvable":true,"resolved":false,
-        "position":{"position_type":"text","head_sha":HEAD,"base_sha":BASE,
-            "start_sha":START,"new_path":"src/new.rs","old_path":"src/old.rs",
-            "new_line":7,"old_line":null}}]})
+fn source_branch() -> Value {
+    json!({"name":"topic","commit":{"id":HEAD}})
+}
+
+fn approval() -> Value {
+    json!({"approved":true,"approved_by":[{"user":{"id":1,"username":"reviewer"}}]})
 }
 
 fn submission() -> ReviewSubmission {
@@ -259,45 +271,75 @@ fn submission() -> ReviewSubmission {
     }
 }
 
+fn verified_head() -> Vec<Reply> {
+    vec![Reply::ok(merge_request()), Reply::ok(source_branch())]
+}
+
+fn staging_prefix() -> Vec<Reply> {
+    let mut replies = verified_head();
+    replies.push(Reply::ok(changed_files()));
+    replies.push(Reply::ok(json!([])));
+    replies
+}
+
+fn draft_post_count(requests: &[CapturedRequest]) -> usize {
+    requests
+        .iter()
+        .filter(|request| request.method == "POST" && request.path.ends_with("/draft_notes"))
+        .count()
+}
+
+fn deletions(requests: &[CapturedRequest]) -> Vec<&CapturedRequest> {
+    requests.iter().filter(|request| request.method == "DELETE").collect()
+}
+
+fn assert_nothing_published(requests: &[CapturedRequest]) {
+    assert!(!requests.is_empty());
+    assert!(requests.iter().all(|request| !request.path.ends_with("/bulk_publish")));
+    assert!(requests.iter().all(|request| !request.path.ends_with("/notes")));
+    assert!(requests.iter().all(|request| !request.path.ends_with("/discussions")));
+}
+
 #[tokio::test]
-async fn gitlab_review_posts_positioned_discussion_before_body() {
-    let server = MockGitlab::new(vec![
+async fn gitlab_review_stages_positioned_notes_then_publishes_them_once() {
+    let mut replies = staging_prefix();
+    replies.extend([
+        Reply::ok(json!({"id":11})),
+        Reply::ok(json!({"id":12})),
         Reply::ok(merge_request()),
-        Reply::ok(changed_files()),
-        Reply::ok(merge_request()),
-        Reply::ok(discussion()),
-        Reply::ok(merge_request()),
-        Reply::ok(json!({"id":2,"author":{"username":"reviewer"},"body":"overall review",
-            "created_at":CREATED})),
+        Reply::ok(source_branch()),
+        Reply::no_content(),
     ]);
+    let server = MockGitlab::new(replies);
     let (adapter, repository) = server.adapter();
     let receipt = submit_review(&adapter, true, &repository, submission()).await.unwrap();
     assert!(receipt.confirmed);
     let requests = server.captured();
-    assert_eq!(requests.len(), 6);
-    assert_eq!(requests[3].method, "POST");
-    assert!(requests[3].path.ends_with("/merge_requests/7/discussions"));
-    assert_eq!(requests[3].body["body"], "inline");
+    assert_eq!(requests.len(), 9);
+    assert_eq!(draft_post_count(&requests), 2);
+    assert_eq!(requests[4].body["note"], "inline");
     assert_eq!(
-        requests[3].body["position"],
+        requests[4].body["position"],
         json!({"position_type":"text","base_sha":BASE,
         "head_sha":HEAD,"start_sha":START,"old_path":"src/old.rs",
         "new_path":"src/new.rs","new_line":7})
     );
-    assert!(requests[5].path.ends_with("/merge_requests/7/notes"));
-    assert_eq!(requests[5].method, "POST");
+    assert_eq!(requests[5].body["note"], "overall review");
+    assert!(requests[8].path.ends_with("/merge_requests/7/draft_notes/bulk_publish"));
+    assert_eq!(requests[8].method, "POST");
+    assert!(requests.iter().all(|request| !request.path.ends_with("/discussions")));
 }
 
 #[tokio::test]
-async fn gitlab_second_discussion_failure_reports_partial_submission() {
-    let server = MockGitlab::new(vec![
-        Reply::ok(merge_request()),
-        Reply::ok(changed_files()),
-        Reply::ok(merge_request()),
-        Reply::ok(discussion()),
-        Reply::ok(merge_request()),
-        Reply { status: 400, body: json!({"message":"invalid position"}) },
+async fn gitlab_second_staged_note_failure_discards_the_drafts_and_posts_nothing() {
+    let mut replies = staging_prefix();
+    replies.extend([
+        Reply::ok(json!({"id":11})),
+        Reply::rejected("invalid position"),
+        Reply::ok(json!([{"id":11}])),
+        Reply::no_content(),
     ]);
+    let server = MockGitlab::new(replies);
     let (adapter, repository) = server.adapter();
     let mut review = submission();
     review.comments.push(DraftComment {
@@ -308,26 +350,26 @@ async fn gitlab_second_discussion_failure_reports_partial_submission() {
     });
     let result = submit_review(&adapter, true, &repository, review).await;
     assert!(matches!(
-        result,
-        Err(Error::ReviewPartiallySubmitted { source })
-            if matches!(&*source, Error::Dispatch { source, .. }
-                if matches!(**source, Error::ProviderResponse { status_code: 400, .. }))
+        &result,
+        Err(Error::Dispatch { source, .. })
+            if matches!(**source, Error::ProviderResponse { status_code: 400, .. })
     ));
     let requests = server.captured();
-    assert_eq!(requests.len(), 6);
-    assert!(requests.iter().all(|request| !request.path.ends_with("/notes")));
+    assert_eq!(requests.len(), 8);
+    assert_eq!(draft_post_count(&requests), 2);
     assert_eq!(requests[5].body["position"]["old_line"], 5);
     assert!(requests[5].body["position"].get("new_line").is_none());
+    let removed = deletions(&requests);
+    assert_eq!(removed.len(), 1);
+    assert!(removed[0].path.ends_with("/draft_notes/11"));
+    assert_nothing_published(&requests);
 }
 
 #[tokio::test]
-async fn gitlab_first_discussion_error_propagates_without_review_body() {
-    let server = MockGitlab::new(vec![
-        Reply::ok(merge_request()),
-        Reply::ok(changed_files()),
-        Reply::ok(merge_request()),
-        Reply { status: 400, body: json!({"message":"invalid position"}) },
-    ]);
+async fn gitlab_first_staged_note_error_propagates_without_a_review_body() {
+    let mut replies = staging_prefix();
+    replies.extend([Reply::rejected("invalid position"), Reply::ok(json!([]))]);
+    let server = MockGitlab::new(replies);
     let (adapter, repository) = server.adapter();
     let result = submit_review(&adapter, true, &repository, submission()).await;
     assert!(matches!(
@@ -336,25 +378,101 @@ async fn gitlab_first_discussion_error_propagates_without_review_body() {
             if matches!(*source, Error::ProviderResponse { status_code: 400, .. })
     ));
     let requests = server.captured();
-    assert_eq!(requests.len(), 4);
-    assert!(requests[3].path.ends_with("/discussions"));
-    assert!(requests.iter().all(|request| !request.path.ends_with("/notes")));
+    assert_eq!(requests.len(), 6);
+    assert_eq!(draft_post_count(&requests), 1);
+    assert!(deletions(&requests).is_empty());
+    assert_nothing_published(&requests);
 }
 
 #[tokio::test]
-async fn gitlab_review_body_failure_reports_partial_submission() {
-    let server = MockGitlab::new(vec![
+async fn gitlab_bulk_publish_failure_discards_every_staged_draft() {
+    let mut replies = staging_prefix();
+    replies.extend([
+        Reply::ok(json!({"id":11})),
+        Reply::ok(json!({"id":12})),
         Reply::ok(merge_request()),
-        Reply::ok(changed_files()),
-        Reply::ok(merge_request()),
-        Reply::ok(discussion()),
-        Reply::ok(merge_request()),
-        Reply { status: 400, body: json!({"message":"body rejected"}) },
+        Reply::ok(source_branch()),
+        Reply::rejected("publish rejected"),
+        Reply::ok(json!([{"id":11},{"id":12}])),
+        Reply::no_content(),
+        Reply::no_content(),
     ]);
+    let server = MockGitlab::new(replies);
     let (adapter, repository) = server.adapter();
     let result = submit_review(&adapter, true, &repository, submission()).await;
-    assert!(matches!(result, Err(Error::ReviewPartiallySubmitted { .. })));
+    assert!(matches!(&result, Err(Error::Dispatch { .. })), "{result:?}");
     let requests = server.captured();
-    assert_eq!(requests.len(), 6);
-    assert!(requests[5].path.ends_with("/notes"));
+    assert_eq!(requests.len(), 12);
+    assert!(requests[8].path.ends_with("/bulk_publish"));
+    let removed = deletions(&requests);
+    assert_eq!(removed.len(), 2);
+    assert!(removed[0].path.ends_with("/draft_notes/11"));
+    assert!(removed[1].path.ends_with("/draft_notes/12"));
+}
+
+#[tokio::test]
+async fn gitlab_stale_head_at_publish_time_discards_the_drafts_and_publishes_nothing() {
+    let mut replies = staging_prefix();
+    replies.extend([
+        Reply::ok(json!({"id":11})),
+        Reply::ok(json!({"id":12})),
+        Reply::ok(merge_request()),
+        Reply::ok(json!({"name":"topic","commit":{"id":START}})),
+        Reply::ok(json!([{"id":11},{"id":12}])),
+        Reply::no_content(),
+        Reply::no_content(),
+    ]);
+    let server = MockGitlab::new(replies);
+    let (adapter, repository) = server.adapter();
+    let result = submit_review(&adapter, true, &repository, submission()).await;
+    assert!(
+        matches!(&result, Err(Error::Validation { reason }) if reason.contains("review head changed")),
+        "{result:?}"
+    );
+    let requests = server.captured();
+    assert_eq!(requests.len(), 11);
+    assert_eq!(deletions(&requests).len(), 2);
+    assert_nothing_published(&requests);
+}
+
+#[tokio::test]
+async fn gitlab_approval_failure_after_a_published_review_reports_partial_submission() {
+    let mut replies = staging_prefix();
+    replies.extend([
+        Reply::ok(json!({"id":11})),
+        Reply::ok(merge_request()),
+        Reply::ok(source_branch()),
+        Reply::no_content(),
+        Reply::rejected("approval rejected"),
+    ]);
+    let server = MockGitlab::new(replies);
+    let (adapter, repository) = server.adapter();
+    let mut review = submission();
+    review.verdict = ReviewVerdict::Approved;
+    review.body.clear();
+    let result = submit_review(&adapter, true, &repository, review).await;
+    assert!(matches!(&result, Err(Error::ReviewPartiallySubmitted { .. })), "{result:?}");
+    let requests = server.captured();
+    assert_eq!(requests.len(), 9);
+    assert!(requests[7].path.ends_with("/bulk_publish"));
+    assert!(requests[8].path.ends_with("/merge_requests/7/approve"));
+}
+
+#[tokio::test]
+async fn gitlab_approval_is_the_only_write_of_a_comment_free_approved_review() {
+    let mut replies = verified_head();
+    replies.push(Reply::ok(approval()));
+    let server = MockGitlab::new(replies);
+    let (adapter, repository) = server.adapter();
+    let mut review = submission();
+    review.verdict = ReviewVerdict::Approved;
+    review.comments.clear();
+    review.body.clear();
+    let receipt = submit_review(&adapter, true, &repository, review).await.unwrap();
+    assert!(receipt.confirmed);
+    assert_eq!(receipt.receipt_id.as_deref(), Some("7"));
+    let requests = server.captured();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[2].path.ends_with("/merge_requests/7/approve"));
+    assert_eq!(draft_post_count(&requests), 0);
 }

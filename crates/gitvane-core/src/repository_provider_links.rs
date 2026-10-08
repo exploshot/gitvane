@@ -147,31 +147,29 @@ pub trait ReviewTabRepositoryAdmission {
         self.discover(repo_path, git_dir)
     }
 
-    #[expect(clippy::too_many_arguments, reason = "a link write carries its expected record")]
     fn persist<'a>(
         &'a self,
         store: &'a store::SqlStore,
         repository: store::RepositoryRecord,
         provider_repository: store::ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
-        host: String,
-        port: u16,
+        endpoint: ProviderEndpoint,
         updated_at: i64,
     ) -> ReviewFuture<'a, store::RepositoryProviderLinkOutcome, Error>;
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "link persistence validates separate repository and provider identities"
-)]
+pub struct ProviderEndpoint {
+    pub host: String,
+    pub port: u16,
+}
+
 pub async fn persist_review_tab_link(
     store: &store::SqlStore,
     admission: &impl ReviewTabRepositoryAdmission,
     repository: store::RepositoryRecord,
     provider_repository: store::ProviderRepositoryRecord,
     expected_link: Option<store::RepositoryProviderLinkRecord>,
-    host: &str,
-    port: u16,
+    endpoint: &ProviderEndpoint,
     updated_at: i64,
 ) -> Result<store::RepositoryProviderLinkOutcome, Error> {
     let _guard = store.lock_provider_repository(provider_repository.id.clone()).await?;
@@ -193,8 +191,8 @@ pub async fn persist_review_tab_link(
                 store,
                 admission,
                 &link,
-                host,
-                port,
+                &endpoint.host,
+                endpoint.port,
                 &provider_repository.full_path,
                 LinkInspection::Mutation,
             )
@@ -900,6 +898,29 @@ async fn local_repository_record(
     }
 }
 
+async fn persisted_link_remote_id(
+    store: &store::SqlStore,
+    canonical_git_dir: Option<&str>,
+    account_id: &store::RecordId,
+) -> Result<Option<String>, Error> {
+    let Some(canonical_git_dir) = canonical_git_dir else {
+        return Ok(None);
+    };
+    let local_directory = store::LocalDirectoryPath::parse(canonical_git_dir)?;
+    let Some(repository) = store.find_repository_by_canonical_git_dir(local_directory).await?
+    else {
+        return Ok(None);
+    };
+    let Some(link) = store.find_repository_provider_link_by_local_repository(repository.id).await?
+    else {
+        return Ok(None);
+    };
+    let linked = store.find_provider_repository(link.provider_repository_id).await?;
+    Ok(linked
+        .filter(|record| record.provider_account_id == *account_id)
+        .map(|record| record.remote_repository_id))
+}
+
 pub async fn resolve_forward_link(
     store: &store::SqlStore,
     discovery: RepositoryLinkDiscovery,
@@ -1009,8 +1030,10 @@ async fn resolve_forward_link_with_target(
             None => ForwardRepositoryLinkResolution::Resolved { repository: linked },
         }
     } else if cached_matches.is_empty() && candidates.len() == 1 {
-        let (_, linked) = candidates.remove(0);
-        ForwardRepositoryLinkResolution::Unverified { repository: linked }
+        let (account_id, linked) = candidates.remove(0);
+        let linked_remote_id =
+            persisted_link_remote_id(store, canonical_git_dir.as_deref(), &account_id).await?;
+        ForwardRepositoryLinkResolution::Unverified { repository: linked, linked_remote_id }
     } else if cached_matches.is_empty() {
         ForwardRepositoryLinkResolution::Ambiguous {
             candidates: candidates.into_iter().map(|(_, linked)| linked).collect(),
@@ -1356,8 +1379,7 @@ pub async fn resolve_review_tab_repository_impl(
                     repository.clone(),
                     provider_repository,
                     ungranted_link,
-                    account.host.as_str().to_string(),
-                    origin_port,
+                    ProviderEndpoint { host: account.host.as_str().to_string(), port: origin_port },
                     now_unix_seconds()?,
                 )
                 .await?;

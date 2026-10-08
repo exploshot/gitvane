@@ -725,31 +725,32 @@ pub async fn execute_guarded_mutation(
         scope,
         scheduler,
         admission,
-        operation,
-        job,
         gate,
-        environment,
-        None,
+        AdmittedMutationRequest { operation, job, environment, submodule_source: None },
         || Ok(()),
     )
     .await
 }
 
-#[expect(clippy::too_many_arguments, reason = "the host states its git environment policy")]
+pub struct AdmittedMutationRequest {
+    pub operation: MutationOperation,
+    pub job: Option<JobId>,
+    pub environment: GitEnvironmentPolicy,
+    pub submodule_source: Option<String>,
+}
+
 pub async fn execute_admitted_guarded_mutation<F>(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
     admission: Arc<RepositoryAdmission>,
-    operation: MutationOperation,
-    job: Option<JobId>,
     gate: Arc<dyn MutationAdmission>,
-    environment: GitEnvironmentPolicy,
-    submodule_source: Option<String>,
+    request: AdmittedMutationRequest,
     external_checkpoint: F,
 ) -> Result<MutationResult, Error>
 where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
 {
+    let AdmittedMutationRequest { operation, job, environment, submodule_source } = request;
     let common = admission.common().to_path_buf();
     let interruption = if matches!(&operation, MutationOperation::PurgeHistory { .. }) {
         MutationInterruption::ResumableAtSafePoint

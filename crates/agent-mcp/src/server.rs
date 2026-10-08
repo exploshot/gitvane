@@ -20,7 +20,8 @@ use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_bus::BusMcpTool;
 use shared_types::agent_tooling::{
     GitVaneTool, MAX_TOOL_CALL_ELAPSED_MS, MAX_TOOL_IDENTIFIER_BYTES, MAX_TOOL_PAYLOAD_BYTES,
-    RunToolGrant, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolDecision, ToolDecisionSource,
+    RunToolGrant, ToolCallInput, ToolCallOutput, ToolCallRecord, ToolCallRecordInput, ToolDecision,
+    ToolDecisionSource,
 };
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::borrow::Cow;
@@ -724,17 +725,17 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
     }
 
     async fn audit_attempt(&self, name: &str, raw: &[u8]) -> Result<()> {
-        let attempt = ToolCallRecord::new(
-            self.grant.run_id(),
-            self.fence.get(),
-            self.next_sequence()?,
-            HOST_TOOL_SERVER.to_owned(),
-            name.to_owned(),
-            ToolDecision::Attempted,
-            format!("{:x}", Sha256::digest(raw)),
-            None,
-            INITIAL_AUDIT_ELAPSED_MS,
-        )?;
+        let attempt = ToolCallRecord::new(ToolCallRecordInput {
+            run_id: self.grant.run_id(),
+            fence: self.fence.get(),
+            sequence: self.next_sequence()?,
+            server: HOST_TOOL_SERVER.to_owned(),
+            tool: name.to_owned(),
+            decision: ToolDecision::Attempted,
+            argument_sha256: format!("{:x}", Sha256::digest(raw)),
+            result_sha256: None,
+            elapsed_ms: INITIAL_AUDIT_ELAPSED_MS,
+        })?;
         self.audit.append(&attempt).await
     }
 
@@ -818,17 +819,17 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
         let elapsed_ms = u64::try_from(start.elapsed().as_millis())
             .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
-        let record = ToolCallRecord::new(
-            self.grant.run_id(),
-            self.fence.get(),
+        let record = ToolCallRecord::new(ToolCallRecordInput {
+            run_id: self.grant.run_id(),
+            fence: self.fence.get(),
             sequence,
-            HOST_TOOL_SERVER.to_owned(),
-            name.to_owned(),
+            server: HOST_TOOL_SERVER.to_owned(),
+            tool: name.to_owned(),
             decision,
-            format!("{:x}", Sha256::digest(raw)),
-            Some(format!("{:x}", Sha256::digest(&result_bytes))),
+            argument_sha256: format!("{:x}", Sha256::digest(raw)),
+            result_sha256: Some(format!("{:x}", Sha256::digest(&result_bytes))),
             elapsed_ms,
-        )?;
+        })?;
         self.audit.append(&record).await?;
         Ok(result)
     }
@@ -845,17 +846,17 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let elapsed_ms = u64::try_from(start.elapsed().as_millis())
             .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?
             .min(MAX_TOOL_CALL_ELAPSED_MS);
-        let record = ToolCallRecord::new(
-            self.grant.run_id(),
-            self.fence.get(),
+        let record = ToolCallRecord::new(ToolCallRecordInput {
+            run_id: self.grant.run_id(),
+            fence: self.fence.get(),
             sequence,
-            HOST_TOOL_SERVER.to_owned(),
-            name.to_owned(),
+            server: HOST_TOOL_SERVER.to_owned(),
+            tool: name.to_owned(),
             decision,
-            digest.to_owned(),
-            Some(format!("{:x}", Sha256::digest(error.to_string().as_bytes()))),
+            argument_sha256: digest.to_owned(),
+            result_sha256: Some(format!("{:x}", Sha256::digest(error.to_string().as_bytes()))),
             elapsed_ms,
-        )?;
+        })?;
         self.audit.append(&record).await
     }
 
@@ -877,17 +878,17 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let outcome_sequence = self.next_sequence()?;
         let attempt_elapsed_ms = u64::try_from(start.elapsed().as_millis())
             .map_err(|_| rejected(AgentToolingRejection::LimitExceeded))?;
-        let attempt = ToolCallRecord::new(
-            self.grant.run_id(),
-            self.fence.get(),
+        let attempt = ToolCallRecord::new(ToolCallRecordInput {
+            run_id: self.grant.run_id(),
+            fence: self.fence.get(),
             sequence,
-            HOST_TOOL_SERVER.to_owned(),
-            audit_name.to_owned(),
-            ToolDecision::Attempted,
-            digest.clone(),
-            None,
-            attempt_elapsed_ms,
-        )?;
+            server: HOST_TOOL_SERVER.to_owned(),
+            tool: audit_name.to_owned(),
+            decision: ToolDecision::Attempted,
+            argument_sha256: digest.clone(),
+            result_sha256: None,
+            elapsed_ms: attempt_elapsed_ms,
+        })?;
         self.audit.append(&attempt).await?;
         let mut failed_decision = ToolDecision::AuthorizationFailed;
         let outcome: Result<(ToolDecision, CallToolResult)> = async {
@@ -1041,17 +1042,17 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                 return Err(error);
             }
         };
-        let record = ToolCallRecord::new(
-            self.grant.run_id(),
-            self.fence.get(),
-            outcome_sequence,
-            HOST_TOOL_SERVER.to_owned(),
-            audit_name.to_owned(),
+        let record = ToolCallRecord::new(ToolCallRecordInput {
+            run_id: self.grant.run_id(),
+            fence: self.fence.get(),
+            sequence: outcome_sequence,
+            server: HOST_TOOL_SERVER.to_owned(),
+            tool: audit_name.to_owned(),
             decision,
-            digest,
-            Some(result_digest),
+            argument_sha256: digest,
+            result_sha256: Some(result_digest),
             elapsed_ms,
-        )?;
+        })?;
         self.audit.append(&record).await?;
         Ok(result)
     }

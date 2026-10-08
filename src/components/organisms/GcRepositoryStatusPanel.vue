@@ -152,6 +152,7 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
             v-for="row in rowsForGroup(group)"
             :key="row.key"
             as="li"
+            :label="row.entry.path"
             :actions="fileActions(row.group, row.entry.path)"
             @select="chooseFileAction($event, row.entry.path, row.group)"
             @keydown="onFileShortcut($event, row.entry.path, row.group)"

@@ -261,6 +261,76 @@
   line-height: var(--gc-line-body);
 }
 
+:root[data-gc-theme='light'] {
+  --gc-bg: #f5f6f8;
+  --gc-panel: #ffffff;
+  --gc-elev: #f0f1f4;
+  --gc-elev2: #e8eaf0;
+  --gc-bd: #d6d9e0;
+  --gc-bd2: #e3e5ea;
+  --gc-tx: #20232b;
+  --gc-tx2: #555d6b;
+  --gc-tx3: #6b7381;
+  --gc-ac: #6554d9;
+  --gc-ac2: #5948c8;
+  --gc-acbg: rgba(101,84,217,0.12);
+  --gc-green: #218739;
+  --gc-red: #c9362b;
+  --gc-amber: #9c6900;
+  --gc-blue: #2367c9;
+  --gc-teal: #087f73;
+  --gc-pink: #c13e83;
+  --gc-rail: #eceef2;
+  --gc-topbar: #f0f1f4;
+  --gc-scrim: rgba(24,27,34,0.36);
+  --gc-shadow: rgba(22,27,39,0.16);
+  --gc-scrollbar: #b8bdc8;
+  --gc-scrollbar-hover: #969dab;
+  --gc-scrollbar-active: #747c8c;
+  --gc-agent-feature: #6845c4;
+  --gc-agent-reviewer: #28744a;
+  --gc-agent-conflict: #98551f;
+  --gc-running: rgba(156,105,0,0.12);
+  --gc-passed: rgba(33,135,57,0.12);
+  --gc-failed: rgba(201,54,43,0.1);
+  --gc-repo-card-border: rgba(101,84,217,0.4);
+  --gc-dispatch-border: rgba(101,84,217,0.28);
+  --gc-dispatch-button-border: rgba(101,84,217,0.45);
+  --gc-ref-green: rgba(33,135,57,0.12);
+  --gc-ref-green-edge: rgba(33,135,57,0.28);
+  --gc-ref-teal: rgba(8,127,115,0.12);
+  --gc-ref-teal-edge: rgba(8,127,115,0.3);
+  --gc-ref-accent: rgba(101,84,217,0.12);
+  --gc-ref-accent-edge: rgba(101,84,217,0.3);
+  --gc-ref-blue: rgba(35,103,201,0.1);
+  --gc-ref-blue-edge: rgba(35,103,201,0.3);
+  --gc-ref-pink: rgba(193,62,131,0.1);
+  --gc-ref-pink-edge: rgba(193,62,131,0.3);
+  --gc-ref-amber: rgba(156,105,0,0.1);
+  --gc-ref-amber-edge: rgba(156,105,0,0.28);
+  --gc-branch-current: rgba(8,127,115,0.06);
+  --gc-diff-surface: #ffffff;
+  --gc-diff-hunk: #316db8;
+  --gc-diff-hunk-bg: rgba(35,103,201,0.06);
+  --gc-diff-deletion: #a93630;
+  --gc-diff-deletion-bg: rgba(201,54,43,0.09);
+  --gc-diff-addition: #28763a;
+  --gc-diff-addition-bg: rgba(33,135,57,0.09);
+  --gc-review-primary: #8b5b00;
+  --gc-review-primary-bg: rgba(156,105,0,0.12);
+  --gc-review-secondary-bg: rgba(35,103,201,0.1);
+  --gc-review-node-shadow: 0 1px 2px rgba(22,27,39,0.1);
+  --gc-review-node-shadow-lift: 0 6px 18px rgba(22,27,39,0.16);
+}
+
+:root[data-gc-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-gc-theme='dark'] {
+  color-scheme: dark;
+}
+
 [data-gc-density='compact'] {
   --gc-shell-topbar-gap: var(--gc-size-7);
   --gc-shell-topbar-padding-x: var(--gc-size-16);

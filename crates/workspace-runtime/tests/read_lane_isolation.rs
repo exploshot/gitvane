@@ -174,10 +174,12 @@ async fn explicit_background_lane_admits_bulk_and_graph_reads_while_interactive_
                 &scheduler,
                 services.clone(),
                 path.clone(),
-                operation,
-                None,
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
-                JobLane::Background,
+                workspace_runtime::reads::LaneReadRequest {
+                    operation,
+                    job: None,
+                    environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    lane: JobLane::Background,
+                },
             ),
         )
         .await;
@@ -230,10 +232,12 @@ async fn admitted_remote_reads_use_the_requested_background_lane() {
                 ),
                 &scheduler,
                 services.clone(),
-                operation,
-                None,
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
-                JobLane::Background,
+                workspace_runtime::reads::LaneReadRequest {
+                    operation,
+                    job: None,
+                    environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    lane: JobLane::Background,
+                },
                 || Ok(()),
             ),
         )

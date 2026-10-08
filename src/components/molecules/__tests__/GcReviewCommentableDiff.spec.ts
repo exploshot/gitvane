@@ -95,7 +95,7 @@ describe('GcReviewCommentableDiff session comments', () => {
 
   it('opens below the selected line and keeps the saved comment across a remount', async () => {
     const wrapper = mountDiff()
-    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 7)}"]`)
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 7, 'src/example.ts')}"]`)
     expect(trigger.attributes('disabled')).toBeUndefined()
 
     await trigger.trigger('click')
@@ -120,19 +120,19 @@ describe('GcReviewCommentableDiff session comments', () => {
 
   it('restores unsaved anchored text after remount and clears it on submit or discard', async () => {
     const wrapper = mountDiff()
-    await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 7)}"]`).trigger('click')
+    await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 7, 'src/example.ts')}"]`).trigger('click')
     await wrapper.get('textarea').setValue('Unsaved finding')
     expect(useReviewDraftsStore().composerBody(TAB_ID, BASE_OID, HEAD_OID, 'src/example.ts', 'new', 7)).toBe('Unsaved finding')
     wrapper.unmount()
 
     const remounted = mountDiff()
-    await remounted.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 7)}"]`).trigger('click')
+    await remounted.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 7, 'src/example.ts')}"]`).trigger('click')
     expect((remounted.get('textarea').element as HTMLTextAreaElement).value).toBe('Unsaved finding')
     await remounted.findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.addComment)!.trigger('click')
     await flushPromises()
     expect(useReviewDraftsStore().composerBody(TAB_ID, BASE_OID, HEAD_OID, 'src/example.ts', 'new', 7)).toBe('')
 
-    await remounted.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 7)}"]`).trigger('click')
+    await remounted.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 7, 'src/example.ts')}"]`).trigger('click')
     expect((remounted.get('textarea').element as HTMLTextAreaElement).value).toBe('')
     await remounted.get('textarea').setValue('Discard this')
     await remounted.get('[data-ui="pr-comment-composer"]').findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.cancel)!.trigger('click')
@@ -145,12 +145,12 @@ describe('GcReviewCommentableDiff session comments', () => {
 
   it('shows the discard confirmation for unsaved text restored after a remount', async () => {
     const wrapper = mountDiff()
-    await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 7)}"]`).trigger('click')
+    await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 7, 'src/example.ts')}"]`).trigger('click')
     await wrapper.get('textarea').setValue('Restored but unsaved')
     wrapper.unmount()
 
     const remounted = mountDiff()
-    await remounted.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 7)}"]`).trigger('click')
+    await remounted.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 7, 'src/example.ts')}"]`).trigger('click')
     expect((remounted.get('textarea').element as HTMLTextAreaElement).value).toBe('Restored but unsaved')
     await remounted.get('[data-ui="pr-comment-composer"]').findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.cancel)!.trigger('click')
     const confirm = remounted.get('[role="alertdialog"]')
@@ -167,7 +167,7 @@ describe('GcReviewCommentableDiff session comments', () => {
 
   it('keeps the original text after cancelling an edit and does not leak it into the next edit', async () => {
     const wrapper = mountDiff()
-    await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 7)}"]`).trigger('click')
+    await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 7, 'src/example.ts')}"]`).trigger('click')
     await wrapper.get('textarea').setValue('Original text')
     await wrapper.findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.addComment)!.trigger('click')
     await flushPromises()
@@ -188,7 +188,7 @@ describe('GcReviewCommentableDiff session comments', () => {
 
   it('labels the draft remove button distinctly from the composer cancel action', async () => {
     const wrapper = mountDiff()
-    await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 7)}"]`).trigger('click')
+    await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 7, 'src/example.ts')}"]`).trigger('click')
     await wrapper.get('textarea').setValue('Pending note')
     await wrapper.findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.addComment)!.trigger('click')
     await flushPromises()
@@ -199,5 +199,16 @@ describe('GcReviewCommentableDiff session comments', () => {
     await removeButton!.trigger('click')
     await flushPromises()
     expect(useReviewDraftsStore().records[TAB_ID]?.sessionDraft?.comments).toHaveLength(0)
+  })
+
+  it('NGG-1667 keeps a blocked comment button focusable and explains why it is blocked', async () => {
+    useReviewDraftsStore().records[TAB_ID]!.syncState = 'resolving'
+    const wrapper = mountDiff()
+    const button = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentInFile('new', 7, 'src/example.ts')}"]`)
+    expect(button.attributes('aria-disabled')).toBe('true')
+    expect(button.attributes('disabled')).toBeUndefined()
+    expect(button.attributes('title')).toBe(REVIEW_DRAFT_COPY.resolvingTitle)
+    await button.trigger('click')
+    expect(wrapper.find('[data-ui="pr-comment-composer"]').exists()).toBe(false)
   })
 })

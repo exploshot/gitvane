@@ -144,7 +144,7 @@ describe('GcGlobalSearch', () => {
     expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
   })
 
-  it('activates the focused result on Enter when another result is active', async () => {
+  it('activates the arrowed result on Enter when another result was active first', async () => {
     const repository = useRepositoryStore()
     repository.$patch({ repoPath: '/repo', branches: [main, topic], commitGraph: [], indexedCommits: [] })
     const wrapper = mountSearch()
@@ -152,15 +152,46 @@ describe('GcGlobalSearch', () => {
     const results = wrapper.findAll('[data-ui="global-search.result"]')
     expect(results).toHaveLength(2)
     expect(results[0]?.attributes('aria-selected')).toBe('true')
-    const focusedResult = results[1]
-    const button = focusedResult?.element as HTMLButtonElement
-    button.focus()
-    expect(document.activeElement).toBe(button)
+    expect(results[1]?.attributes('aria-selected')).toBe('false')
 
-    await focusedResult?.trigger('keydown', { key: 'Enter' })
+    await wrapper.get('[data-ui="global-search.body"]').trigger('keydown', { key: 'ArrowDown' })
+    expect(results[1]?.attributes('aria-selected')).toBe('true')
+    await wrapper.get('[data-ui="global-search.body"]').trigger('keydown', { key: 'Enter' })
 
     expect(repository.selectedSha).toBe(topic.targetSha)
     expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+  })
+
+  it('NGG-1660 exposes the combobox and listbox pattern with the active option announced', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: '/repo', branches: [main, topic], commitGraph: [], indexedCommits: [] })
+    const wrapper = mountSearch()
+    await open(wrapper)
+    const input = wrapper.get('[data-ui="global-search.input"]')
+    const listbox = wrapper.get('[role="listbox"]')
+    const options = wrapper.findAll('[role="option"]')
+    expect(options.length).toBeGreaterThan(1)
+    expect(options).toHaveLength(wrapper.findAll('[data-ui="global-search.result"]').length)
+    expect(wrapper.findAll('button[aria-selected]')).toHaveLength(0)
+    expect(input.attributes('role')).toBe('combobox')
+    expect(input.attributes('aria-expanded')).toBe('true')
+    expect(input.attributes('aria-autocomplete')).toBe('list')
+    expect(input.attributes('aria-controls')).toBe(listbox.attributes('id'))
+    expect(new Set(options.map((option) => option.attributes('id'))).size).toBe(options.length)
+    expect(input.attributes('aria-activedescendant')).toBe(options[0]?.attributes('id'))
+    await wrapper.get('[data-ui="global-search.body"]').trigger('keydown', { key: 'ArrowDown' })
+    expect(input.attributes('aria-activedescendant')).toBe(options[1]?.attributes('id'))
+    expect(options[1]?.attributes('aria-selected')).toBe('true')
+  })
+
+  it('NGG-1660 collapses the combobox when nothing matches', async () => {
+    const wrapper = mountSearch()
+    await open(wrapper)
+    const input = wrapper.get('[data-ui="global-search.input"]')
+    expect(input.attributes('aria-expanded')).toBe('false')
+    expect(input.attributes('aria-controls')).toBeUndefined()
+    expect(input.attributes('aria-activedescendant')).toBeUndefined()
+    expect(wrapper.find('[role="listbox"]').exists()).toBe(false)
   })
 
   it.each(['settings', 'home', 'review'] as const)(

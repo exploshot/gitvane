@@ -1994,8 +1994,10 @@ async fn launch_uses_created_worktree_bytes_after_source_executable_changes() {
     let admission = fixture
         .services
         .guest_mcp_admission_for_test(
-            AgentRunId::generate().expect("run ID"),
-            RunKind::Reviewer,
+            workspace_runtime::agent_runs::GuestMcpRun {
+                run_id: AgentRunId::generate().expect("run ID"),
+                run_kind: RunKind::Reviewer,
+            },
             identity.as_str(),
             source_path,
             &run_path,
@@ -2020,8 +2022,7 @@ async fn inbox_only_launch_registers_a_host_grant_without_optional_servers() {
     let run_id = AgentRunId::generate().expect("run ID");
     let admitted = services
         .guest_mcp_admission_for_test(
-            run_id,
-            RunKind::Reviewer,
+            workspace_runtime::agent_runs::GuestMcpRun { run_id, run_kind: RunKind::Reviewer },
             identity.as_str(),
             source_path,
             &fixture.path,
@@ -3480,8 +3481,7 @@ async fn activated_launch_registers_its_grant_with_the_host() {
     let run_id = AgentRunId::generate().expect("run ID");
     let admission = services
         .guest_mcp_admission_for_test(
-            run_id,
-            RunKind::Reviewer,
+            workspace_runtime::agent_runs::GuestMcpRun { run_id, run_kind: RunKind::Reviewer },
             identity.as_str(),
             source_path,
             &fixture.path,

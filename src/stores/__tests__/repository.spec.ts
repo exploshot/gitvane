@@ -71,8 +71,7 @@ describe('useRepositoryStore', () => {
     expect(tasks.tasks.some(item => item.id === task?.id)).toBe(true)
     finishGraph({ status: 'ok', data: graphData([makeCommit('c1')]) })
     await load
-    expect(settle).toHaveBeenCalledTimes(1)
-    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(settle.mock.calls.filter(([id]) => id === task?.id)).toHaveLength(1)
     expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
   })
 
@@ -157,7 +156,7 @@ describe('useRepositoryStore', () => {
     expect(store.loadChangeToken).toBeNull()
   })
 
-  it('observes the change token seed before starting repository reads, and never reads for a load superseded while the seed was pending', async () => {
+  it('starts repository reads without waiting for the change token seed and ignores a superseded seed', async () => {
     let resolveSeedA!: (value: string | null) => void
     const seedA = new Promise<string | null>((resolve) => { resolveSeedA = resolve })
     fetchRepositoryChangeTokenSeed.mockReturnValueOnce(seedA)
@@ -170,7 +169,7 @@ describe('useRepositoryStore', () => {
     await Promise.resolve()
 
     expect(fetchRepositoryChangeTokenSeed).toHaveBeenCalledWith('/repo-a')
-    expect(fetchCommitGraph).not.toHaveBeenCalledWith('/repo-a', null)
+    expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-a', null)
 
     const loadB = store.loadRepository('/repo-b')
     await loadB
@@ -178,12 +177,13 @@ describe('useRepositoryStore', () => {
     expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-b', null)
     expect(store.repoPath).toBe('/repo-b')
 
-    resolveSeedA(TOKEN)
     await loadA
+    resolveSeedA(TOKEN)
+    await Promise.resolve()
 
-    expect(fetchCommitGraph).not.toHaveBeenCalledWith('/repo-a', null)
     expect(store.repoPath).toBe('/repo-b')
     expect(store.loadState).toBe('ready')
+    expect(store.loadChangeToken).toBe(TOKEN)
   })
 
   it.each(['success', 'graph error', 'branches error', 'status error', 'invalid data', 'rejection'] as const)(

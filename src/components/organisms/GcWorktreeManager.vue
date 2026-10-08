@@ -240,7 +240,7 @@ function requestBreakLease(leaseId: string): void {
           <GcButton :disabled="busy || !canPrune" @click="store.requestWorktreePrune()">{{ WORKTREE_COPY.prune }}</GcButton>
           <p v-if="worktreeRows.length === 0" class="text-tx3">{{ WORKTREE_COPY.empty }}</p>
           <ul v-else class="flex flex-col gap-gc-12">
-            <GcContextMenu v-for="entry in rowsWithLease" :key="entry.row.worktree.path" as="li"
+            <GcContextMenu v-for="entry in rowsWithLease" :key="entry.row.worktree.path" as="li" :label="entry.row.worktree.path"
               :actions="worktreeActions(entry.row, entry.blockedReason)" @select="chooseWorktreeAction($event, entry.row)">
               <div
                 :data-worktree-path="entry.row.worktree.path"

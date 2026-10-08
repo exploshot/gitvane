@@ -10,7 +10,7 @@ const commands = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
-const compactSettings = { general: { restoreSessionOnLaunch: true }, appearance: { density: 'compact' as const } }
+const compactSettings = { general: { restoreSessionOnLaunch: true }, appearance: { density: 'compact' as const, theme: 'system' as const } }
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -29,6 +29,50 @@ describe('settings store', () => {
     expect(settings.density).toBe('compact')
     expect(settings.restoreSessionOnLaunch).toBe(true)
     expect(document.documentElement.dataset.gcDensity).toBe('compact')
+    expect(settings.theme).toBe('system')
+    expect(document.documentElement.dataset.gcThemePreference).toBe('system')
+  })
+
+  it('persists a theme change and updates the document attribute', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    expect(await settings.setTheme('light')).toBe(true)
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({
+      ...compactSettings,
+      appearance: { density: 'compact', theme: 'light' },
+    })
+    expect(settings.theme).toBe('light')
+    expect(document.documentElement.dataset.gcTheme).toBe('light')
+  })
+
+  it('tracks system color preference changes while System is selected', async () => {
+    const previous = Object.getOwnPropertyDescriptor(window, 'matchMedia')
+    let listener: ((event: MediaQueryListEvent) => void) | undefined
+    let matches = true
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: () => ({
+        get matches() { return matches },
+        addEventListener: (_type: string, callback: EventListenerOrEventListenerObject) => {
+          if (typeof callback === 'function') listener = callback as (event: MediaQueryListEvent) => void
+        },
+      }),
+    })
+    try {
+      const settings = useSettingsStore()
+      await settings.load()
+      expect(document.documentElement.dataset.gcTheme).toBe('light')
+      matches = false
+      listener?.({ matches } as MediaQueryListEvent)
+      expect(document.documentElement.dataset.gcTheme).toBe('dark')
+      await settings.setTheme('dark')
+      matches = true
+      listener?.({ matches } as MediaQueryListEvent)
+      expect(document.documentElement.dataset.gcTheme).toBe('dark')
+    } finally {
+      if (previous === undefined) delete (window as Partial<Window>).matchMedia
+      else Object.defineProperty(window, 'matchMedia', previous)
+    }
   })
 
   it('shares the result of a concurrent initial load', async () => {
@@ -50,7 +94,7 @@ describe('settings store', () => {
     const settings = useSettingsStore()
     await settings.load()
     expect(await settings.setDensity('comfortable')).toBe(true)
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...compactSettings, appearance: { density: 'comfortable' } })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...compactSettings, appearance: { density: 'comfortable', theme: 'system' } })
     expect(settings.error).toBeNull()
   })
 
@@ -240,10 +284,10 @@ describe('settings store', () => {
 
     expect([first, second]).toEqual([true, true])
     expect(writes).toEqual([
-      { general: { restoreSessionOnLaunch: true }, appearance: { density: 'comfortable' } },
-      { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } },
+      { ...compactSettings, appearance: { density: 'comfortable', theme: 'system' } },
+      { ...compactSettings, general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system' } },
     ])
-    expect(settings.settings).toEqual({ general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } })
+    expect(settings.settings).toEqual({ ...compactSettings, general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system' } })
   })
 
   it('does not roll a failed write back over a newer settled value', async () => {

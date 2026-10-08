@@ -41,6 +41,14 @@ fn map_core_error(error: Error) -> IpcError {
     map_unavailable(IpcError::from(error))
 }
 
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictAgentTargetRequest {
+    pub repo_path: String,
+    pub operation_id: String,
+    pub branch_name: String,
+}
+
 pub async fn conflict_agent_identity(repo_path: String) -> Result<PathBuf, IpcError> {
     let repository =
         dispatch::admit_conflict_agent_repository(repo_path).await.map_err(map_unavailable)?;
@@ -97,11 +105,8 @@ pub async fn get_conflict_agent_bundle(
 
 #[tauri::command]
 #[specta::specta]
-#[expect(clippy::too_many_arguments, reason = "Tauri injects native window and services")]
 pub async fn dispatch_conflict_agent(
-    repo_path: String,
-    operation_id: String,
-    branch_name: String,
+    target: ConflictAgentTargetRequest,
     account_id: String,
     model_id: String,
     window: tauri::Window,
@@ -109,6 +114,7 @@ pub async fn dispatch_conflict_agent(
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
 ) -> Result<AgentRun, IpcError> {
+    let ConflictAgentTargetRequest { repo_path, operation_id, branch_name } = target;
     if !local_repository(&repo_path) || !local_window(&window, windows.inner()) {
         return Err(IpcError::from(unavailable()));
     }
@@ -128,11 +134,8 @@ pub async fn dispatch_conflict_agent(
 
 #[tauri::command]
 #[specta::specta]
-#[expect(clippy::too_many_arguments, reason = "Tauri injects native window and services")]
 pub async fn get_conflict_agent_proposal(
-    repo_path: String,
-    operation_id: String,
-    branch_name: String,
+    target: ConflictAgentTargetRequest,
     run_id: AgentRunId,
     window: tauri::Window,
     windows: State<'_, RemoteWindowRegistry>,
@@ -140,6 +143,7 @@ pub async fn get_conflict_agent_proposal(
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
 ) -> Result<ConflictAgentProposal, IpcError> {
+    let ConflictAgentTargetRequest { repo_path, operation_id, branch_name } = target;
     if !local_repository(&repo_path) || !local_window(&window, windows.inner()) {
         return Err(IpcError::from(unavailable()));
     }
@@ -211,17 +215,15 @@ pub async fn discard_conflict_agent_proposal(
 
 #[tauri::command]
 #[specta::specta]
-#[expect(clippy::too_many_arguments, reason = "Tauri injects native window and store")]
 pub async fn accept_conflict_agent_proposal(
-    repo_path: String,
-    operation_id: String,
-    branch_name: String,
+    target: ConflictAgentTargetRequest,
     run_id: AgentRunId,
     accepted: bool,
     window: tauri::Window,
     windows: State<'_, RemoteWindowRegistry>,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<(), IpcError> {
+    let ConflictAgentTargetRequest { repo_path, operation_id, branch_name } = target;
     if !local_repository(&repo_path) || !local_window(&window, windows.inner()) {
         return Err(IpcError::from(unavailable()));
     }

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::WorkspaceReview;
+use crate::provider::ProviderRepository;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -27,13 +28,42 @@ pub enum ForwardRepositoryLinkResolution {
     NoRemote,
     UnrecognizedRemotes,
     UnconnectedHost,
-    Ambiguous { candidates: Vec<LinkedProviderRepository> },
-    Resolved { repository: LinkedProviderRepository },
-    AlreadyLinkedElsewhere { repository: LinkedProviderRepository },
-    ProviderRepositoryAlreadyLinked { repository: LinkedProviderRepository },
+    Ambiguous {
+        candidates: Vec<LinkedProviderRepository>,
+    },
+    Resolved {
+        repository: LinkedProviderRepository,
+    },
+    AlreadyLinkedElsewhere {
+        repository: LinkedProviderRepository,
+    },
+    ProviderRepositoryAlreadyLinked {
+        repository: LinkedProviderRepository,
+    },
     // see NGG-347: single candidate with no cached provider-repository row to
     // confirm it; refuses to resolve rather than trust an unverified folding.
-    Unverified { repository: LinkedProviderRepository },
+    Unverified {
+        repository: LinkedProviderRepository,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[specta(optional)]
+        linked_remote_id: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StaleRemoteUrl {
+    pub remote_full_path: String,
+    pub current_full_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MappedProviderRepository {
+    pub repository: ProviderRepository,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub stale_remote_url: Option<StaleRemoteUrl>,
 }
 
 // see NGG-344: the failures travel with every resolution, success included, so

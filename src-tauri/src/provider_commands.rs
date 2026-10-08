@@ -12,8 +12,8 @@ use providers::contract::dto as domain;
 use providers::oauth::secret::OAuthCredentialStore;
 use providers::transport::HttpTransport;
 use shared_errors::Error;
-use shared_types::ResolveRemoteBranchReviewRequest;
 use shared_types::provider::*;
+use shared_types::{MappedProviderRepository, ResolveRemoteBranchReviewRequest};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::error::IpcError;
@@ -244,6 +244,30 @@ pub async fn map_provider_repository(
     core::map_provider_repository_impl(&**state, connection_id, full_path)
         .await
         .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn map_linked_provider_repository(
+    state: State<'_, Arc<ProviderService>>,
+    sql: State<'_, Arc<store::SqlStore>>,
+    connection_id: String,
+    provider_account_id: String,
+    full_path: String,
+    linked_remote_id: Option<String>,
+) -> Result<MappedProviderRepository, IpcError> {
+    core::map_linked_provider_repository_impl(
+        &**state,
+        &**sql,
+        core::LinkedRepositoryRequest {
+            connection_id,
+            provider_account_id,
+            full_path,
+            linked_remote_id,
+        },
+    )
+    .await
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]

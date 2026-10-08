@@ -6,7 +6,9 @@ use super::routing::{
     reserve_local,
 };
 use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
-use super::tests::{Handler, ServiceFixture, service_connector_with, service_window};
+use super::tests::{
+    Handler, ServiceFixture, isolated_arc_registry, service_connector_with, service_window,
+};
 use super::*;
 use crate::ipc::dispatch::{
     run_repository_mutation, run_repository_read, run_repository_read_in_lane,
@@ -639,10 +641,11 @@ struct Harness {
     scripts: Vec<Scripted>,
     fixtures: Vec<ServiceFixture>,
     release: Arc<Notify>,
+    _app_data: tempfile::TempDir,
 }
 impl Harness {
     async fn new(sessions: usize) -> Self {
-        let registry = Arc::new(RemoteConnections::default());
+        let (app_data, registry) = isolated_arc_registry();
         let release = Arc::new(Notify::new());
         let scripts: Vec<Scripted> = (0..sessions).map(|_| Scripted::default()).collect();
         assert_eq!(scripts.len(), sessions);
@@ -663,7 +666,17 @@ impl Harness {
         let windows = RemoteWindowRegistry::default();
         let main = register(&service, &windows, MAIN).await;
         let endpoint = connect(&service, &main, &release).await;
-        Self { registry, service, windows, main, endpoint, scripts, fixtures, release }
+        Self {
+            registry,
+            service,
+            windows,
+            main,
+            endpoint,
+            scripts,
+            fixtures,
+            release,
+            _app_data: app_data,
+        }
     }
     fn route<'a>(&'a self, label: &'a str) -> Option<RemoteRoute<'a>> {
         Some(RemoteRoute::labelled(label, &self.service, &self.windows))
@@ -1627,7 +1640,10 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("rate_limited", IpcErrorCode::Provider),
         ("provider_response", IpcErrorCode::Provider),
         ("provider_refused", IpcErrorCode::Provider),
+        ("provider_not_found", IpcErrorCode::Provider),
+        ("provider_version_below_minimum", IpcErrorCode::Provider),
         ("provider_response_field", IpcErrorCode::Provider),
+        ("provider_repository_identity_changed", IpcErrorCode::Provider),
         ("provider_repository_not_admitted", IpcErrorCode::RepositoryNotInSession),
         ("provider_account_in_use", IpcErrorCode::AccountRegistry),
         ("provider", IpcErrorCode::Provider),
@@ -1765,6 +1781,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("history_purge_plan_changed", IpcErrorCode::HistoryPurgePlanChanged),
         ("history_purge_malformed_remote_ref", IpcErrorCode::HistoryPurgeMalformedRemoteRef),
         ("review_partially_submitted", IpcErrorCode::ReviewPartiallySubmitted),
+        ("review_draft_cleanup_incomplete", IpcErrorCode::ReviewPartiallySubmitted),
         ("branch_removal_backup_ref_malformed", IpcErrorCode::BranchRemovalBackupRefMalformed),
         ("worktree_rollback_failed", IpcErrorCode::WorktreeRollbackFailed),
         ("local_check_cleanup_failed", IpcErrorCode::Worktree),

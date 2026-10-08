@@ -143,9 +143,9 @@ pub use pull_request_ipc::{
 };
 pub use review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
-    ReconcileReviewDraftAnchorsResponse, ReviewDraftDto, ReviewDraftStateDto,
-    ReviewDraftVerdictDto, SaveReviewDraftRequest, SubmitReviewDraftReceipt,
-    SubmitReviewDraftRequest,
+    ReconcileReviewDraftAnchorsResponse, ReconcileReviewDraftSubmissionOutcome, ReviewDraftDto,
+    ReviewDraftReconciliationStatus, ReviewDraftStateDto, ReviewDraftVerdictDto,
+    SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
 pub use saved_pr_view_ipc::{
     SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT, SavedPrViewDto, SavedPrViewInput,
@@ -304,9 +304,9 @@ pub use branch_integration::{
 };
 
 pub use durable::{
-    AppSettings, AppearanceSettings, ApplicationIdentity, BranchIntegrationDefault,
-    BranchIntegrationSettings, GeneralSettings, StoreIdentity, SurfaceDensity, WorkspaceReview,
-    WorkspaceSession, WorkspaceTab,
+    AppSettings, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
+    BranchIntegrationDefault, BranchIntegrationSettings, GeneralSettings, StoreIdentity,
+    SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -1380,7 +1380,8 @@ pub use issue_tracker::{
 mod repository_provider_link;
 pub use repository_provider_link::{
     ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, LinkedProviderRepository,
-    RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
-    ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution,
-    ReviewTabRepositoryResolution, UnrecognizedRemote,
+    MappedProviderRepository, RemoteBranchReviewUnavailableReason,
+    ResolveRemoteBranchReviewRequest, ResolveRemoteBranchReviewResolution,
+    ReverseRepositoryLinkResolution, ReviewTabRepositoryResolution, StaleRemoteUrl,
+    UnrecognizedRemote,
 };

@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::ffi::OsStr;
 #[cfg(unix)]
 use std::io::Write;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 use std::os::fd::AsRawFd;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};

@@ -59,9 +59,10 @@ pub fn sign_in_registry(
 
 pub async fn deliver_oauth_callback(
     registry: &Arc<SignInRegistry>,
+    directory: &std::path::Path,
     url: &str,
 ) -> shared_errors::Result<()> {
-    gitvane_core::oauth::deliver_oauth_callback(registry, url).await
+    gitvane_core::oauth::deliver_oauth_callback_with_session(registry, directory, url).await
 }
 
 #[tauri::command]

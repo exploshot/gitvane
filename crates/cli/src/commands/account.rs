@@ -26,9 +26,9 @@ pub enum AccountCommand {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum KindArg {
-    #[value(name = "github")]
+    #[value(name = "github", alias = "git-hub")]
     GitHub,
-    #[value(name = "gitlab")]
+    #[value(name = "gitlab", alias = "git-lab")]
     GitLab,
 }
 
@@ -102,13 +102,22 @@ pub enum ProviderAccountCommand {
 pub enum OAuthCommand {
     #[command(about = "Show provider OAuth availability and verification setup")]
     Availability,
-    #[command(about = "Begin provider sign-in and show the verification code")]
+    #[command(about = "Begin provider sign-in")]
     Begin {
-        #[arg(long, help = "Provider kind to connect")]
-        kind: KindArg,
+        #[arg(value_enum, required_unless_present = "kind_option", conflicts_with = "kind_option")]
+        kind: Option<KindArg>,
+        #[arg(long = "kind", value_enum, required_unless_present = "kind")]
+        kind_option: Option<KindArg>,
         #[arg(long, default_value = "full", help = "Permissions requested from the provider")]
         scope: ScopeArg,
     },
+    #[command(about = "Reopen the verification page for a provider sign-in")]
+    Verify {
+        #[arg(value_parser = crate::parse_text, help = "OAuth attempt to verify")]
+        attempt_id: String,
+    },
+    #[command(about = "Deliver a provider browser callback from standard input")]
+    Callback,
     #[command(about = "Show the state of a provider sign-in")]
     Poll {
         #[arg(long, value_parser = crate::parse_text, help = "OAuth attempt to inspect or cancel")]
@@ -198,9 +207,7 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
                 .providers
                 .iter()
                 .map(|provider| {
-                    if provider.kind == ProviderKind::GitLab {
-                        format!("{}  browser callback required; use GitVane GUI\n", provider.kind)
-                    } else if provider.configured {
+                    if provider.configured {
                         format!("{}  available  {}\n", provider.kind, provider.client_id_variable)
                     } else {
                         format!(
@@ -213,13 +220,34 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
                 .join("");
             Output::new("account.provider.oauth.availability", &availability, text)
         }
-        ProviderAccountCommand::Oauth { command: OAuthCommand::Begin { kind, scope } } => {
+        ProviderAccountCommand::Oauth {
+            command: OAuthCommand::Begin { kind, kind_option, scope },
+        } => {
+            let kind = kind.or(kind_option).ok_or_else(|| Error::Validation {
+                reason: "provider kind is required".to_owned(),
+            })?;
             let status = crate::oauth_session::begin(ProviderSignInRequest {
                 kind: kind.into(),
                 scope_profile: scope.into(),
             })
             .await?;
             Output::new("account.provider.oauth.begin", &status, sign_in_text(&status))
+        }
+        ProviderAccountCommand::Oauth { command: OAuthCommand::Verify { attempt_id } } => {
+            crate::oauth_session::verify(attempt_id.clone()).await?;
+            Output::new(
+                "account.provider.oauth.verify",
+                &attempt_id,
+                "Verification page opened\n".to_owned(),
+            )
+        }
+        ProviderAccountCommand::Oauth { command: OAuthCommand::Callback } => {
+            crate::oauth_session::callback().await?;
+            Output::new(
+                "account.provider.oauth.callback",
+                &(),
+                "Provider callback delivered\n".to_owned(),
+            )
         }
         ProviderAccountCommand::Oauth { command: OAuthCommand::Poll { attempt_id } } => {
             let status = crate::oauth_session::poll(attempt_id).await?;

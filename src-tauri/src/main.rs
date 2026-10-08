@@ -181,6 +181,7 @@ fn register_oauth_deep_link(
     registry: Arc<providers::oauth::attempt::SignInRegistry>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use tauri_plugin_deep_link::DeepLinkExt;
+    let directory = workspace_runtime::app_data::app_data_dir()?;
     #[cfg(any(windows, target_os = "linux"))]
     app.deep_link().register_all()?;
     let capacity = Arc::new(Semaphore::new(MAX_IN_FLIGHT_OAUTH_CALLBACKS));
@@ -194,11 +195,12 @@ fn register_oauth_deep_link(
                 }
             };
             let registry = Arc::clone(&registry);
+            let directory = directory.clone();
             let raw = url.to_string();
             tauri::async_runtime::spawn(async move {
                 let _permit = permit;
                 if let Err(error) =
-                    ngg::oauth_commands::deliver_oauth_callback(&registry, &raw).await
+                    ngg::oauth_commands::deliver_oauth_callback(&registry, &directory, &raw).await
                 {
                     eprintln!("provider sign-in callback rejected: {error}");
                 }

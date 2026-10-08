@@ -29,7 +29,7 @@ pub const ATTEMPT_ID_CHARACTERS: usize = ATTEMPT_ID_BYTES * 2;
 
 const INVALID_ATTEMPT_ID: &str = "provider sign-in attempt identifier is invalid";
 const UNKNOWN_ATTEMPT: &str = "provider sign-in attempt is unknown or already finished";
-const UNMATCHED_CALLBACK: &str = "provider OAuth callback did not match a pending sign-in";
+pub const UNMATCHED_CALLBACK: &str = "provider OAuth callback did not match a pending sign-in";
 const ATTEMPT_NOT_DEVICE_CODE: &str = "provider sign-in attempt is not a device-code sign-in";
 const ATTEMPT_ALREADY_TERMINAL: &str = "provider sign-in attempt has already finished";
 const ATTEMPT_NO_VERIFICATION_URL: &str = "provider sign-in attempt has no verification page yet";

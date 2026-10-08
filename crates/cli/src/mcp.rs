@@ -86,6 +86,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "account.provider.disconnect",
     "account.provider.oauth.availability",
     "account.provider.oauth.begin",
+    "account.provider.oauth.verify",
+    "account.provider.oauth.callback",
     "account.provider.oauth.poll",
     "account.provider.oauth.cancel",
     "issue.tracker.connect",

@@ -1,4 +1,5 @@
 use crate::ssh_capture;
+use crate::ssh_tail::SshStderrTail;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -69,7 +70,7 @@ pub struct SshTunnel {
     shutdown: Option<oneshot::Sender<()>>,
     supervisor: Option<Supervisor>,
     state: watch::Receiver<ProcessState>,
-    diagnostics: watch::Receiver<Vec<u8>>,
+    diagnostics: watch::Receiver<SshStderrTail>,
     socket: PathBuf,
 }
 
@@ -98,7 +99,7 @@ impl SshTunnel {
                     Err(cleanup) => Err(RemoteConnectError::CleanupFailed {
                         primary: Box::new(classify_tunnel_failure(
                             primary,
-                            diagnostics.borrow().as_slice(),
+                            diagnostics.borrow().bytes.as_slice(),
                         )),
                         cleanup: Box::new(cleanup.into()),
                     }),
@@ -196,7 +197,7 @@ impl SshTunnel {
         };
         let (shutdown, mut requested) = oneshot::channel();
         let (state_sender, state) = watch::channel(ProcessState::Running);
-        let (diagnostic_sender, diagnostics) = watch::channel(Vec::new());
+        let (diagnostic_sender, diagnostics) = watch::channel(SshStderrTail::default());
         let supervisor = tokio::spawn(async move {
             let mut reader = tokio::spawn(read_stderr(stderr, diagnostic_sender));
             let status = tokio::select! {
@@ -265,6 +266,17 @@ impl SshTunnel {
         matches!(*self.state.borrow(), ProcessState::Running)
     }
 
+    pub fn stderr_tail(&self) -> SshStderrTail {
+        self.diagnostics.borrow().clone()
+    }
+
+    pub fn exit_code(&self) -> Option<i32> {
+        match *self.state.borrow() {
+            ProcessState::Exited(code) => code,
+            ProcessState::Running | ProcessState::Failed => None,
+        }
+    }
+
     async fn forwarding_stream(&mut self, timeout: Duration) -> Result<UnixStream, SshTunnelError> {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
@@ -329,23 +341,17 @@ impl Drop for SshTunnel {
 
 async fn read_stderr(
     mut stderr: tokio::process::ChildStderr,
-    diagnostics: watch::Sender<Vec<u8>>,
+    diagnostics: watch::Sender<SshStderrTail>,
 ) -> Result<(Vec<u8>, bool), SshTunnelError> {
-    let mut retained = Vec::new();
-    let mut truncated = false;
+    let mut retained = SshStderrTail::default();
     let mut chunk = [0; READ_CHUNK];
     loop {
         let count =
             stderr.read(&mut chunk).await.map_err(|source| io("read_ssh_stderr", source))?;
         if count == 0 {
-            return Ok((retained, truncated));
+            return Ok((retained.bytes, retained.truncated));
         }
-        let overflow = retained.len().saturating_add(count).saturating_sub(STDERR_LIMIT);
-        if overflow > 0 {
-            retained.drain(..overflow);
-            truncated = true;
-        }
-        retained.extend_from_slice(&chunk[..count]);
+        retained.retain(&chunk[..count], STDERR_LIMIT);
         diagnostics.send_replace(retained.clone());
     }
 }

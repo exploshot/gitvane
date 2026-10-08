@@ -2,7 +2,9 @@ use super::routing::{
     RemoteRoute, break_remote_lease, launch_worker, list_leases, list_worker_profiles,
 };
 use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
-use super::tests::{Handler, ServiceFixture, service_connector_with, service_window};
+use super::tests::{
+    Handler, ServiceFixture, isolated_registry, service_connector_with, service_window,
+};
 use super::workers::{
     Delivery, MAX_UNACKNOWLEDGED_WORKER_OUTPUTS, OutputOwner, RemoteWorkerLaunch,
     RemoteWorkerOrigin, RemoteWorkerOutcome, RemoteWorkerOutputEvent, RemoteWorkerOutputUpdate,
@@ -447,7 +449,7 @@ impl Harness {
         harness
     }
     async fn unsubscribed() -> Self {
-        let registry = Arc::new(RemoteConnections::default());
+        let registry = Arc::new(isolated_registry());
         let release = Arc::new(Notify::new());
         let worker = Worker::default();
         let script = Arc::clone(&worker.0);

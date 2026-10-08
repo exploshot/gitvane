@@ -31,6 +31,13 @@ pub fn app_data_dir() -> Result<PathBuf, Error> {
     }
 }
 
+pub fn run_data_directory(
+    owned: bool,
+    owned_directory: impl FnOnce() -> Result<PathBuf, Error>,
+) -> Result<PathBuf, Error> {
+    if owned { owned_directory() } else { app_data_dir() }
+}
+
 fn non_empty_env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
 }

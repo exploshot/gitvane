@@ -266,10 +266,10 @@ describe('useRemoteConnectionsStore applyEvent', () => {
       const store = await connected()
       store.applyEvent({
         schemaVersion: 1, endpoint: ENDPOINT, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-        event: { type: 'disconnected', reason },
+        event: { type: 'disconnected', reason, cause: null },
       })
       const health = store.recordFor(ENDPOINT)?.health
-      expect(health).toEqual({ status: 'disconnected', reason })
+      expect(health).toEqual({ status: 'disconnected', reason, cause: null })
     }
   })
 
@@ -277,7 +277,7 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     const store = await connected()
     const disconnected: RemoteRepositoryEvent = {
       schemaVersion: 1, endpoint: ENDPOINT, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-      event: { type: 'disconnected', reason: 'transportLost' },
+      event: { type: 'disconnected', reason: 'transportLost', cause: null },
     }
     store.applyEvent(disconnected)
     store.applyEvent({
@@ -285,7 +285,7 @@ describe('useRemoteConnectionsStore applyEvent', () => {
       event: { type: 'invalidated', epoch: '1', sequence: '1', generation: '1', kind: 'changed' },
     })
     store.settleSync(ENDPOINT)
-    expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'disconnected', reason: 'transportLost' })
+    expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'disconnected', reason: 'transportLost', cause: null })
   })
 
   it('ignores an event for an endpoint with no live record', async () => {
@@ -293,7 +293,7 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     expect(() => store.applyEvent({
       schemaVersion: 1, endpoint: 'remote://16-other_session_1234-other_incarnation/grant',
       sessionId: 'other_session_1234', incarnation: 'other_incarnation',
-      event: { type: 'disconnected', reason: 'requested' },
+      event: { type: 'disconnected', reason: 'requested', cause: null },
     })).not.toThrow()
     expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'connected' })
   })
@@ -493,12 +493,12 @@ describe('useRemoteConnectionsStore resolveSessionCatalog', () => {
     store.connections[SIBLING_ENDPOINT]!.health = { status: 'invalidated', kind: 'changed' }
     expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBe(SIBLING_ENDPOINT)
 
-    store.connections[SIBLING_ENDPOINT]!.health = { status: 'disconnected', reason: 'requested' }
+    store.connections[SIBLING_ENDPOINT]!.health = { status: 'disconnected', reason: 'requested', cause: null }
     expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBeNull()
     expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_ENDPOINT)).toBeNull()
 
     store.connections[SIBLING_ENDPOINT]!.health = { status: 'connected' }
-    store.connections[PARENT_ENDPOINT]!.health = { status: 'disconnected', reason: 'transportLost' }
+    store.connections[PARENT_ENDPOINT]!.health = { status: 'disconnected', reason: 'transportLost', cause: null }
     expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBeNull()
   })
 

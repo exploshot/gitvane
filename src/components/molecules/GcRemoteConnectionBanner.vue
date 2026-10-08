@@ -2,8 +2,9 @@
 import { computed } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcTechnicalDetails from '@/components/molecules/GcTechnicalDetails.vue'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { remoteConnectionBannerVisible } from '@/composables/remoteConnectionPresentation'
+import { remoteConnectionBannerVisible, remoteLossDetails } from '@/composables/remoteConnectionPresentation'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { REMOTE_CONNECTION_BANNER_COPY, WORKSPACE_TAB_REMOTE_FALLBACK_HOST } from '@/constants/remoteConnect'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
@@ -27,6 +28,11 @@ const message = computed(() => {
   if (health.status === 'disconnected') return REMOTE_CONNECTION_BANNER_COPY[health.reason](host.value)
   if (repositoryUnavailable.value) return REMOTE_CONNECTION_BANNER_COPY.repositoryUnavailable(host.value)
   return ''
+})
+
+const lossDetails = computed(() => {
+  const health = record.value?.health
+  return health?.status === 'disconnected' && health.cause !== null ? remoteLossDetails(health.cause) : null
 })
 
 async function connectAgain(): Promise<void> {
@@ -57,6 +63,12 @@ async function connectAgain(): Promise<void> {
     >
       {{ connections.connecting ? REMOTE_CONNECTION_BANNER_COPY.connectAgainPending : REMOTE_CONNECTION_BANNER_COPY.connectAgain }}
     </button>
+    <GcTechnicalDetails
+      v-if="lossDetails !== null"
+      :text="lossDetails"
+      class="remote-connection-loss-details"
+      data-ui="remote-connection.loss-details"
+    />
   </div>
 </template>
 
@@ -64,6 +76,7 @@ async function connectAgain(): Promise<void> {
 .remote-connection-banner {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--gc-size-8);
   padding: var(--gc-size-4) var(--gc-size-12);
@@ -71,6 +84,7 @@ async function connectAgain(): Promise<void> {
   color: var(--gc-red);
   border-bottom: var(--gc-size-1) solid var(--gc-bd);
 }
+.remote-connection-loss-details { flex: 0 0 100%; }
 .remote-connection-connect-again {
   flex: none;
   border-radius: var(--gc-size-4);

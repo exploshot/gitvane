@@ -197,6 +197,9 @@ export const DEPENDENCY_DETAIL_ICONS = {
 
 export const DEPENDENCY_INTEGRATION_COPY = {
   history: 'Historical dependencies checked against current advisories',
+  historyTag: 'History',
+  onlineOn: 'Online',
+  onlineOff: 'Offline',
   onlineEnabled: 'Online release lookup is enabled for public registry dependencies only.',
   onlineDisabled: 'Online scan and release lookup are off. Advisory matching stays local.',
   onlineToggle: 'Allow online scan and release lookup',
@@ -206,6 +209,17 @@ export const DEPENDENCY_INTEGRATION_COPY = {
   spanUnavailable: 'Some dependency locations are unavailable; those lines are not decorated.',
   truncated: 'Dependency analysis is incomplete because the report was truncated.',
   title: 'Dependency insights',
+} as const
+export const DEPENDENCY_SUMMARY_COPY = {
+  dependencies: (count: number) => `${count} ${count === 1 ? 'dependency' : 'dependencies'}`,
+  advisories: (count: number) => `${count} ${count === 1 ? 'advisory' : 'advisories'}`,
+  noAdvisories: 'no advisories',
+  separator: ' · ',
+} as const
+export const DEPENDENCY_HEADER_CLASSES = {
+  row: 'flex min-w-0 flex-wrap items-center gap-gc-8 border-b border-bd bg-elev px-gc-12 py-gc-6 text-gc-11 text-tx2',
+  tag: 'shrink-0 rounded-gc-4 bg-elev2 px-gc-6 py-gc-2 text-gc-10 uppercase tracking-gc-column text-tx3 focus-visible:outline focus-visible:outline-2',
+  button: 'inline-flex h-gc-24 w-gc-24 shrink-0 items-center justify-center rounded-gc-4 text-tx2 hover:bg-elev2 hover:text-tx focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed',
 } as const
 export const DEPENDENCY_SOURCE_FILES = ['package.json', 'Cargo.toml', 'pnpm-lock.yaml', 'Cargo.lock'] as const
 export const DEPENDENCY_SOURCE_POSITION_BASE = 1

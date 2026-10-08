@@ -32,6 +32,7 @@ import type { TabId } from '@/stores/workspace'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { READ_LANE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
+import { REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 
 import { INDEX_SELECTED_CACHE_LIMIT } from '@/constants/indexedHistory'
@@ -115,6 +116,17 @@ interface RepositoryRefreshEntry {
   skipGraph: boolean
   task: BackgroundTaskId
   result: Promise<boolean>
+}
+
+export interface RefreshOptions {
+  lane?: ReadLane
+  holdsCommandLock?: boolean
+  onStatusApplied?: () => void
+}
+
+function stagingBlocked(state: RepositoryTabState, holdsCommandLock: boolean): boolean {
+  return Object.entries(state.stagingPending)
+    .some(([key, pending]) => pending && !(holdsCommandLock && key === REPOSITORY_COMMAND_LOCK))
 }
 
 const repositoryRefreshes = new WeakMap<object, Map<string, RepositoryRefreshEntry>>()
@@ -248,6 +260,7 @@ export interface RepositoryTabHandles {
   diffReadOwner: { working: symbol; workingFile: symbol; commit: symbol }
   refreshGeneration: number
   statusGeneration: number
+  graphStale: boolean
   worktreeGeneration: number
   checkoutWorktreeListGeneration: number | null
   worktreeMutationGeneration: number
@@ -344,6 +357,7 @@ function initialTabHandles(): RepositoryTabHandles {
     diffReadOwner: markRaw({ working: Symbol(), workingFile: Symbol(), commit: Symbol() }),
     refreshGeneration: 0,
     statusGeneration: 0,
+    graphStale: false,
     worktreeGeneration: 0,
     checkoutWorktreeListGeneration: null,
     worktreeMutationGeneration: 0,
@@ -418,6 +432,7 @@ function snapshotTabHandles(source: RepositoryTabHandles): RepositoryTabHandles 
     diffReadOwner: source.diffReadOwner,
     refreshGeneration: source.refreshGeneration,
     statusGeneration: source.statusGeneration,
+    graphStale: source.graphStale,
     worktreeGeneration: source.worktreeGeneration,
     checkoutWorktreeListGeneration: source.checkoutWorktreeListGeneration,
     worktreeMutationGeneration: source.worktreeMutationGeneration,
@@ -780,15 +795,17 @@ export const useRepositoryStore = defineStore('repository', {
         entries.delete(key)
       }
     },
-    async refreshRepository(tabId: TabId | null = null, skipGraph = false): Promise<boolean> {
+    async refreshRepository(tabId: TabId | null = null, skipGraph = false, options: RefreshOptions = {}): Promise<boolean> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return false
       const repoPath = tab.state.repoPath
       const loadGeneration = tab.handles.loadGeneration
+      const lane = options.lane ?? READ_LANE.background
+      const holdsCommandLock = options.holdsCommandLock === true
       if (repoPath === null || tab.state.loadState !== 'ready' || tab.state.branchCheckoutPending
         || tab.state.worktreeMutationPending
-        || Object.values(tab.state.stagingPending).some(Boolean)) return false
+        || stagingBlocked(tab.state, holdsCommandLock)) return false
       const entries = refreshEntries(toRaw(this))
       const entryKey = scope ?? UNATTACHED_TAB_KEY
       const pending = entries.get(entryKey)
@@ -796,8 +813,8 @@ export const useRepositoryStore = defineStore('repository', {
         && pending.refreshGeneration === tab.handles.refreshGeneration
         && (!pending.skipGraph || skipGraph)) return pending.result
       const generation = ++tab.handles.refreshGeneration
-      const statusGeneration = tab.handles.statusGeneration
-      const worktreeGeneration = tab.handles.worktreeGeneration
+      let statusGeneration = tab.handles.statusGeneration
+      let worktreeGeneration = tab.handles.worktreeGeneration
       const current = (): RepositoryTabSlice | null => {
         const slice = this.resolveTab(scope)
         if (slice === null) return null
@@ -806,7 +823,7 @@ export const useRepositoryStore = defineStore('repository', {
           && statusGeneration === slice.handles.statusGeneration
           && worktreeGeneration === slice.handles.worktreeGeneration
           && !slice.state.branchCheckoutPending && !slice.state.worktreeMutationPending
-          && !Object.values(slice.state.stagingPending).some(Boolean)
+          && !stagingBlocked(slice.state, holdsCommandLock)
         return live ? slice : null
       }
       tab.state.refreshState = 'loading'
@@ -829,9 +846,27 @@ export const useRepositoryStore = defineStore('repository', {
             received.state.refreshState = 'error'
             return false
           }
-          const readGraph = !skipGraph || received.state.graphLoadError !== null
+          const readGraph = !skipGraph || received.state.graphLoadError !== null || received.handles.graphStale
             || !sameMetadata(received.state.branches, branches.data)
-          const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), READ_LANE.background) : null
+          const previousRows = new Map(received.state.worktreeRows.map(row => [row.worktree.path, row]))
+          const interimRows = worktrees.data.map((worktree): WorktreeRow => {
+            if (worktree.path === repoPath) {
+              return { worktree, state: { worktree, isCurrent: true, status: status.data }, error: null }
+            }
+            return previousRows.get(worktree.path) ?? { worktree, state: null, error: null }
+          })
+          if (!sameMetadata(received.state.branches, branches.data)) received.state.branches = branches.data
+          received.state.branchesLoaded = true
+          received.state.branchLoadError = null
+          if (!sameMetadata(received.state.status, status.data)) received.state.status = status.data
+          if (!sameMetadata(received.state.worktreeRows, interimRows)) received.state.worktreeRows = interimRows
+          received.state.worktreeLoadState = 'ready'
+          received.state.worktreeError = null
+          statusGeneration = ++received.handles.statusGeneration
+          worktreeGeneration = ++received.handles.worktreeGeneration
+          if (readGraph) received.handles.graphStale = true
+          options.onStatusApplied?.()
+          const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane) : null
           const graphTarget = current()
           if (graphTarget === null) return false
           if (graph?.status === 'error') { graphTarget.state.refreshError = graph.error; graphTarget.state.refreshState = 'error'; return false }
@@ -844,7 +879,7 @@ export const useRepositoryStore = defineStore('repository', {
             .filter(row => row.state !== null).map(row => row.worktree.path))
           const refreshTargets = worktrees.data.filter(worktree => worktree.path !== repoPath
             && existingPaths.has(worktree.path))
-          const refreshedRows = await fetchWorktreeRows(repoPath, refreshTargets, READ_LANE.background)
+          const refreshedRows = await fetchWorktreeRows(repoPath, refreshTargets, lane)
           const refreshed = new Map(refreshedRows.map(row => [row.worktree.path, row]))
           const rows = worktrees.data.map((worktree): WorktreeRow => {
             if (worktree.path === repoPath) {
@@ -856,8 +891,6 @@ export const useRepositoryStore = defineStore('repository', {
           if (settled === null) return false
           const sameGraph = graph === null || settled.state.commitGraph.length === graph.data.nodes.length
             && settled.state.commitGraph.every((commit, index) => commit.sha === graph.data.nodes[index]!.sha)
-          const sameBranches = sameMetadata(settled.state.branches, branches.data)
-          const sameStatus = sameMetadata(settled.state.status, status.data)
           const sameWorktrees = sameMetadata(settled.state.worktreeRows, rows)
           const selectedCommit = selectedCommitOf(settled.state)
           if (selectedCommit !== undefined) this.rememberIndexedCommit(selectedCommit, scope)
@@ -865,16 +898,13 @@ export const useRepositoryStore = defineStore('repository', {
             if (!sameGraph) settled.state.commitGraph = graph.data.nodes
             settled.state.commitGraphLayout = graph.data.layout
           }
-          if (!sameBranches) settled.state.branches = branches.data
-          settled.state.branchesLoaded = true
-          if (graph !== null) settled.state.graphLoadError = null
-          settled.state.branchLoadError = null
-          if (!sameStatus) settled.state.status = status.data
+          if (graph !== null) {
+            settled.state.graphLoadError = null
+            settled.handles.graphStale = false
+          }
           settled.state.error = null
           settled.state.stagingError = null
           if (!sameWorktrees) settled.state.worktreeRows = rows
-          settled.state.worktreeLoadState = 'ready'
-          settled.state.worktreeError = null
           ++settled.handles.worktreeGeneration
           ++settled.handles.statusGeneration
           abandonStatusTask(toRaw(this), entryKey)
@@ -924,7 +954,7 @@ export const useRepositoryStore = defineStore('repository', {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return false
-      if (tab.state.branchCheckoutPending || tab.state.stagingPending[key] || tab.state.stagingPending['repository-command']) {
+      if (tab.state.branchCheckoutPending || tab.state.stagingPending[key] || tab.state.stagingPending[REPOSITORY_COMMAND_LOCK]) {
         tab.state.stagingError = { code: 'validation', message: STAGING_COPY.busy }
         return false
       }
@@ -1505,7 +1535,7 @@ export const useRepositoryStore = defineStore('repository', {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return false
-      if (tab.state.branchCheckoutPending || tab.state.worktreeMutationPending || tab.state.stagingPending['repository-command']) return false
+      if (tab.state.branchCheckoutPending || tab.state.worktreeMutationPending || tab.state.stagingPending[REPOSITORY_COMMAND_LOCK]) return false
       this.cancelRepositoryRefresh(scope)
       const repoPath = tab.state.repoPath
       const loadGeneration = tab.handles.loadGeneration
@@ -1977,6 +2007,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.error = null
       tab.state.branchLoadError = null
       tab.state.graphLoadError = null
+      tab.handles.graphStale = false
       tab.state.commitIndexError = null
       tab.state.commitGraph = []
       tab.state.commitGraphLayout = []

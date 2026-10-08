@@ -1,3 +1,5 @@
+import { pluralize } from '@/utils/pluralize'
+
 export const STACK_CONFLICT_AGENT_POLL_MS = 1000
 
 export const STACK_CONFLICT_AGENT_COPY = {
@@ -12,5 +14,5 @@ export const STACK_CONFLICT_AGENT_COPY = {
   ours: 'Use current version',
   theirs: 'Use incoming version',
   merged: 'Use merged result',
-  binary: (bytes: number) => `${bytes} merged bytes`,
+  binary: (bytes: number) => pluralize(bytes, 'merged byte'),
 } as const

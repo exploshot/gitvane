@@ -1,5 +1,5 @@
 use shared_errors::microvm::{MicroVmSessionId, ResidueKind, TeardownResidue};
-use shared_errors::{Error, ErrorClass, MicroVmRefusal, MicroVmStage};
+use shared_errors::{Error, ErrorClass, GuestImageProbeFailure, MicroVmRefusal, MicroVmStage};
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 
@@ -71,4 +71,36 @@ fn missing_virtualization_entitlement_is_a_typed_redacted_refusal() {
         "microVM refused at preflight: virtualization entitlement unavailable"
     );
     assert!(!refusal.to_string().contains("/private/"));
+}
+
+#[test]
+fn guest_image_probe_failure_carries_the_io_error_kind() {
+    let cases = [
+        (std::io::ErrorKind::PermissionDenied, GuestImageProbeFailure::PermissionDenied),
+        (std::io::ErrorKind::NotADirectory, GuestImageProbeFailure::NotADirectory),
+        (std::io::ErrorKind::InvalidInput, GuestImageProbeFailure::InvalidInput),
+        (std::io::ErrorKind::Interrupted, GuestImageProbeFailure::Interrupted),
+        (std::io::ErrorKind::TimedOut, GuestImageProbeFailure::TimedOut),
+        (std::io::ErrorKind::Unsupported, GuestImageProbeFailure::Unsupported),
+        (std::io::ErrorKind::OutOfMemory, GuestImageProbeFailure::OutOfMemory),
+        (std::io::ErrorKind::BrokenPipe, GuestImageProbeFailure::Other),
+    ];
+    assert_eq!(cases.len(), 8);
+    for (kind, failure) in cases {
+        assert_eq!(GuestImageProbeFailure::from(kind), failure);
+        let refusal = Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::GuestImageUnreadable(failure),
+        };
+        assert_eq!(refusal.code(), "microvm_refused");
+        assert_eq!(refusal.class(), ErrorClass::Refused);
+        assert_eq!(
+            refusal.to_string(),
+            format!("microVM refused at artifact: guest image unreadable: {failure}")
+        );
+    }
+    assert_ne!(
+        MicroVmRefusal::GuestImageUnreadable(GuestImageProbeFailure::PermissionDenied),
+        MicroVmRefusal::GuestImageUnreadable(GuestImageProbeFailure::NotADirectory)
+    );
 }

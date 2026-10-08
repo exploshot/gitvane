@@ -180,7 +180,7 @@ describe('remote invalidation in the existing tab controller', () => {
     emit(event())
     await flushPromises()
     expect(refresh).toHaveBeenCalledTimes(1)
-    emit({ ...event(), event: { type: 'disconnected', reason: 'transportLost' } })
+    emit({ ...event(), event: { type: 'disconnected', reason: 'transportLost', cause: null } })
     expect(cancel).toHaveBeenCalledWith('remote-tab')
     expect(store.refreshState).toBe('error')
     store.repoPath = '/local'

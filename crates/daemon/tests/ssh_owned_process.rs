@@ -878,7 +878,19 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
     assert!(!runtime.exists());
     assert!(!local.parent().unwrap().exists());
     assert!(runtime_base.is_dir());
-    assert!(runtime_base.join("gitvane-data/state.sqlite3").is_file());
+    let state_after_shutdown =
+        fs::symlink_metadata(runtime_base.join("gitvane-data/state.sqlite3")).unwrap();
+    assert!(state_after_shutdown.is_file());
+    assert_ne!(state_after_shutdown.len(), 0);
+    assert_eq!(state_after_shutdown.uid(), rustix::process::geteuid().as_raw());
+    let data_directory = fs::symlink_metadata(runtime_base.join("gitvane-data")).unwrap();
+    assert!(data_directory.is_dir());
+    assert_eq!(data_directory.uid(), rustix::process::geteuid().as_raw());
+    assert_eq!(data_directory.mode() & 0o777, 0o700);
+    let runtimes_after_shutdown: BTreeSet<_> =
+        fs::read_dir(&runtime_base).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert!(runtimes_after_shutdown.contains(std::ffi::OsStr::new("gitvane-data")));
+    assert!(!runtimes_after_shutdown.contains(runtime.file_name().unwrap()));
     assert_eq!(fs::symlink_metadata(&installed).unwrap().ino(), installed_inode);
     assert_eq!(format!("{:x}", Sha256::digest(fs::read(&installed).unwrap())), digest);
     assert_eq!(fs::read(bundle.join("gitvane-daemon")).unwrap(), image);

@@ -188,6 +188,7 @@ describe('GcConflictResolutionPanel rendering', () => {
       sourceRef: 'refs/heads/feature/conflict', targetRef: 'refs/heads/release',
       expectedSourceOid: 'a'.repeat(40), expectedTargetOid: 'b'.repeat(40), operation: 'merge',
     } })
+    await flushPromises()
     expect(wrapper.get('[data-merging]').text()).toBe(CONFLICT_COPY.merging('feature/conflict', 'release'))
     expect(wrapper.get('[data-side="ours"] header span').text()).toContain('release')
   })

@@ -50,12 +50,6 @@ const CONNECTION_FAILED: &str = "GitVane daemon connection failed";
 const INVALID: &str = "daemon configuration or lifecycle is invalid";
 const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
-const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
-#[cfg(target_os = "macos")]
-const HOME_ENV: &str = "HOME";
-#[cfg(target_os = "linux")]
-const APPDIR_ENV: &str = "APPDIR";
-const RESOURCE_DISCOVERY_FAILED: &str = "locate daemon executable for packaged resources";
 const APP_DATA_DIRECTORY: &str = "gitvane-data";
 const APP_DATA_CREATE_FAILED: &str = "create daemon app data directory";
 const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
@@ -110,38 +104,8 @@ fn runtime_data_directory(config_directory: &Path) -> Result<PathBuf> {
     Ok(data)
 }
 
-fn run_data_directory(config_directory: &Path, owned: bool) -> Result<PathBuf> {
-    if owned {
-        runtime_data_directory(config_directory)
-    } else {
-        workspace_runtime::app_data::app_data_dir()
-    }
-}
-
 fn packaged_resource_directory() -> Result<Option<PathBuf>> {
-    let override_dir = std::env::var_os(RESOURCE_DIRECTORY_ENV).map(PathBuf::from);
-    let executable = if override_dir.is_some() {
-        PathBuf::new()
-    } else {
-        std::env::current_exe().map_err(|error| Error::Ipc {
-            detail: format!("{RESOURCE_DISCOVERY_FAILED}: {error}"),
-        })?
-    };
-    #[cfg(target_os = "linux")]
-    let appdir = std::env::var_os(APPDIR_ENV).map(PathBuf::from);
-    #[cfg(not(target_os = "linux"))]
-    let appdir: Option<PathBuf> = None;
-    #[cfg(target_os = "macos")]
-    let home = std::env::var_os(HOME_ENV).map(PathBuf::from);
-    #[cfg(not(target_os = "macos"))]
-    let home: Option<PathBuf> = None;
-    gitvane_core::agent_run_setup::packaged_cli_resource_directory(
-        &executable,
-        override_dir.as_deref(),
-        appdir.as_deref(),
-        home.as_deref(),
-        None,
-    )
+    gitvane_core::agent_run_setup::discover_packaged_resource_directory(None)
 }
 
 fn main() {
@@ -385,7 +349,9 @@ async fn initialize_agent_runs(
     config_directory: &Path,
     owned: bool,
 ) -> Result<(Arc<RunServices>, Arc<store::SqlStore>)> {
-    let app_data_dir = run_data_directory(config_directory, owned)?;
+    let app_data_dir = workspace_runtime::app_data::run_data_directory(owned, || {
+        runtime_data_directory(config_directory)
+    })?;
     let store = Arc::new(store::open_cli_bus_sql_store(&app_data_dir)?);
     let bus = BusService::new(store.bus()?);
     let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
@@ -398,11 +364,10 @@ async fn initialize_agent_runs(
         Arc::clone(&store),
         bus.clone(),
     ));
-    let resource_dir = packaged_resource_directory()?;
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         Arc::clone(&store),
         &app_data_dir,
-        resource_dir.as_deref(),
+        packaged_resource_directory(),
         scope,
         scheduler,
         leases,

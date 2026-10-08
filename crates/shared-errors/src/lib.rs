@@ -15,7 +15,9 @@ mod agent_tooling;
 pub use agent_tooling::AgentToolingRejection;
 pub mod microvm;
 pub mod sidecar_manifest;
-pub use microvm::{MicroVmRefusal, MicroVmSessionId, MicroVmStage, TeardownResidue};
+pub use microvm::{
+    GuestImageProbeFailure, MicroVmRefusal, MicroVmSessionId, MicroVmStage, TeardownResidue,
+};
 pub use sidecar_manifest::SidecarManifestError;
 pub mod branch_hygiene;
 pub mod branch_removal;

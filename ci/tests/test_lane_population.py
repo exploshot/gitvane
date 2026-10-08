@@ -410,6 +410,23 @@ class LaneWiring(unittest.TestCase):
         for source in sources:
             self.assertGreater(len(parser.target_tests(ROOT / source, 'x86_64-unknown-linux-musl')), 0, source)
 
+    def test_musl_daemon_tests_pin_the_full_selection(self):
+        selected = ts_constant_array(self.text, 'MUSL_DAEMON_TESTS')
+        self.assertEqual(
+            selected,
+            ['probe', 'process', 'dependency_boundary', 'prepare_bootstrap', 'owned_process', 'ssh_owned_process'],
+        )
+
+    def test_daemon_lifecycle_selects_only_test_targets_with_a_population(self):
+        native = re.search(r'async daemonLifecycleTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(native)
+        body = native.group(1)
+        self.assertNotIn("'--bin'", body)
+        selected = re.findall(r"'--test', '(\w+)'", body)
+        self.assertGreater(len(selected), 0)
+        for name in selected:
+            self.assertTrue((ROOT / 'crates/daemon/tests' / f'{name}.rs').is_file(), name)
+
     def test_musl_daemon_tests_use_the_engine_native_target_and_population_modes(self):
         musl = re.search(r'async muslDaemonTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         native = re.search(r'private async nativeMuslTarget\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
@@ -426,7 +443,8 @@ class LaneWiring(unittest.TestCase):
         self.assertIn("...MUSL_DAEMON_TESTS.flatMap(name => ['--test', name])", body)
         self.assertEqual(body.count('this.daemonArtifactTestArguments('), 2)
         self.assertIn("'--locked', '--profile', DAEMON_TEST_PROFILE, '-p', DAEMON_PACKAGE", body)
-        self.assertIn('sizeOptimizedTestJobs(await this.probedCargoJobs(source, cargoJobs))', body)
+        self.assertIn('const capacity = await this.engineCapacity(source)', body)
+        self.assertIn('sizeOptimizedTestJobs(sizeGate(capacity, cargoJobs).cargoJobs, capacity)', body)
         artifact = re.search(r'private daemonArtifactTestArguments\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         self.assertIsNotNone(artifact)
         self.assertIn("'--locked', '--profile', DAEMON_TEST_PROFILE, '-p', name", artifact.group(1))

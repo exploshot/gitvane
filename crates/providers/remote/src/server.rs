@@ -43,8 +43,8 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use crate::connection::{
-    self, AuthSecret, Cancellation, ENDPOINT, HANDSHAKE_TIMEOUT, Heartbeat, REQUEST_BUFFER_COPIES,
-    Socket, TICK, TransportLimits, send, transport,
+    self, AuthSecret, Cancellation, ENDPOINT, HANDSHAKE_TIMEOUT, HEARTBEAT_TIMED_OUT, Heartbeat,
+    HeartbeatTick, REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
 };
 
 const READ_CANCELLATION_GRACE: Duration = Duration::from_millis(250);
@@ -596,7 +596,9 @@ impl<H: ReadHandler> RemoteServer<H> {
                                 }
                             }
                         }
-                        heartbeat.tick(&mut socket).await?;
+                        if let HeartbeatTick::PongTimedOut = heartbeat.tick(&mut socket).await? {
+                            return Err(transport(HEARTBEAT_TIMED_OUT));
+                        }
                     }
                 }
             }

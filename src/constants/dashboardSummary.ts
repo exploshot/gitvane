@@ -7,6 +7,7 @@ export const DASHBOARD_SUMMARY_COPY = {
   awaitingReview: 'Awaiting review',
   authored: 'Your pull requests',
   unknown: '—',
+  atLeast: (count: number) => `${count}+`,
   checked: (ready: number, total: number) => `${ready} of ${pluralize(total, 'repository', 'repositories')} checked`,
   currentStatus: (total: number) => `of ${pluralize(total, 'repository', 'repositories')}`,
   partialStatus: (checked: number, unavailable: number) => `of ${checked} checked · ${unavailable} unavailable`,

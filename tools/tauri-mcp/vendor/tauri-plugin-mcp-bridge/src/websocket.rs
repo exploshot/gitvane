@@ -14,10 +14,66 @@ use std::net::SocketAddr;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, mpsc};
+use tokio::task::JoinSet;
 use tokio_tungstenite::{
     accept_hdr_async,
     tungstenite::{handshake::server::{Request, Response}, Message},
 };
+
+pub const MAX_CONCURRENT_COMMANDS: usize = 8;
+const COMMAND_QUEUE_FULL_ERROR: &str = "Command queue is full";
+
+pub async fn enqueue_command_or_report_overload(
+    command_tx: &mpsc::Sender<Value>,
+    response_tx: &mpsc::Sender<String>,
+    command: Value,
+) -> bool {
+    match command_tx.try_send(command) {
+        Ok(()) => true,
+        Err(mpsc::error::TrySendError::Full(command)) => {
+            let response = serde_json::json!({
+                "id": command.get("id").and_then(Value::as_str),
+                "success": false,
+                "error": COMMAND_QUEUE_FULL_ERROR
+            });
+            response_tx.send(response.to_string()).await.is_ok()
+        }
+        Err(mpsc::error::TrySendError::Closed(_)) => false,
+    }
+}
+
+pub async fn run_bounded_commands<F, Fut>(
+    mut command_rx: mpsc::Receiver<Value>,
+    response_tx: mpsc::Sender<String>,
+    dispatch: F,
+) where
+    F: Fn(Value) -> Fut + Clone + Send + 'static,
+    Fut: std::future::Future<Output = Value> + Send + 'static,
+{
+    let mut tasks = JoinSet::new();
+    loop {
+        tokio::select! {
+            command = command_rx.recv(), if tasks.len() < MAX_CONCURRENT_COMMANDS => {
+                let Some(command) = command else {
+                    break;
+                };
+                let dispatch = dispatch.clone();
+                let response_tx = response_tx.clone();
+                tasks.spawn(async move {
+                    let response = dispatch(command).await;
+                    let _ = response_tx.send(response.to_string()).await;
+                });
+            }
+            result = tasks.join_next(), if !tasks.is_empty() => {
+                if let Some(Err(error)) = result {
+                    eprintln!("WebSocket command task failed: {error}");
+                }
+            }
+            else => break,
+        }
+    }
+    tasks.abort_all();
+}
 
 /// WebSocket server for real-time event streaming to MCP clients.
 ///
@@ -710,7 +766,18 @@ async fn handle_connection<R: Runtime>(
     let (mut ws_sender, mut ws_receiver) = ws_stream.split();
     let mut event_rx = event_tx.subscribe();
 
-    let (response_tx, mut response_rx) = mpsc::unbounded_channel::<String>();
+    let (response_tx, mut response_rx) = mpsc::channel::<String>(MAX_CONCURRENT_COMMANDS);
+    let overload_response_tx = response_tx.clone();
+    let (command_tx, command_rx) = mpsc::channel::<Value>(MAX_CONCURRENT_COMMANDS);
+    let command_app = app.clone();
+    let command_task = tokio::spawn(run_bounded_commands(
+        command_rx,
+        response_tx,
+        move |command| {
+            let command_app = command_app.clone();
+            async move { dispatch_command(&command_app, &command).await }
+        },
+    ));
 
     let send_task = tokio::spawn(async move {
         loop {
@@ -736,8 +803,15 @@ async fn handle_connection<R: Runtime>(
         match msg {
             Ok(Message::Text(text)) => {
                 if let Ok(command) = serde_json::from_str::<Value>(&text) {
-                    let response = dispatch_command(&app, &command).await;
-                    let _ = response_tx.send(response.to_string());
+                    if !enqueue_command_or_report_overload(
+                        &command_tx,
+                        &overload_response_tx,
+                        command,
+                    )
+                    .await
+                    {
+                        break;
+                    }
                 } else {
                     eprintln!("Failed to parse command: {text}");
                 }
@@ -754,6 +828,8 @@ async fn handle_connection<R: Runtime>(
         }
     }
 
+    drop(command_tx);
+    command_task.abort();
     send_task.abort();
     Ok(())
 }

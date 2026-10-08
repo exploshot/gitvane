@@ -1,8 +1,9 @@
 import type { DiffHunk, HunkLineSelection } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 export const LINE_SELECTION_COPY = {
   select: 'Select changed line',
-  selected: 'lines selected',
+  selected: (count: number) => `${pluralize(count, 'line')} selected`,
   clear: 'Clear line selection',
   stage: 'Stage selected lines',
   unstage: 'Unstage selected lines',

@@ -36,7 +36,7 @@ export const REVIEW_ANALYSIS_COPY = {
   linkLocalRepository: 'Link a local repository',
   analyzing: 'Preparing review plan…',
   progressFiles: (done: number, total: number) => `${done} / ${pluralize(total, 'file')}`,
-  progressStacks: (done: number, total: number) => `${done} / ${total} stacks`,
+  progressStacks: (done: number, total: number) => `${done} / ${pluralize(total, 'stack')}`,
   progressPersisted: (done: number) => `${pluralize(done, 'stack')} saved`,
   progressPartition: 'Grouping changed files…',
   progressDetail: 'Building review stacks…',
@@ -81,7 +81,7 @@ export const REVIEW_ANALYSIS_COPY = {
   toggleFile: (path: string, expanded: boolean) => `${expanded ? 'Collapse' : 'Expand'} ${path}`,
   toggleSection: (title: string, expanded: boolean) => `${expanded ? 'Collapse' : 'Expand'} ${title}`,
   selectAnchor: (start: number, end: number) => start === end ? `Go to line ${start}` : `Go to lines ${start} through ${end}`,
-  sectionAnchors: (count: number) => count === 1 ? '1 changed range' : `${count} changed ranges`,
+  sectionAnchors: (count: number) => pluralize(count, 'changed range'),
 } as const
 
 export const REVIEW_MODES = ['files', 'constellation'] as const

@@ -2,8 +2,10 @@ export type CloneTab = 'local' | 'remote'
 
 export const CLONE_TABS: readonly CloneTab[] = ['local', 'remote']
 const CLONE_GIT_SUFFIX = '.git'
-const CLONE_DIRECTORY_NAME = /^[A-Za-z0-9._ -]+$/
 const LOCAL_PATH_SEPARATOR = '/'
+const CURRENT_PATH_COMPONENT = '.'
+const PARENT_PATH_COMPONENT = '..'
+const NULL_CHARACTER = '\0'
 
 export function localCloneDirectoryName(source: string): string | null {
   const url = source.trim()
@@ -16,10 +18,17 @@ export function localCloneDirectoryName(source: string): string | null {
     if (separator <= 0) return null
     path = url.slice(separator + 1)
   }
-  const segment = path.split(LOCAL_PATH_SEPARATOR).filter(Boolean).at(-1)
+  const components = path.split(LOCAL_PATH_SEPARATOR).filter(Boolean)
+  const hasUnsafeComponent = components.some(component =>
+    component === CURRENT_PATH_COMPONENT ||
+    component === PARENT_PATH_COMPONENT ||
+    component.includes(NULL_CHARACTER),
+  )
+  if (hasUnsafeComponent) return null
+  const segment = components.at(-1)
   if (segment === undefined) return null
   const name = segment.endsWith(CLONE_GIT_SUFFIX) ? segment.slice(0, -CLONE_GIT_SUFFIX.length) : segment
-  return CLONE_DIRECTORY_NAME.test(name) && name !== '.' && name !== '..' ? name : null
+  return name.length > 0 ? name : null
 }
 
 export function localCloneDestination(parent: string, name: string): string {

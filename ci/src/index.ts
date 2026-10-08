@@ -385,7 +385,8 @@ export class Ci {
   @func()
   async muslDaemonTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
     const target = await this.nativeMuslTarget()
-    const jobs = sizeOptimizedTestJobs(await this.probedCargoJobs(source, cargoJobs))
+    const capacity = await this.engineCapacity(source)
+    const jobs = sizeOptimizedTestJobs(sizeGate(capacity, cargoJobs).cargoJobs, capacity)
     return this.withLaneRunId(this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`, jobs), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_PLATFORM, target, MUSL_POPULATION_SOURCES.join(POPULATION_SOURCE_SEPARATOR), '--locked', '--profile', DAEMON_TEST_PROFILE, '-p', DAEMON_PACKAGE, '--target', target, ...MUSL_DAEMON_TESTS.flatMap(name => ['--test', name]), '--no-fail-fast'])
       .withExec(this.daemonArtifactTestArguments(DAEMON_ARTIFACT_SHARED_TYPES, target))

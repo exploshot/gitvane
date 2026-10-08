@@ -83,8 +83,17 @@ export function sizeReleaseBuild(capacity: EngineCapacity): number {
   return jobs
 }
 
-export function sizeOptimizedTestJobs(gateCargoJobs: number): number {
+export function sizeOptimizedTestJobs(gateCargoJobs: number, capacity: EngineCapacity): number {
   const jobs = positiveSafeInteger(gateCargoJobs, 'Gate Cargo jobs')
+  const cpus = positiveSafeInteger(capacity.cpu_count, 'Engine CPU count')
+  const memory = positiveSafeInteger(capacity.memory_bytes, 'Engine memory bytes')
+  const availableCpus = Math.max(1, cpus - ENGINE_CPU_HEADROOM)
+  const availableMemory = memory - ENGINE_MEMORY_HEADROOM_BYTES - VERIFY_LANE_PROCESS_RESERVE_BYTES
+  const memoryJobs = Math.floor(availableMemory / OPTIMIZED_TEST_JOB_PEAK_MEMORY_BUDGET_BYTES)
   const optimizedJobs = Math.floor(jobs * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES / OPTIMIZED_TEST_JOB_PEAK_MEMORY_BUDGET_BYTES)
-  return Math.max(1, optimizedJobs)
+  const boundedJobs = Math.min(Math.max(1, optimizedJobs), memoryJobs, availableCpus)
+  if (boundedJobs < 1) {
+    throw new Error('Engine CPU or memory budget cannot fit the requested optimized test job')
+  }
+  return boundedJobs
 }

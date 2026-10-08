@@ -138,12 +138,12 @@ impl ReviewDraftRepository {
     pub(crate) fn mark_submission_started(
         conn: &mut SqliteConnection,
         id: &RecordId,
-        started_at: i64,
+        server_started_at: Option<i64>,
     ) -> Result<()> {
         use crate::sql::schema::review_draft::dsl as review_draft_dsl;
 
         diesel::update(review_draft_dsl::review_draft.find(id))
-            .set(review_draft_dsl::submission_started_at.eq(Some(started_at)))
+            .set(review_draft_dsl::submission_started_at.eq(server_started_at))
             .execute(conn)
             .map(|_| ())
             .map_err(|error| {

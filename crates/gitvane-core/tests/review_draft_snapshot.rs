@@ -102,11 +102,18 @@ impl ReviewDraftProvider for CapturingProvider {
         })
     }
 
+    fn server_clock_seconds(
+        &self,
+        _repository: ProviderRepository,
+    ) -> ReviewProviderFuture<'_, Option<i64>> {
+        Box::pin(async move { Ok(None) })
+    }
+
     fn reconcile_review(
         &self,
         _repository: ProviderRepository,
         _submission: ReviewSubmission,
-        _started_at: Option<i64>,
+        _server_started_at: Option<i64>,
     ) -> ReviewProviderFuture<'_, ReviewPresence> {
         Box::pin(async move { Ok(ReviewPresence::Undetermined { expected: 0 }) })
     }

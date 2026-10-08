@@ -14,6 +14,7 @@ const RELOCATED_HEAD_SEED: &str = "cc";
 const SECOND_COMMENT_SEED: &str = "29";
 const SECOND_DRAFT_SEED: &str = "f7";
 const DISCARDED_AT: i64 = BASE_TIMESTAMP + 1;
+const SERVER_STARTED_AT: i64 = BASE_TIMESTAMP + 5_000;
 const RELOCATED_START: i32 = 3;
 const RELOCATED_END: i32 = 5;
 const AUTOSAVE_ATTEMPTS: i64 = 3;
@@ -609,6 +610,7 @@ fn beginning_a_submission_records_its_start_and_a_later_attempt_replaces_it() {
         &draft.id,
         &draft.pull_request_id,
         DISCARDED_AT,
+        Some(SERVER_STARTED_AT),
     )
     .expect("submission begun");
     store::transition_review_draft_state(
@@ -622,7 +624,7 @@ fn beginning_a_submission_records_its_start_and_a_later_attempt_replaces_it() {
     assert_eq!(
         store::find_review_draft_submission_started_at(&mut connection, &draft.id)
             .expect("start lookup after landing"),
-        Some(DISCARDED_AT)
+        Some(SERVER_STARTED_AT)
     );
 
     store::reopen_unconfirmed_review_draft(&mut connection, &draft.id, DISCARDED_AT + 2)
@@ -632,12 +634,13 @@ fn beginning_a_submission_records_its_start_and_a_later_attempt_replaces_it() {
         &draft.id,
         &draft.pull_request_id,
         DISCARDED_AT + 3,
+        Some(SERVER_STARTED_AT + 7),
     )
     .expect("second submission begun");
     assert_eq!(
         store::find_review_draft_submission_started_at(&mut connection, &draft.id)
             .expect("start lookup after second attempt"),
-        Some(DISCARDED_AT + 3)
+        Some(SERVER_STARTED_AT + 7)
     );
 }
 

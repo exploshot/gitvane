@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
-use gitvane_core::provider_service::reconcile_review_with_provider;
+use gitvane_core::provider_service::{
+    reconcile_review_with_provider, server_clock_seconds_from_provider,
+};
 use gitvane_core::review_drafts::{
     ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture,
     apply_review_draft_anchors, compute_anchor_context_hash_in_repository,
@@ -42,13 +44,20 @@ impl ReviewDraftProvider for ProviderService {
         Box::pin(submit_review_to_provider(self, repository, submission))
     }
 
+    fn server_clock_seconds(
+        &self,
+        repository: ProviderRepository,
+    ) -> ReviewProviderFuture<'_, Option<i64>> {
+        Box::pin(server_clock_seconds_from_provider(self, repository))
+    }
+
     fn reconcile_review(
         &self,
         repository: ProviderRepository,
         submission: ReviewSubmission,
-        started_at: Option<i64>,
+        server_started_at: Option<i64>,
     ) -> ReviewProviderFuture<'_, ReviewPresence> {
-        Box::pin(reconcile_review_with_provider(self, repository, submission, started_at))
+        Box::pin(reconcile_review_with_provider(self, repository, submission, server_started_at))
     }
 }
 

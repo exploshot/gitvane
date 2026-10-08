@@ -1822,6 +1822,7 @@ impl SqlStore {
         id: RecordId,
         expected_pull_request_id: RecordId,
         updated_at: i64,
+        server_started_at: Option<i64>,
     ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
         self.call(move |connection| {
             store::begin_review_draft_submission(
@@ -1829,6 +1830,7 @@ impl SqlStore {
                 &id,
                 &expected_pull_request_id,
                 updated_at,
+                server_started_at,
             )
         })
         .await

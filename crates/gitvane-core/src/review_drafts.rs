@@ -42,11 +42,16 @@ pub trait ReviewDraftProvider {
         submission: ReviewSubmission,
     ) -> ReviewProviderFuture<'_, ProviderReviewReceipt>;
 
+    fn server_clock_seconds(
+        &self,
+        repository: ProviderRepository,
+    ) -> ReviewProviderFuture<'_, Option<i64>>;
+
     fn reconcile_review(
         &self,
         repository: ProviderRepository,
         submission: ReviewSubmission,
-        started_at: Option<i64>,
+        server_started_at: Option<i64>,
     ) -> ReviewProviderFuture<'_, ReviewPresence>;
 }
 
@@ -68,6 +73,8 @@ const MISSING_ANCHOR_RESOLUTION: &str =
 const DELETED_DURING_RELOCATION: &str = "draft comment deleted during anchor relocation";
 const STALE_ANCHOR_PLAN: &str = "draft anchor changed after reconciliation was planned";
 const MISSING_ANCHOR_SOURCE: &str = "anchor source text is unavailable at the requested revision";
+const SUBMISSION_REQUIRES_DRAFTING: &str =
+    "only a review draft in the drafting state can be submitted";
 const SUBMISSION_TARGET_MISMATCH: &str =
     "submit request repository and number do not match the review draft's own pull request";
 const UNREPRESENTABLE_STORED_PULL_REQUEST_NUMBER: &str =
@@ -372,12 +379,19 @@ pub async fn submit_review_draft_within(
             format!("review draft {} not found", request.review_draft_id),
         )
     })?;
+    if draft.state != store::ReviewDraftState::Drafting {
+        return Err(Error::Validation {
+            reason: format!("{SUBMISSION_REQUIRES_DRAFTING}: draft {}", draft.id),
+        });
+    }
     ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
+    let server_started_at = provider.server_clock_seconds(request.repository.clone()).await?;
     let (draft, stored_comments) = store
         .begin_review_draft_submission(
             draft_id.clone(),
             draft.pull_request_id,
             clock.unix_seconds()?,
+            server_started_at,
         )
         .await?;
 
@@ -495,7 +509,7 @@ pub async fn reconcile_review_draft_submission_impl(
     }
     ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
     let stored_comments = store.list_draft_comments(draft_id.clone()).await?;
-    let started_at = store.find_review_draft_submission_started_at(draft_id.clone()).await?;
+    let server_started_at = store.find_review_draft_submission_started_at(draft_id.clone()).await?;
     let presence = provider
         .reconcile_review(
             request.repository,
@@ -507,7 +521,7 @@ pub async fn reconcile_review_draft_submission_impl(
                 body: draft.body,
                 comments: provider_comments(stored_comments)?,
             },
-            started_at,
+            server_started_at,
         )
         .await?;
     match presence {

@@ -1,25 +1,23 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use gitvane_core::provider_adapter::{Adapter, ReviewPresence, ReviewSubmission, reconcile_review};
+use gitvane_core::provider_adapter::{
+    Adapter, ReviewPresence, ReviewSubmission, reconcile_review, server_clock_seconds,
+};
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::dto::{DiffSide, DraftComment, ReviewVerdict};
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
 };
-use providers::contract::time::{Clock, SleepFuture, Sleeper};
-use providers::transport::jitter::Jitter;
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::rate_limit::RateLimitLedger;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
 };
 use reqwest::header::{DATE, HeaderMap, HeaderValue};
 use reqwest::{Method, Request, StatusCode};
 use serde_json::{Value, json};
-use shared_errors::Result;
+use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
-use std::time::Duration;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER_HEAD: &str = "dddddddddddddddddddddddddddddddddddddddd";
@@ -29,7 +27,10 @@ const CREATED: &str = "2026-09-06T12:00:00Z";
 const CREATED_EPOCH_SECONDS: i64 = 1_788_696_000;
 const SERVER_CLOCK_LEAD_SECONDS: i64 = 30;
 const SERVER_DATE: &str = "Sun, 06 Sep 2026 12:00:30 GMT";
-const LOCAL_CLOCK_SKEW_SECONDS: i64 = 3600;
+const PRE_EPOCH_DATE: &str = "Wed, 31 Dec 1969 23:59:59 GMT";
+const MALFORMED_DATE: &str = "yesterday around noon";
+const OVERSIZED_DATE_BYTES: usize = 129;
+const WITHIN_MARGIN_SECONDS: i64 = 5;
 const USER_PATH: &str = "/api/v4/user";
 const DISCUSSIONS_PATH: &str = "/api/v4/projects/42/merge_requests/7/discussions";
 const MERGE_REQUEST_PATH: &str = "/api/v4/projects/42/merge_requests/7";
@@ -58,30 +59,6 @@ impl HttpTransport for ScriptedTransport {
             self.requests.lock().unwrap().push(request);
             self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
         })
-    }
-}
-
-struct FixedClock(i64);
-
-impl Clock for FixedClock {
-    fn unix_seconds(&self) -> Result<i64> {
-        Ok(self.0)
-    }
-}
-
-struct StillSleeper;
-
-impl Sleeper for StillSleeper {
-    fn sleep(&self, _duration: Duration) -> SleepFuture<'_> {
-        Box::pin(async {})
-    }
-}
-
-struct ZeroJitter;
-
-impl Jitter for ZeroJitter {
-    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
-        Ok(0)
     }
 }
 
@@ -114,14 +91,6 @@ struct Fixture {
 }
 
 fn fixture(kind: ProviderKind, replies: Vec<TransportResult>) -> Fixture {
-    fixture_with_local_clock(kind, replies, CREATED_EPOCH_SECONDS + SERVER_CLOCK_LEAD_SECONDS)
-}
-
-fn fixture_with_local_clock(
-    kind: ProviderKind,
-    replies: Vec<TransportResult>,
-    local_clock_seconds: i64,
-) -> Fixture {
     let transport = Arc::new(ScriptedTransport {
         replies: Mutex::new(VecDeque::from(replies)),
         requests: Mutex::new(Vec::new()),
@@ -144,13 +113,8 @@ fn fixture_with_local_clock(
         ApiToken::new("fixture-token").unwrap(),
     )
     .unwrap();
-    let client = ApiClient::new(credential, transport.clone()).unwrap().with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        Arc::new(FixedClock(local_clock_seconds)),
-        Arc::new(StillSleeper),
-        Arc::new(ZeroJitter),
-    );
-    let adapter = Adapter::for_kind(kind, client).unwrap();
+    let adapter =
+        Adapter::for_kind(kind, ApiClient::new(credential, transport.clone()).unwrap()).unwrap();
     let repository = ProviderRepository {
         connection_id: scope.id().to_string(),
         remote_id: TARGET_PROJECT_ID.to_string(),
@@ -166,11 +130,15 @@ fn user() -> TransportResult {
 }
 
 fn merge_request(head: &str, source_project_id: u64) -> TransportResult {
+    merge_request_refs(head, head, source_project_id)
+}
+
+fn merge_request_refs(head: &str, refs_head: &str, source_project_id: u64) -> TransportResult {
     response(json!({"id": 900, "iid": 7, "title": "Review", "description": "body",
         "state": "opened", "draft": false, "author": {"username": "author"},
         "source_project_id": source_project_id, "target_project_id": TARGET_PROJECT_ID,
         "source_branch": SOURCE_BRANCH, "target_branch": "main", "sha": head,
-        "diff_refs": {"head_sha": head, "base_sha": BASE, "start_sha": BASE},
+        "diff_refs": {"head_sha": refs_head, "base_sha": BASE, "start_sha": BASE},
         "web_url": "https://gitlab.com/group/project/-/merge_requests/7",
         "created_at": CREATED, "updated_at": CREATED}))
 }
@@ -188,6 +156,48 @@ fn scripted(notes: Vec<Value>, head: &str, tail: Vec<TransportResult>) -> Vec<Tr
     replies.extend(after_discussions(head));
     replies.extend(tail);
     replies
+}
+
+fn inline_note(author: &str, body: &str, created_at: &str, head: &str) -> Value {
+    json!({"id": "inline-discussion", "notes": [{"id": 1,
+        "author": {"username": author}, "body": body, "created_at": created_at,
+        "resolvable": true, "resolved": false,
+        "position": {"position_type": "text", "head_sha": head, "base_sha": BASE,
+            "start_sha": BASE, "new_path": "src/main.rs", "old_path": "src/main.rs",
+            "new_line": 7}}]})
+}
+
+fn summary_note(author: &str, body: &str) -> Value {
+    json!({"id": "summary-discussion", "notes": [{"id": 2,
+        "author": {"username": author}, "body": body, "created_at": CREATED,
+        "resolvable": false, "resolved": false}]})
+}
+
+fn approvals(approved: bool) -> TransportResult {
+    let approved_by =
+        if approved { json!([{"user": {"id": 1, "username": USERNAME}}]) } else { json!([]) };
+    response(json!({"approved": approved, "approved_by": approved_by}))
+}
+
+fn pending_drafts(count: usize) -> TransportResult {
+    let notes: Vec<Value> = (0..count).map(|index| json!({"id": 30 + index})).collect();
+    response(Value::Array(notes))
+}
+
+fn submission(verdict: ReviewVerdict, body: &str, comment_body: &str) -> ReviewSubmission {
+    ReviewSubmission {
+        number: 7,
+        expected_head: HEAD.into(),
+        expected_base: Some(BASE.into()),
+        verdict,
+        body: body.into(),
+        comments: vec![DraftComment {
+            path: "src/main.rs".into(),
+            side: DiffSide::Modified,
+            line: 7,
+            body: comment_body.into(),
+        }],
+    }
 }
 
 fn requested_paths(fixture: &Fixture) -> Vec<String> {
@@ -496,34 +506,136 @@ async fn a_fork_merge_request_reads_its_own_sha_instead_of_a_source_branch() {
 }
 
 #[tokio::test]
-async fn a_local_clock_ahead_of_the_provider_still_finds_the_posted_note() {
-    let server_now = CREATED_EPOCH_SECONDS + SERVER_CLOCK_LEAD_SECONDS;
-    let fixture = fixture_with_local_clock(
+async fn reconciling_compares_the_recorded_server_start_without_reading_any_provider_clock() {
+    let undated_user = response(json!({"id": 1, "username": USERNAME}));
+    let fixture = fixture(
         ProviderKind::GitLab,
-        scripted(vec![inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)], HEAD, Vec::new()),
-        server_now + LOCAL_CLOCK_SKEW_SECONDS,
+        vec![
+            undated_user,
+            response(json!([inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)])),
+            merge_request(HEAD, TARGET_PROJECT_ID),
+            source_branch(HEAD),
+        ],
     );
-    let presence = reconcile(
-        &fixture,
-        submission(ReviewVerdict::Commented, "", INLINE_BODY),
-        Some(CREATED_EPOCH_SECONDS + LOCAL_CLOCK_SKEW_SECONDS),
-    )
-    .await;
-    assert_eq!(presence, ReviewPresence::Posted { expected: 1 });
-}
-
-#[tokio::test]
-async fn a_provider_without_a_date_header_is_undetermined_after_reading_only_the_user() {
-    let fixture =
-        fixture(ProviderKind::GitLab, vec![response(json!({"id": 1, "username": USERNAME}))]);
     let presence = reconcile(
         &fixture,
         submission(ReviewVerdict::Commented, "", INLINE_BODY),
         Some(CREATED_EPOCH_SECONDS),
     )
     .await;
-    assert_eq!(presence, ReviewPresence::Undetermined { expected: 1 });
+    assert_eq!(presence, ReviewPresence::Posted { expected: 1 });
+    assert_requested(&fixture, &[USER_PATH, DISCUSSIONS_PATH, MERGE_REQUEST_PATH, BRANCH_PATH]);
+}
+
+#[tokio::test]
+async fn a_note_created_shortly_before_the_recorded_start_is_still_matched() {
+    let fixture = fixture(
+        ProviderKind::GitLab,
+        scripted(vec![inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)], HEAD, Vec::new()),
+    );
+    let presence = reconcile(
+        &fixture,
+        submission(ReviewVerdict::Commented, "", INLINE_BODY),
+        Some(CREATED_EPOCH_SECONDS + WITHIN_MARGIN_SECONDS),
+    )
+    .await;
+    assert_eq!(presence, ReviewPresence::Posted { expected: 1 });
+}
+
+#[tokio::test]
+async fn a_rewrite_still_pending_on_the_provider_is_undetermined_never_not_posted() {
+    let cases = [Vec::new(), vec![inline_note(USERNAME, INLINE_BODY, CREATED, DISPLACED_HEAD)]];
+    let mut observed = 0usize;
+    for notes in &cases {
+        let replies = vec![
+            user(),
+            response(Value::Array(notes.clone())),
+            merge_request_refs(HEAD, OTHER_HEAD, TARGET_PROJECT_ID),
+            source_branch(HEAD),
+            pending_drafts(0),
+        ];
+        let fixture = fixture(ProviderKind::GitLab, replies);
+        let presence = reconcile(
+            &fixture,
+            submission(ReviewVerdict::Commented, "", INLINE_BODY),
+            Some(CREATED_EPOCH_SECONDS),
+        )
+        .await;
+        assert_eq!(presence, ReviewPresence::Undetermined { expected: 1 });
+        observed += 1;
+    }
+    assert_eq!(observed, cases.len());
+}
+
+#[tokio::test]
+async fn a_complete_match_wins_over_a_pending_rewrite() {
+    let fixture = fixture(
+        ProviderKind::GitLab,
+        vec![
+            user(),
+            response(json!([inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)])),
+            merge_request_refs(HEAD, OTHER_HEAD, TARGET_PROJECT_ID),
+            source_branch(HEAD),
+        ],
+    );
+    let presence = reconcile(
+        &fixture,
+        submission(ReviewVerdict::Commented, "", INLINE_BODY),
+        Some(CREATED_EPOCH_SECONDS),
+    )
+    .await;
+    assert_eq!(presence, ReviewPresence::Posted { expected: 1 });
+}
+
+#[tokio::test]
+async fn the_submission_start_is_the_provider_date_header_in_unix_seconds() {
+    let fixture = fixture(ProviderKind::GitLab, vec![user()]);
+    let seconds = server_clock_seconds(&fixture.adapter).await.unwrap();
+    assert_eq!(seconds, Some(CREATED_EPOCH_SECONDS + SERVER_CLOCK_LEAD_SECONDS));
     assert_requested(&fixture, &[USER_PATH]);
+}
+
+#[tokio::test]
+async fn a_provider_without_a_date_header_has_no_recorded_start() {
+    let fixture =
+        fixture(ProviderKind::GitLab, vec![response(json!({"id": 1, "username": USERNAME}))]);
+    assert_eq!(server_clock_seconds(&fixture.adapter).await.unwrap(), None);
+    assert_requested(&fixture, &[USER_PATH]);
+}
+
+#[tokio::test]
+async fn github_has_no_server_clock_and_makes_no_request() {
+    let fixture = fixture(ProviderKind::GitHub, Vec::new());
+    assert_eq!(server_clock_seconds(&fixture.adapter).await.unwrap(), None);
+    assert!(requested_paths(&fixture).is_empty());
+}
+
+#[tokio::test]
+async fn a_malformed_oversized_non_ascii_or_pre_epoch_date_is_a_typed_validation_error() {
+    let oversized = vec![b'a'; OVERSIZED_DATE_BYTES];
+    let cases: Vec<Vec<u8>> = vec![
+        MALFORMED_DATE.as_bytes().to_vec(),
+        oversized,
+        b"Sun, 06 Sep 2026 12:00:30 GMT \xff".to_vec(),
+        PRE_EPOCH_DATE.as_bytes().to_vec(),
+        Vec::new(),
+    ];
+    let cases_len = cases.len();
+    let mut observed = 0usize;
+    for raw in cases {
+        let mut headers = HeaderMap::new();
+        headers.insert(DATE, HeaderValue::from_bytes(&raw).unwrap());
+        let reply = Ok(HttpResponse {
+            status: StatusCode::OK,
+            headers,
+            body: serde_json::to_vec(&json!({"id": 1, "username": USERNAME})).unwrap(),
+        });
+        let fixture = fixture(ProviderKind::GitLab, vec![reply]);
+        let error = server_clock_seconds(&fixture.adapter).await.unwrap_err();
+        assert!(matches!(error, Error::Validation { .. }), "{raw:?}: {error:?}");
+        observed += 1;
+    }
+    assert_eq!(observed, cases_len);
 }
 
 #[tokio::test]

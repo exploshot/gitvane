@@ -30,7 +30,7 @@ use crate::provider_adapter::{
     Adapter, AdapterCredential, ProviderTransportFactory, RestoredAdapter, ReviewPresence,
     ReviewSubmission, SessionDependencies, SystemProviderTransportFactory, account_registration,
     reconcile_review, restore_adapter_with_transport, review_permitted, scope_identity,
-    submit_review,
+    server_clock_seconds, submit_review,
 };
 use crate::provider_commands::{
     self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture, profile_scope,
@@ -1100,7 +1100,7 @@ pub async fn reconcile_review_with_provider(
     state: &ProviderService,
     repository: ProviderRepository,
     submission: ReviewSubmission,
-    started_at: Option<i64>,
+    server_started_at: Option<i64>,
 ) -> Result<ReviewPresence, Error> {
     let connection = state.connection(&repository.connection_id).await?;
     reconcile_review(
@@ -1108,9 +1108,17 @@ pub async fn reconcile_review_with_provider(
         connection.can_review(),
         &repository,
         submission,
-        started_at,
+        server_started_at,
     )
     .await
+}
+
+pub async fn server_clock_seconds_from_provider(
+    state: &ProviderService,
+    repository: ProviderRepository,
+) -> Result<Option<i64>, Error> {
+    let connection = state.connection(&repository.connection_id).await?;
+    server_clock_seconds(&connection.adapter).await
 }
 
 impl ProviderCommandSource for ProviderService {

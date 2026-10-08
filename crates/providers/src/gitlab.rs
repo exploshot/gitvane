@@ -68,7 +68,12 @@ pub struct GitlabAdapter {
 
 pub struct AuthenticatedUser {
     pub username: String,
-    pub server_clock_offset_seconds: Option<i64>,
+    pub server_unix_seconds: Option<i64>,
+}
+
+pub struct ReviewHeadReading {
+    pub tip: String,
+    pub diff_refs_head: String,
 }
 
 pub struct GitlabDraftNote {
@@ -371,12 +376,15 @@ impl GitlabAdapter {
         Ok(value)
     }
 
-    pub async fn review_head_tip(
+    pub async fn review_head_reading(
         &self,
         repository: &RepositoryIdentity,
         number: u64,
-    ) -> Result<String> {
-        Ok(self.merge_request_with_tip(repository, number).await?.1)
+    ) -> Result<ReviewHeadReading> {
+        let (value, tip) = self.merge_request_with_tip(repository, number).await?;
+        let refs = wire::object(&value, "diff_refs")?;
+        let diff_refs_head = wire::commit_oid(&wire::text(refs, "head_sha")?, "head_sha")?;
+        Ok(ReviewHeadReading { tip, diff_refs_head })
     }
 
     async fn merge_request_with_tip(
@@ -414,16 +422,12 @@ impl GitlabAdapter {
     }
 
     pub async fn authenticated_user(&self) -> Result<AuthenticatedUser> {
-        let (value, server_clock_offset_seconds) =
-            self.client.get_with_server_clock_offset(&["user"]).await?;
+        let (value, server_unix_seconds) = self.client.get_with_server_date(&["user"]).await?;
         let account = AccountId::new(&wire::count(&value, "id")?.to_string())?;
         if &account != self.scope().account() {
             return Err(wire::rejected("authenticated account"));
         }
-        Ok(AuthenticatedUser {
-            username: wire::text(&value, "username")?,
-            server_clock_offset_seconds,
-        })
+        Ok(AuthenticatedUser { username: wire::text(&value, "username")?, server_unix_seconds })
     }
 
     pub async fn authored_review_comments(

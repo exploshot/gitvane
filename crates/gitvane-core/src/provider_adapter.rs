@@ -772,12 +772,19 @@ fn is_quick_action_line(line: &str) -> bool {
         && characters.next().is_some_and(|character| character.is_ascii_alphabetic())
 }
 
+pub async fn server_clock_seconds(adapter: &Adapter) -> Result<Option<i64>, Error> {
+    match adapter {
+        Adapter::GitHub(_) => Ok(None),
+        Adapter::GitLab(adapter) => Ok(adapter.authenticated_user().await?.server_unix_seconds),
+    }
+}
+
 pub async fn reconcile_review(
     adapter: &Adapter,
     can_review: bool,
     repository: &ProviderRepository,
     submission: ReviewSubmission,
-    started_at: Option<i64>,
+    server_started_at: Option<i64>,
 ) -> Result<ReviewPresence, Error> {
     if !can_review {
         return Err(invalid(READ_ONLY_OAUTH));
@@ -788,7 +795,7 @@ pub async fn reconcile_review(
             expected: submission.expected_notes(identity::ProviderKind::GitHub),
         }),
         Adapter::GitLab(adapter) => {
-            reconcile_gitlab_review(adapter, &repository, submission, started_at).await
+            reconcile_gitlab_review(adapter, &repository, submission, server_started_at).await
         }
     }
 }
@@ -820,10 +827,10 @@ async fn reconcile_gitlab_review(
     adapter: &GitlabAdapter,
     repository: &identity::RepositoryIdentity,
     submission: ReviewSubmission,
-    started_at: Option<i64>,
+    server_started_at: Option<i64>,
 ) -> Result<ReviewPresence, Error> {
     let expected = submission.expected_notes(identity::ProviderKind::GitLab);
-    let Some(started_at) = started_at else {
+    let Some(server_started_at) = server_started_at else {
         return Ok(ReviewPresence::Undetermined { expected });
     };
     if expected == 0 {
@@ -831,20 +838,15 @@ async fn reconcile_gitlab_review(
     }
     let ReviewSubmission { number, expected_head, verdict, body, comments, .. } = submission;
     let user = adapter.authenticated_user().await?;
-    let Some(server_clock_offset) = user.server_clock_offset_seconds else {
-        return Ok(ReviewPresence::Undetermined { expected });
-    };
-    let window_start = started_at
-        .saturating_add(server_clock_offset)
-        .saturating_sub(RECONCILE_WINDOW_MARGIN_SECONDS);
+    let window_start = server_started_at.saturating_sub(RECONCILE_WINDOW_MARGIN_SECONDS);
     let mut authored: Vec<domain::ReviewComment> = adapter
         .authored_review_comments(repository, number, &user.username)
         .await?
         .into_iter()
         .filter(|comment| comment.created_at.epoch_seconds() >= window_start)
         .collect();
-    let current_head = adapter.review_head_tip(repository, number).await?;
-    let anchor_heads = [expected_head.as_str(), current_head.as_str()];
+    let reading = adapter.review_head_reading(repository, number).await?;
+    let anchor_heads = [expected_head.as_str(), reading.tip.as_str()];
     let mut posted = 0usize;
     for comment in &comments {
         let wanted = normalized_note_body(&comment.body);
@@ -881,7 +883,10 @@ async fn reconcile_gitlab_review(
     let staged = adapter.pending_draft_note_ids(repository, number).await?.len();
     Ok(if staged > 0 {
         ReviewPresence::Staged { staged, expected }
-    } else if !approvals_known || current_head != expected_head {
+    } else if !approvals_known
+        || reading.tip != expected_head
+        || reading.diff_refs_head != reading.tip
+    {
         ReviewPresence::Undetermined { expected }
     } else if posted == 0 {
         ReviewPresence::NotPosted { expected }

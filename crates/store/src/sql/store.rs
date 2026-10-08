@@ -1098,6 +1098,7 @@ pub fn begin_review_draft_submission(
     id: &RecordId,
     expected_pull_request_id: &RecordId,
     updated_at: i64,
+    server_started_at: Option<i64>,
 ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
     unwrap_transaction(
         BEGIN_REVIEW_DRAFT_SUBMISSION_OPERATION,
@@ -1110,7 +1111,7 @@ pub fn begin_review_draft_submission(
                 ReviewDraftState::Submitting,
                 updated_at,
             )?;
-            ReviewDraftRepository::mark_submission_started(connection, id, updated_at)?;
+            ReviewDraftRepository::mark_submission_started(connection, id, server_started_at)?;
             let draft = ReviewDraftRepository::find(connection, id)?.ok_or_else(|| {
                 Error::RecordNotFound {
                     table: REVIEW_DRAFT_TABLE,

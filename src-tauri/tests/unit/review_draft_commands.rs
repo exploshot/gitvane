@@ -10,7 +10,7 @@ use providers::contract::{
     auth::{AuthScheme, BoundCredential},
     identity,
 };
-use reqwest::header::HeaderMap;
+use reqwest::header::{DATE, HeaderMap, HeaderValue};
 use reqwest::{Method, Request, StatusCode};
 use serde_json::{Value, json};
 
@@ -43,7 +43,8 @@ const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const CREATED: &str = "2026-09-06T12:00:00Z";
 const TWO_COMMENTS: usize = 2;
-const PARTIAL_SUBMIT_REQUESTS: usize = 9;
+const PARTIAL_SUBMIT_REQUESTS: usize = 10;
+const SUBMIT_SERVER_DATE: &str = "Sun, 06 Sep 2026 11:59:30 GMT";
 const RECONCILING_USERNAME: &str = "reviewer";
 const THREE_COMMENTS: usize = 3;
 const EXPECTED_FIRST_SUBMIT_PROVIDER_CALLS: usize = 4;
@@ -132,6 +133,12 @@ fn response(value: Value) -> TransportResult {
         headers: HeaderMap::new(),
         body: serde_json::to_vec(&value).unwrap(),
     })
+}
+
+fn response_dated(value: Value, date: &'static str) -> TransportResult {
+    let mut headers = HeaderMap::new();
+    headers.insert(DATE, HeaderValue::from_static(date));
+    Ok(HttpResponse { status: StatusCode::OK, headers, body: serde_json::to_vec(&value).unwrap() })
 }
 
 fn github_repository() -> Value {
@@ -1125,6 +1132,7 @@ async fn partially_submitted_gitlab_draft(
     let returned = save_review_draft_impl(&sql, sent).await.unwrap();
     let scope = gitlab_scope();
     let mut replies = vec![
+        response_dated(gitlab_user(), SUBMIT_SERVER_DATE),
         response(gitlab_merge_request()),
         response(gitlab_source_branch()),
         response(json!([{"new_path":"src/main.rs","old_path":"src/main.rs",
@@ -1204,6 +1212,8 @@ async fn reconciling_a_review_with_the_approval_missing_stays_unconfirmed_as_par
     let fixture = partially_submitted_gitlab_draft(vec![
         response(gitlab_user()),
         response(json!([gitlab_discussion()])),
+        response(gitlab_merge_request()),
+        response(gitlab_source_branch()),
         response(json!({"approved":false,"approved_by":[]})),
         response(json!([])),
     ])
@@ -1219,6 +1229,8 @@ async fn reconciling_a_review_the_provider_holds_entirely_marks_it_submitted() {
     let fixture = partially_submitted_gitlab_draft(vec![
         response(gitlab_user()),
         response(json!([gitlab_discussion()])),
+        response(gitlab_merge_request()),
+        response(gitlab_source_branch()),
         response(json!({"approved":true,"approved_by":[{"user":{"id":12345,
             "username":RECONCILING_USERNAME}}]})),
     ])
@@ -1234,6 +1246,8 @@ async fn reconciling_a_review_left_as_unpublished_gitlab_drafts_stays_unconfirme
     let fixture = partially_submitted_gitlab_draft(vec![
         response(gitlab_user()),
         response(json!([])),
+        response(gitlab_merge_request()),
+        response(gitlab_source_branch()),
         response(json!({"approved":false,"approved_by":[]})),
         response(json!([{"id":31,"note":"note","author":{"id":12345}}])),
     ])
@@ -1251,6 +1265,8 @@ async fn reconciling_a_review_ignores_notes_written_before_this_submission_began
     let fixture = partially_submitted_gitlab_draft(vec![
         response(gitlab_user()),
         response(json!([earlier])),
+        response(gitlab_merge_request()),
+        response(gitlab_source_branch()),
         response(json!({"approved":false,"approved_by":[]})),
         response(json!([])),
     ])
@@ -1266,6 +1282,8 @@ async fn reconciling_a_review_the_provider_does_not_hold_returns_it_to_drafting(
     let fixture = partially_submitted_gitlab_draft(vec![
         response(gitlab_user()),
         response(json!([])),
+        response(gitlab_merge_request()),
+        response(gitlab_source_branch()),
         response(json!({"approved":false,"approved_by":[]})),
         response(json!([])),
     ])
@@ -1279,7 +1297,13 @@ async fn reconciling_a_review_the_provider_does_not_hold_returns_it_to_drafting(
 #[tokio::test]
 async fn an_unconfirmed_review_can_be_discarded_instead_of_reconciled() {
     let fixture = partially_submitted_gitlab_draft(Vec::new()).await;
-    discard_review_draft_impl(&fixture.sql, fixture.request.review_draft_id.clone()).await.unwrap();
+    discard_review_draft_impl(
+        &fixture.sql,
+        fixture.request.review_draft_id.clone(),
+        &TestClock::new(BASE_TIMESTAMP),
+    )
+    .await
+    .unwrap();
     assert_eq!(fixture.state().await, store::ReviewDraftState::Discarded);
 }
 

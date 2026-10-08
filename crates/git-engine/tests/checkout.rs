@@ -14,6 +14,7 @@ use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutRequest};
 const TOPIC: &str = "topic";
 const TOPIC_REF: &str = "refs/heads/topic";
 const TOPIC_TRACKING: &str = "refs/remotes/origin/topic";
+const RESERVED_BRANCH: &str = "reserved";
 const OTHER_FILE: &str = "unrelated.txt";
 #[cfg(unix)]
 const SECONDARY_BRANCH: &str = "secondary";
@@ -343,6 +344,36 @@ fn delete_refuses_a_branch_that_advanced_after_confirmation() {
     assert_eq!(
         fixture.local.find_branch(TOPIC, BranchType::Local).unwrap().get().target(),
         Some(moved_tip)
+    );
+}
+
+#[test]
+fn delete_at_tip_refuses_unavailable_worktree_without_removing_branch() {
+    let fixture = BareRemoteFixture::new("branch-delete-unavailable-worktree");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    create(&fixture, RESERVED_BRANCH, MAIN_BRANCH).unwrap();
+    let tip = fixture.local.find_branch(TOPIC, BranchType::Local).unwrap().get().target().unwrap();
+    let linked = git_engine::add_worktree(
+        repo_path(&fixture),
+        RESERVED_BRANCH,
+        RESERVED_BRANCH,
+        RESERVED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&linked.worktree.path).unwrap();
+
+    let error = delete_at_tip(&fixture, TOPIC, true, &tip).unwrap_err();
+
+    assert!(matches!(
+        error,
+        Error::Git { operation: "delete_branch", detail }
+            if detail.contains("worktree reservation state could not be verified")
+                && detail.contains("Missing")
+    ));
+    assert_eq!(
+        fixture.local.find_branch(TOPIC, BranchType::Local).unwrap().get().target(),
+        Some(tip)
     );
 }
 

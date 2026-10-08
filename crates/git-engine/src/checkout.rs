@@ -230,11 +230,11 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
         let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name);
         let worktrees = list_worktrees(repo_path)?;
         if let Some(reason) =
-            worktrees.iter().find_map(|worktree| worktree.unavailable_reason.as_deref())
+            worktrees.iter().find_map(|worktree| worktree.unavailable_reason.as_ref())
         {
             return Err(Error::Git {
                 operation: DELETE,
-                detail: format!("{WORKTREE_STATE_UNVERIFIED}: {reason}"),
+                detail: format!("{WORKTREE_STATE_UNVERIFIED}: {reason:?}"),
             });
         }
         if let Some(worktree) = worktrees

@@ -98,6 +98,7 @@ pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
 pub use branches::{list_branch_refs_bounded, list_branches};
 pub use change_token::get_repository_change_token;
+pub use checkout::inspect_context_target;
 pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
 #[cfg(unix)]
 pub use clone_process::{

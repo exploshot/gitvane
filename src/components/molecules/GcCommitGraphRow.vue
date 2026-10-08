@@ -7,6 +7,7 @@ import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcGraphRefMenu from '@/components/organisms/GcGraphRefMenu.vue'
 import { graphGridTemplate } from '@/composables/useGraphColumns'
+import { useContextTargetState } from '@/composables/useContextTargetState'
 import { graphRefEntries, graphRefIdentity } from '@/composables/useGraphRefMenu'
 import type { GraphRefAnchor, GraphRefEntry, GraphRefRequest, GraphRefViewport, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { refLabel, refTone } from '@/composables/useRefTone'
@@ -202,6 +203,9 @@ const primaryRef = computed(() => props.refs[0] ?? null)
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() =>
   props.refs.find(branch => branch.kind === 'remoteBranch') ?? primaryRef.value))
 const pinnedHere = computed(() => primaryRef.value !== null && primaryRef.value.fullName === props.pinnedRef)
+const targetState = useContextTargetState(
+  computed(() => props.commit.sha), computed(() => null), computed(() => props.repositoryKey),
+)
 
 function commitActions(): ContextMenuAction[] {
   const revertable = props.commit.parents.length > ROOT_COMMIT_PARENT_COUNT
@@ -216,11 +220,15 @@ function commitActions(): ContextMenuAction[] {
     menuItem(COMMIT_ACTION_IDS.resetMixed, menuLabels.resetCurrentBranchMixed),
     menuItem(COMMIT_ACTION_IDS.resetHard, menuLabels.resetCurrentBranchHard, true),
     menuSeparator('separator-history'),
-    menuItem(COMMIT_ACTION_IDS.editMessage, menuLabels.editCommitMessage),
+    conditionalItem(targetState.rewriteReason.value === null, COMMIT_ACTION_IDS.editMessage,
+      menuLabels.editCommitMessage, targetState.rewriteReason.value ?? unavailable.targetUnavailable),
     conditionalItem(revertable, COMMIT_ACTION_IDS.revert, menuLabels.revertCommit, unavailable.revertRootCommit, true),
-    menuItem(COMMIT_ACTION_IDS.drop, menuLabels.dropCommit, true),
-    menuItem(COMMIT_ACTION_IDS.moveDown, menuLabels.moveCommitDown),
-    menuItem(COMMIT_ACTION_IDS.rebaseInteractive, menuLabels.rebaseInteractiveFromHere),
+    conditionalItem(targetState.rewriteReason.value === null, COMMIT_ACTION_IDS.drop,
+      menuLabels.dropCommit, targetState.rewriteReason.value ?? unavailable.targetUnavailable, true),
+    conditionalItem(targetState.moveDownReason.value === null, COMMIT_ACTION_IDS.moveDown,
+      menuLabels.moveCommitDown, targetState.moveDownReason.value ?? unavailable.targetUnavailable),
+    conditionalItem(targetState.rewriteReason.value === null, COMMIT_ACTION_IDS.rebaseInteractive,
+      menuLabels.rebaseInteractiveFromHere, targetState.rewriteReason.value ?? unavailable.targetUnavailable),
     menuItem(COMMIT_ACTION_IDS.applyPatch, menuLabels.applyPatch),
     menuItem(COMMIT_ACTION_IDS.createPatch, menuLabels.createPatchFromCommit),
     menuSeparator('separator-review'),
@@ -239,6 +247,10 @@ async function chooseCommitAction(action: string): Promise<void> {
   if (action === 'pull-request') { await startPullRequest.open(); return }
   if (action === COMMIT_ACTION_IDS.select) { emit('select', props.commit.sha); return }
   if (action === COMMIT_ACTION_IDS.copySha) { await navigator.clipboard.writeText(props.commit.sha); return }
+  if ((action === COMMIT_ACTION_IDS.editMessage || action === COMMIT_ACTION_IDS.drop
+    || action === COMMIT_ACTION_IDS.rebaseInteractive)
+    && targetState.rewriteReason.value !== null) return
+  if (action === COMMIT_ACTION_IDS.moveDown && targetState.moveDownReason.value !== null) return
   if (!isEmittedCommitAction(action)) return
   emit('commitAction', {
     repositoryKey: props.repositoryKey, contextKey: props.contextKey, sha: props.commit.sha,
@@ -277,7 +289,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 <template>
   <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" :data-hover-origin="hoverOrigin === true" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :draggable="reorderModifierHeld"
     :actions="commitActions()" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
-    @open="startPullRequest.check()" @close="startPullRequest.close()"
+    @open="startPullRequest.check(); targetState.inspect()" @close="startPullRequest.close(); targetState.clear()"
     class="commit-row graph-hover-row grid items-center border-b text-gc-12"
     :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px` }"
     @mouseenter="emit('hover', commit.sha)" @mouseleave="emit('hover', null); issueText?.leave($event)" @click="onRowClick" @contextmenu="issueText?.dismiss()" @select="chooseCommitAction">

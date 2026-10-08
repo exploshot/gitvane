@@ -2,7 +2,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const commands = vi.hoisted(() => ({ checkStartPullRequest: vi.fn(), startPullRequestInBrowser: vi.fn() }))
+const commands = vi.hoisted(() => ({ checkStartPullRequest: vi.fn(), startPullRequestInBrowser: vi.fn(), inspectContextTarget: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
@@ -33,6 +33,9 @@ beforeEach(() => {
   setActivePinia(createPinia())
   commands.checkStartPullRequest.mockReset().mockResolvedValue({ status: 'ok', data: null })
   commands.startPullRequestInBrowser.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  commands.inspectContextTarget.mockReset().mockResolvedValue({ status: 'ok', data: {
+    rewriteReachable: true, hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
+  } })
 })
 
 function mountRow(refs = [] as ReturnType<typeof makeBranch>[], selected = false) {
@@ -53,6 +56,14 @@ function mountCommitRow(overrides: Record<string, unknown> = {}) {
       ...overrides,
     },
   })
+}
+
+async function inspectedRow(overrides: Record<string, unknown> = {}) {
+  useRepositoryStore().repoPath = REPOSITORY_KEY
+  const wrapper = mountCommitRow(overrides)
+  await wrapper.trigger('contextmenu', { clientX: 20, clientY: 20 })
+  await flushPromises()
+  return wrapper
 }
 
 function commitMenuActions(wrapper: ReturnType<typeof mountCommitRow>): ContextMenuAction[] {
@@ -339,8 +350,8 @@ describe('GcCommitGraphRow context menu', () => {
     expect(wrapper.get('[data-ui="start-pr.error"]').text()).toBe('Default branch disappeared')
   })
 
-  it('enables every backend-backed entry and leaves only the unimplemented ones disabled', () => {
-    const wrapper = mountCommitRow({ refs: [makeBranch('main', childCommit.sha)] })
+  it('enables every backend-backed entry and leaves only the unimplemented ones disabled', async () => {
+    const wrapper = await inspectedRow({ refs: [makeBranch('main', childCommit.sha)] })
     const actions = commitMenuActions(wrapper)
     const enabled = commandIds(actions)
     const disabled = disabledIds(actions)
@@ -373,6 +384,36 @@ describe('GcCommitGraphRow context menu', () => {
     expect(destructive).toEqual([COMMIT_ACTION_IDS.resetHard, COMMIT_ACTION_IDS.revert, COMMIT_ACTION_IDS.drop])
   })
 
+  it('disables rewrite actions on a non-HEAD tip with the core reachability reason', async () => {
+    commands.inspectContextTarget.mockResolvedValue({ status: 'ok', data: {
+      rewriteReachable: false, hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
+    } })
+    const actions = commitMenuActions(await inspectedRow())
+    for (const id of [COMMIT_ACTION_IDS.editMessage, COMMIT_ACTION_IDS.drop,
+      COMMIT_ACTION_IDS.moveDown, COMMIT_ACTION_IDS.rebaseInteractive]) {
+      expect(disabledReason(actions, id)).toBe(CONTEXT_MENU_COPY.unavailable.rewriteOutsideHead)
+    }
+    expect(commands.inspectContextTarget).toHaveBeenCalledWith(REPOSITORY_KEY, childCommit.sha, null)
+  })
+
+  it('disables rewrites when core reachability is unavailable', async () => {
+    commands.inspectContextTarget.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_unavailable', message: 'Repository missing',
+    } })
+    const actions = commitMenuActions(await inspectedRow())
+    expect(disabledReason(actions, COMMIT_ACTION_IDS.drop)).toBe(CONTEXT_MENU_COPY.unavailable.targetUnavailable)
+  })
+
+  it('disables moving a commit when it has no older neighbor', async () => {
+    commands.inspectContextTarget.mockResolvedValue({ status: 'ok', data: {
+      rewriteReachable: true, hasParent: true, hasOlderNeighbor: false, branchMerged: null, branchCheckedOut: null,
+    } })
+    const actions = commitMenuActions(await inspectedRow())
+    expect(disabledReason(actions, COMMIT_ACTION_IDS.moveDown)).toBe(CONTEXT_MENU_COPY.unavailable.moveWithoutOlderNeighbor)
+    expect(commandIds(actions)).toContain(COMMIT_ACTION_IDS.editMessage)
+  })
+
+
   it('disables revert on a root commit and renders no clickable control for it', () => {
     const wrapper = mountCommitRow({ commit: rootCommit })
     const actions = commitMenuActions(wrapper)
@@ -384,7 +425,7 @@ describe('GcCommitGraphRow context menu', () => {
 
   it('emits every enabled action with the repository scope, sha and pinned ref name', async () => {
     const branch = makeBranch('main', childCommit.sha)
-    const wrapper = mountCommitRow({ refs: [branch] })
+    const wrapper = await inspectedRow({ refs: [branch] })
     const menus = wrapper.findAllComponents(GcContextMenu)
     const menu = menus[0]
     if (menu === undefined) throw new Error(CONTEXT_MENU_COPY.label)

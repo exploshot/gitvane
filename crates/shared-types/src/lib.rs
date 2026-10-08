@@ -783,6 +783,16 @@ pub struct BranchDeleteRequest {
     pub force: bool,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextTargetState {
+    pub rewrite_reachable: bool,
+    pub has_parent: bool,
+    pub has_older_neighbor: bool,
+    pub branch_merged: Option<bool>,
+    pub branch_checked_out: Option<bool>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]

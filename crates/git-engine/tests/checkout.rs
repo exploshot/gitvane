@@ -6,7 +6,7 @@ use common::bare_remote::{
     BareRemoteFixture, DIRTY_CONTENT, FETCH_REFSPEC, INITIAL_CONTENT, MAIN_BRANCH, ORIGIN,
     REMOTE_CONTENT, TRACKED_FILE,
 };
-use git_engine::{checkout_branch, create_branch, delete_branch};
+use git_engine::{checkout_branch, create_branch, delete_branch, inspect_context_target};
 use git2::{BranchType, Oid};
 use shared_errors::{Error, ErrorClass};
 use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutRequest};
@@ -50,6 +50,35 @@ fn checkout(
 
 fn delete(fixture: &BareRemoteFixture, name: &str, force: bool) -> Result<(), Error> {
     delete_branch(repo_path(fixture), &BranchDeleteRequest { branch_name: name.into(), force })
+}
+
+#[test]
+fn context_target_reports_merge_reachability_and_refuses_a_stale_branch_tip() {
+    let fixture = BareRemoteFixture::new("context-target");
+    let initial = fixture.local.head().unwrap().target().unwrap();
+    create(&fixture, "merged", &initial.to_string()).unwrap();
+    let topic = remote_topic(&fixture);
+    let unmerged =
+        inspect_context_target(repo_path(&fixture), &topic.to_string(), Some(TOPIC)).unwrap();
+    assert_eq!(unmerged.branch_merged, Some(false));
+    assert_eq!(unmerged.branch_checked_out, Some(false));
+    assert!(!unmerged.rewrite_reachable);
+    assert!(unmerged.has_parent);
+    assert!(!unmerged.has_older_neighbor);
+    let merged =
+        inspect_context_target(repo_path(&fixture), &initial.to_string(), Some("merged")).unwrap();
+    assert_eq!(merged.branch_merged, Some(true));
+    assert!(merged.rewrite_reachable);
+    assert!(!merged.has_parent);
+    assert!(
+        inspect_context_target(repo_path(&fixture), &initial.to_string(), Some(TOPIC)).is_err()
+    );
+    checkout(&fixture, TOPIC).unwrap();
+    let current =
+        inspect_context_target(repo_path(&fixture), &topic.to_string(), Some(TOPIC)).unwrap();
+    assert_eq!(current.branch_merged, Some(true));
+    assert_eq!(current.branch_checked_out, Some(true));
+    assert!(current.rewrite_reachable);
 }
 
 fn remote_topic(fixture: &BareRemoteFixture) -> Oid {

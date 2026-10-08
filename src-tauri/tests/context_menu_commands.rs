@@ -8,9 +8,21 @@ struct RegisteredCommand {
     invoke: &'static str,
 }
 
-const EXPECTED_CONTEXT_COMMAND_COUNT: usize = 12;
+const EXPECTED_CONTEXT_COMMAND_COUNT: usize = 14;
 
 const CONTEXT_MENU_COMMANDS: &[RegisteredCommand] = &[
+    RegisteredCommand {
+        declaration: "async inspectContextTarget(",
+        argument: "commitOid: string",
+        result: "Promise<Result<ContextTargetState, IpcError>>",
+        invoke: "TAURI_INVOKE(\"inspect_context_target\", { repoPath, commitOid, branchName })",
+    },
+    RegisteredCommand {
+        declaration: "async deleteBranch(",
+        argument: "request: BranchDeleteRequest",
+        result: "Promise<Result<null, IpcError>>",
+        invoke: "TAURI_INVOKE(\"delete_branch\", { repoPath, request })",
+    },
     RegisteredCommand {
         declaration: "async checkoutCommit(",
         argument: "commitOid: string",
@@ -101,6 +113,8 @@ const START_PULL_REQUEST_COMMANDS: &[RegisteredCommand] = &[
 ];
 
 const EXPORTED_TYPES: &[&str] = &[
+    "export type ContextTargetState",
+    "export type BranchDeleteRequest",
     "export type ResetRequest",
     "export type RevertRequest",
     "export type HistoryEdit",
@@ -215,6 +229,24 @@ mod ipc {
         run_repository_mutation(None, repo_path, operation, None).await.map(drop)
     }
 
+    pub async fn delete_branch(
+        repo_path: String,
+        request: BranchDeleteRequest,
+    ) -> Result<(), IpcError> {
+        mutate(repo_path, MutationOperation::DeleteBranch { request }).await
+    }
+
+    pub async fn inspect_context_target(
+        repo_path: String,
+        commit_oid: String,
+        branch_name: Option<String>,
+    ) -> Result<(), IpcError> {
+        let operation = ReadOperation::ContextTarget { commit_oid, branch_name };
+        run_repository_read(None, repo_path, operation, ReadServices::default(), None)
+            .await
+            .map(drop)
+    }
+
     pub async fn checkout_commit(repo_path: String, commit_oid: String) -> Result<(), IpcError> {
         mutate(repo_path, MutationOperation::CheckoutCommit { commit_oid }).await
     }
@@ -304,6 +336,19 @@ mod ipc {
 async fn context_menu_refusals(repo: &str) -> Vec<(&'static str, ngg::error::IpcError)> {
     use shared_types::*;
     vec![
+        (
+            "inspect_context_target",
+            ipc::inspect_context_target(repo.to_owned(), String::new(), None).await.unwrap_err(),
+        ),
+        (
+            "delete_branch",
+            ipc::delete_branch(
+                repo.to_owned(),
+                BranchDeleteRequest { branch_name: String::new(), force: false },
+            )
+            .await
+            .unwrap_err(),
+        ),
         (
             "checkout_commit",
             ipc::checkout_commit(repo.to_owned(), String::new()).await.unwrap_err(),
@@ -469,6 +514,8 @@ async fn every_context_command_preserves_scope_refusals_and_typed_engine_errors(
     let identity_text = identity.as_str().to_owned();
     grant_repository_to_scope(identity, &path, GrantSource::UserDialog).unwrap();
     let expected = [
+        "validation",
+        "validation",
         "validation",
         "validation",
         "validation",

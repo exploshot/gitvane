@@ -280,6 +280,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::revert_commit,
             ipc::apply_history_edit,
             ipc::preview_destructive_operation,
+            ipc::inspect_context_target,
             ipc::create_branch,
             ipc::delete_branch,
             ipc::rename_branch,

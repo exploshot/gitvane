@@ -146,10 +146,30 @@ fn daemon_drains_sessions_before_stopping_history_index() {
     assert!(drained.unwrap() < index_joined.unwrap());
 }
 
+const NEXT_FUNCTION_MARKERS: [&str; 3] = ["\nfn ", "\npub fn ", "\nasync fn "];
+
+fn function_body<'a>(source: &'a str, signature: &str) -> &'a str {
+    let start = source.find(signature).expect("function signature");
+    let rest = &source[start + signature.len()..];
+    let end = NEXT_FUNCTION_MARKERS
+        .iter()
+        .filter_map(|marker| rest.find(marker))
+        .min()
+        .unwrap_or(rest.len());
+    &rest[..end]
+}
+
 #[test]
 fn daemon_guest_uses_configured_provider_gateway() {
-    let source = include_str!("../src/main.rs");
-    let setup = source.split("async fn initialize_agent_runs(").nth(1).expect("agent run setup");
-    assert!(setup.contains("ProviderSessionGateway::configured(Arc::clone(&store))"));
-    assert!(!setup.contains("NoEgressGateway"));
+    let daemon = function_body(include_str!("../src/main.rs"), "async fn initialize_agent_runs(");
+    assert!(!daemon.trim().is_empty());
+    assert!(daemon.contains("agent_run_setup::initialize_run_services("));
+    assert!(!daemon.contains("NoEgressGateway"));
+    let shared = function_body(
+        include_str!("../../gitvane-core/src/agent_run_setup.rs"),
+        "pub fn initialize_run_services(",
+    );
+    assert!(!shared.trim().is_empty());
+    assert!(shared.contains("ProviderSessionGateway::configured(Arc::clone(&store))"));
+    assert!(!shared.contains("NoEgressGateway"));
 }

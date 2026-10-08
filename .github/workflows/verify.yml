@@ -29,10 +29,10 @@ jobs:
         run: test "$(rustc -vV | sed -n 's/^host: //p')" = aarch64-apple-darwin
 
       - name: Run pinned-directory tests
-        run: cargo test -p git-engine --test git-engine pinned_directory_resolution
+        run: cargo test -p git-engine --test git_engine_integration pinned_directory_resolution
 
       - name: Run conflict-resolution test
-        run: cargo test -p git-engine --test git-engine accepting_theirs_clears_a_three_stage_conflict_through_the_pinned_index
+        run: cargo test -p git-engine --test git_engine_integration accepting_theirs_clears_a_three_stage_conflict_through_the_pinned_index
 
   verify:
     name: Dagger verification

@@ -525,6 +525,24 @@ pub fn validate_worker_mount(
     Ok(())
 }
 
+pub fn validate_preview_snapshot_mount(directory: &std::fs::File, snapshot: &Path) -> Result<()> {
+    let held = directory
+        .metadata()
+        .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    let current = std::fs::symlink_metadata(snapshot)
+        .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    if !held.is_dir()
+        || !current.is_dir()
+        || current.file_type().is_symlink()
+        || held.dev() != current.dev()
+        || held.ino() != current.ino()
+    {
+        return Err(refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+    }
+    scan_held_tree(directory, held.dev(), MicroVmStage::Mount)?;
+    Ok(())
+}
+
 fn connect_worker_stream(
     backend: &BackendHandle,
     id: &MicroVmSessionId,

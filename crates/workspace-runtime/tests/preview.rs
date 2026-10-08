@@ -1,6 +1,9 @@
+use std::fs::File;
 use std::os::unix::fs::symlink;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use git2::{Repository, Signature};
 use shared_types::preview::{
@@ -11,13 +14,17 @@ use shared_types::preview::{
 use shared_types::repository_configuration::ConfigurationScope;
 use store::open_app_sql_store;
 use workspace_runtime::preview::{
-    PreviewService, prepare_preview_workspace, prepare_preview_workspace_recorded,
+    PREVIEW_IDLE_TIMEOUT, PREVIEW_LOG_CAPACITY_BYTES, PreviewClock, PreviewGuest,
+    PreviewGuestLauncher, PreviewGuestLimits, PreviewService, prepare_preview_workspace,
+    prepare_preview_workspace_recorded,
 };
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const FIRST_CONTENT: &str = "first revision\n";
 const SECOND_CONTENT: &str = "active revision\n";
 const REGISTRATION_REFUSED: &str = "registration refused";
+const MONITOR_TEST_DEADLINE: Duration = Duration::from_secs(3);
+const LOG_OVERFLOW_BYTES: usize = 17;
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");
@@ -741,4 +748,477 @@ async fn another_worktree_cannot_start_with_the_first_worktrees_scoped_proposal(
         shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Configuration)
     );
     assert_eq!(repository.worktrees().expect("registered worktrees").len(), 1);
+}
+
+struct FakeGuestState {
+    stopped: usize,
+    refuse_stop: bool,
+    exited: bool,
+    logs: Vec<Vec<u8>>,
+}
+
+struct FakeGuest {
+    state: Mutex<FakeGuestState>,
+}
+
+impl FakeGuest {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(FakeGuestState {
+                stopped: 0,
+                refuse_stop: false,
+                exited: false,
+                logs: Vec::new(),
+            }),
+        }
+    }
+}
+
+impl PreviewGuest for FakeGuest {
+    fn stop(&self) -> bool {
+        let mut state = self.state.lock().expect("guest state");
+        state.stopped += 1;
+        !state.refuse_stop
+    }
+
+    fn wait(&self) -> shared_errors::Result<Option<()>> {
+        Ok(self.state.lock().expect("guest state").exited.then_some(()))
+    }
+
+    fn logs(&self) -> shared_errors::Result<Vec<Vec<u8>>> {
+        Ok(std::mem::take(&mut self.state.lock().expect("guest state").logs))
+    }
+}
+
+struct LaunchGate {
+    entered: AtomicBool,
+    released: Mutex<bool>,
+    signal: Condvar,
+}
+
+impl LaunchGate {
+    fn new() -> Self {
+        Self {
+            entered: AtomicBool::new(false),
+            released: Mutex::new(false),
+            signal: Condvar::new(),
+        }
+    }
+
+    fn release(&self) {
+        *self.released.lock().expect("gate") = true;
+        self.signal.notify_all();
+    }
+}
+
+struct FakeLauncher {
+    guest: Arc<FakeGuest>,
+    launches:
+        Mutex<Vec<(PathBuf, String, String, PreviewCommand, PreviewCommand, PreviewGuestLimits)>>,
+    refused: AtomicBool,
+    gate: Option<Arc<LaunchGate>>,
+}
+
+impl FakeLauncher {
+    fn new() -> Self {
+        Self {
+            guest: Arc::new(FakeGuest::new()),
+            launches: Mutex::new(Vec::new()),
+            refused: AtomicBool::new(false),
+            gate: None,
+        }
+    }
+}
+
+impl PreviewGuestLauncher for FakeLauncher {
+    fn launch(
+        &self,
+        _snapshot: File,
+        snapshot_path: &Path,
+        image: &str,
+        toolchain: &str,
+        install: &PreviewCommand,
+        start: &PreviewCommand,
+        limits: PreviewGuestLimits,
+    ) -> shared_errors::Result<Arc<dyn PreviewGuest>> {
+        self.launches.lock().expect("launches").push((
+            snapshot_path.to_path_buf(),
+            image.to_owned(),
+            toolchain.to_owned(),
+            install.clone(),
+            start.clone(),
+            limits,
+        ));
+        if let Some(gate) = &self.gate {
+            gate.entered.store(true, Ordering::SeqCst);
+            let mut released = gate.released.lock().expect("gate");
+            while !*released {
+                released = gate.signal.wait(released).expect("wait");
+            }
+        }
+        if self.refused.load(Ordering::SeqCst) {
+            return Err(shared_errors::Error::Validation {
+                reason: REGISTRATION_REFUSED.to_owned(),
+            });
+        }
+        Ok(Arc::clone(&self.guest) as Arc<dyn PreviewGuest>)
+    }
+}
+
+struct FakeClock {
+    time: Mutex<Instant>,
+}
+
+impl FakeClock {
+    fn new() -> Self {
+        Self { time: Mutex::new(Instant::now()) }
+    }
+
+    fn advance(&self, elapsed: Duration) {
+        *self.time.lock().expect("clock") += elapsed;
+    }
+}
+
+impl PreviewClock for FakeClock {
+    fn now(&self) -> Instant {
+        *self.time.lock().expect("clock")
+    }
+}
+
+struct LaunchFixture {
+    _repository: tempfile::TempDir,
+    _data: tempfile::TempDir,
+    service: Arc<PreviewService>,
+    identity: PreviewIdentity,
+    request: shared_types::preview::StartPreviewRequest,
+}
+
+fn launch_fixture(launcher: Arc<FakeLauncher>, clock: Arc<FakeClock>) -> LaunchFixture {
+    let directory = tempfile::tempdir().expect("repository directory");
+    let repository = Repository::init(directory.path()).expect("repository");
+    let revision = commit(&repository, directory.path(), FIRST_CONTENT);
+    let common = git_engine::repository_identity(directory.path().to_str().expect("path"))
+        .expect("common repository");
+    let repository_identity =
+        shared_types::RepositoryIdentity::from_directory(&common).expect("repository identity");
+    let repository_id =
+        store::RecordId::parse(&"11".repeat(store::RECORD_ID_LENGTH / 2)).expect("repository id");
+    let account_id =
+        store::RecordId::parse(&"22".repeat(store::RECORD_ID_LENGTH / 2)).expect("account id");
+    let provider_id =
+        store::RecordId::parse(&"33".repeat(store::RECORD_ID_LENGTH / 2)).expect("provider id");
+    let pull_id =
+        store::RecordId::parse(&"44".repeat(store::RECORD_ID_LENGTH / 2)).expect("pull request id");
+    let local = store::RepositoryRecord {
+        id: repository_id,
+        canonical_git_dir: store::LocalDirectoryPath::parse(common.to_str().expect("common path"))
+            .expect("local path"),
+        display_name: "preview fixture".to_owned(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    };
+    let account = store::ProviderAccountRecord {
+        id: account_id.clone(),
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse("github.com").expect("host"),
+        origin: "https://github.com:443".to_owned(),
+        remote_account_id: "fixture-account".to_owned(),
+        credential_reference: store::CredentialReference::parse("keychain:github.com/ngg")
+            .expect("credential reference"),
+        login: Some("fixture".to_owned()),
+    };
+    let provider = store::ProviderRepositoryRecord {
+        id: provider_id.clone(),
+        provider_account_id: account_id,
+        remote_repository_id: "fixture-repository".to_owned(),
+        display_name: "fixture/repository".to_owned(),
+        full_path: "fixture/repository".to_owned(),
+    };
+    let pull_request = store::PullRequestRecord {
+        id: pull_id.clone(),
+        provider_repository_id: provider_id.clone(),
+        remote_pull_request_id: "fixture-pr".to_owned(),
+        number: 1,
+        title: "preview fixture".to_owned(),
+        state: store::PullRequestState::Open,
+        head_oid: store::CommitOid::parse(&revision.to_string()).expect("head oid"),
+        fetched_at: 1,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: Default::default(),
+    };
+    let data = tempfile::tempdir().expect("app data");
+    let mut connection =
+        store::open_migrated(&store::sql_database_path(data.path())).expect("database");
+    store::upsert_repository(&mut connection, &local).expect("repository row");
+    store::upsert_provider_account(&mut connection, &account).expect("account row");
+    store::upsert_provider_repository(&mut connection, &provider).expect("provider row");
+    store::upsert_pull_request(&mut connection, &pull_request).expect("pull request row");
+    store::persist_repository_provider_link(&mut connection, &local, &provider, 1).expect("link");
+    drop(connection);
+    let identity = PreviewIdentity {
+        repository_identity: repository_identity.as_str().to_owned(),
+        provider_repository_id: provider_id.as_str().to_owned(),
+        pull_request_id: pull_id.as_str().to_owned(),
+        revision: revision.to_string(),
+    };
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let service = Arc::new(PreviewService::with_launcher_and_clock(store, launcher, clock));
+    let configured = proposal();
+    service
+        .save_proposals(
+            identity.clone(),
+            vec![PreviewProposalLayer {
+                scope: ConfigurationScope::Repository,
+                proposal: configured.clone(),
+            }],
+            shared_types::repository_configuration::ResolutionContext {
+                branch_name: repository.head().expect("head").shorthand().map(str::to_owned),
+                worktree_identity: Some(
+                    shared_types::RepositoryIdentity::from_directory(directory.path())
+                        .expect("worktree identity")
+                        .as_str()
+                        .to_owned(),
+                ),
+            },
+        )
+        .expect("proposal");
+    service
+        .authorize(
+            identity.clone(),
+            shared_types::preview::PreviewLocalAuthorization {
+                proposal_sha256: configured.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorization");
+    let request = shared_types::preview::StartPreviewRequest {
+        repository_path: directory.path().to_str().expect("path").to_owned(),
+        identity: identity.clone(),
+    };
+    LaunchFixture { _repository: directory, _data: data, service, identity, request }
+}
+
+async fn running_fixture(
+    launcher: Arc<FakeLauncher>,
+    clock: Arc<FakeClock>,
+) -> (LaunchFixture, u64) {
+    let fixture = launch_fixture(launcher, clock);
+    let outcome = fixture.service.start(fixture.request.clone()).await.expect("start");
+    let shared_types::preview::PreviewStartOutcome::Session(session) = outcome else {
+        panic!("expected running session");
+    };
+    assert_eq!(session.phase, PreviewPhase::Running);
+    (fixture, session.generation)
+}
+
+#[tokio::test]
+async fn preview_launch_receives_authorized_image_toolchain_commands_and_limits() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (fixture, generation) =
+        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    let launches = launcher.launches.lock().expect("launches");
+    assert_eq!(launches.len(), 1);
+    assert_eq!(launches[0].1, IMAGE);
+    assert_eq!(launches[0].2, proposal().toolchain);
+    assert_eq!(launches[0].3, proposal().install);
+    assert_eq!(launches[0].4, proposal().start);
+    assert_eq!(launches[0].5, PreviewGuestLimits::default());
+    drop(launches);
+    fixture.service.stop(fixture.identity, generation).expect("stop");
+}
+
+#[tokio::test]
+async fn preview_logs_drop_oldest_bytes_and_report_dropped_count() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (fixture, generation) =
+        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    let mut guest = launcher.guest.state.lock().expect("guest");
+    guest.logs.push(vec![b'a'; PREVIEW_LOG_CAPACITY_BYTES]);
+    guest.logs.push(vec![b'b'; LOG_OVERFLOW_BYTES]);
+    drop(guest);
+    let PreviewSessionOutcome::Session(session) =
+        fixture.service.session(fixture.identity.clone()).expect("session")
+    else {
+        panic!("session unavailable");
+    };
+    assert_eq!(session.logs.len(), PREVIEW_LOG_CAPACITY_BYTES);
+    assert_eq!(session.dropped_log_bytes, LOG_OVERFLOW_BYTES as u64);
+    assert_eq!(
+        &session.logs[PREVIEW_LOG_CAPACITY_BYTES - LOG_OVERFLOW_BYTES..],
+        &[b'b'; LOG_OVERFLOW_BYTES]
+    );
+    fixture.service.stop(fixture.identity, generation).expect("stop");
+}
+
+#[tokio::test]
+async fn explicit_preview_stop_stops_guest_before_snapshot_removal() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (fixture, generation) =
+        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    let snapshot =
+        launcher.launches.lock().expect("launches")[0].0.parent().expect("snapshot").to_path_buf();
+    assert!(snapshot.exists());
+    let PreviewSessionOutcome::Session(stopped) =
+        fixture.service.stop(fixture.identity, generation).expect("stop")
+    else {
+        panic!("stop unavailable");
+    };
+    assert_eq!(stopped.phase, PreviewPhase::Stopped);
+    assert_eq!(stopped.guest_running, Some(false));
+    assert_eq!(stopped.snapshot_residue, Some(false));
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
+    assert!(!snapshot.exists());
+}
+
+#[tokio::test]
+async fn idle_preview_stops_guest_and_removes_snapshot() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let clock = Arc::new(FakeClock::new());
+    let (fixture, _) = running_fixture(Arc::clone(&launcher), Arc::clone(&clock)).await;
+    let snapshot =
+        launcher.launches.lock().expect("launches")[0].0.parent().expect("snapshot").to_path_buf();
+    clock.advance(PREVIEW_IDLE_TIMEOUT);
+    tokio::time::timeout(MONITOR_TEST_DEADLINE, async {
+        while snapshot.exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("idle monitor");
+    let PreviewSessionOutcome::Session(stopped) =
+        fixture.service.session(fixture.identity).expect("session")
+    else {
+        panic!("session unavailable");
+    };
+    assert_eq!(stopped.phase, PreviewPhase::Stopped);
+    assert!(!snapshot.exists());
+}
+
+#[tokio::test]
+async fn crashed_preview_fails_and_tears_down_guest_and_snapshot() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (fixture, _) = running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    let snapshot =
+        launcher.launches.lock().expect("launches")[0].0.parent().expect("snapshot").to_path_buf();
+    launcher.guest.state.lock().expect("guest").exited = true;
+    let PreviewSessionOutcome::Session(failed) =
+        fixture.service.session(fixture.identity).expect("session")
+    else {
+        panic!("session unavailable");
+    };
+    assert_eq!(failed.phase, PreviewPhase::Failed);
+    assert_eq!(failed.failure, Some(shared_types::preview::PreviewFailure::Guest));
+    assert!(!snapshot.exists());
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
+}
+
+#[tokio::test]
+async fn refused_guest_stop_reports_running_guest_and_snapshot_residue() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (fixture, generation) =
+        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    let snapshot =
+        launcher.launches.lock().expect("launches")[0].0.parent().expect("snapshot").to_path_buf();
+    launcher.guest.state.lock().expect("guest").refuse_stop = true;
+    let PreviewSessionOutcome::Session(failed) =
+        fixture.service.stop(fixture.identity.clone(), generation).expect("stop")
+    else {
+        panic!("stop unavailable");
+    };
+    assert_eq!(failed.phase, PreviewPhase::Failed);
+    assert_eq!(failed.guest_running, Some(true));
+    assert_eq!(failed.snapshot_residue, Some(true));
+    assert!(snapshot.exists());
+    launcher.guest.state.lock().expect("guest").refuse_stop = false;
+    fixture.service.stop(fixture.identity, generation).expect("retry stop");
+    assert!(!snapshot.exists());
+}
+
+#[tokio::test]
+async fn launch_refusal_fails_session_and_removes_snapshot() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.refused.store(true, Ordering::SeqCst);
+    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
+    let outcome = fixture.service.start(fixture.request).await.expect("start outcome");
+    assert_eq!(
+        outcome,
+        shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
+    );
+    let PreviewSessionOutcome::Session(failed) =
+        fixture.service.session(fixture.identity).expect("session")
+    else {
+        panic!("session unavailable");
+    };
+    assert_eq!(failed.phase, PreviewPhase::Failed);
+    assert_eq!(failed.failure, Some(shared_types::preview::PreviewFailure::Start));
+    let launches = launcher.launches.lock().expect("launches");
+    assert_eq!(launches.len(), 1);
+    assert!(!launches[0].0.parent().expect("snapshot").exists());
+}
+
+#[tokio::test]
+async fn guest_exit_before_running_fails_and_removes_snapshot() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.guest.state.lock().expect("guest").exited = true;
+    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
+    let outcome = fixture.service.start(fixture.request).await.expect("start outcome");
+    assert_eq!(
+        outcome,
+        shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Session)
+    );
+    let PreviewSessionOutcome::Session(failed) =
+        fixture.service.session(fixture.identity).expect("session")
+    else {
+        panic!("session unavailable");
+    };
+    assert_eq!(failed.phase, PreviewPhase::Failed);
+    assert_eq!(failed.failure, Some(shared_types::preview::PreviewFailure::Guest));
+    let launches = launcher.launches.lock().expect("launches");
+    assert_eq!(launches.len(), 1);
+    assert!(!launches[0].0.parent().expect("snapshot").exists());
+}
+
+#[tokio::test]
+async fn cancellation_while_guest_is_starting_stops_it_and_removes_snapshot() {
+    let gate = Arc::new(LaunchGate::new());
+    let mut fake = FakeLauncher::new();
+    fake.gate = Some(Arc::clone(&gate));
+    let launcher = Arc::new(fake);
+    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
+    let service = Arc::clone(&fixture.service);
+    let request = fixture.request.clone();
+    let start = tokio::spawn(async move { service.start(request).await });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !gate.entered.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("launch entered");
+    let current = fixture.service.session(fixture.identity.clone()).expect("session");
+    let PreviewSessionOutcome::Session(current) = current else { panic!("session unavailable") };
+    assert_eq!(current.phase, PreviewPhase::Starting);
+    fixture.service.stop(fixture.identity.clone(), current.generation).expect("cancel");
+    gate.release();
+    let outcome = start.await.expect("task").expect("outcome");
+    assert_eq!(
+        outcome,
+        shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Session)
+    );
+    let PreviewSessionOutcome::Session(stopped) =
+        fixture.service.session(fixture.identity).expect("session")
+    else {
+        panic!("session unavailable");
+    };
+    assert_eq!(stopped.phase, PreviewPhase::Stopped);
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
+    let launches = launcher.launches.lock().expect("launches");
+    assert_eq!(launches.len(), 1);
+    assert!(!launches[0].0.parent().expect("snapshot").exists());
 }

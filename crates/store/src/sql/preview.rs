@@ -234,9 +234,13 @@ fn load_session(
             failure: row.failure.map(parse_enum::<PreviewFailure>).transpose()?,
             stop_reason: row.stop_reason.map(parse_enum::<PreviewStopReason>).transpose()?,
             cleanup_error: row.cleanup_error == BOOLEAN_TRUE,
+            logs: Vec::new(),
+            dropped_log_bytes: 0,
+            guest_running: None,
+            snapshot_residue: None,
         };
         if session.phase == PreviewPhase::Failed && session.failure.is_none()
-            || session.phase != PreviewPhase::Ready
+            || !matches!(session.phase, PreviewPhase::Ready | PreviewPhase::Running)
                 && session.connection != PreviewConnection::Disconnected
         {
             return Err(corrupt(SESSIONS_TABLE));
@@ -723,6 +727,10 @@ fn begin_on_connection(
         failure: None,
         stop_reason: None,
         cleanup_error: false,
+        logs: Vec::new(),
+        dropped_log_bytes: 0,
+        guest_running: None,
+        snapshot_residue: None,
     };
     write_session(connection, &session)?;
     Ok(session)

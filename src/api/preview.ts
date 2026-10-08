@@ -1,11 +1,17 @@
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { commands } from '@/types/generated/bindings'
 import type {
-  PreviewIdentity, PreviewLocalAuthorization, PreviewProposalLayer, PreviewSessionOutcome,
+  PreviewIdentity, PreviewLocalAuthorization, PreviewProposalLayer, PreviewSession,
+  PreviewSessionOutcome,
   PreviewSettingsOutcome, PreviewStartOutcome, ResolutionContext, StartPreviewRequest,
 } from '@/types/generated/bindings'
 
 export class PreviewApiError extends IpcApiError {}
+
+export type PreviewSessionTelemetry = Pick<
+  PreviewSession,
+  'logs' | 'droppedLogBytes' | 'guestRunning' | 'snapshotResidue'
+>
 
 export async function savePreviewProposal(
   identity: PreviewIdentity, layers: PreviewProposalLayer[], context: ResolutionContext,

@@ -16,6 +16,29 @@ pub const MAX_PREVIEW_COMMAND_BYTES: usize = 4096;
 pub const MAX_PREVIEW_ARGUMENTS: usize = 64;
 pub const MAX_PREVIEW_REQUIREMENTS: usize = 32;
 pub const MAX_PREVIEW_ROUTE_BYTES: usize = 512;
+pub const PREVIEW_DEFAULT_VCPUS: u8 = 2;
+pub const PREVIEW_DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
+pub const PREVIEW_DEFAULT_DISK_BYTES: u64 = 1024 * 1024 * 1024;
+pub const PREVIEW_DEFAULT_MAX_PROCESSES: u32 = 128;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewGuestLimits {
+    pub vcpus: u8,
+    pub memory_bytes: u64,
+    pub disk_bytes: u64,
+    pub max_processes: u32,
+}
+
+impl Default for PreviewGuestLimits {
+    fn default() -> Self {
+        Self {
+            vcpus: PREVIEW_DEFAULT_VCPUS,
+            memory_bytes: PREVIEW_DEFAULT_MEMORY_BYTES,
+            disk_bytes: PREVIEW_DEFAULT_DISK_BYTES,
+            max_processes: PREVIEW_DEFAULT_MAX_PROCESSES,
+        }
+    }
+}
 const MAX_PREVIEW_IMAGE_BYTES: usize = 256;
 const SHA256_HEX_BYTES: usize = 64;
 const SPECIFICITY_REPOSITORY: u8 = 0;
@@ -380,6 +403,7 @@ pub enum PreviewUnavailable {
     Authorization,
     Session,
     Workspace,
+    Guest,
     Storage,
 }
 
@@ -421,6 +445,7 @@ pub enum PreviewPhase {
     Preparing,
     Installing,
     Starting,
+    Running,
     Ready,
     Failed,
     Stopping,
@@ -468,6 +493,10 @@ pub struct PreviewSession {
     pub failure: Option<PreviewFailure>,
     pub stop_reason: Option<PreviewStopReason>,
     pub cleanup_error: bool,
+    pub logs: Vec<u8>,
+    pub dropped_log_bytes: u64,
+    pub guest_running: Option<bool>,
+    pub snapshot_residue: Option<bool>,
 }
 
 impl PreviewSession {
@@ -475,9 +504,10 @@ impl PreviewSession {
         use PreviewPhase::*;
         if !matches!(
             (self.phase, next),
-            (Preparing, Installing | Failed | Stopping)
+            (Preparing, Installing | Starting | Failed | Stopping)
                 | (Installing, Starting | Failed | Stopping)
-                | (Starting, Ready | Failed | Stopping)
+                | (Starting, Running | Ready | Failed | Stopping)
+                | (Running, Failed | Stopping)
                 | (Ready, Failed | Stopping)
                 | (Failed, Stopping)
                 | (Stopping, Stopped | Failed)
@@ -485,7 +515,7 @@ impl PreviewSession {
             return Err(PreviewRejection::InvalidTransition);
         }
         self.phase = next;
-        if next == PreviewPhase::Ready {
+        if matches!(next, PreviewPhase::Running | PreviewPhase::Ready) {
             self.connection = PreviewConnection::Connected;
         } else {
             self.connection = PreviewConnection::Disconnected;
@@ -497,7 +527,7 @@ impl PreviewSession {
     }
 
     pub fn reconnect(&mut self, next: PreviewConnection) -> Result<(), PreviewRejection> {
-        if self.phase != PreviewPhase::Ready
+        if !matches!(self.phase, PreviewPhase::Running | PreviewPhase::Ready)
             || !matches!(
                 (self.connection, next),
                 (PreviewConnection::Connected, PreviewConnection::Disconnected)

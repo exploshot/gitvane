@@ -14,10 +14,11 @@ const REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER_REVISION: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET_VALUE: &str = "example-secret-value";
-const PHASES: [PreviewPhase; 7] = [
+const PHASES: [PreviewPhase; 8] = [
     PreviewPhase::Preparing,
     PreviewPhase::Installing,
     PreviewPhase::Starting,
+    PreviewPhase::Running,
     PreviewPhase::Ready,
     PreviewPhase::Failed,
     PreviewPhase::Stopping,
@@ -128,12 +129,16 @@ fn every_preview_phase_pair_obeys_the_transition_matrix() {
     let mut observed = 0usize;
     let legal = [
         (PreviewPhase::Preparing, PreviewPhase::Installing),
+        (PreviewPhase::Preparing, PreviewPhase::Starting),
         (PreviewPhase::Preparing, PreviewPhase::Failed),
         (PreviewPhase::Preparing, PreviewPhase::Stopping),
         (PreviewPhase::Installing, PreviewPhase::Starting),
         (PreviewPhase::Installing, PreviewPhase::Failed),
         (PreviewPhase::Installing, PreviewPhase::Stopping),
         (PreviewPhase::Starting, PreviewPhase::Ready),
+        (PreviewPhase::Starting, PreviewPhase::Running),
+        (PreviewPhase::Running, PreviewPhase::Failed),
+        (PreviewPhase::Running, PreviewPhase::Stopping),
         (PreviewPhase::Starting, PreviewPhase::Failed),
         (PreviewPhase::Starting, PreviewPhase::Stopping),
         (PreviewPhase::Ready, PreviewPhase::Failed),
@@ -154,6 +159,10 @@ fn every_preview_phase_pair_obeys_the_transition_matrix() {
                 failure: None,
                 stop_reason: None,
                 cleanup_error: false,
+                logs: Vec::new(),
+                dropped_log_bytes: 0,
+                guest_running: None,
+                snapshot_residue: None,
             };
             assert_eq!(
                 session.transition(to).is_ok(),
@@ -175,6 +184,10 @@ fn restart_never_reports_a_persisted_ready_session_as_ready() {
         failure: None,
         stop_reason: None,
         cleanup_error: false,
+        logs: Vec::new(),
+        dropped_log_bytes: 0,
+        guest_running: None,
+        snapshot_residue: None,
     };
     let restarted = session.after_restart();
     assert_eq!(restarted.phase, PreviewPhase::Stopped);
@@ -191,6 +204,10 @@ fn reconnect_requires_ready_and_follows_disconnected_reconnecting_connected() {
         failure: None,
         stop_reason: None,
         cleanup_error: false,
+        logs: Vec::new(),
+        dropped_log_bytes: 0,
+        guest_running: None,
+        snapshot_residue: None,
     };
     assert!(session.reconnect(PreviewConnection::Reconnecting).is_err());
     session.reconnect(PreviewConnection::Disconnected).expect("disconnect");

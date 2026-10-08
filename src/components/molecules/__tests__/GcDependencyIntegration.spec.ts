@@ -14,7 +14,7 @@ import { dependencyInsight, deferred } from '@/api/__tests__/dependencyInsightsF
 import {
   advisoryConfigurationState, DEPENDENCY_INTEGRATION_COPY as COPY,
   DEPENDENCY_INSIGHTS_SCHEMA_VERSION, ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT,
-  DEPENDENCY_DETAIL_COPY, DEPENDENCY_STATUS_COPY,
+  DEPENDENCY_DETAIL_COPY, DEPENDENCY_STATUS_COPY, DEPENDENCY_SUMMARY_COPY, dependencyLineKey,
 } from '@/constants/dependencyInsights'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import * as dependencyInsightsApi from '@/api/dependencyInsights'
@@ -27,12 +27,12 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useShellStore } from '@/stores/shell'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
-import type { AdvisoryCorpusStatus, AdvisoryFreshness, DependencyAnalysisScope, DependencyInsightReport, DiffFile, ProviderChangedFile } from '@/types/generated/bindings'
+import type { AdvisoryCorpusStatus, DiffLine, AdvisoryFreshness, DependencyAnalysisScope, DependencyInsightReport, DiffFile, ProviderChangedFile } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   analyzeDependencies: vi.fn(), getDependencyInsight: vi.fn(), scanDependenciesOnline: vi.fn(),
   getAdvisoryCorpusStatus: vi.fn(), getScheduledAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
-  resolveReviewTabRepository: vi.fn(), saveAppSettings: vi.fn(),
+  resolveReviewTabRepository: vi.fn(), saveAppSettings: vi.fn(), getDiffContext: vi.fn(),
 }))
 const tauri = vi.hoisted(() => ({ isTauri: vi.fn(), listen: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -406,7 +406,7 @@ describe('dependency integration', () => {
       expect.objectContaining({ headRevision: HEAD, baseRevision: BASE }),
     )
     expect(wrapper.findAll('[data-dependency-token]')).toHaveLength(1)
-    expect(wrapper.get('[data-dependency-history]').text()).toBe(COPY.history)
+    expect(wrapper.get('[data-dependency-history]').text()).toBe(COPY.historyTag)
     await wrapper.get('[data-dependency-token]').trigger('click')
     await flushPromises()
     wrapper.getComponent(GcDependencyPopover).vm.$emit('details', dependencyInsight().identity)
@@ -591,10 +591,10 @@ describe('dependency integration', () => {
   it('history view labels findings checked against current advisories', async () => {
     const wrapper = history()
     await flushPromises()
-    expect(wrapper.get('[data-dependency-history]').text()).toBe(COPY.history)
+    expect(wrapper.get('[data-dependency-history]').text()).toBe(COPY.historyTag)
     expect(wrapper.get('[data-dependency-analysis]').classes()).not.toContain('text-green')
     expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('unknown')
-    expect(wrapper.get('[data-dependency-online-status]').text()).toBe(COPY.onlineDisabled)
+    expect(wrapper.get('[data-dependency-online-status]').text()).toBe(COPY.onlineOff)
     expect(commands.scanDependenciesOnline).not.toHaveBeenCalled()
   })
   it('settings toggle disables online scan and the ui says so', async () => {
@@ -614,7 +614,7 @@ describe('dependency integration', () => {
     expect(panel.get('.gc-settings-description').text()).toBe(COPY.onlineDisabled)
     const diff = history()
     await flushPromises()
-    expect(diff.get('[data-dependency-online-status]').text()).toBe(COPY.onlineDisabled)
+    expect(diff.get('[data-dependency-online-status]').text()).toBe(COPY.onlineOff)
     expect(commands.saveAppSettings).toHaveBeenLastCalledWith(expect.objectContaining({ dependencyInsights: settings.settings.dependencyInsights }))
     expect(commands.scanDependenciesOnline).not.toHaveBeenCalled()
   })
@@ -687,7 +687,7 @@ describe('dependency integration', () => {
     await wrapper.get('[data-dependency-token]').trigger('click')
     await flushPromises()
     const popover = wrapper.getComponent(GcDependencyPopover)
-    const scan = wrapper.findAll('button').find(button => button.text() === COPY.onlineScan)
+    const scan = wrapper.find('[data-dependency-scan]')
     expect(scan).toBeDefined()
     await scan?.trigger('click')
     popover.vm.$emit('details', dependencyInsight().identity)
@@ -877,7 +877,7 @@ it('dismisses earlier pinned evidence during a rescan and reopens the new bundle
   await wrapper.get('[data-dependency-token]').trigger('click')
   await flushPromises()
   expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('clear')
-  const scan = wrapper.findAll('button').find(button => button.text() === COPY.onlineScan)
+  const scan = wrapper.find('[data-dependency-scan]')
   if (scan === undefined) throw new Error('Scan control required')
   await scan.trigger('click')
   await flushPromises()
@@ -898,4 +898,129 @@ it('dismisses earlier pinned evidence during a rescan and reopens the new bundle
   expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('stale')
   expect(document.querySelector('[data-dependency-popover] [data-definition-value="revision"]')?.textContent).toContain('c'.repeat(64))
   expect(commands.getDependencyInsight).not.toHaveBeenCalled()
+})
+
+
+const MANIFEST_LINES = ['{', '  "name": "x",', '  "dependencies": {', '    "example": "^1.0.0"', '  }', '}']
+const MANIFEST_PATCH = '@@ -2,1 +2,1 @@\n-  "name": "y",\n+  "name": "x",\n'
+const EXPANDED_FIRST_LINE = 3
+function manifestFile(): DiffFile {
+  const bytes = (text: string) => Array.from(new TextEncoder().encode(text))
+  return {
+    oldPath: PATH, newPath: PATH, status: 'modified', binary: false, hunks: parseProviderPatch(MANIFEST_PATCH),
+    contextUnavailableReason: null,
+    context: {
+      id: 'manifest-context', target: { kind: 'treeToTree', oldSha: BASE, newSha: HEAD },
+      oldPathBytes: bytes(PATH), newPathBytes: bytes(PATH),
+      oldLineCount: MANIFEST_LINES.length, newLineCount: MANIFEST_LINES.length,
+    },
+  }
+}
+function manifestReport(): DependencyInsightReport {
+  const insight = dependencyInsight()
+  const line = MANIFEST_LINES.findIndex(text => text.includes(insight.declared.raw)) + 1
+  const lineStart = MANIFEST_LINES.slice(0, line - 1).reduce((total, text) => total + text.length + 1, 0)
+  const column = MANIFEST_LINES[line - 1]!.indexOf(insight.declared.raw) + 1
+  const byteStart = lineStart + column - 1
+  insight.declared.span = { byteStart, byteEnd: byteStart + insight.declared.raw.length, line, column }
+  return { ...report(), insights: [insight] }
+}
+function expandedContext(): DiffLine[] {
+  return MANIFEST_LINES.slice(EXPANDED_FIRST_LINE - 1).map((content, index) => ({
+    origin: 'context', oldLineno: EXPANDED_FIRST_LINE + index, newLineno: EXPANDED_FIRST_LINE + index,
+    content, rawContent: Array.from(new TextEncoder().encode(content)),
+  }))
+}
+
+describe('dependency decorations on expanded context lines', () => {
+  it('decorates the dependency lines revealed by expanding unchanged lines like hunk lines', async () => {
+    const data = manifestReport()
+    const revealed = expandedContext()
+    const expectedDecorated = data.insights.filter(insight =>
+      revealed.some(line => line.newLineno === insight.declared.span?.line)).length
+    expect(expectedDecorated).toBeGreaterThan(0)
+    commands.analyzeDependencies.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) =>
+      Promise.resolve({ status: 'ok', data: { ...data, scope: requestScope } }))
+    commands.getDiffContext.mockResolvedValue({ status: 'ok', data: revealed })
+    const wrapper = mount(GcRepositoryDiffPanel, {
+      props: { file: manifestFile(), path: PATH, repoPath: REPO, comparison: 'fixture', focused: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    expect(wrapper.findAll('[data-dependency-token]')).toHaveLength(0)
+    await wrapper.get('[data-context-gap="1"] [data-context-down]').trigger('click')
+    await flushPromises()
+    expect(commands.getDiffContext).toHaveBeenCalledTimes(1)
+    const tokens = wrapper.findAll('[data-dependency-token]')
+    expect(tokens).toHaveLength(expectedDecorated)
+    expect(tokens[0]!.attributes('data-dependency-name')).toBe(data.insights[0]!.identity.name)
+    await tokens[0]!.trigger('click')
+    await flushPromises()
+    expect(document.querySelectorAll('[data-dependency-popover]')).toHaveLength(1)
+  })
+  it('maps expanded lines into the decorations handed to the diff slot', async () => {
+    const data = manifestReport()
+    const revealed = expandedContext()
+    commands.analyzeDependencies.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) =>
+      Promise.resolve({ status: 'ok', data: { ...data, scope: requestScope } }))
+    let seen: ReadonlyMap<string, unknown> | undefined
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: manifestFile().hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, {
+      props: { context },
+      slots: { default: (slot: { decorations?: ReadonlyMap<string, unknown> }) => { seen = slot.decorations; return '' } },
+    })
+    await flushPromises()
+    expect(seen).toBeUndefined()
+    await wrapper.setProps({ context: { ...context, expandedLines: revealed } })
+    await flushPromises()
+    const expectedKeys = revealed
+      .filter(line => data.insights.some(insight => insight.declared.span?.line === line.newLineno))
+      .map(dependencyLineKey)
+    expect(expectedKeys.length).toBeGreaterThan(0)
+    expect([...(seen?.keys() ?? [])]).toEqual(expectedKeys)
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('dependency header row', () => {
+  it('renders one compact row with a status icon, summary, history tag, online chip and icon buttons', async () => {
+    const wrapper = history()
+    await flushPromises()
+    const row = wrapper.get('[data-dependency-analysis]')
+    expect(row.findAll('p')).toHaveLength(0)
+    expect(row.get('[role="status"]').attributes('data-state')).toBe('unknown')
+    expect(row.get('[role="status"] svg').exists()).toBe(true)
+    const dependencyCount = report().insights.length
+    expect(dependencyCount).toBeGreaterThan(0)
+    expect(row.get('[data-dependency-summary]').text()).toBe(DEPENDENCY_SUMMARY_COPY.dependencies(dependencyCount))
+    expect(row.get('[data-dependency-history]').text()).toBe(COPY.historyTag)
+    expect(row.get('[data-dependency-online-status]').text()).toBe(COPY.onlineOff)
+    expect(row.get('[data-dependency-online-status]').attributes('data-online')).toBe('false')
+    const settings = row.get('[data-dependency-settings-link]')
+    expect(settings.attributes('aria-label')).toBe(COPY.openDependencySettings)
+    expect(settings.text()).toBe('')
+    expect(settings.find('svg').exists()).toBe(true)
+    expect(row.find('[data-dependency-scan]').exists()).toBe(false)
+    expect(row.text()).not.toContain(COPY.history)
+    expect(row.text()).not.toContain(COPY.onlineDisabled)
+  })
+  it('puts the explanatory copy in tooltips and offers the scan button once online lookup is on', async () => {
+    const settings = useSettingsStore()
+    settings.loaded = true
+    settings.settings.dependencyInsights.onlineScanEnabled = true
+    settings.settings.dependencyInsights.offlineOnly = false
+    const wrapper = history()
+    await flushPromises()
+    const chip = wrapper.get('[data-dependency-online-status]')
+    expect(chip.text()).toBe(COPY.onlineOn)
+    expect(chip.attributes('data-online')).toBe('true')
+    const scan = wrapper.get('[data-dependency-scan]')
+    expect(scan.attributes('aria-label')).toBe(COPY.onlineScan)
+    expect(scan.text()).toBe('')
+    expect(document.querySelector('[data-gc-tooltip]')).toBeNull()
+    chip.element.parentElement?.dispatchEvent(new MouseEvent('mouseenter'))
+    await flushPromises()
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(COPY.onlineEnabled)
+  })
 })

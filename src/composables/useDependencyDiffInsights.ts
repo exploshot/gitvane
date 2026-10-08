@@ -23,6 +23,7 @@ export interface DependencyDiffContext {
   baseRevision: string | null
   path: string
   hunks: readonly DiffHunk[]
+  expandedLines?: readonly DiffLine[]
   surface: 'pr' | 'history'
 }
 
@@ -216,6 +217,9 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
       if (lines.length + hunk.lines.length > DEPENDENCY_DIFF_LINE_LIMIT) return { decorations: undefined, incomplete: true }
       for (const line of hunk.lines) lines.push(line)
     }
+    const expandedLines = input.value.expandedLines ?? []
+    if (lines.length + expandedLines.length > DEPENDENCY_DIFF_LINE_LIMIT) return { decorations: undefined, incomplete: true }
+    for (const line of expandedLines) lines.push(line)
     const byNumber = new Map(lines.filter(line => line.origin !== 'deletion').map(line => [line.newLineno, line]))
     let incomplete = false
     for (const insight of data.insights) {
@@ -259,6 +263,11 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     const decorations: DependencyDecorations | undefined = result.size === 0 ? undefined : result
     return { decorations, incomplete }
   })
+  const summary = computed(() => {
+    const own = (report.value?.insights ?? []).filter(insight =>
+      insight.identity.manifestPath === input.value.path || insight.resolved?.lockfilePath === input.value.path)
+    return { dependencies: own.length, advisories: own.reduce((total, insight) => total + insight.findings.length, 0) }
+  })
   async function openDetails(identity: DependencyIdentity): Promise<boolean> {
     const repositoryTarget = repository.value
     const selectedScope = scope.value
@@ -300,5 +309,5 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     if (detailsOpen.value && store.selection !== null) void store.analyze(online)
   })
   onScopeDispose(() => { generation += DEPENDENCY_GENERATION_STEP; if (!preserveSelectionOnDispose()) closeDetails() })
-  return { eligible, status, message, report, mapped, popover, contextKey, onlineEnabled, analyze, openDetails, closeDetails, detailsOpen, returnFocusTo }
+  return { eligible, status, message, report, mapped, summary, popover, contextKey, onlineEnabled, analyze, openDetails, closeDetails, detailsOpen, returnFocusTo }
 }

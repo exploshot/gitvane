@@ -31,6 +31,11 @@ const PREVIEW_TEST_SCRATCH_BYTES: u64 = 4096;
 const PREVIEW_TEST_TRANSFER_LIMIT: usize = 8 * 1024 * 1024;
 const PREVIEW_TEST_EXCESS_BYTES: usize = 1024;
 const PREVIEW_TEST_WRITE_CHUNK: usize = 16 * 1024;
+const PREVIEW_TEST_OVERSIZED_HEAD_STATUS: u16 = 431;
+const PREVIEW_TEST_OVERSIZED_HEAD_BYTES: usize = 64 * 1024;
+const PREVIEW_TEST_REQUEST_HEAD_BYTES: usize = 1024;
+const PREVIEW_TEST_INTERIM_STATUS: u16 = 100;
+const PREVIEW_TEST_EARLY_HINTS_STATUS: u16 = 103;
 
 fn arch() -> GuestArchitecture {
     #[cfg(target_arch = "aarch64")]
@@ -563,6 +568,7 @@ struct PreviewProxyDriver {
     seen: Arc<Mutex<Vec<(u32, u16, String)>>>,
     status: u16,
     response_bytes: usize,
+    body_delay: Duration,
 }
 
 impl BackendDriver for PreviewProxyDriver {
@@ -583,14 +589,41 @@ impl BackendDriver for PreviewProxyDriver {
         let seen = Arc::clone(&self.seen);
         let status = self.status;
         let response_bytes = self.response_bytes;
+        let body_delay = self.body_delay;
         std::thread::spawn(move || {
             let mut declared = [0; 2];
             guest.read_exact(&mut declared).expect("declared guest port");
-            let mut request = [0; 512];
-            let count = guest.read(&mut request).expect("request");
-            let route = String::from_utf8_lossy(&request[..count]).to_string();
+            let mut request = Vec::new();
+            loop {
+                let mut byte = [0_u8];
+                guest.read_exact(&mut byte).expect("request");
+                request.push(byte[0]);
+                assert!(request.len() <= PREVIEW_TEST_REQUEST_HEAD_BYTES);
+                if request.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let route = String::from_utf8(request).expect("request head");
             seen.lock().expect("observations").push((port, u16::from_be_bytes(declared), route));
-            write!(guest, "HTTP/1.1 {status} Test\r\nContent-Length: 0\r\n\r\n").expect("response");
+            if status == PREVIEW_TEST_OVERSIZED_HEAD_STATUS {
+                guest.write_all(b"HTTP/1.1 200 OK\r\nX-Oversized: ").expect("response head");
+                guest
+                    .write_all(&vec![b'x'; PREVIEW_TEST_OVERSIZED_HEAD_BYTES])
+                    .expect("oversized response head");
+                guest.write_all(b"\r\n\r\n").expect("response head end");
+                return;
+            }
+            if status == PREVIEW_TEST_EARLY_HINTS_STATUS {
+                guest.write_all(b"HTTP/1.1 103 Early Hints\r\nLink: <https://external.invalid>; rel=preload\r\n\r\n")
+                    .expect("early hints");
+                return;
+            }
+            if status == PREVIEW_TEST_INTERIM_STATUS {
+                guest.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").expect("interim response");
+            }
+            let final_status = if status == PREVIEW_TEST_INTERIM_STATUS { 200 } else { status };
+            write!(guest, "HTTP/1.1 {final_status} Test\r\nContent-Security-Policy: default-src 'none'\r\nContent-Length: {response_bytes}\r\n\r\n").expect("response");
+            std::thread::sleep(body_delay);
             let chunk = [b'x'; PREVIEW_TEST_WRITE_CHUNK];
             let mut remaining = response_bytes;
             while remaining > 0 {
@@ -605,6 +638,28 @@ impl BackendDriver for PreviewProxyDriver {
     }
 }
 
+fn preview_request(address: SocketAddr, route: &str, headers: &str) -> Vec<u8> {
+    let mut client = TcpStream::connect(address).expect("connect preview");
+    write!(client, "GET {route} HTTP/1.1\r\nHost: 127.0.0.1\r\n{headers}\r\n")
+        .expect("write preview request");
+    client.shutdown(Shutdown::Write).expect("request end");
+    let mut response = Vec::new();
+    client.read_to_end(&mut response).expect("read preview response");
+    response
+}
+
+fn preview_cookie(response: &[u8]) -> String {
+    let response = String::from_utf8(response.to_vec()).expect("bootstrap response");
+    assert!(response.contains("HttpOnly; SameSite=Strict; Path=/"));
+    assert!(response.contains("Location: /\r\n"));
+    let cookies: Vec<_> =
+        response.lines().filter_map(|line| line.strip_prefix("Set-Cookie: ")).collect();
+    assert_eq!(cookies.len(), 1);
+    let cookie = cookies[0].split(';').next().expect("capability cookie");
+    assert!(cookie.starts_with("__gitvane_preview_capability="));
+    format!("Cookie: {cookie}\r\n")
+}
+
 #[test]
 fn preview_forwarding_binds_loopback_routes_declared_port_and_tears_down() {
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -612,6 +667,7 @@ fn preview_forwarding_binds_loopback_routes_declared_port_and_tears_down() {
         seen: Arc::clone(&seen),
         status: 200,
         response_bytes: 0,
+        body_delay: Duration::ZERO,
     })));
     let mut forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
     let endpoint = forwarder.endpoint();
@@ -626,7 +682,40 @@ fn preview_forwarding_binds_loopback_routes_declared_port_and_tears_down() {
     assert_eq!(observed[0].1, 3000);
     assert!(observed[0].2.starts_with("GET /ready HTTP/1.1"));
     drop(observed);
+    let unauthorized = preview_request(address, "/private", "");
+    assert!(unauthorized.starts_with(b"HTTP/1.1 403"));
+    assert_eq!(seen.lock().expect("observations").len(), 1);
+    let bootstrap = forwarder.bootstrap_url().expect("bootstrap URL");
+    let route = bootstrap.strip_prefix(&endpoint).expect("bootstrap route");
+    let bootstrap_response = preview_request(address, route, "");
+    assert!(bootstrap_response.starts_with(b"HTTP/1.1 302"));
+    let cookie = preview_cookie(&bootstrap_response);
+    assert!(preview_request(address, route, "").starts_with(b"HTTP/1.1 403"));
+    assert!(
+        preview_request(address, "/private", "Cookie: __gitvane_preview_capability=wrong\r\n")
+            .starts_with(b"HTTP/1.1 403")
+    );
+    assert!(preview_request(address, "/private", "Bad Header\r\n").starts_with(b"HTTP/1.1 403"));
+    let response = preview_request(address, "/app", &cookie);
+    let response = String::from_utf8(response).expect("forwarded response");
+    assert!(response.starts_with("HTTP/1.1 200"));
+    assert!(response.contains("Content-Security-Policy: default-src 'none'"));
+    assert!(response.contains(&format!("connect-src 'self' {endpoint} ws://{address}")));
+    assert!(response.contains("form-action 'self'"));
+    let observed = seen.lock().expect("observations");
+    assert_eq!(observed.len(), 2);
+    assert!(observed[1].2.starts_with("GET /app HTTP/1.1"));
+    assert!(!observed[1].2.contains("__gitvane_preview_capability"));
+    drop(observed);
+    let next_bootstrap = forwarder.bootstrap_url().expect("next bootstrap URL");
+    assert_ne!(bootstrap, next_bootstrap);
+    assert!(preview_request(address, route, "").starts_with(b"HTTP/1.1 403"));
+    let next_route = next_bootstrap.strip_prefix(&endpoint).expect("next bootstrap route");
+    let next_response = preview_request(address, next_route, "");
+    assert!(next_response.starts_with(b"HTTP/1.1 302"));
+    assert_eq!(preview_cookie(&next_response), cookie);
     forwarder.stop().expect("stop forwarder");
+    assert!(!forwarder.is_available());
     assert!(TcpStream::connect(address).is_err());
 }
 
@@ -637,6 +726,7 @@ fn preview_forwarding_rejects_invalid_port_and_guest_readiness_claim() {
         seen: Arc::clone(&seen),
         status: 503,
         response_bytes: 0,
+        body_delay: Duration::ZERO,
     })));
     assert!(PreviewForwarder::start(Arc::clone(&backend), 0).is_err());
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
@@ -644,6 +734,10 @@ fn preview_forwarding_rejects_invalid_port_and_guest_readiness_claim() {
     let observed = seen.lock().expect("observations");
     assert_eq!(observed.len(), 1);
     assert_eq!(observed[0].1, 3000);
+    drop(observed);
+    preview_forwarding_keeps_idle_response_open_after_head();
+    preview_forwarding_refuses_malformed_guest_status_head();
+    preview_forwarding_handles_interim_heads();
 }
 
 #[test]
@@ -653,17 +747,83 @@ fn preview_forwarding_caps_response_bytes() {
         seen,
         status: 200,
         response_bytes: PREVIEW_TEST_TRANSFER_LIMIT + PREVIEW_TEST_EXCESS_BYTES,
+        body_delay: Duration::ZERO,
     })));
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
     let address: SocketAddr =
         forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
-    let mut client = TcpStream::connect(address).expect("connect");
-    client.write_all(b"GET /large HTTP/1.1\r\n\r\n").expect("request");
-    client.shutdown(Shutdown::Write).expect("request end");
-    let mut response = Vec::new();
-    client.read_to_end(&mut response).expect("bounded response");
-    assert!(!response.is_empty());
-    assert!(response.len() <= PREVIEW_TEST_TRANSFER_LIMIT);
+    let bootstrap = forwarder.bootstrap_url().expect("bootstrap URL");
+    let route = bootstrap.strip_prefix(&forwarder.endpoint()).expect("bootstrap route");
+    let bootstrap_response = preview_request(address, route, "");
+    let cookie = preview_cookie(&bootstrap_response);
+    let response = preview_request(address, "/large", &cookie);
+    assert!(response.len() > PREVIEW_TEST_TRANSFER_LIMIT);
+    assert_eq!(
+        response.iter().filter(|byte| **byte == b'x').count(),
+        PREVIEW_TEST_TRANSFER_LIMIT + PREVIEW_TEST_EXCESS_BYTES
+    );
+}
+
+fn preview_forwarding_keeps_idle_response_open_after_head() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
+        seen,
+        status: 200,
+        response_bytes: PREVIEW_TEST_EXCESS_BYTES,
+        body_delay: Duration::from_secs(6),
+    })));
+    let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
+    let address: SocketAddr =
+        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
+    let bootstrap = forwarder.bootstrap_url().expect("bootstrap URL");
+    let route = bootstrap.strip_prefix(&forwarder.endpoint()).expect("bootstrap route");
+    let cookie = preview_cookie(&preview_request(address, route, ""));
+    let response = preview_request(address, "/events", &cookie);
+    assert_eq!(response.iter().filter(|byte| **byte == b'x').count(), PREVIEW_TEST_EXCESS_BYTES);
+}
+
+fn preview_forwarding_refuses_malformed_guest_status_head() {
+    for status in [0, PREVIEW_TEST_OVERSIZED_HEAD_STATUS, PREVIEW_TEST_EARLY_HINTS_STATUS] {
+        assert_bad_gateway_response(status);
+    }
+}
+
+fn preview_forwarding_handles_interim_heads() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
+        seen,
+        status: PREVIEW_TEST_INTERIM_STATUS,
+        response_bytes: 0,
+        body_delay: Duration::ZERO,
+    })));
+    let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
+    let address: SocketAddr =
+        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
+    let bootstrap = forwarder.bootstrap_url().expect("bootstrap URL");
+    let route = bootstrap.strip_prefix(&forwarder.endpoint()).expect("bootstrap route");
+    let cookie = preview_cookie(&preview_request(address, route, ""));
+    let response =
+        String::from_utf8(preview_request(address, "/interim", &cookie)).expect("interim response");
+    assert!(response.starts_with("HTTP/1.1 100"));
+    assert!(response.contains("HTTP/1.1 200"));
+    assert_eq!(response.matches("Content-Security-Policy:").count(), 2);
+}
+
+fn assert_bad_gateway_response(status: u16) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
+        seen,
+        status,
+        response_bytes: 0,
+        body_delay: Duration::ZERO,
+    })));
+    let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
+    let address: SocketAddr =
+        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
+    let bootstrap = forwarder.bootstrap_url().expect("bootstrap URL");
+    let route = bootstrap.strip_prefix(&forwarder.endpoint()).expect("bootstrap route");
+    let cookie = preview_cookie(&preview_request(address, route, ""));
+    assert!(preview_request(address, "/invalid", &cookie).starts_with(b"HTTP/1.1 502"));
 }
 
 #[cfg(target_os = "macos")]

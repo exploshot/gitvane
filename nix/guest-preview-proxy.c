@@ -15,7 +15,6 @@
 
 #define PREVIEW_PORT 1027
 #define MAX_CONNECTIONS 16
-#define MAX_BYTES 8388608
 #define CHUNK_BYTES 16384
 #define IO_TIMEOUT_MS 5000
 #define TIMEOUT_SECONDS 5
@@ -23,8 +22,7 @@
 static int copy_connection(int guest)
 {
     struct timeval timeout = { .tv_sec = TIMEOUT_SECONDS, .tv_usec = 0 };
-    if (setsockopt(guest, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0
-        || setsockopt(guest, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0) {
+    if (setsockopt(guest, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0) {
         return 1;
     }
     uint8_t port_bytes[2];
@@ -33,15 +31,14 @@ static int copy_connection(int guest)
         || recv(guest, port_bytes, sizeof(port_bytes), MSG_WAITALL) != sizeof(port_bytes)) {
         return 1;
     }
+    struct timeval no_timeout = { .tv_sec = 0, .tv_usec = 0 };
+    if (setsockopt(guest, SOL_SOCKET, SO_RCVTIMEO, &no_timeout, sizeof(no_timeout)) != 0) {
+        return 1;
+    }
     uint16_t port = (uint16_t)(((uint16_t)port_bytes[0] << 8) | port_bytes[1]);
     if (port == 0) { return 1; }
     int app = socket(AF_INET, SOCK_STREAM, 0);
     if (app < 0) { return 1; }
-    if (setsockopt(app, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0
-        || setsockopt(app, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0) {
-        close(app);
-        return 1;
-    }
     struct sockaddr_in address = {
         .sin_family = AF_INET,
         .sin_port = htons(port),
@@ -56,9 +53,9 @@ static int copy_connection(int guest)
         { .fd = app, .events = POLLIN }
     };
     uint8_t bytes[CHUNK_BYTES];
-    size_t transferred = 0;
     for (;;) {
-        int ready = poll(streams, 2, IO_TIMEOUT_MS);
+        int ready = poll(streams, 2, -1);
+        if (ready < 0 && errno == EINTR) { continue; }
         if (ready <= 0) { break; }
         int failed = 0;
         for (int index = 0; index < 2; index++) {
@@ -66,8 +63,7 @@ static int copy_connection(int guest)
                 && !(streams[index].revents & POLLIN)) { failed = 1; break; }
             if (!(streams[index].revents & POLLIN)) { continue; }
             ssize_t count = recv(streams[index].fd, bytes, sizeof(bytes), 0);
-            if (count <= 0 || transferred > MAX_BYTES - (size_t)count) { failed = 1; break; }
-            transferred += (size_t)count;
+            if (count <= 0) { failed = 1; break; }
             int destination = streams[1 - index].fd;
             size_t offset = 0;
             while (offset < (size_t)count) {

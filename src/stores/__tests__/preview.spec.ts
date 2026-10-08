@@ -92,6 +92,30 @@ describe('preview store', () => {
     expect(store.records[TAB]?.session?.generation).toBe(1)
   })
 
+  it('adopts a newer session generation for the same repository, PR, and revision', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    store.records[TAB]!.session = session(1)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(2) })
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.session?.generation).toBe(2)
+    expect(store.records[TAB]?.unavailable).toBeNull()
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(1) })
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.session?.generation).toBe(2)
+  })
+
+  it('drops a session from another review revision', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    store.records[TAB]!.session = session(1)
+    api.getPreviewSession.mockResolvedValueOnce({
+      kind: 'session', value: { ...session(2), identity: { ...identity, revision: NEXT_REVISION } },
+    })
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.session?.generation).toBe(1)
+  })
+
   it('cancels a start after its session id becomes available', async () => {
     const started = deferred<{ kind: 'session'; value: PreviewSession }>()
     api.startPreview.mockReturnValueOnce(started.promise)

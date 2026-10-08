@@ -958,6 +958,10 @@ impl PreviewGuest for FakeGuest {
         self.endpoint_available.load(Ordering::SeqCst).then(|| "http://127.0.0.1:3000".to_owned())
     }
 
+    fn bootstrap_url(&self) -> shared_errors::Result<Option<String>> {
+        Ok(None)
+    }
+
     fn stop(&self) -> PreviewGuestStop {
         let mut state = self.state.lock().expect("guest state");
         state.stopped += 1;

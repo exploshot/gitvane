@@ -9,6 +9,7 @@ import {
   FEEDBACK_EMAIL_PATTERN,
   FEEDBACK_LIMITS as limits,
 } from '@/constants/feedback'
+import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
 import { commands } from '@/types/generated/bindings'
 import type { FeedbackKind, FeedbackReporter } from '@/types/generated/bindings'
 
@@ -69,7 +70,7 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <button type="button" :title="copy.title" :aria-label="copy.title" class="text-tx2 hover:text-tx focus-visible:outline focus-visible:outline-ac" data-ui="feedback.open" @click="show">
+  <button type="button" :title="copy.title" :aria-label="copy.title" :class="[MIN_HIT_TARGET_CLASSES, 'text-tx2 hover:text-tx focus-visible:outline focus-visible:outline-ac']" data-ui="feedback.open" @click="show">
     <GcIcon name="file" size="utility" />
   </button>
   <GcModal :open="open" :title="copy.title" @close="close">

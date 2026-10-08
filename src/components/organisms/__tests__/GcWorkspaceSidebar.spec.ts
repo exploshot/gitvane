@@ -1531,7 +1531,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
       WORKTREE_COPY.compareWip,
       WORKTREE_COPY.remove, menuLabels.removeWorktreeAndBranch, menuLabels.lockWorktree,
     ])
-    for (const entry of entries) expect(entry.attributes('disabled')).toBeUndefined()
+    for (const entry of entries) expect(entry.attributes('aria-disabled')).toBeUndefined()
   })
 
   it('opens the linked worktree in a new tab once the admission grant succeeds', async () => {
@@ -1644,7 +1644,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     const { wrapper } = await mountLoaded([worktrees[0], lockedWorktree])
     const entries = await openWorktreeMenu(wrapper, path)
     const remove = menuEntry(entries, WORKTREE_COPY.remove)
-    expect(remove.attributes('disabled')).toBeDefined()
+    expect(remove.attributes('aria-disabled')).toBe('true')
     await remove.trigger('click')
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(commands.removeWorktree).not.toHaveBeenCalled()

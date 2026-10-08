@@ -95,6 +95,8 @@ export const STATUS_TONES = {
   neutral: 'bg-elev2 text-tx2',
 } as const
 
+export const MIN_HIT_TARGET_CLASSES = 'inline-flex h-gc-24 w-gc-24 shrink-0 items-center justify-center'
+
 export const ICON_SIZES = {
   chip: 'h-gc-10 w-gc-10',
   tiny: 'h-gc-11 w-gc-11',

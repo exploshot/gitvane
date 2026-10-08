@@ -3,6 +3,7 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import GcToastHost from '@/components/organisms/GcToastHost.vue'
+import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
 import { TOAST_SUCCESS_MS, useToastStore } from '@/stores/toasts'
 enableAutoUnmount(afterEach)
 beforeEach(() => vi.useFakeTimers())
@@ -22,6 +23,18 @@ it('keeps errors and warnings accessible and persistent with retry and dismiss c
   await wrapper.get('[role="alert"] [aria-label="Dismiss notification"]').trigger('click')
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
 })
+it('NGG-1676 gives every toast dismiss button a 24 px hit target', () => {
+  const pinia = createPinia()
+  const store = useToastStore(pinia)
+  store.show({ key: 'error', kind: 'error', message: 'Save failed' })
+  store.show({ key: 'warning', kind: 'warning', message: 'View partially restored' })
+  const wrapper = mount(GcToastHost, { global: { plugins: [pinia] } })
+  const dismissButtons = wrapper.findAll('[data-toast-dismiss]')
+  expect(dismissButtons).toHaveLength(store.items.length)
+  expect(dismissButtons.length).toBeGreaterThan(0)
+  for (const button of dismissButtons) expect(button.classes()).toEqual(expect.arrayContaining(MIN_HIT_TARGET_CLASSES.split(' ')))
+})
+
 it('pauses success dismissal while hovered or focused', async () => {
   const pinia = createPinia()
   const store = useToastStore(pinia)

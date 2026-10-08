@@ -265,7 +265,10 @@ fn legacy_database(root: &Path, malformed: bool) -> (redb::Database, PathBuf) {
         store::APP_SETTINGS_CURRENT_KEY,
         &prefixed(&AppSettings {
             general: shared_types::GeneralSettings { restore_session_on_launch: true },
-            appearance: shared_types::AppearanceSettings { density: SurfaceDensity::Compact },
+            appearance: shared_types::AppearanceSettings {
+                density: SurfaceDensity::Compact,
+                theme: shared_types::AppearanceTheme::System,
+            },
             review_order: shared_types::ReviewOrderRules::default(),
             dependency_insights: shared_types::DependencyInsightSettings::default(),
             branch_integration: shared_types::BranchIntegrationSettings::default(),

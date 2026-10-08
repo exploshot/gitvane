@@ -10,13 +10,13 @@ import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import GcSettingsToggle from '@/components/atoms/GcSettingsToggle.vue'
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardShortcuts'
-import { DENSITY_OPTIONS, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_STORE_FIELDS } from '@/constants/settings'
+import { DENSITY_OPTIONS, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_STORE_FIELDS, THEME_OPTIONS } from '@/constants/settings'
 import type { SettingsSection } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 
 defineProps<{ section: SettingsSection }>()
 const settings = useSettingsStore()
-const { store, application, busy, loaded, density, restoreSessionOnLaunch } = storeToRefs(settings)
+const { store, application, busy, loaded, density, theme, restoreSessionOnLaunch } = storeToRefs(settings)
 const isMac = reservesMacOsChromeInset()
 </script>
 
@@ -38,6 +38,9 @@ const isMac = reservesMacOsChromeInset()
   <GcSettingsGroup v-else-if="section.id === 'appearance'" :title="SETTINGS_DETAIL_COPY.preferences">
     <GcSettingsRow :label="SETTINGS_COPY.densityLabel" :description="SETTINGS_COPY.densityHint">
       <GcSettingsSegmented :model-value="density" :label="SETTINGS_COPY.densityLabel" :options="DENSITY_OPTIONS" :disabled="busy || !loaded" @update:model-value="settings.setDensity($event)" />
+    </GcSettingsRow>
+    <GcSettingsRow :label="SETTINGS_COPY.themeLabel" :description="SETTINGS_COPY.themeHint">
+      <GcSettingsSegmented :model-value="theme" :label="SETTINGS_COPY.themeLabel" :options="THEME_OPTIONS" :disabled="busy || !loaded" @update:model-value="settings.setTheme($event)" />
     </GcSettingsRow>
   </GcSettingsGroup>
   <template v-else-if="section.id === 'keyboard'">

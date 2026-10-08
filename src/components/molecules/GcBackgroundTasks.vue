@@ -10,6 +10,7 @@ import {
 } from '@/constants/backgroundTasks'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS } from '@/constants/contextMenu'
+import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTask, BackgroundTaskFailure } from '@/stores/backgroundTasks'
 
@@ -35,11 +36,16 @@ const summary = computed(() => {
   const task = current.value
   if (task !== null) return copy.announceRunning(label(task), others.value)
   const failure = failures.value[0]
-  return failure === undefined ? copy.idle : copy.announceFailure(copy.failed(failure.kind, failure.subject), failure.message)
+  return failure === undefined ? copy.idle : copy.announceFailure(failureLabel(failure), failure.message)
 })
 
 function label(task: { kind: BackgroundTaskKind; subject: string | null }): string {
   return copy.label(task.kind, task.subject)
+}
+
+function failureLabel(failure: BackgroundTaskFailure): string {
+  const base = copy.failed(failure.kind, failure.subject)
+  return failure.repoPath === null ? base : copy.inRepository(base, repositoryTabLabel(failure.repoPath))
 }
 
 function percent(task: BackgroundTask): number | null {
@@ -225,11 +231,11 @@ onBeforeUnmount(() => {
                 <button
                   v-if="failure.retry !== null" type="button" data-ui="background-tasks.retry" class="gc-settings-button shrink-0"
                   :disabled="!failure.retry.available()" :title="failure.retry.available() ? undefined : copy.retryElsewhere"
-                  :aria-label="copy.retryTask(label(failure))" @click="retry(failure)"
+                  :aria-label="copy.retryTask(failureLabel(failure))" @click="retry(failure)"
                 >{{ copy.retry }}</button>
                 <button
-                  type="button" data-ui="background-tasks.dismiss" class="shrink-0 text-tx3 hover:text-tx"
-                  :aria-label="copy.dismissTask(label(failure))" @click="dismiss(failure)"
+                  type="button" data-ui="background-tasks.dismiss" :class="[MIN_HIT_TARGET_CLASSES, 'text-tx3 hover:text-tx']"
+                  :aria-label="copy.dismissTask(failureLabel(failure))" @click="dismiss(failure)"
                 ><GcIcon name="close" size="tiny" aria-hidden="true" /></button>
               </div>
               <span v-if="failure.detail !== null" class="truncate font-mono text-gc-11 text-tx2" :title="failure.detail">{{ failure.detail }}</span>

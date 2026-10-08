@@ -6,13 +6,25 @@ mod tests {
 
     use shared_errors::Error;
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    use crate::secure_fs::create_missing_sqlite_file;
     use crate::secure_fs::prepare_private_file_parent;
+    #[cfg(target_os = "linux")]
+    use crate::secure_fs::restrict_sqlite_handle;
+    #[cfg(not(target_os = "linux"))]
+    use crate::secure_fs::restrict_sqlite_path;
 
     const DIRECTORY_MODE: u32 = 0o755;
     const SUBSTITUTE_MODE: u32 = 0o640;
     const MODE_MASK: u32 = 0o777;
     const SOURCE_BYTES: &[u8] = b"private staged backup";
     const SUBSTITUTE_BYTES: &[u8] = b"substitute";
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    const CREATE_RACE_LOCK_PROBE: &str = "NGG1631_CREATE_RACE_LOCK_PROBE";
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    const CREATE_RACE_LOCK_START: libc::off_t = 0;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    const CREATE_RACE_LOCK_LENGTH: libc::off_t = 1;
 
     struct FailingReader {
         delivered: bool,
@@ -117,5 +129,107 @@ mod tests {
         assert_eq!(std::fs::read(&destination_path).unwrap(), SOURCE_BYTES);
         assert_eq!(mode_of(&destination_path), crate::secure_fs::PRIVATE_FILE_MODE);
         assert_eq!(mode_of(&parent), DIRECTORY_MODE);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn create_race_lock_request() -> libc::flock {
+        libc::flock {
+            l_start: CREATE_RACE_LOCK_START,
+            l_len: CREATE_RACE_LOCK_LENGTH,
+            l_pid: 0,
+            l_type: libc::F_WRLCK as libc::c_short,
+            l_whence: libc::SEEK_SET as libc::c_short,
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn probe_create_race_lock(path: &Path) {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("secure_fs_tests::tests::a_file_appearing_during_sqlite_creation_keeps_its_lock")
+            .arg("--exact")
+            .env(CREATE_RACE_LOCK_PROBE, path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "stdout: {} stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_file_appearing_during_sqlite_creation_keeps_its_lock() {
+        use std::os::fd::AsRawFd;
+
+        if let Some(path) = std::env::var_os(CREATE_RACE_LOCK_PROBE) {
+            let file = std::fs::File::open(Path::new(path.as_os_str())).unwrap();
+            let mut request = create_race_lock_request();
+            let status = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut request) };
+            assert_eq!(status, 0);
+            assert_eq!(request.l_type, libc::F_WRLCK as libc::c_short);
+            return;
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("state.sqlite3");
+        std::fs::write(&path, SOURCE_BYTES).unwrap();
+        set_mode(&path, SUBSTITUTE_MODE);
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
+        let mut request = create_race_lock_request();
+        let status = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &mut request) };
+        assert_eq!(status, 0);
+        probe_create_race_lock(&path);
+
+        create_missing_sqlite_file(&path).unwrap();
+
+        probe_create_race_lock(&path);
+        assert_eq!(mode_of(&path), crate::secure_fs::PRIVATE_FILE_MODE);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pinned_sqlite_file_is_restricted_without_following_a_replacement_symlink() {
+        use rustix::fs::{Mode, OFlags, open};
+
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("state.sqlite3");
+        let displaced = root.path().join("displaced.sqlite3");
+        let target = root.path().join("target.sqlite3");
+        std::fs::write(&original, SOURCE_BYTES).unwrap();
+        std::fs::write(&target, SUBSTITUTE_BYTES).unwrap();
+        set_mode(&original, SUBSTITUTE_MODE);
+        set_mode(&target, SUBSTITUTE_MODE);
+        let file = std::fs::File::from(
+            open(&original, OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+                .unwrap(),
+        );
+        std::fs::rename(&original, &displaced).unwrap();
+        std::os::unix::fs::symlink(&target, &original).unwrap();
+
+        restrict_sqlite_handle(&file).unwrap();
+
+        assert_eq!(mode_of(&displaced), crate::secure_fs::PRIVATE_FILE_MODE);
+        assert_eq!(mode_of(&target), SUBSTITUTE_MODE);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_replaced_sqlite_path_does_not_restrict_a_symlink_target() {
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("state.sqlite3");
+        let displaced = root.path().join("displaced.sqlite3");
+        let target = root.path().join("target.sqlite3");
+        std::fs::write(&original, SOURCE_BYTES).unwrap();
+        std::fs::write(&target, SUBSTITUTE_BYTES).unwrap();
+        set_mode(&target, SUBSTITUTE_MODE);
+        assert!(std::fs::symlink_metadata(&original).unwrap().is_file());
+        std::fs::rename(&original, &displaced).unwrap();
+        std::os::unix::fs::symlink(&target, &original).unwrap();
+
+        let _ = restrict_sqlite_path(&original);
+
+        assert_eq!(mode_of(&target), SUBSTITUTE_MODE);
     }
 }

@@ -1,11 +1,10 @@
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use shared_errors::Result;
 
 use crate::secure_fs::{
-    PrivateStagingFile, create_private_file, create_private_new_file, create_private_staging_file,
-    restrict_existing_file,
+    PrivateStagingFile, create_private_new_file, create_private_sqlite_file,
+    create_private_staging_file, restrict_existing_file, restrict_existing_sqlite_file,
 };
 use crate::sql::connection::establish;
 use crate::sql::error::{sql_err, sql_failure};
@@ -18,12 +17,10 @@ const RESTORE_OPERATION: &str = "sql_database_restore";
 const STAGE_OPERATION: &str = "sql_database_restore_stage";
 const DISCARD_OPERATION: &str = "sql_database_restore_discard";
 const RESTORE_STAGING_SUFFIX: &str = "-restore";
-const SQLITE_FILE_HEADER_BYTES: usize = 16;
-const SQLITE_FILE_HEADER: [u8; SQLITE_FILE_HEADER_BYTES] = *b"SQLite format 3\0";
+const SQLITE_FILE_HEADER_BYTES: u64 = 16;
 const ABSENT_SOURCE: &str = "restore source does not exist";
 const IRREGULAR_SOURCE: &str = "restore source is not a regular file";
 const TRUNCATED_SOURCE: &str = "restore source is shorter than a sqlite database header";
-const UNRECOGNISED_SOURCE: &str = "restore source does not carry the sqlite file header";
 const BACKUP_STAGE_SUFFIX: &str = ".backup-";
 const BACKUP_STAGE_RANDOM_BYTES: usize = 16;
 const MISSING_STAGE_NAME: &str = "staging source path has no file name";
@@ -98,13 +95,13 @@ impl RestoreCandidate {
     }
 
     pub(crate) fn apply(&self, database_path: &Path) -> Result<()> {
-        create_private_file(database_path)?;
+        create_private_sqlite_file(database_path)?;
         let mut destination = rusqlite::Connection::open(database_path)
             .map_err(sql_err(RESTORE_OPERATION, SQL_DATABASE_SUBJECT))?;
         destination
             .restore(rusqlite::MAIN_DB, &self.staged_path, None::<BackupProgress>)
             .map_err(sql_err(RESTORE_OPERATION, SQL_DATABASE_SUBJECT))?;
-        restrict_existing_file(database_path)
+        restrict_existing_sqlite_file(database_path)
     }
 
     pub(crate) fn discard(self) -> Result<()> {
@@ -114,7 +111,9 @@ impl RestoreCandidate {
     fn copy_and_validate(&self, source_path: &Path, stage: &PrivateStagingFile) -> Result<()> {
         let source = rusqlite::Connection::open_with_flags(
             source_path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
         .map_err(sql_err(STAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
         source
@@ -152,22 +151,11 @@ fn require_sqlite_file(path: &Path) -> Result<()> {
             IRREGULAR_SOURCE.to_string(),
         ));
     }
-    if metadata.len() < SQLITE_FILE_HEADER_BYTES as u64 {
+    if metadata.len() < SQLITE_FILE_HEADER_BYTES {
         return Err(sql_failure(
             STAGE_OPERATION,
             SQL_DATABASE_SUBJECT,
             TRUNCATED_SOURCE.to_string(),
-        ));
-    }
-    let mut header = [0u8; SQLITE_FILE_HEADER_BYTES];
-    std::fs::File::open(path)
-        .and_then(|mut file| file.read_exact(&mut header))
-        .map_err(sql_err(STAGE_OPERATION, SQL_DATABASE_SUBJECT))?;
-    if header != SQLITE_FILE_HEADER {
-        return Err(sql_failure(
-            STAGE_OPERATION,
-            SQL_DATABASE_SUBJECT,
-            UNRECOGNISED_SOURCE.to_string(),
         ));
     }
     Ok(())

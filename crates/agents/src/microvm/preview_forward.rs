@@ -365,36 +365,18 @@ fn shutdown_guest_stream(stream: &dyn VmStream) -> Result<()> {
     }
 }
 
-fn client_is_connected(client: &TcpStream) -> Result<bool> {
-    let mut descriptor = libc::pollfd {
-        fd: client.as_raw_fd(),
-        events: (libc::POLLIN | libc::POLLHUP | libc::POLLERR) as libc::c_short,
-        revents: 0,
-    };
-    let ready = unsafe { libc::poll(&mut descriptor, 1, 0) };
-    if ready < 0 {
-        return if std::io::Error::last_os_error().kind() == ErrorKind::Interrupted {
-            Ok(true)
-        } else {
-            Err(failure())
-        };
-    }
-    if ready == 0 {
-        return Ok(true);
-    }
-    let mut byte = [0; 1];
-    match client.peek(&mut byte) {
-        Ok(0) => Ok(false),
-        Ok(_) => Ok(true),
-        Err(error)
-            if matches!(
-                error.kind(),
-                ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-            ) =>
-        {
-            Ok(true)
+fn client_has_socket_error(client: &TcpStream) -> Result<bool> {
+    let mut descriptor =
+        libc::pollfd { fd: client.as_raw_fd(), events: libc::POLLERR as libc::c_short, revents: 0 };
+    loop {
+        let ready = unsafe { libc::poll(&mut descriptor, 1, 0) };
+        if ready >= 0 {
+            return Ok(ready > 0
+                && descriptor.revents & (libc::POLLERR | libc::POLLNVAL) as libc::c_short != 0);
         }
-        Err(_) => Err(failure()),
+        if std::io::Error::last_os_error().kind() != ErrorKind::Interrupted {
+            return Err(failure());
+        }
     }
 }
 
@@ -701,7 +683,7 @@ fn transfer_response(
                     shutdown_guest_stream(source)?;
                     return Ok(());
                 }
-                if !client_is_connected(client)? {
+                if client_has_socket_error(client)? {
                     shutdown_guest_stream(source)?;
                     return Ok(());
                 }
@@ -754,11 +736,17 @@ fn forward(
             return Err(error);
         }
     };
+    let mut guest = match backend.connect_vsock(PREVIEW_PORT) {
+        Ok(guest) => guest,
+        Err(error) => {
+            client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+            return Err(error);
+        }
+    };
     if let Err(error) = admit_authenticated_connection(connections, id) {
         client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
         return Err(error);
     }
-    let mut guest = backend.connect_vsock(PREVIEW_PORT)?;
     guest.write_all(&guest_port.to_be_bytes()).map_err(|_| failure())?;
     guest.write_all(request_head.as_bytes()).map_err(|_| failure())?;
     client.set_read_timeout(None).map_err(|_| failure())?;

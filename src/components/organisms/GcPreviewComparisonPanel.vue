@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { authorizePreviewConfiguration, savePreviewProposal } from '@/api/preview'
 import {
@@ -37,6 +38,7 @@ const route = ref('/')
 const copiedFrom = ref<string | null>(null)
 const configurationError = ref<string | null>(null)
 const copying = ref(false)
+const confirmingOverwrite = ref(false)
 const closing = ref(false)
 const stale = computed(() => pair.value.tabId !== props.tabId
   || pair.value.repositoryPath !== props.repositoryPath
@@ -94,13 +96,26 @@ async function refreshPair(): Promise<void> {
     pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision }
   copiedFrom.value = null
   configurationError.value = null
+  confirmingOverwrite.value = false
+}
+
+function requestCopyConfiguration(): void {
+  const before = baseState.value
+  if (stale.value || copying.value || !before?.identity || !headState.value?.settings
+    || configurationMatch.value === true) return
+  if (before.settings !== null) {
+    confirmingOverwrite.value = true
+    return
+  }
+  void copyConfiguration()
 }
 
 async function copyConfiguration(): Promise<void> {
   const identity = baseState.value?.identity
   const source = headState.value?.settings
   if (identity === undefined || identity === null || source === undefined || source === null
-    || stale.value || copying.value) return
+    || stale.value || copying.value || configurationMatch.value === true) return
+  confirmingOverwrite.value = false
   copying.value = true
   configurationError.value = null
   const layers: PreviewProposalLayer[] = [{ scope: { kind: 'repository' }, proposal: source.proposal }]
@@ -137,9 +152,9 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
     </header>
     <div class="comparison-controls">
       <template v-if="!identicalRevisions">
-        <GcButton :aria-pressed="view === 'sideBySide'" @click="view = 'sideBySide'">{{ copy.sideBySide }}</GcButton>
-        <GcButton :aria-pressed="view === 'before'" @click="view = 'before'">{{ copy.beforeOnly }}</GcButton>
-        <GcButton :aria-pressed="view === 'after'" @click="view = 'after'">{{ copy.afterOnly }}</GcButton>
+        <GcButton :aria-pressed="view === 'sideBySide'" data-ui="preview.show-both" @click="view = 'sideBySide'">{{ copy.sideBySide }}</GcButton>
+        <GcButton :aria-pressed="view === 'before'" data-ui="preview.show-before" @click="view = 'before'">{{ copy.beforeOnly }}</GcButton>
+        <GcButton :aria-pressed="view === 'after'" data-ui="preview.show-after" @click="view = 'after'">{{ copy.afterOnly }}</GcButton>
         <GcButton v-if="active(baseState)" @click="store.stop(baseId)">{{ copy.stopBefore }}</GcButton>
         <GcButton v-if="active(headState)" @click="store.stop(headId)">{{ copy.stopAfter }}</GcButton>
       </template>
@@ -168,8 +183,8 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
             :revision="pair.baseRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
             :side-label="copy.before" :comparison-stale="stale" :start-allowed="canStart('base')"
             :comparison-viewport="viewport" :browser-visible="view !== 'after'" @viewport-change="viewport = $event" @close="closeComparison" />
-          <GcButton v-if="baseState?.identity && headState?.settings && !baseState?.settings && !stale"
-            :disabled="copying" data-ui="preview.copy-configuration" @click="copyConfiguration">
+          <GcButton v-if="baseState?.identity && headState?.settings && configurationMatch !== true && !stale"
+            :disabled="copying" data-ui="preview.copy-configuration" @click="requestCopyConfiguration">
             {{ copy.copyConfiguration }}
           </GcButton>
         </template>
@@ -182,6 +197,13 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
           :comparison-viewport="viewport" :browser-visible="identicalRevisions || view !== 'before'" @viewport-change="viewport = $event" @close="closeComparison" />
       </section>
     </div>
+    <GcModal v-if="confirmingOverwrite && !stale" open role="alertdialog" :title="copy.overwriteTitle" @close="confirmingOverwrite = false">
+      <p>{{ copy.overwriteDescription }}</p>
+      <div class="flex gap-gc-8">
+        <GcButton data-ui="preview.cancel-overwrite" variant="secondary" autofocus @click="confirmingOverwrite = false">{{ copy.cancelOverwrite }}</GcButton>
+        <GcButton data-ui="preview.confirm-overwrite" variant="primary" :disabled="copying" @click="copyConfiguration">{{ copy.confirmOverwrite }}</GcButton>
+      </div>
+    </GcModal>
   </aside>
 </template>
 

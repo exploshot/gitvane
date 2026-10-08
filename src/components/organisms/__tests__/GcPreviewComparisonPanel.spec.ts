@@ -96,15 +96,12 @@ describe('GcPreviewComparisonPanel', () => {
     const matched = wrapper.findAllComponents(GcPreviewPanel)
     expect(matched).toHaveLength(2)
     expect(matched.map(side => side.props('comparisonViewport'))).toEqual(['mobile', 'mobile'])
-    const afterButton = wrapper.findAll('button').find(button => button.text() === PREVIEW_COPY.afterOnly)
-    expect(afterButton).toBeDefined()
-    await afterButton?.trigger('click')
+    await wrapper.get('[data-ui="preview.show-after"]').trigger('click')
     expect(wrapper.get('[data-ui="preview.before"]').isVisible()).toBe(false)
     expect(wrapper.find('[data-ui="preview.after"]').exists()).toBe(true)
     expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.vm).toBe(sides[0]?.vm)
     expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.props('browserVisible')).toBe(false)
-    const beforeButton = wrapper.findAll('button').find(button => button.text() === PREVIEW_COPY.beforeOnly)
-    await beforeButton?.trigger('click')
+    await wrapper.get('[data-ui="preview.show-before"]').trigger('click')
     expect(wrapper.get('[data-ui="preview.before"]').isVisible()).toBe(true)
     expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.vm).toBe(sides[0]?.vm)
     expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.props('browserVisible')).toBe(true)
@@ -115,10 +112,15 @@ describe('GcPreviewComparisonPanel', () => {
     store.records[baseId] = { unavailable: 'workspace', session: null, starting: false }
     store.records[headId] = { unavailable: null, session: { phase: 'ready' }, starting: false }
     const wrapper = mount(GcPreviewComparisonPanel, { props })
-    expect(wrapper.findAllComponents(GcPreviewPanel)).toHaveLength(2)
+    const sides = wrapper.findAllComponents(GcPreviewPanel)
+    expect(sides).toHaveLength(2)
     expect(store.stop).not.toHaveBeenCalled()
-    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.props('startAllowed')).toBe(false)
-    await wrapper.get('button').trigger('click')
+    expect(sides[0]?.props('startAllowed')).toBe(false)
+    await wrapper.get('[data-ui="preview.show-after"]').trigger('click')
+    expect(wrapper.get('[data-ui="preview.before"]').isVisible()).toBe(false)
+    await wrapper.get('[data-ui="preview.show-before"]').trigger('click')
+    expect(wrapper.get('[data-ui="preview.before"]').isVisible()).toBe(true)
+    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.vm).toBe(sides[0]?.vm)
     expect(store.stop).not.toHaveBeenCalled()
   })
 
@@ -137,6 +139,43 @@ describe('GcPreviewComparisonPanel', () => {
     expect(api.authorizePreviewConfiguration).toHaveBeenCalledWith(identity, localAuthorization)
     expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
     expect(wrapper.get('[data-ui="preview.configuration-source"]').text()).toContain(HEAD)
+  })
+
+  it('confirms before replacing an outdated Before configuration and authorization', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const oldProposal = { image: 'sha256:old', toolchain: 'old', requirements: [] }
+    const proposal = { image: 'sha256:new', toolchain: 'new', requirements: [] }
+    const oldAuthorization = { proposalSha256: 'old', secretRefs: [], allowedRequirements: [] }
+    const localAuthorization = { proposalSha256: 'new', secretRefs: [], allowedRequirements: [] }
+    store.records[baseId] = { identity, settings: { proposal: oldProposal, localAuthorization: oldAuthorization } }
+    store.records[headId] = { settings: { proposal, localAuthorization } }
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    expect(wrapper.get('[data-ui="preview.configuration-comparison"]').text()).toBe(PREVIEW_COPY.configurationDifference)
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    expect(wrapper.get('[data-ui="preview.confirm-overwrite"]').text()).toBe(PREVIEW_COPY.confirmOverwrite)
+    expect(api.savePreviewProposal).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="preview.cancel-overwrite"]').trigger('click')
+    expect(wrapper.find('[data-ui="preview.confirm-overwrite"]').exists()).toBe(false)
+    expect(api.savePreviewProposal).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    await wrapper.get('[data-ui="preview.confirm-overwrite"]').trigger('click')
+    await flushPromises()
+    expect(api.savePreviewProposal).toHaveBeenCalledWith(identity,
+      [{ scope: { kind: 'repository' }, proposal }], { branchName: null, worktreeIdentity: null })
+    expect(api.authorizePreviewConfiguration).toHaveBeenCalledWith(identity, localAuthorization)
+    expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
+  })
+
+  it('hides the copy action when both proposals match', () => {
+    const proposal = { image: 'sha256:same', toolchain: 'same', requirements: [] }
+    const localAuthorization = { proposalSha256: 'new', secretRefs: [], allowedRequirements: [] }
+    store.records[baseId] = { identity: { revision: BASE },
+      settings: { proposal, localAuthorization } }
+    store.records[headId] = { settings: { proposal, localAuthorization } }
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    expect(wrapper.get('[data-ui="preview.configuration-comparison"]').text()).toBe(PREVIEW_COPY.configurationMatch)
+    expect(wrapper.find('[data-ui="preview.copy-configuration"]').exists()).toBe(false)
   })
 
   it('probes the same route independently and reports advisory not found and available sides', async () => {

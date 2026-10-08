@@ -144,13 +144,16 @@ impl StackRepository {
         &self,
         repository_identity: &str,
     ) -> Result<StackDiscovery, Error> {
-        let Some(trunk_branch) = self.local_trunk_branch()? else {
-            return Ok(StackDiscovery { stacks: Vec::new(), rejected: Vec::new() });
-        };
-        self.discover_local_stacks(repository_identity, &trunk_branch)
+        match self.local_trunk_discovery(repository_identity)? {
+            Some(discovery) => Ok(discovery),
+            None => Ok(StackDiscovery { stacks: Vec::new(), rejected: Vec::new() }),
+        }
     }
 
-    fn local_trunk_branch(&self) -> Result<Option<String>, Error> {
+    fn local_trunk_discovery(
+        &self,
+        repository_identity: &str,
+    ) -> Result<Option<StackDiscovery>, Error> {
         let local_tips = self.local_branch_tips()?;
         let origin_head = match self.repository.find_reference(ORIGIN_HEAD_REF) {
             Ok(reference) => reference
@@ -161,47 +164,53 @@ impl StackRepository {
             Err(error) if error.code() == ErrorCode::NotFound => None,
             Err(error) => return Err(git_err(OPERATION, error)),
         };
-        if origin_head.is_some() {
-            return Ok(origin_head);
+        if let Some(branch) = origin_head {
+            return Ok(Some(self.discover_local_stacks(repository_identity, &branch)?));
         }
         let config = self.repository.config().map_err(|error| git_err(OPERATION, error))?;
         match config.get_string(DEFAULT_BRANCH_CONFIG) {
-            Ok(branch)
-                if local_tips.contains_key(&branch)
-                    && self.is_ancestor_of_local_tips(&branch, &local_tips)? =>
-            {
-                return Ok(Some(branch));
+            Ok(branch) => {
+                if let Some(tip) = local_tips.get(&branch) {
+                    if let Some(discovery) =
+                        self.candidate_trunk_discovery(repository_identity, &branch, *tip)?
+                    {
+                        return Ok(Some(discovery));
+                    }
+                }
             }
-            Ok(_) => {}
             Err(error) if error.code() == ErrorCode::NotFound => {}
             Err(error) => return Err(git_err(OPERATION, error)),
         }
         for branch in COMMON_TRUNK_BRANCHES {
-            if local_tips.contains_key(branch)
-                && self.is_ancestor_of_local_tips(branch, &local_tips)?
-            {
-                return Ok(Some(branch.to_string()));
+            if let Some(tip) = local_tips.get(branch) {
+                if let Some(discovery) =
+                    self.candidate_trunk_discovery(repository_identity, branch, *tip)?
+                {
+                    return Ok(Some(discovery));
+                }
             }
         }
         Ok(None)
     }
 
-    fn is_ancestor_of_local_tips(
+    fn candidate_trunk_discovery(
         &self,
+        repository_identity: &str,
         branch: &str,
-        local_tips: &BTreeMap<String, Oid>,
-    ) -> Result<bool, Error> {
-        let Some(tip) = local_tips.get(branch) else {
-            return Ok(false);
-        };
-        for other_tip in local_tips.values() {
-            if self.fork_point(*tip, *other_tip)?.is_some()
-                && !self.is_ancestor(&tip.to_string(), &other_tip.to_string())?
-            {
-                return Ok(false);
-            }
+        tip: Oid,
+    ) -> Result<Option<StackDiscovery>, Error> {
+        let discovery = self.discover_local_stacks(repository_identity, branch)?;
+        let tip = tip.to_string();
+        if discovery.stacks.iter().any(|stack| {
+            stack
+                .stack()
+                .edges
+                .iter()
+                .any(|edge| edge.parent_branch == branch && edge.fork_oid == tip)
+        }) {
+            return Ok(Some(discovery));
         }
-        Ok(true)
+        Ok(None)
     }
 
     pub fn land_containment(&self, stack: &Stack, remote: &str) -> Result<String, Error> {

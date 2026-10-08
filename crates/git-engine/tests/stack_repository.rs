@@ -286,6 +286,47 @@ fn automatic_local_discovery_ignores_unrelated_orphan_branch_when_finding_trunk(
 }
 
 #[test]
+fn automatic_local_discovery_ignores_side_branch_from_older_trunk_tip() {
+    const SIDE_BRANCH: &str = "side/older-main";
+    const LOCAL_BRANCHES: [&str; 4] = [MAIN_BRANCH, SIDE_BRANCH, BRANCH_A, BRANCH_B];
+    const STACK_NODES: [&str; 2] = [BRANCH_A, BRANCH_B];
+    let directory = tempfile::tempdir().unwrap();
+    let mut options = git2::RepositoryInitOptions::new();
+    options.initial_head(MAIN_BRANCH);
+    let repo = Repository::init_opts(directory.path(), &options).unwrap();
+    let original_trunk = commit_on(&repo, &[], "main-root");
+    set_branch(&repo, MAIN_BRANCH, original_trunk);
+    let side = branch_commit(&repo, SIDE_BRANCH, &[original_trunk]);
+    let current_trunk = commit_on(&repo, &[original_trunk], "main-advanced");
+    set_branch(&repo, MAIN_BRANCH, current_trunk);
+    let first = branch_commit(&repo, BRANCH_A, &[current_trunk]);
+    branch_commit(&repo, BRANCH_B, &[first]);
+    repo.set_head(&format!("{REF_PREFIX}{BRANCH_B}")).unwrap();
+
+    let local_branch_count = repo.branches(Some(git2::BranchType::Local)).unwrap().count();
+    assert!(local_branch_count >= LOCAL_BRANCHES.len());
+    assert_eq!(repo.merge_base(side, current_trunk).unwrap(), original_trunk);
+    assert!(repo.find_reference("refs/remotes/origin/HEAD").is_err());
+    assert!(
+        repo.config()
+            .unwrap()
+            .open_level(git2::ConfigLevel::Local)
+            .unwrap()
+            .get_string("init.defaultBranch")
+            .is_err()
+    );
+
+    let repository =
+        StackRepository::open(directory.path().to_str().unwrap(), STACK_ANCESTRY_MAX_COMMITS)
+            .unwrap();
+    let stack = only_stack(repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap());
+    assert!(stack.stack().nodes.len() >= STACK_NODES.len());
+    assert_eq!(stack.stack().trunk_branch, MAIN_BRANCH);
+    assert_eq!(node_names(&stack), STACK_NODES);
+    assert_eq!(edge_of(&stack, BRANCH_A, MAIN_BRANCH).fork_oid, current_trunk.to_string());
+}
+
+#[test]
 fn automatic_local_discovery_ignores_an_unavailable_default_and_checked_out_tip() {
     const DEVELOP: &str = "develop";
     const MISSING: &str = "missing";

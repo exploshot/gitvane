@@ -42,11 +42,28 @@ function enumFields(tokens: RustToken[]): Dto['fields'] {
   for (let index = 0; index < tokens.length; index++) {
     const variant = tokens[index]
     const payload = tokens[index + 1]
-    if (typeof variant !== 'string' || typeof payload !== 'object' || payload.open !== '{') continue
-    fields.push(...namedFields(payload.children, false).map(field => ({
-      ...field,
-      name: `${variant}.${field.name}`,
-    })))
+    if (typeof variant !== 'string' || typeof payload !== 'object') continue
+    if (payload.open === '{') {
+      fields.push(...namedFields(payload.children, false).map(field => ({
+        ...field,
+        name: `${variant}.${field.name}`,
+      })))
+    }
+    if (payload.open === '(') {
+      let tupleIndex = 0
+      let tupleType: RustToken[] = []
+      let genericDepth = 0
+      for (const token of [...payload.children, ',']) {
+        if (token === '<') genericDepth++
+        if (token === '>') genericDepth--
+        if (token === ',' && genericDepth === 0) {
+          if (tupleType.length > 0) fields.push({ name: `${variant}.${tupleIndex++}`, type: tupleType })
+          tupleType = []
+        } else {
+          tupleType.push(token)
+        }
+      }
+    }
   }
   return fields
 }
@@ -87,7 +104,8 @@ function authorRankedAggregates(dtos: Dto[]): string[] {
       const collection = field.type.some(token => typeof token === 'string' && COLLECTION_TYPES.has(token))
       const type = field.type.filter((token): token is string => typeof token === 'string').join('')
       if (!PERSON_FILTER.test(field.name) && (PERSON_METRIC.test(field.name)
-        || (collection && PERSON_FIELD.test(field.name) && !filterDto) || PERSON_METRIC.test(type))) {
+        || (collection && PERSON_FIELD.test(field.name) && !filterDto) || PERSON_METRIC.test(type)
+        || (!filterDto && collection && PERSON_FIELD.test(type)))) {
         rejected.push(`${name}.${field.name}`)
       }
     }
@@ -139,5 +157,17 @@ pub type RepositoryInsightsSummary = Vec<AuthorScore>;
       'RepositoryInsights.Ready.ranked_authors',
       'RepositoryInsightsSummary.target',
     ])
+  })
+
+  it('rejects author score collections in tuple enum payloads', () => {
+    const dtos = publicDtos(`
+pub enum RepositoryInsights {
+    Ready(Vec<AuthorScore>),
+}
+`)
+    expect(dtos.length).toBeGreaterThan(0)
+    const rejected = authorRankedAggregates(dtos)
+    expect(rejected.length).toBeGreaterThan(0)
+    expect(rejected).toContain('RepositoryInsights.Ready.0')
   })
 })

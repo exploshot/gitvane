@@ -45,6 +45,7 @@ const CREATED: &str = "2026-09-06T12:00:00Z";
 const TWO_COMMENTS: usize = 2;
 const PARTIAL_SUBMIT_REQUESTS: usize = 10;
 const SUBMIT_SERVER_DATE: &str = "Sun, 06 Sep 2026 11:59:30 GMT";
+const SUBMIT_SERVER_TIMESTAMP: i64 = 1_788_695_970;
 const RECONCILING_USERNAME: &str = "reviewer";
 const THREE_COMMENTS: usize = 3;
 const EXPECTED_FIRST_SUBMIT_PROVIDER_CALLS: usize = 4;
@@ -1164,6 +1165,11 @@ async fn partially_submitted_gitlab_draft(
         "{result:?}"
     );
     assert_eq!(transport.requests.lock().unwrap().len(), PARTIAL_SUBMIT_REQUESTS);
+    let started_at = sql
+        .find_review_draft_submission_started_at(RecordId::parse(&request.review_draft_id).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(started_at, Some(SUBMIT_SERVER_TIMESTAMP));
     PartialGitlabFixture {
         _directory: directory,
         _provider_dir: provider_dir,

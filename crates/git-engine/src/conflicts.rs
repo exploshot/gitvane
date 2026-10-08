@@ -189,7 +189,7 @@ fn resolve_merge_conflicts_bound(
     }
 
     if prepared.iter().any(|resolution| resolution.content.is_some()) {
-        let root = guard.checkout_path();
+        let root = guard.checkout_path()?;
         guard.verify()?;
         let checkout_directory = tempfile::Builder::new()
             .prefix(CONFLICT_CHECKOUT_PREFIX)
@@ -201,6 +201,7 @@ fn resolve_merge_conflicts_bound(
             Mode::empty(),
         )
         .map_err(|err| conflict_io_err(repo_path, "open_conflict_checkout", err.into()))?;
+        guard.confirm_checkout_path(&root)?;
         for resolution in &prepared {
             if let Some((_, content)) = &resolution.content {
                 guard.verify()?;

@@ -775,10 +775,11 @@ fn force_checkout_head(
     guard.verify()?;
     guard.attach_index(repository)?;
     let mut builder = CheckoutBuilder::new();
-    let checkout_path = guard.checkout_path();
+    let checkout_path = guard.checkout_path()?;
     builder.force().target_dir(&checkout_path);
     guard.verify()?;
     repository.checkout_head(Some(&mut builder)).map_err(|err| git_err(OPERATION, err))?;
+    guard.confirm_checkout_path(&checkout_path)?;
     guard.verify()?;
     let head_tree = repository
         .head()

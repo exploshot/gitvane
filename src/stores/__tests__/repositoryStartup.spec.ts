@@ -16,6 +16,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 afterEach(() => clearGraphPins())
 
 const TEST_TAB_ID = 'repository-test-tab'
+const CHANGE_TOKEN = childCommit.sha
 
 beforeEach(() => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: null })
@@ -82,7 +83,7 @@ it('keeps pending startup branches and change token when the sidebar loads workt
   await store.loadWorktrees(TEST_TAB_ID, true)
   const branches = [makeBranch('main', childCommit.sha)]
   finishBranches({ status: 'ok', data: branches })
-  finishToken({ status: 'ok', data: 'seed' })
+  finishToken({ status: 'ok', data: CHANGE_TOKEN })
   await load
   await flushPromises()
 
@@ -90,7 +91,7 @@ it('keeps pending startup branches and change token when the sidebar loads workt
   expect(store.branches.length).toBeGreaterThan(0)
   expect(store.branches).toEqual(branches)
   expect(store.branchesLoaded).toBe(true)
-  expect(store.loadChangeToken).toBe('seed')
+  expect(store.loadChangeToken).toBe(CHANGE_TOKEN)
 })
 
 it('keeps a branch unavailable error when the graph IPC rejects afterward', async () => {

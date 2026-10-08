@@ -157,7 +157,7 @@ async fn tool_calls_return_typed_denial_audit_for_admitted_run() {
         .await
         .unwrap();
     let record = ToolCallRecord::new(ToolCallRecordInput {
-        run_id: run_id,
+        run_id,
         fence: AUDIT_FENCE,
         sequence: AUDIT_SEQUENCE,
         server: AUDIT_SERVER.to_owned(),

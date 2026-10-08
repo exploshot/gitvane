@@ -333,7 +333,7 @@ describe('repository refresh reconciliation', () => {
     const refresh = store.refreshRepository(null, false, { lane: READ_LANE.interactive, onStatusApplied })
     await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledTimes(1))
     expect(onStatusApplied).toHaveBeenCalledOnce()
-    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, null, READ_LANE.interactive)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, { seedFilter: null, pinnedSha: null, lane: READ_LANE.interactive })
     deferredGraph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     expect(await refresh).toBe(true)
   })

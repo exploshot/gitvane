@@ -1318,17 +1318,16 @@ async fn assert_emitted_loss(
     peer.send(frame).unwrap();
     let event = tokio::time::timeout(WAIT, async {
         loop {
-            let observed = events.lock().unwrap();
-            if let Some(event) = observed.first() {
-                break event.clone();
+            let first = events.lock().unwrap().first().cloned();
+            if let Some(event) = first {
+                break event;
             }
-            drop(observed);
             tokio::task::yield_now().await;
         }
     })
     .await
     .unwrap();
-    assert!(events.lock().unwrap().len() >= 1);
+    assert!(!events.lock().unwrap().is_empty());
     assert_eq!(event["endpoint"], catalog.repositories()[0].endpoint());
     assert_eq!(event["event"]["reason"], "transportLost");
     assert_eq!(event["event"]["cause"]["side"], "webSocket");

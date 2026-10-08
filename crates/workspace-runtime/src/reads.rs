@@ -567,20 +567,31 @@ pub async fn execute_read(
     environment: GitEnvironmentPolicy,
 ) -> Result<ReadResult, Error> {
     let lane = operation.kind().lane();
-    execute_read_in_lane(scope, scheduler, services, path, operation, job, environment, lane).await
+    execute_read_in_lane(
+        scope,
+        scheduler,
+        services,
+        path,
+        LaneReadRequest { operation, job, environment, lane },
+    )
+    .await
 }
 
-#[expect(clippy::too_many_arguments, reason = "the caller states the admission lane")]
+pub struct LaneReadRequest {
+    pub operation: ReadOperation,
+    pub job: Option<JobId>,
+    pub environment: GitEnvironmentPolicy,
+    pub lane: JobLane,
+}
+
 pub async fn execute_read_in_lane(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
     services: ReadServices,
     path: PathBuf,
-    operation: ReadOperation,
-    job: Option<JobId>,
-    environment: GitEnvironmentPolicy,
-    lane: JobLane,
+    request: LaneReadRequest,
 ) -> Result<ReadResult, Error> {
+    let LaneReadRequest { operation, job, environment, lane } = request;
     operation.validate_indexed_history()?;
     let admission_scope = Arc::clone(&scope);
     let admitted = scheduler
@@ -629,29 +640,23 @@ where
         authority,
         scheduler,
         services,
-        operation,
-        job,
-        environment,
-        lane,
+        LaneReadRequest { operation, job, environment, lane },
         checkpoint,
     )
     .await
 }
 
-#[expect(clippy::too_many_arguments, reason = "an admitted read carries its lane and checkpoint")]
 pub async fn execute_admitted_read_in_lane<F>(
     authority: ReadAuthority,
     scheduler: &GitScheduler,
     services: ReadServices,
-    operation: ReadOperation,
-    job: Option<JobId>,
-    environment: GitEnvironmentPolicy,
-    lane: JobLane,
+    request: LaneReadRequest,
     checkpoint: F,
 ) -> Result<ReadResult, Error>
 where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
 {
+    let LaneReadRequest { operation, job, environment, lane } = request;
     operation.validate_indexed_history()?;
     let common = authority.admission.common().to_path_buf();
     scheduler
@@ -963,9 +968,11 @@ fn dispatch_read(
             let page = log_page(
                 path,
                 &request,
-                &positive_refs,
-                &filter,
-                graph,
+                git_engine::LogPageSelection {
+                    positive_refs: &positive_refs,
+                    filter: &filter,
+                    graph,
+                },
                 pages,
                 environment,
                 checkpoint,
@@ -1053,26 +1060,22 @@ fn graph_page(
     Ok(page)
 }
 
-#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 fn log_page(
     path: &str,
     request: &GraphPageRequest,
-    positive_refs: &[String],
-    filter: &git_engine::LogFilter,
-    graph: bool,
+    selection: git_engine::LogPageSelection<'_>,
     pages: &Mutex<git_engine::GraphPageStore>,
     environment: GitEnvironmentPolicy,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
+    let git_engine::LogPageSelection { positive_refs, filter, graph } = selection;
     if graph {
         let portable =
             git_engine::GraphPageStore::new_portable(git_engine::GraphPageLimits::default())?;
         return portable.streamed_log_page(
             path,
             request,
-            positive_refs,
-            filter,
-            true,
+            git_engine::LogPageSelection { positive_refs, filter, graph: true },
             environment,
             checkpoint,
         );
@@ -1084,9 +1087,7 @@ fn log_page(
             return pages.streamed_log_page(
                 path,
                 request,
-                positive_refs,
-                filter,
-                graph,
+                git_engine::LogPageSelection { positive_refs, filter, graph },
                 environment,
                 checkpoint,
             );

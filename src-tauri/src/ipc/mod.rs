@@ -93,19 +93,34 @@ pub(crate) fn route<'a>(
     Some(RemoteRoute::new(window, remote.inner(), windows.inner()))
 }
 
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitGraphReadRequest {
+    pub seed_filter: Option<GraphSeedFilter>,
+    pub pinned_sha: Option<String>,
+    pub lane: JobLane,
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitRangeReadRequest {
+    pub snapshot: String,
+    pub start: u64,
+    pub count: u32,
+    pub pinned_sha: Option<String>,
+}
+
 #[tauri::command]
 #[specta::specta]
-#[expect(clippy::too_many_arguments, reason = "Tauri injects native window and services")]
 pub async fn get_commit_graph(
     repo_path: String,
-    seed_filter: Option<GraphSeedFilter>,
-    pinned_sha: Option<String>,
-    lane: JobLane,
+    request: CommitGraphReadRequest,
     graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<CommitGraph, IpcError> {
+    let CommitGraphReadRequest { seed_filter, pinned_sha, lane } = request;
     workspace_runtime::graph_layout::validate_pinned_sha(pinned_sha.as_deref())?;
     run_repository_read_in_lane(
         route(&window, &remote, &windows),
@@ -2276,18 +2291,15 @@ pub async fn get_commit_position(
 
 #[tauri::command]
 #[specta::specta]
-#[expect(clippy::too_many_arguments, reason = "Tauri injects four native services")]
 pub async fn get_commit_range(
     repo_path: String,
-    snapshot: String,
-    start: u64,
-    count: u32,
-    pinned_sha: Option<String>,
+    request: CommitRangeReadRequest,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<CommitRange, IpcError> {
+    let CommitRangeReadRequest { snapshot, start, count, pinned_sha } = request;
     if remote_routing::is_remote(&repo_path)? {
         let operation = ReadOperation::CommitRange { snapshot, start, count, pinned_sha };
         let target = route(&window, &remote, &windows);

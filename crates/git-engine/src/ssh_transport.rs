@@ -197,6 +197,7 @@ pub(super) fn is_ssh(url: &str) -> Result<bool, Error> {
     )
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct TransportTarget<'a> {
     pub(super) repo_path: &'a str,
     pub(super) url: &'a str,
@@ -850,13 +851,11 @@ pub(super) fn push(
     let interactive = source.interactive_credentials();
     let advertised_oid = advertised(
         repo,
-        repo_path,
+        target,
         remote_name,
-        url,
         AdvertisedRef { name: destination_ref, is_tag },
         interactive,
         &policy,
-        environment,
     )?;
     source.authenticated();
     if push_target.expected_oid.is_some() && advertised_oid != push_target.expected_oid {
@@ -959,13 +958,11 @@ pub(super) fn delete(
     let interactive = source.interactive_credentials();
     let observed = advertised(
         repo,
-        repo_path,
+        target,
         remote_name,
-        url,
         AdvertisedRef { name: branch_ref, is_tag: false },
         interactive,
         &policy,
-        environment,
     )?;
     source.authenticated();
     if let Some(expected) = expected_oid
@@ -990,13 +987,11 @@ pub(super) fn delete(
         if matches!(&error, Error::Git { .. } | Error::RemoteTransport { .. }) {
             let current_oid = advertised(
                 repo,
-                repo_path,
+                target,
                 remote_name,
-                url,
                 AdvertisedRef { name: branch_ref, is_tag: false },
                 interactive,
                 &policy,
-                environment,
             )?;
             if current_oid != Some(deleted_oid) {
                 return Err(Error::RemoteBranchDeleteRefused {
@@ -1511,17 +1506,15 @@ fn drain(
     Ok(progress)
 }
 
-#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 fn advertised(
     repo: &Repository,
-    repo_path: &str,
+    target: TransportTarget<'_>,
     remote_name: &str,
-    url: &str,
     advertised_ref: AdvertisedRef<'_>,
     interactive: bool,
     policy: &SshTransport,
-    environment: crate::GitEnvironmentPolicy,
 ) -> Result<Option<Oid>, Error> {
+    let TransportTarget { repo_path, url, environment } = target;
     let AdvertisedRef { name: branch_ref, is_tag } = advertised_ref;
     let mut command = git(repo_path, interactive, policy, environment)?;
     command.arg(LS_REMOTE).arg(if is_tag { TAGS_FLAG } else { HEADS_FLAG });

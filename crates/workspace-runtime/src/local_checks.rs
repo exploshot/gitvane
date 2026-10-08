@@ -391,8 +391,16 @@ pub async fn run_local_check_suite_contained(
     let mut results = Vec::with_capacity(checks.len());
     for check in checks {
         results.push(
-            run_one(repo_path, head_oid, check.definition, check.program, guest, None, None, None)
-                .await?,
+            run_one(
+                LocalCheckSource { repo_path, head_oid },
+                check.definition,
+                check.program,
+                guest,
+                None,
+                None,
+                None,
+            )
+            .await?,
         );
     }
     Ok(RunLocalChecksOutcome::Started { run: local_check_run(head_oid, started_at, results)? })
@@ -426,9 +434,7 @@ pub async fn run_review_check_suite_contained_with_checkpoint(
 ) -> Result<RunLocalChecksOutcome, Error> {
     let sources = ReviewDependencySources::from_environment();
     run_review_check_suite_with_sources_and_gate(
-        repo_path,
-        pr_id,
-        head_oid,
+        ReviewCheckTarget { repo_path, pr_id, head_oid },
         definitions,
         guest,
         &sources,
@@ -449,9 +455,7 @@ pub async fn run_review_check_suite_contained_with_gate(
 ) -> Result<RunLocalChecksOutcome, Error> {
     let sources = ReviewDependencySources::from_environment();
     run_review_check_suite_with_sources_and_gate(
-        repo_path,
-        pr_id,
-        head_oid,
+        ReviewCheckTarget { repo_path, pr_id, head_oid },
         definitions,
         guest,
         &sources,
@@ -510,9 +514,7 @@ pub async fn run_review_check_suite_with_sources_and_checkpoint(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<RunLocalChecksOutcome, Error> {
     run_review_check_suite_with_sources_and_gate(
-        repo_path,
-        pr_id,
-        head_oid,
+        ReviewCheckTarget { repo_path, pr_id, head_oid },
         definitions,
         guest,
         sources,
@@ -522,17 +524,21 @@ pub async fn run_review_check_suite_with_sources_and_checkpoint(
     .await
 }
 
-#[expect(clippy::too_many_arguments, reason = "a review check states its full guest envelope")]
+struct ReviewCheckTarget<'a> {
+    repo_path: &'a str,
+    pr_id: &'a str,
+    head_oid: &'a str,
+}
+
 async fn run_review_check_suite_with_sources_and_gate(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
+    target: ReviewCheckTarget<'_>,
     definitions: Vec<LocalCheckDefinition>,
     guest: Option<&dyn LocalCheckGuest>,
     sources: &ReviewDependencySources,
     checkpoint: &dyn Fn() -> Result<(), Error>,
     gate: Option<&dyn LocalCheckMutationGate>,
 ) -> Result<RunLocalChecksOutcome, Error> {
+    let ReviewCheckTarget { repo_path, pr_id, head_oid } = target;
     validate_review_definitions(pr_id, head_oid, &definitions)?;
     let started_at = timestamp()?;
     let mut results = Vec::with_capacity(BUILTIN_LOCAL_CHECK_RESULTS + definitions.len());
@@ -600,7 +606,16 @@ async fn run_review_check_suite_with_sources_and_gate(
                         reason: INVALID_DEFINITIONS.to_owned(),
                     })?;
                     let result = run_review_linter(
-                        repo_path, head_oid, lint_name, script, directory, guest, sources, source,
+                        repo_path,
+                        head_oid,
+                        ReviewLinterSpec {
+                            name: lint_name,
+                            script,
+                            directory,
+                            dependencies: source,
+                        },
+                        guest,
+                        sources,
                         gate,
                     )
                     .await?;
@@ -650,7 +665,16 @@ async fn run_review_check_suite_with_sources_and_gate(
             continue;
         }
         results.push(
-            run_one(repo_path, head_oid, definition, program, guest, None, None, gate).await?,
+            run_one(
+                LocalCheckSource { repo_path, head_oid },
+                definition,
+                program,
+                guest,
+                None,
+                None,
+                gate,
+            )
+            .await?,
         );
     }
     Ok(RunLocalChecksOutcome::Started { run: local_check_run(head_oid, started_at, results)? })
@@ -842,18 +866,22 @@ fn reviewed_npm_registry_package(manifest: &str, documents: &BTreeMap<String, Ve
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "a review check states its full guest envelope")]
+struct ReviewLinterSpec<'a> {
+    name: &'a str,
+    script: &'a str,
+    directory: &'a str,
+    dependencies: ReviewDependencies,
+}
+
 async fn run_review_linter(
     repo_path: &str,
     head_oid: &str,
-    name: &str,
-    script: &str,
-    directory: &str,
+    spec: ReviewLinterSpec<'_>,
     guest: Option<&dyn LocalCheckGuest>,
     sources: &ReviewDependencySources,
-    dependencies: ReviewDependencies,
     gate: Option<&dyn LocalCheckMutationGate>,
 ) -> Result<LocalCheckResult, Error> {
+    let ReviewLinterSpec { name, script, directory, dependencies } = spec;
     if matches!(dependencies, ReviewDependencies::Unknown) {
         return Ok(unavailable(name, DEPENDENCY_UNAVAILABLE));
     }
@@ -893,8 +921,7 @@ async fn run_review_linter(
     };
     store::validate_local_check_definition(&definition)?;
     let mut result = run_one(
-        repo_path,
-        head_oid,
+        LocalCheckSource { repo_path, head_oid },
         definition,
         program,
         guest,
@@ -964,10 +991,13 @@ fn local_check_run(
     })
 }
 
-#[expect(clippy::too_many_arguments, reason = "a review check states its full guest envelope")]
+struct LocalCheckSource<'a> {
+    repo_path: &'a str,
+    head_oid: &'a str,
+}
+
 async fn run_one(
-    repo_path: &str,
-    head_oid: &str,
+    source: LocalCheckSource<'_>,
     definition: LocalCheckDefinition,
     program: PathBuf,
     guest: &dyn LocalCheckGuest,
@@ -975,6 +1005,7 @@ async fn run_one(
     dependencies: Option<(&str, ReviewDependencies)>,
     gate: Option<&dyn LocalCheckMutationGate>,
 ) -> Result<LocalCheckResult, Error> {
+    let LocalCheckSource { repo_path, head_oid } = source;
     let creation = match gate {
         Some(gate) => gate.create(repo_path, head_oid).await,
         None => git_engine::create_local_check_worktree(repo_path, head_oid),

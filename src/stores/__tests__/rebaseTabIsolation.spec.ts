@@ -143,7 +143,7 @@ describe('rebase completion targets the tab that started it, not whichever tab i
     gate.release()
     await pending
 
-    expect(commands.getCommitGraph).toHaveBeenCalledWith(FIRST_REPO, null, null, 'interactive')
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(FIRST_REPO, { seedFilter: null, pinnedSha: null, lane: 'interactive' })
     expect(repository.activeTabId).toBe(second)
     expect(repository.repoPath).toBe(SECOND_REPO)
     expect(repository.tabStates[first]?.loadState).toBe('ready')

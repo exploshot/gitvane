@@ -47,18 +47,28 @@ pub fn parse_range(value: &str) -> Result<DiffRange, Error> {
     Ok(DiffRange { old: crate::parse_text(old)?, new: crate::parse_text(new)? })
 }
 
-#[expect(clippy::too_many_arguments, reason = "each argument is a distinct diff flag")]
-pub async fn run(
-    target: &Target,
-    staged: bool,
-    commit: Option<String>,
-    range: Option<DiffRange>,
-    stat: bool,
-    name_only: bool,
-    include_untracked: bool,
-    paths: Vec<String>,
-    literal_first_path: bool,
-) -> Result<Output, Failure> {
+pub struct DiffOptions {
+    pub staged: bool,
+    pub commit: Option<String>,
+    pub range: Option<DiffRange>,
+    pub stat: bool,
+    pub name_only: bool,
+    pub include_untracked: bool,
+    pub paths: Vec<String>,
+    pub literal_first_path: bool,
+}
+
+pub async fn run(target: &Target, options: DiffOptions) -> Result<Output, Failure> {
+    let DiffOptions {
+        staged,
+        commit,
+        range,
+        stat,
+        name_only,
+        include_untracked,
+        paths,
+        literal_first_path,
+    } = options;
     if include_untracked && !stat && !name_only {
         return Err(
             Error::Validation { reason: INCLUDE_UNTRACKED_REQUIRES_LISTING.to_owned() }.into()

@@ -87,7 +87,7 @@ const MISSING_RUN_RETAINED_COUNT: u32 = 1;
 const MISSING_RUN_BATCH_LIMIT: u32 = 1;
 const MISSING_RUN_RELEASED_AT_MS: i64 = CONFIGURED_NOW_MS + 1;
 const MISSING_RUN_PRUNE_AT_MS: i64 = MISSING_RUN_RELEASED_AT_MS + CONFIGURED_BINDING_AGE_MS + 1;
-const LATE_SWEEP_FAILURE_REASON: &str = "late_recovery_failure";
+const SWEEP_FAILURE_REASON: &str = "retention_failure";
 
 #[test]
 fn pending_pool_history_retention_generation_is_available_after_reopen() {
@@ -125,11 +125,9 @@ fn terminal_pool_history_retention_status_ignores_late_recovery_writes() {
         )
         .expect("peer completion");
     store
-        .finish_pool_history_retention_sweep(
+        .finish_pending_pool_history_retention_sweep(
             completed_generation,
-            PoolHistoryRetentionSweepStatus::Failed {
-                reason: LATE_SWEEP_FAILURE_REASON.to_owned(),
-            },
+            PoolHistoryRetentionSweepStatus::Failed { reason: SWEEP_FAILURE_REASON.to_owned() },
         )
         .expect("late recovery failure");
     assert_eq!(
@@ -140,12 +138,12 @@ fn terminal_pool_history_retention_status_ignores_late_recovery_writes() {
     let (_, failed_generation) =
         store.begin_pool_history_retention_sweep(settings).expect("failed generation");
     let failure =
-        PoolHistoryRetentionSweepStatus::Failed { reason: LATE_SWEEP_FAILURE_REASON.to_owned() };
+        PoolHistoryRetentionSweepStatus::Failed { reason: SWEEP_FAILURE_REASON.to_owned() };
     store
         .finish_pool_history_retention_sweep(failed_generation, failure.clone())
         .expect("peer failure");
     store
-        .finish_pool_history_retention_sweep(
+        .finish_pending_pool_history_retention_sweep(
             failed_generation,
             PoolHistoryRetentionSweepStatus::Completed,
         )
@@ -158,7 +156,37 @@ fn terminal_pool_history_retention_status_ignores_late_recovery_writes() {
 }
 
 #[test]
-fn pool_history_retention_sweep_status_survives_reopen_and_ignores_stale_completion() {
+fn initiating_pool_history_retention_status_overrides_peer_recovery() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let settings = store.load_pool_history_retention().expect("settings");
+    let (_, generation) = store.begin_pool_history_retention_sweep(settings).expect("start sweep");
+    store
+        .finish_pending_pool_history_retention_sweep(
+            generation,
+            PoolHistoryRetentionSweepStatus::Completed,
+        )
+        .expect("peer completion");
+    let failure =
+        PoolHistoryRetentionSweepStatus::Failed { reason: SWEEP_FAILURE_REASON.to_owned() };
+    store
+        .finish_pool_history_retention_sweep(generation, failure.clone())
+        .expect("initiating failure");
+    assert_eq!(store.load_pool_history_retention_outcome().expect("failed outcome").sweep, failure);
+
+    let (_, generation) = store.begin_pool_history_retention_sweep(settings).expect("next sweep");
+    store.finish_pending_pool_history_retention_sweep(generation, failure).expect("peer failure");
+    store
+        .finish_pool_history_retention_sweep(generation, PoolHistoryRetentionSweepStatus::Completed)
+        .expect("initiating completion");
+    assert_eq!(
+        store.load_pool_history_retention_outcome().expect("completed outcome").sweep,
+        PoolHistoryRetentionSweepStatus::Completed
+    );
+}
+
+#[test]
+fn pool_history_retention_sweep_status_survives_reopen_and_rejects_stale_completion() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let settings = store.load_pool_history_retention().expect("default settings");
@@ -178,9 +206,19 @@ fn pool_history_retention_sweep_status_survives_reopen_and_ignores_stale_complet
     assert_eq!(store.load_pool_history_retention_outcome().expect("failed outcome").sweep, failure);
     let (_, second) = store.begin_pool_history_retention_sweep(settings).expect("second sweep");
     assert!(second > first);
+    assert!(matches!(
+        store
+            .finish_pool_history_retention_sweep(first, PoolHistoryRetentionSweepStatus::Completed),
+        Err(shared_errors::Error::AgentHistory {
+            reason: shared_errors::AgentHistoryRejection::StorageUnavailable
+        })
+    ));
     store
-        .finish_pool_history_retention_sweep(first, PoolHistoryRetentionSweepStatus::Completed)
-        .expect("stale completion ignored");
+        .finish_pending_pool_history_retention_sweep(
+            first,
+            PoolHistoryRetentionSweepStatus::Completed,
+        )
+        .expect("stale recovery ignored");
     assert_eq!(
         store.load_pool_history_retention_outcome().expect("new pending outcome").sweep,
         PoolHistoryRetentionSweepStatus::Pending

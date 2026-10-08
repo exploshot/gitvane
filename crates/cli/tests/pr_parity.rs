@@ -3,7 +3,8 @@ use crate::common;
 use clap::{Parser, ValueEnum};
 use gitvane_cli::Cli;
 use gitvane_cli::commands::pr::{
-    PrCommand, PrStateArg, browse_with_source, open_browser_url_with_launcher, start_with_source,
+    PrCommand, PrStateArg, await_browser_startup, browse_with_source,
+    open_browser_url_with_launcher, start_with_source,
 };
 use gitvane_core::provider_commands::{
     ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
@@ -35,8 +36,8 @@ use shared_errors::Error;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
     ProviderAccount, ProviderCheckPage, ProviderCommentPage, ProviderDeployment, ProviderFilePage,
-    ProviderIssue, ProviderIssueState, ProviderProfile, ProviderRepository, ProviderReviewReceipt,
-    ProviderTokenKind,
+    ProviderIssue, ProviderIssueState, ProviderOAuthGrant, ProviderOAuthGrantRecord,
+    ProviderProfile, ProviderRepository, ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::{
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
@@ -76,6 +77,9 @@ const EXPECTED_BROWSE_REQUESTS: usize = 3;
 const EXPECTED_START_REQUESTS: usize = 2;
 const FIXTURE_CERTIFICATE_VERSION: i32 = 2;
 const FIXTURE_CERTIFICATE_VALID_DAYS: u32 = 1;
+const OAUTH_FIXTURE_CLIENT_ID: &str = "fixture-client";
+const OAUTH_FIXTURE_SCOPE: &str = "repo";
+const EXPIRED_BROWSER_DEADLINE_OFFSET: Duration = Duration::from_secs(1);
 
 fn unused<'a, T>() -> ProviderFuture<'a, T> {
     Box::pin(async { Err(Error::Validation { reason: "unused operation".to_owned() }) })
@@ -625,6 +629,39 @@ fn profile() -> ProviderProfile {
     }
 }
 
+fn register_oauth_profile(sql: &store::SqlStore) {
+    let mut profile = profile();
+    profile.token_kind = ProviderTokenKind::OAuth;
+    profile.oauth = Some(ProviderOAuthGrantRecord {
+        grant: ProviderOAuthGrant::DeviceCode,
+        client_id: OAUTH_FIXTURE_CLIENT_ID.to_owned(),
+        scopes: vec![OAUTH_FIXTURE_SCOPE.to_owned()],
+        expires_at: None,
+        refreshable: false,
+    });
+    store::put_provider_profile(sql, &profile).expect("OAuth profile");
+    let scope = gitvane_core::provider_commands::profile_scope(&profile).expect("OAuth scope");
+    let reference = providers::contract::credential_owner::CredentialOwner::for_oauth(&scope)
+        .reference()
+        .expect("OAuth credential reference");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime
+        .block_on(sql.register_pull_request_cache(store::PullRequestCacheRegistration {
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").expect("host"),
+            origin: "https://api.github.com:443".to_owned(),
+            remote_account_id: "1".to_owned(),
+            credential_reference:
+                store::CredentialReference::parse(&reference).expect("credential reference"),
+            login: Some("tester".to_owned()),
+            remote_repository_id: "42".to_owned(),
+            display_name: "owner/repo".to_owned(),
+            full_path: "owner/repo".to_owned(),
+        }))
+        .expect("cached OAuth repository");
+}
+
 #[test]
 fn pr_list_forwards_all_four_state_filters_to_cached_listing() {
     let fixture = common::repository();
@@ -882,6 +919,72 @@ fn gv_pr_start_success_dispatches_to_provider_and_browser() {
 }
 
 #[test]
+fn gv_pr_browse_rejects_token_flags_for_oauth_profiles() {
+    let directory = tempfile::tempdir().expect("directory");
+    let data_dir = directory.path().join("app-data");
+    let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
+    register_oauth_profile(&sql);
+    drop(sql);
+    let capture = executable_browser_launcher(directory.path());
+    let token_path = directory.path().join("token");
+    std::fs::write(&token_path, FIXTURE_TOKEN).expect("token file");
+    let token_path = token_path.to_str().expect("token path");
+    for flag in [["--token-env", FIXTURE_TOKEN_ENV], ["--token-file", token_path]] {
+        let (exit, reply) = controlled_json_command(
+            &data_dir,
+            &["pr", "browse", CONNECTION_ID, "42", "17", flag[0], flag[1]],
+            directory.path(),
+        );
+        assert_eq!(exit, 2, "{reply}");
+        assert_eq!(reply["code"], "validation");
+        assert!(reply["message"].as_str().expect("message").contains("OAuth"));
+        assert!(!capture.exists());
+    }
+}
+
+#[test]
+fn gv_pr_start_rejects_token_flags_for_oauth_profiles() {
+    let repository = common::repository();
+    repository.repo.remote("origin", REMOTE_URL).expect("origin remote");
+    repository
+        .repo
+        .reference(REMOTE_REF, repository.head, true, "fixture")
+        .expect("remote tracking ref");
+    let data_dir = repository.temp.path().join("app-data");
+    let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
+    register_oauth_profile(&sql);
+    drop(sql);
+    let capture = executable_browser_launcher(repository.temp.path());
+    let token_path = repository.temp.path().join("token");
+    std::fs::write(&token_path, FIXTURE_TOKEN).expect("token file");
+    let token_path = token_path.to_str().expect("token path");
+    let oid = repository.head.to_string();
+    let repo_path = repository.path.to_str().expect("repository path");
+    for flag in [["--token-env", FIXTURE_TOKEN_ENV], ["--token-file", token_path]] {
+        let (exit, reply) = controlled_json_command(
+            &data_dir,
+            &[
+                "pr",
+                "start",
+                "--remote-ref-name",
+                REMOTE_REF,
+                "--expected-oid",
+                &oid,
+                "--repo",
+                repo_path,
+                flag[0],
+                flag[1],
+            ],
+            repository.temp.path(),
+        );
+        assert_eq!(exit, 2, "{reply}");
+        assert_eq!(reply["code"], "validation");
+        assert!(reply["message"].as_str().expect("message").contains("OAuth"));
+        assert!(!capture.exists());
+    }
+}
+
+#[test]
 fn browser_launcher_reports_immediate_nonzero_exit() {
     let directory = tempfile::tempdir().expect("directory");
     let launcher = directory.path().join("browser");
@@ -918,6 +1021,18 @@ fn browser_launcher_returns_before_a_long_running_handler_exits() {
         .expect("browser launched");
     assert!(start.elapsed() < MAX_LAUNCH_TIME);
     assert_captured_url(&capture, START_URL);
+}
+
+#[test]
+fn browser_launcher_ignores_nonzero_exit_after_startup_deadline() {
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "exit 37"])
+        .spawn()
+        .expect("browser handler");
+    let status = child.wait().expect("handler exit");
+    assert!(!status.success());
+    let deadline = Instant::now() - EXPIRED_BROWSER_DEADLINE_OFFSET;
+    await_browser_startup(&mut child, deadline).expect("startup window has elapsed");
 }
 
 #[tokio::test]

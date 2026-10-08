@@ -21,6 +21,7 @@ use providers::oauth::secret::OsOAuthCredentialStore;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::pr_query::{PrQuery, PrQueryState};
+use shared_types::provider::ProviderTokenKind;
 use shared_types::pull_request_inbox::{
     PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter, PrInboxListRequest, SavedPrInboxFilterInput,
 };
@@ -57,6 +58,8 @@ const BROWSER_OPEN_FAILED: &str = "could not open the pull request in your brows
 const BROWSE_COMPLETE: &str = "pull request opened in browser\n";
 const START_COMPLETE: &str = "pull request start page opened in browser\n";
 const BROWSER_COMMAND_MISMATCH: &str = "pull request browser command did not match its handler";
+const OAUTH_TOKEN_OVERRIDE_UNSUPPORTED: &str =
+    "token flags cannot override a connected OAuth provider account";
 const BROWSER_STARTUP_WINDOW: Duration = Duration::from_millis(500);
 const BROWSER_STARTUP_POLL: Duration = Duration::from_millis(10);
 #[cfg(target_os = "macos")]
@@ -434,6 +437,11 @@ fn provider_service_with_token(
         .ok_or_else(|| Error::Validation {
             reason: gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned(),
         })?;
+    if profile.token_kind == ProviderTokenKind::OAuth {
+        return Err(
+            Error::Validation { reason: OAUTH_TOKEN_OVERRIDE_UNSUPPORTED.to_owned() }.into()
+        );
+    }
     Ok(gitvane_core::provider_service::ProviderService::with_stores(
         Arc::clone(sql),
         Arc::clone(sql),
@@ -857,18 +865,26 @@ pub fn open_browser_url_with_launcher(url: &str, launcher: &str) -> Result<(), F
         .spawn()
         .map_err(|_| Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() })?;
     let deadline = Instant::now() + BROWSER_STARTUP_WINDOW;
+    await_browser_startup(&mut child, deadline)
+}
+
+pub fn await_browser_startup(
+    child: &mut std::process::Child,
+    deadline: Instant,
+) -> Result<(), Failure> {
     loop {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Ok(());
+        };
+        if remaining.is_zero() {
+            return Ok(());
+        }
         match child.try_wait() {
             Ok(Some(status)) if status.success() => return Ok(()),
             Ok(Some(_)) | Err(_) => {
                 return Err(Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() }.into());
             }
-            Ok(None) => {
-                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                    return Ok(());
-                };
-                std::thread::sleep(remaining.min(BROWSER_STARTUP_POLL));
-            }
+            Ok(None) => std::thread::sleep(remaining.min(BROWSER_STARTUP_POLL)),
         }
     }
 }

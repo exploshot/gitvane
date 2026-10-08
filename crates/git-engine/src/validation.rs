@@ -219,7 +219,7 @@ pub(crate) fn existing_repo_file_metadata_raw(
     Ok(Some(metadata))
 }
 
-fn reject_git_directory_path(
+pub(crate) fn reject_git_directory_path(
     repo: &Repository,
     path: &str,
     canonical_target: &Path,

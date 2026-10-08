@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use shared_errors::Error;
 
 #[cfg(unix)]
-use crate::validation::validated_path;
+use crate::validation::{reject_git_directory_path, validated_path};
 use crate::{repository::open_repository, validation::canonical_existing_repo_path};
 
 #[cfg(unix)]
@@ -80,7 +80,17 @@ fn verified_workdir_file_at(
     {
         return Err(Error::GitDirectoryAccessRefused { path: path.to_string() });
     }
-    let target = repo_path.join(&relative);
+    platform::confirm_directory_unchanged(directory, repo_path, path)?;
+    let target = repo_path
+        .canonicalize()
+        .map_err(|_| Error::WorkdirFileReplaced { path: path.to_string() })?
+        .join(&relative);
+    let repository_path = repo_path
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: repo_path.to_path_buf() })?;
+    let repo = open_repository(repository_path)?;
+    platform::confirm_directory_unchanged(directory, repo_path, path)?;
+    reject_git_directory_path(&repo, path, &target)?;
     let handle = platform::open_verified_at(directory, &relative, path)?;
     let verified = VerifiedWorkdirFile {
         requested: path.to_string(),
@@ -127,6 +137,24 @@ mod platform {
         file: File,
         device: u64,
         inode: u64,
+    }
+
+    pub(super) fn confirm_directory_unchanged(
+        directory: &File,
+        repo_path: &Path,
+        requested: &str,
+    ) -> Result<(), Error> {
+        let replaced = || Error::WorkdirFileReplaced { path: requested.to_string() };
+        let held = directory.metadata().map_err(|_| replaced())?;
+        let named = std::fs::symlink_metadata(repo_path).map_err(|_| replaced())?;
+        if !held.is_dir()
+            || !named.is_dir()
+            || held.dev() != named.dev()
+            || held.ino() != named.ino()
+        {
+            return Err(replaced());
+        }
+        Ok(())
     }
 
     pub(super) fn open_verified(target: &Path, requested: &str) -> Result<Handle, Error> {

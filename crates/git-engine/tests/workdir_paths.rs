@@ -15,6 +15,10 @@ const EXECUTABLE_MODE: u32 = 0o755;
 const REGULAR_MODE: u32 = 0o644;
 const EXECUTE_MASK: u32 = 0o111;
 const GIT_CONFIG_PATH: &str = ".git/config";
+const GIT_DIRECTORY_ENTRY: &str = ".git";
+const BARE_REPOSITORY_DIRECTORY: &str = "bare.git";
+const BARE_CONFIG_PATH: &str = "config";
+const SEPARATE_GIT_DIRECTORY: &str = "repository-data";
 const DIRECTORY_ENTRY: &str = "docs";
 const DIRECTORY_MEMBER: &str = "docs/note.txt";
 const SYMLINK_NAME: &str = "escape.txt";
@@ -77,6 +81,19 @@ fn stage(repo: &Repository, path: &str) {
     index.write().unwrap();
 }
 
+fn assert_bound_git_metadata_refused(repo_dir: &Path, path: &str) {
+    assert!(repo_dir.join(path).is_file(), "the Git metadata fixture must be a regular file");
+    let directory = std::fs::File::open(repo_dir).unwrap();
+
+    let open_error = git_engine::resolve_workdir_file_for_open_at(&directory, repo_dir, path)
+        .expect_err("opening Git metadata must be refused");
+    assert!(matches!(open_error, Error::GitDirectoryAccessRefused { .. }), "{open_error}");
+
+    let reveal_error = git_engine::resolve_workdir_file_at(&directory, repo_dir, path)
+        .expect_err("revealing Git metadata must be refused");
+    assert!(matches!(reveal_error, Error::GitDirectoryAccessRefused { .. }), "{reveal_error}");
+}
+
 #[test]
 fn a_plain_tracked_file_resolves() {
     let fixture = Fixture::new("workdir-paths-plain-file");
@@ -96,6 +113,43 @@ fn a_path_inside_the_git_directory_is_refused() {
         .expect_err("a path inside .git must be refused");
 
     assert!(matches!(error, Error::GitDirectoryAccessRefused { .. }), "unexpected error: {error}");
+}
+
+#[test]
+fn bound_resolution_refuses_the_config_of_a_bare_repository() {
+    let root = scratch_repo_path("workdir-paths-bare-git-dir");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let repo_dir = root.join(BARE_REPOSITORY_DIRECTORY);
+    let repo = Repository::init_bare(&repo_dir).unwrap();
+    assert!(repo.is_bare());
+    assert_eq!(repo.path().canonicalize().unwrap(), repo_dir.canonicalize().unwrap());
+
+    assert_bound_git_metadata_refused(&repo_dir, BARE_CONFIG_PATH);
+
+    drop(repo);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn bound_resolution_refuses_a_separate_git_directory_inside_the_worktree() {
+    let fixture = Fixture::new("workdir-paths-separate-git-dir");
+    let git_directory = fixture.repo_dir.join(SEPARATE_GIT_DIRECTORY);
+    std::fs::rename(fixture.repo_dir.join(GIT_DIRECTORY_ENTRY), &git_directory).unwrap();
+    std::fs::write(
+        fixture.repo_dir.join(GIT_DIRECTORY_ENTRY),
+        format!("gitdir: {}\n", git_directory.display()),
+    )
+    .unwrap();
+    let repo = Repository::open(&fixture.repo_dir).unwrap();
+    assert_eq!(repo.path().canonicalize().unwrap(), git_directory.canonicalize().unwrap());
+
+    let config_path = format!("{SEPARATE_GIT_DIRECTORY}/{BARE_CONFIG_PATH}");
+    assert_bound_git_metadata_refused(&fixture.repo_dir, &config_path);
+    let directory = std::fs::File::open(&fixture.repo_dir).unwrap();
+    let resolved = git_engine::resolve_workdir_file_at(&directory, &fixture.repo_dir, TRACKED_FILE)
+        .expect("a worktree file outside the separate Git directory must resolve");
+    assert_eq!(resolved.path(), fixture.canonical(TRACKED_FILE));
 }
 
 #[test]

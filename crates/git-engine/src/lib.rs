@@ -193,6 +193,7 @@ pub use overlap::{
     changed_ranges_bounded,
 };
 pub use patch::{MAX_PATCH_BYTES, apply_patch, create_patch_from_commit};
+pub use path_identity::is_raw_path_identity;
 pub use pull::{
     configured_pull_policy, pull_branch, pull_branch_aborting_conflicts, pull_remote_name,
 };

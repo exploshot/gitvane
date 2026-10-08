@@ -278,11 +278,20 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     }
     await run(async path => {
       const checked = await commands.inspectContextTarget(path, opened.targetOid, opened.branchName)
+      if (opened.path !== repoPath.value || opened.tabId !== repository.activeTabId
+        || opened.tabEpoch !== repository.activeTabEpoch || opened.loadGeneration !== loadGeneration.value) {
+        if (localDelete.value === opened) localDelete.value = null
+        epoch += 1
+        pending.value = false
+        throw new BranchActionFailure({ code: 'validation', message: copy.deleteLocalBranchChanged })
+      }
       if (checked.status === 'error') return checked
       if (checked.data.branchMerged !== opened.merged || checked.data.branchCheckedOut !== false) {
         throw new BranchActionFailure({ code: 'validation', message: copy.deleteLocalBranchChanged })
       }
-      return commands.deleteBranch(path, { branchName: opened.branchName, force: !opened.merged })
+      return commands.deleteBranch(path, {
+        branchName: opened.branchName, force: !opened.merged, expectedTipOid: opened.targetOid,
+      })
     }, () => copy.deleteLocalBranchSucceeded(opened.branchName))
     if (localDelete.value === opened && error.value === null) localDelete.value = null
   }

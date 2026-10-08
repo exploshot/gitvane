@@ -53,6 +53,8 @@ export const CONTEXT_MENU_COPY = {
     moveWithoutOlderNeighbor: 'There is no older commit to move past.',
     branchDeleteCheckedOut: 'A checked-out branch cannot be deleted here.',
     branchDeleteWorktreeUnavailable: 'Worktree occupancy could not be checked for this branch.',
+    interactiveRebaseEmptyRange: 'The selected commit has no commits after it to replay.',
+    interactiveRebaseMerge: 'The replay range contains a merge commit.',
     deleteFile: (path: string) => `Deleting ${path} is not available from this menu yet.`,
   },
   labels: {

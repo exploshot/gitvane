@@ -473,7 +473,7 @@ async fn create(
 }
 
 async fn delete(target: &Target, name: String, force: bool) -> Result<Output, Failure> {
-    let request = BranchDeleteRequest { branch_name: name.clone(), force };
+    let request = BranchDeleteRequest { branch_name: name.clone(), force, expected_tip_oid: None };
     let result = target.mutate(MutationOperation::DeleteBranch { request }).await?;
     let MutationResult::DeleteBranch(()) = &result else {
         return Err(result_mismatch(DELETE_COMMAND));

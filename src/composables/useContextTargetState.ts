@@ -51,8 +51,11 @@ export function useContextTargetState(
   const rewriteReason = computed(() => reason.value ?? (!state.value?.rewriteReachable
     ? CONTEXT_MENU_COPY.unavailable.rewriteOutsideHead
     : !state.value.hasParent ? CONTEXT_MENU_COPY.unavailable.rewriteRoot : null))
+  const interactiveRebaseReason = computed(() => reason.value ?? (!state.value?.interactiveRebaseRange
+    ? CONTEXT_MENU_COPY.unavailable.interactiveRebaseEmptyRange
+    : state.value.replayBlocked ? CONTEXT_MENU_COPY.unavailable.interactiveRebaseMerge : null))
   const moveDownReason = computed(() => rewriteReason.value ?? (!state.value?.hasOlderNeighbor
     ? CONTEXT_MENU_COPY.unavailable.moveWithoutOlderNeighbor : null))
 
-  return { state, reason, rewriteReason, moveDownReason, inspect, clear }
+  return { state, reason, rewriteReason, interactiveRebaseReason, moveDownReason, inspect, clear }
 }

@@ -34,7 +34,8 @@ beforeEach(() => {
   commands.checkStartPullRequest.mockReset().mockResolvedValue({ status: 'ok', data: null })
   commands.startPullRequestInBrowser.mockReset().mockResolvedValue({ status: 'ok', data: null })
   commands.inspectContextTarget.mockReset().mockResolvedValue({ status: 'ok', data: {
-    rewriteReachable: true, hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
+    rewriteReachable: true, interactiveRebaseRange: true, replayBlocked: false,
+    hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
   } })
 })
 
@@ -386,7 +387,8 @@ describe('GcCommitGraphRow context menu', () => {
 
   it('disables rewrite actions on a non-HEAD tip with the core reachability reason', async () => {
     commands.inspectContextTarget.mockResolvedValue({ status: 'ok', data: {
-      rewriteReachable: false, hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
+      rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
+      hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
     } })
     const actions = commitMenuActions(await inspectedRow())
     for (const id of [COMMIT_ACTION_IDS.editMessage, COMMIT_ACTION_IDS.drop,
@@ -406,11 +408,38 @@ describe('GcCommitGraphRow context menu', () => {
 
   it('disables moving a commit when it has no older neighbor', async () => {
     commands.inspectContextTarget.mockResolvedValue({ status: 'ok', data: {
-      rewriteReachable: true, hasParent: true, hasOlderNeighbor: false, branchMerged: null, branchCheckedOut: null,
+      rewriteReachable: true, interactiveRebaseRange: false, replayBlocked: false,
+      hasParent: true, hasOlderNeighbor: false, branchMerged: null, branchCheckedOut: null,
     } })
     const actions = commitMenuActions(await inspectedRow())
     expect(disabledReason(actions, COMMIT_ACTION_IDS.moveDown)).toBe(CONTEXT_MENU_COPY.unavailable.moveWithoutOlderNeighbor)
     expect(commandIds(actions)).toContain(COMMIT_ACTION_IDS.editMessage)
+  })
+
+  it('uses an independent nonempty range and replay blocker gate for interactive rebase', async () => {
+    commands.inspectContextTarget.mockResolvedValueOnce({ status: 'ok', data: {
+      rewriteReachable: true, interactiveRebaseRange: false, replayBlocked: false,
+      hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
+    } })
+    const headActions = commitMenuActions(await inspectedRow())
+    expect(disabledReason(headActions, COMMIT_ACTION_IDS.rebaseInteractive))
+      .toBe(CONTEXT_MENU_COPY.unavailable.interactiveRebaseEmptyRange)
+    expect(commandIds(headActions)).toContain(COMMIT_ACTION_IDS.editMessage)
+
+    commands.inspectContextTarget.mockResolvedValueOnce({ status: 'ok', data: {
+      rewriteReachable: true, interactiveRebaseRange: true, replayBlocked: false,
+      hasParent: false, hasOlderNeighbor: false, branchMerged: null, branchCheckedOut: null,
+    } })
+    const rootActions = commitMenuActions(await inspectedRow({ commit: rootCommit }))
+    expect(commandIds(rootActions)).toContain(COMMIT_ACTION_IDS.rebaseInteractive)
+
+    commands.inspectContextTarget.mockResolvedValueOnce({ status: 'ok', data: {
+      rewriteReachable: true, interactiveRebaseRange: true, replayBlocked: true,
+      hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
+    } })
+    const mergeActions = commitMenuActions(await inspectedRow())
+    expect(disabledReason(mergeActions, COMMIT_ACTION_IDS.rebaseInteractive))
+      .toBe(CONTEXT_MENU_COPY.unavailable.interactiveRebaseMerge)
   })
 
 

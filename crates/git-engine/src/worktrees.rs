@@ -1919,8 +1919,11 @@ pub fn remove_worktree_with_branch(
     }
 
     let removed = remove_worktree(repo_path, &state.worktree.path, force)?;
-    let delete_request =
-        BranchDeleteRequest { branch_name: request.branch_name.clone(), force: false };
+    let delete_request = BranchDeleteRequest {
+        branch_name: request.branch_name.clone(),
+        force: false,
+        expected_tip_oid: None,
+    };
     delete_branch(repo_path, &delete_request).map_err(|err| {
         Error::WorktreeRemovalPartiallySucceeded {
             worktree_path: removed.worktree.path.clone(),

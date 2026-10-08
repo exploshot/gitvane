@@ -84,14 +84,14 @@ async fn context_menu_delete_uses_inspected_merge_state_and_existing_ipc_mutatio
     assert!(!read.rewrite_reachable);
     let refused = delete_branch(
         repo_path.clone(),
-        BranchDeleteRequest { branch_name: "topic".into(), force: false },
+        BranchDeleteRequest { branch_name: "topic".into(), force: false, expected_tip_oid: None },
     )
     .await;
     assert!(refused.is_err());
     assert_eq!(git(path, &["rev-parse", "refs/heads/topic"]), topic_oid);
     delete_branch(
         repo_path.clone(),
-        BranchDeleteRequest { branch_name: "topic".into(), force: true },
+        BranchDeleteRequest { branch_name: "topic".into(), force: true, expected_tip_oid: None },
     )
     .await
     .unwrap();
@@ -114,9 +114,12 @@ async fn context_menu_delete_uses_inspected_merge_state_and_existing_ipc_mutatio
     .into_context_target()
     .unwrap();
     assert_eq!(merged.branch_merged, Some(true));
-    delete_branch(repo_path, BranchDeleteRequest { branch_name: "merged".into(), force: false })
-        .await
-        .unwrap();
+    delete_branch(
+        repo_path,
+        BranchDeleteRequest { branch_name: "merged".into(), force: false, expected_tip_oid: None },
+    )
+    .await
+    .unwrap();
 }
 
 async fn list_remotes(repo_path: String) -> Result<Vec<RemoteEntry>, IpcError> {
@@ -182,7 +185,7 @@ async fn desktop_commands_stage_commit_amend_and_manage_a_branch() {
     assert_eq!(git(path, &["rev-parse", "refs/heads/topic"]), amended.commit_oid);
     delete_branch(
         repo_path.clone(),
-        BranchDeleteRequest { branch_name: "topic".into(), force: false },
+        BranchDeleteRequest { branch_name: "topic".into(), force: false, expected_tip_oid: None },
     )
     .await
     .unwrap();
@@ -207,7 +210,7 @@ async fn invalid_repository_and_unsafe_branch_input_return_typed_errors() {
     enroll(directory.path());
     let error = delete_branch(
         directory.path().to_str().unwrap().into(),
-        BranchDeleteRequest { branch_name: "../HEAD".into(), force: false },
+        BranchDeleteRequest { branch_name: "../HEAD".into(), force: false, expected_tip_oid: None },
     )
     .await
     .unwrap_err();

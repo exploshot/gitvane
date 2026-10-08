@@ -200,6 +200,15 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
             git_err(DELETE, err)
         }
     })?;
+    if let Some(expected_tip_oid) = &request.expected_tip_oid {
+        let expected_tip = validated_oid(expected_tip_oid)?;
+        if branch.get().target() != Some(expected_tip) {
+            return Err(Error::BranchMutationRefused {
+                branch_name: request.branch_name.clone(),
+                detail: STALE_BRANCH.into(),
+            });
+        }
+    }
     if branch.is_head() {
         return Err(Error::BranchMutationRefused {
             branch_name: request.branch_name.clone(),
@@ -211,6 +220,46 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
             branch_name: request.branch_name.clone(),
             detail: UNMERGED_BRANCH.into(),
         });
+    }
+    if let Some(expected_tip_oid) = &request.expected_tip_oid {
+        let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name);
+        let worktrees = list_worktrees(repo_path)?;
+        if let Some(reason) =
+            worktrees.iter().find_map(|worktree| worktree.unavailable_reason.as_deref())
+        {
+            return Err(Error::Git {
+                operation: DELETE,
+                detail: format!("{WORKTREE_STATE_UNVERIFIED}: {reason}"),
+            });
+        }
+        if let Some(worktree) = worktrees
+            .into_iter()
+            .find(|worktree| worktree.branch_name.as_deref() == Some(&request.branch_name))
+        {
+            return Err(Error::BranchMutationRefused {
+                branch_name: request.branch_name.clone(),
+                detail: format!("{OCCUPIED_BRANCH}: {}", worktree.path),
+            });
+        }
+        let mut transaction = repo.transaction().map_err(|err| git_err(DELETE, err))?;
+        transaction.lock_ref(&branch_ref).map_err(|err| git_err(DELETE, err))?;
+        let current = repo.find_reference(&branch_ref).map_err(|err| {
+            if err.code() == ErrorCode::NotFound {
+                Error::GitRefNotFound { operation: DELETE, git_ref: branch_ref.clone() }
+            } else {
+                git_err(DELETE, err)
+            }
+        })?;
+        let expected_tip = validated_oid(expected_tip_oid)?;
+        if current.target() != Some(expected_tip) {
+            return Err(Error::BranchMutationRefused {
+                branch_name: request.branch_name.clone(),
+                detail: STALE_BRANCH.into(),
+            });
+        }
+        transaction.remove(&branch_ref).map_err(|err| git_err(DELETE, err))?;
+        transaction.commit().map_err(|err| git_err(DELETE, err))?;
+        return Ok(());
     }
     branch.delete().map_err(|err| {
         let linked_worktree_refusal = format!(
@@ -273,15 +322,38 @@ pub fn inspect_context_target(
         Err(err) if matches!(err.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
         Err(err) => return Err(git_err(INSPECT_CONTEXT_TARGET, err)),
     };
-    let rewrite_reachable = if let Some(head) = head {
+    let (rewrite_reachable, interactive_rebase_range, replay_blocked) = if let Some(head) = head {
         let head_oid =
             head.peel_to_commit().map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?.id();
-        head_oid == oid
+        let reachable = head_oid == oid
             || repo
                 .graph_descendant_of(head_oid, oid)
-                .map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?
+                .map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
+        let range_available = head_oid != oid && reachable;
+        let replay_blocked = if range_available {
+            let mut walk = repo.revwalk().map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
+            walk.push(head_oid).map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
+            walk.hide(oid).map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
+            let mut blocked = false;
+            for range_oid in walk {
+                let range_oid = range_oid.map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
+                if repo
+                    .find_commit(range_oid)
+                    .map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?
+                    .parent_count()
+                    > 1
+                {
+                    blocked = true;
+                    break;
+                }
+            }
+            blocked
+        } else {
+            false
+        };
+        (reachable, range_available, replay_blocked)
     } else {
-        false
+        (false, false, false)
     };
     let parent = if commit.parent_count() > 0 {
         Some(commit.parent(0).map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?)
@@ -290,6 +362,8 @@ pub fn inspect_context_target(
     };
     Ok(ContextTargetState {
         rewrite_reachable,
+        interactive_rebase_range,
+        replay_blocked,
         has_parent: parent.is_some(),
         has_older_neighbor: parent.is_some_and(|older| older.parent_count() > 0),
         branch_merged,

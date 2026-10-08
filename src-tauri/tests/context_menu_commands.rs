@@ -344,7 +344,11 @@ async fn context_menu_refusals(repo: &str) -> Vec<(&'static str, ngg::error::Ipc
             "delete_branch",
             ipc::delete_branch(
                 repo.to_owned(),
-                BranchDeleteRequest { branch_name: String::new(), force: false },
+                BranchDeleteRequest {
+                    branch_name: String::new(),
+                    force: false,
+                    expected_tip_oid: None,
+                },
             )
             .await
             .unwrap_err(),

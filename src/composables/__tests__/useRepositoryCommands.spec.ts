@@ -130,7 +130,7 @@ describe('repository commands', () => {
     const deleteError = { code: 'git', message: 'branch is not fully merged' }
     mocks.deleteBranch.mockResolvedValueOnce({ status: 'error', error: deleteError })
     expect(await actions.deleteBranch('topic')).toBe(false)
-    expect(mocks.deleteBranch).toHaveBeenCalledWith('/repo', { branchName: 'topic' })
+    expect(mocks.deleteBranch).toHaveBeenCalledWith('/repo', { branchName: 'topic', expectedTipOid: null })
     expect(actions.error.value).toBe(deleteError.message)
     expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
     expect(refresh).not.toHaveBeenCalled()

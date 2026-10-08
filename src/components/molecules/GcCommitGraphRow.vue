@@ -227,8 +227,8 @@ function commitActions(): ContextMenuAction[] {
       menuLabels.dropCommit, targetState.rewriteReason.value ?? unavailable.targetUnavailable, true),
     conditionalItem(targetState.moveDownReason.value === null, COMMIT_ACTION_IDS.moveDown,
       menuLabels.moveCommitDown, targetState.moveDownReason.value ?? unavailable.targetUnavailable),
-    conditionalItem(targetState.rewriteReason.value === null, COMMIT_ACTION_IDS.rebaseInteractive,
-      menuLabels.rebaseInteractiveFromHere, targetState.rewriteReason.value ?? unavailable.targetUnavailable),
+    conditionalItem(targetState.interactiveRebaseReason.value === null, COMMIT_ACTION_IDS.rebaseInteractive,
+      menuLabels.rebaseInteractiveFromHere, targetState.interactiveRebaseReason.value ?? unavailable.targetUnavailable),
     menuItem(COMMIT_ACTION_IDS.applyPatch, menuLabels.applyPatch),
     menuItem(COMMIT_ACTION_IDS.createPatch, menuLabels.createPatchFromCommit),
     menuSeparator('separator-review'),
@@ -247,9 +247,9 @@ async function chooseCommitAction(action: string): Promise<void> {
   if (action === 'pull-request') { await startPullRequest.open(); return }
   if (action === COMMIT_ACTION_IDS.select) { emit('select', props.commit.sha); return }
   if (action === COMMIT_ACTION_IDS.copySha) { await navigator.clipboard.writeText(props.commit.sha); return }
-  if ((action === COMMIT_ACTION_IDS.editMessage || action === COMMIT_ACTION_IDS.drop
-    || action === COMMIT_ACTION_IDS.rebaseInteractive)
+  if ((action === COMMIT_ACTION_IDS.editMessage || action === COMMIT_ACTION_IDS.drop)
     && targetState.rewriteReason.value !== null) return
+  if (action === COMMIT_ACTION_IDS.rebaseInteractive && targetState.interactiveRebaseReason.value !== null) return
   if (action === COMMIT_ACTION_IDS.moveDown && targetState.moveDownReason.value !== null) return
   if (!isEmittedCommitAction(action)) return
   emit('commitAction', {

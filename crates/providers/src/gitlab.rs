@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock, Weak};
+
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::provider::{
@@ -69,6 +72,10 @@ const GITLAB_DRAFT_ID_UNATTRIBUTED: &str =
     "a GitLab draft note could not be attributed to this submission";
 const GITLAB_NO_DRAFT_NOTES: &str = "a GitLab review submission needs at least one note";
 const GITLAB_DRAFT_PAGE_LIMIT: &str = "GitLab draft notes exceed the page limit";
+
+type ReviewLockKey = (AccountScope, RemoteRepositoryId, u64);
+type ReviewLockRegistry = tokio::sync::Mutex<HashMap<ReviewLockKey, Weak<tokio::sync::Mutex<()>>>>;
+static REVIEW_LOCKS: OnceLock<ReviewLockRegistry> = OnceLock::new();
 
 const GUEST_ACCESS: u64 = 10;
 const REPORTER_ACCESS: u64 = 20;
@@ -672,6 +679,20 @@ impl GitlabAdapter {
             return Err(Error::Validation { reason: GITLAB_NO_DRAFT_NOTES.to_owned() });
         }
         self.repository_path(repository)?;
+        let key = (self.scope().clone(), repository.remote_id().clone(), number);
+        let registry = REVIEW_LOCKS.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()));
+        let lock = {
+            let mut locks = registry.lock().await;
+            locks.retain(|_, lock| lock.strong_count() > 0);
+            if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+                lock
+            } else {
+                let lock = Arc::new(tokio::sync::Mutex::new(()));
+                locks.insert(key, Arc::downgrade(&lock));
+                lock
+            }
+        };
+        let _guard = lock.lock().await;
         if !self.pending_draft_note_ids(repository, number).await?.is_empty() {
             return Err(Error::Validation { reason: GITLAB_DRAFT_NOTES_PENDING.to_owned() });
         }
@@ -1273,7 +1294,12 @@ pub fn parse_discussion(value: &Value) -> Result<ReviewThread> {
 pub fn parse_approvals(value: &Value) -> Result<ApprovalState> {
     let approvers = wire::list(value, "approved_by")?
         .iter()
-        .map(|entry| wire::text(wire::object(entry, "user")?, "username"))
+        .map(|entry| {
+            Ok(Approval {
+                username: wire::text(wire::object(entry, "user")?, "username")?,
+                approved_at: Timestamp::optional_from_field(entry, "approved_at")?,
+            })
+        })
         .collect::<Result<Vec<_>>>()?;
     Ok(ApprovalState {
         required: wire::optional_count(value, "approvals_required")?,

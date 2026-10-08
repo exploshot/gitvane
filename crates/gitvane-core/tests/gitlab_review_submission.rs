@@ -400,9 +400,17 @@ mod reconcile_tests {
     }
 
     fn approvals(approved: bool) -> TransportResult {
-        let approved_by =
-            if approved { json!([{"user": {"id": 1, "username": USERNAME}}]) } else { json!([]) };
-        response(json!({"approved": approved, "approved_by": approved_by}))
+        approval_at(approved.then_some(AFTER_START))
+    }
+
+    fn approval_at(approved_at: Option<&str>) -> TransportResult {
+        let approved_by = match approved_at {
+            Some(approved_at) => {
+                json!([{"user": {"id": 1, "username": USERNAME}, "approved_at": approved_at}])
+            }
+            None => json!([]),
+        };
+        response(json!({"approved": approved_at.is_some(), "approved_by": approved_by}))
     }
 
     fn pending_drafts(count: usize) -> TransportResult {
@@ -501,6 +509,50 @@ mod reconcile_tests {
             &fixture,
             &[USER_PATH, DISCUSSIONS_PATH, MERGE_REQUEST_PATH, BRANCH_PATH, APPROVALS_PATH],
         );
+    }
+
+    #[tokio::test]
+    async fn approval_only_submission_does_not_count_an_earlier_approval() {
+        let fixture = fixture(
+            ProviderKind::GitLab,
+            scripted(
+                Vec::new(),
+                HEAD,
+                vec![approval_at(Some(BEFORE_RECONCILE_WINDOW)), pending_drafts(0)],
+            ),
+        );
+        let mut review = submission(ReviewVerdict::Approved, "", "");
+        review.comments.clear();
+        let presence = reconcile(&fixture, review, Some(CREATED_EPOCH_SECONDS)).await;
+        assert_eq!(presence, ReviewPresence::NotPosted { expected: 1 });
+        assert_eq!(remaining_replies(&fixture), 0);
+        assert_requested(
+            &fixture,
+            &[
+                USER_PATH,
+                DISCUSSIONS_PATH,
+                MERGE_REQUEST_PATH,
+                BRANCH_PATH,
+                APPROVALS_PATH,
+                DRAFT_NOTES_PATH,
+            ],
+        );
+    }
+
+    #[tokio::test]
+    async fn approval_without_a_timestamp_is_undetermined() {
+        let old_shape = response(
+            json!({"approved": true, "approved_by": [{"user": {"id": 1, "username": USERNAME}}]}),
+        );
+        let fixture = fixture(
+            ProviderKind::GitLab,
+            scripted(Vec::new(), HEAD, vec![old_shape, pending_drafts(0)]),
+        );
+        let mut review = submission(ReviewVerdict::Approved, "", "");
+        review.comments.clear();
+        let presence = reconcile(&fixture, review, Some(EARLIER_STARTED_AT)).await;
+        assert_eq!(presence, ReviewPresence::Undetermined { expected: 1 });
+        assert_eq!(remaining_replies(&fixture), 0);
     }
 
     #[tokio::test]

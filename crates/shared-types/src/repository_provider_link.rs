@@ -50,8 +50,6 @@ pub enum ForwardRepositoryLinkResolution {
     },
 }
 
-// see NGG-1642: the numeric remote id keeps the link; the git remote still
-// names the old path and the user must update it, GitVane never rewrites it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StaleRemoteUrl {

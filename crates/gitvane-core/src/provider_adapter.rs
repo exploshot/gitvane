@@ -939,8 +939,15 @@ async fn reconcile_gitlab_review(
     if verdict == domain::ReviewVerdict::Approved {
         match adapter.approvals(repository, number).await? {
             CapabilityOutcome::Available(state) => {
-                if state.approvers.iter().any(|approver| approver == &user.username) {
-                    posted += 1;
+                if let Some(approval) =
+                    state.approvers.iter().find(|approver| approver.username == user.username)
+                {
+                    match approval.approved_at.as_ref().map(|time| time.epoch_seconds()) {
+                        Some(time) if time > server_started_at => posted += 1,
+                        Some(time) if time == server_started_at => ambiguous_match = true,
+                        Some(_) => {}
+                        None => approvals_known = false,
+                    }
                 }
             }
             CapabilityOutcome::Unavailable { .. } => approvals_known = false,

@@ -1,7 +1,9 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use tokio::sync::Notify;
 
 use providers::contract::{
     auth::{
@@ -1755,7 +1757,9 @@ fn gitlab_ce_approval_omits_enterprise_requirement_count() {
     let approval = gitlab::parse_approvals(&gitlab_ce_approval()).unwrap();
     assert_eq!(approval.required, None);
     assert_eq!(approval.granted, 1);
-    assert_eq!(approval.approvers, vec!["root".to_owned()]);
+    assert_eq!(approval.approvers.len(), 1);
+    assert_eq!(approval.approvers[0].username, "root");
+    assert_eq!(approval.approvers[0].approved_at, None);
     assert!(approval.approved);
 
     let mut enterprise = gitlab_ce_approval();
@@ -2090,6 +2094,93 @@ async fn gitlab_inline_draft_note_keeps_the_diff_version_and_renamed_paths_throu
     assert_eq!(payload["position"]["old_path"], "src/old.rs");
     assert!(requests[3].url().path().ends_with("/projects/42/repository/branches/topic"));
     assert!(requests[4].url().path().ends_with("/merge_requests/7/draft_notes/bulk_publish"));
+}
+
+struct ConcurrentReviewTransport {
+    merge: Value,
+    first_stage_entered: Notify,
+    release_first_stage: Notify,
+    second_draft_read: Notify,
+    draft_reads: AtomicUsize,
+    staged: AtomicUsize,
+    published: AtomicUsize,
+}
+
+impl HttpTransport for ConcurrentReviewTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            let path = request.url().path();
+            if request.method() == Method::GET && path.ends_with("/draft_notes") {
+                if self.draft_reads.fetch_add(1, Ordering::SeqCst) > 0 {
+                    self.second_draft_read.notify_one();
+                }
+                return response(json!([]));
+            }
+            if request.method() == Method::POST && path.ends_with("/draft_notes") {
+                let stage = self.staged.fetch_add(1, Ordering::SeqCst);
+                if stage == 0 {
+                    self.first_stage_entered.notify_one();
+                    self.release_first_stage.notified().await;
+                }
+                return response(json!({"id": stage + 1}));
+            }
+            if request.method() == Method::GET && path.ends_with("/merge_requests/7") {
+                return response(self.merge.clone());
+            }
+            if request.method() == Method::GET && path.ends_with("/repository/branches/topic") {
+                return response(gitlab_branch(HEAD));
+            }
+            if request.method() == Method::POST && path.ends_with("/bulk_publish") {
+                self.published.fetch_add(1, Ordering::SeqCst);
+                return text_response(StatusCode::NO_CONTENT, "");
+            }
+            panic!("unexpected review request: {} {path}", request.method());
+        })
+    }
+}
+
+#[tokio::test]
+async fn same_account_review_submissions_serialize_before_the_draft_check() {
+    const SECOND_READ_TIMEOUT: Duration = Duration::from_millis(50);
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = Arc::new(ConcurrentReviewTransport {
+        merge: same_project_gitlab_merge(scope.instance()),
+        first_stage_entered: Notify::new(),
+        release_first_stage: Notify::new(),
+        second_draft_read: Notify::new(),
+        draft_reads: AtomicUsize::new(0),
+        staged: AtomicUsize::new(0),
+        published: AtomicUsize::new(0),
+    });
+    let first = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let second = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let first_repository = identity(&scope);
+    let second_repository = identity(&scope);
+    let first_task = tokio::spawn(async move {
+        first
+            .publish_review_notes(&first_repository, 7, HEAD, vec![GitlabDraftNote::body("first")?])
+            .await
+    });
+    transport.first_stage_entered.notified().await;
+    let second_task = tokio::spawn(async move {
+        second
+            .publish_review_notes(
+                &second_repository,
+                7,
+                HEAD,
+                vec![GitlabDraftNote::body("second")?],
+            )
+            .await
+    });
+    let raced =
+        tokio::time::timeout(SECOND_READ_TIMEOUT, transport.second_draft_read.notified()).await;
+    transport.release_first_stage.notify_one();
+    assert!(raced.is_err(), "a second draft check ran while the first batch was staged");
+    assert!(matches!(first_task.await.unwrap(), Ok(WriteOutcome::Confirmed(()))));
+    assert!(matches!(second_task.await.unwrap(), Ok(WriteOutcome::Confirmed(()))));
+    assert_eq!(transport.draft_reads.load(Ordering::SeqCst), 2);
+    assert_eq!(transport.staged.load(Ordering::SeqCst), 2);
+    assert_eq!(transport.published.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

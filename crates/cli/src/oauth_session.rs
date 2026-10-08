@@ -141,7 +141,8 @@ impl SignInSink for AccountSink {
                 &account,
             )?;
             let record = self.database.register_provider_account(registration).await?;
-            let view = ProviderAccountView::new(account, record.id.as_str().to_owned());
+            let view = ProviderAccountView::new(account, record.id.as_str().to_owned())
+                .with_compatibility(prepared.compatibility);
             guard.complete(view.clone()).await;
             Ok(view)
         })

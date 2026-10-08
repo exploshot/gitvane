@@ -1011,6 +1011,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   delete_draft_comment: (): boolean => false,
   discard_review_draft: (): null => null,
   submit_review_draft: () => ({ confirmed: false, receiptId: null, detail: '' }),
+  reconcile_review_draft_submission: () => ({
+    status: 'undetermined', posted: 0, expected: 0, detail: '',
+  }),
   reconcile_review_draft_anchors: () => ({ outcomes: [] }),
   compute_anchor_context_hash: (): string => 'a'.repeat(64),
   confirm_review_draft_submission: (): null => null,

@@ -402,6 +402,7 @@ async fn startup_schedules_existing_synced_reviews_with_cached_repositories() {
             web_origin: "https://github.com:443".to_owned(),
             server_version: None,
             provider_account_id: target.account.id.as_str().to_owned(),
+            compatibility: None,
         }],
         unavailable: Vec::new(),
     };

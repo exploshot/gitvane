@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcSettingsAccounts from '@/components/organisms/GcSettingsAccounts.vue'
-import { PROVIDER_COPY as copy } from '@/constants/providers'
+import { PROVIDER_CAPABILITY_LABELS, PROVIDER_COPY as copy } from '@/constants/providers'
 
 const commands = vi.hoisted(() => ({
   listProviderAccounts: vi.fn(),
@@ -53,6 +53,27 @@ describe('GcSettingsAccounts', () => {
     expect(row.text()).toContain('https://gitlab.example/forge')
     expect(row.text()).not.toContain(':443')
     expect(row.find('[aria-label="GitLab"]').exists()).toBe(true)
+  })
+
+  it('shows the compatibility verdict and the unavailable capabilities of an account', async () => {
+    const compatibility = {
+      verdict: 'compatible', minimumVersion: '18.0', serverVersion: '18.2.0',
+      unavailableCapabilities: ['reviewSummaries', 'checkRuns'],
+    }
+    commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [
+      { ...account, kind: 'gitLab', compatibility },
+      account,
+    ], unavailable: [] } })
+    const wrapper = mountAccounts()
+    await flushPromises()
+
+    const rows = wrapper.findAll('[data-settings-accounts-account]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.get('[data-settings-accounts-compatibility]').text()).toBe(copy.compatibilityVerdict.compatible('18.0'))
+    const unavailable = rows[0]!.get('[data-settings-accounts-unavailable-capabilities]').text()
+    expect(unavailable).toContain(PROVIDER_CAPABILITY_LABELS.reviewSummaries)
+    expect(unavailable).toContain(PROVIDER_CAPABILITY_LABELS.checkRuns)
+    expect(rows[1]!.find('[data-settings-accounts-compatibility]').exists()).toBe(false)
   })
 
   it('shows the connection form directly when no account is connected yet', async () => {

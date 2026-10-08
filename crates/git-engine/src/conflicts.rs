@@ -155,6 +155,7 @@ fn resolve_merge_conflicts_bound(
     let worktree_pin = Some(guard.workdir_pin());
     validate_resolution_paths(&repo, resolutions)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+    index.read(true).map_err(|err| git_err("index_read", err))?;
     let conflicts = index.conflicts().map_err(|err| git_err("index_conflicts", err))?;
     let mut conflicts_by_path = HashMap::new();
 

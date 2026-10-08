@@ -39,6 +39,7 @@ const PREVIEW_TEST_OVERSIZED_HEAD_BYTES: usize = 64 * 1024;
 const PREVIEW_TEST_REQUEST_HEAD_BYTES: usize = 1024;
 const PREVIEW_TEST_INTERIM_STATUS: u16 = 100;
 const PREVIEW_TEST_EARLY_HINTS_STATUS: u16 = 103;
+const PREVIEW_TEST_CHUNKED_BODY: &[u8] = b"4\r\nWiki\r\n0\r\nX-Preview: yes\r\n\r\n";
 
 fn arch() -> GuestArchitecture {
     #[cfg(target_arch = "aarch64")]
@@ -648,6 +649,92 @@ impl BackendDriver for PreviewProxyDriver {
     }
 }
 
+fn preview_guest_head(guest: &mut std::os::unix::net::UnixStream) -> String {
+    let mut declared = [0; 2];
+    guest.read_exact(&mut declared).expect("declared guest port");
+    let mut request = Vec::new();
+    loop {
+        let mut byte = [0];
+        guest.read_exact(&mut byte).expect("request head byte");
+        request.push(byte[0]);
+        assert!(request.len() <= PREVIEW_TEST_REQUEST_HEAD_BYTES);
+        if request.ends_with(b"\r\n\r\n") {
+            return String::from_utf8(request).expect("request head");
+        }
+    }
+}
+
+struct PreviewChunkedDriver {
+    body: Arc<Mutex<Vec<u8>>>,
+}
+
+impl BackendDriver for PreviewChunkedDriver {
+    fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
+        Ok(GuestExit::Code { code: 0 })
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(async { Ok(GuestExit::Code { code: 0 }) })
+    }
+
+    fn connect_vsock(&self, _port: u32) -> shared_errors::Result<Box<dyn VmStream>> {
+        let (host, mut guest) = std::os::unix::net::UnixStream::pair().expect("guest pair");
+        let body = Arc::clone(&self.body);
+        std::thread::spawn(move || {
+            let head = preview_guest_head(&mut guest);
+            if head.starts_with("POST /chunked ") {
+                let mut received = vec![0; PREVIEW_TEST_CHUNKED_BODY.len()];
+                guest.read_exact(&mut received).expect("chunked body");
+                *body.lock().expect("body") = received;
+            }
+            guest
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                .expect("guest response");
+        });
+        Ok(Box::new(host))
+    }
+}
+
+struct PreviewActivityDriver {
+    active_guest: Arc<Mutex<Option<std::os::unix::net::UnixStream>>>,
+}
+
+impl BackendDriver for PreviewActivityDriver {
+    fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
+        Ok(GuestExit::Code { code: 0 })
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(async { Ok(GuestExit::Code { code: 0 }) })
+    }
+
+    fn connect_vsock(&self, _port: u32) -> shared_errors::Result<Box<dyn VmStream>> {
+        let (host, mut guest) = std::os::unix::net::UnixStream::pair().expect("guest pair");
+        let active_guest = Arc::clone(&self.active_guest);
+        std::thread::spawn(move || {
+            let head = preview_guest_head(&mut guest);
+            if head.starts_with("GET /active ") {
+                *active_guest.lock().expect("active guest") =
+                    Some(guest.try_clone().expect("active guest clone"));
+                guest
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+                    .expect("active response head");
+            } else if head.starts_with("GET /idle ") {
+                guest
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+                    .expect("idle response head");
+                let mut byte = [0];
+                while guest.read(&mut byte).is_ok_and(|read| read > 0) {}
+            } else {
+                guest
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .expect("fresh response");
+            }
+        });
+        Ok(Box::new(host))
+    }
+}
+
 fn preview_request(address: SocketAddr, route: &str, headers: &str) -> Vec<u8> {
     let mut client = TcpStream::connect(address).expect("connect preview");
     write!(client, "GET {route} HTTP/1.1\r\nHost: 127.0.0.1\r\n{headers}\r\n")
@@ -669,10 +756,10 @@ fn preview_cookie(response: &[u8]) -> String {
     format!("Cookie: {cookie}\r\n")
 }
 
-fn preview_open_idle_response(address: SocketAddr, cookie: &str) -> (TcpStream, Vec<u8>) {
+fn preview_open_stream(address: SocketAddr, cookie: &str, route: &str) -> (TcpStream, Vec<u8>) {
     let mut client = TcpStream::connect(address).expect("connect idle preview");
     client.set_read_timeout(Some(PREVIEW_TEST_STOP_TIMEOUT)).expect("idle response timeout");
-    write!(client, "GET /idle HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}\r\n")
+    write!(client, "GET {route} HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}\r\n")
         .expect("write idle preview request");
     let mut response = Vec::new();
     loop {
@@ -684,6 +771,10 @@ fn preview_open_idle_response(address: SocketAddr, cookie: &str) -> (TcpStream, 
             return (client, response);
         }
     }
+}
+
+fn preview_open_idle_response(address: SocketAddr, cookie: &str) -> (TcpStream, Vec<u8>) {
+    preview_open_stream(address, cookie, "/idle")
 }
 
 #[test]
@@ -766,6 +857,7 @@ fn preview_forwarding_rejects_invalid_port_and_guest_readiness_claim() {
     preview_forwarding_keeps_idle_response_open_after_head();
     preview_forwarding_refuses_malformed_guest_status_head();
     preview_forwarding_handles_interim_heads();
+    preview_forwarding_finishes_chunked_request_without_client_eof();
 }
 
 #[test]
@@ -822,8 +914,18 @@ fn preview_forwarding_releases_idle_stream_slots_and_stops_promptly() {
         clients.push(client);
     }
     assert!(clients.len() >= PREVIEW_TEST_MAX_CONNECTIONS);
-    let (_, refused) = preview_open_idle_response(address, &cookie);
-    assert!(refused.starts_with(b"HTTP/1.1 502"));
+    assert!(preview_request(address, "/unauthorized", "").starts_with(b"HTTP/1.1 403"));
+    let mut byte = [0];
+    clients[0].set_nonblocking(true).expect("oldest client nonblocking");
+    assert!(matches!(
+        clients[0].peek(&mut byte),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    ));
+    clients[0].set_nonblocking(false).expect("oldest client blocking");
+    let (replacement, response) = preview_open_idle_response(address, &cookie);
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    assert_eq!(clients[0].read(&mut byte).expect("oldest idle client closed"), 0);
+    drop(replacement);
     clients.clear();
     let deadline = std::time::Instant::now() + PREVIEW_TEST_STOP_TIMEOUT;
     let mut served = false;
@@ -863,6 +965,86 @@ fn preview_forwarding_releases_idle_stream_slots_and_stops_promptly() {
     forwarder.stop().expect("stop with idle response");
     assert!(started.elapsed() < PREVIEW_TEST_STOP_TIMEOUT);
     drop(client);
+    preview_forwarding_keeps_active_stream_when_evicting_idle_slot();
+}
+
+fn preview_forwarding_finishes_chunked_request_without_client_eof() {
+    let body = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewChunkedDriver {
+        body: Arc::clone(&body),
+    })));
+    let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
+    let address: SocketAddr =
+        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
+    let route = forwarder.bootstrap_url().expect("bootstrap URL");
+    let cookie = preview_cookie(&preview_request(
+        address,
+        route.strip_prefix(&forwarder.endpoint()).expect("bootstrap route"),
+        "",
+    ));
+    let mut client = TcpStream::connect(address).expect("chunked client");
+    client.set_read_timeout(Some(PREVIEW_TEST_STOP_TIMEOUT)).expect("chunked response timeout");
+    write!(
+        client,
+        "POST /chunked HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}Transfer-Encoding: chunked\r\n\r\n"
+    )
+    .expect("chunked request head");
+    client.write_all(PREVIEW_TEST_CHUNKED_BODY).expect("chunked request body");
+    let mut response = Vec::new();
+    client.read_to_end(&mut response).expect("response without client EOF");
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    assert!(response.ends_with(b"\r\n\r\nok"));
+    let received = body.lock().expect("forwarded body");
+    assert!(!received.is_empty());
+    assert_eq!(&*received, PREVIEW_TEST_CHUNKED_BODY);
+    drop(received);
+    assert!(preview_request(address, "/after", &cookie).starts_with(b"HTTP/1.1 200"));
+}
+
+fn preview_forwarding_keeps_active_stream_when_evicting_idle_slot() {
+    let active_guest = Arc::new(Mutex::new(None));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewActivityDriver {
+        active_guest: Arc::clone(&active_guest),
+    })));
+    let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
+    let address: SocketAddr =
+        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
+    let route = forwarder.bootstrap_url().expect("bootstrap URL");
+    let cookie = preview_cookie(&preview_request(
+        address,
+        route.strip_prefix(&forwarder.endpoint()).expect("bootstrap route"),
+        "",
+    ));
+    let (mut active, response) = preview_open_stream(address, &cookie, "/active");
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    let mut idle = Vec::new();
+    for _ in 1..PREVIEW_TEST_MAX_CONNECTIONS {
+        let (client, response) = preview_open_idle_response(address, &cookie);
+        assert!(response.starts_with(b"HTTP/1.1 200"));
+        idle.push(client);
+    }
+    assert_eq!(idle.len() + 1, PREVIEW_TEST_MAX_CONNECTIONS);
+    active_guest
+        .lock()
+        .expect("active guest")
+        .as_mut()
+        .expect("active guest ready")
+        .write_all(b"x")
+        .expect("active event");
+    let mut byte = [0];
+    active.read_exact(&mut byte).expect("active event received");
+    assert_eq!(byte, *b"x");
+    assert!(preview_request(address, "/fresh", &cookie).starts_with(b"HTTP/1.1 200"));
+    assert_eq!(idle[0].read(&mut byte).expect("oldest idle stream closed"), 0);
+    active_guest
+        .lock()
+        .expect("active guest")
+        .as_mut()
+        .expect("active guest retained")
+        .write_all(b"y")
+        .expect("second active event");
+    active.read_exact(&mut byte).expect("second active event received");
+    assert_eq!(byte, *b"y");
 }
 
 fn preview_forwarding_keeps_idle_response_open_after_head() {

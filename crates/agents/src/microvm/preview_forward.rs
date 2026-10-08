@@ -12,6 +12,7 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use super::backend::{BackendHandle, PREVIEW_PORT, VmStream};
 
 const MAX_CONNECTIONS: usize = 16;
+const MAX_PENDING_CONNECTIONS: usize = 1;
 const TRANSFER_BUFFER_BYTES: usize = 16 * 1024;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -20,6 +21,7 @@ const PROBE_INTERVAL: Duration = Duration::from_millis(150);
 const ACCEPT_INTERVAL: Duration = Duration::from_millis(20);
 const RESPONSE_READ_TIMEOUT: Duration = Duration::from_millis(100);
 const MAX_HEAD_BYTES: usize = 32 * 1024;
+const MAX_CHUNK_LINE_BYTES: usize = 1024;
 const MAX_STATUS_LINE_BYTES: u64 = 128;
 const HTTP_STATUS_DIGITS: usize = 3;
 const HTTP_INFORMATIONAL_START: u16 = 100;
@@ -51,13 +53,27 @@ struct Capability {
     bootstrap_token: Mutex<Option<String>>,
 }
 
+struct ConnectionSlot {
+    stream: TcpStream,
+    last_activity: Instant,
+    established: bool,
+}
+
+#[derive(Clone, Copy)]
+enum RequestBody {
+    None,
+    Length(u64),
+    Chunked,
+    Upgrade,
+}
+
 pub struct PreviewForwarder {
     address: SocketAddrV4,
     backend: Arc<BackendHandle>,
     guest_port: u16,
     capability: Arc<Capability>,
     stopping: Arc<AtomicBool>,
-    connections: Arc<Mutex<BTreeMap<usize, TcpStream>>>,
+    connections: Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -109,11 +125,18 @@ impl PreviewForwarder {
                                 let _ = client.shutdown(Shutdown::Both);
                                 break;
                             }
-                            if registered.len() >= MAX_CONNECTIONS {
+                            if registered.len() >= MAX_CONNECTIONS + MAX_PENDING_CONNECTIONS {
                                 let _ = client.write_all(BAD_GATEWAY_RESPONSE);
                                 continue;
                             }
-                            registered.insert(id, close_handle);
+                            registered.insert(
+                                id,
+                                ConnectionSlot {
+                                    stream: close_handle,
+                                    last_activity: Instant::now(),
+                                    established: false,
+                                },
+                            );
                             drop(registered);
                             let connection_backend = Arc::clone(&thread_backend);
                             let connection_stop = Arc::clone(&thread_stop);
@@ -130,6 +153,8 @@ impl PreviewForwarder {
                                             address,
                                             &connection_capability,
                                             &connection_stop,
+                                            &active,
+                                            id,
                                         );
                                     }
                                     match active.lock() {
@@ -256,11 +281,43 @@ impl Drop for PreviewForwarder {
     }
 }
 
-fn close_connections(connections: &Mutex<BTreeMap<usize, TcpStream>>) -> Result<()> {
+fn close_connections(connections: &Mutex<BTreeMap<usize, ConnectionSlot>>) -> Result<()> {
     let mut connections = connections.lock().map_err(|_| failure())?;
-    for (_, stream) in std::mem::take(&mut *connections) {
-        stream.shutdown(Shutdown::Both).map_err(|_| failure())?;
+    for (_, slot) in std::mem::take(&mut *connections) {
+        slot.stream.shutdown(Shutdown::Both).map_err(|_| failure())?;
     }
+    Ok(())
+}
+
+fn record_activity(
+    connections: &Mutex<BTreeMap<usize, ConnectionSlot>>,
+    id: usize,
+    established: bool,
+) -> Result<()> {
+    let mut connections = connections.lock().map_err(|_| failure())?;
+    let slot = connections.get_mut(&id).ok_or_else(failure)?;
+    slot.last_activity = Instant::now();
+    slot.established |= established;
+    Ok(())
+}
+
+fn admit_authenticated_connection(
+    connections: &Mutex<BTreeMap<usize, ConnectionSlot>>,
+    id: usize,
+) -> Result<()> {
+    let mut connections = connections.lock().map_err(|_| failure())?;
+    if connections.len() > MAX_CONNECTIONS {
+        let oldest = connections
+            .iter()
+            .filter(|(candidate, slot)| **candidate != id && slot.established)
+            .min_by_key(|(candidate, slot)| (slot.last_activity, **candidate))
+            .map(|(candidate, _)| *candidate)
+            .ok_or_else(failure)?;
+        let slot = connections.remove(&oldest).ok_or_else(failure)?;
+        let _ = slot.stream.shutdown(Shutdown::Both);
+    }
+    let slot = connections.get_mut(&id).ok_or_else(failure)?;
+    slot.last_activity = Instant::now();
     Ok(())
 }
 
@@ -483,7 +540,118 @@ fn content_length(headers: &[(&str, &str)]) -> Result<Option<u64>> {
     }
 }
 
-fn transfer(mut source: impl Read, mut destination: impl Write) -> Result<()> {
+fn request_body(headers: &[(&str, &str)]) -> Result<RequestBody> {
+    let length = content_length(headers)?;
+    let encodings: Vec<_> =
+        headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case("transfer-encoding")).collect();
+    let upgrade = headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("upgrade") && value.eq_ignore_ascii_case("websocket")
+    });
+    if encodings.len() > 1 || (length.is_some() && (!encodings.is_empty() || upgrade)) {
+        return Err(failure());
+    }
+    match encodings.first() {
+        Some((_, value)) if value.eq_ignore_ascii_case("chunked") && !upgrade => {
+            Ok(RequestBody::Chunked)
+        }
+        Some(_) => Err(failure()),
+        None if upgrade => Ok(RequestBody::Upgrade),
+        None => Ok(length.map_or(RequestBody::None, RequestBody::Length)),
+    }
+}
+
+fn transfer_exact(
+    source: &mut impl Read,
+    destination: &mut impl Write,
+    mut remaining: u64,
+    connections: &Mutex<BTreeMap<usize, ConnectionSlot>>,
+    id: usize,
+) -> Result<()> {
+    let mut bytes = [0; TRANSFER_BUFFER_BYTES];
+    while remaining > 0 {
+        let count = remaining.min(bytes.len() as u64) as usize;
+        let read = source.read(&mut bytes[..count]).map_err(|_| failure())?;
+        if read == 0 {
+            return Err(failure());
+        }
+        destination.write_all(&bytes[..read]).map_err(|_| failure())?;
+        record_activity(connections, id, false)?;
+        remaining -= read as u64;
+    }
+    Ok(())
+}
+
+fn read_chunk_line(source: &mut impl Read, limit: usize) -> Result<Vec<u8>> {
+    let mut line = Vec::new();
+    while line.len() < limit {
+        let mut byte = [0];
+        source.read_exact(&mut byte).map_err(|_| failure())?;
+        line.push(byte[0]);
+        if line.ends_with(b"\r\n") {
+            return Ok(line);
+        }
+    }
+    Err(failure())
+}
+
+fn transfer_chunked(
+    source: &mut impl Read,
+    destination: &mut impl Write,
+    connections: &Mutex<BTreeMap<usize, ConnectionSlot>>,
+    id: usize,
+) -> Result<()> {
+    loop {
+        let line = read_chunk_line(source, MAX_CHUNK_LINE_BYTES)?;
+        let size_line = line.strip_suffix(b"\r\n").ok_or_else(failure)?;
+        let size_text = size_line.split(|byte| *byte == b';').next().ok_or_else(failure)?;
+        if size_text.is_empty() || !size_text.iter().all(u8::is_ascii_hexdigit) {
+            return Err(failure());
+        }
+        let size = u64::from_str_radix(std::str::from_utf8(size_text).map_err(|_| failure())?, 16)
+            .map_err(|_| failure())?;
+        destination.write_all(&line).map_err(|_| failure())?;
+        record_activity(connections, id, false)?;
+        if size == 0 {
+            let mut trailers = 0;
+            loop {
+                let remaining = MAX_HEAD_BYTES.checked_sub(trailers).ok_or_else(failure)?;
+                let line = read_chunk_line(source, remaining)?;
+                trailers += line.len();
+                if line != b"\r\n" {
+                    let field = line.strip_suffix(b"\r\n").ok_or_else(failure)?;
+                    let separator =
+                        field.iter().position(|byte| *byte == b':').ok_or_else(failure)?;
+                    let name = &field[..separator];
+                    if name.is_empty()
+                        || !name.iter().all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+                    {
+                        return Err(failure());
+                    }
+                }
+                destination.write_all(&line).map_err(|_| failure())?;
+                record_activity(connections, id, false)?;
+                if line == b"\r\n" {
+                    return Ok(());
+                }
+            }
+        }
+        transfer_exact(source, destination, size, connections, id)?;
+        let mut ending = [0; 2];
+        source.read_exact(&mut ending).map_err(|_| failure())?;
+        if ending != *b"\r\n" {
+            return Err(failure());
+        }
+        destination.write_all(&ending).map_err(|_| failure())?;
+        record_activity(connections, id, false)?;
+    }
+}
+
+fn transfer_upgrade(
+    source: &mut impl Read,
+    destination: &mut impl Write,
+    connections: &Mutex<BTreeMap<usize, ConnectionSlot>>,
+    id: usize,
+) -> Result<()> {
     let mut bytes = [0; TRANSFER_BUFFER_BYTES];
     loop {
         let read = source.read(&mut bytes).map_err(|_| failure())?;
@@ -491,6 +659,7 @@ fn transfer(mut source: impl Read, mut destination: impl Write) -> Result<()> {
             return Ok(());
         }
         destination.write_all(&bytes[..read]).map_err(|_| failure())?;
+        record_activity(connections, id, false)?;
     }
 }
 
@@ -498,6 +667,8 @@ fn transfer_response(
     source: &mut dyn VmStream,
     client: &mut TcpStream,
     stopping: &AtomicBool,
+    connections: &Mutex<BTreeMap<usize, ConnectionSlot>>,
+    id: usize,
 ) -> Result<()> {
     let mut bytes = [0; TRANSFER_BUFFER_BYTES];
     loop {
@@ -515,6 +686,7 @@ fn transfer_response(
                     shutdown_guest_stream(source)?;
                     return Err(failure());
                 }
+                record_activity(connections, id, false)?;
             }
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 if stopping.load(Ordering::Acquire) {
@@ -542,6 +714,8 @@ fn forward(
     address: SocketAddrV4,
     capability: &Capability,
     stopping: &AtomicBool,
+    connections: &Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
+    id: usize,
 ) -> Result<()> {
     let request_head = match read_head(&mut client, |stream, remaining| {
         stream.set_read_timeout(Some(remaining)).map_err(|_| failure())
@@ -565,15 +739,16 @@ fn forward(
         }
     };
     let (_, request_headers) = parse_head(&request_head, false)?;
-    let request_body = content_length(&request_headers)?;
-    let streaming_request = request_headers.iter().any(|(name, value)| {
-        name.eq_ignore_ascii_case("upgrade") && value.eq_ignore_ascii_case("websocket")
-    }) || request_headers.iter().any(|(name, value)| {
-        name.eq_ignore_ascii_case("transfer-encoding") && value.eq_ignore_ascii_case("chunked")
-    });
-    if streaming_request && request_body.is_some() {
-        client.write_all(BAD_REQUEST_RESPONSE).map_err(|_| failure())?;
-        return Err(failure());
+    let request_body = match request_body(&request_headers) {
+        Ok(body) => body,
+        Err(error) => {
+            client.write_all(BAD_REQUEST_RESPONSE).map_err(|_| failure())?;
+            return Err(error);
+        }
+    };
+    if let Err(error) = admit_authenticated_connection(connections, id) {
+        client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+        return Err(error);
     }
     let mut guest = backend.connect_vsock(PREVIEW_PORT)?;
     guest.write_all(&guest_port.to_be_bytes()).map_err(|_| failure())?;
@@ -581,19 +756,34 @@ fn forward(
     client.set_read_timeout(None).map_err(|_| failure())?;
     let mut guest_reader = guest.try_clone_stream().map_err(|_| failure())?;
     let mut request_thread = None;
-    if streaming_request || request_body.is_some_and(|length| length > 0) {
+    if !matches!(request_body, RequestBody::None | RequestBody::Length(0)) {
         let mut client_reader = client.try_clone().map_err(|_| failure())?;
         let mut guest_writer = guest;
+        let request_connections = Arc::clone(connections);
         request_thread = Some(
             thread::Builder::new()
                 .name("gitvane-preview-request".to_owned())
-                .spawn(move || {
-                    if let Some(length) = request_body {
-                        let mut limited = (&mut client_reader).take(length);
-                        transfer(&mut limited, &mut guest_writer)
-                    } else {
-                        transfer(&mut client_reader, &mut guest_writer)
-                    }
+                .spawn(move || match request_body {
+                    RequestBody::Length(length) => transfer_exact(
+                        &mut client_reader,
+                        &mut guest_writer,
+                        length,
+                        &request_connections,
+                        id,
+                    ),
+                    RequestBody::Chunked => transfer_chunked(
+                        &mut client_reader,
+                        &mut guest_writer,
+                        &request_connections,
+                        id,
+                    ),
+                    RequestBody::Upgrade => transfer_upgrade(
+                        &mut client_reader,
+                        &mut guest_writer,
+                        &request_connections,
+                        id,
+                    ),
+                    RequestBody::None => Ok(()),
                 })
                 .map_err(|_| failure())?,
         );
@@ -603,52 +793,56 @@ fn forward(
     let csp = format!(
         "default-src 'self' {origin} data: blob:; connect-src 'self' {origin} {websocket_origin} data: blob:; img-src 'self' {origin} data: blob:; script-src 'self' {origin} 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'self' {origin} 'unsafe-inline' data: blob:; font-src 'self' {origin} data: blob:; media-src 'self' {origin} data: blob:; frame-src 'self' {origin} data: blob:; worker-src 'self' {origin} data: blob:; form-action 'self'"
     );
-    let mut informational_heads = 0;
-    loop {
-        let response_head = match read_head(&mut guest_reader, |stream, remaining| {
-            set_guest_read_timeout(&**stream, Some(remaining))
-        }) {
-            Ok(head) if parse_head(&head, true).is_ok() => head,
-            _ => {
-                let _ = client.write_all(BAD_GATEWAY_RESPONSE);
-                return Err(failure());
-            }
-        };
-        let (status_line, _) = parse_head(&response_head, true)?;
-        let code = status_line
-            .split(' ')
-            .nth(1)
-            .ok_or_else(failure)?
-            .parse::<u16>()
-            .map_err(|_| failure())?;
-        if code == HTTP_EARLY_HINTS {
-            client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
-            return Err(failure());
-        }
-        let informational = (HTTP_INFORMATIONAL_START..HTTP_SUCCESS_START).contains(&code)
-            && code != HTTP_SWITCHING_PROTOCOLS;
-        if informational {
-            informational_heads += 1;
-            if informational_heads > MAX_INFORMATIONAL_HEADS {
+    let response_result = (|| -> Result<()> {
+        let mut informational_heads = 0;
+        loop {
+            let response_head = match read_head(&mut guest_reader, |stream, remaining| {
+                set_guest_read_timeout(&**stream, Some(remaining))
+            }) {
+                Ok(head) if parse_head(&head, true).is_ok() => head,
+                _ => {
+                    let _ = client.write_all(BAD_GATEWAY_RESPONSE);
+                    return Err(failure());
+                }
+            };
+            let (status_line, _) = parse_head(&response_head, true)?;
+            let code = status_line
+                .split(' ')
+                .nth(1)
+                .ok_or_else(failure)?
+                .parse::<u16>()
+                .map_err(|_| failure())?;
+            if code == HTTP_EARLY_HINTS {
                 client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
                 return Err(failure());
             }
+            let informational = (HTTP_INFORMATIONAL_START..HTTP_SUCCESS_START).contains(&code)
+                && code != HTTP_SWITCHING_PROTOCOLS;
+            if informational {
+                informational_heads += 1;
+                if informational_heads > MAX_INFORMATIONAL_HEADS {
+                    client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+                    return Err(failure());
+                }
+            }
+            let response = format!(
+                "{}Content-Security-Policy: {csp}\r\n\r\n",
+                &response_head[..response_head.len() - 2]
+            );
+            client.write_all(response.as_bytes()).map_err(|_| failure())?;
+            if !informational {
+                record_activity(connections, id, true)?;
+                break;
+            }
         }
-        let response = format!(
-            "{}Content-Security-Policy: {csp}\r\n\r\n",
-            &response_head[..response_head.len() - 2]
-        );
-        client.write_all(response.as_bytes()).map_err(|_| failure())?;
-        if !informational {
-            break;
-        }
-    }
-    set_guest_read_timeout(&*guest_reader, Some(RESPONSE_READ_TIMEOUT))?;
-    let result = transfer_response(&mut *guest_reader, &mut client, stopping);
+        set_guest_read_timeout(&*guest_reader, Some(RESPONSE_READ_TIMEOUT))?;
+        transfer_response(&mut *guest_reader, &mut client, stopping, connections, id)
+    })();
+    let _ = shutdown_guest_stream(&*guest_reader);
     let shutdown = client.shutdown(Shutdown::Read).map_err(|_| failure());
     let request = match request_thread {
         Some(thread) => thread.join().map_err(|_| failure())?,
         None => Ok(()),
     };
-    result.and(shutdown).and(request)
+    response_result.and(shutdown).and(request)
 }

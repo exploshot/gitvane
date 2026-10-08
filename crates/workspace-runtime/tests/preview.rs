@@ -842,7 +842,7 @@ async fn preview_identity_tracks_the_current_revision_and_scoped_proposal() {
         state: store::PullRequestState::Open,
         head_oid: store::CommitOid::parse(&revision.to_string()).expect("head oid"),
         fetched_at: 1,
-        base_oid: None,
+        base_oid: Some(store::CommitOid::parse(&"b".repeat(PREVIEW_OID_BYTES)).expect("base oid")),
         author: None,
         labels: None,
         review_decision: None,
@@ -872,6 +872,13 @@ async fn preview_identity_tracks_the_current_revision_and_scoped_proposal() {
     );
     assert_eq!(
         service.resolve_identity(&common, pull_id.as_str(), &"b".repeat(PREVIEW_OID_BYTES)).await,
+        PreviewIdentityOutcome::Identity(PreviewIdentity {
+            revision: "b".repeat(PREVIEW_OID_BYTES),
+            ..identity.clone()
+        })
+    );
+    assert_eq!(
+        service.resolve_identity(&common, pull_id.as_str(), &"c".repeat(PREVIEW_OID_BYTES)).await,
         PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision)
     );
     let first_context = shared_types::repository_configuration::ResolutionContext {

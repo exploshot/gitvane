@@ -1,0 +1,139 @@
+import { reactive } from 'vue'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparisonPanel.vue'
+import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
+import { PREVIEW_COPY } from '@/constants/preview'
+
+const store = vi.hoisted(() => ({ records: {} as Record<string, unknown>, stop: vi.fn(), open: vi.fn() }))
+const api = vi.hoisted(() => ({ savePreviewProposal: vi.fn(), authorizePreviewConfiguration: vi.fn() }))
+const routes = vi.hoisted(() => ({ before: vi.fn(), after: vi.fn() }))
+vi.mock('@/stores/preview', () => ({ usePreviewStore: () => store }))
+vi.mock('@/api/preview', () => api)
+vi.mock('@/components/organisms/GcPreviewPanel.vue', async () => {
+  const { defineComponent, h } = await import('vue')
+  return { default: defineComponent({
+    name: 'GcPreviewPanel',
+    props: ['tabId', 'revision', 'sideLabel', 'comparisonStale', 'startAllowed', 'comparisonViewport'],
+    setup(props, { expose }) {
+      expose({ openRoute: (path: string) => props.sideLabel === PREVIEW_COPY.before
+        ? routes.before(path) : routes.after(path) })
+      return () => h('div', { 'data-side': props.sideLabel }, props.revision as string)
+    },
+  }) }
+})
+
+const BASE = 'a'.repeat(40)
+const HEAD = 'b'.repeat(40)
+const NEXT_HEAD = 'c'.repeat(40)
+const props = { tabId: 'review', repositoryPath: '/repository', pullRequestId: 'pull:1',
+  baseRevision: BASE, headRevision: HEAD }
+const baseId = `review:preview:before:${BASE}`
+const headId = `review:preview:after:${HEAD}`
+
+enableAutoUnmount(afterEach)
+beforeEach(() => {
+  vi.resetAllMocks()
+  store.records = reactive({})
+  store.stop.mockResolvedValue(undefined)
+  store.open.mockResolvedValue(undefined)
+  api.savePreviewProposal.mockResolvedValue(undefined)
+  api.authorizePreviewConfiguration.mockResolvedValue(undefined)
+  routes.before.mockResolvedValue('absent')
+  routes.after.mockResolvedValue('available')
+})
+
+describe('GcPreviewComparisonPanel', () => {
+  it('keeps the exact before and after commits when the PR is force pushed', async () => {
+    store.records[headId] = { session: { phase: 'ready', identity: { revision: HEAD }, generation: 2 } }
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.setProps({ headRevision: NEXT_HEAD })
+    const sides = wrapper.findAllComponents(GcPreviewPanel)
+    expect(sides).toHaveLength(2)
+    expect(sides[0]?.props('revision')).toBe(BASE)
+    expect(sides[1]?.props('revision')).toBe(HEAD)
+    expect(sides.every(side => side.props('comparisonStale') === true)).toBe(true)
+    expect(store.records[headId]).toMatchObject({ session: { identity: { revision: HEAD }, generation: 2 } })
+    expect(store.stop).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="preview.stale-pair"]').text()).toBe(PREVIEW_COPY.stalePair)
+    await wrapper.get('[data-ui="preview.refresh-pair"]').trigger('click')
+    await flushPromises()
+    expect(store.stop).toHaveBeenCalledWith(baseId)
+    expect(store.stop).toHaveBeenCalledWith(headId)
+    expect(wrapper.findAllComponents(GcPreviewPanel)[1]?.props('revision')).toBe(NEXT_HEAD)
+  })
+
+  it('shows an unavailable base while the head stays independently available', () => {
+    const wrapper = mount(GcPreviewComparisonPanel, { props: { ...props, baseRevision: null } })
+    expect(wrapper.get('[data-ui="preview.before"]').text()).toContain(PREVIEW_COPY.baseAbsent)
+    expect(wrapper.get('[data-ui="preview.after"]').text()).toContain(HEAD)
+    expect(wrapper.findAllComponents(GcPreviewPanel)).toHaveLength(1)
+  })
+
+  it('switches sides without stopping sessions and shares the selected viewport', async () => {
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    const sides = wrapper.findAllComponents(GcPreviewPanel)
+    expect(sides).toHaveLength(2)
+    sides[0]?.vm.$emit('viewportChange', 'mobile')
+    await flushPromises()
+    const matched = wrapper.findAllComponents(GcPreviewPanel)
+    expect(matched).toHaveLength(2)
+    expect(matched.map(side => side.props('comparisonViewport'))).toEqual(['mobile', 'mobile'])
+    const afterButton = wrapper.findAll('button').find(button => button.text() === PREVIEW_COPY.afterOnly)
+    expect(afterButton).toBeDefined()
+    await afterButton?.trigger('click')
+    expect(wrapper.find('[data-ui="preview.before"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="preview.after"]').exists()).toBe(true)
+    expect(store.stop).not.toHaveBeenCalled()
+  })
+
+  it('does not let one side failure or unequal readiness tear down the other', async () => {
+    store.records[baseId] = { unavailable: 'workspace', session: null, starting: false }
+    store.records[headId] = { unavailable: null, session: { phase: 'ready' }, starting: false }
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    expect(wrapper.findAllComponents(GcPreviewPanel)).toHaveLength(2)
+    expect(store.stop).not.toHaveBeenCalled()
+    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.props('startAllowed')).toBe(false)
+    await wrapper.get('button').trigger('click')
+    expect(store.stop).not.toHaveBeenCalled()
+  })
+
+  it('copies the authorized head configuration to the exact base on request', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const proposal = { image: 'sha256:fixture', toolchain: 'fixture', requirements: [] }
+    const localAuthorization = { proposalSha256: 'digest', secretRefs: [], allowedRequirements: [] }
+    store.records[baseId] = { identity, settings: null }
+    store.records[headId] = { settings: { proposal, localAuthorization } }
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    await flushPromises()
+    expect(api.savePreviewProposal).toHaveBeenCalledWith(identity,
+      [{ scope: { kind: 'repository' }, proposal }], { branchName: null, worktreeIdentity: null })
+    expect(api.authorizePreviewConfiguration).toHaveBeenCalledWith(identity, localAuthorization)
+    expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
+    expect(wrapper.get('[data-ui="preview.configuration-source"]').text()).toContain(HEAD)
+  })
+
+  it('probes the same route independently and reports absent and available sides', async () => {
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.get(`input[aria-label="${PREVIEW_COPY.routeToSync}"]`).setValue('/new-component')
+    const syncButton = wrapper.findAll('button').find(button => button.text() === PREVIEW_COPY.syncRoute)
+    expect(syncButton).toBeDefined()
+    await syncButton?.trigger('click')
+    await flushPromises()
+    expect(routes.before).toHaveBeenCalledWith('/new-component')
+    expect(routes.after).toHaveBeenCalledWith('/new-component')
+    await expect(routes.before.mock.results[0]?.value).resolves.toBe('absent')
+    await expect(routes.after.mock.results[0]?.value).resolves.toBe('available')
+  })
+
+  it('stops both disposable sessions during teardown', async () => {
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
+    await flushPromises()
+    expect(store.stop).toHaveBeenCalledWith(baseId)
+    expect(store.stop).toHaveBeenCalledWith(headId)
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+})

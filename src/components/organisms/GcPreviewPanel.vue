@@ -16,8 +16,12 @@ const props = defineProps<{
   pullRequestId: string | null
   revision: string
   width: number
+  sideLabel?: string
+  comparisonStale?: boolean
+  startAllowed?: boolean
+  comparisonViewport?: 'desktop' | 'tablet' | 'mobile'
 }>()
-const emit = defineEmits<{ close: []; resize: [width: number] }>()
+const emit = defineEmits<{ close: []; resize: [width: number]; viewportChange: [viewport: 'desktop' | 'tablet' | 'mobile'] }>()
 const store = usePreviewStore()
 const state = computed(() => store.records[props.tabId] ?? null)
 const closeButton = ref<InstanceType<typeof GcButton> | null>(null)
@@ -26,6 +30,8 @@ const panel = ref<HTMLElement | null>(null)
 const surface = ref<HTMLElement | null>(null)
 const browserReady = ref(false)
 const browserUnavailable = ref(false)
+const route = ref('/')
+const routeAvailability = ref<'available' | 'absent' | 'unknown' | 'unavailable' | null>(null)
 const logs = computed(() => {
   const bytes = state.value?.session?.logs
   if (bytes === undefined) return ''
@@ -40,7 +46,8 @@ const endpoint = computed(() => {
     || session.connection !== 'connected') return null
   return session.endpoint
 })
-const stale = computed(() => state.value !== null && state.value.staleRevision !== null && state.value.staleRevision !== props.revision)
+const stale = computed(() => props.comparisonStale === true
+  || (state.value !== null && state.value.staleRevision !== null && state.value.staleRevision !== props.revision))
 const sessionId = computed(() => {
   const session = state.value?.session
   if (endpoint.value === null || session === null || session === undefined) return null
@@ -65,6 +72,7 @@ let observer: ResizeObserver | undefined
 let viewportTimer: ReturnType<typeof setTimeout> | undefined
 let attachedSessionId: string | null = null
 let browserEpoch = 0
+let routeEpoch = 0
 let waitingForBounds = false
 let panelClosing = false
 let dragX: number | null = null
@@ -136,8 +144,10 @@ function scheduleViewport(): void {
 watch(sessionId, (id) => {
   if (panelClosing) return
   ++browserEpoch
+  ++routeEpoch
   browserReady.value = false
   browserUnavailable.value = false
+  routeAvailability.value = null
   waitingForBounds = false
   const previous = attachedSessionId
   attachedSessionId = null
@@ -148,6 +158,10 @@ watch(sessionId, (id) => {
 }, { immediate: true })
 
 watch(viewport, scheduleViewport)
+watch(viewport, value => emit('viewportChange', value))
+watch(() => props.comparisonViewport, value => {
+  if (value !== undefined && viewport.value !== value) viewport.value = value
+}, { immediate: true })
 
 onMounted(() => {
   if (typeof ResizeObserver === 'undefined') return
@@ -207,7 +221,7 @@ function retry(): void {
 }
 
 function start(): void {
-  if (props.repositoryPath !== null) void store.start(props.tabId, props.repositoryPath)
+  if (props.repositoryPath !== null && !stale.value && props.startAllowed !== false) void store.start(props.tabId, props.repositoryPath)
 }
 
 function navigate(direction: PreviewNavigation): void {
@@ -222,7 +236,28 @@ function navigate(direction: PreviewNavigation): void {
   })
 }
 
-defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus() } })
+async function openRoute(path: string): Promise<void> {
+  route.value = path
+  const request = ++routeEpoch
+  const id = attachedSessionId
+  if (id === null || sessionId.value !== id) {
+    routeAvailability.value = 'unavailable'
+    return
+  }
+  try {
+    const availability = await navigatePreview(id, { route: { path } })
+    if (sessionId.value === id && routeEpoch === request) routeAvailability.value = availability
+  } catch {
+    if (sessionId.value === id && routeEpoch === request) {
+      routeAvailability.value = 'unavailable'
+      void store.refresh(props.tabId)
+    }
+  }
+}
+
+function navigateRoute(): void { void openRoute(route.value) }
+
+defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus() }, openRoute })
 </script>
 
 <template>
@@ -232,7 +267,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       @pointerdown="beginResize" @pointermove="moveResize" @pointerup="endResize" @lostpointercapture="endResize"
       @keydown="keyResize" />
     <header class="preview-header">
-      <h2>{{ copy.title }}</h2>
+      <h2>{{ sideLabel ?? copy.title }}</h2>
       <GcButton ref="closeButton" :aria-label="copy.close" @click="closePanel">{{ copy.close }}</GcButton>
     </header>
     <div class="preview-meta">
@@ -244,10 +279,18 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="state?.settings">{{ copy.image }} <code>{{ state.settings.proposal.image }}</code></p>
       <p v-if="state?.settings">{{ copy.toolchain }} <code>{{ state.settings.proposal.toolchain }}</code></p>
       <p v-if="state?.settings">{{ copy.projectRoot }} <code>{{ state.settings.proposal.projectRoot }}</code></p>
+      <p v-if="state?.settings">{{ copy.installCommand }} <code>{{ state.settings.proposal.install.executable }} {{ state.settings.proposal.install.args.join(' ') }}</code></p>
+      <p v-if="state?.settings">{{ copy.serviceCommand }} <code>{{ state.settings.proposal.start.executable }} {{ state.settings.proposal.start.args.join(' ') }}</code></p>
+      <p v-if="state?.settings">{{ copy.readinessRoute }} <code>{{ state.settings.proposal.readiness.port }}{{ state.settings.proposal.readiness.route }}</code></p>
+      <p v-if="state?.settings?.proposal.requirements.length">{{ copy.requirements }}
+        <span v-for="requirement in state.settings.proposal.requirements" :key="requirement.name">
+          {{ requirement.seedData ? copy.seededRequirement(requirement.name) : requirement.name }}
+        </span>
+      </p>
       <p v-if="state?.identity">{{ copy.identity }} <code>{{ state.identity.repositoryIdentity }}</code></p>
     </div>
     <div class="preview-controls">
-      <GcButton v-if="!active" data-ui="preview.start" :disabled="state?.starting || state?.loading || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale"
+      <GcButton v-if="!active" data-ui="preview.start" :disabled="state?.starting || state?.loading || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || startAllowed === false"
         @click="start">{{ copy.start }}</GcButton>
       <GcButton v-if="active || state?.starting" :disabled="state?.stopping" @click="store.stop(tabId)">{{ copy.stop }}</GcButton>
       <GcButton :disabled="state?.loading || state?.starting" @click="retry">{{ copy.retry }}</GcButton>
@@ -264,7 +307,13 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
           <option value="mobile">{{ copy.mobile }}</option>
         </select>
       </label>
+      <label>{{ copy.route }}
+        <input v-model="route" :aria-label="copy.route" :disabled="!browserReady" @keydown.enter="navigateRoute" />
+      </label>
+      <GcButton :disabled="!browserReady" :aria-label="copy.openRoute" @click="navigateRoute">{{ copy.openRoute }}</GcButton>
     </div>
+    <p v-if="routeAvailability === 'absent'" role="status" data-ui="preview.route-absent">{{ copy.routeAbsent(route) }}</p>
+    <p v-else-if="routeAvailability === 'unavailable'" role="status" data-ui="preview.route-unavailable">{{ copy.routeUnavailable }}</p>
     <div ref="surface" class="preview-surface" role="status" data-ui="preview.surface">
       <p v-if="status && !browserReady">{{ status }}</p>
       <p v-if="active && endpoint !== null && browserUnavailable">{{ copy.browserUnavailable }}</p>

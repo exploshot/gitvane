@@ -12,7 +12,7 @@ import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcReviewShortcutSheet from '@/components/organisms/GcReviewShortcutSheet.vue'
-import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
+import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparisonPanel.vue'
 import { isReviewKeyboardTargetEditable, useReviewKeyboard } from '@/composables/useReviewKeyboard'
 import { reviewComposerOpen } from '@/composables/useReviewLineComments'
 import { useProvidersStore } from '@/stores/providers'
@@ -33,7 +33,7 @@ import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { BACKGROUND_TASK_PERCENT } from '@/constants/backgroundTasks'
-import { PREVIEW_PANEL_DEFAULT_WIDTH_PX } from '@/constants/preview'
+import { PREVIEW_COMPARISON_WIDTH_PX } from '@/constants/preview'
 import { reviewProgressFraction, reviewProgressTaskDetail, REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
@@ -68,9 +68,9 @@ const shortcutSheetOpen = ref(false)
 const constellation = ref<InstanceType<typeof GcReviewConstellation> | null>(null)
 const providerReview = ref<InstanceType<typeof GcProviderReview> | null>(null)
 const detailPane = ref<InstanceType<typeof GcReviewDetailPane> | null>(null)
-const previewPane = ref<InstanceType<typeof GcPreviewPanel> | null>(null)
+const previewPane = ref<InstanceType<typeof GcPreviewComparisonPanel> | null>(null)
 const previewOpen = ref(false)
-const previewWidth = ref(PREVIEW_PANEL_DEFAULT_WIDTH_PX)
+const previewWidth = PREVIEW_COMPARISON_WIDTH_PX
 const previewReturnFocus = ref<HTMLElement | null>(null)
 const showAnalysis = computed(() => analysis.active.analysis !== null)
 const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
@@ -696,16 +696,16 @@ watch(mode, (next) => {
             @request-ordinal="requestStack"
             @select-stack="selectStack"
           />
-          <GcPreviewPanel
+          <GcPreviewComparisonPanel
             v-if="previewOpen"
             ref="previewPane"
+            :key="providerTab.id"
             :tab-id="providerTab.id"
             :repository-path="drafts.records[providerTab.id]?.repoPath ?? null"
             :pull-request-id="drafts.records[providerTab.id]?.pullRequestId ?? null"
-            :revision="record.detail.request.headOid"
-            :width="previewWidth"
+            :base-revision="record.detail.request.baseOid"
+            :head-revision="record.detail.request.headOid"
             @close="closePreview"
-            @resize="previewWidth = $event"
           />
         </div>
       </template>

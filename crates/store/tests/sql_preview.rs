@@ -468,3 +468,34 @@ fn revised_pull_request_head_refuses_old_preview_revision() {
     store::upsert_pull_request(&mut connection, &advanced).expect("new head");
     assert!(store.begin_preview_session_for_pull_request(identity).expect("stale check").is_none());
 }
+
+#[test]
+fn current_base_opens_independently_and_removed_base_is_refused() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("aa"));
+    let mut pull = pull_request(&seeded_oid("aa"));
+    pull.base_oid = Some(seeded_oid("bb"));
+    pull.fetched_at += 1;
+    store::upsert_pull_request(&mut connection, &pull).expect("base revision");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut base = identity(
+        "directory:1:2",
+        &PROVIDER_REPOSITORY_ID_SEED
+            .repeat(store::RECORD_ID_LENGTH / PROVIDER_REPOSITORY_ID_SEED.len()),
+        &PULL_REQUEST_ID_SEED.repeat(store::RECORD_ID_LENGTH / PULL_REQUEST_ID_SEED.len()),
+    );
+    base.revision = seeded_oid("bb").as_str().to_owned();
+    let head = PreviewIdentity { revision: seeded_oid("aa").as_str().to_owned(), ..base.clone() };
+    let base_session = store.begin_preview_session_for_pull_request(base.clone()).expect("base");
+    let head_session = store.begin_preview_session_for_pull_request(head).expect("head");
+    assert!(base_session.is_some());
+    assert!(head_session.is_some());
+    let mut connection = open_in(directory.path());
+    pull.base_oid = None;
+    pull.fetched_at += 1;
+    store::upsert_pull_request(&mut connection, &pull).expect("removed base");
+    drop(connection);
+    assert!(store.begin_preview_session_for_pull_request(base).expect("stale base").is_none());
+}

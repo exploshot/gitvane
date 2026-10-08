@@ -59,7 +59,9 @@ describe('GcPreviewPanel', () => {
   it('disables browser execution when the configuration does not support it', () => {
     preview.records.review = { key: 'review', revision: REVISION, identity: null, session: null,
       staleRevision: null, unavailable: null, error: null, loading: false, starting: false, stopping: false,
-      settings: { localAuthorization: { proposalSha256: 'digest' }, proposal: { capabilities: { browser: false }, image: 'image', toolchain: 'toolchain', projectRoot: '.' } } }
+      settings: { localAuthorization: { proposalSha256: 'digest' }, proposal: { capabilities: { browser: false },
+        image: 'image', toolchain: 'toolchain', projectRoot: '.', install: { executable: 'npm', args: ['ci'] },
+        start: { executable: 'npm', args: ['run'] }, readiness: { port: 3000, route: '/health' }, requirements: [] } } }
     const wrapper = mount(GcPreviewPanel, { props })
     expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.unsupported)
     expect(wrapper.get('[data-ui="preview.start"]').attributes('disabled')).toBeDefined()
@@ -196,5 +198,33 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.browserUnavailable)
     expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeDefined()
     expect(preview.refresh).toHaveBeenCalledWith(props.tabId)
+  })
+
+  it('shows an explicit absent route without changing the exact session revision', async () => {
+    runningSession()
+    measuredSurface()
+    browser.navigatePreview.mockResolvedValueOnce('absent')
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    await wrapper.get(`input[aria-label="${PREVIEW_COPY.route}"]`).setValue('/removed')
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.route-absent"]').text()).toBe(PREVIEW_COPY.routeAbsent('/removed'))
+    expect(browser.navigatePreview).toHaveBeenCalledWith(expect.stringContaining(REVISION),
+      { route: { path: '/removed' } })
+  })
+
+  it('discards a late route result after the preview revision changes', async () => {
+    runningSession()
+    measuredSurface()
+    let finish: ((result: string) => void) | undefined
+    browser.navigatePreview.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve }))
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.openRoute}"]`).trigger('click')
+    await wrapper.setProps({ revision: 'b'.repeat(OID_LENGTH) })
+    finish?.('absent')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="preview.route-absent"]').exists()).toBe(false)
   })
 })

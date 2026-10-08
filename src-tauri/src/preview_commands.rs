@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use shared_types::preview::{
     PreviewConnection, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
-    PreviewPhase, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome,
-    PreviewSettingsOutcome, PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
+    PreviewPhase, PreviewProposalLayer, PreviewRouteAvailability, PreviewSession,
+    PreviewSessionOutcome, PreviewSettingsOutcome, PreviewStartOutcome, PreviewUnavailable,
+    StartPreviewRequest, validate_preview_route,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use specta::Type;
@@ -44,12 +45,13 @@ pub struct PreviewBounds {
     pub height: f64,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Type)]
+#[derive(Debug, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum PreviewNavigation {
     Back,
     Forward,
     Reload,
+    Route { path: String },
 }
 
 pub struct PreviewWebviews {
@@ -113,6 +115,16 @@ pub fn preview_navigation_allowed(endpoint: &tauri::Url, requested: &tauri::Url)
         && requested.port() == endpoint.port()
         && requested.username().is_empty()
         && requested.password().is_none()
+}
+
+pub fn preview_route_url(endpoint: &tauri::Url, path: &str) -> Result<tauri::Url, IpcError> {
+    validate_preview_route(path).map_err(|_| refused())?;
+    let mut requested = endpoint.clone();
+    requested.set_path(path);
+    if !preview_navigation_allowed(endpoint, &requested) {
+        return Err(refused());
+    }
+    Ok(requested)
 }
 
 pub fn clamp_preview_bounds(
@@ -314,11 +326,28 @@ pub async fn navigate_preview(
     direction: PreviewNavigation,
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
-) -> Result<(), IpcError> {
+) -> Result<PreviewRouteAvailability, IpcError> {
     let key = preview_session_key(&session_id)?;
-    if let Err(error) = live_endpoint(&key, &service) {
-        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key)?;
-        return Err(error);
+    let endpoint = match live_endpoint(&key, &service) {
+        Ok(endpoint) => endpoint,
+        Err(error) => {
+            close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key)?;
+            return Err(error);
+        }
+    };
+    if let PreviewNavigation::Route { path } = &direction {
+        let requested = preview_route_url(&endpoint, path)?;
+        let availability = providers::preview_route::probe_preview_route(requested.as_str()).await;
+        if availability != PreviewRouteAvailability::Available {
+            return Ok(availability);
+        }
+        if live_endpoint(&key, &service)? != endpoint {
+            return Err(refused());
+        }
+        let state = webviews.inner.lock().map_err(|_| failed())?;
+        let entry = state.open.get(&key).ok_or_else(refused)?;
+        entry.webview.navigate(requested).map_err(|_| failed())?;
+        return Ok(availability);
     }
     let state = webviews.inner.lock().map_err(|_| failed())?;
     let entry = state.open.get(&key).ok_or_else(refused)?;
@@ -326,8 +355,10 @@ pub async fn navigate_preview(
         PreviewNavigation::Back => entry.webview.eval(PREVIEW_HISTORY_BACK),
         PreviewNavigation::Forward => entry.webview.eval(PREVIEW_HISTORY_FORWARD),
         PreviewNavigation::Reload => entry.webview.reload(),
+        PreviewNavigation::Route { .. } => return Err(refused()),
     }
-    .map_err(|_| failed())
+    .map_err(|_| failed())?;
+    Ok(PreviewRouteAvailability::Unknown)
 }
 
 #[tauri::command]

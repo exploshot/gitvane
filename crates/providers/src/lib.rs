@@ -20,6 +20,7 @@ pub mod model_lanes;
 pub mod model_provider_status;
 pub mod model_tooling;
 pub mod oauth;
+pub mod preview_route;
 pub mod provider_issues;
 mod provider_link;
 pub mod pull_request_start;

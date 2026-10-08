@@ -44,6 +44,8 @@ const PREVIEW_TEST_INTERIM_STATUS: u16 = 100;
 const PREVIEW_TEST_EARLY_HINTS_STATUS: u16 = 103;
 const PREVIEW_TEST_CHUNKED_BODY: &[u8] = b"4\r\nWiki\r\n0\r\nX-Preview: yes\r\n\r\n";
 const PREVIEW_TEST_DELAYED_BODY: Duration = Duration::from_millis(300);
+const PREVIEW_TEST_IDLE_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const PREVIEW_TEST_IDLE_HANGUP_GRACE: Duration = Duration::from_millis(200);
 const PREVIEW_TEST_GUEST_PORT: u16 = 3000;
 const PREVIEW_TEST_OK_STATUS: u16 = 200;
 
@@ -703,10 +705,13 @@ impl BackendDriver for PreviewChunkedDriver {
 
 struct PreviewActivityDriver {
     active_guest: Arc<Mutex<Option<std::os::unix::net::UnixStream>>>,
+    idle_closed: Arc<AtomicUsize>,
 }
 
 struct PreviewUnavailableDriver {
     unavailable: Arc<AtomicBool>,
+    fail_write: Arc<AtomicBool>,
+    fail_response: Arc<AtomicBool>,
     guests: Arc<Mutex<Vec<std::os::unix::net::UnixStream>>>,
     attempts: Arc<AtomicUsize>,
 }
@@ -729,9 +734,17 @@ impl BackendDriver for PreviewUnavailableDriver {
             });
         }
         let (host, mut guest) = std::os::unix::net::UnixStream::pair().expect("guest pair");
+        if self.fail_write.load(Ordering::Acquire) {
+            drop(guest);
+            return Ok(Box::new(host));
+        }
         let guests = Arc::clone(&self.guests);
+        let fail_response = self.fail_response.load(Ordering::Acquire);
         std::thread::spawn(move || {
             let _head = preview_guest_head(&mut guest);
+            if fail_response {
+                return;
+            }
             guests.lock().expect("guest streams").push(guest.try_clone().expect("guest clone"));
             guest
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
@@ -755,6 +768,7 @@ impl BackendDriver for PreviewActivityDriver {
     fn connect_vsock(&self, _port: u32) -> shared_errors::Result<Box<dyn VmStream>> {
         let (host, mut guest) = std::os::unix::net::UnixStream::pair().expect("guest pair");
         let active_guest = Arc::clone(&self.active_guest);
+        let idle_closed = Arc::clone(&self.idle_closed);
         std::thread::spawn(move || {
             let head = preview_guest_head(&mut guest);
             if head.starts_with("GET /active ") {
@@ -769,6 +783,7 @@ impl BackendDriver for PreviewActivityDriver {
                     .expect("idle response head");
                 let mut byte = [0];
                 while guest.read(&mut byte).is_ok_and(|read| read > 0) {}
+                idle_closed.fetch_add(1, Ordering::AcqRel);
             } else {
                 guest
                     .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
@@ -1012,15 +1027,19 @@ fn preview_forwarding_releases_idle_stream_slots_and_stops_promptly() {
     assert!(started.elapsed() < PREVIEW_TEST_STOP_TIMEOUT);
     drop(client);
     preview_forwarding_keeps_active_stream_when_evicting_idle_slot();
-    preview_forwarding_keeps_streams_when_replacement_guest_connect_fails();
+    preview_forwarding_keeps_streams_when_replacement_guest_fails();
 }
 
-fn preview_forwarding_keeps_streams_when_replacement_guest_connect_fails() {
+fn preview_forwarding_keeps_streams_when_replacement_guest_fails() {
     let unavailable = Arc::new(AtomicBool::new(false));
+    let fail_write = Arc::new(AtomicBool::new(false));
+    let fail_response = Arc::new(AtomicBool::new(false));
     let guests = Arc::new(Mutex::new(Vec::new()));
     let attempts = Arc::new(AtomicUsize::new(0));
     let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewUnavailableDriver {
         unavailable: Arc::clone(&unavailable),
+        fail_write: Arc::clone(&fail_write),
+        fail_response: Arc::clone(&fail_response),
         guests: Arc::clone(&guests),
         attempts: Arc::clone(&attempts),
     })));
@@ -1039,22 +1058,93 @@ fn preview_forwarding_keeps_streams_when_replacement_guest_connect_fails() {
         assert!(response.starts_with(b"HTTP/1.1 200"));
         clients.push(client);
     }
+    assert!(!clients.is_empty());
     assert_eq!(clients.len(), PREVIEW_TEST_MAX_CONNECTIONS);
     unavailable.store(true, Ordering::Release);
     let failed = preview_request(address, "/replacement", &cookie);
     assert_eq!(attempts.load(Ordering::Acquire), clients.len() + 1);
+    assert!(failed.starts_with(b"HTTP/1.1 502"));
+    assert_preview_existing_streams_alive(&mut clients, &guests);
+
+    unavailable.store(false, Ordering::Release);
+    fail_write.store(true, Ordering::Release);
+    let attempts_before = attempts.load(Ordering::Acquire);
+    let failed_write = preview_request(address, "/replacement", &cookie);
+    assert!(failed_write.starts_with(b"HTTP/1.1 502"));
+    assert!(attempts.load(Ordering::Acquire) > attempts_before);
+    assert_preview_existing_streams_alive(&mut clients, &guests);
+
+    fail_write.store(false, Ordering::Release);
+    fail_response.store(true, Ordering::Release);
+    let attempts_before = attempts.load(Ordering::Acquire);
+    let failed_after_connect = preview_request(address, "/replacement", &cookie);
+    assert!(failed_after_connect.starts_with(b"HTTP/1.1 502"));
+    assert!(attempts.load(Ordering::Acquire) > attempts_before);
+    assert_preview_existing_streams_alive(&mut clients, &guests);
+}
+
+fn assert_preview_existing_streams_alive(
+    clients: &mut [TcpStream],
+    guests: &Mutex<Vec<std::os::unix::net::UnixStream>>,
+) {
+    assert!(!clients.is_empty());
     let mut streams = guests.lock().expect("guest streams");
+    assert!(!streams.is_empty());
     assert_eq!(streams.len(), clients.len());
     for guest in streams.iter_mut() {
         guest.write_all(b"x").expect("existing guest stream remains writable");
     }
     drop(streams);
-    for client in &mut clients {
+    for client in clients.iter_mut() {
         let mut byte = [0];
         client.read_exact(&mut byte).expect("existing stream remains readable");
         assert_eq!(byte, *b"x");
     }
-    assert!(failed.starts_with(b"HTTP/1.1 502"));
+}
+
+#[test]
+fn preview_forwarding_releases_fully_closed_client_with_idle_guest() {
+    let idle_closed = Arc::new(AtomicUsize::new(0));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewActivityDriver {
+        active_guest: Arc::new(Mutex::new(None)),
+        idle_closed: Arc::clone(&idle_closed),
+    })));
+    let forwarder = PreviewForwarder::start(backend, PREVIEW_TEST_GUEST_PORT).expect("forwarder");
+    let address: SocketAddr =
+        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
+    let route = forwarder.bootstrap_url().expect("bootstrap URL");
+    let cookie = preview_cookie(&preview_request(
+        address,
+        route.strip_prefix(&forwarder.endpoint()).expect("bootstrap route"),
+        "",
+    ));
+    let mut clients = Vec::new();
+    for _ in 0..PREVIEW_TEST_MAX_CONNECTIONS {
+        let (client, response) = preview_open_idle_response(address, &cookie);
+        assert!(response.starts_with(b"HTTP/1.1 200"));
+        clients.push(client);
+    }
+    assert!(!clients.is_empty());
+    std::thread::sleep(PREVIEW_TEST_IDLE_HANGUP_GRACE);
+    drop(clients.remove(0));
+    let deadline = std::time::Instant::now() + PREVIEW_TEST_STOP_TIMEOUT;
+    while idle_closed.load(Ordering::Acquire) == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(PREVIEW_TEST_IDLE_POLL_INTERVAL);
+    }
+    assert_eq!(idle_closed.load(Ordering::Acquire), 1);
+    std::thread::sleep(PREVIEW_TEST_IDLE_HANGUP_GRACE);
+    let (replacement, response) = preview_open_idle_response(address, &cookie);
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    for client in &mut clients {
+        client.set_nonblocking(true).expect("idle client nonblocking");
+        let mut byte = [0];
+        assert!(matches!(
+            client.peek(&mut byte),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+        ));
+    }
+    assert_eq!(idle_closed.load(Ordering::Acquire), 1);
+    drop(replacement);
 }
 
 fn preview_forwarding_finishes_chunked_request_without_client_eof() {
@@ -1094,6 +1184,7 @@ fn preview_forwarding_keeps_active_stream_when_evicting_idle_slot() {
     let active_guest = Arc::new(Mutex::new(None));
     let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewActivityDriver {
         active_guest: Arc::clone(&active_guest),
+        idle_closed: Arc::new(AtomicUsize::new(0)),
     })));
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
     let address: SocketAddr =
@@ -1189,6 +1280,8 @@ fn preview_forwarding_rejects_unsupported_request_framing() {
     let attempts = Arc::new(AtomicUsize::new(0));
     let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewUnavailableDriver {
         unavailable: Arc::new(AtomicBool::new(true)),
+        fail_write: Arc::new(AtomicBool::new(false)),
+        fail_response: Arc::new(AtomicBool::new(false)),
         guests: Arc::new(Mutex::new(Vec::new())),
         attempts: Arc::clone(&attempts),
     })));

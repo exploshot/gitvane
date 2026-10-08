@@ -6,6 +6,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use rustix::fs::{Dir, Mode, OFlags, openat};
@@ -322,33 +323,40 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             return Err(error);
         }
         let state = Arc::new(Mutex::new(PreviewTaskState::new()));
-        if let Err(error) = launch_tasks(&backend, &id, install, start, max_processes, &state) {
-            if backend.stop(DEFAULT_STOP_GRACE).is_err() {
-                let residue = vec![
-                    TeardownResidue { kind: ResidueKind::VmProcess, identifier: id.to_string() },
-                    TeardownResidue {
-                        kind: ResidueKind::Mount,
-                        identifier: share.display().to_string(),
-                    },
-                    TeardownResidue {
-                        kind: ResidueKind::Overlay,
-                        identifier: scratch.scratch_path().display().to_string(),
-                    },
-                ];
-                return Err(Error::MicroVmTeardown { session_id: id, residue });
+        let reader = match launch_tasks(&backend, &id, install, start, max_processes, &state) {
+            Ok(reader) => reader,
+            Err(error) => {
+                if backend.stop(DEFAULT_STOP_GRACE).is_err() {
+                    let residue = vec![
+                        TeardownResidue {
+                            kind: ResidueKind::VmProcess,
+                            identifier: id.to_string(),
+                        },
+                        TeardownResidue {
+                            kind: ResidueKind::Mount,
+                            identifier: share.display().to_string(),
+                        },
+                        TeardownResidue {
+                            kind: ResidueKind::Overlay,
+                            identifier: scratch.scratch_path().display().to_string(),
+                        },
+                    ];
+                    return Err(Error::MicroVmTeardown { session_id: id, residue });
+                }
+                let residue = scratch.discard()?;
+                if !residue.is_empty() {
+                    return Err(Error::MicroVmTeardown { session_id: id, residue });
+                }
+                return Err(error);
             }
-            let residue = scratch.discard()?;
-            if !residue.is_empty() {
-                return Err(Error::MicroVmTeardown { session_id: id, residue });
-            }
-            return Err(error);
-        }
+        };
         Ok(Arc::new(MicroVmPreviewGuest {
             id,
             backend,
             scratch: Mutex::new(Some(scratch)),
             share: Mutex::new(Some(share)),
             state,
+            reader: Mutex::new(Some(reader)),
         }))
     }
 }
@@ -379,6 +387,7 @@ struct MicroVmPreviewGuest {
     scratch: Mutex<Option<ScratchLayer>>,
     share: Mutex<Option<PathBuf>>,
     state: Arc<Mutex<PreviewTaskState>>,
+    reader: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl PreviewGuest for MicroVmPreviewGuest {
@@ -386,6 +395,15 @@ impl PreviewGuest for MicroVmPreviewGuest {
         if self.backend.stop(DEFAULT_STOP_GRACE).is_err() {
             return PreviewGuestStop::Residue { guest_running: true };
         }
+        let Ok(mut reader) = self.reader.lock() else {
+            return PreviewGuestStop::Residue { guest_running: false };
+        };
+        if let Some(handle) = reader.take() {
+            if handle.join().is_err() {
+                return PreviewGuestStop::Residue { guest_running: false };
+            }
+        }
+        drop(reader);
         let Ok(mut scratch) = self.scratch.lock() else {
             return PreviewGuestStop::Residue { guest_running: false };
         };
@@ -443,7 +461,7 @@ fn launch_tasks(
     start: &PreviewCommand,
     max_processes: u16,
     state: &Arc<Mutex<PreviewTaskState>>,
-) -> Result<()> {
+) -> Result<JoinHandle<()>> {
     let install_task = task(install, max_processes)?;
     let mut install_stream = connect_worker_stream(backend, id)?;
     write_request(&mut install_stream, &install_task)?;
@@ -474,7 +492,7 @@ fn launch_tasks(
     let mut protocol = GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES)?;
     protocol.acknowledge(&mut start_stream)?;
     let reader_state = Arc::clone(state);
-    let _reader = std::thread::Builder::new()
+    let reader = std::thread::Builder::new()
         .name("gitvane-preview-output".to_owned())
         .spawn(move || {
             let deadline = Instant::now() + TASK_RUNTIME + FRAME_DRAIN;
@@ -514,7 +532,7 @@ fn launch_tasks(
             stage: MicroVmStage::Stream,
             session_id: id.clone(),
         })?;
-    Ok(())
+    Ok(reader)
 }
 
 fn task(command: &PreviewCommand, max_processes: u16) -> Result<GuestTask> {

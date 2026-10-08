@@ -188,24 +188,31 @@ impl PreviewService {
     ) -> std::result::Result<BTreeMap<PreviewIdentity, PreviewUnavailable>, PreviewUnavailable>
     {
         let vms = store.list_preview_recovery_vms().map_err(|_| PreviewUnavailable::Storage)?;
+        let mut unavailable = BTreeMap::new();
         for vm in vms {
-            let session_id = MicroVmSessionId::try_from(vm.session_id)
-                .map_err(|_| PreviewUnavailable::Workspace)?;
-            agents::microvm::preview::recover_preview_vm(&PreviewVmOwnership {
-                session_id,
-                share_path: PathBuf::from(vm.share_path),
-                scratch_path: PathBuf::from(vm.scratch_path),
-                process_identity: vm.process_identity,
-                launched: true,
-            })
-            .map_err(|_| PreviewUnavailable::Workspace)?;
-            store
-                .clear_preview_vm(vm.identity, vm.generation)
-                .map_err(|_| PreviewUnavailable::Storage)?;
+            let recovery = MicroVmSessionId::try_from(vm.session_id)
+                .map_err(|_| PreviewUnavailable::Workspace)
+                .and_then(|session_id| {
+                    agents::microvm::preview::recover_preview_vm(&PreviewVmOwnership {
+                        session_id,
+                        share_path: PathBuf::from(vm.share_path),
+                        scratch_path: PathBuf::from(vm.scratch_path),
+                        process_identity: vm.process_identity,
+                        launched: true,
+                    })
+                    .map_err(|_| PreviewUnavailable::Workspace)
+                })
+                .and_then(|()| {
+                    store
+                        .clear_preview_vm(vm.identity.clone(), vm.generation)
+                        .map_err(|_| PreviewUnavailable::Storage)
+                });
+            if let Err(reason) = recovery {
+                unavailable.insert(vm.identity, reason);
+            }
         }
         let workspaces =
             store.list_preview_recovery_workspaces().map_err(|_| PreviewUnavailable::Storage)?;
-        let mut unavailable = BTreeMap::new();
         for workspace in workspaces {
             let recovery = git_engine::recover_local_check_worktree(
                 Path::new(&workspace.common_path),
@@ -219,17 +226,25 @@ impl PreviewService {
                     .map_err(|_| PreviewUnavailable::Storage)
             });
             if let Err(reason) = recovery {
-                unavailable.insert(workspace.identity, reason);
+                unavailable.entry(workspace.identity).or_insert(reason);
             }
         }
         let snapshots =
             store.list_preview_recovery_snapshots().map_err(|_| PreviewUnavailable::Storage)?;
         for snapshot in snapshots {
-            git_engine::recover_preview_snapshot(Path::new(&snapshot.path))
-                .map_err(|_| PreviewUnavailable::Workspace)?;
-            store
-                .complete_preview_snapshot_recovery(snapshot.identity, snapshot.generation)
-                .map_err(|_| PreviewUnavailable::Storage)?;
+            let recovery = git_engine::recover_preview_snapshot(Path::new(&snapshot.path))
+                .map_err(|_| PreviewUnavailable::Workspace)
+                .and_then(|()| {
+                    store
+                        .complete_preview_snapshot_recovery(
+                            snapshot.identity.clone(),
+                            snapshot.generation,
+                        )
+                        .map_err(|_| PreviewUnavailable::Storage)
+                });
+            if let Err(reason) = recovery {
+                unavailable.entry(snapshot.identity).or_insert(reason);
+            }
         }
         store.recover_preview_sessions().map_err(|_| PreviewUnavailable::Storage)?;
         Ok(unavailable)
@@ -930,23 +945,10 @@ impl PreviewService {
             PreviewWorkspace::Live { snapshot, guest, .. } => (snapshot, guest),
             _ => return Err(state_error()),
         };
-        let log_failed = match guest.logs() {
-            Ok(chunks) => match self.logs.lock() {
-                Ok(mut logs) if !logs.is_empty() => {
-                    let capacity = PREVIEW_LOG_CAPACITY_BYTES / logs.len();
-                    match logs.get_mut(&identity) {
-                        Some(buffer) => {
-                            chunks.iter().any(|chunk| buffer.push(chunk, capacity).is_err())
-                        }
-                        None => true,
-                    }
-                }
-                Ok(_) => true,
-                Err(_) => true,
-            },
-            Err(_) => true,
-        };
+        let first_log_failed = self.drain_guest_logs(&identity, &guest);
         let stopped = guest.stop();
+        let final_log_failed = self.drain_guest_logs(&identity, &guest);
+        let log_failed = first_log_failed || final_log_failed;
         if let PreviewGuestStop::Residue { guest_running } = stopped {
             live.insert(
                 identity.clone(),
@@ -993,6 +995,25 @@ impl PreviewService {
         settled.snapshot_residue = Some(cleanup_failed);
         self.attach_logs(&identity, &mut settled)?;
         Ok(PreviewSessionOutcome::Session(settled))
+    }
+
+    fn drain_guest_logs(&self, identity: &PreviewIdentity, guest: &Arc<dyn PreviewGuest>) -> bool {
+        match guest.logs() {
+            Ok(chunks) => match self.logs.lock() {
+                Ok(mut logs) if !logs.is_empty() => {
+                    let capacity = PREVIEW_LOG_CAPACITY_BYTES / logs.len();
+                    match logs.get_mut(identity) {
+                        Some(buffer) => {
+                            chunks.iter().any(|chunk| buffer.push(chunk, capacity).is_err())
+                        }
+                        None => true,
+                    }
+                }
+                Ok(_) => true,
+                Err(_) => true,
+            },
+            Err(_) => true,
+        }
     }
 
     fn attach_logs(&self, identity: &PreviewIdentity, session: &mut PreviewSession) -> Result<()> {

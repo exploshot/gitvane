@@ -27,6 +27,8 @@ const REGISTRATION_REFUSED: &str = "registration refused";
 const MONITOR_TEST_DEADLINE: Duration = Duration::from_secs(3);
 const LOG_OVERFLOW_BYTES: usize = 17;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+const STOP_QUEUED_OUTPUT: &[u8] = b"queued preview output";
+const STOP_FINAL_OUTPUT: &[u8] = b"final preview output";
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");
@@ -696,6 +698,63 @@ fn missing_snapshot_on_restart_is_cleanly_recovered() {
 }
 
 #[test]
+fn invalid_snapshot_recovery_keeps_ownership_without_blocking_healthy_session() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let invalid_identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+    };
+    let healthy_identity = PreviewIdentity {
+        pull_request_id: "33333333333333333333333333333333".to_owned(),
+        ..invalid_identity.clone()
+    };
+    let invalid_session = begin_authorized_session(&store, invalid_identity.clone());
+    let healthy_session = begin_authorized_session(&store, healthy_identity.clone());
+    store
+        .record_preview_snapshot(
+            invalid_identity.clone(),
+            invalid_session.generation,
+            data.path().join("outside-snapshot-root").to_str().expect("path").to_owned(),
+        )
+        .expect("record invalid snapshot");
+    let healthy_path = std::env::temp_dir()
+        .canonicalize()
+        .expect("temporary root")
+        .join(git_engine::PREVIEW_SNAPSHOT_ROOT)
+        .join(format!(
+            "revision-{}",
+            shared_types::AgentRunId::generate().expect("unique name").to_hex()
+        ));
+    store
+        .record_preview_snapshot(
+            healthy_identity.clone(),
+            healthy_session.generation,
+            healthy_path.to_str().expect("path").to_owned(),
+        )
+        .expect("record healthy snapshot");
+
+    let service = PreviewService::new(Arc::clone(&store));
+    assert_eq!(
+        service.session(invalid_identity.clone()).expect("invalid outcome"),
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace)
+    );
+    assert_eq!(
+        service.session(healthy_identity).expect("healthy outcome"),
+        PreviewSessionOutcome::Session(PreviewSession {
+            phase: PreviewPhase::Stopped,
+            stop_reason: Some(PreviewStopReason::Restarted),
+            ..healthy_session
+        })
+    );
+    let pending = store.list_preview_recovery_snapshots().expect("pending snapshots");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].identity, invalid_identity);
+}
+
+#[test]
 fn failed_preview_without_cleanup_error_keeps_its_failure_state() {
     let data = tempfile::tempdir().expect("app data");
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
@@ -866,6 +925,7 @@ struct FakeGuestState {
     guest_running_on_refusal: bool,
     exited: bool,
     logs: Vec<Vec<u8>>,
+    logs_on_stop: Vec<Vec<u8>>,
 }
 
 struct FakeGuest {
@@ -881,6 +941,7 @@ impl FakeGuest {
                 guest_running_on_refusal: true,
                 exited: false,
                 logs: Vec::new(),
+                logs_on_stop: Vec::new(),
             }),
         }
     }
@@ -890,6 +951,8 @@ impl PreviewGuest for FakeGuest {
     fn stop(&self) -> PreviewGuestStop {
         let mut state = self.state.lock().expect("guest state");
         state.stopped += 1;
+        let final_logs = std::mem::take(&mut state.logs_on_stop);
+        state.logs.extend(final_logs);
         if state.refuse_stop {
             PreviewGuestStop::Residue { guest_running: state.guest_running_on_refusal }
         } else {
@@ -1263,6 +1326,26 @@ async fn explicit_preview_stop_drains_queued_guest_logs() {
 }
 
 #[tokio::test]
+async fn explicit_preview_stop_drains_output_arriving_during_guest_stop() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (fixture, generation) =
+        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    {
+        let mut guest = launcher.guest.state.lock().expect("guest");
+        guest.logs.push(STOP_QUEUED_OUTPUT.to_vec());
+        guest.logs_on_stop.push(STOP_FINAL_OUTPUT.to_vec());
+    }
+    let PreviewSessionOutcome::Session(stopped) =
+        fixture.service.stop(fixture.identity, generation).expect("stop")
+    else {
+        panic!("stop unavailable");
+    };
+    assert_eq!(stopped.phase, PreviewPhase::Stopped);
+    assert_eq!(stopped.logs, [STOP_QUEUED_OUTPUT, STOP_FINAL_OUTPUT].concat());
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
+}
+
+#[tokio::test]
 async fn completed_preview_logs_are_evicted_and_active_logs_share_budget() {
     let launcher = Arc::new(FakeLauncher::new());
     let (fixture, generation) =
@@ -1423,6 +1506,94 @@ fn startup_reconciles_registered_vm_share_before_preview_session() {
         panic!("recovered session unavailable");
     };
     assert_eq!(recovered.phase, PreviewPhase::Stopped);
+}
+
+#[test]
+fn failed_vm_recovery_keeps_ownership_without_blocking_healthy_session() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let missing_identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+    };
+    let healthy_identity = PreviewIdentity {
+        pull_request_id: "33333333333333333333333333333333".to_owned(),
+        ..missing_identity.clone()
+    };
+    let missing_session = begin_authorized_session(&store, missing_identity.clone());
+    let healthy_session = begin_authorized_session(&store, healthy_identity.clone());
+    for session in [&missing_session, &healthy_session] {
+        store
+            .advance_preview_session(
+                session.identity.clone(),
+                session.generation,
+                PreviewPhase::Starting,
+                None,
+                None,
+                false,
+            )
+            .expect("starting");
+    }
+    let missing_root = data.path().join("missing-scratch");
+    store
+        .record_preview_vm(
+            missing_identity.clone(),
+            missing_session.generation,
+            VM_SESSION_ID.to_owned(),
+            missing_root
+                .join(format!("gitvane-preview-{VM_SESSION_ID}"))
+                .to_str()
+                .expect("share")
+                .to_owned(),
+            missing_root
+                .join(VM_SESSION_ID)
+                .join("scratch.raw")
+                .to_str()
+                .expect("scratch")
+                .to_owned(),
+        )
+        .expect("record missing VM");
+    let healthy_root = tempfile::tempdir().expect("healthy scratch root");
+    let healthy_share = healthy_root.path().join(format!("gitvane-preview-{VM_SESSION_ID}"));
+    std::fs::create_dir(&healthy_share).expect("healthy share");
+    std::fs::set_permissions(&healthy_share, std::fs::Permissions::from_mode(0o700))
+        .expect("share permissions");
+    store
+        .record_preview_vm(
+            healthy_identity.clone(),
+            healthy_session.generation,
+            VM_SESSION_ID.to_owned(),
+            healthy_share.to_str().expect("share").to_owned(),
+            healthy_root
+                .path()
+                .join(VM_SESSION_ID)
+                .join("scratch.raw")
+                .to_str()
+                .expect("scratch")
+                .to_owned(),
+        )
+        .expect("record healthy VM");
+
+    let service = PreviewService::new(Arc::clone(&store));
+    assert_eq!(
+        service.session(missing_identity.clone()).expect("missing outcome"),
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace)
+    );
+    assert_eq!(
+        service.session(healthy_identity.clone()).expect("healthy outcome"),
+        PreviewSessionOutcome::Session(PreviewSession {
+            phase: PreviewPhase::Stopped,
+            stop_reason: Some(PreviewStopReason::Restarted),
+            cleanup_error: true,
+            ..healthy_session
+        })
+    );
+    assert!(!healthy_share.exists());
+    let pending = store.list_preview_recovery_vms().expect("ownership records");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].identity, missing_identity);
 }
 
 #[tokio::test]

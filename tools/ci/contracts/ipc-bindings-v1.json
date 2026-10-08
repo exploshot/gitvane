@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "c2fc6c8cdace5adcc672dfe090694a3248ee9e3a",
-  "commandCount": 315,
+  "baselineCommit": "b064c33bcce4387a302b33843ac918523fd31a36",
+  "commandCount": 318,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -214,6 +214,7 @@
     "apply_patch",
     "create_patch_from_commit",
     "build_rebase_plan",
+    "get_rebase_availability",
     "parse_rebase_plan",
     "execute_rebase_plan",
     "continue_rebase_plan",
@@ -321,6 +322,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 227542,
-  "sha256": "3bbdbb4468b1e490137f29788a542408464f86335b2be469084922f9bbd267e2"
+  "byteLength": 230212,
+  "sha256": "0b34df4491dafb128042dc85eff96c760370cbb63600eedbba4affe4df9bc26a"
 }

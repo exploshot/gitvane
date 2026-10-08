@@ -2787,6 +2787,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "issue.tracker.unbind",
         "issue.tracker.browse",
         "issue.provider.browse",
+        "pr.browse",
+        "pr.start",
         "feedback.submit",
         "agent.bus.mode",
         "agent.bus.release",

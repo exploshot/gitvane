@@ -106,9 +106,19 @@ pub enum OAuthCommand {
     Availability,
     #[command(about = "Begin provider sign-in")]
     Begin {
-        #[arg(value_enum, required_unless_present = "kind_option", conflicts_with = "kind_option")]
+        #[arg(
+            value_enum,
+            required_unless_present = "kind_option",
+            conflicts_with = "kind_option",
+            help = "Provider kind to connect"
+        )]
         kind: Option<KindArg>,
-        #[arg(long = "kind", value_enum, required_unless_present = "kind")]
+        #[arg(
+            long = "kind",
+            value_enum,
+            required_unless_present = "kind",
+            help = "Provider kind to connect"
+        )]
         kind_option: Option<KindArg>,
         #[arg(long, default_value = "full", help = "Permissions requested from the provider")]
         scope: ScopeArg,

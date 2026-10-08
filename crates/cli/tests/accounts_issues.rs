@@ -39,7 +39,7 @@ use shared_types::{
 };
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
-const EXPECTED_COMMAND_LEAVES: usize = 24;
+const EXPECTED_COMMAND_LEAVES: usize = 26;
 const OVERSIZED_INLINE_ASSET_BYTES: usize = 32 * 1024 + 1;
 #[cfg(unix)]
 const SOCKET_LOCK_PERMISSIONS: u32 = 0o600;

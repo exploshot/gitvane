@@ -740,6 +740,17 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
         sentinels.iter().map(|path| fs::symlink_metadata(path).unwrap().ino()).collect();
     assert_eq!(original_inodes.len(), 2);
     assert!(!home.join(".gitvane").exists());
+    let launch_runtime_base =
+        PathBuf::from(format!("/tmp/gv-{}", rustix::process::geteuid().as_raw()));
+    let state_before_launch =
+        fs::symlink_metadata(launch_runtime_base.join("gitvane-data/state.sqlite3")).ok();
+    let runtimes_before_launch: BTreeSet<_> = match fs::read_dir(&launch_runtime_base) {
+        Ok(entries) => entries.map(|entry| entry.unwrap().file_name()).collect(),
+        Err(error) => {
+            assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+            BTreeSet::new()
+        }
+    };
     let repository = git2::Repository::init(root.join("repository")).unwrap();
     fs::write(root.join("repository/tracked"), b"automatic native coordinator fixture").unwrap();
     let mut index = repository.index().unwrap();
@@ -878,7 +889,17 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
     assert!(!runtime.exists());
     assert!(!local.parent().unwrap().exists());
     assert!(runtime_base.is_dir());
-    assert!(runtime_base.join("gitvane-data/state.sqlite3").is_file());
+    let state_after_shutdown =
+        fs::symlink_metadata(runtime_base.join("gitvane-data/state.sqlite3")).unwrap();
+    assert!(state_after_shutdown.is_file());
+    match state_before_launch {
+        None => assert_ne!(state_after_shutdown.len(), 0),
+        Some(before) => assert_eq!(state_after_shutdown.uid(), before.uid()),
+    }
+    let runtimes_after_shutdown: BTreeSet<_> =
+        fs::read_dir(&runtime_base).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert!(runtimes_after_shutdown.is_superset(&runtimes_before_launch));
+    assert!(!runtimes_after_shutdown.contains(runtime.file_name().unwrap()));
     assert_eq!(fs::symlink_metadata(&installed).unwrap().ino(), installed_inode);
     assert_eq!(format!("{:x}", Sha256::digest(fs::read(&installed).unwrap())), digest);
     assert_eq!(fs::read(bundle.join("gitvane-daemon")).unwrap(), image);

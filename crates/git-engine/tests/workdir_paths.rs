@@ -1,4 +1,5 @@
 use crate::common;
+use crate::git_directory_case::{CaseSensitivity, path_is_within_directory};
 
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -6,11 +7,6 @@ use std::path::{Path, PathBuf};
 use common::{commit_all, scratch_repo_path, write_file};
 use git2::Repository;
 use shared_errors::Error;
-
-#[path = "../src/git_directory_case.rs"]
-mod git_directory_case;
-
-use git_directory_case::{CaseSensitivity, path_is_within_directory};
 
 const TRACKED_FILE: &str = "tracked.txt";
 const TRACKED_CONTENT: &str = "hello\n";

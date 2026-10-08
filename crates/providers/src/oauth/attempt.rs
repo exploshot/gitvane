@@ -652,16 +652,14 @@ impl SignInRegistry {
             biased;
             outcome = &mut callback => outcome,
             result = launched => {
-                if result.is_err() {
-                    if attempt.pending.lock().await.take().is_some() {
-                        attempt
-                            .finish(
-                                ProviderSignInState::Failed,
-                                Some(failure(ProviderSignInErrorCode::BrowserLaunchFailed)),
-                            )
-                            .await;
-                        return Ok(());
-                    }
+                if result.is_err() && attempt.pending.lock().await.take().is_some() {
+                    attempt
+                        .finish(
+                            ProviderSignInState::Failed,
+                            Some(failure(ProviderSignInErrorCode::BrowserLaunchFailed)),
+                        )
+                        .await;
+                    return Ok(());
                 }
                 callback.await
             }

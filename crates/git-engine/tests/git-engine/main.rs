@@ -294,6 +294,9 @@ mod tags;
 #[path = "../transport_tls.rs"]
 mod transport_tls;
 #[allow(dead_code)]
+#[path = "../../src/git_directory_case.rs"]
+mod git_directory_case;
+#[allow(dead_code)]
 #[path = "../../src/validation.rs"]
 mod validation;
 #[path = "../watch_paths_recovery_roots.rs"]

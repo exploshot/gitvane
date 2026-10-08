@@ -2571,7 +2571,10 @@ async fn a_gitlab_base_refs_response_for_another_project_is_refused() {
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let outcome = adapter.sync_pull_requests(&repo, cursor).await;
 
-    assert!(outcome.is_err());
+    let Err(Error::Validation { reason }) = &outcome else {
+        panic!("expected an identity validation error, got {outcome:?}");
+    };
+    assert!(reason.contains("repository identity changed"), "{reason}");
     transport.assert_exhausted(2);
 }
 

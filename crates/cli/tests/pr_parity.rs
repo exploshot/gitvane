@@ -29,6 +29,7 @@ use providers::contract::identity::{
     RepositoryIdentity, RepositoryLocator,
 };
 use providers::contract::time::Timestamp;
+use providers::token_scope::TokenWriteAccess;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{Page, PageCursor};
 use serde_json::Value;
@@ -97,6 +98,10 @@ impl ProviderCommandConnection for BrowseConnection {
 
     fn can_review(&self) -> bool {
         false
+    }
+
+    fn token_write_access<'a>(&'a self) -> ProviderFuture<'a, TokenWriteAccess> {
+        Box::pin(async { Ok(TokenWriteAccess::Granted) })
     }
 
     fn repository<'a>(

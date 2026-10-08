@@ -3,6 +3,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use providers::contract::{capability::CapabilityOutcome, dto as domain, identity};
+use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
     origin::InstanceOrigin,
     pagination::{Page, PageCursor},
@@ -14,6 +15,7 @@ pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> +
 const PROFILE_IDENTITY_CHANGED: &str = "Provider profile identity changed";
 const TOKEN_WRITE_SCOPE_MISSING: &str =
     "Token scope: the credential cannot write (GitLab scope api is required)";
+const TOKEN_WRITE_SCOPE_UNVERIFIABLE: &str = "Token scope: this server does not expose token introspection, so write access could not be verified";
 
 pub fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope, Error> {
     store::validate_provider_profile(profile)?;
@@ -35,9 +37,7 @@ pub fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope
 pub trait ProviderCommandConnection: Send + Sync {
     fn scope(&self) -> &identity::AccountScope;
     fn can_review(&self) -> bool;
-    fn token_permits_write<'a>(&'a self) -> ProviderFuture<'a, bool> {
-        Box::pin(async { Ok(true) })
-    }
+    fn token_write_access<'a>(&'a self) -> ProviderFuture<'a, TokenWriteAccess>;
     fn repository<'a>(
         &'a self,
         locator: &'a identity::RepositoryLocator,
@@ -453,22 +453,28 @@ pub async fn get_provider_review_impl(
                 ProviderReviewAction::Approve,
                 ProviderReviewAction::RequestChanges,
             ],
-            identity::ProviderKind::GitLab => match connection.token_permits_write().await {
-                Ok(true) => match connection.approvals(&repository, number).await {
-                    Ok(CapabilityOutcome::Available(_)) => {
-                        vec![ProviderReviewAction::Comment, ProviderReviewAction::Approve]
+            identity::ProviderKind::GitLab => match connection.token_write_access().await {
+                Ok(TokenWriteAccess::Granted) => {
+                    match connection.approvals(&repository, number).await {
+                        Ok(CapabilityOutcome::Available(_)) => {
+                            vec![ProviderReviewAction::Comment, ProviderReviewAction::Approve]
+                        }
+                        Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
+                            diagnostics.push(format!("Approvals: {detail}"));
+                            vec![ProviderReviewAction::Comment]
+                        }
+                        Err(error) => {
+                            diagnostics.push(format!("Approvals: {error}"));
+                            vec![ProviderReviewAction::Comment]
+                        }
                     }
-                    Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
-                        diagnostics.push(format!("Approvals: {detail}"));
-                        vec![ProviderReviewAction::Comment]
-                    }
-                    Err(error) => {
-                        diagnostics.push(format!("Approvals: {error}"));
-                        vec![ProviderReviewAction::Comment]
-                    }
-                },
-                Ok(false) => {
+                }
+                Ok(TokenWriteAccess::ReadOnly) => {
                     diagnostics.push(TOKEN_WRITE_SCOPE_MISSING.to_owned());
+                    Vec::new()
+                }
+                Ok(TokenWriteAccess::Unverifiable) => {
+                    diagnostics.push(TOKEN_WRITE_SCOPE_UNVERIFIABLE.to_owned());
                     Vec::new()
                 }
                 Err(error) => {

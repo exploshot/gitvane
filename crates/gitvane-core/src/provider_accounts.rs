@@ -31,8 +31,8 @@ use crate::provider_adapter::{
     restore_adapter_with_transport,
 };
 use crate::provider_commands::{
-    ProviderFuture, ProviderIssueBrowserSource, ProviderIssueListSource, mapped_repository,
-    page_cursor, profile_scope, provider_issue_page, repository_identity,
+    ProviderFuture, ProviderIssueBrowserSource, ProviderIssueListSource, page_cursor,
+    profile_scope, provider_issue_page, repository_identity,
 };
 
 const ACCOUNT_TABLE: &str = "provider profiles";
@@ -504,7 +504,7 @@ impl Session {
         let credential = match (profile.oauth.as_ref(), supplied) {
             (_, Some(token)) => AdapterCredential::Supplied(token),
             (Some(_), None) => AdapterCredential::Stored { credentials, sessions: &sessions },
-            (None, None) => AdapterCredential::Token(headless_token(&profile, None, credentials)?),
+            (None, None) => AdapterCredential::Token(headless_token(&profile, credentials)?),
         };
         let restored = restore_adapter_with_transport(
             &profile,
@@ -516,9 +516,7 @@ impl Session {
     }
 
     pub async fn map(&self, full_path: &str) -> Result<ProviderRepository> {
-        let locator = identity::RepositoryLocator::parse(full_path)?;
-        let summary = self.adapter.repository(&locator).await?;
-        mapped_repository(&self.adapter.scope().id(), &locator, summary)
+        self.adapter.mapped_repository_within_token_scope(full_path).await
     }
 
     pub async fn issue(
@@ -554,7 +552,7 @@ impl ProviderIssueBrowserSource for Session {
     {
         Box::pin(async move {
             let identity = repository_identity(self.adapter.scope(), repository)?;
-            let mapped = self.adapter.repository(identity.locator()).await?;
+            let mapped = self.adapter.repository_within_token_scope(identity.locator()).await?;
             Ok((self.adapter.scope().clone(), mapped))
         })
     }

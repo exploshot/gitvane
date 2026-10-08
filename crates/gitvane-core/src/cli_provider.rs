@@ -294,7 +294,6 @@ impl HeadlessConnection {
             Some(supplied) => AdapterCredential::Supplied(supplied),
             None => AdapterCredential::Token(provider_adapter::headless_token(
                 profile,
-                None,
                 &OsApiCredentialStore,
             )?),
         };

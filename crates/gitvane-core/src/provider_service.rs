@@ -11,6 +11,7 @@ use providers::contract::{
 use providers::oauth::attempt::SignInCompletion;
 use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use providers::oauth::session::OAuthSession;
+use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
     HttpTransport, REPEATED_PROVIDER_PAGE, ReqwestTransport, TransportConfig,
     conditional::ValidatorCapture, pagination::PageCursor,
@@ -102,8 +103,8 @@ impl ProviderCommandConnection for Connection {
         Connection::can_review(self)
     }
 
-    fn token_permits_write<'a>(&'a self) -> ProviderFuture<'a, bool> {
-        Box::pin(self.adapter.token_permits_write())
+    fn token_write_access<'a>(&'a self) -> ProviderFuture<'a, TokenWriteAccess> {
+        Box::pin(self.adapter.token_write_access())
     }
 
     fn repository<'a>(

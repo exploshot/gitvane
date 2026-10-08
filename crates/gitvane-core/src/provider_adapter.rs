@@ -22,6 +22,7 @@ use providers::oauth::session::{
 };
 use providers::review_capture::ReviewCaptureOutcome;
 use providers::review_repository::{ReviewRepositoryCredentialSource, ReviewRepositoryIdentity};
+use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
     ApiClient, HttpTransport, ReqwestTransport, TransportConfig,
     conditional::{InboxSignalPoll, ValidatorCapture},
@@ -39,7 +40,7 @@ use shared_types::provider::{
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
 
-use crate::provider_commands::{profile_scope, repository_identity};
+use crate::provider_commands::{mapped_repository, profile_scope, repository_identity};
 use crate::pull_request_sync::{self, PullRequestPageSource};
 use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::sync_pull_requests_impl;
@@ -142,10 +143,19 @@ impl Adapter {
         }
     }
 
-    pub async fn token_permits_write(&self) -> Result<bool, Error> {
+    pub async fn mapped_repository_within_token_scope(
+        &self,
+        full_path: &str,
+    ) -> Result<ProviderRepository, Error> {
+        let locator = identity::RepositoryLocator::parse(full_path)?;
+        let summary = self.repository_within_token_scope(&locator).await?;
+        mapped_repository(&self.scope().id(), &locator, summary)
+    }
+
+    pub async fn token_write_access(&self) -> Result<TokenWriteAccess, Error> {
         match self {
-            Self::GitHub(_) => Ok(true),
-            Self::GitLab(adapter) => Ok(adapter.token_write_access().await?.permits_write()),
+            Self::GitHub(_) => Ok(TokenWriteAccess::Granted),
+            Self::GitLab(adapter) => adapter.token_write_access().await,
         }
     }
 
@@ -661,7 +671,6 @@ pub fn restore_adapter_with_transport(
 // see NGG-505
 pub fn headless_token(
     profile: &ProviderProfile,
-    supplied: Option<ApiToken>,
     credentials: &dyn ApiCredentialStore,
 ) -> Result<ApiToken, Error> {
     let scope = profile_scope(profile)?;
@@ -669,10 +678,9 @@ pub fn headless_token(
         host: scope.instance().web_origin().host().to_owned(),
         username: None,
     };
-    match (supplied, &profile.oauth) {
-        (Some(token), _) => Ok(token),
-        (None, Some(_)) => Err(missing()),
-        (None, None) => credentials.load(&scope),
+    match &profile.oauth {
+        Some(_) => Err(missing()),
+        None => credentials.load(&scope),
     }
 }
 

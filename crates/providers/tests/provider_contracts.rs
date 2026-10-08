@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
@@ -2331,17 +2332,24 @@ async fn gitlab_review_submission_process_child() {
         merge: same_project_gitlab_merge(scope.instance()),
     });
     let adapter = GitlabAdapter::new(client(scope.clone(), transport)).unwrap();
-    fs::write(review_event_path(&directory, "started", &role), "").unwrap();
-    let outcome = adapter
-        .publish_review_notes(
-            &directory,
-            &identity(&scope),
-            REVIEW_REQUEST_NUMBER,
-            HEAD,
-            vec![GitlabDraftNote::body(&role).unwrap()],
-        )
-        .await
-        .unwrap();
+    let mut submission = Box::pin(adapter.publish_review_notes(
+        &directory,
+        &identity(&scope),
+        REVIEW_REQUEST_NUMBER,
+        HEAD,
+        vec![GitlabDraftNote::body(&role).unwrap()],
+    ));
+    let mut lock_attempt_reported = false;
+    let outcome = std::future::poll_fn(|context| match submission.as_mut().poll(context) {
+        std::task::Poll::Pending if role == REVIEW_SECOND && !lock_attempt_reported => {
+            fs::write(review_event_path(&directory, "lock-attempting", &role), "").unwrap();
+            lock_attempt_reported = true;
+            std::task::Poll::Pending
+        }
+        result => result,
+    })
+    .await
+    .unwrap();
     assert!(matches!(outcome, WriteOutcome::Confirmed(())));
     assert_eq!(
         fs::read_to_string(review_event_path(&directory, "published", &role)).unwrap(),
@@ -2374,7 +2382,7 @@ fn separate_process_review_submissions_publish_only_their_own_batches() {
         .spawn()
         .unwrap();
     assert!(wait_for_review_file(
-        &review_event_path(directory.path(), "started", REVIEW_SECOND),
+        &review_event_path(directory.path(), "lock-attempting", REVIEW_SECOND),
         REVIEW_CHILD_WAIT,
     ));
     let second_checked_early = wait_for_review_file(

@@ -55,6 +55,24 @@ fn mcp_file_open_and_reveal_are_advertised_and_refuse_traversal() {
 }
 
 #[test]
+fn remote_mcp_does_not_advertise_local_file_handoffs() {
+    let runtime = tempfile::tempdir().unwrap();
+    let mut server =
+        Server::start_remote_with_path_inspection(runtime.path(), "admitted-repository", true);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1629, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let expected = ["git.file.open", "git.file.reveal"];
+    let advertised =
+        tools.iter().filter(|tool| expected.iter().any(|name| tool["name"] == *name)).count();
+    assert_eq!(advertised, 0);
+    for (id, name) in [(1630, expected[0]), (1631, expected[1])] {
+        let reply = call_tool(&mut server, id, name, json!({"path": common::TRACKED}));
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    }
+}
+
+#[test]
 fn mcp_advertises_integration_paged_git_and_local_provider_tools_together() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

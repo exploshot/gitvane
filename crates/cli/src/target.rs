@@ -763,6 +763,19 @@ impl Local {
         Ok(Arc::new(self.scope.admit(&self.path)?))
     }
 
+    pub(crate) fn with_bound_workdir<T>(
+        &self,
+        operation: impl FnOnce(&str) -> Result<T, Error>,
+    ) -> Result<T, Failure> {
+        let repository = self
+            .path
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
+        Ok(self.scope.with_valid_admission(&self.job_admission, || {
+            self.job_admission.with_checked_directory(|_| operation(repository))
+        })?)
+    }
+
     pub async fn read(&self, operation: ReadOperation) -> Result<ReadResult, Failure> {
         Ok(execute_read(
             self.scope(),

@@ -88,6 +88,12 @@ const REBASE_PLAN_INPUT_BYTES: usize =
 const CONFLICT_INPUT_BYTES: usize =
     JSON_BYTE_ARRAY_MULTIPLIER * git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES + JSON_OVERHEAD_BYTES;
 const STDIN_PATH: &str = "-";
+#[cfg(debug_assertions)]
+const TEST_FILE_ACTION_GATE: &str = "GITVANE_TEST_FILE_ACTION_GATE";
+#[cfg(debug_assertions)]
+const TEST_FILE_OPENER_FAILURE: &str = "GITVANE_TEST_FILE_OPENER_FAILURE";
+#[cfg(debug_assertions)]
+const TEST_OPENER_FAILURE: &str = "platform opener failed";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum GitCommand {
@@ -473,23 +479,35 @@ async fn file(
             Output::new(FILE_IGNORE, &(), format!("Ignored {}\n", views::sanitize(&path)))
         }
         FileCommand::Open { path } => {
-            target.local()?;
+            let local = target.local()?;
             let path = target.path_argument(&path)?;
-            workspace_runtime::workdir_files::open_workdir_file(
-                target.repository_path()?,
-                &path,
-                |target| tauri_plugin_opener::open_path(target, None::<&str>),
-            )?;
+            #[cfg(debug_assertions)]
+            workspace_runtime::workdir_files::wait_for_test_gate(TEST_FILE_ACTION_GATE)?;
+            local.with_bound_workdir(|repository| {
+                workspace_runtime::workdir_files::open_workdir_file(repository, &path, |target| {
+                    #[cfg(debug_assertions)]
+                    if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
+                        return Err(std::io::Error::other(TEST_OPENER_FAILURE).into());
+                    }
+                    tauri_plugin_opener::open_path(target, None::<&str>)
+                })
+            })?;
             Output::new(FILE_OPEN, &(), format!("Opened {}\n", views::sanitize(&path)))
         }
         FileCommand::Reveal { path } => {
-            target.local()?;
+            let local = target.local()?;
             let path = target.path_argument(&path)?;
-            workspace_runtime::workdir_files::reveal_workdir_file(
-                target.repository_path()?,
-                &path,
-                |target| tauri_plugin_opener::reveal_item_in_dir(target),
-            )?;
+            #[cfg(debug_assertions)]
+            workspace_runtime::workdir_files::wait_for_test_gate(TEST_FILE_ACTION_GATE)?;
+            local.with_bound_workdir(|repository| {
+                workspace_runtime::workdir_files::reveal_workdir_file(repository, &path, |target| {
+                    #[cfg(debug_assertions)]
+                    if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
+                        return Err(std::io::Error::other(TEST_OPENER_FAILURE).into());
+                    }
+                    tauri_plugin_opener::reveal_item_in_dir(target)
+                })
+            })?;
             Output::new(FILE_REVEAL, &(), format!("Revealed {}\n", views::sanitize(&path)))
         }
     }

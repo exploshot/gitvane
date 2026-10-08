@@ -2,7 +2,15 @@ use crate::common::{self, assert_failure, json_in};
 use shared_errors::Error;
 use std::fs;
 use std::io;
+#[cfg(debug_assertions)]
+use std::os::unix::net::UnixListener;
 use std::path::Path;
+#[cfg(debug_assertions)]
+use std::process::{Command, Output, Stdio};
+#[cfg(debug_assertions)]
+use std::thread;
+#[cfg(debug_assertions)]
+use std::time::{Duration, Instant};
 use workspace_runtime::workdir_files::{
     WorkdirFileAction, handoff_verified_workdir_file, open_workdir_file, reveal_workdir_file,
 };
@@ -11,6 +19,64 @@ const ACTIONS: [&str; 2] = ["open", "reveal"];
 const OUTSIDE_FILE: &str = "outside.txt";
 const EXECUTABLE_FILE: &str = "script.command";
 const OPENER_FAILURE: &str = "platform opener failed";
+#[cfg(debug_assertions)]
+const TEST_FILE_ACTION_GATE: &str = "GITVANE_TEST_FILE_ACTION_GATE";
+#[cfg(debug_assertions)]
+const TEST_FILE_HANDOFF_GATE: &str = "GITVANE_TEST_FILE_HANDOFF_GATE";
+#[cfg(debug_assertions)]
+const TEST_FILE_OPENER_FAILURE: &str = "GITVANE_TEST_FILE_OPENER_FAILURE";
+#[cfg(debug_assertions)]
+const TEST_FAILURE_ENABLED: &str = "1";
+#[cfg(debug_assertions)]
+const GATE_SOCKET: &str = "file-action.sock";
+#[cfg(debug_assertions)]
+const GATE_WAIT: Duration = Duration::from_secs(10);
+#[cfg(debug_assertions)]
+const GATE_POLL: Duration = Duration::from_millis(10);
+#[cfg(debug_assertions)]
+const GATE_RELEASE: [u8; 1] = [1];
+
+#[cfg(debug_assertions)]
+fn json_at_file_action_gate(
+    repository: &Path,
+    action: &str,
+    gate: &str,
+    change: impl FnOnce(),
+) -> (i32, serde_json::Value) {
+    use std::io::Write;
+
+    let socket = repository.parent().unwrap().join(GATE_SOCKET);
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(repository)
+        .arg("--json")
+        .args(["git", "file", action, common::TRACKED])
+        .env(gate, &socket)
+        .env(TEST_FILE_OPENER_FAILURE, TEST_FAILURE_ENABLED)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + GATE_WAIT;
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                thread::sleep(GATE_POLL);
+            }
+            Err(error) => panic!("gv did not reach the file action gate: {error}"),
+        }
+    };
+    change();
+    stream.write_all(&GATE_RELEASE).unwrap();
+    let Output { status, stdout, stderr } = child.wait_with_output().unwrap();
+    assert!(stderr.is_empty(), "{}", String::from_utf8_lossy(&stderr));
+    (status.code().unwrap(), serde_json::from_slice(&stdout).unwrap())
+}
 
 #[test]
 fn file_open_and_reveal_handoff_only_the_verified_canonical_file() {
@@ -111,6 +177,46 @@ fn file_open_and_reveal_refuse_a_changed_path_before_handoff() {
     assert_eq!(checked, ACTIONS.len());
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn file_open_and_reveal_cli_refuse_a_changed_path_as_json() {
+    let mut checked = 0;
+    for action in ACTIONS {
+        let fixture = common::repository();
+        let target = fixture.path.join(common::TRACKED);
+        let (exit, reply) =
+            json_at_file_action_gate(&fixture.path, action, TEST_FILE_HANDOFF_GATE, || {
+                fs::remove_file(&target).unwrap();
+                std::os::unix::fs::symlink(fixture.temp.path().join(OUTSIDE_FILE), &target)
+                    .unwrap();
+            });
+        assert_eq!(exit, 4, "{reply}");
+        assert_failure(&reply, "workdir_file_replaced", "refused");
+        checked += 1;
+    }
+    assert_eq!(checked, ACTIONS.len());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn file_open_and_reveal_cli_refuse_a_replaced_repository_grant_as_json() {
+    let mut checked = 0;
+    for action in ACTIONS {
+        let fixture = common::repository();
+        let replacement = common::repository();
+        let moved = fixture.temp.path().join("moved-repository");
+        let (exit, reply) =
+            json_at_file_action_gate(&fixture.path, action, TEST_FILE_ACTION_GATE, || {
+                fs::rename(&fixture.path, &moved).unwrap();
+                fs::rename(&replacement.path, &fixture.path).unwrap();
+            });
+        assert_eq!(exit, 4, "{reply}");
+        assert_failure(&reply, "repository_not_in_session", "refused");
+        checked += 1;
+    }
+    assert_eq!(checked, ACTIONS.len());
+}
+
 #[test]
 fn file_open_and_reveal_return_platform_opener_failures() {
     let fixture = common::repository();
@@ -130,4 +236,28 @@ fn file_open_and_reveal_return_platform_opener_failures() {
         assert!(detail.contains(OPENER_FAILURE), "{detail}");
         assert!(detail.contains(action), "{detail}");
     }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn file_open_and_reveal_cli_return_platform_opener_failures_as_json() {
+    let fixture = common::repository();
+    let mut checked = 0;
+    for action in ACTIONS {
+        let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(&fixture.path)
+            .arg("--json")
+            .args(["git", "file", action, common::TRACKED])
+            .env(TEST_FILE_OPENER_FAILURE, TEST_FAILURE_ENABLED)
+            .output()
+            .unwrap();
+        assert!(output.stderr.is_empty());
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{reply}");
+        assert_failure(&reply, "ipc", "internal");
+        assert!(reply["message"].as_str().unwrap().contains(OPENER_FAILURE), "{reply}");
+        checked += 1;
+    }
+    assert_eq!(checked, ACTIONS.len());
 }

@@ -262,6 +262,38 @@ fn local_check_cache_metadata_writes_stay_pinned_after_verified_path_swap() {
 
 #[cfg(unix)]
 #[test]
+fn local_check_cache_object_write_refuses_fanout_swap_after_pin() {
+    let root = tempfile::tempdir().expect("cache root");
+    let cache = root.path().join("cache");
+    let repository = git2::Repository::init_bare(&cache).expect("cache repository");
+    let guarded = super::open_local_check_cache_repository(&cache).expect("guarded repository");
+    let oid = git2::Oid::hash_object_ext(
+        git2::ObjectType::Blob,
+        LOCAL_CHECK_NEW_BLOB,
+        repository.object_format(),
+    )
+    .expect("object id");
+    let hex = oid.to_string();
+    let (prefix, suffix) = hex.split_at(OBJECT_ID_DIRECTORY_HEX_LENGTH);
+    let fanout = cache.join("objects").join(prefix);
+    let displaced = cache.join("objects").join("displaced");
+
+    let result =
+        guarded.write_pinned_object_after_pin(git2::ObjectType::Blob, LOCAL_CHECK_NEW_BLOB, || {
+            std::fs::rename(&fanout, &displaced).expect("displace pinned fanout");
+            std::fs::create_dir(&fanout).expect("replacement fanout");
+        });
+
+    assert!(matches!(
+        result,
+        Err(Error::Repo { operation, .. }) if operation == super::LOCAL_CHECK_CACHE_OPERATION
+    ));
+    assert!(displaced.join(suffix).is_file());
+    assert!(!fanout.join(suffix).exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn bound_subprocess_refuses_replaced_git_directory_at_same_path() {
     let root = tempfile::tempdir().expect("temporary directory");
     let checkout = root.path().join("checkout");

@@ -61,6 +61,10 @@ const LOCAL_CHECK_INFO: &str = "info";
 const LOCAL_CHECK_PACK: &str = "pack";
 #[cfg(unix)]
 const OBJECT_FANOUT_PREFIX_LENGTH: usize = 2;
+#[cfg(unix)]
+const OBJECT_TEMP_RANDOM_BYTES: usize = 16;
+#[cfg(unix)]
+const OBJECT_TEMP_PREFIX: &str = "tmp-";
 const EXTERNAL_INDEX_UNSUPPORTED: &str = "conflict resolution does not support an external index";
 const LOCAL_CHECK_CACHE_OPERATION: &str = "stage_local_check_git_revision";
 #[cfg(unix)]
@@ -84,9 +88,18 @@ pub(crate) struct LocalCheckCacheRepository {
 
 impl LocalCheckCacheRepository {
     pub(crate) fn write_pinned_object(&self, kind: ObjectType, data: &[u8]) -> Result<Oid, Error> {
+        self.write_pinned_object_after_pin(kind, data, || {})
+    }
+
+    fn write_pinned_object_after_pin(
+        &self,
+        kind: ObjectType,
+        data: &[u8],
+        after_pin: impl FnOnce(),
+    ) -> Result<Oid, Error> {
         #[cfg(unix)]
         {
-            use rustix::fs::{Mode, OFlags, mkdirat, openat};
+            use rustix::fs::{AtFlags, Mode, OFlags, mkdirat, openat, renameat, unlinkat};
 
             self.verify()?;
             if !kind.is_loose() {
@@ -109,22 +122,40 @@ impl LocalCheckCacheRepository {
                 )
                 .map_err(|error| self.cache_io(error))?,
             );
-            let fanout_path = pinned_directory_path(&fanout)?;
-            let mut temporary = tempfile::NamedTempFile::new_in(&fanout_path)
-                .map_err(|error| self.cache_io(error))?;
-            {
+            after_pin();
+            let mut random = [0_u8; OBJECT_TEMP_RANDOM_BYTES];
+            getrandom::fill(&mut random).map_err(|error| self.cache_io(error))?;
+            let suffix_random = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            let temporary_name = format!("{OBJECT_TEMP_PREFIX}{suffix_random}");
+            let mut temporary = std::fs::File::from(
+                openat(
+                    &fanout,
+                    temporary_name.as_str(),
+                    OFlags::CREATE
+                        | OFlags::EXCL
+                        | OFlags::WRONLY
+                        | OFlags::NOFOLLOW
+                        | OFlags::CLOEXEC,
+                    LOCAL_CHECK_FILE_MODE,
+                )
+                .map_err(|error| self.cache_io(error))?,
+            );
+            let written = (|| {
                 let mut compressed = ZlibEncoder::new(&mut temporary, Compression::default());
                 compressed
                     .write_all(format!("{} {}\0", kind.str(), data.len()).as_bytes())
                     .map_err(|error| self.cache_io(error))?;
                 compressed.write_all(data).map_err(|error| self.cache_io(error))?;
                 compressed.finish().map_err(|error| self.cache_io(error))?;
+                temporary.sync_all().map_err(|error| self.cache_io(error))?;
+                renameat(&fanout, temporary_name.as_str(), &fanout, suffix)
+                    .map_err(|error| self.cache_io(error))
+            })();
+            if written.is_err() {
+                unlinkat(&fanout, temporary_name.as_str(), AtFlags::empty())
+                    .map_err(|error| self.cache_io(error))?;
             }
-            temporary.as_file().sync_all().map_err(|error| self.cache_io(error))?;
-            temporary
-                .persist(fanout_path.join(suffix))
-                .map_err(|error| self.cache_io(error.error))?;
-            confirm_pinned_directory_path(&fanout, &fanout_path)?;
+            written?;
             fanout.sync_all().map_err(|error| self.cache_io(error))?;
             let current = std::fs::File::from(
                 openat(
@@ -142,7 +173,10 @@ impl LocalCheckCacheRepository {
             Ok(oid)
         }
         #[cfg(not(unix))]
-        Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED))
+        {
+            let _ = after_pin;
+            Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED))
+        }
     }
 
     pub(crate) fn verify(&self) -> Result<(), Error> {

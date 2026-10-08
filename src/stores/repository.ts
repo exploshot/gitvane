@@ -234,6 +234,7 @@ export interface RepositoryTabHandles {
   diffReadOwner: { working: symbol; workingFile: symbol; commit: symbol }
   refreshGeneration: number
   statusGeneration: number
+  graphStale: boolean
   worktreeGeneration: number
   checkoutWorktreeListGeneration: number | null
   worktreeMutationGeneration: number
@@ -330,6 +331,7 @@ function initialTabHandles(): RepositoryTabHandles {
     diffReadOwner: markRaw({ working: Symbol(), workingFile: Symbol(), commit: Symbol() }),
     refreshGeneration: 0,
     statusGeneration: 0,
+    graphStale: false,
     worktreeGeneration: 0,
     checkoutWorktreeListGeneration: null,
     worktreeMutationGeneration: 0,
@@ -404,6 +406,7 @@ function snapshotTabHandles(source: RepositoryTabHandles): RepositoryTabHandles 
     diffReadOwner: source.diffReadOwner,
     refreshGeneration: source.refreshGeneration,
     statusGeneration: source.statusGeneration,
+    graphStale: source.graphStale,
     worktreeGeneration: source.worktreeGeneration,
     checkoutWorktreeListGeneration: source.checkoutWorktreeListGeneration,
     worktreeMutationGeneration: source.worktreeMutationGeneration,
@@ -760,7 +763,7 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null) return false
       const repoPath = tab.state.repoPath
       const loadGeneration = tab.handles.loadGeneration
-      const lane = options.lane ?? READ_LANE.interactive
+      const lane = options.lane ?? READ_LANE.background
       const holdsCommandLock = options.holdsCommandLock === true
       if (repoPath === null || tab.state.loadState !== 'ready' || tab.state.branchCheckoutPending
         || tab.state.worktreeMutationPending
@@ -805,7 +808,7 @@ export const useRepositoryStore = defineStore('repository', {
             received.state.refreshState = 'error'
             return false
           }
-          const readGraph = !skipGraph || received.state.graphLoadError !== null
+          const readGraph = !skipGraph || received.state.graphLoadError !== null || received.handles.graphStale
             || !sameMetadata(received.state.branches, branches.data)
           const previousRows = new Map(received.state.worktreeRows.map(row => [row.worktree.path, row]))
           const interimRows = worktrees.data.map((worktree): WorktreeRow => {
@@ -823,6 +826,7 @@ export const useRepositoryStore = defineStore('repository', {
           received.state.worktreeError = null
           statusGeneration = ++received.handles.statusGeneration
           worktreeGeneration = ++received.handles.worktreeGeneration
+          if (readGraph) received.handles.graphStale = true
           options.onStatusApplied?.()
           const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane) : null
           const graphTarget = current()
@@ -856,7 +860,10 @@ export const useRepositoryStore = defineStore('repository', {
             if (!sameGraph) settled.state.commitGraph = graph.data.nodes
             settled.state.commitGraphLayout = graph.data.layout
           }
-          if (graph !== null) settled.state.graphLoadError = null
+          if (graph !== null) {
+            settled.state.graphLoadError = null
+            settled.handles.graphStale = false
+          }
           settled.state.error = null
           settled.state.stagingError = null
           if (!sameWorktrees) settled.state.worktreeRows = rows
@@ -1929,6 +1936,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.error = null
       tab.state.branchLoadError = null
       tab.state.graphLoadError = null
+      tab.handles.graphStale = false
       tab.state.commitIndexError = null
       tab.state.commitGraph = []
       tab.state.commitGraphLayout = []

@@ -3,6 +3,7 @@ import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 import { errorMessage } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MILLISECONDS_PER_SECOND, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
+import { READ_LANE } from '@/constants/repositoryRefresh'
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { pushWarningMessages } from '@/composables/pushWarnings'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
@@ -122,7 +123,7 @@ export function useRepositoryCommands() {
       }
       if (epoch === requestEpoch) onValid?.(result.data)
       const revision = repository.refreshRevision
-      const refreshed = await repository.refreshRepository(scope, false, { holdsCommandLock: true, onStatusApplied: releaseLock })
+      const refreshed = await repository.refreshRepository(scope, false, { lane: READ_LANE.interactive, holdsCommandLock: true, onStatusApplied: releaseLock })
       releaseLock()
       if (epoch !== requestEpoch || current() === null) return false
       if (!refreshed && repository.refreshRevision === revision) { error.value = copy.refreshFailed; return true }

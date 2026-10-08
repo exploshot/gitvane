@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
+import { READ_LANE } from '@/constants/repositoryRefresh'
 import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -68,7 +69,7 @@ describe('repository commands', () => {
     }, authorDate: null, committerDate: null, noVerify: false })
     resolve({ status: 'ok', data: { commitOid: sha } })
     expect(await pending).toBe(true)
-    expect(refresh).toHaveBeenCalledWith(null, false, expect.objectContaining({ holdsCommandLock: true }))
+    expect(refresh).toHaveBeenCalledWith(null, false, expect.objectContaining({ holdsCommandLock: true, lane: READ_LANE.interactive }))
     expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
   })
   it('keeps the command lock until the refresh reports fresh status, then releases it before the graph settles', async () => {
@@ -92,9 +93,14 @@ describe('repository commands', () => {
   })
   it('releases the command lock when the refresh fails before applying status', async () => {
     const { actions, repository, refresh } = setup()
-    refresh.mockResolvedValue(false)
+    let failRefresh!: (value: boolean) => void
+    refresh.mockImplementation(() => new Promise<boolean>(done => { failRefresh = done }))
     mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
-    await actions.commit('message', 'Reviewer', 'reviewer@example.test')
+    const pending = actions.commit('message', 'Reviewer', 'reviewer@example.test')
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBe(true)
+    failRefresh(false)
+    await pending
     expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
   })
   it('refuses missing identity and unstaged commits without invoking IPC', async () => {

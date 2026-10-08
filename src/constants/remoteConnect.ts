@@ -1,5 +1,5 @@
 import type { StatusTone } from '@/constants/shell'
-import type { RemoteConnectFailure, RemoteConnectFailureCode, SshConfigHost } from '@/types/generated/bindings'
+import type { RemoteConnectFailure, RemoteConnectFailureCode, RemoteLossLimit, RemoteLossSide, SshConfigHost } from '@/types/generated/bindings'
 
 // see NGG-244: mirrors crates/shared-types/src/remote_connect.rs, keep in sync.
 export const REMOTE_CONNECT_SCHEMA_VERSION = 1
@@ -301,6 +301,30 @@ export const REMOTE_CONNECTION_BANNER_COPY = {
   repositoryUnavailable: (host: string) => `Repository access on ${host} is unavailable. Start a new connection to resume.`,
   connectAgain: 'Connect again',
   connectAgainPending: 'Connecting...',
+} as const
+
+export const REMOTE_LOSS_SIDE_COPY: Record<RemoteLossSide, string> = {
+  tunnelSsh: 'Tunnel ssh process',
+  launcherSsh: 'Launcher ssh process',
+  daemon: 'Remote daemon',
+  webSocket: 'WebSocket transport',
+}
+
+export const REMOTE_LOSS_LIMIT_COPY: Record<RemoteLossLimit, string> = {
+  pongTimeout: 'Heartbeat pong timed out',
+  invalidationSize: 'Invalidation frame exceeded its size limit',
+  frameSize: 'Frame exceeded its size limit',
+  queueOverflow: 'Delivery queue overflowed',
+  peerClosed: 'Peer closed the connection',
+}
+
+export const REMOTE_LOSS_DETAILS_COPY = {
+  side: 'Side',
+  limit: 'Limit',
+  exitCode: 'Exit status',
+  tunnelStderr: 'Tunnel ssh stderr',
+  launcherStderr: 'Launcher ssh stderr',
+  truncated: '(earlier output truncated)',
 } as const
 
 export const WORKSPACE_TAB_REMOTE_FALLBACK_HOST = 'Remote host'

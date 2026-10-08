@@ -353,7 +353,8 @@ async fn reconnect_propagates_retired_observation_errors_after_disconnect_event(
     let registered = service.insert(service.scope("active".into(), owner)).await.unwrap();
     release.notify_one();
     let catalog = service.connect(&registered, intent()).await.unwrap();
-    let event = catalog.disconnected(RemoteDisconnectReason::TransportLost).into_iter().next();
+    let event =
+        catalog.disconnected(RemoteDisconnectReason::TransportLost, None).into_iter().next();
     let event = event.expect("catalog contains a repository disconnect event");
 
     let outcome = service.reconnect(Arc::clone(&registered.0), event, intent()).await;
@@ -532,8 +533,8 @@ async fn non_retryable_reconnect_failure_is_returned_after_disconnection_is_publ
     let killed = std::process::Command::new("kill").args(["-TERM", pid.trim()]).status().unwrap();
     assert!(killed.success());
     wait_for_event(&events, "disconnected").await;
-    let mut disconnected_events =
-        catalog.disconnected(shared_types::remote_connect::RemoteDisconnectReason::TransportLost);
+    let mut disconnected_events = catalog
+        .disconnected(shared_types::remote_connect::RemoteDisconnectReason::TransportLost, None);
     assert_eq!(disconnected_events.len(), 1);
     let event = disconnected_events.remove(0);
 

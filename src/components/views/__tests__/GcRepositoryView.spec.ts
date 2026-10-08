@@ -211,7 +211,7 @@ describe('GcRepositoryView', () => {
     remoteConnections.$patch({ connections: { [REMOTE_ENDPOINT]: {
       endpoint: REMOTE_ENDPOINT, host: 'box-96core', user: 'ada', port: 22, path: '/home/ada/project', label: 'gitvane',
       sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
-      health: { status: 'disconnected', reason: 'transportLost' },
+      health: { status: 'disconnected', reason: 'transportLost', cause: null },
     } } })
     await nextTick()
 

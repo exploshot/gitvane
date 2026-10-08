@@ -304,7 +304,8 @@ impl RemoteConnectionService {
             if !matches!(
                 event.event(),
                 RemoteRepositoryEventKind::Disconnected {
-                    reason: RemoteDisconnectReason::TransportLost
+                    reason: RemoteDisconnectReason::TransportLost,
+                    ..
                 }
             ) || event_stop.requested()
             {

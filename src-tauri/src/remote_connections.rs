@@ -7,6 +7,9 @@ use std::time::Duration;
 use gitvane_core::remote_connections::{
     self as core, RemoteCloneFailure, SshConfigListingFailure, SshProbeFailure,
 };
+use gitvane_core::remote_loss::{
+    ProcessEvidence, RemoteLossEvidence, RemoteLossLog, classify_loss,
+};
 use providers_remote::{
     Cancellation, ClientCloneProgress, ClientInvalidations, ClientWorkerOutput, OwnedRemoteDaemon,
     RemoteClient, SshTunnel,
@@ -21,8 +24,8 @@ use shared_types::remote_clone::{
 };
 use shared_types::remote_connect::{
     REMOTE_REPOSITORY_EVENT, RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog,
-    RemoteDirectoryListing, RemoteDirectoryRequest, RemoteDisconnectReason, RemoteRepositoryEvent,
-    SshConfigHosts,
+    RemoteDirectoryListing, RemoteDirectoryRequest, RemoteDisconnectReason, RemoteLossCause,
+    RemoteLossLimit, RemoteRepositoryEvent, SshConfigHosts,
 };
 use shared_types::remote_events::RepositoryInvalidation;
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
@@ -47,6 +50,8 @@ use crate::error::{IpcError, IpcErrorCode};
 const MAX_CONNECTIONS: usize = 16;
 const MAX_RETAINED_CLEANUP_ERRORS: usize = MAX_CONNECTIONS;
 const CLIENT_GRACE: Duration = Duration::from_secs(5);
+const EXIT_SETTLE: Duration = Duration::from_millis(250);
+const EXIT_POLL: Duration = Duration::from_millis(20);
 const STATE_UNAVAILABLE: &str = "remote state unavailable";
 const OUTCOME_UNKNOWN: &str = "remote mutation outcome unknown; it was not retried";
 const REGISTRY_CLOSED: &str = "remote registry closed";
@@ -137,6 +142,7 @@ struct Session {
     alive: AtomicBool,
     stop: Cancellation,
     activation: Notify,
+    loss_log: Arc<RemoteLossLog>,
     worker: AsyncMutex<Option<JoinHandle<ConnectResult<()>>>>,
 }
 impl Drop for Session {
@@ -215,6 +221,7 @@ pub struct RemoteConnections {
     state: Arc<Mutex<Connections>>,
     observer: AsyncMutex<Option<JoinHandle<ConnectResult<()>>>>,
     unreported: Mutex<HashMap<(String, String), ConnectError>>,
+    loss_log: Arc<RemoteLossLog>,
 }
 
 pub struct RemotePublication {
@@ -256,6 +263,10 @@ impl Drop for RemotePublication {
 }
 
 impl RemoteConnections {
+    pub fn with_loss_log(loss_log: Arc<RemoteLossLog>) -> Self {
+        Self { loss_log, ..Self::default() }
+    }
+
     pub async fn prepare(
         &self,
         runtime: &Handle,
@@ -314,6 +325,7 @@ impl RemoteConnections {
             alive: AtomicBool::new(true),
             stop: Cancellation::default(),
             activation: Notify::new(),
+            loss_log: Arc::clone(&self.loss_log),
             worker: AsyncMutex::new(None),
         });
         let worker_session = Arc::clone(&session);
@@ -831,13 +843,57 @@ async fn supervise(
             }
         };
     }
+    let cause = match reason {
+        RemoteDisconnectReason::Requested => None,
+        RemoteDisconnectReason::TransportLost => {
+            Some(loss_cause(&session.client, &tunnel, &daemon).await)
+        }
+    };
     result = merge(result, retire(&state, &session));
+    if let Some(cause) = &cause {
+        result = merge(result, record_loss(&session, cause).await);
+    }
     if session.published.load(Ordering::Acquire) {
-        for event in session.catalog.disconnected(reason) {
+        for event in session.catalog.disconnected(reason, cause) {
             result = merge(result, (session.owner.emit)(event));
         }
     }
     cleanup(Arc::clone(&session.client), tunnel, daemon, result).await
+}
+async fn loss_cause(client: &Client, tunnel: &SshTunnel, daemon: &DaemonOwner) -> RemoteLossCause {
+    let transport_judged = matches!(
+        client.loss_limit(),
+        Some(limit) if limit != RemoteLossLimit::PeerClosed
+    );
+    if !transport_judged {
+        let _settled_or_elapsed = tokio::time::timeout(EXIT_SETTLE, async {
+            while tunnel.is_running() && daemon.is_running() {
+                tokio::time::sleep(EXIT_POLL).await;
+            }
+        })
+        .await;
+    }
+    classify_loss(&RemoteLossEvidence {
+        tunnel: ProcessEvidence {
+            exited: !tunnel.is_running(),
+            exit_code: tunnel.exit_code(),
+            stderr: tunnel.stderr_tail(),
+        },
+        launcher: ProcessEvidence {
+            exited: !daemon.is_running(),
+            exit_code: daemon.exit_code(),
+            stderr: daemon.stderr_tail(),
+        },
+        client_limit: client.loss_limit(),
+    })
+}
+async fn record_loss(session: &Session, cause: &RemoteLossCause) -> ConnectResult<()> {
+    let log = Arc::clone(&session.loss_log);
+    let session_id = session.catalog.session_id().as_str().to_owned();
+    let cause = cause.clone();
+    tokio::task::spawn_blocking(move || log.record(&session_id, &cause))
+        .await
+        .map_err(|_| ConnectError::SupervisorStopped)?
 }
 fn deliver(session: &Session, delivery: Delivery) -> ConnectResult<()> {
     match delivery {

@@ -78,8 +78,8 @@ describe('GcWorkspaceTab host and health presentation', () => {
 
   it('shows Syncing for an invalidated remote tab and Disconnected for a terminal disconnect', () => {
     expect(mountTab(REMOTE_TAB, { status: 'invalidated', kind: 'changed' }).get(HEALTH_PILL_SELECTOR).attributes('aria-label')).toBe('Syncing')
-    expect(mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'transportLost' }).get(HEALTH_PILL_SELECTOR).attributes('aria-label')).toBe('Disconnected')
-    expect(mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'requested' }).get(HEALTH_PILL_SELECTOR).attributes('aria-label')).toBe('Disconnected')
+    expect(mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'transportLost', cause: null }).get(HEALTH_PILL_SELECTOR).attributes('aria-label')).toBe('Disconnected')
+    expect(mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'requested', cause: null }).get(HEALTH_PILL_SELECTOR).attributes('aria-label')).toBe('Disconnected')
   })
 
   it('renders no status affordances at all for a review tab', () => {

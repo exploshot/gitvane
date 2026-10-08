@@ -163,11 +163,23 @@ impl HttpTransport for OAuthHttp {
                     "default_branch": "main", "html_url": "https://github.com/team/repo"
                 })
             } else if path == "/repos/team/repo/issues" {
-                serde_json::json!([{
-                    "number": 7, "state": "open", "title": "Signed-in issue",
-                    "user": {"login": "author"},
-                    "html_url": "https://github.com/team/repo/issues/7"
-                }])
+                if request
+                    .url()
+                    .query_pairs()
+                    .any(|(key, value)| key == "state" && value == "closed")
+                {
+                    serde_json::json!([{
+                        "number": 6, "state": "closed", "title": "Closed issue",
+                        "user": {"login": "author"},
+                        "html_url": "https://github.com/team/repo/issues/6"
+                    }])
+                } else {
+                    serde_json::json!([{
+                        "number": 7, "state": "open", "title": "Signed-in issue",
+                        "user": {"login": "author"},
+                        "html_url": "https://github.com/team/repo/issues/7"
+                    }])
+                }
             } else if path == "/repos/team/repo/issues/7" {
                 serde_json::json!({
                     "number": 7, "state": "open", "title": "Signed-in issue",
@@ -320,8 +332,25 @@ async fn cli_oauth_profile_maps_and_reads_issues_without_a_supplied_token() {
     .unwrap();
     let repository = session.map("team/repo").await.unwrap();
     assert_eq!(repository.full_path, "team/repo");
-    let page = session.issues(repository.clone(), None).await.unwrap();
+    let page = gitvane_core::provider_commands::list_provider_issues_impl(
+        &session,
+        repository.clone(),
+        None,
+        shared_types::provider::ProviderIssueState::Open,
+    )
+    .await
+    .unwrap();
     assert_eq!(page.items.len(), 1);
+    let closed = gitvane_core::provider_commands::list_provider_issues_impl(
+        &session,
+        repository.clone(),
+        None,
+        shared_types::provider::ProviderIssueState::Closed,
+    )
+    .await
+    .unwrap();
+    assert_eq!(closed.items.len(), 1);
+    assert_eq!(closed.items[0].number, 6);
     assert_eq!(session.issue(repository, 7).await.unwrap().title, "Signed-in issue");
     assert_eq!(saved.reads.load(Ordering::SeqCst), 1);
     assert_eq!(saved.writes.load(Ordering::SeqCst), 0);

@@ -50,6 +50,8 @@ mod graph;
 mod help;
 #[path = "../history.rs"]
 mod history;
+#[path = "../issue_browse.rs"]
+mod issue_browse;
 #[path = "../job.rs"]
 mod job;
 #[path = "../job_remote.rs"]

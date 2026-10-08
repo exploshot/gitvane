@@ -30,7 +30,8 @@ use crate::provider_adapter::{
     restore_adapter_with_transport,
 };
 use crate::provider_commands::{
-    mapped_repository, page_cursor, profile_scope, provider_issue_page, repository_identity,
+    ProviderFuture, ProviderIssueBrowserSource, ProviderIssueListSource, mapped_repository,
+    page_cursor, profile_scope, provider_issue_page, repository_identity,
 };
 
 const ACCOUNT_TABLE: &str = "provider profiles";
@@ -515,19 +516,6 @@ impl Session {
         mapped_repository(&self.adapter.scope().id(), &locator, summary)
     }
 
-    pub async fn issues(
-        &self,
-        repository: ProviderRepository,
-        cursor: Option<String>,
-    ) -> Result<ProviderIssuePage> {
-        let identity = repository_identity(self.adapter.scope(), &repository)?;
-        let page = self
-            .adapter
-            .list_issues(&identity, page_cursor(cursor)?, ProviderIssueState::Open)
-            .await?;
-        Ok(provider_issue_page(page))
-    }
-
     pub async fn issue(
         &self,
         repository: ProviderRepository,
@@ -535,5 +523,34 @@ impl Session {
     ) -> Result<ProviderIssue> {
         let identity = repository_identity(self.adapter.scope(), &repository)?;
         self.adapter.issue(&identity, number).await
+    }
+}
+
+impl ProviderIssueListSource for Session {
+    fn list_issue_page<'a>(
+        &'a self,
+        repository: &'a ProviderRepository,
+        cursor: Option<String>,
+        state: ProviderIssueState,
+    ) -> ProviderFuture<'a, ProviderIssuePage> {
+        Box::pin(async move {
+            let identity = repository_identity(self.adapter.scope(), repository)?;
+            let page = self.adapter.list_issues(&identity, page_cursor(cursor)?, state).await?;
+            Ok(provider_issue_page(page))
+        })
+    }
+}
+
+impl ProviderIssueBrowserSource for Session {
+    fn issue_browser_repository<'a>(
+        &'a self,
+        repository: &'a ProviderRepository,
+    ) -> ProviderFuture<'a, (identity::AccountScope, providers::contract::dto::RepositorySummary)>
+    {
+        Box::pin(async move {
+            let identity = repository_identity(self.adapter.scope(), repository)?;
+            let mapped = self.adapter.repository(identity.locator()).await?;
+            Ok((self.adapter.scope().clone(), mapped))
+        })
     }
 }

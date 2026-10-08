@@ -92,6 +92,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "issue.tracker.disconnect",
     "issue.tracker.bind",
     "issue.tracker.unbind",
+    "issue.tracker.browse",
+    "issue.provider.browse",
     "feedback.submit",
     "review.submit",
     "review.provider.submit",

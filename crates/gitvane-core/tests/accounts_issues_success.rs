@@ -319,7 +319,14 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
     .await
     .unwrap();
     let mapped = headless.map("team/repo").await.unwrap();
-    assert_eq!(headless.issues(mapped.clone(), None).await.unwrap().items.len(), 1);
+    assert_eq!(
+        list_provider_issues_impl(&headless, mapped.clone(), None, ProviderIssueState::Open)
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
     assert_eq!(headless.issue(mapped, 7).await.unwrap().number, 7);
     restored.disconnect(&connected.connection_id).await.unwrap();
     assert!(restored.accounts().await.unwrap().accounts.is_empty());

@@ -1,4 +1,3 @@
-use std::fs::File;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -523,12 +522,9 @@ async fn missing_recovery_repository_does_not_block_other_preview_sessions_or_st
             missing_path.to_str().expect("managed path").to_owned(),
         )
         .expect("record missing workspace");
-    let authorization =
-        PreviewStartAuthorization::reviewer_action(healthy_identity.clone()).expect("action");
-    let workspace = prepare_preview_workspace(
-        &authorization,
+    let workspace = git_engine::create_local_check_worktree(
         directory.path().to_str().expect("repository path"),
-        &proposal(),
+        &revision.to_string(),
     )
     .expect("workspace");
     let healthy_path = workspace.path().to_path_buf();

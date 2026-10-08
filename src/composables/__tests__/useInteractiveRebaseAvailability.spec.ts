@@ -67,6 +67,16 @@ describe('useInteractiveRebaseAvailability', () => {
     state.scope.stop()
   })
 
+  it('keeps an unknown successful availability kind disabled', async () => {
+    commands.getRebaseAvailability.mockResolvedValue({
+      status: 'ok', data: { kind: 'futureAvailabilityKind' },
+    })
+    const state = fixture()
+    await state.consumer.check()
+    expect(state.consumer.reason.value).toBe(unavailable.rebaseAvailabilityUnknown)
+    state.scope.stop()
+  })
+
   it('reports the backend message, then the fallback copy, for failures', async () => {
     const state = fixture()
     commands.getRebaseAvailability.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'boom' } })

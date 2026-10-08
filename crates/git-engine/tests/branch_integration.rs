@@ -1409,6 +1409,8 @@ const ADDED: &str = "added.txt";
 const ADDITION: &str = "refs/heads/addition";
 const NESTED_DIRECTORY: &str = "docs";
 const NESTED_FILE: &str = "docs/guide.txt";
+const DIRTY_SOURCE_PATH_COUNT: usize = 40;
+const REPORTED_DIRTY_PATH_LIMIT: usize = 32;
 
 fn main_candidate_reason(fixture: &Fixture) -> Option<BranchIntegrationBlockReason> {
     let preview = git_engine::preview_branch_integration(fixture.path(), FEATURE).expect("preview");
@@ -1418,11 +1420,11 @@ fn main_candidate_reason(fixture: &Fixture) -> Option<BranchIntegrationBlockReas
     candidates.remove(0).blocked_reason
 }
 
-fn dirty_target_paths(error: Error) -> Vec<String> {
+fn dirty_target_paths(error: Error) -> (Vec<String>, usize) {
     match error {
-        Error::BranchIntegration { reason: BranchIntegrationRejection::DirtyTarget { paths } } => {
-            paths
-        }
+        Error::BranchIntegration {
+            reason: BranchIntegrationRejection::DirtyTarget { paths, omitted },
+        } => (paths, omitted),
         other => panic!("expected dirty target refusal, got {other:?}"),
     }
 }
@@ -1470,7 +1472,10 @@ fn overlapping_modified_file_is_refused_with_a_repository_relative_path() {
     let reason = main_candidate_reason(&fixture);
     assert_eq!(
         reason,
-        Some(BranchIntegrationBlockReason::DirtyTarget { paths: vec![FILE.to_owned()] })
+        Some(BranchIntegrationBlockReason::DirtyTarget {
+            paths: vec![FILE.to_owned()],
+            omitted: 0,
+        })
     );
     let error = git_engine::integrate_branches(
         fixture.path(),
@@ -1478,10 +1483,83 @@ fn overlapping_modified_file_is_refused_with_a_repository_relative_path() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("overlapping dirty file must refuse");
-    let paths = dirty_target_paths(error);
+    let (paths, omitted) = dirty_target_paths(error);
     assert_eq!(paths, vec![FILE.to_owned()]);
+    assert_eq!(omitted, 0);
     assert!(paths.iter().all(|path| !Path::new(path).is_absolute()));
     assert_eq!(tip(&fixture.repository, MAIN), fixture.base);
+}
+
+#[test]
+fn dirty_source_preview_reports_the_bounded_path_set_and_omitted_count() {
+    let fixture = Fixture::new();
+    let source_path = fixture.directory.path().join("source-worktree");
+    let source = fixture.repository.find_reference(FEATURE).expect("source reference");
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(&source));
+    fixture
+        .repository
+        .worktree("source-worktree", &source_path, Some(&options))
+        .expect("source worktree");
+    let all_paths: Vec<String> =
+        (0..DIRTY_SOURCE_PATH_COUNT).map(|index| format!("dirty-{index:02}.txt")).collect();
+    assert!(all_paths.len() > REPORTED_DIRTY_PATH_LIMIT, "dirty path population above cap");
+    for path in &all_paths {
+        fs::write(source_path.join(path), "untracked\n").expect("dirty source path");
+    }
+
+    let preview = git_engine::preview_branch_integration(fixture.path(), FEATURE)
+        .expect("preview dirty source");
+    assert!(preview.candidates.len() >= 2, "candidate population");
+    let main = preview
+        .candidates
+        .iter()
+        .find(|candidate| candidate.target_ref == MAIN)
+        .expect("main candidate");
+    let Some(BranchIntegrationBlockReason::DirtySource { paths, omitted }) = &main.rebase_reason
+    else {
+        panic!("expected dirty source reason, got {:?}", main.rebase_reason);
+    };
+    assert!(paths.len() > 1, "reported dirty path population");
+    let expected: Vec<String> = all_paths.iter().take(REPORTED_DIRTY_PATH_LIMIT).cloned().collect();
+    assert_eq!(paths, &expected);
+    assert_eq!(*omitted, DIRTY_SOURCE_PATH_COUNT - REPORTED_DIRTY_PATH_LIMIT);
+}
+
+#[test]
+fn staged_conflict_paths_report_the_bounded_path_set_and_omitted_count() {
+    let fixture = Fixture::new();
+    let target = commit(
+        &fixture.repository,
+        MAIN,
+        &[fixture.base],
+        &[(FILE, MAIN_CONTENT)],
+        "main conflict",
+    );
+    checkout(&fixture.repository);
+    let all_paths: Vec<String> =
+        (0..DIRTY_SOURCE_PATH_COUNT).map(|index| format!("staged-{index:02}.txt")).collect();
+    assert!(all_paths.len() > REPORTED_DIRTY_PATH_LIMIT, "staged path population above cap");
+    for path in &all_paths {
+        fs::write(fixture.path.join(path), "staged\n").expect("staged path");
+    }
+    let mut index = fixture.repository.index().expect("index");
+    for path in &all_paths {
+        index.add_path(Path::new(path)).expect("stage path");
+    }
+    index.write().expect("write index");
+
+    let error = git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, target, BranchIntegrationOperation::Merge),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("staged files must refuse a conflicting merge");
+    let (paths, omitted) = dirty_target_paths(error);
+    assert!(paths.len() > 1, "reported staged path population");
+    let expected: Vec<String> = all_paths.iter().take(REPORTED_DIRTY_PATH_LIMIT).cloned().collect();
+    assert_eq!(paths, expected);
+    assert_eq!(omitted, DIRTY_SOURCE_PATH_COUNT - REPORTED_DIRTY_PATH_LIMIT);
 }
 
 #[test]

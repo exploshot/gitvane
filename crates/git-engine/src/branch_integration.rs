@@ -262,10 +262,13 @@ fn incoming_merge_paths(
     Ok(paths)
 }
 
-fn blocking_dirty_paths(path: &str, scope: DirtyScope) -> Result<Option<Vec<String>>, Error> {
+fn blocking_dirty_paths(
+    path: &str,
+    scope: DirtyScope,
+) -> Result<Option<(Vec<String>, usize)>, Error> {
     let repo = open_repository(path)?;
     if repo.state() != RepositoryState::Clean {
-        return Ok(Some(Vec::new()));
+        return Ok(Some((Vec::new(), 0)));
     }
     let dirty = dirty_status_paths(&repo)?;
     if dirty.is_empty() {
@@ -286,10 +289,11 @@ fn blocking_dirty_paths(path: &str, scope: DirtyScope) -> Result<Option<Vec<Stri
     if blocking.is_empty() {
         return Ok(None);
     }
-    Ok(Some(blocking.into_iter().take(MAX_REPORTED_DIRTY_PATHS).collect()))
+    let omitted = blocking.len().saturating_sub(MAX_REPORTED_DIRTY_PATHS);
+    Ok(Some((blocking.into_iter().take(MAX_REPORTED_DIRTY_PATHS).collect(), omitted)))
 }
 
-fn staged_paths(repo: &Repository) -> Result<Vec<String>, Error> {
+fn staged_paths(repo: &Repository) -> Result<(Vec<String>, usize), Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(false);
     let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
@@ -299,7 +303,8 @@ fn staged_paths(repo: &Repository) -> Result<Vec<String>, Error> {
             paths.insert(utf8_path(entry.path_bytes())?);
         }
     }
-    Ok(paths.into_iter().take(MAX_REPORTED_DIRTY_PATHS).collect())
+    let omitted = paths.len().saturating_sub(MAX_REPORTED_DIRTY_PATHS);
+    Ok((paths.into_iter().take(MAX_REPORTED_DIRTY_PATHS).collect(), omitted))
 }
 
 fn current_path(repo: &Repository) -> Result<&Path, Error> {
@@ -445,7 +450,7 @@ fn candidate(
                 path,
                 DirtyScope::OverlappingMerge { source: source_oid, target: target_oid },
             )?
-            .map(|paths| BranchIntegrationBlockReason::DirtyTarget { paths })
+            .map(|(paths, omitted)| BranchIntegrationBlockReason::DirtyTarget { paths, omitted })
         }
     } else {
         None
@@ -486,7 +491,7 @@ fn source_worktree_reason(
         }));
     }
     Ok(blocking_dirty_paths(path, DirtyScope::Any)?
-        .map(|paths| BranchIntegrationBlockReason::DirtySource { paths }))
+        .map(|(paths, omitted)| BranchIntegrationBlockReason::DirtySource { paths, omitted }))
 }
 
 pub fn preview_branch_integration(
@@ -605,8 +610,8 @@ fn require_candidate(
                 }));
             }
             return match candidate.blocked_reason {
-                Some(BranchIntegrationBlockReason::DirtyTarget { paths }) => {
-                    Err(refusal(BranchIntegrationRejection::DirtyTarget { paths }))
+                Some(BranchIntegrationBlockReason::DirtyTarget { paths, omitted }) => {
+                    Err(refusal(BranchIntegrationRejection::DirtyTarget { paths, omitted }))
                 }
                 _ => Err(Error::Validation { reason: INVALID_CANDIDATE_STATE.to_owned() }),
             };
@@ -625,8 +630,8 @@ fn require_candidate(
                 BranchIntegrationBlockReason::CheckedOutElsewhere { branch_ref, path } => {
                     BranchIntegrationRejection::CheckedOutElsewhere { branch_ref, path }
                 }
-                BranchIntegrationBlockReason::DirtySource { paths } => {
-                    BranchIntegrationRejection::DirtySource { paths }
+                BranchIntegrationBlockReason::DirtySource { paths, omitted } => {
+                    BranchIntegrationRejection::DirtySource { paths, omitted }
                 }
                 _ => return Err(Error::Validation { reason: INVALID_SOURCE_STATE.to_owned() }),
             }));
@@ -1019,9 +1024,12 @@ fn merge(
             checked_out_path(&list_worktrees(repo_path)?, &request.target_ref)?.map(str::to_owned);
         let (worktree, path, name) = if let Some(path) = target_path {
             let checked_out = open_repository(&path)?;
-            let staged = staged_paths(&checked_out)?;
+            let (staged, omitted) = staged_paths(&checked_out)?;
             if !staged.is_empty() {
-                return Err(refusal(BranchIntegrationRejection::DirtyTarget { paths: staged }));
+                return Err(refusal(BranchIntegrationRejection::DirtyTarget {
+                    paths: staged,
+                    omitted,
+                }));
             }
             (checked_out, PathBuf::from(path), None)
         } else {
@@ -1454,8 +1462,8 @@ fn require_undo_branch_integration(
                 path: path.to_owned(),
             }));
         }
-        if let Some(paths) = blocking_dirty_paths(path, DirtyScope::Any)? {
-            return Err(refusal(BranchIntegrationRejection::DirtyTarget { paths }));
+        if let Some((paths, omitted)) = blocking_dirty_paths(path, DirtyScope::Any)? {
+            return Err(refusal(BranchIntegrationRejection::DirtyTarget { paths, omitted }));
         }
     }
     Ok((current, previous))

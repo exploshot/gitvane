@@ -47,6 +47,7 @@ export const CONTEXT_MENU_COPY = {
     pinRequiresRef: 'Pin to Left needs a branch or tag on this commit.',
     rebaseChecking: 'Checking whether this range can be rebased.',
     rebaseCheckFailed: 'Could not check whether this range can be rebased.',
+    rebaseAvailabilityUnknown: 'Could not determine whether this range can be rebased.',
     rebaseRequiresRepository: 'Open a repository to rebase interactively.',
     rebaseRequiresHead: 'Interactive rebase needs a checked-out branch with a commit.',
     rebaseRangeContainsMerge: (mergeSha: string) =>

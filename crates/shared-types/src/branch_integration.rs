@@ -18,9 +18,11 @@ pub enum BranchIntegrationBlockReason {
     },
     DirtyTarget {
         paths: Vec<String>,
+        omitted: usize,
     },
     DirtySource {
         paths: Vec<String>,
+        omitted: usize,
     },
     MergeCommitReplay,
     RebaseCommitLimit,

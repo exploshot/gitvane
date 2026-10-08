@@ -32,9 +32,15 @@ export function useInteractiveRebaseAvailability(sha: Ref<string>) {
         reason.value = result.error.message.length > 0 ? result.error.message : unavailable.rebaseCheckFailed
         return
       }
-      reason.value = result.data.kind === 'blockedByMergeCommit'
-        ? unavailable.rebaseRangeContainsMerge(result.data.mergeOid.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH))
-        : null
+      if (result.data.kind === 'available') {
+        reason.value = null
+      } else if (result.data.kind === 'blockedByMergeCommit') {
+        reason.value = unavailable.rebaseRangeContainsMerge(
+          result.data.mergeOid.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH),
+        )
+      } else {
+        reason.value = unavailable.rebaseAvailabilityUnknown
+      }
     } catch (cause: unknown) {
       if (owned !== token) return
       reason.value = errorMessage(cause, unavailable.rebaseCheckFailed)

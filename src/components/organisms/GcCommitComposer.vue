@@ -5,6 +5,7 @@ import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
 import { useCommitIdentity } from '@/composables/useCommitIdentity'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
+import { COMMIT_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { COMMIT_DRAFT_SUSPENSION_NONE, COMMIT_DRAFT_SUSPENSION_STEP } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
@@ -39,6 +40,8 @@ const message = computed(() => description.value.trim()
 const headSha = computed(() => repository.status?.headSha ?? null)
 const amendUnknownTarget = computed(() => amend.value && headSha.value === null)
 const amendBlocked = computed(() => amend.value && (amendStale.value || amendUnknownTarget.value))
+const commitBlocked = computed(() => !props.active || busy.value || identityLoading.value || amendBlocked.value
+  || (!amend.value && stagedCount.value === 0) || !summary.value.trim() || !name.value.trim() || !email.value.trim())
 // see NGG-136: retention is tab-scoped; a composer whose live tab does not yet
 // own the loaded repository keeps no draft.
 const draftOwner = computed<CommitDraftOwner | null>(() => {
@@ -170,12 +173,17 @@ async function commit(): Promise<void> {
   optionsOpen.value = false
   emit('committed')
 }
+function onKeydown(event: KeyboardEvent): void {
+  if (!matchesKeyboardShortcut(event, COMMIT_SHORTCUT)) return
+  event.preventDefault()
+  if (!commitBlocked.value) void commit()
+}
 function focus(): void { summaryInput.value?.focus() }
 defineExpose({ focus })
 </script>
 
 <template>
-  <form class="commit-composer" :aria-label="copy.commit" @submit.prevent="commit">
+  <form class="commit-composer" :aria-label="copy.commit" @submit.prevent="commit" @keydown="onKeydown">
     <p>{{ copy.stagedFiles(stagedCount) }}</p>
     <p v-if="stagedCount === 0 && !amend">{{ copy.noStaged }}</p>
     <p v-if="error" role="alert" class="command-error">{{ error }}</p>
@@ -200,7 +208,7 @@ defineExpose({ focus })
       </div>
       <p>{{ copy.authorHint }}</p>
     </details>
-    <button class="command-submit" data-ui="commit.submit" type="submit" :disabled="!active || busy || identityLoading || amendBlocked || (!amend && stagedCount === 0) || !summary.trim() || !name.trim() || !email.trim()">{{ amend ? copy.amend : copy.commit }}</button>
+    <button class="command-submit" data-ui="commit.submit" type="submit" :disabled="commitBlocked">{{ amend ? copy.amend : copy.commit }}</button>
   </form>
 </template>
 

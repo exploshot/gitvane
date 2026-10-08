@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -8,8 +8,9 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { REPOSITORY_HEADER_COPY as headerCopy } from '@/constants/repositoryHeader'
-import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_GROUPS, REPOSITORY_COMMAND_KINDS, REPOSITORY_COMMAND_PANEL } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_GROUPS, REPOSITORY_COMMAND_KINDS, REPOSITORY_COMMAND_PANEL, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'
 import type { RepositoryCommandKind } from '@/constants/repositoryCommands'
 import type { PullPolicy } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
@@ -114,6 +115,13 @@ function openFromMenu(kind: RepositoryCommandKind): Promise<void> {
   if (active.value === kind) return focusPanel()
   return toggle(kind, props.compact ? anchorButton() : root.value?.querySelector<HTMLButtonElement>(`[data-ui="repo.command.${kind}"]`) ?? null)
 }
+function onCommandShortcut(event: KeyboardEvent): void {
+  const entry = REPOSITORY_COMMAND_SHORTCUTS.find(candidate => matchesKeyboardShortcut(event, candidate.shortcut))
+  if (entry === undefined) return
+  event.preventDefault()
+  if (commandDisabled(entry.kind)) return
+  void openFromMenu(entry.kind)
+}
 async function openBranchSection(section: 'create' | 'delete'): Promise<void> {
   await openFromMenu('branch')
   if (section === 'delete' && active.value === 'branch') panel.value?.querySelector<HTMLElement>('.delete-branch select:not(:disabled)')?.focus()
@@ -163,7 +171,11 @@ watch(active, value => {
   document.addEventListener('scroll', onScroll, true)
   window.addEventListener('resize', positionPanel)
 }, { flush: 'sync' })
-onBeforeUnmount(removeListeners)
+onMounted(() => window.addEventListener('keydown', onCommandShortcut))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onCommandShortcut)
+  removeListeners()
+})
 watch(() => [repository.repoPath, repository.activeTabId], () => {
   active.value = null
   branchName.value = ''; startPoint.value = ''; deleteTarget.value = ''; deleteConfirmed.value = false; remote.value = ''; pullPolicy.value = ''

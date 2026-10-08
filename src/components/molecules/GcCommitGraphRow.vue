@@ -18,6 +18,7 @@ import { COMMIT_ACTION_IDS, isEmittedCommitAction } from '@/constants/commitActi
 import type { CommitActionRequest } from '@/constants/commitActions'
 import { ROOT_COMMIT_PARENT_COUNT } from '@/constants/historyActions'
 import { COMMIT_HOVER_KEYS, commitHovercardId } from '@/constants/commitHover'
+import { COMMIT_DETAILS_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { CONTEXT_MENU_COPY, conditionalItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ROW_COPY, COMMIT_ROW_KEYS } from '@/constants/commitGraphRow'
@@ -203,7 +204,7 @@ function onCommitCardKeydown(event: KeyboardEvent): void {
     triggerRef.value.focus()
     return
   }
-  if (event.key !== COMMIT_HOVER_KEYS.open || !event.altKey || !(event.currentTarget instanceof HTMLElement)) return
+  if (!matchesKeyboardShortcut(event, COMMIT_DETAILS_SHORTCUT) || !(event.currentTarget instanceof HTMLElement)) return
   event.preventDefault()
   event.stopPropagation()
   emit('commitCardFocus', event.currentTarget)

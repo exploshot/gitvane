@@ -224,6 +224,34 @@ describe('merged repository header', () => {
     expect(wrapper.get('[data-repository-surface="compare"]').attributes('aria-selected')).toBe('true')
   })
 
+  it('gives Shift a highlighted range and Ctrl or Cmd a toggled single partner', async () => {
+    const { wrapper, repository } = mountView()
+    await flushPromises()
+    repository.selectedSha = HEAD_SHA
+    await nextTick()
+    const graph = wrapper.getComponent(GcIndexedCommitGraph)
+    graph.element.addEventListener('click', () => graph.vm.$emit('select', rootCommit.sha))
+
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    await nextTick()
+    const range = graph.props('rangeShas')
+    expect(range?.size).toBeGreaterThanOrEqual(2)
+    expect(range?.has(HEAD_SHA)).toBe(true)
+    expect(range?.has(rootCommit.sha)).toBe(true)
+
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
+    await nextTick()
+    expect(graph.props('rangeShas')?.size).toBe(0)
+    expect(graph.props('compareSha')).toBeNull()
+    expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(false)
+
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+    await nextTick()
+    expect(graph.props('rangeShas')?.size).toBe(0)
+    expect(graph.props('compareSha')).toBe(rootCommit.sha)
+    expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(true)
+  })
+
   it('offers Compare once a second commit is added to the History selection', async () => {
     const { wrapper, repository, shell } = mountView()
     await flushPromises()

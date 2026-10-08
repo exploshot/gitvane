@@ -15,7 +15,7 @@ import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.
 import GcRemoteConnectionBanner from '@/components/molecules/GcRemoteConnectionBanner.vue'
 import GcRepositoryOperationBanner from '@/components/molecules/GcRepositoryOperationBanner.vue'
 import GcRepositoryViewSwitcher from '@/components/molecules/GcRepositoryViewSwitcher.vue'
-import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
+import { matchesKeyboardShortcut, REFRESH_REPOSITORY_SHORTCUT, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
 import GcRebasePreview from '@/components/molecules/GcRebasePreview.vue'
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
@@ -46,6 +46,7 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { useDiffFileStats } from '@/composables/useDiffFileStats'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
+import { toggleComparePartner } from '@/utils/commitSelection'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepository } from '@/composables/useOpenRepository'
@@ -211,13 +212,26 @@ const rebase = useRebaseStore()
 const operation = useRepositoryOperation()
 const rebaseMode = computed(() => surface.value === REBASE_MODE_SURFACE)
 const compareSha = ref<string | null>(null)
-watch([() => repository.activeTabId, repoPath, () => repository.loadGeneration], () => { compareSha.value = null })
-watch(selectedSha, () => { compareSha.value = null })
+const rangeShas = ref<ReadonlySet<string>>(new Set())
+function clearComparison(): void {
+  compareSha.value = null
+  rangeShas.value = new Set()
+}
+function toggleCompareSha(sha: string): void {
+  rangeShas.value = new Set()
+  compareSha.value = toggleComparePartner(compareSha.value, sha)
+}
+function selectCommitRange(selection: { end: string; shas: readonly string[] }): void {
+  rangeShas.value = new Set(selection.shas)
+  compareSha.value = selection.end
+}
+watch([() => repository.activeTabId, repoPath, () => repository.loadGeneration], clearComparison)
+watch(selectedSha, clearComparison)
 function compareSelected(): void {
   const anchor = selectedSha.value
   const partner = compareSha.value
   if (anchor === null || partner === null) return
-  compareSha.value = null
+  clearComparison()
   modes.compareCommits(anchor, partner)
 }
 async function resolveOperation(): Promise<void> {
@@ -408,11 +422,22 @@ function onWorkspaceStagingShortcut(event: KeyboardEvent): void {
   const verb = unstage ? 'unstage' : 'stage'
   void repository.mutateFile(workingDiffPath.value, verb)
 }
+function onRefreshShortcut(event: KeyboardEvent): void {
+  if (event.defaultPrevented || settingsOpen.value || !matchesKeyboardShortcut(event, REFRESH_REPOSITORY_SHORTCUT)) return
+  event.preventDefault()
+  void repository.refreshRepository()
+}
 function onWorkspaceKeydown(event: KeyboardEvent): void {
   viewPersistence.interact(event)
 }
-onMounted(() => window.addEventListener('keydown', onWorkspaceStagingShortcut))
-onBeforeUnmount(() => window.removeEventListener('keydown', onWorkspaceStagingShortcut))
+onMounted(() => {
+  window.addEventListener('keydown', onWorkspaceStagingShortcut)
+  window.addEventListener('keydown', onRefreshShortcut)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onWorkspaceStagingShortcut)
+  window.removeEventListener('keydown', onRefreshShortcut)
+})
 watch(() => [repository.activeTabId, repoPath.value, inspectionPath.value], (current, previous) => {
   if (previous && current.every((value, index) => value === previous[index])) return
   fileQuery.value = '' })
@@ -1125,7 +1150,7 @@ watch(tab, async value => {
             <button v-if="tab === 'history' && compareSha !== null && selectedSha !== null" data-ui="repo.history.compare" :title="REPOSITORY_HEADER_COPY.compareSelectedTitle" @click="compareSelected">{{ REPOSITORY_HEADER_COPY.compareSelected }}</button>
             <input v-if="tab === 'history'" v-model="search" type="search" :maxlength="WORKTREE_VIEW_SEARCH_MAX_LENGTH" :aria-label="copy.search" :placeholder="copy.search" :title="copy.searchScope">
           </div>
-          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" :compare-sha="compareSha" @inspect-worktree="inspectWorktree" @extend-selection="compareSha = $event" @select="compareSha = null; acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
+          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" :compare-sha="compareSha" :range-shas="rangeShas" @inspect-worktree="inspectWorktree" @extend-selection="toggleCompareSha" @select-range="selectCommitRange" @select="clearComparison(); acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
             <GcRepositoryStatusPanel v-model:query="fileQuery" :selected-key="workingRowKey" @select="selectStatusFile" />
           </div>

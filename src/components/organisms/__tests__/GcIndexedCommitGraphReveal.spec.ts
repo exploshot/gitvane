@@ -9,6 +9,7 @@ import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { COMMIT_HOVER, COMMIT_HOVER_KEYS } from '@/constants/commitHover'
+import { COMMIT_DETAILS_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
@@ -56,7 +57,7 @@ it('opens the commit card in unfiltered indexed history and focuses it from the 
   expect(document.querySelector('[data-commit-hovercard]')?.textContent).toContain(commit.summary)
   expect(button.attributes('aria-expanded')).toBe('true')
   expect(button.attributes('aria-controls')).toBe(document.querySelector('[data-commit-hovercard]')?.id)
-  await button.trigger('keydown', { key: COMMIT_HOVER_KEYS.open, altKey: true })
+  await button.trigger('keydown', { key: COMMIT_DETAILS_SHORTCUT.keys[0], altKey: true })
   await nextTick()
   await nextTick()
   expect(document.activeElement).toBe(document.querySelector('[data-commit-hovercard]'))

@@ -1,6 +1,8 @@
-export type KeyboardShortcutModifier = 'Mod' | 'Alt'
+import type { ShellView } from '@/constants/shell'
 
-export type KeyboardShortcutGroup = 'Workspace' | 'Repo actions' | 'Navigation' | 'Graph' | 'Diff' | 'Review'
+export type KeyboardShortcutModifier = 'Mod' | 'Alt' | 'Shift'
+
+export type KeyboardShortcutGroup = 'Workspace' | 'Repo actions' | 'Navigation' | 'Graph' | 'Diff' | 'Review' | 'Issues'
 
 export interface KeyboardShortcut {
   readonly id: string
@@ -31,9 +33,69 @@ export const UNSTAGE_SELECTED_FILE_SHORTCUT: KeyboardShortcut = {
   modifiers: [], keys: ['-', 'Subtract'],
 }
 
+export const COMMIT_SHORTCUT: KeyboardShortcut = {
+  id: 'repo-commit', group: 'Repo actions', label: 'Commit the staged changes',
+  modifiers: ['Mod'], keys: ['Enter'],
+}
+
+export const FETCH_SHORTCUT: KeyboardShortcut = {
+  id: 'repo-fetch', group: 'Repo actions', label: 'Fetch from a remote',
+  modifiers: ['Mod', 'Shift'], keys: ['F'], code: 'KeyF',
+}
+
+export const PULL_SHORTCUT: KeyboardShortcut = {
+  id: 'repo-pull', group: 'Repo actions', label: 'Pull the current branch',
+  modifiers: ['Mod', 'Shift'], keys: ['L'], code: 'KeyL',
+}
+
+export const PUSH_SHORTCUT: KeyboardShortcut = {
+  id: 'repo-push', group: 'Repo actions', label: 'Push the current branch',
+  modifiers: ['Mod', 'Shift'], keys: ['U'], code: 'KeyU',
+}
+
+export const REFRESH_REPOSITORY_SHORTCUT: KeyboardShortcut = {
+  id: 'repo-refresh', group: 'Repo actions', label: 'Refresh the repository',
+  modifiers: ['Mod'], keys: ['r'],
+}
+
 export const OPEN_GLOBAL_SEARCH_SHORTCUT: KeyboardShortcut = {
   id: 'navigation-open-global-search', group: 'Navigation', label: 'Open global search',
   modifiers: ['Mod'], keys: ['k'],
+}
+
+export const NEW_TAB_SHORTCUT: KeyboardShortcut = {
+  id: 'navigation-new-tab', group: 'Navigation', label: 'Open a repository in a new tab',
+  modifiers: ['Mod'], keys: ['t'],
+}
+
+export const CLOSE_TAB_SHORTCUT: KeyboardShortcut = {
+  id: 'navigation-close-tab', group: 'Navigation', label: 'Close the active tab',
+  modifiers: ['Mod'], keys: ['w'],
+}
+
+export const SHOW_HOME_SHORTCUT: KeyboardShortcut = {
+  id: 'navigation-show-home', group: 'Navigation', label: 'Go to Home',
+  modifiers: ['Alt'], keys: ['1'], code: 'Digit1',
+}
+
+export const SHOW_REPOSITORY_SHORTCUT: KeyboardShortcut = {
+  id: 'navigation-show-repository', group: 'Navigation', label: 'Go to the repository',
+  modifiers: ['Alt'], keys: ['2'], code: 'Digit2',
+}
+
+export const SHOW_PULL_REQUESTS_SHORTCUT: KeyboardShortcut = {
+  id: 'navigation-show-pull-requests', group: 'Navigation', label: 'Go to Pull requests',
+  modifiers: ['Alt'], keys: ['3'], code: 'Digit3',
+}
+
+export const SHOW_AGENTS_SHORTCUT: KeyboardShortcut = {
+  id: 'navigation-show-agents', group: 'Navigation', label: 'Go to Agents',
+  modifiers: ['Alt'], keys: ['4'], code: 'Digit4',
+}
+
+export const COMMIT_DETAILS_SHORTCUT: KeyboardShortcut = {
+  id: 'graph-commit-details', group: 'Graph', label: 'Show the commit details popover',
+  modifiers: ['Alt'], keys: ['ArrowDown'],
 }
 
 export const MOVE_TAB_LEFT_SHORTCUT: KeyboardShortcut = {
@@ -59,6 +121,11 @@ export const DIFF_NEXT_HUNK_SHORTCUT: KeyboardShortcut = {
 export const REVIEW_MODE_FILES_SHORTCUT: KeyboardShortcut = {
   id: 'review-mode-files', group: 'Review', label: 'Show the review files',
   modifiers: [], keys: ['1'],
+}
+
+export const REVIEW_MODE_COMMENTS_SHORTCUT: KeyboardShortcut = {
+  id: 'review-mode-comments', group: 'Review', label: 'Show the review comments',
+  modifiers: [], keys: ['2'],
 }
 
 export const REVIEW_MODE_CONSTELLATION_SHORTCUT: KeyboardShortcut = {
@@ -91,37 +158,75 @@ export const REVIEW_SHORTCUT_SHEET_SHORTCUT: KeyboardShortcut = {
   modifiers: [], keys: ['?'],
 }
 
+export const ISSUE_START_WORK_SHORTCUT: KeyboardShortcut = {
+  id: 'issues-start-work', group: 'Issues', label: 'Start work on the selected issue',
+  modifiers: [], keys: ['s', 'S'],
+}
+
+export const ISSUE_OPEN_IN_PROVIDER_SHORTCUT: KeyboardShortcut = {
+  id: 'issues-open-in-provider', group: 'Issues', label: 'Open the selected issue in the provider',
+  modifiers: [], keys: ['o', 'O'],
+}
+
 export const KEYBOARD_SHORTCUTS: readonly KeyboardShortcut[] = [
   OPEN_SETTINGS_SHORTCUT,
   OPEN_SHORTCUTS_MODAL_SHORTCUT,
   STAGE_SELECTED_FILE_SHORTCUT,
   UNSTAGE_SELECTED_FILE_SHORTCUT,
+  COMMIT_SHORTCUT,
+  FETCH_SHORTCUT,
+  PULL_SHORTCUT,
+  PUSH_SHORTCUT,
+  REFRESH_REPOSITORY_SHORTCUT,
   OPEN_GLOBAL_SEARCH_SHORTCUT,
+  NEW_TAB_SHORTCUT,
+  CLOSE_TAB_SHORTCUT,
+  SHOW_HOME_SHORTCUT,
+  SHOW_REPOSITORY_SHORTCUT,
+  SHOW_PULL_REQUESTS_SHORTCUT,
+  SHOW_AGENTS_SHORTCUT,
   MOVE_TAB_LEFT_SHORTCUT,
   MOVE_TAB_RIGHT_SHORTCUT,
+  COMMIT_DETAILS_SHORTCUT,
   DIFF_PREVIOUS_HUNK_SHORTCUT,
   DIFF_NEXT_HUNK_SHORTCUT,
   REVIEW_MODE_FILES_SHORTCUT,
+  REVIEW_MODE_COMMENTS_SHORTCUT,
   REVIEW_MODE_CONSTELLATION_SHORTCUT,
   REVIEW_PREVIOUS_STEP_SHORTCUT,
   REVIEW_NEXT_STEP_SHORTCUT,
   REVIEW_PREVIOUS_FILE_SHORTCUT,
   REVIEW_NEXT_FILE_SHORTCUT,
   REVIEW_SHORTCUT_SHEET_SHORTCUT,
+  ISSUE_START_WORK_SHORTCUT,
+  ISSUE_OPEN_IN_PROVIDER_SHORTCUT,
+]
+
+export interface ViewShortcut {
+  readonly shortcut: KeyboardShortcut
+  readonly view: ShellView
+}
+
+export const VIEW_SHORTCUTS: readonly ViewShortcut[] = [
+  { shortcut: SHOW_HOME_SHORTCUT, view: 'home' },
+  { shortcut: SHOW_REPOSITORY_SHORTCUT, view: 'repository' },
+  { shortcut: SHOW_PULL_REQUESTS_SHORTCUT, view: 'pullRequests' },
+  { shortcut: SHOW_AGENTS_SHORTCUT, view: 'agents' },
 ]
 
 export const KEYBOARD_SHORTCUT_GROUP_ORDER: readonly KeyboardShortcutGroup[] = [
-  'Workspace', 'Repo actions', 'Navigation', 'Graph', 'Diff', 'Review',
+  'Workspace', 'Repo actions', 'Navigation', 'Graph', 'Diff', 'Review', 'Issues',
 ]
 
 export function matchesKeyboardShortcut(event: KeyboardEvent, shortcut: KeyboardShortcut): boolean {
   const hasMod = event.metaKey || event.ctrlKey
   const requiresMod = shortcut.modifiers.includes('Mod')
   const requiresAlt = shortcut.modifiers.includes('Alt')
+  const requiresShift = shortcut.modifiers.includes('Shift')
   const matchesKey = shortcut.code === undefined
     ? shortcut.keys.includes(event.key)
     : event.code === shortcut.code
-  return hasMod === requiresMod && event.altKey === requiresAlt && matchesKey
+  return hasMod === requiresMod && event.altKey === requiresAlt && (!requiresShift || event.shiftKey) && matchesKey
 }
 
 const KEY_DISPLAY_OVERRIDES: Record<string, string> = {
@@ -130,6 +235,7 @@ const KEY_DISPLAY_OVERRIDES: Record<string, string> = {
 
 export function keyboardShortcutModifierSymbol(modifier: KeyboardShortcutModifier, isMac: boolean): string {
   if (modifier === 'Mod') return isMac ? '⌘' : 'Ctrl'
+  if (modifier === 'Shift') return isMac ? '⇧' : 'Shift'
   return isMac ? '⌥' : 'Alt'
 }
 

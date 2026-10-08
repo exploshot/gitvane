@@ -101,9 +101,8 @@ const sessionEffect = computed(() => {
         <p v-else class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.applicationUnavailable }}</p>
       </section>
       <section v-else class="gc-settings-effect-card">
-        <h3>{{ SETTINGS_DETAIL_COPY.telemetry }}</h3>
-        <p class="gc-settings-description">{{ section.label }}: {{ SETTINGS_DETAIL_COPY.telemetryReason }}</p>
-        <p v-if="section.comingSoon" class="gc-settings-description">{{ SETTINGS_COPY.unavailableReason }}</p>
+        <h3>{{ SETTINGS_DETAIL_COPY.planned }}</h3>
+        <p class="gc-settings-description">{{ section.label }}: {{ SETTINGS_DETAIL_COPY.plannedReason }}</p>
       </section>
     </div>
   </aside>

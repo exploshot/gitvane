@@ -20,6 +20,10 @@ pub(crate) fn encode(bytes: &[u8]) -> String {
     encoded
 }
 
+pub fn literal_path_identity(path: &str) -> String {
+    encode(path.as_bytes())
+}
+
 pub(crate) fn decode(path: &str) -> Result<Vec<u8>, Error> {
     let Some(hex) = path.strip_prefix(RAW_PATH_PREFIX) else {
         return Ok(path.as_bytes().to_vec());

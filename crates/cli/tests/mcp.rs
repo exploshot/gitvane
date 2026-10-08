@@ -2348,6 +2348,50 @@ fn mcp_exact_stage_and_unstage_use_literal_file_operations() {
 }
 
 #[test]
+fn mcp_exact_stage_and_unstage_distinguish_a_literal_raw_path_prefix() {
+    const COLLIDING_PATH: &str = "git-raw-path:747261636b65642e747874";
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(COLLIDING_PATH), "literal\n").unwrap();
+    std::fs::write(fixture.path.join(common::TRACKED), "neighbor change\n").unwrap();
+    let original_neighbor = fixture
+        .repo
+        .index()
+        .unwrap()
+        .get_path(std::path::Path::new(common::TRACKED), 0)
+        .unwrap()
+        .id;
+    let mut server = Server::start(&fixture.path);
+
+    let staged =
+        call_tool(&mut server, 1713, "stage", json!({"exact": true, "paths": [COLLIDING_PATH]}));
+    assert_eq!(staged["result"]["isError"], false, "{staged}");
+    assert_eq!(staged["result"]["structuredContent"]["result"]["paths"], json!([COLLIDING_PATH]));
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(std::path::Path::new(COLLIDING_PATH), 0).is_some());
+    assert_eq!(
+        index.get_path(std::path::Path::new(common::TRACKED), 0).unwrap().id,
+        original_neighbor
+    );
+    index.add_path(std::path::Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let staged_neighbor = index.get_path(std::path::Path::new(common::TRACKED), 0).unwrap().id;
+    drop(index);
+
+    let unstaged =
+        call_tool(&mut server, 1714, "unstage", json!({"exact": true, "paths": [COLLIDING_PATH]}));
+    assert_eq!(unstaged["result"]["isError"], false, "{unstaged}");
+    assert_eq!(unstaged["result"]["structuredContent"]["result"]["paths"], json!([COLLIDING_PATH]));
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(std::path::Path::new(COLLIDING_PATH), 0).is_none());
+    assert_eq!(
+        index.get_path(std::path::Path::new(common::TRACKED), 0).unwrap().id,
+        staged_neighbor
+    );
+}
+
+#[test]
 fn positional_array_limits_include_separator_and_other_options() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

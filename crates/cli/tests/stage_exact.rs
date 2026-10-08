@@ -7,6 +7,7 @@ use std::path::Path;
 
 const LITERAL_PATH: &str = "item[1].txt";
 const PATTERN_MATCH: &str = "item1.txt";
+const COLLIDING_PATH: &str = "git-raw-path:747261636b65642e747874";
 const LOCK_CONTENT: &str = "foreign owner";
 const OUTSIDE_PATH: &str = "../outside.txt";
 const MISSING_PATH: &str = "missing.txt";
@@ -27,6 +28,44 @@ fn index_contains(repo: &git2::Repository, path: &str) -> bool {
     let mut index = repo.index().unwrap();
     index.read(true).unwrap();
     index.get_path(Path::new(path), 0).is_some()
+}
+
+#[test]
+fn exact_stage_distinguishes_a_literal_raw_path_prefix_from_its_decoded_neighbor() {
+    let fixture = repository();
+    fs::write(fixture.path.join(COLLIDING_PATH), "literal\n").unwrap();
+    fs::write(fixture.path.join(TRACKED), "neighbor change\n").unwrap();
+    let original_neighbor =
+        fixture.repo.index().unwrap().get_path(Path::new(TRACKED), 0).unwrap().id;
+
+    let (exit, reply) = json_in(&fixture.path, ["stage", "--exact", COLLIDING_PATH]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_exact_success(&reply, "stage", COLLIDING_PATH);
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(Path::new(COLLIDING_PATH), 0).is_some());
+    assert_eq!(index.get_path(Path::new(TRACKED), 0).unwrap().id, original_neighbor);
+}
+
+#[test]
+fn exact_unstage_distinguishes_a_literal_raw_path_prefix_from_its_decoded_neighbor() {
+    let fixture = repository();
+    fs::write(fixture.path.join(COLLIDING_PATH), "literal\n").unwrap();
+    fs::write(fixture.path.join(TRACKED), "neighbor change\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(COLLIDING_PATH)).unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let staged_neighbor = index.get_path(Path::new(TRACKED), 0).unwrap().id;
+    drop(index);
+
+    let (exit, reply) = json_in(&fixture.path, ["unstage", "--exact", COLLIDING_PATH]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_exact_success(&reply, "unstage", COLLIDING_PATH);
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(Path::new(COLLIDING_PATH), 0).is_none());
+    assert_eq!(index.get_path(Path::new(TRACKED), 0).unwrap().id, staged_neighbor);
 }
 
 #[test]

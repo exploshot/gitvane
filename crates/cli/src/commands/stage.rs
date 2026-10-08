@@ -87,10 +87,11 @@ async fn apply_exact(paths: &[String], target: &Target, unstage: bool) -> Result
         return Err(Error::Validation { reason: EXACT_PATH_REQUIRED.to_owned() }.into());
     };
     let path = target.path_argument(path)?;
+    let identity = git_engine::literal_path_identity(&path);
     let operation = if unstage {
-        MutationOperation::UnstageFile { path: path.clone() }
+        MutationOperation::UnstageFile { path: identity }
     } else {
-        MutationOperation::StageFile { path: path.clone() }
+        MutationOperation::StageFile { path: identity }
     };
     let result = target.mutate(operation).await?;
     let command = if unstage { UNSTAGE_COMMAND } else { STAGE_COMMAND };

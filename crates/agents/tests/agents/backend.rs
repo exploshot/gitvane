@@ -5,9 +5,12 @@ use agents::microvm::backend::{
     GuestExitFuture, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
     MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT, VmStream,
 };
+use agents::microvm::preview::preview_resources;
+use agents::microvm::task_protocol::MAX_PROCESS_CAP;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::microvm::{GuestArchitecture, GuestExit};
+use shared_types::preview::PreviewGuestLimits;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use tempfile::TempDir;
@@ -68,6 +71,34 @@ fn refusal(error: Error, stage: MicroVmStage, reason: MicroVmRefusal) {
 
 #[test]
 fn device_plan_has_one_vsock_no_network_and_correct_disk_access() {
+    let limits = PreviewGuestLimits {
+        vcpus: MAX_VCPUS,
+        memory_bytes: MAX_MEMORY_BYTES,
+        disk_bytes: MAX_SCRATCH_BYTES,
+        max_processes: u32::from(MAX_PROCESS_CAP),
+    };
+    let (resources, cap) = preview_resources(limits).expect("mapped limits");
+    assert_eq!(resources.vcpus, limits.vcpus);
+    assert_eq!(resources.memory_bytes, limits.memory_bytes);
+    assert_eq!(resources.scratch_bytes, limits.disk_bytes);
+    assert_eq!(cap, MAX_PROCESS_CAP);
+    assert!(matches!(
+        preview_resources(PreviewGuestLimits { max_processes: 0, ..limits }),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    ));
+    assert!(matches!(
+        preview_resources(PreviewGuestLimits {
+            max_processes: u32::from(MAX_PROCESS_CAP) + 1,
+            ..limits
+        }),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    ));
     let (_root, spec) = fixture();
     let plan = DevicePlan::from_spec(&spec).expect("plan");
     let devices = plan.devices();

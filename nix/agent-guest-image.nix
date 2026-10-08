@@ -18,6 +18,7 @@ let
     gitvane-task-service = taskService;
     nodejs = nodejs;
     python3 = python3;
+    rust-toolchain = rustToolchain;
   };
   guestCommands = builtins.fromJSON (builtins.readFile ./guest-commands.json);
   doorbellCommands = builtins.filter (command: command ? doorbell_prefix) guestCommands;
@@ -71,6 +72,8 @@ let
       VIRTIO_PCI = yes;
       VSOCKETS = yes;
       VIRTIO_VSOCKETS = yes;
+      CGROUPS = yes;
+      CGROUP_PIDS = yes;
     } // lib.optionalAttrs (system == "x86_64-linux") {
       PVH = yes;
     };
@@ -85,6 +88,7 @@ let
   runtimes = [
     { name = "busybox"; package = busybox; }
     { name = "cc"; package = cc; }
+    { name = "e2fsprogs"; package = pkgs.e2fsprogs; }
     { name = "git"; package = git; }
     { name = "nodejs"; package = nodejs; }
     { name = "python3"; package = python3; }
@@ -117,7 +121,12 @@ let
     ${busybox}/bin/mount -o remount,ro /
     ${busybox}/bin/mount -t proc proc /proc
     ${busybox}/bin/mount -t sysfs sysfs /sys
+    ${busybox}/bin/mkdir -p /sys/fs/cgroup
+    ${busybox}/bin/mount -t cgroup2 none /sys/fs/cgroup
+    printf '+pids' > /sys/fs/cgroup/cgroup.subtree_control
     ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
+    ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb
+    ${busybox}/bin/mount -t ext4 /dev/vdb /scratch
     ${busybox}/bin/mount -t tmpfs tmpfs /run
     ${busybox}/bin/mount -t tmpfs tmpfs /tmp
     ${busybox}/bin/mkdir -p /run/gitvane
@@ -134,7 +143,7 @@ pkgs.stdenvNoCC.mkDerivation {
     nativeBuildInputs = [ pkgs.e2fsprogs pkgs.fakeroot pkgs.gzip pkgs.libfaketime pkgs.proot pkgs.python3 ];
     buildPhase = ''
       export LC_ALL=C
-      for option in DEVTMPFS EXT4_FS FUSE_FS PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
+      for option in CGROUPS CGROUP_PIDS DEVTMPFS EXT4_FS FUSE_FS PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
         grep -qx "CONFIG_$option=y" ${kernel.configfile}
       done
       ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_PVH=y" ${kernel.configfile}''}
@@ -149,7 +158,7 @@ with pathlib.Path(sys.argv[2]).open('rb') as kernel_artifact:
     manifest['kernelSha256'] = hashlib.file_digest(kernel_artifact, 'sha256').hexdigest()
 print(json.dumps(manifest, sort_keys=True, separators=(',', ':')))
 PY
-      mkdir -p root/nix/store root/bin root/sbin root/etc/gitvane root/proc root/sys root/dev root/run root/tmp root/worktree
+      mkdir -p root/nix/store root/bin root/sbin root/etc/gitvane root/proc root/sys root/dev root/run root/tmp root/worktree root/scratch
       LC_ALL=C sort ${closure}/store-paths | while IFS= read -r storePath; do
         cp -a --no-preserve=ownership "$storePath" root/nix/store/
       done
@@ -165,8 +174,6 @@ PY
       ) guestCommands}
       ln -s ${mcpRelay}/bin/gitvane-mcp-relay root/bin/gitvane-mcp-relay
       ln -s ${taskService}/bin/gitvane-task-service root/bin/gitvane-task-service
-      ln -s ${nodejs}/bin/npm root/bin/npm
-      ln -s ${rustToolchain}/bin/cargo root/bin/cargo
       ln -s ${rustToolchain}/bin/cargo-clippy root/bin/cargo-clippy
       ln -s ${rustToolchain}/bin/clippy-driver root/bin/clippy-driver
       ln -s ${rustToolchain}/bin/rustc root/bin/rustc

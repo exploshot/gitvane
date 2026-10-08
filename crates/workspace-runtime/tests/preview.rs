@@ -15,8 +15,8 @@ use shared_types::repository_configuration::ConfigurationScope;
 use store::open_app_sql_store;
 use workspace_runtime::preview::{
     PREVIEW_IDLE_TIMEOUT, PREVIEW_LOG_CAPACITY_BYTES, PreviewClock, PreviewGuest,
-    PreviewGuestLauncher, PreviewGuestLimits, PreviewService, prepare_preview_workspace,
-    prepare_preview_workspace_recorded,
+    PreviewGuestLauncher, PreviewGuestLimits, PreviewGuestStop, PreviewService,
+    prepare_preview_workspace, prepare_preview_workspace_recorded,
 };
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -753,6 +753,7 @@ async fn another_worktree_cannot_start_with_the_first_worktrees_scoped_proposal(
 struct FakeGuestState {
     stopped: usize,
     refuse_stop: bool,
+    guest_running_on_refusal: bool,
     exited: bool,
     logs: Vec<Vec<u8>>,
 }
@@ -767,6 +768,7 @@ impl FakeGuest {
             state: Mutex::new(FakeGuestState {
                 stopped: 0,
                 refuse_stop: false,
+                guest_running_on_refusal: true,
                 exited: false,
                 logs: Vec::new(),
             }),
@@ -775,10 +777,14 @@ impl FakeGuest {
 }
 
 impl PreviewGuest for FakeGuest {
-    fn stop(&self) -> bool {
+    fn stop(&self) -> PreviewGuestStop {
         let mut state = self.state.lock().expect("guest state");
         state.stopped += 1;
-        !state.refuse_stop
+        if state.refuse_stop {
+            PreviewGuestStop::Residue { guest_running: state.guest_running_on_refusal }
+        } else {
+            PreviewGuestStop::Stopped
+        }
     }
 
     fn wait(&self) -> shared_errors::Result<Option<()>> {
@@ -894,6 +900,14 @@ struct LaunchFixture {
 }
 
 fn launch_fixture(launcher: Arc<FakeLauncher>, clock: Arc<FakeClock>) -> LaunchFixture {
+    launch_fixture_with_proposal(launcher, clock, proposal())
+}
+
+fn launch_fixture_with_proposal(
+    launcher: Arc<FakeLauncher>,
+    clock: Arc<FakeClock>,
+    configured: PreviewProposal,
+) -> LaunchFixture {
     let directory = tempfile::tempdir().expect("repository directory");
     let repository = Repository::init(directory.path()).expect("repository");
     let revision = commit(&repository, directory.path(), FIRST_CONTENT);
@@ -968,7 +982,6 @@ fn launch_fixture(launcher: Arc<FakeLauncher>, clock: Arc<FakeClock>) -> LaunchF
     };
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let service = Arc::new(PreviewService::with_launcher_and_clock(store, launcher, clock));
-    let configured = proposal();
     service
         .save_proposals(
             identity.clone(),
@@ -1031,6 +1044,20 @@ async fn preview_launch_receives_authorized_image_toolchain_commands_and_limits(
     assert_eq!(launches[0].5, PreviewGuestLimits::default());
     drop(launches);
     fixture.service.stop(fixture.identity, generation).expect("stop");
+    let mut unsupported = proposal();
+    unsupported.install.executable = "unlisted-install".to_owned();
+    let refused_launcher = Arc::new(FakeLauncher::new());
+    let refused = launch_fixture_with_proposal(
+        Arc::clone(&refused_launcher),
+        Arc::new(FakeClock::new()),
+        unsupported,
+    );
+    let outcome = refused.service.start(refused.request).await.expect("refused start");
+    assert_eq!(
+        outcome,
+        shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
+    );
+    assert_eq!(refused_launcher.launches.lock().expect("launches").len(), 0);
 }
 
 #[tokio::test]
@@ -1134,6 +1161,18 @@ async fn refused_guest_stop_reports_running_guest_and_snapshot_residue() {
     assert_eq!(failed.phase, PreviewPhase::Failed);
     assert_eq!(failed.guest_running, Some(true));
     assert_eq!(failed.snapshot_residue, Some(true));
+    assert!(snapshot.exists());
+    {
+        let mut guest = launcher.guest.state.lock().expect("guest");
+        guest.guest_running_on_refusal = false;
+    }
+    let PreviewSessionOutcome::Session(residue) =
+        fixture.service.stop(fixture.identity.clone(), generation).expect("residue stop")
+    else {
+        panic!("residue unavailable");
+    };
+    assert_eq!(residue.guest_running, Some(false));
+    assert_eq!(residue.snapshot_residue, Some(true));
     assert!(snapshot.exists());
     launcher.guest.state.lock().expect("guest").refuse_stop = false;
     fixture.service.stop(fixture.identity, generation).expect("retry stop");

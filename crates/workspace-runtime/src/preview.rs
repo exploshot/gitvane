@@ -4,6 +4,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+pub use agents::microvm::preview::{
+    PreviewGuest, PreviewGuestLauncher, PreviewGuestStop, UnavailablePreviewLauncher,
+};
 use shared_errors::{Error, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
@@ -23,25 +26,6 @@ pub const PREVIEW_LOG_CAPACITY_BYTES: usize = 1024 * 1024;
 pub const PREVIEW_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const PREVIEW_MONITOR_INTERVAL: Duration = Duration::from_secs(1);
 
-pub trait PreviewGuest: Send + Sync {
-    fn stop(&self) -> bool;
-    fn wait(&self) -> Result<Option<()>>;
-    fn logs(&self) -> Result<Vec<Vec<u8>>>;
-}
-
-pub trait PreviewGuestLauncher: Send + Sync {
-    fn launch(
-        &self,
-        snapshot: File,
-        snapshot_path: &Path,
-        image: &str,
-        toolchain: &str,
-        install: &shared_types::preview::PreviewCommand,
-        start: &shared_types::preview::PreviewCommand,
-        limits: PreviewGuestLimits,
-    ) -> Result<Arc<dyn PreviewGuest>>;
-}
-
 pub trait PreviewClock: Send + Sync {
     fn now(&self) -> Instant;
 }
@@ -51,26 +35,6 @@ pub struct SystemPreviewClock;
 impl PreviewClock for SystemPreviewClock {
     fn now(&self) -> Instant {
         Instant::now()
-    }
-}
-
-pub struct UnavailablePreviewLauncher;
-
-impl PreviewGuestLauncher for UnavailablePreviewLauncher {
-    fn launch(
-        &self,
-        _snapshot: File,
-        _snapshot_path: &Path,
-        _image: &str,
-        _toolchain: &str,
-        _install: &shared_types::preview::PreviewCommand,
-        _start: &shared_types::preview::PreviewCommand,
-        _limits: PreviewGuestLimits,
-    ) -> Result<Arc<dyn PreviewGuest>> {
-        Err(Error::MicroVmRefused {
-            stage: shared_errors::MicroVmStage::Preflight,
-            reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
-        })
     }
 }
 
@@ -599,6 +563,11 @@ impl PreviewService {
         {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Authorization));
         }
+        if agents::microvm::task_protocol::supported_preview_command(&proposal.install).is_err()
+            || agents::microvm::task_protocol::supported_preview_command(&proposal.start).is_err()
+        {
+            return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest));
+        }
         let mut live = self.live.lock().map_err(|_| state_error())?;
         if live.contains_key(&request.identity) {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
@@ -717,6 +686,7 @@ impl PreviewService {
             )
         })
         .await;
+        let launch_residue = matches!(&launched, Ok(Err(Error::MicroVmTeardown { .. })));
         let guest = match launched {
             Ok(Ok(guest)) => guest,
             Ok(Err(_)) | Err(_) => {
@@ -726,7 +696,7 @@ impl PreviewService {
                     _ => return Err(state_error()),
                 };
                 drop(live);
-                let cleanup_failed = workspace.remove().is_err();
+                let cleanup_failed = launch_residue || workspace.remove().is_err();
                 if !cleanup_failed {
                     self.store
                         .clear_preview_snapshot(session.identity.clone(), session.generation)?;
@@ -831,7 +801,7 @@ impl PreviewService {
             _ => return Err(state_error()),
         };
         let stopped = guest.stop();
-        if !stopped {
+        if let PreviewGuestStop::Residue { guest_running } = stopped {
             live.insert(
                 identity.clone(),
                 PreviewWorkspace::Live { snapshot, guest, last_activity: self.clock.now() },
@@ -844,7 +814,7 @@ impl PreviewService {
                 Some(PreviewStopReason::CleanupFailed),
                 true,
             )?;
-            failed.guest_running = Some(true);
+            failed.guest_running = Some(guest_running);
             failed.snapshot_residue = Some(true);
             self.attach_logs(&identity, &mut failed)?;
             return Ok(PreviewSessionOutcome::Session(failed));

@@ -444,7 +444,6 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(Arc::clone(&registry));
     register_oauth_deep_link(app, registry)?;
     seed_scope_and_recover_stacks(&sql_store)?;
-    app.manage(Arc::new(workspace_runtime::preview::PreviewService::new(Arc::clone(&sql_store))));
     let agent_resource_dir = match app.path().resource_dir() {
         Ok(path) => Some(path),
         Err(error) => {
@@ -452,6 +451,31 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
             None
         }
     };
+    let preview_launcher: Arc<dyn workspace_runtime::preview::PreviewGuestLauncher> =
+        match agent_resource_dir.as_deref() {
+            Some(resource_dir) => {
+                match workspace_runtime::agent_run_microvm::MicroVmBundle::locate(
+                    resource_dir,
+                    &app_data_dir,
+                ) {
+                    Ok(bundle) => Arc::new(bundle.preview_launcher()),
+                    Err(error) => Arc::new(
+                        agents::microvm::preview::MicroVmPreviewLauncher::unavailable(error),
+                    ),
+                }
+            }
+            None => Arc::new(agents::microvm::preview::MicroVmPreviewLauncher::unavailable(
+                shared_errors::Error::MicroVmRefused {
+                    stage: shared_errors::MicroVmStage::Artifact,
+                    reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
+                },
+            )),
+        };
+    app.manage(Arc::new(workspace_runtime::preview::PreviewService::with_launcher_and_clock(
+        Arc::clone(&sql_store),
+        preview_launcher,
+        Arc::new(workspace_runtime::preview::SystemPreviewClock),
+    )));
     let tooling_service = ngg::agent_tooling_commands::initialize(Arc::clone(&sql_store));
     let mcp_host = Arc::new(ngg::agent_tooling_commands::initialize_mcp_host(
         tooling_service.as_ref(),

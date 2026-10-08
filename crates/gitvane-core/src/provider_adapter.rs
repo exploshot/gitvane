@@ -34,8 +34,8 @@ use shared_errors::Error;
 use shared_types::ViewerTeamsOutcome;
 use shared_types::provider::{
     ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCheckPage, ProviderCommentPage,
-    ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile, ProviderRepository,
-    ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
+    ProviderCompatibility, ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile,
+    ProviderRepository, ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -69,6 +69,11 @@ const MAX_GITLAB_REVIEW_FILE_PAGES: usize = 100;
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
+}
+
+pub struct VerifiedConnection {
+    pub version: ServerVersion,
+    pub compatibility: Option<ProviderCompatibility>,
 }
 
 pub enum Adapter {
@@ -163,6 +168,32 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.verify_connection().await,
             Self::GitLab(adapter) => adapter.verify_connection().await,
+        }
+    }
+
+    pub async fn verify_compatibility(&self) -> Result<VerifiedConnection, Error> {
+        match self {
+            Self::GitHub(adapter) => Ok(VerifiedConnection {
+                version: adapter.verify_connection().await?,
+                compatibility: None,
+            }),
+            Self::GitLab(adapter) => {
+                let assessed = adapter.verify_compatibility().await?;
+                let compatibility = Some(assessed.report());
+                Ok(VerifiedConnection { version: assessed.version, compatibility })
+            }
+        }
+    }
+
+    pub async fn repository_by_remote_id_within_token_scope(
+        &self,
+        remote_id: &identity::RemoteRepositoryId,
+    ) -> Result<domain::RepositorySummary, Error> {
+        match self {
+            Self::GitHub(_) => Err(invalid("GitHub repositories are looked up by path")),
+            Self::GitLab(adapter) => {
+                adapter.repository_by_remote_id_within_token_scope(remote_id).await
+            }
         }
     }
 

@@ -17,11 +17,21 @@ use gitvane_core::repository_provider_links::{
     link_review_tab_repository_impl, repository_link_discovery, resolve_review_tab_repository_impl,
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
-use providers::contract::dto::ReviewVerdict;
+use providers::contract::capability::CapabilityOutcome;
+use providers::contract::dto::{
+    ChangeRequest, JobLog, RepositoryPermissions, RepositorySummary, ReviewVerdict,
+};
+use providers::contract::identity::{
+    AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind as DomainProviderKind,
+    RemoteRepositoryId, RepositoryIdentity, RepositoryLocator,
+};
+use providers::token_scope::TokenWriteAccess;
 use providers::transport::origin::InstanceOrigin;
+use providers::transport::pagination::{Page, PageCursor};
 use serde_json::{Value, json};
 use shared_errors::Error;
 use shared_types::provider::{
+    ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderIssue, ProviderIssueState,
     ProviderKind, ProviderRepository, ProviderReviewAction, ProviderReviewDetail,
     ProviderReviewReceipt, ProviderReviewSubmit,
 };
@@ -32,6 +42,8 @@ const LINK_LEASE_WAIT: Duration = Duration::from_millis(250);
 const LINK_REMOTE: &str = "git@github.com:owner/repository.git";
 const SUBMISSION_LINK_WAIT: Duration = Duration::from_millis(250);
 const SUBMISSION_REMOTE: &str = "git@github.com:owner/first.git";
+const SUBMISSION_REMOTE_ID: &str = "42";
+const SUBMISSION_ACCOUNT_ID: &str = "1";
 const MISSING_WORKTREE_OPERATION: &str = "test_missing_review_tab_worktree";
 
 async fn link_write_waits_for_repository_guard(resolve_account: bool) {
@@ -529,12 +541,139 @@ fn unavailable<'a, T>() -> ProviderFuture<'a, T> {
     })
 }
 
+fn submission_scope() -> AccountScope {
+    let instance = ProviderInstance::new(
+        DomainProviderKind::GitHub,
+        Deployment::Cloud,
+        InstanceOrigin::parse("https://api.github.com").unwrap(),
+        InstanceOrigin::parse("https://github.com").unwrap(),
+    );
+    AccountScope::new(instance, AccountId::new(SUBMISSION_ACCOUNT_ID).unwrap())
+}
+
+struct FakeSubmissionConnection {
+    scope: AccountScope,
+}
+
+impl ProviderCommandConnection for FakeSubmissionConnection {
+    fn scope(&self) -> &AccountScope {
+        &self.scope
+    }
+
+    fn can_review(&self) -> bool {
+        true
+    }
+
+    fn token_write_access<'a>(&'a self) -> ProviderFuture<'a, TokenWriteAccess> {
+        Box::pin(async { Ok(TokenWriteAccess::Granted) })
+    }
+
+    fn repository<'a>(
+        &'a self,
+        locator: &'a RepositoryLocator,
+    ) -> ProviderFuture<'a, RepositorySummary> {
+        Box::pin(async move {
+            Ok(RepositorySummary {
+                remote_id: RemoteRepositoryId::new(SUBMISSION_REMOTE_ID)?,
+                full_path: locator.full_path(),
+                default_branch: None,
+                is_fork: false,
+                upstream: None,
+                upstream_full_path: None,
+                permissions: RepositoryPermissions::default(),
+                web_url: format!("https://github.com/{}", locator.full_path()),
+            })
+        })
+    }
+
+    fn repository_by_remote_id<'a>(
+        &'a self,
+        _remote_id: &'a RemoteRepositoryId,
+    ) -> ProviderFuture<'a, RepositorySummary> {
+        unavailable()
+    }
+
+    fn issues<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _cursor: PageCursor,
+        _state: ProviderIssueState,
+    ) -> ProviderFuture<'a, Page<ProviderIssue>> {
+        unavailable()
+    }
+
+    fn issue<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _number: u64,
+    ) -> ProviderFuture<'a, ProviderIssue> {
+        unavailable()
+    }
+
+    fn request<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _number: u64,
+    ) -> ProviderFuture<'a, ChangeRequest> {
+        unavailable()
+    }
+
+    fn files<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _number: u64,
+        _cursor: PageCursor,
+    ) -> ProviderFuture<'a, ProviderFilePage> {
+        unavailable()
+    }
+
+    fn comments<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _number: u64,
+        _cursor: PageCursor,
+    ) -> ProviderFuture<'a, ProviderCommentPage> {
+        unavailable()
+    }
+
+    fn checks<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _request: &'a ChangeRequest,
+        _cursor: PageCursor,
+        _statuses: bool,
+    ) -> ProviderFuture<'a, ProviderCheckPage> {
+        unavailable()
+    }
+
+    fn approvals<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _number: u64,
+    ) -> ProviderFuture<'a, CapabilityOutcome<()>> {
+        unavailable()
+    }
+
+    fn job_log<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _check_id: &'a str,
+        _search_query: Option<&'a str>,
+    ) -> ProviderFuture<'a, JobLog> {
+        unavailable()
+    }
+}
+
 impl ProviderCommandSource for FakeSubmissionSource {
     fn connection<'a>(
         &'a self,
         _id: &'a str,
     ) -> ProviderFuture<'a, Arc<dyn ProviderCommandConnection>> {
-        unavailable()
+        Box::pin(async {
+            let connection: Arc<dyn ProviderCommandConnection> =
+                Arc::new(FakeSubmissionConnection { scope: submission_scope() });
+            Ok(connection)
+        })
     }
 
     fn registered_account_id<'a>(
@@ -657,7 +796,7 @@ async fn linked_submission_fixture() -> LinkedSubmissionFixture {
 fn submission_request(repository: &store::ProviderRepositoryRecord) -> ProviderReviewSubmit {
     ProviderReviewSubmit {
         repository: ProviderRepository {
-            connection_id: "fixture".to_owned(),
+            connection_id: submission_scope().id(),
             remote_id: repository.remote_repository_id.clone(),
             full_path: repository.full_path.clone(),
             web_url: "https://example.invalid/owner/first".to_owned(),

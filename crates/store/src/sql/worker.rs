@@ -1552,6 +1552,23 @@ impl SqlStore {
         .await
     }
 
+    pub async fn rename_provider_repository(
+        &self,
+        provider_account_id: RecordId,
+        remote_repository_id: String,
+        full_path: String,
+    ) -> Result<ProviderRepositoryRecord> {
+        self.call(move |connection| {
+            store::rename_provider_repository(
+                connection,
+                &provider_account_id,
+                &remote_repository_id,
+                &full_path,
+            )
+        })
+        .await
+    }
+
     pub async fn find_provider_repository(
         &self,
         id: RecordId,

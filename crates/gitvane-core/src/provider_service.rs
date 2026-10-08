@@ -114,6 +114,13 @@ impl ProviderCommandConnection for Connection {
         Box::pin(self.adapter.repository_within_token_scope(locator))
     }
 
+    fn repository_by_remote_id<'a>(
+        &'a self,
+        remote_id: &'a identity::RemoteRepositoryId,
+    ) -> ProviderFuture<'a, domain::RepositorySummary> {
+        Box::pin(self.adapter.repository_by_remote_id_within_token_scope(remote_id))
+    }
+
     fn issues<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -910,6 +917,7 @@ impl ProviderService {
         transport: Arc<dyn HttpTransport>,
     ) -> Result<ProviderAccountView, Error> {
         let prepared = crate::provider_accounts::prepare_connection(request, transport).await?;
+        let compatibility = prepared.compatibility;
         let account = prepared.account;
         let profile = prepared.profile;
         let adapter = prepared.adapter;
@@ -953,7 +961,7 @@ impl ProviderService {
             install_connection(&mut state, Arc::clone(&connection));
         }
         let provider_account_id = self.register_connection(&connection).await?;
-        Ok(ProviderAccountView::new(account, provider_account_id))
+        Ok(ProviderAccountView::new(account, provider_account_id).with_compatibility(compatibility))
     }
 
     async fn register_connection(&self, connection: &Arc<Connection>) -> Result<String, Error> {
@@ -983,6 +991,7 @@ impl ProviderService {
             &self.sessions,
         )
         .await?;
+        let compatibility = prepared.compatibility;
         let account = prepared.account;
         let profile = prepared.profile;
         let scope = prepared.scope;
@@ -1036,7 +1045,8 @@ impl ProviderService {
             publication
         };
         let provider_account_id = self.register_connection(&connection).await?;
-        let view = ProviderAccountView::new(account, provider_account_id);
+        let view = ProviderAccountView::new(account, provider_account_id)
+            .with_compatibility(compatibility);
         publication.complete(view.clone()).await;
         Ok(view)
     }
@@ -1207,7 +1217,10 @@ fn account_listing(state: &ProviderConnections) -> Result<ProviderAccountListing
                 .get(&connection.account.connection_id)
                 .cloned()
                 .ok_or_else(|| invalid(ACCOUNT_NOT_REGISTERED))?;
-            Ok(ProviderAccountView::new(connection.account.clone(), provider_account_id))
+            let compatibility =
+                crate::provider_accounts::account_compatibility(&connection.account)?;
+            Ok(ProviderAccountView::new(connection.account.clone(), provider_account_id)
+                .with_compatibility(compatibility))
         })
         .collect::<Result<Vec<_>, Error>>()?;
     accounts.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));

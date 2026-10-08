@@ -252,6 +252,8 @@ define_error_codes! {
     Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. } => PROVIDER_NOT_FOUND_CODE, NotFound,
     Error::ProviderResponse { .. } => PROVIDER_RESPONSE_FAILURE_CODE, Transport,
     Error::ProviderRefused { .. } => "provider_refused", Refused,
+    Error::ProviderVersionBelowMinimum { .. } => "provider_version_below_minimum", Refused,
+    Error::ProviderRepositoryIdentityChanged { .. } => "provider_repository_identity_changed", Conflict,
     Error::Provider { .. } => PROVIDER_FAILURE_CODE, Transport,
     Error::WorktreeOccupiedByAgent { .. } => "worktree_occupied_by_agent", Busy,
     Error::RepositoryLeaseHandoffRefused => "repository_lease_handoff_refused", Refused,

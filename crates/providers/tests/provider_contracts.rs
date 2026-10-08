@@ -1968,8 +1968,10 @@ async fn self_hosted_version_failure_has_a_distinct_secret_free_diagnostic() {
     let gitlab = GitlabAdapter::new(client(gitlab_scope, gitlab_transport.clone())).unwrap();
     let gitlab_error = gitlab.verify_connection().await.unwrap_err();
     assert!(!gitlab_error.to_string().contains(SECRET));
-    assert!(matches!(gitlab_error, Error::Provider { provider, detail }
-        if provider == "gitlab" && detail == ConnectionFailure::UnsupportedVersion.detail()));
+    assert!(
+        matches!(gitlab_error, Error::ProviderVersionBelowMinimum { provider, release, minimum }
+        if provider == "gitlab" && release == "17.0.0" && minimum == "18.0")
+    );
     gitlab_transport.assert_exhausted(2);
 }
 
@@ -2868,4 +2870,130 @@ async fn gitlab_diff_pages_reject_changed_identity_defaults_and_endpoint() {
     }
     assert!(checked > 0);
     assert_eq!(checked, expected);
+}
+
+#[tokio::test]
+async fn gitlab_renamed_project_is_found_by_id_after_a_permanent_redirect_that_is_not_followed() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let redirect_target = "https://evil.test/api/v4/projects/stolen";
+    let transport = ScriptedTransport::new(vec![
+        response_with(StatusCode::MOVED_PERMANENTLY, &[("location", redirect_target)]),
+        response(json!({
+            "id": 42,
+            "path_with_namespace": "group/subgroup/renamed",
+            "web_url": "https://gitlab.com/group/subgroup/renamed"
+        })),
+    ]);
+    let gitlab = GitlabAdapter::new(client(scope, transport.clone())).unwrap();
+    let stale = gitlab
+        .repository(&RepositoryLocator::parse("group/subgroup/project").unwrap())
+        .await
+        .unwrap_err();
+    assert!(matches!(stale, Error::ProviderResponse { status_code: 301, .. }));
+    let found = gitlab.repository_by_remote_id(&RemoteRepositoryId::from_number(42)).await.unwrap();
+    assert_eq!(found.full_path, "group/subgroup/renamed");
+    assert_eq!(found.remote_id, RemoteRepositoryId::from_number(42));
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    let paths: Vec<&str> = requests.iter().map(|request| request.url().path()).collect();
+    assert_eq!(paths.len(), 2);
+    assert!(paths[0].ends_with("/projects/group%2Fsubgroup%2Fproject"));
+    assert!(paths[1].ends_with("/projects/42"));
+    assert!(requests.iter().all(|request| request.url().host_str() == Some("gitlab.com")));
+}
+
+#[tokio::test]
+async fn gitlab_lookup_by_id_rejects_a_project_with_another_numeric_id() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![response(json!({
+        "id": 43,
+        "path_with_namespace": "group/subgroup/renamed",
+        "web_url": "https://gitlab.com/group/subgroup/renamed"
+    }))]);
+    let gitlab = GitlabAdapter::new(client(scope, transport.clone())).unwrap();
+    let outcome = gitlab.repository_by_remote_id(&RemoteRepositoryId::from_number(42)).await;
+    assert!(matches!(outcome, Err(Error::ProviderResponseField { .. })));
+    transport.assert_exhausted(1);
+}
+
+#[test]
+fn gitlab_account_compatibility_reports_the_verdict_and_the_unavailable_capabilities() {
+    use shared_types::provider::{
+        ProviderCapability, ProviderCompatibilityVerdict, ProviderDeployment,
+    };
+    let cases = [
+        (ProviderDeployment::Cloud, None, ProviderCompatibilityVerdict::Compatible),
+        (
+            ProviderDeployment::SelfHosted,
+            Some("18.0.0-ee"),
+            ProviderCompatibilityVerdict::Compatible,
+        ),
+        (
+            ProviderDeployment::SelfHosted,
+            Some("17.11.2"),
+            ProviderCompatibilityVerdict::BelowMinimum,
+        ),
+        (ProviderDeployment::SelfHosted, None, ProviderCompatibilityVerdict::Unverified),
+    ];
+    let mut checked = 0;
+    for (deployment, release, expected) in cases {
+        let report = gitlab::account_compatibility(deployment, release).unwrap();
+        assert_eq!(report.verdict, expected);
+        assert_eq!(report.minimum_version, "18.0");
+        assert_eq!(report.server_version.as_deref(), release);
+        let unavailable: std::collections::BTreeSet<_> =
+            report.unavailable_capabilities.iter().copied().collect();
+        let expected: std::collections::BTreeSet<_> = [
+            ProviderCapability::ReviewSummaries,
+            ProviderCapability::CheckRuns,
+            ProviderCapability::TeamMembership,
+            ProviderCapability::NativeStacks,
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(unavailable.len(), report.unavailable_capabilities.len());
+        assert_eq!(
+            report.unavailable_capabilities.len(),
+            gitlab::GITLAB_UNAVAILABLE_CAPABILITIES.len()
+        );
+        assert!(!unavailable.is_empty());
+        assert_eq!(unavailable, expected);
+        checked += 1;
+    }
+    assert_eq!(checked, cases.len());
+}
+
+#[test]
+fn gitlab_assess_and_account_compatibility_agree_on_every_server_version() {
+    use providers::contract::capability::ServerVersion;
+    use shared_types::provider::{ProviderCompatibilityVerdict, ProviderDeployment};
+    let cases = [
+        (ServerVersion::Cloud, ProviderDeployment::Cloud, None),
+        (
+            ServerVersion::SelfHosted { release: "18.0.0-ee".to_owned() },
+            ProviderDeployment::SelfHosted,
+            Some("18.0.0-ee"),
+        ),
+        (ServerVersion::Undisclosed, ProviderDeployment::SelfHosted, None),
+    ];
+    let mut checked = 0;
+    for (version, deployment, release) in cases {
+        let expected = gitlab::account_compatibility(deployment, release).unwrap();
+        let assessed = gitlab::GitlabCompatibility::assess(version).unwrap();
+        assert_eq!(assessed.verdict, expected.verdict);
+        assert_eq!(assessed.report(), expected);
+        checked += 1;
+    }
+    assert_eq!(checked, cases.len());
+    let undisclosed = gitlab::GitlabCompatibility::assess(ServerVersion::Undisclosed).unwrap();
+    assert_eq!(undisclosed.verdict, ProviderCompatibilityVerdict::Unverified);
+}
+
+#[test]
+fn gitlab_assess_refuses_only_a_release_below_the_minimum() {
+    use providers::contract::capability::ServerVersion;
+    let below = gitlab::GitlabCompatibility::assess(ServerVersion::SelfHosted {
+        release: "17.11.2".to_owned(),
+    });
+    assert!(matches!(below, Err(Error::ProviderVersionBelowMinimum { .. })));
 }

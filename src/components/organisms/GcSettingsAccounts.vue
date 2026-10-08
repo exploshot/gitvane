@@ -4,7 +4,7 @@ import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcProviderIcon from '@/components/atoms/GcProviderIcon.vue'
 import GcProviderConnectionForm from '@/components/organisms/GcProviderConnectionForm.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { PROVIDER_COPY as copy } from '@/constants/providers'
+import { PROVIDER_CAPABILITY_LABELS, PROVIDER_COPY as copy } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import type { ProviderConnectRequest } from '@/types/generated/bindings'
 
@@ -56,6 +56,10 @@ function toggleConnect(): void {
         <div class="min-w-0">
           <h4 class="gc-settings-label">{{ account.login }}</h4>
           <p class="gc-settings-description">{{ copy.accountWebOrigin(account.webOrigin) }}</p>
+          <template v-if="account.compatibility">
+            <p class="gc-settings-description" data-settings-accounts-compatibility>{{ copy.compatibilityVerdict[account.compatibility.verdict](account.compatibility.minimumVersion) }}</p>
+            <p v-if="account.compatibility.unavailableCapabilities.length" class="gc-settings-description" data-settings-accounts-unavailable-capabilities>{{ copy.unavailableCapabilities }}{{ account.compatibility.unavailableCapabilities.map(capability => PROVIDER_CAPABILITY_LABELS[capability]).join(copy.capabilitySeparator) }}</p>
+          </template>
         </div>
       </div>
       <button type="button" class="gc-settings-button" :disabled="providers.busy" @click="providers.disconnect(account.connectionId)">{{ copy.disconnect }}</button>

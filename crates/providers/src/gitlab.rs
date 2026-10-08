@@ -1,9 +1,12 @@
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
-use shared_types::provider::{ProviderIssue, ProviderIssueState};
+use shared_types::provider::{
+    ProviderCapability, ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment,
+    ProviderIssue, ProviderIssueState,
+};
 
 use crate::contract::{
-    capability::{Capability, CapabilityOutcome, CapabilitySet},
+    capability::{Capability, CapabilityOutcome, CapabilitySet, ServerVersion},
     dto::*,
     identity::*,
     time::Timestamp,
@@ -15,7 +18,6 @@ use crate::github::{
 use crate::token_scope::{TokenWriteAccess, account_mismatch};
 use crate::transport::{
     ApiClient,
-    diagnostics::ConnectionFailure,
     pagination::{Page, PageCursor},
 };
 use crate::wire;
@@ -34,6 +36,8 @@ pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
     Capability::TeamMembership,
     Capability::NativeStacks,
 ];
+
+const MINIMUM_VERSION_SEPARATOR: &str = ".";
 
 const GITLAB_QUERY_STATE_KEY: &str = "state";
 pub(crate) const GITLAB_QUERY_STATE_OPENED: &str = "opened";
@@ -67,9 +71,101 @@ pub struct GitlabAdapter {
 }
 
 pub struct GitlabCompatibility {
-    pub version: crate::contract::capability::ServerVersion,
+    pub version: ServerVersion,
+    pub verdict: ProviderCompatibilityVerdict,
     pub supported: CapabilitySet,
     pub unavailable: &'static [Capability],
+}
+
+pub fn gitlab_capabilities() -> CapabilitySet {
+    CapabilitySet::from_supported(&[
+        Capability::RepositoryDiscovery,
+        Capability::ChangeRequestList,
+        Capability::ChangeRequestSync,
+        Capability::ChangeRequestDetail,
+        Capability::ChangeRequestDiff,
+        Capability::ForkRelationship,
+        Capability::DraftChangeRequest,
+        Capability::ReviewThreads,
+        Capability::ReviewSubmission,
+        Capability::InlineComment,
+        Capability::Approvals,
+        Capability::Pipelines,
+        Capability::CommitStatuses,
+        Capability::ServerVersionReport,
+        Capability::JobLogs,
+    ])
+}
+
+pub fn minimum_version_label() -> String {
+    MINIMUM_GITLAB_VERSION.map(|part| part.to_string()).join(MINIMUM_VERSION_SEPARATOR)
+}
+
+fn compatibility_report(
+    version: &ServerVersion,
+    verdict: ProviderCompatibilityVerdict,
+) -> ProviderCompatibility {
+    ProviderCompatibility {
+        verdict,
+        minimum_version: minimum_version_label(),
+        server_version: version.release().map(str::to_owned),
+        unavailable_capabilities: GITLAB_UNAVAILABLE_CAPABILITIES
+            .iter()
+            .copied()
+            .map(ProviderCapability::from)
+            .collect(),
+    }
+}
+
+fn verdict_for(version: &ServerVersion) -> Result<ProviderCompatibilityVerdict> {
+    match version {
+        ServerVersion::Undisclosed => Ok(ProviderCompatibilityVerdict::Unverified),
+        _ if version.at_least(&MINIMUM_GITLAB_VERSION)? => {
+            Ok(ProviderCompatibilityVerdict::Compatible)
+        }
+        _ => Ok(ProviderCompatibilityVerdict::BelowMinimum),
+    }
+}
+
+pub fn account_compatibility(
+    deployment: ProviderDeployment,
+    release: Option<&str>,
+) -> Result<ProviderCompatibility> {
+    let version = match (deployment, release) {
+        (ProviderDeployment::Cloud, _) => ServerVersion::Cloud,
+        (ProviderDeployment::SelfHosted, Some(release)) => {
+            ServerVersion::SelfHosted { release: release.to_owned() }
+        }
+        (ProviderDeployment::SelfHosted, None) => ServerVersion::Undisclosed,
+    };
+    let verdict = verdict_for(&version)?;
+    Ok(compatibility_report(&version, verdict))
+}
+
+impl GitlabCompatibility {
+    pub fn assess(version: ServerVersion) -> Result<Self> {
+        let verdict = verdict_for(&version)?;
+        if verdict == ProviderCompatibilityVerdict::BelowMinimum {
+            return Err(Error::ProviderVersionBelowMinimum {
+                provider: ProviderKind::GitLab.label().to_owned(),
+                release: version
+                    .release()
+                    .map(str::to_owned)
+                    .ok_or_else(|| wire::rejected("server version"))?,
+                minimum: minimum_version_label(),
+            });
+        }
+        Ok(Self {
+            version,
+            verdict,
+            supported: gitlab_capabilities(),
+            unavailable: &GITLAB_UNAVAILABLE_CAPABILITIES,
+        })
+    }
+
+    pub fn report(&self) -> ProviderCompatibility {
+        compatibility_report(&self.version, self.verdict)
+    }
 }
 
 impl GitlabAdapter {
@@ -95,23 +191,7 @@ impl GitlabAdapter {
         self.client.scope()
     }
     pub fn capabilities(&self) -> CapabilitySet {
-        CapabilitySet::from_supported(&[
-            Capability::RepositoryDiscovery,
-            Capability::ChangeRequestList,
-            Capability::ChangeRequestSync,
-            Capability::ChangeRequestDetail,
-            Capability::ChangeRequestDiff,
-            Capability::ForkRelationship,
-            Capability::DraftChangeRequest,
-            Capability::ReviewThreads,
-            Capability::ReviewSubmission,
-            Capability::InlineComment,
-            Capability::Approvals,
-            Capability::Pipelines,
-            Capability::CommitStatuses,
-            Capability::ServerVersionReport,
-            Capability::JobLogs,
-        ])
+        gitlab_capabilities()
     }
     // see NGG-359: GitLab reviewers carry no team-request shape.
     pub async fn viewer_teams(&self) -> Result<shared_types::ViewerTeamsOutcome> {
@@ -120,30 +200,22 @@ impl GitlabAdapter {
         ))
     }
 
-    pub async fn verify_connection(&self) -> Result<crate::contract::capability::ServerVersion> {
+    async fn read_server_version(&self) -> Result<ServerVersion> {
         self.verify_account().await?;
         if self.scope().instance().deployment() == Deployment::Cloud {
-            return Ok(crate::contract::capability::ServerVersion::Cloud);
+            return Ok(ServerVersion::Cloud);
         }
         let value = self.client.get(&["version"]).await?;
         let release = wire::text(&value, "version")?;
-        let version = crate::contract::capability::ServerVersion::SelfHosted { release };
-        if !version.at_least(&MINIMUM_GITLAB_VERSION)? {
-            return Err(Error::Provider {
-                provider: self.scope().instance().kind().label().to_owned(),
-                detail: ConnectionFailure::UnsupportedVersion.detail().to_owned(),
-            });
-        }
-        Ok(version)
+        Ok(ServerVersion::SelfHosted { release })
+    }
+
+    pub async fn verify_connection(&self) -> Result<ServerVersion> {
+        Ok(GitlabCompatibility::assess(self.read_server_version().await?)?.version)
     }
 
     pub async fn verify_compatibility(&self) -> Result<GitlabCompatibility> {
-        let version = self.verify_connection().await?;
-        Ok(GitlabCompatibility {
-            version,
-            supported: self.capabilities(),
-            unavailable: &GITLAB_UNAVAILABLE_CAPABILITIES,
-        })
+        GitlabCompatibility::assess(self.read_server_version().await?)
     }
 
     pub async fn verify_account(&self) -> Result<AccountId> {
@@ -202,7 +274,35 @@ impl GitlabAdapter {
         &self,
         locator: &RepositoryLocator,
     ) -> Result<RepositorySummary> {
-        let mut summary = self.repository(locator).await?;
+        let summary = self.repository(locator).await?;
+        self.clamp_to_token_scope(summary).await
+    }
+    pub async fn repository_by_remote_id(
+        &self,
+        remote_id: &RemoteRepositoryId,
+    ) -> Result<RepositorySummary> {
+        let summary = parse_repository(
+            &self.client.get(&["projects", remote_id.as_str()]).await?,
+            self.scope().instance(),
+        )?;
+        if &summary.remote_id != remote_id {
+            return Err(Error::ProviderResponseField {
+                field_path: "repository remote id".to_owned(),
+            });
+        }
+        Ok(summary)
+    }
+    pub async fn repository_by_remote_id_within_token_scope(
+        &self,
+        remote_id: &RemoteRepositoryId,
+    ) -> Result<RepositorySummary> {
+        let summary = self.repository_by_remote_id(remote_id).await?;
+        self.clamp_to_token_scope(summary).await
+    }
+    async fn clamp_to_token_scope(
+        &self,
+        mut summary: RepositorySummary,
+    ) -> Result<RepositorySummary> {
         if !self.token_write_access().await?.permits_write() {
             summary.permissions.write = false;
             summary.permissions.review = false;

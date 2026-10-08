@@ -900,6 +900,29 @@ async fn local_repository_record(
     }
 }
 
+async fn persisted_link_remote_id(
+    store: &store::SqlStore,
+    canonical_git_dir: Option<&str>,
+    account_id: &store::RecordId,
+) -> Result<Option<String>, Error> {
+    let Some(canonical_git_dir) = canonical_git_dir else {
+        return Ok(None);
+    };
+    let local_directory = store::LocalDirectoryPath::parse(canonical_git_dir)?;
+    let Some(repository) = store.find_repository_by_canonical_git_dir(local_directory).await?
+    else {
+        return Ok(None);
+    };
+    let Some(link) = store.find_repository_provider_link_by_local_repository(repository.id).await?
+    else {
+        return Ok(None);
+    };
+    let linked = store.find_provider_repository(link.provider_repository_id).await?;
+    Ok(linked
+        .filter(|record| record.provider_account_id == *account_id)
+        .map(|record| record.remote_repository_id))
+}
+
 pub async fn resolve_forward_link(
     store: &store::SqlStore,
     discovery: RepositoryLinkDiscovery,
@@ -1009,8 +1032,10 @@ async fn resolve_forward_link_with_target(
             None => ForwardRepositoryLinkResolution::Resolved { repository: linked },
         }
     } else if cached_matches.is_empty() && candidates.len() == 1 {
-        let (_, linked) = candidates.remove(0);
-        ForwardRepositoryLinkResolution::Unverified { repository: linked }
+        let (account_id, linked) = candidates.remove(0);
+        let linked_remote_id =
+            persisted_link_remote_id(store, canonical_git_dir.as_deref(), &account_id).await?;
+        ForwardRepositoryLinkResolution::Unverified { repository: linked, linked_remote_id }
     } else if cached_matches.is_empty() {
         ForwardRepositoryLinkResolution::Ambiguous {
             candidates: candidates.into_iter().map(|(_, linked)| linked).collect(),

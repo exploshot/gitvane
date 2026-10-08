@@ -92,7 +92,7 @@ EXPECTED_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2097),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 856),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 859),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

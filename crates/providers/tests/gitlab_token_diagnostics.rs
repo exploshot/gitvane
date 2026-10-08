@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::dto::{FileChangeKind, RepositorySummary};
 use providers::contract::identity::{
-    AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RepositoryLocator,
+    AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
+    RepositoryLocator,
 };
 use providers::gitlab::{GitlabAdapter, parse_changed_file};
 use providers::token_scope::{ACCOUNT_MISMATCH, TokenWriteAccess};
@@ -148,6 +149,25 @@ async fn a_read_api_token_cannot_write_even_with_a_maintainer_role() {
     assert_eq!(
         transport.request_paths(),
         ["/api/v4/projects/group%2Fproject", "/api/v4/personal_access_tokens/self"]
+    );
+    transport.assert_exhausted();
+}
+
+#[tokio::test]
+async fn a_lookup_by_project_id_is_clamped_to_the_token_scope() {
+    let transport = ScriptedTransport::new(vec![ok(project(40)), ok(token_self(&["read_api"]))]);
+    let adapter = adapter(transport.clone());
+
+    let summary = adapter
+        .repository_by_remote_id_within_token_scope(&RemoteRepositoryId::from_number(42))
+        .await
+        .unwrap();
+
+    assert!(summary.permissions.read);
+    assert_eq!(writable(&summary), [false, false, false]);
+    assert_eq!(
+        transport.request_paths(),
+        ["/api/v4/projects/42", "/api/v4/personal_access_tokens/self"]
     );
     transport.assert_exhausted();
 }

@@ -19,20 +19,21 @@ use providers::transport::{
     origin::InstanceOrigin,
 };
 use shared_errors::{Error, Result};
-use shared_types::RemoteEntry;
 use shared_types::provider::{
-    ProviderAccount, ProviderConnectRequest, ProviderIssue, ProviderIssuePage, ProviderIssueState,
-    ProviderProfile, ProviderRepository, ProviderTokenKind,
+    ProviderAccount, ProviderCompatibility, ProviderConnectRequest, ProviderIssue,
+    ProviderIssuePage, ProviderIssueState, ProviderProfile, ProviderRepository, ProviderTokenKind,
 };
+use shared_types::{MappedProviderRepository, RemoteEntry};
 
 use crate::provider_adapter::{
     Adapter, AdapterCredential, ProviderTransportFactory, SessionDependencies,
-    SystemProviderTransportFactory, headless_token, oauth_refresh_limiter,
-    restore_adapter_with_transport,
+    SystemProviderTransportFactory, VerifiedConnection, headless_token, oauth_refresh_limiter,
+    restore_adapter_with_transport, scope_identity,
 };
 use crate::provider_commands::{
-    ProviderFuture, ProviderIssueBrowserSource, ProviderIssueListSource, page_cursor,
-    profile_scope, provider_issue_page, repository_identity,
+    ProviderFuture, ProviderIssueBrowserSource, ProviderIssueListSource, map_linked_repository,
+    page_cursor, persist_repository_rename, profile_scope, provider_issue_page,
+    repository_identity,
 };
 
 const ACCOUNT_TABLE: &str = "provider profiles";
@@ -160,12 +161,14 @@ fn session_dependencies_with_clock(
 }
 
 pub struct PreparedConnection {
+    pub compatibility: Option<ProviderCompatibility>,
     pub account: ProviderAccount,
     pub profile: ProviderProfile,
     pub adapter: Adapter,
 }
 
 pub struct PreparedOAuthConnection {
+    pub compatibility: Option<ProviderCompatibility>,
     pub account: ProviderAccount,
     pub profile: ProviderProfile,
     pub adapter: Adapter,
@@ -207,7 +210,7 @@ pub async fn prepare_oauth_connection(
         completion.token,
     )?;
     let adapter = Adapter::for_kind(kind, client)?;
-    let version = adapter.verify_connection().await?;
+    let VerifiedConnection { version, compatibility } = adapter.verify_compatibility().await?;
     let account = ProviderAccount {
         connection_id: scope.id(),
         kind,
@@ -236,6 +239,7 @@ pub async fn prepare_oauth_connection(
     };
     store::validate_provider_profile(&profile)?;
     Ok(PreparedOAuthConnection {
+        compatibility,
         account,
         profile,
         adapter,
@@ -324,7 +328,7 @@ pub async fn prepare_connection(
         .await?;
     let adapter =
         Adapter::for_kind(request.kind, client.with_credential_source(CredentialSource::Stored))?;
-    let version = adapter.verify_connection().await?;
+    let VerifiedConnection { version, compatibility } = adapter.verify_compatibility().await?;
     let scope = adapter.scope();
     let account = ProviderAccount {
         connection_id: scope.id(),
@@ -344,7 +348,7 @@ pub async fn prepare_connection(
         oauth: None,
     };
     store::validate_provider_profile(&profile)?;
-    Ok(PreparedConnection { account, profile, adapter })
+    Ok(PreparedConnection { compatibility, account, profile, adapter })
 }
 
 pub fn persist_pat_profile_with_credential(
@@ -426,6 +430,7 @@ pub fn disconnect_profile(
 #[serde(rename_all = "camelCase")]
 pub struct SavedAccount {
     pub account: ProviderAccount,
+    pub compatibility: Option<ProviderCompatibility>,
     pub token_kind: ProviderTokenKind,
 }
 
@@ -443,17 +448,31 @@ pub struct SavedAccountUnavailable {
     pub detail: String,
 }
 
+pub fn account_compatibility(account: &ProviderAccount) -> Result<Option<ProviderCompatibility>> {
+    match account.kind {
+        identity::ProviderKind::GitHub => Ok(None),
+        identity::ProviderKind::GitLab => providers::gitlab::account_compatibility(
+            account.deployment,
+            account.server_version.as_deref(),
+        )
+        .map(Some),
+    }
+}
+
 pub fn list(store: &store::SqlStore) -> Result<SavedAccounts> {
     let loaded = store::list_provider_profiles(store)?;
     Ok(SavedAccounts {
         accounts: loaded
             .profiles
             .into_iter()
-            .map(|profile| SavedAccount {
-                account: profile.account,
-                token_kind: profile.token_kind,
+            .map(|profile| {
+                Ok(SavedAccount {
+                    compatibility: account_compatibility(&profile.account)?,
+                    account: profile.account,
+                    token_kind: profile.token_kind,
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>>>()?,
         unavailable: loaded
             .unavailable
             .into_iter()
@@ -466,6 +485,7 @@ pub fn list(store: &store::SqlStore) -> Result<SavedAccounts> {
 }
 
 pub struct Session {
+    store: Arc<store::SqlStore>,
     adapter: Adapter,
 }
 
@@ -512,11 +532,48 @@ impl Session {
             transport_factory.for_profile(&profile)?,
         )?;
         restored.adapter.verify_connection().await?;
-        Ok(Self { adapter: restored.adapter })
+        Ok(Self { store, adapter: restored.adapter })
     }
 
     pub async fn map(&self, full_path: &str) -> Result<ProviderRepository> {
         self.adapter.mapped_repository_within_token_scope(full_path).await
+    }
+
+    pub async fn map_linked(&self, full_path: &str) -> Result<MappedProviderRepository> {
+        let locator = identity::RepositoryLocator::parse(full_path)?;
+        let account = scope_identity(self.adapter.scope())?;
+        let record = self
+            .store
+            .find_provider_account_by_natural_key(
+                account.provider_kind,
+                account.host,
+                account.origin.canonical(),
+                account.remote_account_id,
+            )
+            .await?;
+        let cached = match &record {
+            Some(record) => {
+                self.store
+                    .find_provider_repository_by_full_path(record.id.clone(), full_path.to_owned())
+                    .await?
+            }
+            None => None,
+        };
+        let mapped = map_linked_repository(
+            &self.adapter.scope().id(),
+            self.adapter.scope().instance().kind(),
+            &locator,
+            cached.as_ref().map(|record| record.remote_repository_id.as_str()),
+            self.adapter.repository_within_token_scope(&locator).await,
+            |remote_id| async move {
+                self.adapter.repository_by_remote_id_within_token_scope(&remote_id).await
+            },
+        )
+        .await?;
+        if let Some(record) = &record {
+            persist_repository_rename(&self.store, &record.id, &mapped).await?;
+        }
+        Ok(mapped)
     }
 
     pub async fn issue(

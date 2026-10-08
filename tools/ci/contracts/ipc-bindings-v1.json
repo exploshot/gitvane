@@ -71,6 +71,7 @@
     "list_provider_accounts",
     "disconnect_provider",
     "map_provider_repository",
+    "map_linked_provider_repository",
     "list_provider_issues",
     "get_provider_issue",
     "open_provider_issue_in_browser",

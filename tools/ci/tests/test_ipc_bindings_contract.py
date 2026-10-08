@@ -16,8 +16,9 @@ PRIOR_COMMAND_COUNT = 313
 NEW_COMMANDS = (
     "getPoolHistoryRetention",
     "setPoolHistoryRetention",
+    "pickCloneDestination",
 )
-IN_FLIGHT_COMMANDS = ("pickCloneDestination",)
+IN_FLIGHT_COMMANDS = ()
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"

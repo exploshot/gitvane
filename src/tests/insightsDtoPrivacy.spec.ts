@@ -7,78 +7,140 @@ import type { RustToken } from '@/tests/support/rustSource'
 const DTO_DIRECTORY = resolve('crates/shared-types/src')
 const MIN_INSIGHTS_MODULES = 1
 const MIN_INSIGHTS_DTOS = 10
+const MIN_FIXTURE_DTOS = 1
 const PERSON = '(?:author|contributor|person)'
 const METRIC = '(?:rank|score|productivity|activity|stat|contribution|count|churn|commit|leaderboard|metric|chart|aggregate|summary|total)'
 const PERSON_METRIC = new RegExp(`${PERSON}.*${METRIC}|${METRIC}.*${PERSON}`, 'i')
 const PERSON_FIELD = new RegExp(PERSON, 'i')
 const PERSON_FILTER = new RegExp(`^(?=.*${PERSON}).*filters?$`, 'i')
 const COLLECTION_TYPES = new Set(['Vec', 'BTreeMap', 'HashMap', 'IndexMap', 'BTreeSet', 'HashSet'])
+const SYNTAX_CASES: Array<[string, string, string[]]> = [
+  ['private named fields', 'pub struct Report { scores: Vec<AuthorScore> }', ['Report.scores']],
+  ['restricted visibility fields', 'pub struct Report { pub(crate) scores: Vec<AuthorScore> }', ['Report.scores']],
+  ['tuple structs', 'pub struct Report(Vec<AuthorScore>);', ['Report.0']],
+  ['raw identifiers', 'pub struct Report { r#author_scores: Vec<u64> }', ['Report.author_scores']],
+  ['raw type identifiers', 'pub struct Report(r#Vec<r#AuthorScore>);', ['Report.0']],
+  ['raw strings', 'const TEXT: &str = r#"pub struct AuthorScore { value: Vec<AuthorScore> }"#; pub struct Report { label: String }', []],
+  ['byte and char literals', 'const BYTE: u8 = b\'{\'; const CHAR: char = \'}\'; const BYTES: &[u8] = b"pub struct AuthorScore(Vec<AuthorScore>);"; pub struct Report;', []],
+  ['lifetimes and character literals', "const LETTER: char = 'x'; pub struct Report<'a> { label: &'a str, scores: Vec<AuthorScore> }", ['Report.scores']],
+  ['nested generics', 'pub struct Report { scores: Vec<BTreeMap<String, Vec<AuthorScore>>> }', ['Report.scores']],
+  ['macros', 'generate! { pub struct AuthorScore(Vec<AuthorScore>); } pub struct Report { scores: score_type!(Vec<AuthorScore>) }', ['Report.scores']],
+  ['doc and block comments', '/// pub struct AuthorScore(Vec<AuthorScore>);\n/* outer /* pub struct AuthorScore(Vec<AuthorScore>); */ end */ pub struct Report;', []],
+  ['enum tuple and struct variants', 'pub enum Report { Empty, Tuple(Vec<AuthorScore>), Named { scores: Vec<AuthorScore> } }', ['Report.Tuple.0', 'Report.Named.scores']],
+  ['type aliases', 'pub type Report<T> = BTreeMap<T, Vec<AuthorScore>>;', ['Report.target']],
+  ['cfg attributes', '#[cfg(feature = "insights")] pub struct Report { #[cfg(feature = "insights")] scores: Vec<AuthorScore> }', ['Report.scores']],
+  ['cfg enum variants', 'pub enum Report { #[cfg(feature = "insights")] Ready(#[cfg(feature = "insights")] Vec<AuthorScore>) }', ['Report.Ready.0']],
+]
 
 type Dto = { name: string; fields: Array<{ name: string; type: RustToken[] }> }
 
-function namedFields(tokens: RustToken[], visibilityRequired: boolean): Dto['fields'] {
-  const fields: Dto['fields'] = []
+function normalizedTokens(tokens: RustToken[]): RustToken[] {
+  const normalized: RustToken[] = []
   for (let index = 0; index < tokens.length; index++) {
-    const offset = visibilityRequired ? 1 : 0
-    if (visibilityRequired && tokens[index] !== 'pub') continue
-    const name = tokens[index + offset]
-    if (typeof name !== 'string' || tokens[index + offset + 1] !== ':') continue
-    const type: RustToken[] = []
-    let genericDepth = 0
-    for (index += offset + 2; index < tokens.length; index++) {
-      const token = tokens[index]
-      if (token === '<') genericDepth++
-      if (token === '>') genericDepth--
-      if (token === ',' && genericDepth === 0) break
-      if (token !== undefined) type.push(token)
+    const token = tokens[index]
+    const rawIdentifier = tokens[index + 2]
+    if (token === 'r' && tokens[index + 1] === '#' && typeof rawIdentifier === 'string') {
+      normalized.push(rawIdentifier)
+      index += 2
+    } else if (typeof token === 'object') {
+      normalized.push({ open: token.open, children: normalizedTokens(token.children) })
+    } else if (token !== undefined) {
+      normalized.push(token)
     }
-    fields.push({ name, type })
   }
-  return fields
+  return normalized
+}
+
+function items(tokens: RustToken[]): RustToken[][] {
+  const separated: RustToken[][] = []
+  let item: RustToken[] = []
+  let genericDepth = 0
+  for (const token of [...tokens, ',']) {
+    if (token === '<') genericDepth++
+    if (token === '>') genericDepth--
+    if (token === ',' && genericDepth === 0) {
+      if (item.length > 0) separated.push(item)
+      item = []
+    } else {
+      item.push(token)
+    }
+  }
+  if (genericDepth !== 0) throw new Error('Unbalanced insights DTO generics')
+  return separated
+}
+
+function withoutAttributes(tokens: RustToken[]): RustToken[] {
+  let index = 0
+  while (tokens[index] === '#') {
+    const attribute = tokens[index + 1]
+    if (typeof attribute !== 'object' || attribute.open !== '[') throw new Error('Unreadable insights DTO attribute')
+    index += 2
+  }
+  return tokens.slice(index)
+}
+
+function withoutVisibility(tokens: RustToken[]): RustToken[] {
+  if (tokens[0] !== 'pub') return tokens
+  return tokens.slice(typeof tokens[1] === 'object' && tokens[1].open === '(' ? 2 : 1)
+}
+
+function namedFields(tokens: RustToken[]): Dto['fields'] {
+  return items(tokens).map(item => {
+    const field = withoutVisibility(withoutAttributes(item))
+    const name = field[0]
+    if (typeof name !== 'string' || field[1] !== ':') throw new Error('Unreadable insights DTO field')
+    return { name, type: field.slice(2) }
+  })
+}
+
+function tupleFields(tokens: RustToken[], prefix = ''): Dto['fields'] {
+  return items(tokens).map((item, index) => ({
+    name: `${prefix}${index}`,
+    type: withoutVisibility(withoutAttributes(item)),
+  }))
 }
 
 function enumFields(tokens: RustToken[]): Dto['fields'] {
-  const fields: Dto['fields'] = []
-  for (let index = 0; index < tokens.length; index++) {
-    const variant = tokens[index]
-    const payload = tokens[index + 1]
-    if (typeof variant !== 'string' || typeof payload !== 'object') continue
-    if (payload.open === '{') {
-      fields.push(...namedFields(payload.children, false).map(field => ({
-        ...field,
-        name: `${variant}.${field.name}`,
-      })))
-    }
-    if (payload.open === '(') {
-      let tupleIndex = 0
-      let tupleType: RustToken[] = []
-      let genericDepth = 0
-      for (const token of [...payload.children, ',']) {
-        if (token === '<') genericDepth++
-        if (token === '>') genericDepth--
-        if (token === ',' && genericDepth === 0) {
-          if (tupleType.length > 0) fields.push({ name: `${variant}.${tupleIndex++}`, type: tupleType })
-          tupleType = []
-        } else {
-          tupleType.push(token)
-        }
-      }
-    }
-  }
-  return fields
+  return items(tokens).flatMap(item => {
+    const variant = withoutAttributes(item)
+    const name = variant[0]
+    const payload = variant[1]
+    if (typeof name !== 'string') throw new Error('Unreadable insights DTO variant')
+    if (typeof payload !== 'object') return []
+    if (payload.open === '{') return namedFields(payload.children).map(field => ({ ...field, name: `${name}.${field.name}` }))
+    if (payload.open === '(') return tupleFields(payload.children, `${name}.`)
+    throw new Error('Unreadable insights DTO variant payload')
+  })
+}
+
+function flattenTokens(tokens: RustToken[]): string[] {
+  return tokens.flatMap(token => typeof token === 'object'
+    ? flattenTokens(token.children)
+    : /^[A-Za-z_][A-Za-z_0-9]*$/.test(token) ? [token] : [])
 }
 
 function publicDtos(source: string): Dto[] {
-  const tokens = rustTokens(source)
+  const tokens = normalizedTokens(rustTokens(source))
   const dtos: Dto[] = []
   for (let index = 0; index < tokens.length; index++) {
     const kind = tokens[index + 1]
     if (tokens[index] !== 'pub' || (kind !== 'struct' && kind !== 'enum' && kind !== 'type')) continue
     const name = tokens[index + 2]
-    const body = tokens[index + 3]
+    let bodyIndex = index + 3
+    if (tokens[bodyIndex] === '<') {
+      let depth = 0
+      do {
+        if (tokens[bodyIndex] === '<') depth++
+        if (tokens[bodyIndex] === '>') depth--
+        bodyIndex++
+      } while (depth > 0 && bodyIndex < tokens.length)
+      if (depth !== 0) throw new Error('Unbalanced insights DTO generics')
+    }
+    const body = tokens[bodyIndex]
     if (typeof name !== 'string') throw new Error('Unreadable insights DTO name')
     if (kind === 'type') {
-      const equals = tokens.indexOf('=', index + 3)
+      const equals = tokens.indexOf('=', bodyIndex)
+      if (equals < 0) throw new Error('Unreadable insights DTO alias')
       const target: RustToken[] = []
       for (let targetIndex = equals + 1; equals >= 0 && targetIndex < tokens.length; targetIndex++) {
         if (tokens[targetIndex] === ';') break
@@ -88,8 +150,9 @@ function publicDtos(source: string): Dto[] {
       dtos.push({ name, fields: [{ name: 'target', type: target }] })
       continue
     }
-    const fields = typeof body === 'object' && body.open === '{'
-      ? kind === 'struct' ? namedFields(body.children, true) : enumFields(body.children)
+    const fields = typeof body === 'object'
+      ? body.open === '{' ? kind === 'struct' ? namedFields(body.children) : enumFields(body.children)
+        : body.open === '(' && kind === 'struct' ? tupleFields(body.children) : []
       : []
     dtos.push({ name, fields })
   }
@@ -101,8 +164,9 @@ function authorRankedAggregates(dtos: Dto[]): string[] {
     const filterDto = PERSON_FILTER.test(name)
     const rejected = !filterDto && PERSON_METRIC.test(name) ? [name] : []
     for (const field of fields) {
-      const collection = field.type.some(token => typeof token === 'string' && COLLECTION_TYPES.has(token))
-      const type = field.type.filter((token): token is string => typeof token === 'string').join('')
+      const typeTokens = flattenTokens(field.type)
+      const collection = typeTokens.some(token => COLLECTION_TYPES.has(token))
+      const type = typeTokens.join('')
       if (!PERSON_FILTER.test(field.name) && (PERSON_METRIC.test(field.name)
         || (collection && PERSON_FIELD.test(field.name) && !filterDto) || PERSON_METRIC.test(type)
         || (!filterDto && collection && PERSON_FIELD.test(type)))) {
@@ -169,5 +233,17 @@ pub enum RepositoryInsights {
     const rejected = authorRankedAggregates(dtos)
     expect(rejected.length).toBeGreaterThan(0)
     expect(rejected).toContain('RepositoryInsights.Ready.0')
+  })
+
+  it.each(SYNTAX_CASES)('scans %s', (_, source, expected) => {
+    const dtos = publicDtos(source)
+    expect(dtos.length).toBeGreaterThanOrEqual(MIN_FIXTURE_DTOS)
+    expect(authorRankedAggregates(dtos)).toEqual(expected)
+  })
+
+  it('recognizes unit structs', () => {
+    const dtos = publicDtos('pub struct Empty;')
+    expect(dtos.length).toBeGreaterThan(0)
+    expect(dtos.map(dto => dto.name)).toEqual(['Empty'])
   })
 })

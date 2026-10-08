@@ -1,10 +1,12 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use gitvane_core::issue_trackers::{self, TrackerPersistence, TrackerService};
+use gitvane_core::provider_commands::{self, ProviderIssueBrowserSource};
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
+use shared_types::provider::{ProviderIssuePage, ProviderIssueState, ProviderRepository};
 use shared_types::{
     RepositoryTrackerBinding, TrackerConnection, TrackerIssueListOutcome, TrackerIssueOutcome,
     TrackerIssuePreview,
@@ -23,6 +25,23 @@ const MAX_INLINE_TRACKER_BYTES: usize = 32 * 1024;
 const INLINE_ASSET_LIMIT_REACHED: &str = "inline asset limit reached";
 const TRACKER_CONNECT_PARTIAL_CODE: &str = "tracker_connect_partial";
 const TRACKER_CONNECT_PARTIAL_MESSAGE: &str = "Issue tracker connection requires repair";
+const ISSUE_BROWSER_FAILED: &str = "could not open the issue in your browser";
+const ISSUE_BROWSER_OPENED: &str = "Issue opened in browser\n";
+
+#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
+pub enum ProviderIssueStateArg {
+    Open,
+    Closed,
+}
+
+impl From<ProviderIssueStateArg> for ProviderIssueState {
+    fn from(value: ProviderIssueStateArg) -> Self {
+        match value {
+            ProviderIssueStateArg::Open => Self::Open,
+            ProviderIssueStateArg::Closed => Self::Closed,
+        }
+    }
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum IssueCommand {
@@ -48,6 +67,8 @@ pub enum ProviderIssueCommand {
         repository: String,
         #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
         cursor: Option<String>,
+        #[arg(long, value_enum, default_value_t = ProviderIssueStateArg::Open, help = "Issue state to list")]
+        state: ProviderIssueStateArg,
         #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
         token_env: Option<String>,
     },
@@ -58,6 +79,16 @@ pub enum ProviderIssueCommand {
         #[arg(long, value_parser = crate::parse_text, help = "Provider repository to inspect")]
         repository: String,
         #[arg(help = "Issue number to show")]
+        number: u64,
+        #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
+        token_env: Option<String>,
+    },
+    #[command(about = "Open a provider issue in the browser")]
+    Browse {
+        #[arg(value_parser = crate::parse_text)]
+        connection_id: String,
+        #[arg(value_parser = crate::parse_text)]
+        repository: String,
         number: u64,
         #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
         token_env: Option<String>,
@@ -134,6 +165,13 @@ pub enum TrackerCommand {
         project_key: String,
         #[arg(long, default_value_t = 0, help = "Number of entries to skip")]
         offset: u32,
+    },
+    #[command(about = "Open a repository-bound issue tracker issue in the browser")]
+    Browse {
+        #[arg(value_parser = crate::parse_text)]
+        connection_id: String,
+        #[arg(value_parser = crate::parse_text)]
+        issue_id: String,
     },
 }
 
@@ -567,6 +605,17 @@ async fn run_repository_tracker(
             .await?;
             Output::new("issue.tracker.open", &result, issue_list_text(&result))
         }
+        TrackerCommand::Browse { connection_id, issue_id } => {
+            tracker_browse_with(
+                service,
+                repo_path,
+                connection_id,
+                issue_id,
+                bindings,
+                open_issue_url,
+            )
+            .await
+        }
         TrackerCommand::Connections
         | TrackerCommand::Connect { .. }
         | TrackerCommand::Disconnect { .. } => Err(Error::Validation {
@@ -576,43 +625,97 @@ async fn run_repository_tracker(
     }
 }
 
+fn open_issue_url(url: &str) -> Result<(), Error> {
+    open::that(url).map_err(|_| Error::Ipc { detail: ISSUE_BROWSER_FAILED.to_owned() })
+}
+
+pub async fn tracker_browse_with<F, Fut, O>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    issue_id: String,
+    admitted: F,
+    open: O,
+) -> Result<Output, Failure>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, Error>>,
+    O: FnOnce(&str) -> Result<(), Error>,
+{
+    issue_trackers::open_issue_admitted(
+        service,
+        repo_path,
+        connection_id.clone(),
+        issue_id.clone(),
+        admitted,
+        |url| open(&url),
+    )
+    .await?;
+    Output::new(
+        "issue.tracker.browse",
+        &serde_json::json!({"connectionId": connection_id, "issueId": issue_id}),
+        ISSUE_BROWSER_OPENED.to_owned(),
+    )
+}
+
+pub async fn provider_browse_with<S, O>(
+    source: &S,
+    repository: ProviderRepository,
+    number: u64,
+    open: O,
+) -> Result<Output, Failure>
+where
+    S: ProviderIssueBrowserSource,
+    O: FnOnce(&str) -> Result<(), Error>,
+{
+    let url =
+        provider_commands::provider_issue_browser_url_impl(source, repository.clone(), number)
+            .await?;
+    open(&url)?;
+    Output::new(
+        "issue.provider.browse",
+        &serde_json::json!({
+            "connectionId": repository.connection_id,
+            "repository": repository.full_path,
+            "number": number,
+        }),
+        ISSUE_BROWSER_OPENED.to_owned(),
+    )
+}
+
+pub async fn provider_list_with<F, Fut>(
+    repository: ProviderRepository,
+    cursor: Option<String>,
+    state: ProviderIssueState,
+    issues: F,
+) -> Result<Output, Failure>
+where
+    F: FnOnce(ProviderRepository, Option<String>, ProviderIssueState) -> Fut,
+    Fut: Future<Output = Result<ProviderIssuePage, Error>>,
+{
+    let result = issues(repository, cursor, state).await?;
+    let text = result
+        .items
+        .iter()
+        .map(|issue| format!("#{}  {:?}  {}\n", issue.number, issue.state, issue.title))
+        .collect::<Vec<_>>()
+        .join("");
+    Output::new("issue.provider.list", &result, text)
+}
+
 async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> {
     let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     match command {
-        ProviderIssueCommand::List { connection_id, repository, cursor, token_env } => {
-            let supplied = token_env
-                .map(|name| token(&name, &connection_id))
-                .transpose()?
-                .map(|secret| providers::contract::auth::ApiToken::from_secret(secret.into_bytes()))
-                .transpose()?;
-            let session = gitvane_core::provider_accounts::Session::open(
-                Arc::clone(&store),
-                &connection_id,
-                supplied,
-            )
-            .await?;
+        ProviderIssueCommand::List { connection_id, repository, cursor, state, token_env } => {
+            let session = provider_session(Arc::clone(&store), &connection_id, token_env).await?;
             let mapped = session.map(&repository).await?;
-            let result = session.issues(mapped, cursor).await?;
-            let text = result
-                .items
-                .iter()
-                .map(|issue| format!("#{}  {:?}  {}\n", issue.number, issue.state, issue.title))
-                .collect::<Vec<_>>()
-                .join("");
-            Output::new("issue.provider.list", &result, text)
+            provider_list_with(mapped, cursor, state.into(), |repository, cursor, state| {
+                provider_commands::list_provider_issues_impl(&session, repository, cursor, state)
+            })
+            .await
         }
         ProviderIssueCommand::Show { connection_id, repository, number, token_env } => {
-            let supplied = token_env
-                .map(|name| token(&name, &connection_id))
-                .transpose()?
-                .map(|secret| providers::contract::auth::ApiToken::from_secret(secret.into_bytes()))
-                .transpose()?;
-            let session = gitvane_core::provider_accounts::Session::open(
-                Arc::clone(&store),
-                &connection_id,
-                supplied,
-            )
-            .await?;
+            let session = provider_session(Arc::clone(&store), &connection_id, token_env).await?;
             let mapped = session.map(&repository).await?;
             let result = session.issue(mapped, number).await?;
             Output::new(
@@ -621,5 +724,23 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
                 format!("#{}  {}\n{}\n", result.number, result.title, result.web_url),
             )
         }
+        ProviderIssueCommand::Browse { connection_id, repository, number, token_env } => {
+            let session = provider_session(store, &connection_id, token_env).await?;
+            let mapped = session.map(&repository).await?;
+            provider_browse_with(&session, mapped, number, open_issue_url).await
+        }
     }
+}
+
+async fn provider_session(
+    store: Arc<store::SqlStore>,
+    connection_id: &str,
+    token_env: Option<String>,
+) -> Result<gitvane_core::provider_accounts::Session, Failure> {
+    let supplied = token_env
+        .map(|name| token(&name, connection_id))
+        .transpose()?
+        .map(|secret| providers::contract::auth::ApiToken::from_secret(secret.into_bytes()))
+        .transpose()?;
+    Ok(gitvane_core::provider_accounts::Session::open(store, connection_id, supplied).await?)
 }

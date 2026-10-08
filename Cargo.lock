@@ -2076,6 +2076,7 @@ dependencies = [
  "git2",
  "gitvane-core",
  "libc",
+ "open",
  "providers",
  "providers-remote",
  "reqwest",

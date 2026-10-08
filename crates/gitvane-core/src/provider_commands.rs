@@ -114,6 +114,52 @@ pub trait ProviderCommandSource: Send + Sync {
     ) -> ProviderFuture<'_, ProviderReviewReceipt>;
 }
 
+pub trait ProviderIssueListSource: Send + Sync {
+    fn list_issue_page<'a>(
+        &'a self,
+        repository: &'a ProviderRepository,
+        cursor: Option<String>,
+        state: ProviderIssueState,
+    ) -> ProviderFuture<'a, ProviderIssuePage>;
+}
+
+impl<T: ProviderCommandSource + ?Sized> ProviderIssueListSource for T {
+    fn list_issue_page<'a>(
+        &'a self,
+        repository: &'a ProviderRepository,
+        cursor: Option<String>,
+        state: ProviderIssueState,
+    ) -> ProviderFuture<'a, ProviderIssuePage> {
+        Box::pin(async move {
+            let connection = self.connection(&repository.connection_id).await?;
+            let identity = repository_identity(connection.scope(), repository)?;
+            let page = connection.issues(&identity, page_cursor(cursor)?, state).await?;
+            Ok(provider_issue_page(page))
+        })
+    }
+}
+
+pub trait ProviderIssueBrowserSource: Send + Sync {
+    fn issue_browser_repository<'a>(
+        &'a self,
+        repository: &'a ProviderRepository,
+    ) -> ProviderFuture<'a, (identity::AccountScope, domain::RepositorySummary)>;
+}
+
+impl<T: ProviderCommandSource + ?Sized> ProviderIssueBrowserSource for T {
+    fn issue_browser_repository<'a>(
+        &'a self,
+        repository: &'a ProviderRepository,
+    ) -> ProviderFuture<'a, (identity::AccountScope, domain::RepositorySummary)> {
+        Box::pin(async move {
+            let connection = self.connection(&repository.connection_id).await?;
+            let identity = repository_identity(connection.scope(), repository)?;
+            let mapped = connection.repository(identity.locator()).await?;
+            Ok((connection.scope().clone(), mapped))
+        })
+    }
+}
+
 pub const BROWSER_REVIEW_TARGET_NOT_CACHED: &str = "Pull request repository is not cached";
 const MIN_BROWSER_REVIEW_NUMBER: u64 = 1;
 const BROWSER_REVIEW_NUMBER_INVALID: &str = "Pull request number must be positive";
@@ -253,15 +299,12 @@ pub async fn map_provider_repository_impl(
 }
 
 pub async fn list_provider_issues_impl(
-    source: &impl ProviderCommandSource,
+    source: &impl ProviderIssueListSource,
     repository: ProviderRepository,
     cursor: Option<String>,
     state: ProviderIssueState,
 ) -> Result<ProviderIssuePage, Error> {
-    let connection = source.connection(&repository.connection_id).await?;
-    let identity = repository_identity(connection.scope(), &repository)?;
-    let page = connection.issues(&identity, page_cursor(cursor)?, state).await?;
-    Ok(provider_issue_page(page))
+    source.list_issue_page(&repository, cursor, state).await
 }
 
 pub async fn get_provider_issue_impl(
@@ -275,21 +318,16 @@ pub async fn get_provider_issue_impl(
 }
 
 pub async fn provider_issue_browser_url_impl(
-    source: &impl ProviderCommandSource,
+    source: &impl ProviderIssueBrowserSource,
     repository: ProviderRepository,
     number: u64,
 ) -> Result<String, Error> {
-    let connection = source.connection(&repository.connection_id).await?;
-    let identity = repository_identity(connection.scope(), &repository)?;
-    let mapped = connection.repository(identity.locator()).await?;
+    let (scope, mapped) = source.issue_browser_repository(&repository).await?;
+    let identity = repository_identity(&scope, &repository)?;
     if mapped.remote_id != *identity.remote_id() || mapped.full_path != repository.full_path {
         return Err(invalid("Issue repository identity changed"));
     }
-    providers::provider_issues::issue_browser_url(
-        connection.scope().instance(),
-        identity.locator(),
-        number,
-    )
+    providers::provider_issues::issue_browser_url(scope.instance(), identity.locator(), number)
 }
 
 pub fn validate_change_request_browser_url(

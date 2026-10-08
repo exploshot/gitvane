@@ -1774,6 +1774,7 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "account.provider.map",
         "issue.provider.list",
         "issue.provider.show",
+        "issue.provider.browse",
         "account.provider.connect",
         "account.provider.disconnect",
         "account.provider.oauth.availability",
@@ -1784,6 +1785,7 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "issue.tracker.disconnect",
         "issue.tracker.bind",
         "issue.tracker.unbind",
+        "issue.tracker.browse",
         "feedback.submit",
         "review.submit",
         "review.provider.submit",
@@ -1816,6 +1818,9 @@ fn granted_mcp_advertises_provider_issue_reads_with_repository_admission() {
     assert!(tools.iter().any(|tool| tool["name"] == "account.provider.map"));
     for name in ["issue.provider.list", "issue.provider.show"] {
         assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
+    }
+    for name in ["issue.provider.browse", "issue.tracker.browse"] {
+        assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
     }
     for name in
         ["pr.inbox.list", "pr.view.list", "pr.view.upsert", "pr.view.delete", "pr.link.resolve"]

@@ -1,4 +1,4 @@
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::{FileBlame, FileHistoryEntry};
 
 use crate::history_index::{HistoryAdmission, HistoryIndexService};
@@ -9,7 +9,7 @@ pub fn history(
     revision: Option<&str>,
     index: Option<&HistoryIndexService>,
     admission: Option<&HistoryAdmission>,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
+    checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<Vec<FileHistoryEntry>> {
     let order = match (index, admission) {
         (Some(index), Some(admission)) => index.completed_commit_order(admission)?,
@@ -22,7 +22,7 @@ pub fn blame(
     repository: &str,
     path: &str,
     revision: Option<&str>,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
+    checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<FileBlame> {
     git_engine::file_blame(repository, path, revision, checkpoint)
 }

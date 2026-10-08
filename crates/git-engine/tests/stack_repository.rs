@@ -23,6 +23,7 @@ const BRANCH_D: &str = "stack/d";
 const LATE_PARENT_BRANCH: &str = "stack/z";
 const OTHER_BOTTOM_BRANCH: &str = "other/bottom";
 const OTHER_TOP_BRANCH: &str = "other/top";
+const OTHER_LEAF_BRANCH: &str = "other/leaf";
 const AMENDED_LABEL: &str = "stack/a-amended";
 const SOLO_BRANCH: &str = "solo";
 const PARKED_BRANCH: &str = "parked";
@@ -338,7 +339,7 @@ fn automatic_local_discovery_excludes_an_older_two_branch_chain() {
     let original_trunk = commit_on(&repo, &[], "main-root");
     set_branch(&repo, MAIN_BRANCH, original_trunk);
     let older_bottom = branch_commit(&repo, OLDER_CHAIN[0], &[original_trunk]);
-    branch_commit(&repo, OLDER_CHAIN[1], &[older_bottom]);
+    let older_top = branch_commit(&repo, OLDER_CHAIN[1], &[older_bottom]);
     let current_trunk = commit_on(&repo, &[original_trunk], "main-advanced");
     set_branch(&repo, MAIN_BRANCH, current_trunk);
     let current_bottom = branch_commit(&repo, CURRENT_CHAIN[0], &[current_trunk]);
@@ -353,6 +354,12 @@ fn automatic_local_discovery_excludes_an_older_two_branch_chain() {
     assert_eq!(stack.stack().nodes.len(), CURRENT_CHAIN.len());
     assert_eq!(node_names(&stack), CURRENT_CHAIN);
     assert_eq!(edge_of(&stack, BRANCH_A, MAIN_BRANCH).fork_oid, current_trunk.to_string());
+
+    branch_commit(repo, OTHER_LEAF_BRANCH, &[older_top]);
+    repo.config().unwrap().set_str("init.defaultBranch", OTHER_BOTTOM_BRANCH).unwrap();
+    let configured_stack =
+        only_stack(repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap());
+    assert_eq!(configured_stack.stack().trunk_branch, OTHER_BOTTOM_BRANCH);
 
     repo.reference(TRACKING_REF, current_trunk, true, REF_LOG).unwrap();
     repo.reference_symbolic(ORIGIN_HEAD_REF, TRACKING_REF, true, REF_LOG).unwrap();

@@ -159,6 +159,7 @@ impl StackRepository {
         let origin_head = match self.repository.find_reference(ORIGIN_HEAD_REF) {
             Ok(reference) => reference
                 .symbolic_target()
+                .map_err(|error| git_err(OPERATION, error))?
                 .and_then(|target| target.strip_prefix(ORIGIN_BRANCH_REF_PREFIX))
                 .and_then(|branch| local_tips.get(branch).map(|tip| (branch.to_string(), *tip))),
             Err(error) if error.code() == ErrorCode::NotFound => None,

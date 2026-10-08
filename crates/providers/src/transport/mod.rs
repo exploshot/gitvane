@@ -828,6 +828,14 @@ impl ApiClient {
         decode_response(&response)
     }
 
+    pub async fn get_with_server_date(&self, segments: &[&str]) -> Result<(Value, Option<i64>)> {
+        let url = self.credential.origin().resolve(segments, &[])?;
+        let response = self.request(Method::GET, url.clone(), None).await?;
+        self.check_status(&url, &response)?;
+        let server_seconds = headers::server_date_seconds(&response.headers)?;
+        Ok((decode_response(&response)?, server_seconds))
+    }
+
     pub(crate) async fn get_once(&self, segments: &[&str]) -> Result<Value> {
         let url = self.credential.origin().resolve(segments, &[])?;
         let now = self.clock.now()?;
@@ -1023,37 +1031,51 @@ impl ApiClient {
     }
 
     pub async fn post(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
-        self.write(Method::POST, segments, payload).await
+        self.write(Method::POST, segments, Some(payload)).await
+    }
+
+    pub async fn post_empty(&self, segments: &[&str]) -> Result<WriteOutcome<Value>> {
+        self.write(Method::POST, segments, None).await
+    }
+
+    pub async fn delete(&self, segments: &[&str]) -> Result<WriteOutcome<Value>> {
+        self.write(Method::DELETE, segments, None).await
     }
 
     // see NGG-377: base retarget writes (GitHub PATCH pulls, GitLab PUT MRs).
     pub async fn patch(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
-        self.write(Method::PATCH, segments, payload).await
+        self.write(Method::PATCH, segments, Some(payload)).await
     }
 
     pub async fn put(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
-        self.write(Method::PUT, segments, payload).await
+        self.write(Method::PUT, segments, Some(payload)).await
     }
 
     async fn write(
         &self,
         method: Method,
         segments: &[&str],
-        payload: Value,
+        payload: Option<Value>,
     ) -> Result<WriteOutcome<Value>> {
         let url = self
             .credential
             .origin()
             .resolve(segments, &[])
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-        let bytes = serde_json::to_vec(&payload)
-            .map_err(|_| invalid("provider request could not be encoded"))
-            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-        if bytes.len() > MAX_REQUEST_BYTES {
-            return Err(invalid("provider request exceeds its size limit")
-                .with_dispatch_phase(DispatchPhase::PreSend));
-        }
-        let attempted = match self.attempt(method, url.clone(), Some(bytes)).await {
+        let bytes = match payload {
+            Some(payload) => {
+                let bytes = serde_json::to_vec(&payload)
+                    .map_err(|_| invalid("provider request could not be encoded"))
+                    .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+                if bytes.len() > MAX_REQUEST_BYTES {
+                    return Err(invalid("provider request exceeds its size limit")
+                        .with_dispatch_phase(DispatchPhase::PreSend));
+                }
+                Some(bytes)
+            }
+            None => None,
+        };
+        let attempted = match self.attempt(method, url.clone(), bytes).await {
             Ok(attempted) => attempted,
             Err(refused) => return write_outcome_for(refused),
         };
@@ -1063,6 +1085,9 @@ impl ApiClient {
         }
         self.check_status(&url, &response)
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
+        if response.status == StatusCode::NO_CONTENT && response.body.is_empty() {
+            return Ok(confirmed_outcome(Value::Null, attempted.post_commit_fault));
+        }
         match decode_response(&response) {
             Ok(value) => Ok(confirmed_outcome(value, attempted.post_commit_fault)),
             Err(error) => Ok(WriteOutcome::Uncertain {

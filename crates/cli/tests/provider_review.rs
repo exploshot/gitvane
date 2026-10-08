@@ -37,7 +37,7 @@ use shared_types::provider::{
 };
 use shared_types::{ReviewAnalysisScope, WorkspaceReview};
 
-const EXPECTED_REVIEW_COMMANDS: usize = 20;
+const EXPECTED_REVIEW_COMMANDS: usize = 21;
 const LINK_LEASE_WAIT: Duration = Duration::from_millis(250);
 const LINK_REMOTE: &str = "git@github.com:owner/repository.git";
 const SUBMISSION_LINK_WAIT: Duration = Duration::from_millis(250);
@@ -157,12 +157,23 @@ fn review_children(group: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn review_command_tree_covers_the_twenty_ipc_operations() {
+fn review_command_tree_covers_the_twenty_one_ipc_operations() {
     let expected: [(&str, &[&str]); 4] = [
         ("provider", &["show", "page", "submit", "job-log"]),
         ("analysis", &["start", "resolve", "manifest", "page", "rank", "file-diff", "progress"]),
         ("mark", &["set", "clear", "list"]),
-        ("draft", &["delete-comment", "discard", "confirm", "reopen", "anchor-hash", "reconcile"]),
+        (
+            "draft",
+            &[
+                "delete-comment",
+                "discard",
+                "confirm",
+                "reopen",
+                "anchor-hash",
+                "reconcile",
+                "reconcile-submission",
+            ],
+        ),
     ];
     assert_eq!(
         expected.iter().map(|(_, names)| names.len()).sum::<usize>(),
@@ -376,6 +387,32 @@ fn draft_lifecycle_refuses_a_missing_draft_without_mutation() {
 }
 
 #[test]
+fn gv_reconcile_submission_rejects_an_invalid_payload_before_any_provider_call() {
+    let fixture = common::repository();
+    let cases: &[&str] = &["{}", "not-json", "[]"];
+    let mut rejected = 0usize;
+    for payload in cases {
+        let output = invoke(
+            &fixture,
+            &["review", "draft", "reconcile-submission", "--payload", payload],
+            true,
+        );
+        assert!(output.stderr.is_empty(), "{payload}");
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(gitvane_cli::reply::EXIT_INVALID_INPUT)),
+            "{payload}"
+        );
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reply["status"], "failure", "{payload}");
+        assert!(reply.get("result").is_none(), "{payload}");
+        rejected += 1;
+    }
+    assert_eq!(rejected, cases.len());
+    assert!(rejected > 1);
+}
+
+#[test]
 fn draft_lifecycle_commands_return_typed_refusals_for_missing_records() {
     let fixture = common::repository();
     let cases: &[&[&str]] = &[
@@ -527,6 +564,7 @@ fn review_file_diff_without_a_checkout_reaches_the_shared_review_resolver() {
 
 struct FakeSubmissionSource {
     submissions: AtomicUsize,
+    confirmed: bool,
     blocker: Option<SubmissionBlocker>,
 }
 
@@ -714,7 +752,7 @@ impl ProviderCommandSource for FakeSubmissionSource {
                 blocker.release.notified().await;
             }
             Ok(ProviderReviewReceipt {
-                confirmed: true,
+                confirmed: self.confirmed,
                 receipt_id: Some("fake-review".to_owned()),
                 detail: "review submitted".to_owned(),
             })
@@ -812,7 +850,11 @@ fn submission_request(repository: &store::ProviderRepositoryRecord) -> ProviderR
 #[tokio::test]
 async fn gv_provider_submit_calls_the_adapter_exactly_once_with_human_and_json_output() {
     let fixture = linked_submission_fixture().await;
-    let source = Arc::new(FakeSubmissionSource { submissions: AtomicUsize::new(0), blocker: None });
+    let source = Arc::new(FakeSubmissionSource {
+        submissions: AtomicUsize::new(0),
+        confirmed: true,
+        blocker: None,
+    });
     let request = submission_request(&fixture.provider_repository);
     let output = submit_confirmed(
         Arc::clone(&source),
@@ -833,6 +875,58 @@ async fn gv_provider_submit_calls_the_adapter_exactly_once_with_human_and_json_o
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["result"], output.result);
     assert_eq!(source.submissions.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn gv_provider_submit_reports_an_unconfirmed_receipt_as_a_conflict_failure() {
+    let fixture = linked_submission_fixture().await;
+    let source = Arc::new(FakeSubmissionSource {
+        submissions: AtomicUsize::new(0),
+        confirmed: false,
+        blocker: None,
+    });
+    let request = submission_request(&fixture.provider_repository);
+    let output = submit_confirmed(
+        Arc::clone(&source),
+        Arc::clone(&fixture.sql),
+        &fixture.local,
+        fixture.link,
+        fixture.provider_repository,
+        request,
+    )
+    .await
+    .expect("admitted submission");
+    assert_eq!(output.result["confirmed"], false);
+    assert_eq!(source.submissions.load(Ordering::SeqCst), 1);
+    assert_eq!(output.exit_code(), 5);
+    let reply: Value =
+        serde_json::from_str(&gitvane_cli::Reply::from_output(&output).to_json().unwrap()).unwrap();
+    assert_eq!(reply["status"], "failure", "{reply}");
+    assert_eq!(reply["code"], "incomplete_outcome", "{reply}");
+    assert_eq!(reply["result"], output.result);
+}
+
+#[tokio::test]
+async fn gv_provider_submit_confirmed_receipt_keeps_the_zero_exit() {
+    let fixture = linked_submission_fixture().await;
+    let source = Arc::new(FakeSubmissionSource {
+        submissions: AtomicUsize::new(0),
+        confirmed: true,
+        blocker: None,
+    });
+    let request = submission_request(&fixture.provider_repository);
+    let output = submit_confirmed(
+        Arc::clone(&source),
+        Arc::clone(&fixture.sql),
+        &fixture.local,
+        fixture.link,
+        fixture.provider_repository,
+        request,
+    )
+    .await
+    .expect("admitted submission");
+    assert_eq!(source.submissions.load(Ordering::SeqCst), 1);
+    assert_eq!(output.exit_code(), 0);
 }
 
 #[tokio::test]
@@ -857,7 +951,11 @@ async fn gv_provider_submit_rechecks_the_link_after_provider_read() {
         .relink_repository_provider_link(repository, second, 2)
         .await
         .expect("concurrent relink");
-    let source = Arc::new(FakeSubmissionSource { submissions: AtomicUsize::new(0), blocker: None });
+    let source = Arc::new(FakeSubmissionSource {
+        submissions: AtomicUsize::new(0),
+        confirmed: true,
+        blocker: None,
+    });
     let request = submission_request(&fixture.provider_repository);
     let result = submit_confirmed(
         Arc::clone(&source),
@@ -883,7 +981,11 @@ async fn gv_provider_submit_requires_repository_mutation_admission() {
         fixture._repository.path.join(".git-unavailable"),
     )
     .expect("make checkout unavailable");
-    let source = Arc::new(FakeSubmissionSource { submissions: AtomicUsize::new(0), blocker: None });
+    let source = Arc::new(FakeSubmissionSource {
+        submissions: AtomicUsize::new(0),
+        confirmed: true,
+        blocker: None,
+    });
     let request = submission_request(&fixture.provider_repository);
     let result = submit_confirmed(
         Arc::clone(&source),
@@ -961,6 +1063,7 @@ async fn gv_link_from_second_checkout_waits_for_provider_submission() {
     let release = Arc::new(tokio::sync::Notify::new());
     let source = Arc::new(FakeSubmissionSource {
         submissions: AtomicUsize::new(0),
+        confirmed: true,
         blocker: Some(SubmissionBlocker { started, release: Arc::clone(&release) }),
     });
     let request = submission_request(&provider_repository);
@@ -1030,6 +1133,7 @@ async fn gv_review_tab_cleanup_waits_for_provider_submission() {
     let release = Arc::new(tokio::sync::Notify::new());
     let source = Arc::new(FakeSubmissionSource {
         submissions: AtomicUsize::new(0),
+        confirmed: true,
         blocker: Some(SubmissionBlocker { started, release: Arc::clone(&release) }),
     });
     let request = submission_request(&provider_repository);

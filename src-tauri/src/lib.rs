@@ -221,6 +221,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             review_draft_commands::confirm_review_draft_submission,
             review_draft_commands::reopen_unconfirmed_review_draft,
             review_draft_commands::submit_review_draft,
+            review_draft_commands::reconcile_review_draft_submission,
             review_draft_commands::compute_anchor_context_hash,
             review_draft_commands::reconcile_review_draft_anchors,
             review_analysis_commands::analyze_pull_request,

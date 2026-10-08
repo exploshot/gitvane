@@ -10,7 +10,8 @@ use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{ProviderProfile, ProviderRepository, ProviderReviewReceipt};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrSyncSummary};
 use shared_types::review_draft_ipc::{
-    ReviewDraftDto, SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
+    ReconcileReviewDraftSubmissionOutcome, ReviewDraftDto, SaveReviewDraftRequest,
+    SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
 use shared_types::{ForwardRepositoryLinkResolution, StaleRemoteUrl};
 use store::{
@@ -18,13 +19,13 @@ use store::{
     ProviderRepositoryRecord, PullRequestSyncScope, RecordId, SqlStore,
 };
 
-use crate::provider_adapter::{self, Adapter, AdapterCredential, ReviewSubmission};
+use crate::provider_adapter::{self, Adapter, AdapterCredential, ReviewPresence, ReviewSubmission};
 use crate::provider_commands::{map_linked_repository, persist_repository_rename, profile_scope};
 use crate::pull_requests::{get_pull_request_details_impl, list_cached_pull_requests_impl};
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::review_drafts::{
-    ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture, save_review_draft_impl,
-    submit_review_draft_impl,
+    ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture,
+    reconcile_review_draft_submission_impl, save_review_draft_impl, submit_review_draft_impl,
 };
 
 const ACCOUNT_NOT_LINKED: &str = "no provider account is linked to this repository";
@@ -266,6 +267,21 @@ impl LinkedAccount {
         connection.adapter.verify_connection().await?;
         submit_review_draft_impl(sql, connection, &SystemClock, request).await
     }
+
+    pub async fn reconcile_draft(
+        &self,
+        connection: &HeadlessConnection,
+        sql: &SqlStore,
+        common_git_dir: &Path,
+        request: SubmitReviewDraftRequest,
+    ) -> Result<ReconcileReviewDraftSubmissionOutcome> {
+        if request.repository.full_path != self.full_path {
+            return Err(invalid(DRAFT_REPOSITORY_MISMATCH));
+        }
+        require_draft_for_checkout_impl(sql, common_git_dir, &request.review_draft_id).await?;
+        connection.adapter.verify_connection().await?;
+        reconcile_review_draft_submission_impl(sql, connection, &SystemClock, request).await
+    }
 }
 
 async fn local_repository_id(sql: &SqlStore, common_git_dir: &Path) -> Result<RecordId> {
@@ -372,6 +388,31 @@ impl ReviewDraftProvider for HeadlessConnection {
         Box::pin(async move {
             provider_adapter::submit_review(&self.adapter, self.can_review, &repository, submission)
                 .await
+        })
+    }
+
+    fn server_clock_seconds(
+        &self,
+        _repository: ProviderRepository,
+    ) -> ReviewProviderFuture<'_, Option<i64>> {
+        Box::pin(provider_adapter::server_clock_seconds(&self.adapter))
+    }
+
+    fn reconcile_review(
+        &self,
+        repository: ProviderRepository,
+        submission: ReviewSubmission,
+        server_started_at: Option<i64>,
+    ) -> ReviewProviderFuture<'_, ReviewPresence> {
+        Box::pin(async move {
+            provider_adapter::reconcile_review(
+                &self.adapter,
+                self.can_review,
+                &repository,
+                submission,
+                server_started_at,
+            )
+            .await
         })
     }
 }

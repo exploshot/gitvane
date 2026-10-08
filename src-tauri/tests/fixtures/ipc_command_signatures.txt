@@ -97,6 +97,7 @@ async discardReviewDraft(reviewDraftId: string) : Promise<Result<null, IpcError>
 async confirmReviewDraftSubmission(reviewDraftId: string) : Promise<Result<null, IpcError>> {
 async reopenUnconfirmedReviewDraft(reviewDraftId: string) : Promise<Result<null, IpcError>> {
 async submitReviewDraft(request: SubmitReviewDraftRequest) : Promise<Result<SubmitReviewDraftReceipt, IpcError>> {
+async reconcileReviewDraftSubmission(request: SubmitReviewDraftRequest) : Promise<Result<ReconcileReviewDraftSubmissionOutcome, IpcError>> {
 async computeAnchorContextHash(request: AnchorContextHashRequest) : Promise<Result<string, IpcError>> {
 async reconcileReviewDraftAnchors(repoPath: string, reviewDraftId: string) : Promise<Result<ReconcileReviewDraftAnchorsResponse, IpcError>> {
 async analyzePullRequest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest, IpcError>> {

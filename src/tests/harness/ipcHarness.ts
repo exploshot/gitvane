@@ -155,6 +155,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   deleteDraftComment: notFixtured('deleteDraftComment'),
   discardReviewDraft: notFixtured('discardReviewDraft'),
   submitReviewDraft: notFixtured('submitReviewDraft'),
+  reconcileReviewDraftSubmission: notFixtured('reconcileReviewDraftSubmission'),
   reconcileReviewDraftAnchors: notFixtured('reconcileReviewDraftAnchors'),
   computeAnchorContextHash: notFixtured('computeAnchorContextHash'),
   confirmReviewDraftSubmission: notFixtured('confirmReviewDraftSubmission'),

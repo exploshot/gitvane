@@ -1781,6 +1781,14 @@ impl SqlStore {
         self.call(move |connection| store::find_review_draft(connection, &id)).await
     }
 
+    pub async fn find_review_draft_submission_started_at(
+        &self,
+        id: RecordId,
+    ) -> Result<Option<i64>> {
+        self.call(move |connection| store::find_review_draft_submission_started_at(connection, &id))
+            .await
+    }
+
     pub async fn list_review_drafts_for_pull_request(
         &self,
         pull_request_id: RecordId,
@@ -1831,6 +1839,7 @@ impl SqlStore {
         id: RecordId,
         expected_pull_request_id: RecordId,
         updated_at: i64,
+        server_started_at: Option<i64>,
     ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
         self.call(move |connection| {
             store::begin_review_draft_submission(
@@ -1838,6 +1847,7 @@ impl SqlStore {
                 &id,
                 &expected_pull_request_id,
                 updated_at,
+                server_started_at,
             )
         })
         .await

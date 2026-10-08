@@ -18,6 +18,7 @@ const commands = vi.hoisted(() => ({
   submitReviewDraft: vi.fn(),
   confirmReviewDraftSubmission: vi.fn(),
   reopenUnconfirmedReviewDraft: vi.fn(),
+  reconcileReviewDraftSubmission: vi.fn(),
   computeAnchorContextHash: vi.fn(),
   reconcileReviewDraftAnchors: vi.fn(),
 }))
@@ -809,6 +810,89 @@ describe('useReviewDraftsStore confirmSubmission / reopenDraft (NGG-232 M2)', ()
     expect(commands.reopenUnconfirmedReviewDraft).toHaveBeenCalledWith('draft-1')
     expect(store.records[TAB_ID]?.draft?.state).toBe('drafting')
     expect(store.records[TAB_ID]?.submitError).toBeNull()
+  })
+})
+
+describe('useReviewDraftsStore partial submission and reconcileSubmission (NGG-1643)', () => {
+  type Outcome = { status: string, posted: number, expected: number, detail: string }
+
+  function outcome(status: string, posted: number, expected: number): { status: 'ok', data: Outcome } {
+    return { status: 'ok', data: { status, posted, expected, detail: status } }
+  }
+
+  function seedUnconfirmed(): ReturnType<typeof useReviewDraftsStore> {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: { ...draft(), state: 'unconfirmed' }, submitError: REVIEW_DRAFT_COPY.submitPartial })
+    seedProviderRepository()
+    return store
+  }
+
+  it('keeps the draft unconfirmed with the partial copy when the backend reports a partial submit', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }) })
+    seedProviderRepository()
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [comment()] }) })
+    commands.submitReviewDraft.mockResolvedValue({ status: 'error', error: { code: 'review_partially_submitted', message: 'partial' } })
+
+    expect(await store.submitDraft(TAB_ID, 'approved', '')).toBe(false)
+    expect(store.records[TAB_ID]?.draft?.state).toBe('unconfirmed')
+    expect(store.records[TAB_ID]?.submitError).toBe(REVIEW_DRAFT_COPY.submitPartial)
+  })
+
+  it('clears the draft when the provider holds the whole review', async () => {
+    const store = seedUnconfirmed()
+    commands.reconcileReviewDraftSubmission.mockResolvedValue(outcome('submitted', 2, 2))
+
+    expect(await store.reconcileSubmission(TAB_ID)).toBe(true)
+    expect(store.records[TAB_ID]?.draft).toBeNull()
+    expect(store.records[TAB_ID]?.submitError).toBeNull()
+  })
+
+  it('returns the draft to drafting when the provider holds nothing', async () => {
+    const store = seedUnconfirmed()
+    commands.reconcileReviewDraftSubmission.mockResolvedValue(outcome('returnedToDraft', 0, 2))
+
+    expect(await store.reconcileSubmission(TAB_ID)).toBe(true)
+    expect(store.records[TAB_ID]?.draft?.state).toBe('drafting')
+    expect(store.records[TAB_ID]?.submitError).toBeNull()
+  })
+
+  it('stays unconfirmed with a specific message for each unresolved outcome', async () => {
+    const unresolved: Array<[Outcome['status'], number, string]> = [
+      ['partial', 1, REVIEW_DRAFT_COPY.reconcilePartial(1, 2)],
+      ['staged', 0, REVIEW_DRAFT_COPY.reconcileStaged],
+      ['undetermined', 0, REVIEW_DRAFT_COPY.reconcileUndetermined],
+    ]
+    expect(new Set(unresolved.map(([, , message]) => message)).size).toBe(unresolved.length)
+    for (const [status, posted, message] of unresolved) {
+      const store = seedUnconfirmed()
+      commands.reconcileReviewDraftSubmission.mockResolvedValue(outcome(status, posted, 2))
+
+      expect(await store.reconcileSubmission(TAB_ID)).toBe(false)
+      expect(store.records[TAB_ID]?.draft?.state).toBe('unconfirmed')
+      expect(store.records[TAB_ID]?.submitError).toBe(message)
+    }
+  })
+
+  it('surfaces a command error and a rejected call without changing the draft', async () => {
+    const store = seedUnconfirmed()
+    commands.reconcileReviewDraftSubmission.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'provider down' } })
+    expect(await store.reconcileSubmission(TAB_ID)).toBe(false)
+    expect(store.records[TAB_ID]?.submitError).toBe('provider down')
+
+    commands.reconcileReviewDraftSubmission.mockRejectedValueOnce(new Error('ipc closed'))
+    expect(await store.reconcileSubmission(TAB_ID)).toBe(false)
+    expect(store.records[TAB_ID]?.submitError).toBe('ipc closed')
+    expect(store.records[TAB_ID]?.draft?.state).toBe('unconfirmed')
+  })
+
+  it('refuses to reconcile without a resolvable provider repository', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: { ...draft(), state: 'unconfirmed' } })
+
+    expect(await store.reconcileSubmission(TAB_ID)).toBe(false)
+    expect(store.records[TAB_ID]?.submitError).toBe(REVIEW_DRAFT_COPY.unavailable)
+    expect(commands.reconcileReviewDraftSubmission).not.toHaveBeenCalled()
   })
 })
 

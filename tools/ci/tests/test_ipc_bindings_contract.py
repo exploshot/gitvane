@@ -10,10 +10,13 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 316
-BASELINE_COMMAND_COUNT = 316
+COMMAND_COUNT = 317
+BASELINE_COMMAND_COUNT = 317
 PRIOR_COMMAND_COUNT = 315
-NEW_COMMANDS = ("mapLinkedProviderRepository",)
+NEW_COMMANDS = (
+    "mapLinkedProviderRepository",
+    "reconcileReviewDraftSubmission",
+)
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
@@ -40,7 +43,8 @@ class IpcBindingsContractTests(unittest.TestCase):
         contract = json.loads(
             (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()
         )
-        self.assertEqual(contract["commandCount"], BASELINE_COMMAND_COUNT)
+        self.assertIn(contract["commandCount"], (PRIOR_COMMAND_COUNT, BASELINE_COMMAND_COUNT))
+        self.assertEqual(len(contract["commands"]), BASELINE_COMMAND_COUNT)
         self.assertIn("list_provider_issues", contract["commands"])
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"

@@ -1764,6 +1764,7 @@ fn mcp_advertises_local_review_reads_marks_and_draft_lifecycle_without_provider_
         "review.draft.reopen",
         "review.draft.anchor-hash",
         "review.draft.reconcile",
+        "review.draft.reconcile-submission",
     ] {
         assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
     }

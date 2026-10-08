@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod checkout;
 mod pause;
 mod refs;
 mod replay;

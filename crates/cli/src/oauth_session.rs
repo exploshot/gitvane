@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gitvane_core::oauth::{SessionRequest, SessionResponse, session_protocol, session_unavailable};
-use providers::oauth::attempt::{BrowserOpener, ConnectFuture, SignInCompletion, SignInSink};
+use providers::oauth::attempt::{
+    BrowserExit, BrowserOpener, ConnectFuture, SignInCompletion, SignInSink,
+};
 use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use rustix::fs::{FlockOperation, flock};
@@ -36,33 +38,45 @@ const READY_RETRIES: usize = 150;
 const READY_RETRY_MILLIS: u64 = 100;
 const SOCKET_PERMISSIONS: u32 = 0o600;
 
-fn reap_browser(mut child: std::process::Child) -> shared_errors::Result<()> {
+fn browser_unavailable() -> Error {
+    Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() }
+}
+
+fn reap_browser(mut child: std::process::Child) -> shared_errors::Result<BrowserExit> {
     let (sender, receiver) = std::sync::mpsc::channel();
+    let (result_sender, result_receiver) = tokio::sync::oneshot::channel();
     if std::thread::Builder::new()
         .spawn(move || {
-            for mut child in receiver {
-                let _ = child.wait();
-            }
+            let result = receiver
+                .recv()
+                .map_err(|_| browser_unavailable())
+                .and_then(|mut child| child.wait().map_err(|_| browser_unavailable()))
+                .and_then(
+                    |status| {
+                        if status.success() { Ok(()) } else { Err(browser_unavailable()) }
+                    },
+                );
+            let _ = result_sender.send(result);
         })
         .is_err()
     {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() });
+        return Err(browser_unavailable());
     }
     if let Err(error) = sender.send(child) {
         let mut child = error.0;
         let _ = child.kill();
         let _ = child.wait();
-        return Err(Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() });
+        return Err(browser_unavailable());
     }
-    Ok(())
+    Ok(Box::pin(async move { result_receiver.await.map_err(|_| browser_unavailable())? }))
 }
 
 struct SystemBrowser;
 
 impl BrowserOpener for SystemBrowser {
-    fn open(&self, url: &str) -> shared_errors::Result<()> {
+    fn open(&self, url: &str) -> shared_errors::Result<BrowserExit> {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let mut child = std::process::Command::new(BROWSER_COMMAND)
@@ -71,19 +85,20 @@ impl BrowserOpener for SystemBrowser {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
-                .map_err(|_| Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() })?;
+                .map_err(|_| browser_unavailable())?;
             match child.try_wait() {
-                Ok(Some(status)) if status.success() => return Ok(()),
-                Ok(Some(_)) => {}
-                pending => {
-                    reap_browser(child)?;
-                    if pending.is_ok() {
-                        return Ok(());
-                    }
+                Ok(Some(status)) if status.success() => {
+                    return Ok(Box::pin(std::future::ready(Ok(()))));
+                }
+                Ok(Some(_)) => return Err(browser_unavailable()),
+                Ok(None) => return reap_browser(child),
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
                 }
             }
         }
-        Err(Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() })
+        Err(browser_unavailable())
     }
 }
 

@@ -21,7 +21,7 @@ use shared_types::provider::{
     ProviderAccount, ProviderAccountView, ProviderDeployment, ProviderOAuthGrant,
     ProviderScopeProfile, ProviderSignInErrorCode, ProviderSignInState, ProviderSignInStatus,
 };
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 
 const GITHUB_CLIENT_ID: &str = "Iv1.fixture-github-client";
 const GITLAB_CLIENT_ID: &str = "fixture-gitlab-client";
@@ -107,12 +107,12 @@ impl RecordingOpener {
 }
 
 impl BrowserOpener for RecordingOpener {
-    fn open(&self, url: &str) -> Result<()> {
+    fn open(&self, url: &str) -> Result<providers::oauth::attempt::BrowserExit> {
         self.urls.lock().expect("opened urls").push(url.to_owned());
         if self.fails {
             return Err(Error::Ipc { detail: "browser unavailable".to_owned() });
         }
-        Ok(())
+        Ok(Box::pin(std::future::ready(Ok(()))))
     }
 }
 
@@ -122,10 +122,10 @@ struct BlockingOpener {
 }
 
 impl BrowserOpener for BlockingOpener {
-    fn open(&self, _url: &str) -> Result<()> {
+    fn open(&self, _url: &str) -> Result<providers::oauth::attempt::BrowserExit> {
         self.entered.wait();
         self.release.wait();
-        Ok(())
+        Ok(Box::pin(std::future::ready(Ok(()))))
     }
 }
 
@@ -135,13 +135,42 @@ struct BlockingReopenOpener {
     release: Arc<Barrier>,
 }
 
+struct DeferredOpener {
+    result: Mutex<Option<oneshot::Receiver<Result<()>>>>,
+    calls: AtomicI64,
+    first_ready: bool,
+}
+
+impl BrowserOpener for DeferredOpener {
+    fn open(&self, _url: &str) -> Result<providers::oauth::attempt::BrowserExit> {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.first_ready && call == 0 {
+            return Ok(Box::pin(std::future::ready(Ok(()))));
+        }
+        let receiver = self.result.lock().unwrap().take().unwrap();
+        Ok(Box::pin(async move { receiver.await.unwrap() }))
+    }
+}
+
+fn deferred_opener(first_ready: bool) -> (Arc<DeferredOpener>, oneshot::Sender<Result<()>>) {
+    let (sender, receiver) = oneshot::channel();
+    (
+        Arc::new(DeferredOpener {
+            result: Mutex::new(Some(receiver)),
+            calls: AtomicI64::new(0),
+            first_ready,
+        }),
+        sender,
+    )
+}
+
 impl BrowserOpener for BlockingReopenOpener {
-    fn open(&self, _url: &str) -> Result<()> {
+    fn open(&self, _url: &str) -> Result<providers::oauth::attempt::BrowserExit> {
         if self.calls.fetch_add(1, Ordering::SeqCst) > 0 {
             self.entered.wait();
             self.release.wait();
         }
-        Ok(())
+        Ok(Box::pin(std::future::ready(Ok(()))))
     }
 }
 
@@ -655,6 +684,38 @@ async fn a_failed_browser_launch_is_surfaced_but_does_not_stop_the_device_grant(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delayed_device_browser_failure_is_surfaced_while_polling_continues() {
+    let clock = FakeClock::new();
+    let sleeper = FakeSleeper::new(&clock, false);
+    configure();
+    let transport = ScriptedTransport::repeating(
+        vec![device_authorization(900, 5)],
+        json!({ "error": "authorization_pending" }),
+    );
+    let (opener, browser_result) = deferred_opener(false);
+    let registry = Arc::new(SignInRegistry::new(
+        transport as Arc<dyn HttpTransport>,
+        opener as Arc<dyn BrowserOpener>,
+        sleeper as Arc<dyn Sleeper>,
+        clock as Arc<dyn Clock>,
+        RecordingSink::new() as Arc<dyn SignInSink>,
+    ));
+    let started = registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
+    settle(&registry, &started.attempt_id, |status| status.state == ProviderSignInState::Waiting)
+        .await;
+    browser_result.send(Err(Error::Ipc { detail: "browser exited".to_owned() })).unwrap();
+    let waiting = settle(&registry, &started.attempt_id, |status| {
+        status
+            .failure
+            .as_ref()
+            .is_some_and(|failure| failure.code == ProviderSignInErrorCode::BrowserLaunchFailed)
+    })
+    .await;
+    assert_eq!(waiting.state, ProviderSignInState::Waiting);
+    registry.cancel(&started.attempt_id).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancelling_a_device_attempt_is_final() {
     let harness = {
         let clock = FakeClock::new();
@@ -732,6 +793,44 @@ async fn cancellation_serializes_with_manual_device_verification_reopen() {
     assert!(!cancelled_before_reopen_completed);
     reopening.await.unwrap().unwrap();
     assert_eq!(cancellation.await.unwrap().unwrap().state, ProviderSignInState::Cancelled);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pending_manual_reopen_does_not_block_cancellation() {
+    let clock = FakeClock::new();
+    let sleeper = FakeSleeper::new(&clock, false);
+    configure();
+    let transport = ScriptedTransport::repeating(
+        vec![device_authorization(900, 5)],
+        json!({ "error": "authorization_pending" }),
+    );
+    let (opener, browser_result) = deferred_opener(true);
+    let registry = Arc::new(SignInRegistry::new(
+        transport as Arc<dyn HttpTransport>,
+        Arc::clone(&opener) as Arc<dyn BrowserOpener>,
+        sleeper as Arc<dyn Sleeper>,
+        clock as Arc<dyn Clock>,
+        RecordingSink::new() as Arc<dyn SignInSink>,
+    ));
+    let started = registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
+    settle(&registry, &started.attempt_id, |status| status.state == ProviderSignInState::Waiting)
+        .await;
+    let reopen_registry = Arc::clone(&registry);
+    let attempt_id = started.attempt_id.clone();
+    let reopening =
+        tokio::spawn(async move { reopen_registry.reopen_verification(&attempt_id).await });
+    for _ in 0..MAX_SETTLE_TICKS {
+        if opener.calls.load(Ordering::SeqCst) == 2 {
+            break;
+        }
+        tokio::time::sleep(SETTLE_TICK).await;
+    }
+    assert_eq!(opener.calls.load(Ordering::SeqCst), 2);
+    let cancelled =
+        tokio::time::timeout(BACKGROUND_SETTLE_TIMEOUT, registry.cancel(&started.attempt_id)).await;
+    browser_result.send(Ok(())).unwrap();
+    assert_eq!(cancelled.unwrap().unwrap().state, ProviderSignInState::Cancelled);
+    reopening.await.unwrap().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1054,6 +1153,31 @@ async fn a_gitlab_browser_failure_stops_the_attempt_before_any_callback() {
             .is_err()
     );
     assert!(harness.sink.completions().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delayed_gitlab_browser_failure_stops_the_attempt_before_any_callback() {
+    let clock = FakeClock::new();
+    let sleeper = FakeSleeper::new(&clock, false);
+    configure();
+    let (opener, browser_result) = deferred_opener(false);
+    let registry = Arc::new(SignInRegistry::new(
+        ScriptedTransport::new(Vec::new()) as Arc<dyn HttpTransport>,
+        opener as Arc<dyn BrowserOpener>,
+        sleeper as Arc<dyn Sleeper>,
+        clock as Arc<dyn Clock>,
+        RecordingSink::new() as Arc<dyn SignInSink>,
+    ));
+    let started = registry.begin(ProviderKind::GitLab, ProviderScopeProfile::Full).await.unwrap();
+    settle(&registry, &started.attempt_id, |status| status.state == ProviderSignInState::Waiting)
+        .await;
+    browser_result.send(Err(Error::Ipc { detail: "browser exited".to_owned() })).unwrap();
+    let failed = settle(&registry, &started.attempt_id, terminal).await;
+    assert_eq!(failed.state, ProviderSignInState::Failed);
+    assert_eq!(
+        failed.failure.map(|failure| failure.code),
+        Some(ProviderSignInErrorCode::BrowserLaunchFailed)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

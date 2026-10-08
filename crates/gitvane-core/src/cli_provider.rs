@@ -7,6 +7,7 @@ use providers::contract::{
 };
 use shared_errors::{Error, Result};
 use shared_types::ForwardRepositoryLinkResolution;
+use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{ProviderProfile, ProviderRepository, ProviderReviewReceipt};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrSyncSummary};
 use shared_types::review_draft_ipc::{
@@ -152,7 +153,13 @@ impl LinkedAccount {
             .ok_or_else(|| missing(PROVIDER_REPOSITORY_TABLE, REPOSITORY_NOT_CACHED))
     }
 
-    pub async fn list(&self, sql: &SqlStore, page: u32, limit: u32) -> Result<PrPageResponse> {
+    pub async fn list(
+        &self,
+        sql: &SqlStore,
+        state_filter: Option<PrQueryState>,
+        page: u32,
+        limit: u32,
+    ) -> Result<PrPageResponse> {
         let repository = self.cached_repository(sql).await?;
         list_cached_pull_requests_impl(
             sql,
@@ -160,7 +167,7 @@ impl LinkedAccount {
                 provider_account_id: self.account.id.clone(),
                 provider_repository_id: repository.id,
             },
-            None,
+            state_filter,
             page,
             limit,
         )

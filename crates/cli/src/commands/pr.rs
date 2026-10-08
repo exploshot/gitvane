@@ -14,7 +14,7 @@ use gitvane_core::saved_pr_views::{
 use providers::contract::time::SystemClock;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
-use shared_types::pr_query::PrQuery;
+use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::pull_request_inbox::{
     PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter, PrInboxListRequest, SavedPrInboxFilterInput,
 };
@@ -45,6 +45,15 @@ const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const REMOTE_LINK_READ_MISMATCH: &str = "remote repository link read returned a different result";
 const REVIEW_TAB_BIND_COMPLETE: &str = "review tab repository linked\n";
 const REVIEW_TAB_LOCAL_ONLY: &str = "review tab links require a local session";
+const BROWSE_COMMAND: &str = "pr.browse";
+const START_COMMAND: &str = "pr.start";
+const BROWSER_OPEN_FAILED: &str = "could not open the pull request in your browser";
+const BROWSE_COMPLETE: &str = "pull request opened in browser\n";
+const START_COMPLETE: &str = "pull request start page opened in browser\n";
+#[cfg(target_os = "macos")]
+const BROWSER_LAUNCHER: &str = "open";
+#[cfg(not(target_os = "macos"))]
+const BROWSER_LAUNCHER: &str = "xdg-open";
 
 #[derive(serde::Serialize)]
 struct LinkedAccountMutation {
@@ -62,6 +71,8 @@ struct ReviewTabLinkMutation {
 pub enum PrCommand {
     #[command(about = LIST_ABOUT)]
     List {
+        #[arg(long, value_enum, help = "Pull request state to list")]
+        state: Option<PrStateArg>,
         #[arg(help = "Zero-based page of cached pull requests", long, default_value_t = 0)]
         page: u32,
         #[arg(help = "Maximum pull requests in one page", long, default_value_t = shared_types::MAX_PULL_REQUEST_PAGE_SIZE)]
@@ -71,6 +82,15 @@ pub enum PrCommand {
     Show {
         #[arg(help = "Local pull request ID to show", value_parser = crate::parse_text)]
         id: String,
+    },
+    #[command(about = "Open a pull request in the system browser")]
+    Browse {
+        #[arg(value_parser = crate::parse_text, help = "Provider connection ID")]
+        connection_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Provider remote repository ID")]
+        remote_id: String,
+        #[arg(help = "Pull request number")]
+        number: u64,
     },
     #[command(about = SYNC_ABOUT)]
     Sync {
@@ -99,6 +119,32 @@ pub enum PrCommand {
         #[arg(long, value_parser = crate::parse_text, help = "Commit expected at the remote ref")]
         expected_oid: String,
     },
+    #[command(about = "Open the pull request start page in the system browser")]
+    Start {
+        #[arg(long, value_parser = crate::parse_text, help = "Remote branch ref name")]
+        remote_ref_name: String,
+        #[arg(long, value_parser = crate::parse_text, help = "Commit expected at the remote ref")]
+        expected_oid: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
+pub enum PrStateArg {
+    Open,
+    Merged,
+    Closed,
+    Locked,
+}
+
+impl From<PrStateArg> for PrQueryState {
+    fn from(value: PrStateArg) -> Self {
+        match value {
+            PrStateArg::Open => Self::Open,
+            PrStateArg::Merged => Self::Merged,
+            PrStateArg::Closed => Self::Closed,
+            PrStateArg::Locked => Self::Locked,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -248,7 +294,8 @@ impl PrCommand {
     pub fn detached(&self) -> bool {
         matches!(
             self,
-            Self::Inbox { .. }
+            Self::Browse { .. }
+                | Self::Inbox { .. }
                 | Self::View { .. }
                 | Self::Link { command: LinkCommand::Bind { .. } | LinkCommand::ReviewTab { .. } }
                 | Self::Link {
@@ -427,6 +474,11 @@ pub async fn run_global(
     }
     let sql = sql_store()?;
     match command {
+        PrCommand::Browse { connection_id, remote_id, number } => {
+            let service = provider_service(&sql)?;
+            service.restore().await?;
+            browse_with_source(&service, connection_id, remote_id, number, open_browser_url).await
+        }
         PrCommand::Inbox { command } => run_inbox(command, &sql).await,
         PrCommand::View { command } => run_view(command, &sql).await,
         PrCommand::Link {
@@ -653,9 +705,9 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
     let local = target.local()?;
     let sql = sql_store()?;
     match command {
-        PrCommand::List { page, limit } => {
+        PrCommand::List { state, page, limit } => {
             let linked = linked_account(&sql, local).await?;
-            let result = linked.list(&sql, page, limit).await?;
+            let result = linked.list(&sql, state.map(Into::into), page, limit).await?;
             Output::new(LIST_COMMAND, &result, crate::views::pull_request_list(&result))
         }
         PrCommand::Show { id } => {
@@ -689,10 +741,79 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             .await?;
             Output::new("pr.start-check", &true, "pull request can be started\n".to_owned())
         }
-        PrCommand::Inbox { .. } | PrCommand::View { .. } => {
+        PrCommand::Start { remote_ref_name, expected_oid } => {
+            let service = provider_service(&sql)?;
+            service.restore().await?;
+            let admission = local.admission()?;
+            let source = gitvane_core::repository_provider_links::LocalRemoteBranchReviewSource {
+                store: &sql,
+                provider: &service,
+                canonical_git_dir: admission.common(),
+            };
+            start_with_source(
+                &source,
+                branch_request(local, remote_ref_name, expected_oid)?,
+                open_browser_url,
+            )
+            .await
+        }
+        PrCommand::Browse { .. } | PrCommand::Inbox { .. } | PrCommand::View { .. } => {
             Err(Error::Validation { reason: ACCOUNT_REQUIRED.to_owned() }.into())
         }
     }
+}
+
+fn open_browser_url(url: &str) -> Result<(), Failure> {
+    open_browser_url_with_launcher(url, BROWSER_LAUNCHER)
+}
+
+pub fn open_browser_url_with_launcher(url: &str, launcher: &str) -> Result<(), Failure> {
+    let result = std::process::Command::new(launcher).arg(url).output();
+    match result {
+        Ok(output) if output.status.success() => Ok(()),
+        _ => Err(Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() }.into()),
+    }
+}
+
+pub async fn browse_with_source<S, F>(
+    source: &S,
+    connection_id: String,
+    remote_id: String,
+    number: u64,
+    open: F,
+) -> Result<Output, Failure>
+where
+    S: gitvane_core::provider_commands::ProviderCommandSource,
+    F: FnOnce(&str) -> Result<(), Failure>,
+{
+    let url = gitvane_core::provider_commands::change_request_browser_url_impl(
+        source,
+        connection_id,
+        remote_id,
+        number,
+    )
+    .await?;
+    open(&url)?;
+    Output::new(BROWSE_COMMAND, &true, BROWSE_COMPLETE.to_owned())
+}
+
+pub async fn start_with_source<S, F>(
+    source: &S,
+    request: shared_types::ResolveRemoteBranchReviewRequest,
+    open: F,
+) -> Result<Output, Failure>
+where
+    S: gitvane_core::repository_provider_links::PullRequestStartSource<Error>
+        + gitvane_core::repository_provider_links::RemoteBranchReviewSource<Error>,
+    F: FnOnce(&str) -> Result<(), Failure>,
+{
+    let first = source.snapshot(request.repo_path.clone(), request.remote_ref_name.clone()).await?;
+    let url = gitvane_core::repository_provider_links::start_pull_request_url_impl(
+        source, request, first,
+    )
+    .await?;
+    open(&url)?;
+    Output::new(START_COMMAND, &true, START_COMPLETE.to_owned())
 }
 
 fn branch_request(

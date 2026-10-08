@@ -96,6 +96,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "review.submit",
     "review.provider.submit",
     "review.analysis.start",
+    "pr.browse",
+    "pr.start",
 ];
 const GRANTED_PROVIDER_TOOLS: &[&str] =
     &["account.provider.map", "issue.provider.list", "issue.provider.show"];

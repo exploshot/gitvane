@@ -77,6 +77,23 @@ fn mcp_advertises_review_tab_link_operations_with_pair_arguments() {
 }
 
 #[test]
+fn mcp_hides_pr_browser_commands() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1622, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("advertised tools");
+    assert!(!tools.is_empty());
+    let listing = tools.iter().find(|tool| tool["name"] == "pr.list").expect("PR listing tool");
+    assert_eq!(
+        listing["inputSchema"]["properties"]["state"]["enum"],
+        json!(["open", "merged", "closed", "locked"])
+    );
+    for name in ["pr.browse", "pr.start"] {
+        assert!(!tools.iter().any(|tool| tool["name"] == name), "unexpected {name}");
+    }
+}
+
+#[test]
 fn mcp_review_tab_bind_refuses_a_repository_outside_the_selected_scope() {
     let selected = common::repository();
     let other = common::repository();

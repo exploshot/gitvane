@@ -194,9 +194,10 @@ impl StackRepository {
         let Some(tip) = local_tips.get(branch) else {
             return Ok(false);
         };
-        let tip = tip.to_string();
         for other_tip in local_tips.values() {
-            if !self.is_ancestor(&tip, &other_tip.to_string())? {
+            if self.fork_point(*tip, *other_tip)?.is_some()
+                && !self.is_ancestor(&tip.to_string(), &other_tip.to_string())?
+            {
                 return Ok(false);
             }
         }

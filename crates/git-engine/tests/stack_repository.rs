@@ -251,6 +251,41 @@ fn automatic_local_discovery_finds_init_develop_without_config_or_origin_head() 
 }
 
 #[test]
+fn automatic_local_discovery_ignores_unrelated_orphan_branch_when_finding_trunk() {
+    const ORPHAN_BRANCH: &str = "gh-pages";
+    let directory = tempfile::tempdir().unwrap();
+    let mut options = git2::RepositoryInitOptions::new();
+    options.initial_head(MAIN_BRANCH);
+    let repo = Repository::init_opts(directory.path(), &options).unwrap();
+    let trunk = commit_on(&repo, &[], "main-root");
+    set_branch(&repo, MAIN_BRANCH, trunk);
+    let first = branch_commit(&repo, BRANCH_A, &[trunk]);
+    branch_commit(&repo, BRANCH_B, &[first]);
+    let orphan = commit_on(&repo, &[], "orphan-root");
+    set_branch(&repo, ORPHAN_BRANCH, orphan);
+    repo.set_head(&format!("{REF_PREFIX}{BRANCH_B}")).unwrap();
+
+    let local_branch_count = repo.branches(Some(git2::BranchType::Local)).unwrap().count();
+    assert!(local_branch_count >= 4);
+    assert!(repo.find_reference("refs/remotes/origin/HEAD").is_err());
+    assert!(
+        repo.config()
+            .unwrap()
+            .open_level(git2::ConfigLevel::Local)
+            .unwrap()
+            .get_string("init.defaultBranch")
+            .is_err()
+    );
+
+    let repository =
+        StackRepository::open(directory.path().to_str().unwrap(), STACK_ANCESTRY_MAX_COMMITS)
+            .unwrap();
+    let stack = only_stack(repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap());
+    assert_eq!(stack.stack().trunk_branch, MAIN_BRANCH);
+    assert_eq!(stack.stack().nodes.len(), 2);
+}
+
+#[test]
 fn automatic_local_discovery_ignores_an_unavailable_default_and_checked_out_tip() {
     const DEVELOP: &str = "develop";
     const MISSING: &str = "missing";

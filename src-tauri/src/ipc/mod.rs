@@ -72,10 +72,6 @@ pub async fn blocking_ipc<T: Send + 'static>(
         .map_err(|_| shared_errors::Error::Ipc { detail: BLOCKING_IPC_TASK_FAILED.to_owned() })?
         .map_err(IpcError::from)
 }
-const OPEN_WORKDIR_FILE_FAILED: &str =
-    "the file could not be opened with the system default application";
-const REVEAL_WORKDIR_FILE_FAILED: &str =
-    "the file could not be revealed in the system file manager";
 const WATCH_OWNER_UNAVAILABLE: &str = "repository watcher owner could not be established";
 const GRANT_RECOVERY_PREFIX: &str = "authorized repository record skipped";
 const STACK_RECOVERY_GRANT_SKIPPED_PREFIX: &str = "stack recovery grant skipped";
@@ -471,13 +467,9 @@ pub async fn ignore_file(
 #[specta::specta]
 pub async fn open_workdir_file(repo_path: String, path: String) -> Result<(), IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        let verified = git_engine::resolve_workdir_file_for_open(&repo_path, &path)?;
-        let target = verified.reverified_path()?.to_path_buf();
-        let handoff = tauri_plugin_opener::open_path(target, None::<&str>).map_err(|error| {
-            shared_errors::Error::Ipc { detail: format!("{OPEN_WORKDIR_FILE_FAILED}: {error}") }
-        });
-        drop(verified);
-        handoff
+        workspace_runtime::workdir_files::open_workdir_file(&repo_path, &path, |target| {
+            tauri_plugin_opener::open_path(target, None::<&str>)
+        })
     })
     .await
 }
@@ -486,13 +478,9 @@ pub async fn open_workdir_file(repo_path: String, path: String) -> Result<(), Ip
 #[specta::specta]
 pub async fn reveal_workdir_file(repo_path: String, path: String) -> Result<(), IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        let verified = git_engine::resolve_workdir_file(&repo_path, &path)?;
-        let target = verified.reverified_path()?.to_path_buf();
-        let handoff = tauri_plugin_opener::reveal_item_in_dir(target).map_err(|error| {
-            shared_errors::Error::Ipc { detail: format!("{REVEAL_WORKDIR_FILE_FAILED}: {error}") }
-        });
-        drop(verified);
-        handoff
+        workspace_runtime::workdir_files::reveal_workdir_file(&repo_path, &path, |target| {
+            tauri_plugin_opener::reveal_item_in_dir(target)
+        })
     })
     .await
 }

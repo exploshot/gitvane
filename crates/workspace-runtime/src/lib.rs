@@ -40,6 +40,7 @@ pub mod stack_mutation;
 pub mod structural_helper;
 pub mod subproject_path;
 pub mod transport;
+pub mod workdir_files;
 pub mod worker_control;
 
 pub mod repository_operation;

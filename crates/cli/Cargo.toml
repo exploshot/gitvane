@@ -33,6 +33,7 @@ sha2 = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
+tauri-plugin-opener = { workspace = true }
 tokio = { workspace = true, features = ["net", "io-std", "io-util", "sync", "time"] }
 workspace-runtime = { workspace = true }
 

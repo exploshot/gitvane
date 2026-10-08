@@ -34,6 +34,27 @@ const PREVIEW_TARGET_LIMIT: usize = 1024;
 const HOST_FAILURE_CODE: &str = "runtime_host_unavailable";
 
 #[test]
+fn mcp_file_open_and_reveal_are_advertised_and_refuse_traversal() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1629, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let mut checked = 0;
+    for (id, name) in [(1630, "git.file.open"), (1631, "git.file.reveal")] {
+        let matches: Vec<_> = tools.iter().filter(|tool| tool["name"] == name).collect();
+        assert_eq!(matches.len(), 1, "{name}");
+        let required = matches[0]["inputSchema"]["required"].as_array().unwrap();
+        assert!(required.contains(&json!("path")), "{name}");
+        let reply = call_tool(&mut server, id, name, json!({"path": "../escape"}));
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
+#[test]
 fn mcp_advertises_integration_paged_git_and_local_provider_tools_together() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
@@ -3670,6 +3691,8 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
         "git.file.read",
         "git.file.save",
         "git.file.ignore",
+        "git.file.open",
+        "git.file.reveal",
         "git.patch.apply",
         "git.patch.from-commit",
         "git.diff.context",

@@ -986,10 +986,18 @@ impl LaunchGate {
     }
 }
 
+struct PreviewLaunchRecord {
+    snapshot_path: PathBuf,
+    image: String,
+    toolchain: String,
+    install: PreviewCommand,
+    start: PreviewCommand,
+    limits: PreviewGuestLimits,
+}
+
 struct FakeLauncher {
     guest: Arc<FakeGuest>,
-    launches:
-        Mutex<Vec<(PathBuf, String, String, PreviewCommand, PreviewCommand, PreviewGuestLimits)>>,
+    launches: Mutex<Vec<PreviewLaunchRecord>>,
     refused: AtomicBool,
     double_record: AtomicBool,
     gate: Option<Arc<LaunchGate>>,
@@ -1029,14 +1037,14 @@ impl PreviewGuestLauncher for FakeLauncher {
             record(ownership.clone())?;
             record(ownership)?;
         }
-        self.launches.lock().expect("launches").push((
-            snapshot_path.to_path_buf(),
-            image.to_owned(),
-            toolchain.to_owned(),
-            install.clone(),
-            start.clone(),
+        self.launches.lock().expect("launches").push(PreviewLaunchRecord {
+            snapshot_path: snapshot_path.to_path_buf(),
+            image: image.to_owned(),
+            toolchain: toolchain.to_owned(),
+            install: install.clone(),
+            start: start.clone(),
             limits,
-        ));
+        });
         if let Some(gate) = &self.gate {
             gate.entered.store(true, Ordering::SeqCst);
             let mut released = gate.released.lock().expect("gate");
@@ -1219,14 +1227,15 @@ async fn preview_launch_receives_authorized_image_toolchain_commands_and_limits(
     let launcher = Arc::new(FakeLauncher::new());
     let (fixture, generation) =
         running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
-    let launches = launcher.launches.lock().expect("launches");
-    assert_eq!(launches.len(), 1);
-    assert_eq!(launches[0].1, IMAGE);
-    assert_eq!(launches[0].2, proposal().toolchain);
-    assert_eq!(launches[0].3, proposal().install);
-    assert_eq!(launches[0].4, proposal().start);
-    assert_eq!(launches[0].5, PreviewGuestLimits::default());
-    drop(launches);
+    {
+        let launches = launcher.launches.lock().expect("launches");
+        assert_eq!(launches.len(), 1);
+        assert_eq!(launches[0].image, IMAGE);
+        assert_eq!(launches[0].toolchain, proposal().toolchain);
+        assert_eq!(launches[0].install, proposal().install);
+        assert_eq!(launches[0].start, proposal().start);
+        assert_eq!(launches[0].limits, PreviewGuestLimits::default());
+    }
     fixture.service.stop(fixture.identity, generation).expect("stop");
     let mut unsupported = proposal();
     unsupported.install.executable = "unlisted-install".to_owned();
@@ -1288,8 +1297,11 @@ async fn explicit_preview_stop_stops_guest_before_snapshot_removal() {
     let launcher = Arc::new(FakeLauncher::new());
     let (fixture, generation) =
         running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
-    let snapshot =
-        launcher.launches.lock().expect("launches")[0].0.parent().expect("snapshot").to_path_buf();
+    let snapshot = launcher.launches.lock().expect("launches")[0]
+        .snapshot_path
+        .parent()
+        .expect("snapshot")
+        .to_path_buf();
     assert!(snapshot.exists());
     let PreviewSessionOutcome::Session(stopped) =
         fixture.service.stop(fixture.identity, generation).expect("stop")
@@ -1598,8 +1610,11 @@ async fn idle_preview_stops_guest_and_removes_snapshot() {
     let launcher = Arc::new(FakeLauncher::new());
     let clock = Arc::new(FakeClock::new());
     let (fixture, _) = running_fixture(Arc::clone(&launcher), Arc::clone(&clock)).await;
-    let snapshot =
-        launcher.launches.lock().expect("launches")[0].0.parent().expect("snapshot").to_path_buf();
+    let snapshot = launcher.launches.lock().expect("launches")[0]
+        .snapshot_path
+        .parent()
+        .expect("snapshot")
+        .to_path_buf();
     clock.advance(PREVIEW_IDLE_TIMEOUT);
     tokio::time::timeout(MONITOR_TEST_DEADLINE, async {
         while snapshot.exists() {
@@ -1621,8 +1636,11 @@ async fn idle_preview_stops_guest_and_removes_snapshot() {
 async fn crashed_preview_fails_and_tears_down_guest_and_snapshot() {
     let launcher = Arc::new(FakeLauncher::new());
     let (fixture, _) = running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
-    let snapshot =
-        launcher.launches.lock().expect("launches")[0].0.parent().expect("snapshot").to_path_buf();
+    let snapshot = launcher.launches.lock().expect("launches")[0]
+        .snapshot_path
+        .parent()
+        .expect("snapshot")
+        .to_path_buf();
     launcher.guest.state.lock().expect("guest").exited = true;
     let PreviewSessionOutcome::Session(failed) =
         fixture.service.session(fixture.identity).expect("session")
@@ -1640,8 +1658,11 @@ async fn refused_guest_stop_reports_running_guest_and_snapshot_residue() {
     let launcher = Arc::new(FakeLauncher::new());
     let (fixture, generation) =
         running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
-    let snapshot =
-        launcher.launches.lock().expect("launches")[0].0.parent().expect("snapshot").to_path_buf();
+    let snapshot = launcher.launches.lock().expect("launches")[0]
+        .snapshot_path
+        .parent()
+        .expect("snapshot")
+        .to_path_buf();
     launcher.guest.state.lock().expect("guest").refuse_stop = true;
     let PreviewSessionOutcome::Session(failed) =
         fixture.service.stop(fixture.identity.clone(), generation).expect("stop")
@@ -1688,7 +1709,7 @@ async fn launch_refusal_fails_session_and_removes_snapshot() {
     assert_eq!(failed.failure, Some(shared_types::preview::PreviewFailure::Start));
     let launches = launcher.launches.lock().expect("launches");
     assert_eq!(launches.len(), 1);
-    assert!(!launches[0].0.parent().expect("snapshot").exists());
+    assert!(!launches[0].snapshot_path.parent().expect("snapshot").exists());
 }
 
 #[tokio::test]
@@ -1710,7 +1731,7 @@ async fn guest_exit_before_running_fails_and_removes_snapshot() {
     assert_eq!(failed.failure, Some(shared_types::preview::PreviewFailure::Guest));
     let launches = launcher.launches.lock().expect("launches");
     assert_eq!(launches.len(), 1);
-    assert!(!launches[0].0.parent().expect("snapshot").exists());
+    assert!(!launches[0].snapshot_path.parent().expect("snapshot").exists());
 }
 
 #[tokio::test]
@@ -1749,5 +1770,5 @@ async fn cancellation_while_guest_is_starting_stops_it_and_removes_snapshot() {
     assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
     let launches = launcher.launches.lock().expect("launches");
     assert_eq!(launches.len(), 1);
-    assert!(!launches[0].0.parent().expect("snapshot").exists());
+    assert!(!launches[0].snapshot_path.parent().expect("snapshot").exists());
 }

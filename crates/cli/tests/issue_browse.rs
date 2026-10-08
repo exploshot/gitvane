@@ -1,7 +1,11 @@
 use crate::common;
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use clap::Parser;
 use gitvane_cli::commands::issue::{
@@ -11,6 +15,15 @@ use gitvane_cli::commands::issue::{
 use gitvane_cli::{Cli, Command};
 use gitvane_core::issue_trackers::{self, TrackerService};
 use gitvane_core::provider_commands::{ProviderFuture, ProviderIssueBrowserSource};
+use openssl::asn1::Asn1Time;
+use openssl::bn::BigNum;
+use openssl::ec::{EcGroup, EcKey};
+use openssl::hash::MessageDigest;
+use openssl::nid::Nid;
+use openssl::pkey::PKey;
+use openssl::ssl::{SslAcceptor, SslMethod};
+use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
+use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::dto::{RepositoryPermissions, RepositorySummary};
 use providers::contract::identity::{
     AccountId, AccountScope, ProviderInstance, RemoteRepositoryId,
@@ -18,11 +31,143 @@ use providers::contract::identity::{
 use providers::transport::origin::InstanceOrigin;
 use shared_errors::Error;
 use shared_types::provider::{
-    ProviderDeployment, ProviderIssuePage, ProviderIssueState, ProviderKind, ProviderRepository,
+    ProviderAccount, ProviderDeployment, ProviderIssuePage, ProviderIssueState, ProviderKind,
+    ProviderProfile, ProviderRepository, ProviderTokenKind,
 };
 use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
+const PROVIDER_TOKEN_ENV: &str = "GV_NGG_1621_PROVIDER_TOKEN";
+const PROVIDER_TOKEN: &str = "fixture-provider-token";
+const SERVER_TIMEOUT: Duration = Duration::from_secs(20);
+const SERVER_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const MAX_REQUEST_HEADER_BYTES: usize = 16_384;
+const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1";
+const CERTIFICATE_SERIAL: u32 = 1621;
+
+fn provider_test_certificate() -> (SslAcceptor, String) {
+    let key = PKey::from_ec_key(
+        EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
+    )
+    .unwrap();
+    let mut name = X509NameBuilder::new().unwrap();
+    name.append_entry_by_text("CN", "localhost").unwrap();
+    let name = name.build();
+    let mut certificate = X509::builder().unwrap();
+    certificate.set_version(2).unwrap();
+    certificate
+        .set_serial_number(
+            &BigNum::from_u32(CERTIFICATE_SERIAL).unwrap().to_asn1_integer().unwrap(),
+        )
+        .unwrap();
+    certificate.set_subject_name(&name).unwrap();
+    certificate.set_issuer_name(&name).unwrap();
+    certificate.set_pubkey(&key).unwrap();
+    certificate.set_not_before(&Asn1Time::days_from_now(0).unwrap()).unwrap();
+    certificate.set_not_after(&Asn1Time::days_from_now(1).unwrap()).unwrap();
+    certificate.append_extension(BasicConstraints::new().critical().ca().build().unwrap()).unwrap();
+    let names = SubjectAlternativeName::new()
+        .dns("localhost")
+        .build(&certificate.x509v3_context(None, None))
+        .unwrap();
+    certificate.append_extension(names).unwrap();
+    certificate.sign(&key, MessageDigest::sha256()).unwrap();
+    let certificate = certificate.build();
+    let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls_server()).unwrap();
+    acceptor.set_certificate(&certificate).unwrap();
+    acceptor.set_private_key(&key).unwrap();
+    acceptor.check_private_key().unwrap();
+    (acceptor.build(), String::from_utf8(certificate.to_pem().unwrap()).unwrap())
+}
+
+struct ProviderTestServer {
+    origin: String,
+    root: String,
+    stop: mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<Vec<String>>,
+}
+
+impl ProviderTestServer {
+    fn start() -> Self {
+        let (acceptor, root) = provider_test_certificate();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let origin = format!("https://localhost:{}", listener.local_addr().unwrap().port());
+        let server_origin = origin.clone();
+        let (stop, stopped) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let deadline = Instant::now() + SERVER_TIMEOUT;
+            let mut paths = Vec::new();
+            while stopped.try_recv().is_err() {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let mut stream = acceptor.accept(stream).unwrap();
+                        let mut header = Vec::new();
+                        while !header.ends_with(b"\r\n\r\n") {
+                            assert!(header.len() < MAX_REQUEST_HEADER_BYTES);
+                            let mut byte = [0_u8];
+                            stream.read_exact(&mut byte).unwrap();
+                            header.push(byte[0]);
+                        }
+                        let request = String::from_utf8(header).unwrap();
+                        assert!(request.contains(PROVIDER_TOKEN));
+                        let path = request
+                            .lines()
+                            .next()
+                            .unwrap()
+                            .split_whitespace()
+                            .nth(1)
+                            .unwrap()
+                            .to_owned();
+                        let body = provider_test_response(&path, &server_origin).to_string();
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        stream.write_all(response.as_bytes()).unwrap();
+                        paths.push(path);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "provider fixture timed out");
+                        std::thread::sleep(SERVER_POLL_INTERVAL);
+                    }
+                    Err(error) => panic!("provider fixture failed: {error}"),
+                }
+            }
+            paths
+        });
+        Self { origin, root, stop, thread }
+    }
+
+    fn finish(self) -> Vec<String> {
+        self.stop.send(()).unwrap();
+        self.thread.join().unwrap()
+    }
+}
+
+fn provider_test_response(path: &str, origin: &str) -> serde_json::Value {
+    if path == "/api/v3/user" {
+        serde_json::json!({"id": 1, "login": "fixture-user"})
+    } else if path == "/api/v3/meta" {
+        serde_json::json!({"installed_version": "3.21.0"})
+    } else if path == "/api/v3/repos/team/repo" {
+        serde_json::json!({
+            "id": 42, "full_name": "team/repo", "fork": false,
+            "default_branch": "main", "html_url": format!("{origin}/team/repo")
+        })
+    } else if path.starts_with("/api/v3/repos/team/repo/issues?") {
+        let closed = path.contains("state=closed");
+        let (number, state, title) =
+            if closed { (6, "closed", "Closed issue") } else { (7, "open", "Open issue") };
+        serde_json::json!([{
+            "number": number, "state": state, "title": title,
+            "user": {"login": "author"},
+            "html_url": format!("{origin}/team/repo/issues/{number}")
+        }])
+    } else {
+        panic!("unexpected provider path: {path}")
+    }
+}
 
 fn provider_repository() -> ProviderRepository {
     ProviderRepository {
@@ -145,6 +290,73 @@ async fn provider_list_passes_selected_open_and_closed_state() {
         ])
         .is_err()
     );
+}
+
+#[test]
+fn provider_list_closed_state_reaches_core_listing_through_gv() {
+    let server = ProviderTestServer::start();
+    let data_dir = tempfile::tempdir().unwrap();
+    let api_origin = format!("{}/api/v3", server.origin);
+    let connection_id = format!("github|{api_origin}|1");
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: connection_id.clone(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::SelfHosted,
+            account_id: "1".to_owned(),
+            login: "fixture-user".to_owned(),
+            api_origin,
+            web_origin: server.origin.clone(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: Some(server.root.clone()),
+        oauth: None,
+    };
+    let sql = store::open_app_sql_store(data_dir.path()).unwrap();
+    store::put_provider_profile(&sql, &profile).unwrap();
+    drop(sql);
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "issue",
+            "provider",
+            "list",
+            "--connection-id",
+            &connection_id,
+            "--repository",
+            "team/repo",
+            "--state",
+            "closed",
+            "--token-env",
+            PROVIDER_TOKEN_ENV,
+            "--json",
+        ])
+        .env("GITVANE_DATA_DIR", data_dir.path())
+        .env(PROVIDER_TOKEN_ENV, PROVIDER_TOKEN)
+        .env("NO_PROXY", LOOPBACK_NO_PROXY)
+        .env("no_proxy", LOOPBACK_NO_PROXY)
+        .output()
+        .unwrap();
+    let paths = server.finish();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["command"], "issue.provider.list");
+    let items = reply["result"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["number"], 6);
+    assert_eq!(items[0]["state"], "closed");
+    let issue_paths: Vec<_> = paths.iter().filter(|path| path.contains("/issues?")).collect();
+    assert_eq!(issue_paths.len(), 1);
+    assert!(issue_paths[0].starts_with("/api/v3/repos/team/repo/issues?"));
+    assert!(issue_paths[0].contains("state=closed"));
 }
 
 #[tokio::test]

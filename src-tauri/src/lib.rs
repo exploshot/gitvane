@@ -262,6 +262,8 @@ pub fn specta_builder() -> StableSpectaBuilder {
             preview_commands::set_preview_viewport,
             preview_commands::navigate_preview,
             preview_commands::close_preview_webview,
+            preview_commands::get_preview_adapter,
+            preview_commands::focus_preview_instance,
             local_agent_review_commands::start_local_agent_review,
             local_agent_review_commands::get_local_agent_review_capability,
             local_agent_review_commands::list_local_agent_reviews,

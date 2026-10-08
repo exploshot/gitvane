@@ -9,6 +9,9 @@ const browser = vi.hoisted(() => ({
   setPreviewViewport: vi.fn().mockResolvedValue(undefined),
   navigatePreview: vi.fn().mockResolvedValue(undefined),
   closePreviewWebview: vi.fn().mockResolvedValue(undefined),
+  getPreviewAdapter: vi.fn().mockResolvedValue({ status: 'absent', adapterName: null, adapterVersion: null,
+    buildMode: null, capabilities: [], instances: [], routeCandidates: [] }),
+  focusPreviewInstance: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('@/stores/preview', () => ({ usePreviewStore: () => preview }))
 vi.mock('@/api/preview', () => browser)
@@ -196,5 +199,58 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.browserUnavailable)
     expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeDefined()
     expect(preview.refresh).toHaveBeenCalledWith(props.tabId)
+  })
+
+  it('keeps manual navigation available when the adapter is absent', async () => {
+    runningSession()
+    measuredSurface()
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterAbsent)
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).trigger('click')
+    expect(browser.navigatePreview).toHaveBeenCalledWith(expect.any(String), 'reload')
+  })
+
+  it('keeps manual navigation available when the adapter errors', async () => {
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'error', adapterName: null,
+      adapterVersion: null, buildMode: null, capabilities: [], instances: [], routeCandidates: [] })
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterError)
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.back}"]`).trigger('click')
+    expect(browser.navigatePreview).toHaveBeenCalledWith(expect.any(String), 'back')
+  })
+
+  it('shows mapped mounted instances and focuses a selected instance', async () => {
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'test-adapter',
+      adapterVersion: '1.0', buildMode: 'developmentSsrHydrated', capabilities: ['sourceMapping', 'focus', 'routes'],
+      instances: [{ instanceId: 'first', source: { path: 'src/App.vue', line: 3, column: 2,
+        evidence: 'compilerSourceMap' }, rootId: null }],
+      routeCandidates: [{ route: '/account', source: null }] })
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain('src/App.vue:3:2')
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterSsr)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterRoutesHint)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain('/account')
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.adapterFocus}: first"]`).trigger('click')
+    expect(browser.focusPreviewInstance).toHaveBeenCalledWith(expect.any(String), 'first')
+  })
+
+  it('shows unsupported production mode and does not offer focus', async () => {
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'unsupported', adapterName: 'test-adapter',
+      adapterVersion: '1.0', buildMode: 'productionNoMetadata', capabilities: [],
+      instances: [], routeCandidates: [] })
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnsupported)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterProduction)
+    expect(wrapper.find(`button[aria-label^="${PREVIEW_COPY.adapterFocus}"]`).exists()).toBe(false)
   })
 })

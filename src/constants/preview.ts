@@ -1,6 +1,7 @@
 import type { PreviewFailure, PreviewUnavailable } from '@/types/generated/bindings'
 
 export const PREVIEW_POLL_MS = 2_000
+export const PREVIEW_ADAPTER_PROTOCOL_VERSION = 1
 export const PREVIEW_LOG_CHAR_LIMIT = 16_384
 export const PREVIEW_PANEL_DEFAULT_WIDTH_PX = 440
 export const PREVIEW_PANEL_MIN_WIDTH_PX = 320
@@ -49,4 +50,19 @@ export const PREVIEW_COPY = {
   error: 'Preview information could not be loaded.',
   failure: (reason: PreviewFailure) => `Preview failed during ${reason}.`,
   unavailableReason: (reason: PreviewUnavailable) => `Preview unavailable: ${reason}.`,
+  adapter: 'Source mapping',
+  adapterProtocol: (version: number) => `Development adapter protocol v${version}`,
+  adapterAbsent: 'No development adapter is connected. Manual navigation is available.',
+  adapterUnavailable: 'Source mapping is unavailable. Manual navigation is available.',
+  adapterUnsupported: 'This adapter version, capability set, or build mode is unsupported. Manual navigation is available.',
+  adapterError: 'The development adapter reported an error. Manual navigation is available.',
+  adapterReady: (name: string, version: string) => `${name} ${version}`,
+  adapterSsr: 'SSR and hydration mappings cover mounted client instances only.',
+  adapterProduction: 'Production builds without source metadata cannot provide source mapping.',
+  adapterNoFocus: 'This adapter does not support focusing a rendered instance.',
+  adapterEmpty: 'No rendered instances are reported.',
+  adapterRoutes: 'Route hints',
+  adapterRoutesHint: 'Routes are hints; reachability is not guaranteed.',
+  adapterFocus: 'Focus instance',
+  adapterSource: (path: string, line: number, column: number) => `${path}:${line}:${column}`,
 } as const

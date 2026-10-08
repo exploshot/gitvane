@@ -3,7 +3,8 @@ use std::{fs, path::PathBuf};
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, clamp_preview_bounds,
-    preview_navigation_allowed, preview_session_is_live, preview_session_key,
+    preview_adapter_navigation_payload, preview_focus_script, preview_navigation_allowed,
+    preview_session_is_live, preview_session_key,
 };
 use shared_types::preview::{PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession};
 
@@ -165,4 +166,43 @@ fn preview_session_key_refuses_stale_generation_and_missing_endpoint() {
     let mut unavailable = session;
     unavailable.endpoint = None;
     assert!(!preview_session_is_live(&key, &unavailable));
+}
+
+#[test]
+fn preview_adapter_navigation_channel_accepts_only_bounded_messages() {
+    let valid: tauri::Url =
+        "gitvane-preview-adapter://message/?payload=%7B%22kind%22%3A%22handshake%22%7D"
+            .parse()
+            .expect("channel URL");
+    assert_eq!(
+        preview_adapter_navigation_payload(&valid).as_deref(),
+        Some("{\"kind\":\"handshake\"}")
+    );
+    for raw in [
+        "gitvane-preview-adapter://wrong/?payload=x",
+        "gitvane-preview-adapter://message/other?payload=x",
+        "gitvane-preview-adapter://message/?payload=x&other=y",
+        "gitvane-preview-adapter://message/?payload=x#fragment",
+        "gitvane-preview-adapter://user@message/?payload=x",
+    ] {
+        let url: tauri::Url = raw.parse().expect("rejected URL");
+        assert_eq!(preview_adapter_navigation_payload(&url), None);
+    }
+    let oversized = format!(
+        "gitvane-preview-adapter://message/?payload={}",
+        "x".repeat(shared_types::preview::MAX_PREVIEW_ADAPTER_MESSAGE_BYTES + 1)
+    );
+    let url: tauri::Url = oversized.parse().expect("oversized URL");
+    assert_eq!(preview_adapter_navigation_payload(&url), None);
+}
+
+#[test]
+fn preview_focus_command_serializes_instance_identity_as_data() {
+    let instance_id = "mounted\";window.alert(1);//";
+    let script = preview_focus_script(instance_id.to_owned()).expect("focus script");
+    let (_, tail) = script.split_once("detail:").expect("typed command detail");
+    let payload = tail.strip_suffix("}))").expect("focus event closure");
+    let command: serde_json::Value = serde_json::from_str(payload).expect("focus command JSON");
+    assert_eq!(command["kind"], "focus");
+    assert_eq!(command["value"]["instanceId"], instance_id);
 }

@@ -4,15 +4,19 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use shared_types::preview::{
-    PreviewConnection, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
-    PreviewPhase, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome,
-    PreviewSettingsOutcome, PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
+    MAX_PREVIEW_ADAPTER_MESSAGE_BYTES, PREVIEW_ADAPTER_HOST_CAPABILITIES,
+    PREVIEW_ADAPTER_PROTOCOL_VERSION, PreviewAdapterHostCommand, PreviewAdapterSnapshot,
+    PreviewAdapterStatus, PreviewConnection, PreviewIdentity, PreviewIdentityOutcome,
+    PreviewLocalAuthorization, PreviewPhase, PreviewProposalLayer, PreviewSession,
+    PreviewSessionOutcome, PreviewSettingsOutcome, PreviewStartOutcome, PreviewUnavailable,
+    StartPreviewRequest,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use specta::Type;
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
 use tauri::{Manager, State, WebviewUrl};
 use workspace_runtime::preview::PreviewService;
+use workspace_runtime::preview_adapter::PreviewAdapterState;
 
 use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::dispatch::{GitOperationKind, run_repository_operation};
@@ -27,6 +31,14 @@ const PREVIEW_WEBVIEW_REFUSED: &str = "preview webview session is unavailable";
 const PREVIEW_WEBVIEW_FAILED: &str = "preview webview operation failed";
 const PREVIEW_HISTORY_BACK: &str = "history.back()";
 const PREVIEW_HISTORY_FORWARD: &str = "history.forward()";
+const PREVIEW_ADAPTER_SCHEME: &str = "gitvane-preview-adapter";
+const PREVIEW_ADAPTER_HOST: &str = "message";
+const PREVIEW_ADAPTER_QUERY: &str = "payload";
+const PREVIEW_ADAPTER_GLOBAL: &str = "gitvanePreviewAdapter";
+const PREVIEW_ADAPTER_FOCUS_EVENT: &str = "gitvane-preview-focus";
+const PREVIEW_ADAPTER_URL_OVERHEAD_BYTES: usize = 128;
+const MAX_PREVIEW_ADAPTER_URL_BYTES: usize =
+    MAX_PREVIEW_ADAPTER_MESSAGE_BYTES * 3 + PREVIEW_ADAPTER_URL_OVERHEAD_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -65,6 +77,72 @@ struct PreviewWebviewState {
 struct PreviewWebview {
     webview: tauri::Webview,
     data_directory: PathBuf,
+    adapter: Arc<Mutex<PreviewAdapterState>>,
+}
+
+fn unavailable_adapter() -> PreviewAdapterSnapshot {
+    PreviewAdapterSnapshot {
+        status: PreviewAdapterStatus::Unavailable,
+        adapter_name: None,
+        adapter_version: None,
+        build_mode: None,
+        capabilities: Vec::new(),
+        instances: Vec::new(),
+        route_candidates: Vec::new(),
+    }
+}
+
+pub fn preview_adapter_navigation_payload(url: &tauri::Url) -> Option<String> {
+    if url.as_str().len() > MAX_PREVIEW_ADAPTER_URL_BYTES
+        || url.scheme() != PREVIEW_ADAPTER_SCHEME
+        || url.host_str() != Some(PREVIEW_ADAPTER_HOST)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.path() != "/"
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let mut pairs = url.query_pairs();
+    let (name, payload) = pairs.next()?;
+    if name != PREVIEW_ADAPTER_QUERY
+        || pairs.next().is_some()
+        || payload.len() > MAX_PREVIEW_ADAPTER_MESSAGE_BYTES
+    {
+        return None;
+    }
+    Some(payload.into_owned())
+}
+
+pub fn preview_focus_script(instance_id: String) -> Result<String, IpcError> {
+    let command = serde_json::to_string(&PreviewAdapterHostCommand::Focus { instance_id })
+        .map_err(|_| failed())?;
+    Ok(format!(
+        "window.dispatchEvent(new CustomEvent({PREVIEW_ADAPTER_FOCUS_EVENT:?},{{detail:{command}}}))"
+    ))
+}
+
+fn adapter_bridge_script(
+    session_id: &str,
+    revision: &str,
+    endpoint: &tauri::Url,
+) -> Result<String, IpcError> {
+    let session = serde_json::to_string(session_id).map_err(|_| failed())?;
+    let revision = serde_json::to_string(revision).map_err(|_| failed())?;
+    let capabilities =
+        serde_json::to_string(&PREVIEW_ADAPTER_HOST_CAPABILITIES).map_err(|_| failed())?;
+    let origin = serde_json::to_string(endpoint.origin().ascii_serialization().as_str())
+        .map_err(|_| failed())?;
+    Ok(format!(
+        "if(window.location.origin==={origin}){{Object.defineProperty(window,{global:?},{{value:Object.freeze({{sessionId:{session},revision:{revision},protocolVersion:{version},hostCapabilities:{capabilities},send(message){{const payload=JSON.stringify({{sessionId:{session},revision:{revision},message}});if(payload.length<={limit})window.location.assign('{scheme}://{host}/?{query}='+encodeURIComponent(payload))}}}}),configurable:false}})}}",
+        global = PREVIEW_ADAPTER_GLOBAL,
+        version = PREVIEW_ADAPTER_PROTOCOL_VERSION,
+        limit = MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
+        scheme = PREVIEW_ADAPTER_SCHEME,
+        host = PREVIEW_ADAPTER_HOST,
+        query = PREVIEW_ADAPTER_QUERY,
+    ))
 }
 
 impl Default for PreviewWebviews {
@@ -272,6 +350,16 @@ pub async fn open_preview_webview(
         return Ok(());
     }
     let bounds = state.pending.get(&key).copied().ok_or_else(refused)?;
+    let root = service
+        .live_revision_root(&key.identity, key.generation)
+        .map_err(|_| refused())?
+        .ok_or_else(refused)?;
+    let adapter = Arc::new(Mutex::new(PreviewAdapterState::new(root)));
+    let adapter_receiver = Arc::clone(&adapter);
+    let navigation_service = Arc::clone(&service);
+    let navigation_key = key.clone();
+    let adapter_session_id = session_id.clone();
+    let bridge = adapter_bridge_script(&session_id, &key.identity.revision, &endpoint)?;
     let label = label()?;
     let data_directory = app
         .path()
@@ -284,7 +372,26 @@ pub async fn open_preview_webview(
     let builder = WebviewBuilder::new(label, WebviewUrl::External(endpoint))
         .data_directory(data_directory.clone())
         .incognito(true)
-        .on_navigation(move |url| preview_navigation_allowed(&navigation_origin, url))
+        .initialization_script(bridge)
+        .on_navigation(move |url| {
+            if url.scheme() == PREVIEW_ADAPTER_SCHEME {
+                if let Some(payload) = preview_adapter_navigation_payload(url) {
+                    if matches!(live_endpoint(&navigation_key, &navigation_service), Ok(current) if current == navigation_origin) {
+                        if let Ok(mut state) = adapter_receiver.lock() {
+                            let _ = state.accept_raw(&payload, &adapter_session_id, &navigation_key.identity.revision);
+                        }
+                    }
+                }
+                return false;
+            }
+            let allowed = preview_navigation_allowed(&navigation_origin, url);
+            if allowed {
+                if let Ok(mut state) = adapter_receiver.lock() {
+                    state.reset();
+                }
+            }
+            allowed
+        })
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false);
     let result = window.add_child(
@@ -299,7 +406,7 @@ pub async fn open_preview_webview(
             return Err(failed());
         }
     };
-    state.open.insert(key.clone(), PreviewWebview { webview, data_directory });
+    state.open.insert(key.clone(), PreviewWebview { webview, data_directory, adapter });
     if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
         close_registered(&mut state, &key)?;
         return Err(refused());
@@ -325,9 +432,46 @@ pub async fn navigate_preview(
     match direction {
         PreviewNavigation::Back => entry.webview.eval(PREVIEW_HISTORY_BACK),
         PreviewNavigation::Forward => entry.webview.eval(PREVIEW_HISTORY_FORWARD),
-        PreviewNavigation::Reload => entry.webview.reload(),
+        PreviewNavigation::Reload => {
+            entry.adapter.lock().map_err(|_| failed())?.reset();
+            entry.webview.reload()
+        }
     }
     .map_err(|_| failed())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_preview_adapter(
+    session_id: String,
+    service: State<'_, Arc<PreviewService>>,
+    webviews: State<'_, PreviewWebviews>,
+) -> Result<PreviewAdapterSnapshot, IpcError> {
+    let Ok(key) = preview_session_key(&session_id) else { return Ok(unavailable_adapter()) };
+    if live_endpoint(&key, &service).is_err() {
+        return Ok(unavailable_adapter());
+    }
+    let state = webviews.inner.lock().map_err(|_| failed())?;
+    let Some(entry) = state.open.get(&key) else { return Ok(unavailable_adapter()) };
+    Ok(entry.adapter.lock().map_err(|_| failed())?.snapshot())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn focus_preview_instance(
+    session_id: String,
+    instance_id: String,
+    service: State<'_, Arc<PreviewService>>,
+    webviews: State<'_, PreviewWebviews>,
+) -> Result<(), IpcError> {
+    let key = preview_session_key(&session_id)?;
+    live_endpoint(&key, &service)?;
+    let state = webviews.inner.lock().map_err(|_| failed())?;
+    let entry = state.open.get(&key).ok_or_else(refused)?;
+    if !entry.adapter.lock().map_err(|_| failed())?.can_focus(&instance_id) {
+        return Err(refused());
+    }
+    entry.webview.eval(preview_focus_script(instance_id)?).map_err(|_| failed())
 }
 
 #[tauri::command]

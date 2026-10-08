@@ -5,6 +5,7 @@ import type {
   PreviewIdentityOutcome, PreviewSessionOutcome,
   PreviewSettingsOutcome, PreviewStartOutcome, ResolutionContext, StartPreviewRequest,
   PreviewBounds, PreviewNavigation,
+  PreviewAdapterSnapshot,
 } from '@/types/generated/bindings'
 
 export class PreviewApiError extends IpcApiError {}
@@ -62,4 +63,12 @@ export async function navigatePreview(sessionId: string, direction: PreviewNavig
 
 export async function closePreviewWebview(sessionId: string): Promise<void> {
   await unwrapIpc(await commands.closePreviewWebview(sessionId), PreviewApiError)
+}
+
+export async function getPreviewAdapter(sessionId: string): Promise<PreviewAdapterSnapshot> {
+  return unwrapIpc(await commands.getPreviewAdapter(sessionId), PreviewApiError)
+}
+
+export async function focusPreviewInstance(sessionId: string, instanceId: string): Promise<void> {
+  await unwrapIpc(await commands.focusPreviewInstance(sessionId, instanceId), PreviewApiError)
 }

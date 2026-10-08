@@ -501,6 +501,24 @@ impl PreviewService {
         self.poll_session(identity, true)
     }
 
+    pub fn live_revision_root(
+        &self,
+        identity: &PreviewIdentity,
+        generation: u64,
+    ) -> Result<Option<PathBuf>> {
+        let live = self.live.lock().map_err(|_| state_error())?;
+        let Some(PreviewWorkspace::Live { snapshot, .. }) = live.get(identity) else {
+            return Ok(None);
+        };
+        let Some(session) = self.store.get_preview_session(identity.clone())? else {
+            return Ok(None);
+        };
+        if session.generation != generation {
+            return Ok(None);
+        }
+        Ok(Some(snapshot.path().to_path_buf()))
+    }
+
     fn poll_session(
         &self,
         identity: PreviewIdentity,

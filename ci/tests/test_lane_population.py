@@ -107,6 +107,32 @@ def harness(counts):
     return ''.join(f'running {count} tests\n' for count in counts)
 
 
+def ts_constant_array(text, name):
+    declaration = re.search(rf'^const {name} = \[(.*?)\]$', text, re.MULTILINE)
+    if declaration is None:
+        raise AssertionError(f'{name} is not a constant array in ci/src/index.ts')
+    values = []
+    for item in re.split(r',\s*', declaration.group(1).strip()):
+        literal = re.fullmatch(r"'([^']*)'", item)
+        if literal:
+            values.append(literal.group(1))
+            continue
+        reference = re.search(rf"^const {re.escape(item)} = '([^']*)'$", text, re.MULTILINE)
+        if reference is None:
+            raise AssertionError(f'{item} is not a string constant in ci/src/index.ts')
+        values.append(reference.group(1))
+    return values
+
+
+def ts_constant_string(text, name):
+    return re.search(rf"^const {name} = '([^']*)'$", text, re.MULTILINE).group(1)
+
+
+def running_output(path, names):
+    body = ''.join(f'test {name} ... ok\n' for name in names)
+    return f'     Running {path} (target/debug/deps/x-0)\nrunning {len(names)} tests\n{body}'
+
+
 class SelectedUnits(unittest.TestCase):
     def test_counts_every_explicitly_selected_binary(self):
         cases = {
@@ -177,7 +203,7 @@ class Gated(unittest.TestCase):
 
     def test_declared_count_matches_the_musl_gated_daemon_test_file(self):
         text = GATED_SOURCE.read_text()
-        declared = population.declared_test_names(GATED_SOURCE)
+        declared = population.declared_target_test_names(GATED_SOURCE, MUSL_LINT_TARGET)
         self.assertGreater(len(declared), 0)
         self.assertEqual(len(declared), len(re.findall(r'\n#\[(?:tokio::)?test\]\n', text)))
 
@@ -205,6 +231,72 @@ class Gated(unittest.TestCase):
         with self.assertRaises(ValueError):
             population.gated(source, ['--all-targets'], run)
         self.assertEqual(run.calls, [])
+
+
+class TargetPlatform(unittest.TestCase):
+    MUSL = 'x86_64-unknown-linux-musl'
+    GNU = 'x86_64-unknown-linux-gnu'
+    SOURCES = ('crates/daemon/tests/prepare_bootstrap.rs', 'crates/daemon/tests/ssh_owned_process.rs')
+
+    def declared(self, source, triple):
+        return population.source_parser().target_tests(ROOT / source, triple)
+
+    def output(self, triple):
+        return ''.join(running_output(source, self.declared(source, triple)) for source in self.SOURCES)
+
+    def run_platform(self, output, triple=None):
+        sources = [str(ROOT / source) for source in self.SOURCES]
+        arguments = ['--locked', '--test', 'prepare_bootstrap', '--test', 'ssh_owned_process']
+        population.target_platform(triple or self.MUSL, sources, arguments, launcher(output))
+
+    def test_musl_declares_the_supported_module_the_gnu_target_compiles_out(self):
+        musl = self.declared(self.SOURCES[0], self.MUSL)
+        gnu = self.declared(self.SOURCES[0], self.GNU)
+        supported = [name for name in musl if name.startswith('supported::')]
+        self.assertGreaterEqual(len(supported), 9)
+        self.assertEqual(set(musl) - set(gnu), set(supported))
+        self.assertEqual(len(self.declared(self.SOURCES[1], self.MUSL)), 5)
+        self.assertEqual(self.declared(self.SOURCES[1], self.GNU), [])
+
+    def test_aarch64_musl_and_apple_silicon_both_declare_the_supported_module(self):
+        for triple in ('aarch64-unknown-linux-musl', 'aarch64-apple-darwin'):
+            with self.subTest(triple=triple):
+                names = self.declared(self.SOURCES[0], triple)
+                self.assertGreaterEqual(len([name for name in names if name.startswith('supported::')]), 9)
+
+    def test_passes_when_every_declared_musl_test_ran(self):
+        self.run_platform(self.output(self.MUSL))
+
+    def test_fails_when_the_supported_module_was_compiled_out(self):
+        output = (running_output(self.SOURCES[0], self.declared(self.SOURCES[0], self.GNU))
+                  + running_output(self.SOURCES[1], self.declared(self.SOURCES[1], self.MUSL)))
+        with self.assertRaisesRegex(ValueError, 'supported::'):
+            self.run_platform(output)
+
+    def test_fails_when_the_whole_gated_file_was_compiled_out(self):
+        with self.assertRaisesRegex(ValueError, 'empty population'):
+            self.run_platform(self.output(self.GNU))
+
+    def test_fails_when_one_declared_test_did_not_run(self):
+        names = self.declared(self.SOURCES[0], self.MUSL)
+        output = (running_output(self.SOURCES[0], names[:-1])
+                  + running_output(self.SOURCES[1], self.declared(self.SOURCES[1], self.MUSL)))
+        with self.assertRaisesRegex(ValueError, names[-1]):
+            self.run_platform(output)
+
+    def test_fails_when_a_selected_binary_reports_no_tests(self):
+        output = running_output(self.SOURCES[0], self.declared(self.SOURCES[0], self.MUSL)) + running_output(self.SOURCES[1], [])
+        with self.assertRaisesRegex(ValueError, 'empty population'):
+            self.run_platform(output)
+
+    def test_fails_when_no_binary_ran_for_a_gated_source(self):
+        output = running_output('tests/other.rs', ['a']) + running_output(self.SOURCES[0], self.declared(self.SOURCES[0], self.MUSL))
+        with self.assertRaises(ValueError):
+            self.run_platform(output)
+
+    def test_mode_dispatch_requires_triple_sources_and_cargo_arguments(self):
+        with self.assertRaises(ValueError):
+            population.main([population.PLATFORM, self.MUSL])
 
 
 class LaneWiring(unittest.TestCase):
@@ -288,16 +380,74 @@ class LaneWiring(unittest.TestCase):
 
     def test_native_lifecycle_runs_daemon_unit_and_omits_musl_only_binary(self):
         native = re.search(r'async daemonLifecycleTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
-        musl = re.search(r'async muslDaemonTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         self.assertIsNotNone(native)
-        self.assertIsNotNone(musl)
         self.assertIn("'--test', 'daemon_unit'", native.group(1))
         self.assertIn("'--test', 'dependency_boundary'", native.group(1))
-        self.assertNotIn("'--test', MUSL_GATED_TEST", native.group(1))
-        self.assertIn("'--test', MUSL_GATED_TEST", musl.group(1))
-        self.assertIn('LANE_POPULATION_HEADERS', musl.group(1))
-        self.assertIn('MUSL_LINT_TARGET', musl.group(1))
+        for name in ts_constant_array(self.text, 'MUSL_DAEMON_TESTS'):
+            if name in ('ssh_owned_process',):
+                self.assertNotIn(f"'--test', '{name}'", native.group(1))
         self.assertIn('muslDaemonTests: () => this.muslDaemonTests(', self.text)
+
+    def test_musl_daemon_tests_run_every_test_file_whose_musl_population_differs(self):
+        selected = ts_constant_array(self.text, 'MUSL_DAEMON_TESTS')
+        sources = ts_constant_array(self.text, 'MUSL_POPULATION_SOURCES')
+        parser = population.source_parser()
+        daemon_tests = sorted((ROOT / 'crates/daemon/tests').glob('*.rs'))
+        self.assertGreaterEqual(len(daemon_tests), 8)
+        musl_gated = [
+            path for path in daemon_tests
+            if parser.target_tests(path, 'x86_64-unknown-linux-musl') != parser.target_tests(path, 'x86_64-unknown-linux-gnu')
+        ]
+        self.assertGreaterEqual(len(musl_gated), 2)
+        for path in musl_gated:
+            with self.subTest(file=path.name):
+                self.assertIn(path.stem, selected)
+                self.assertIn(path.relative_to(ROOT).as_posix(), sources)
+        self.assertEqual(sorted(Path(source).stem for source in sources), sorted(path.stem for path in musl_gated))
+        self.assertEqual(len(selected), len(set(selected)))
+        for name in selected:
+            self.assertTrue((ROOT / 'crates/daemon/tests' / f'{name}.rs').is_file(), name)
+        for source in sources:
+            self.assertGreater(len(parser.target_tests(ROOT / source, 'x86_64-unknown-linux-musl')), 0, source)
+
+    def test_musl_daemon_tests_use_the_engine_native_target_and_population_modes(self):
+        musl = re.search(r'async muslDaemonTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        native = re.search(r'private async nativeMuslTarget\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(musl)
+        self.assertIsNotNone(native)
+        body = musl.group(1)
+        self.assertIn('await dag.defaultPlatform()', native.group(1))
+        self.assertIn('MUSL_NATIVE_TARGETS[', native.group(1))
+        self.assertIn('throw new Error(MUSL_TARGET_UNSUPPORTED)', native.group(1))
+        self.assertIn('await this.nativeMuslTarget()', body)
+        self.assertNotIn('MUSL_LINT_TARGET', body)
+        self.assertIn('${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}', body)
+        self.assertIn('LANE_POPULATION_PLATFORM, target, MUSL_POPULATION_SOURCES.join(', body)
+        self.assertIn("...MUSL_DAEMON_TESTS.flatMap(name => ['--test', name])", body)
+        self.assertEqual(body.count('this.daemonArtifactTestArguments('), 2)
+        self.assertIn("const LANE_POPULATION_PLATFORM = 'platform'", self.text)
+        self.assertEqual(ts_constant_string(self.text, 'LANE_POPULATION_PLATFORM'), population.PLATFORM)
+
+    def test_native_target_mapping_covers_exactly_the_musl_platforms(self):
+        for target, platform in (('MUSL_TARGET_AARCH64', 'ENGINE_PLATFORM_ARM64'), ('MUSL_TARGET_X86_64', 'ENGINE_PLATFORM_AMD64')):
+            with self.subTest(target=target):
+                self.assertIn(f'[{target}]: {platform}', self.text)
+                self.assertIn(f'[{platform}]: {target}', self.text)
+        self.assertEqual(ts_constant_string(self.text, 'MUSL_TARGET_AARCH64'), 'aarch64-unknown-linux-musl')
+        self.assertEqual(ts_constant_string(self.text, 'MUSL_TARGET_X86_64'), 'x86_64-unknown-linux-musl')
+
+    def test_daemon_artifact_tests_are_platform_independent_and_run_per_package(self):
+        packages = [ts_constant_string(self.text, 'DAEMON_ARTIFACT_SHARED_TYPES'), ts_constant_string(self.text, 'DAEMON_ARTIFACT_REMOTE')]
+        self.assertEqual(ts_constant_string(self.text, 'DAEMON_ARTIFACT_TEST'), 'daemon_artifact')
+        sources = [ROOT / 'crates/shared-types/tests/daemon_artifact.rs', ROOT / 'crates/providers/remote/tests/daemon_artifact.rs']
+        parser = population.source_parser()
+        for source in sources:
+            with self.subTest(source=source.parent.parent.name):
+                self.assertEqual(parser.target_tests(source, 'x86_64-unknown-linux-musl'), parser.target_tests(source, 'x86_64-unknown-linux-gnu'))
+                self.assertGreater(len(parser.target_tests(source, 'x86_64-unknown-linux-musl')), 0)
+                self.assertNotIn('target_env', source.read_text())
+        self.assertEqual(packages, ['shared-types', 'providers-remote'])
+        self.assertIn("'-p', name, '--target', target, '--test', DAEMON_ARTIFACT_TEST", self.text)
 
     def test_daemon_lifecycle_runs_the_unignored_fencing_fixture(self):
         native = re.search(r'async daemonLifecycleTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
@@ -487,8 +637,8 @@ class LaneWiring(unittest.TestCase):
         includes = re.search(r'const CI_TEST_SOURCE = (\[[^\]]*\])', self.text)
         self.assertIsNotNone(includes)
         mounted = includes.group(1)
-        required = ['tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs',
-                    'ci/tests/**', 'ci/src/index.ts', 'ci/src/verify-lane-names.ts', 'Makefile',
+        required = ['tools/ci/lane_population.py', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs',
+                    'tools/ci/**', 'ci/tests/**', 'ci/src/index.ts', 'ci/src/verify-lane-names.ts', 'Makefile',
                     '.claude/hooks/**', 'tools/ci/gate.py']
         for path in required:
             with self.subTest(path=path):

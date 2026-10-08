@@ -10,11 +10,16 @@ from pathlib import Path
 SNAPSHOT = 'tools/ci/cargo_test_targets.py'
 HEADERS = 'headers'
 GATED = 'gated'
+PLATFORM = 'platform'
+SOURCE_SEPARATOR = ','
+TARGET_ARGUMENT = '--target'
 LIB_SELECTOR = '--lib'
 NAMED_SELECTORS = ('--test', '--bin', '--bench', '--example')
 AMBIGUOUS_SELECTORS = ('--tests', '--bins', '--benches', '--examples', '--all-targets')
 HARNESS_HEADER = re.compile(r'^\s*Running (.+)$')
 POPULATION_HEADER = re.compile(r'^running (\d+) tests?$', re.MULTILINE)
+HARNESS_PATH = re.compile(r'^\s*Running (\S+)')
+TEST_RESULT = re.compile(r'^test (\S+) \.\.\. \w+')
 COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
@@ -42,8 +47,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-daemon', 'daemon_unit', 29),
     ('gitvane-daemon', 'owned_process', 19),
 )
-TOOLS_CI_TEST_COUNT = 222
-TOOLS_CI_TEST_DIGEST = '006ba32bdc3ed840e0d3fa6c34af3316e49276737fbfc295d959546483b17f27'
+TOOLS_CI_TEST_COUNT = 224
+TOOLS_CI_TEST_DIGEST = '7a1b9629b7ad7fcd75a539c612a549f2f2ddeb8a174db30b06d111b14c7ab8ce'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -142,10 +147,13 @@ def cargo(arguments, launcher=None):
 
 
 def headers(arguments, launcher=None):
-    names = selected_unit_names(arguments)
+    check_populations(cargo(arguments, launcher), selected_unit_names(arguments))
+
+
+def check_populations(output, names):
     reported = []
     harness_name = None
-    for line in cargo(arguments, launcher).splitlines():
+    for line in output.splitlines():
         header = HARNESS_HEADER.fullmatch(line)
         if header:
             harness_name = header.group(1)
@@ -185,16 +193,69 @@ def clippy_compiler_artifact_paths(arguments, launcher=None):
     return paths
 
 
-def declared_test_names(source, features=None):
+def source_parser():
     parser_path = Path(__file__).with_name('repin.py')
     spec = importlib.util.spec_from_file_location('repin', parser_path)
     parser = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(parser)
-    return parser.source_tests(Path(source), features)
+    return parser
+
+
+def argument_target(arguments):
+    targets = [arguments[index + 1] for index, argument in enumerate(arguments[:-1]) if argument == TARGET_ARGUMENT]
+    if len(targets) > 1:
+        raise ValueError('lane population accepts one --target')
+    return targets[0] if targets else None
+
+
+def declared_test_names(source, features=None):
+    return source_parser().source_tests(Path(source), features)
+
+
+def declared_target_test_names(source, target):
+    return source_parser().target_tests(source, target)
+
+
+def harness_results(output):
+    results = {}
+    current = None
+    for line in output.splitlines():
+        harness = HARNESS_PATH.match(line)
+        if harness:
+            current = harness.group(1)
+            results.setdefault(current, set())
+            continue
+        result = TEST_RESULT.match(line)
+        if result and current is not None:
+            results[current].add(result.group(1))
+    return results
+
+
+def target_platform(triple, sources, arguments, launcher=None):
+    names = selected_unit_names(arguments)
+    output = cargo(arguments, launcher)
+    check_populations(output, names)
+    results = harness_results(output)
+    parser = source_parser()
+    for source in sources:
+        declared = set(parser.target_tests(source, triple))
+        if not declared:
+            raise ValueError(f'{source} declares no tests for {triple}')
+        matches = [path for path in results if source.endswith(path)]
+        if len(matches) != 1:
+            raise ValueError(f'{source}: {len(matches)} test binaries ran for it, expected exactly one')
+        missing = sorted(declared - results[matches[0]])
+        if missing:
+            raise ValueError(
+                f'{source}: {len(missing)} of {len(declared)} tests declared for {triple} did not run: '
+                f'{", ".join(missing)}'
+            )
+        print(f'lane population: all {len(declared)} tests declared in {source} for {triple} ran')
 
 
 def gated(source, arguments, launcher=None):
-    declared = len(declared_test_names(source))
+    target = argument_target(arguments)
+    declared = len(declared_target_test_names(source, target) if target else declared_test_names(source))
     if declared == 0:
         raise ValueError(f'{source} declares no test attributes for this lane to compile')
     target = Path(source).as_posix()
@@ -283,6 +344,10 @@ def main(argv, launcher=None):
         if not rest:
             raise ValueError('gated mode requires the cfg-gated source path')
         gated(rest[0], rest[1:], launcher)
+    elif mode == PLATFORM:
+        if len(rest) < 3:
+            raise ValueError('platform mode requires a target triple, comma-separated sources and cargo arguments')
+        target_platform(rest[0], rest[1].split(SOURCE_SEPARATOR), rest[2:], launcher)
     elif mode == 'consolidated':
         if rest:
             raise ValueError('consolidated mode takes no arguments')

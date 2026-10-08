@@ -25,7 +25,7 @@ verifier independently checks the manifest and bytes. The same binary must execu
 `--probe` in clean Alpine 3.23 before export. This demonstrates that runtime only;
 it does not promise a minimum kernel or compatibility with every Linux host.
 
-`make build-daemon` builds and packages only; it runs no Cargo tests. The daemon, shared-types and providers-remote tests run in `make verify`, and the musl-only `ssh_owned_process` test runs in its `muslDaemonTests` lane.
+`make build-daemon` builds and packages only; it runs no Cargo tests. `make verify` runs the daemon tests: `daemonLifecycleTests` on the gnu target, and `muslDaemonTests` on the engine-native musl target (linux/arm64 maps to aarch64-unknown-linux-musl, linux/amd64 to x86_64-unknown-linux-musl; any other engine platform is refused). `muslDaemonTests` selects `MUSL_DAEMON_TESTS` (`probe`, `process`, `dependency_boundary`, `prepare_bootstrap`, `owned_process`, `ssh_owned_process`) and fails unless every test that `tools/ci/repin.py` declares for that target ran, including `prepare_bootstrap::supported`. It then runs `daemon_artifact` for `shared-types` and `providers-remote`. The macOS arm64 `supported` tests are only compile-checked by the `macosClippy` lane; no Dagger lane executes them.
 
 `make test-ci` and the full gate include malformed ELF, identity mismatch, mutation,
 file-type, size, output-limit and process-lifecycle fixtures. Actual per-platform

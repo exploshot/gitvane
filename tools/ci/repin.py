@@ -14,6 +14,15 @@ TOKEN = re.compile(r'\s+|//[^\n]*|/\*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\'|[A
 RAW_STRING_START = re.compile(r'(?:br|rb|r)(#*)"')
 ATTRIBUTE_START = ('#', '[')
 TEST_ATTRIBUTES = (('test',), ('tokio', ':', ':', 'test'))
+DEFAULT_PLATFORM = {'target_os': 'linux', 'target_env': 'gnu', 'target_arch': 'x86_64'}
+UNIX_OPERATING_SYSTEMS = ('linux', 'macos')
+TRIPLE_FIELDS = 4
+APPLE_TRIPLE_FIELDS = 3
+TRIPLE_ARCH = 0
+TRIPLE_OS = 2
+TRIPLE_ENV = 3
+APPLE_OS = 'darwin'
+platform = dict(DEFAULT_PLATFORM)
 PIN_NAMES = ('CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
 DOC_COUNT_PATTERNS = {
     'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^|\n]*?\b(\d+) registered typed IPC commands\b',
@@ -117,13 +126,17 @@ def cfg_value(items, feature):
     if items == ['test']:
         return True
     if items == ['unix']:
-        return True
+        return platform['target_os'] in UNIX_OPERATING_SYSTEMS
     if items == ['debug_assertions']:
         return True
     if items == ['windows']:
         return False
     if items[:2] == ['target_os', '='] and len(items) == 3:
-        return ast.literal_eval(items[2]) == 'linux'
+        return ast.literal_eval(items[2]) == platform['target_os']
+    if items[:2] == ['target_env', '='] and len(items) == 3:
+        return ast.literal_eval(items[2]) == platform['target_env']
+    if items[:2] == ['target_arch', '='] and len(items) == 3:
+        return ast.literal_eval(items[2]) == platform['target_arch']
     if items[:2] == ['feature', '='] and len(items) == 3:
         return ast.literal_eval(items[2]) in (feature or ())
     raise ValueError(f'unsupported cfg expression: {items}')
@@ -159,6 +172,25 @@ def test_attribute(attributes_):
     return any(tuple(attribute[:len(prefix)]) == prefix for attribute in attributes_ for prefix in TEST_ATTRIBUTES)
 
 
+def triple_platform(triple):
+    fields = triple.split('-')
+    if len(fields) == APPLE_TRIPLE_FIELDS and fields[TRIPLE_OS] == APPLE_OS:
+        return {'target_os': 'macos', 'target_env': '', 'target_arch': fields[TRIPLE_ARCH]}
+    if len(fields) != TRIPLE_FIELDS:
+        raise ValueError(f'unsupported target triple: {triple}')
+    return {'target_os': fields[TRIPLE_OS], 'target_env': fields[TRIPLE_ENV], 'target_arch': fields[TRIPLE_ARCH]}
+
+
+def target_tests(path, triple, feature=None):
+    global platform
+    previous = platform
+    platform = triple_platform(triple)
+    try:
+        return source_tests(Path(path), feature)
+    finally:
+        platform = previous
+
+
 def source_tests(path, feature=None, prefix='', visited=None):
     if visited is None:
         visited = set()
@@ -178,7 +210,9 @@ def parse_items(items, path, feature, prefix, visited):
     index = 0
     while index < len(items):
         if items[index:index + 3] == ['#', '!', '[']:
-            _, index = balanced(items, index + 2, '[', ']')
+            inner, index = balanced(items, index + 2, '[', ']')
+            if inner[:2] == ['cfg', '('] and not enabled([inner], feature):
+                return []
             continue
         attrs, start = attributes(items, index)
         attrs = effective_attributes(attrs, feature)

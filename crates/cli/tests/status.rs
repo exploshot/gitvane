@@ -33,8 +33,10 @@ fn commit_change(fixture: &common::Fixture, content: &str) -> git2::Oid {
 fn external_merge(named_source: bool) -> (common::Fixture, String) {
     let fixture = common::repository();
     let target_ref = fixture.repo.head().unwrap().name().unwrap().to_owned();
-    let base = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture.repo.branch(SOURCE_BRANCH, &base, false).unwrap();
+    {
+        let base = fixture.repo.find_commit(fixture.head).unwrap();
+        fixture.repo.branch(SOURCE_BRANCH, &base, false).unwrap();
+    }
     fixture.repo.set_head(&format!("refs/heads/{SOURCE_BRANCH}")).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     let source_oid = commit_change(&fixture, SOURCE_CONTENT);

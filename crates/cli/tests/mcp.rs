@@ -32,6 +32,7 @@ const INTEGRATION_RECEIPTS_PER_CANDIDATE: usize = 3;
 const LATE_PREVIEW_TARGET: &str = "refs/heads/zz-late-target";
 const PREVIEW_TARGET_LIMIT: usize = 1024;
 const HOST_FAILURE_CODE: &str = "runtime_host_unavailable";
+const COLLIDING_PATH: &str = "git-raw-path:747261636b65642e747874";
 
 #[test]
 fn mcp_advertises_integration_paged_git_and_local_provider_tools_together() {
@@ -2349,7 +2350,6 @@ fn mcp_exact_stage_and_unstage_use_literal_file_operations() {
 
 #[test]
 fn mcp_exact_stage_and_unstage_distinguish_a_literal_raw_path_prefix() {
-    const COLLIDING_PATH: &str = "git-raw-path:747261636b65642e747874";
     let fixture = common::repository();
     std::fs::write(fixture.path.join(COLLIDING_PATH), "literal\n").unwrap();
     std::fs::write(fixture.path.join(common::TRACKED), "neighbor change\n").unwrap();
@@ -2389,6 +2389,22 @@ fn mcp_exact_stage_and_unstage_distinguish_a_literal_raw_path_prefix() {
         index.get_path(std::path::Path::new(common::TRACKED), 0).unwrap().id,
         staged_neighbor
     );
+}
+
+#[test]
+fn mcp_exact_missing_literal_raw_path_prefix_reports_the_requested_path() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let expected = format!("pathspec '{COLLIDING_PATH}' did not match any files");
+
+    for (id, command) in [(1715, "stage"), (1716, "unstage")] {
+        let reply =
+            call_tool(&mut server, id, command, json!({"exact": true, "paths": [COLLIDING_PATH]}));
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        let failure = &reply["result"]["structuredContent"];
+        assert_failure(failure, "stage_pathspec_unmatched", "invalid_input");
+        assert_eq!(failure["message"], expected);
+    }
 }
 
 #[test]

@@ -69,6 +69,21 @@ fn exact_unstage_distinguishes_a_literal_raw_path_prefix_from_its_decoded_neighb
 }
 
 #[test]
+fn exact_missing_literal_raw_path_prefix_reports_the_requested_path() {
+    let fixture = repository();
+    let before = fs::read(fixture.repo.path().join("index")).unwrap();
+    let expected = format!("pathspec '{COLLIDING_PATH}' did not match any files");
+
+    for command in ["stage", "unstage"] {
+        let (exit, reply) = json_in(&fixture.path, [command, "--exact", COLLIDING_PATH]);
+        assert_eq!(exit, UNMATCHED_EXIT, "{reply}");
+        assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
+        assert_eq!(reply["message"], expected);
+        assert_eq!(fs::read(fixture.repo.path().join("index")).unwrap(), before);
+    }
+}
+
+#[test]
 fn exact_stage_treats_pathspec_characters_as_a_literal_file() {
     let fixture = repository();
     fs::write(fixture.path.join(LITERAL_PATH), "literal\n").unwrap();

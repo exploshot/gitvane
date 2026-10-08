@@ -16,6 +16,7 @@ const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
 pub const FORCE_HELP: &str = "Stage the path even if ignored by .gitignore";
 pub const EXACT_HELP: &str = "Treat one path as a literal file name";
 const EXACT_PATH_REQUIRED: &str = "--exact requires exactly one path";
+const STAGE_PATHSPEC_UNMATCHED_CODE: &str = "stage_pathspec_unmatched";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 #[group(required = true, multiple = false)]
@@ -83,17 +84,23 @@ pub async fn unstage(args: PathsArgs, exact: bool, target: &Target) -> Result<Ou
 }
 
 async fn apply_exact(paths: &[String], target: &Target, unstage: bool) -> Result<Output, Failure> {
-    let [path] = paths else {
+    let [requested_path] = paths else {
         return Err(Error::Validation { reason: EXACT_PATH_REQUIRED.to_owned() }.into());
     };
-    let path = target.path_argument(path)?;
+    let path = target.path_argument(requested_path)?;
     let identity = git_engine::literal_path_identity(&path);
     let operation = if unstage {
         MutationOperation::UnstageFile { path: identity }
     } else {
         MutationOperation::StageFile { path: identity }
     };
-    let result = target.mutate(operation).await?;
+    let result = target.mutate(operation).await.map_err(|failure| {
+        if failure.code() == STAGE_PATHSPEC_UNMATCHED_CODE {
+            Error::StagePathspecUnmatched { path: requested_path.to_owned() }.into()
+        } else {
+            failure
+        }
+    })?;
     let command = if unstage { UNSTAGE_COMMAND } else { STAGE_COMMAND };
     let valid = if unstage {
         matches!(result, MutationResult::UnstageFile(()))

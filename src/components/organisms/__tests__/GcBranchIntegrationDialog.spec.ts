@@ -425,6 +425,124 @@ describe('branch integration copy', () => {
   })
 })
 
+const branchIntegrationSource = Object.values(import.meta.glob<string>('/src/stores/branchIntegration.ts', { query: '?raw', import: 'default', eager: true }))
+
+type IntegrationStore = ReturnType<typeof useBranchIntegrationStore>
+
+interface PostOperationAction {
+  name: string
+  arm: (integration: IntegrationStore) => Promise<void> | undefined
+  run: (integration: IntegrationStore) => Promise<unknown>
+}
+
+const integrationRequest = {
+  sourceRef: source.fullName, targetRef: main.fullName,
+  expectedSourceOid: feature, expectedTargetOid: base, operation: 'merge' as const,
+}
+const rebasePause = { sequencerPath: '/repo/.git/sequencer', editCommitOid: feature, nextStepIndex: 1 }
+const appliedOutcome = {
+  kind: 'applied' as const, operation: 'merge' as const, branchRef: main.fullName,
+  previousOid: base, resultOid: feature, movedCommits: 2, movedCommitIds: [feature, base], undoRef: `${main.fullName}@{1}`,
+}
+
+const postOperationActions: PostOperationAction[] = [
+  {
+    name: 'run',
+    arm: async integration => {
+      await integration.start(source)
+      await integration.drop(main.fullName)
+    },
+    run: integration => integration.run('merge'),
+  },
+  {
+    name: 'continueMerge',
+    arm: integration => {
+      commands.continueBranchIntegrationMerge.mockResolvedValue({ status: 'ok', data: appliedOutcome })
+      integration.repositoryPath = '/repo'
+      integration.mergeWorktreePath = '/repo/.gitvane-integration'
+      integration.mergeRequest = integrationRequest
+    },
+    run: integration => integration.continueMerge(),
+  },
+  {
+    name: 'continueRebase',
+    arm: integration => {
+      commands.continueBranchIntegrationRebase.mockResolvedValue({ status: 'ok', data: appliedOutcome })
+      integration.repositoryPath = '/repo'
+      integration.rebaseSourceWorktreePath = '/repo'
+      integration.rebaseRequest = { ...integrationRequest, operation: 'rebase' }
+      integration.rebasePause = rebasePause
+    },
+    run: integration => integration.continueRebase(),
+  },
+  {
+    name: 'abortMerge',
+    arm: integration => {
+      commands.abortBranchIntegrationMerge.mockResolvedValue({ status: 'ok', data: null })
+      integration.repositoryPath = '/repo'
+      integration.mergeWorktreePath = '/repo/.gitvane-integration'
+      integration.mergeRequest = integrationRequest
+    },
+    run: integration => integration.abortMerge(),
+  },
+  {
+    name: 'abortRebase',
+    arm: integration => {
+      commands.abortBranchIntegrationRebase.mockResolvedValue({ status: 'ok', data: null })
+      integration.repositoryPath = '/repo'
+      integration.rebaseSourceWorktreePath = '/repo'
+      integration.rebaseRequest = { ...integrationRequest, operation: 'rebase' }
+      integration.rebasePause = rebasePause
+    },
+    run: integration => integration.abortRebase(),
+  },
+  {
+    name: 'undo',
+    arm: integration => {
+      integration.repositoryPath = '/repo'
+      integration.outcome = appliedOutcome
+    },
+    run: integration => integration.undo(),
+  },
+]
+
+describe('branch integration post-operation refresh', () => {
+  it('covers every action that refreshes after an operation', () => {
+    const [storeSource] = branchIntegrationSource
+    const callSites = (storeSource?.match(/^\s+refreshAfterOperation\(\)$/gm) ?? []).length
+    expect(branchIntegrationSource).toHaveLength(1)
+    expect(callSites).toBeGreaterThan(0)
+    expect(postOperationActions).toHaveLength(callSites)
+    expect(new Set(postOperationActions.map(action => action.name)).size).toBe(callSites)
+  })
+
+  it.each(postOperationActions)('$name resolves and clears pending while the refresh never settles', async ({ arm, run }) => {
+    vi.spyOn(useRepositoryStore(), 'refreshRepository').mockReturnValue(new Promise<boolean>(() => undefined))
+    const integration = useBranchIntegrationStore()
+    await arm(integration)
+
+    const outcome = await Promise.race([run(integration).then(() => 'resolved'), flushPromises().then(() => 'blocked')])
+
+    expect(outcome).toBe('resolved')
+    expect(useRepositoryStore().refreshRepository).toHaveBeenCalledTimes(1)
+    expect(integration.pending).toBe(false)
+  })
+
+  it.each(postOperationActions)('$name supersedes an in-flight refresh before starting its own', async ({ arm, run }) => {
+    const repository = useRepositoryStore()
+    const cancel = vi.spyOn(repository, 'cancelRepositoryRefresh')
+    const integration = useBranchIntegrationStore()
+    await arm(integration)
+
+    await run(integration)
+    await flushPromises()
+
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(repository.refreshRepository).toHaveBeenCalledTimes(1)
+    expect(cancel.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(repository.refreshRepository).mock.invocationCallOrder[0]!)
+  })
+})
+
 describe('branch integration drag and drop', () => {
   it('does not highlight a checked-out target and explains a refused drop', async () => {
     useSettingsStore().settings.branchIntegration = { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: false }

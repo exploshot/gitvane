@@ -1,6 +1,9 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use shared_types::{AnchorResolution, ConsequenceBlocker, DestructiveOperation, HistoryEdit};
+use shared_types::{
+    AnchorResolution, ConsequenceBlocker, DestructiveOperation, ForwardRepositoryLinkResolution,
+    HistoryEdit, LinkedProviderRepository, RebaseAvailability,
+};
 use std::collections::BTreeSet;
 use std::path::Path;
 use syn::punctuated::Punctuated;
@@ -71,6 +74,42 @@ fn relocated_anchor_uses_camel_case_line_shift() {
             "baseOid": "abc", "headOid": "def", "contextHash": "context", "targetHash": "target"},
         "confidence": "contextExact", "lineShift": -2
     }));
+}
+
+#[test]
+fn rebase_availability_exports_camel_case_merge_oid() {
+    round_trip::<RebaseAvailability>(json!({
+        "kind": "blockedByMergeCommit", "mergeOid": "abc"
+    }));
+    assert!(
+        serde_json::from_value::<RebaseAvailability>(json!({
+            "kind": "blockedByMergeCommit", "merge_oid": "abc"
+        }))
+        .is_err()
+    );
+}
+
+#[test]
+fn unverified_repository_link_exports_camel_case_remote_id() {
+    let value = ForwardRepositoryLinkResolution::Unverified {
+        repository: LinkedProviderRepository {
+            provider_account_id: "account".into(),
+            host: "git.example.test".into(),
+            full_path: "group/project".into(),
+        },
+        linked_remote_id: Some("42".into()),
+    };
+    let wire = json!({
+        "kind": "unverified",
+        "repository": {
+            "providerAccountId": "account",
+            "host": "git.example.test",
+            "fullPath": "group/project"
+        },
+        "linkedRemoteId": "42"
+    });
+    assert_eq!(serde_json::to_value(&value).unwrap(), wire);
+    round_trip::<ForwardRepositoryLinkResolution>(wire);
 }
 
 #[derive(Default)]

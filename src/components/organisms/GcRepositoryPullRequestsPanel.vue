@@ -16,7 +16,7 @@ const props = defineProps<{ repoPath: string | null }>()
 type PanelState =
   | { kind: 'loading' }
   | Exclude<RepositoryProviderLink, { kind: 'connected' }>
-  | { kind: 'resolved'; repository: ProviderRepository; staleRemoteUrl?: StaleRemoteUrl }
+  | { kind: 'resolved'; repository: ProviderRepository; staleRemoteUrl?: StaleRemoteUrl | null }
 
 const state = ref<PanelState>({ kind: 'loading' })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,

@@ -174,7 +174,7 @@ async function commit(): Promise<void> {
   emit('committed')
 }
 function onKeydown(event: KeyboardEvent): void {
-  if (!matchesKeyboardShortcut(event, COMMIT_SHORTCUT)) return
+  if (!matchesKeyboardShortcut(event, COMMIT_SHORTCUT, true)) return
   event.preventDefault()
   if (!commitBlocked.value) void commit()
 }

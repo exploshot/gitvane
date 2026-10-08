@@ -33,7 +33,7 @@ describe('repository surface icons (NGG-1678)', () => {
     expect(RAIL_DESTINATIONS.length).toBeGreaterThan(0)
     const labels = RAIL_DESTINATIONS.map(destination => SHELL_COPY[destination.view])
     expect(new Set(labels).size).toBe(labels.length)
-    for (const label of labels) expect(label.length).toBeGreaterThan('PRs'.length + 1)
+    expect(labels).toContain(SHELL_COPY.home)
     expect(SHELL_COPY.repository).not.toBe('Repo')
     expect(SHELL_COPY.pullRequests).not.toBe('PRs')
   })

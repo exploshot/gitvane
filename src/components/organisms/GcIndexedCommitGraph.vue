@@ -373,7 +373,7 @@ async function resolveCommitRange(anchor: string, target: string): Promise<Commi
     const nodes: CommitNode[] = []
     for (let position = first; position <= last; position += COMMIT_RANGE_BATCH_SIZE) {
       const count = Math.min(COMMIT_RANGE_BATCH_SIZE, last - position + 1)
-      const result = await commands.getCommitRange(repository, token, position, count, props.pinnedSha)
+      const result = await commands.getCommitRange(repository, { snapshot: token, start: position, count, pinnedSha: props.pinnedSha })
       if (result.status === 'error' || result.data.snapshot !== token || result.data.start !== position
         || result.data.nodes.length !== count) return { status: 'unresolved', reason: 'index-unavailable' }
       nodes.push(...result.data.nodes)

@@ -219,8 +219,8 @@ export const KEYBOARD_SHORTCUT_GROUP_ORDER: readonly KeyboardShortcutGroup[] = [
   'Workspace', 'Repo actions', 'Navigation', 'Graph', 'Diff', 'Review', 'Issues',
 ]
 
-export function matchesKeyboardShortcut(event: KeyboardEvent, shortcut: KeyboardShortcut): boolean {
-  if (ignoresKeyboardShortcutTarget(event.target)) return false
+export function matchesKeyboardShortcut(event: KeyboardEvent, shortcut: KeyboardShortcut, allowEditable = false): boolean {
+  if (!allowEditable && ignoresKeyboardShortcutTarget(event.target)) return false
   const isMac = isMacOsPlatform()
   const hasMod = isMac ? event.metaKey : event.ctrlKey
   const hasOtherMod = isMac ? event.ctrlKey : event.metaKey
@@ -239,7 +239,7 @@ export function ignoresKeyboardShortcutTarget(target: EventTarget | null): boole
   const editable = target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
   if (editable !== null) return true
   const menuControl = target.closest('[role="menu"], [role="menuitem"]')
-  return menuControl !== null || target instanceof HTMLElement && target.isContentEditable
+  return menuControl !== null || target instanceof HTMLElement && (target.isContentEditable === true || target.contentEditable === 'true')
 }
 
 const KEY_DISPLAY_OVERRIDES: Record<string, string> = {

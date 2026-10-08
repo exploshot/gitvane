@@ -24,7 +24,7 @@ function show(): void { open.value = true }
 function close(): void { open.value = false }
 
 function onGlobalKeydown(event: KeyboardEvent): void {
-  if (!matchesKeyboardShortcut(event, OPEN_GLOBAL_SEARCH_SHORTCUT)) return
+  if (!matchesKeyboardShortcut(event, OPEN_GLOBAL_SEARCH_SHORTCUT, true)) return
   event.preventDefault()
   show()
 }

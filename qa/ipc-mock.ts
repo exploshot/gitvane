@@ -984,6 +984,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   map_provider_repository: (): ProviderRepository => ({
     connectionId: '', remoteId: '', fullPath: '', webUrl: '', canWrite: false,
   }),
+  map_linked_provider_repository: unavailableQaCommand,
   get_provider_review: (): ProviderReviewDetail => ({
     request: providerChangeRequest(),
     files: emptyPage<ProviderChangedFile>(),

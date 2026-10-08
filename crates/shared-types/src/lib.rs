@@ -639,7 +639,10 @@ pub struct RebasePlan {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RebaseAvailability {
     Available,
-    BlockedByMergeCommit { merge_oid: String },
+    BlockedByMergeCommit {
+        #[serde(rename = "mergeOid")]
+        merge_oid: String,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

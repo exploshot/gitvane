@@ -161,6 +161,7 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
   })
 
   it('requires shift for a Shift shortcut and matches by physical key code', () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
     const fetch = KEYBOARD_SHORTCUTS.find(item => item.id === 'repo-fetch')
     expect(fetch).toBeDefined()
     expect(matchesKeyboardShortcut(keydown({ key: 'F', code: 'KeyF', metaKey: true, shiftKey: true }), fetch!)).toBe(true)
@@ -170,6 +171,7 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
   })
 
   it('matches Mod+Enter for commit and not a bare Enter', () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
     const commit = KEYBOARD_SHORTCUTS.find(item => item.id === 'repo-commit')
     expect(commit).toBeDefined()
     expect(matchesKeyboardShortcut(keydown({ key: 'Enter', metaKey: true }), commit!)).toBe(true)
@@ -181,5 +183,16 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
     expect(pullRequests).toBeDefined()
     expect(matchesKeyboardShortcut(keydown({ key: '£', code: 'Digit3', altKey: true }), pullRequests!.shortcut)).toBe(true)
     expect(matchesKeyboardShortcut(keydown({ key: '3', code: 'Digit3' }), pullRequests!.shortcut)).toBe(false)
+  })
+
+  it('allows a scoped commit chord in an editor while keeping global shortcuts blocked there', () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    const editor = document.createElement('textarea')
+    const event = keydown({ key: 'Enter', metaKey: true })
+    editor.dispatchEvent(event)
+    const commit = KEYBOARD_SHORTCUTS.find(item => item.id === 'repo-commit')
+    expect(commit).toBeDefined()
+    expect(matchesKeyboardShortcut(event, commit!)).toBe(false)
+    expect(matchesKeyboardShortcut(event, commit!, true)).toBe(true)
   })
 })

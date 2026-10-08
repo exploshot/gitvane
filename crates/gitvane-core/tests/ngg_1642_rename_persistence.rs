@@ -52,6 +52,8 @@ const NOT_FOUND_STATUS: u16 = 404;
 const MOVED_STATUS: u16 = 301;
 const GRAPHQL_PATH_SUFFIX: &str = "graphql";
 const MERGE_REQUESTS_PATH_SUFFIX: &str = "/merge_requests";
+const DIFFS_PATH_SUFFIX: &str = "/diffs";
+const CHANGES_PATH_SUFFIX: &str = "/changes";
 const PROJECT_BY_ID_PATH: &str = "/api/v4/projects/42";
 const EXPECTED_SINGLE_ROW: usize = 1;
 const UNUSED: &str = "unused provider operation";
@@ -373,6 +375,24 @@ impl HttpTransport for RoutedTransport {
             }
             if path == format!("{PROJECT_BY_ID_PATH}{MERGE_REQUESTS_PATH_SUFFIX}") {
                 return json_reply(StatusCode::OK, json!([merge_request_with_reviewer()]));
+            }
+            if path
+                == format!(
+                    "{PROJECT_BY_ID_PATH}{MERGE_REQUESTS_PATH_SUFFIX}/{MERGE_REQUEST_IID}{DIFFS_PATH_SUFFIX}"
+                )
+            {
+                return json_reply(StatusCode::OK, json!([]));
+            }
+            if path
+                == format!(
+                    "{PROJECT_BY_ID_PATH}{MERGE_REQUESTS_PATH_SUFFIX}/{MERGE_REQUEST_IID}{CHANGES_PATH_SUFFIX}"
+                )
+            {
+                return json_reply(
+                    StatusCode::OK,
+                    json!({"changes_count":"0","changes":[],"overflow":false,
+                        "sha":TEST_HEAD,"diff_refs":{"base_sha":TEST_BASE}}),
+                );
             }
             json_reply(StatusCode::NOT_FOUND, json!({"message": "404 Project Not Found"}))
         })

@@ -1409,6 +1409,7 @@ const ADDED: &str = "added.txt";
 const ADDITION: &str = "refs/heads/addition";
 const NESTED_DIRECTORY: &str = "docs";
 const NESTED_FILE: &str = "docs/guide.txt";
+const NESTED_BASENAME: &str = "guide.txt";
 const DIRTY_SOURCE_PATH_COUNT: usize = 40;
 const REPORTED_DIRTY_PATH_LIMIT: usize = 32;
 
@@ -1493,19 +1494,13 @@ fn overlapping_modified_file_is_refused_with_a_repository_relative_path() {
 #[test]
 fn dirty_source_preview_reports_the_bounded_path_set_and_omitted_count() {
     let fixture = Fixture::new();
-    let source_path = fixture.directory.path().join("source-worktree");
-    let source = fixture.repository.find_reference(FEATURE).expect("source reference");
-    let mut options = WorktreeAddOptions::new();
-    options.reference(Some(&source));
-    fixture
-        .repository
-        .worktree("source-worktree", &source_path, Some(&options))
-        .expect("source worktree");
+    fixture.repository.set_head(FEATURE).expect("source checkout");
+    checkout(&fixture.repository);
     let all_paths: Vec<String> =
         (0..DIRTY_SOURCE_PATH_COUNT).map(|index| format!("dirty-{index:02}.txt")).collect();
     assert!(all_paths.len() > REPORTED_DIRTY_PATH_LIMIT, "dirty path population above cap");
     for path in &all_paths {
-        fs::write(source_path.join(path), "untracked\n").expect("dirty source path");
+        fs::write(fixture.path.join(path), "untracked\n").expect("dirty source path");
     }
 
     let preview = git_engine::preview_branch_integration(fixture.path(), FEATURE)
@@ -1593,13 +1588,21 @@ fn overlapping_untracked_file_is_refused() {
 #[test]
 fn untracked_directory_containing_an_incoming_file_is_refused() {
     let fixture = Fixture::new();
-    let addition = commit(
-        &fixture.repository,
-        ADDITION,
-        &[fixture.base],
-        &[(FILE, BASE_CONTENT), (NESTED_FILE, "guide\n")],
-        "nested addition",
-    );
+    let base = fixture.repository.find_commit(fixture.base).expect("base commit");
+    let base_tree = base.tree().expect("base tree");
+    let nested_blob = fixture.repository.blob(b"guide\n").expect("nested blob");
+    let mut nested = fixture.repository.treebuilder(None).expect("nested tree builder");
+    nested.insert(NESTED_BASENAME, nested_blob, 0o100644).expect("nested entry");
+    let nested_oid = nested.write().expect("nested tree");
+    let mut root = fixture.repository.treebuilder(Some(&base_tree)).expect("root tree builder");
+    root.insert(NESTED_DIRECTORY, nested_oid, 0o040000).expect("directory entry");
+    let tree = fixture.repository.find_tree(root.write().expect("root tree")).expect("tree");
+    let signature = Signature::now("Branch integration fixture", "integration@example.test")
+        .expect("signature");
+    let addition = fixture
+        .repository
+        .commit(Some(ADDITION), &signature, &signature, "nested addition", &tree, &[&base])
+        .expect("nested addition");
     fs::create_dir_all(fixture.path.join(NESTED_DIRECTORY)).expect("directory");
     fs::write(fixture.path.join(NESTED_FILE), "local guide\n").expect("nested untracked");
     let request = BranchIntegrationRequest {

@@ -59,6 +59,7 @@ const MINIMUM_HIT_TARGET_PX = 24
 enableAutoUnmount(afterEach)
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 function setup() {
@@ -603,6 +604,7 @@ describe('GcWorkspaceTabs reorder', () => {
   })
 
   it('closes the active tab with the close-tab shortcut and ignores it on the dashboard', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
     const { workspace, shell } = setup()
     shell.activeView = 'repository'
     const closing = workspace.activeTabId
@@ -613,12 +615,13 @@ describe('GcWorkspaceTabs reorder', () => {
     expect(workspace.tabCount).toBe(countBefore - CLOSED_TAB_COUNT_DELTA)
     expect(workspace.tabFor(closing!)).toBeNull()
     shell.activeView = 'home'
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: CLOSE_TAB_SHORTCUT.keys[0], ctrlKey: true, cancelable: true }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: CLOSE_TAB_SHORTCUT.keys[0], metaKey: true, cancelable: true }))
     await flushPromises()
     expect(workspace.tabCount).toBe(countBefore - CLOSED_TAB_COUNT_DELTA)
   })
 
   it('opens the repository picker with the new-tab shortcut', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
     const pinia = createPinia()
     const workspace = useWorkspaceStore(pinia)
     mockRepositoryReady(pinia)

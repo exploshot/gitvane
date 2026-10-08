@@ -238,6 +238,7 @@ fn gv_review_peer_reopens_immediately_while_gui_owner_holds_lock() {
         store::open_app_sql_store(&data_dir),
         Err(Error::AgentBus { reason: shared_errors::AgentBusRejection::GuiOwnerBusy })
     ));
+    tokio::runtime::Runtime::new().unwrap().block_on(owner.close()).unwrap();
     drop(owner);
     drop(store::open_app_sql_store(&data_dir).unwrap());
 }

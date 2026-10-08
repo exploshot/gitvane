@@ -75,7 +75,7 @@ beforeEach(() => {
   commands.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
   commands.amendCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
 })
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('GcCommitComposer', () => {
   it('shows warnings from a successful commit hook', async () => {
@@ -724,13 +724,15 @@ describe('commit and remote shortcuts', () => {
   })
 
   it('opens the fetch, pull and push panels from their shortcuts', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
     const { pinia } = setup()
     commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
     const wrapper = mount(GcRepositoryCommands, { props: { inlineCommit: true }, attachTo: document.body, global: { plugins: [pinia] } })
     expect(REPOSITORY_COMMAND_SHORTCUTS.length).toBeGreaterThanOrEqual(MINIMUM_REMOTE_SHORTCUTS)
     for (const entry of REPOSITORY_COMMAND_SHORTCUTS) {
       window.dispatchEvent(new KeyboardEvent('keydown', {
-        key: entry.shortcut.keys[0], code: entry.shortcut.code, metaKey: true, shiftKey: true, cancelable: true,
+        key: entry.shortcut.keys[0], code: entry.shortcut.code, metaKey: true,
+        shiftKey: entry.shortcut.modifiers.includes('Shift'), altKey: entry.shortcut.modifiers.includes('Alt'), cancelable: true,
       }))
       await flushPromises()
       expect(wrapper.get(`[data-ui="repo.command.${entry.kind}"]`).attributes('aria-expanded')).toBe('true')

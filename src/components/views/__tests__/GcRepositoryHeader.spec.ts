@@ -1,7 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { defineComponent, h, nextTick } from 'vue'
 
 import { childCommit, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
@@ -16,6 +16,7 @@ import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import type { StatusEntry } from '@/types/generated/bindings'
+import { commitRange } from '@/utils/commitSelection'
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getMergeConflicts: vi.fn(), listBranchIntegrationSessions: vi.fn(),
@@ -28,6 +29,15 @@ const E2E_WINDOW_WORKSPACE_PX = 1188
 const E2E_COMPACT_MARGIN_PX = 64
 const unmerged: StatusEntry = { path: 'story.txt', origPath: null, indexStatus: 'conflicted', worktreeStatus: 'conflicted' }
 const observed: { callback: ResizeObserverCallback; target: Element | null }[] = []
+const IndexedGraphStub = defineComponent({
+  name: 'GcIndexedCommitGraph',
+  props: ['rangeShas', 'compareSha'],
+  emits: ['select', 'commitAction'],
+  setup(_, { expose }) {
+    expose({ resolveCommitRange: async (anchor: string, target: string) => commitRange([childCommit.sha, rootCommit.sha], anchor, target) })
+    return () => h('div')
+  },
+})
 
 class RecordingResizeObserver {
   private readonly entry: { callback: ResizeObserverCallback; target: Element | null }
@@ -72,7 +82,7 @@ function mountView(entries: StatusEntry[] = []) {
   })
   const wrapper = mount(GcRepositoryView, {
     attachTo: document.body,
-    global: { plugins: [pinia], stubs: { GcCommitGraphList: true, GcIndexedCommitGraph: true } },
+    global: { plugins: [pinia], stubs: { GcCommitGraphList: true, GcIndexedCommitGraph: IndexedGraphStub } },
   })
   return { wrapper, repository, shell: useShellStore(pinia), rebase: useRebaseStore(pinia) }
 }
@@ -252,7 +262,7 @@ describe('merged repository header', () => {
     graph.element.addEventListener('click', () => graph.vm.$emit('select', rootCommit.sha))
 
     graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
-    await nextTick()
+    await flushPromises()
     const range = graph.props('rangeShas')
     expect(range?.size).toBeGreaterThanOrEqual(2)
     expect(range?.has(HEAD_SHA)).toBe(true)
@@ -280,7 +290,7 @@ describe('merged repository header', () => {
     const graph = wrapper.getComponent(GcIndexedCommitGraph)
     graph.element.addEventListener('click', () => graph.vm.$emit('select', rootCommit.sha))
     graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
-    await nextTick()
+    await flushPromises()
     expect(repository.selectedSha).toBe(HEAD_SHA)
     const compare = wrapper.get('[data-ui="repo.history.compare"]')
     expect(compare.text()).toBe(REPOSITORY_HEADER_COPY.compareSelected)

@@ -202,7 +202,10 @@ fn merge_status_prefers_local_source_when_remote_tracking_ref_shares_its_tip() {
     .unwrap();
 
     let status = git_engine::get_repository_status(directory.path().to_str().unwrap()).unwrap();
-    assert_eq!(status.merge_state.unwrap().source_ref.as_deref(), Some(BRANCH));
+    assert_eq!(
+        status.merge_state.unwrap().source_ref.as_deref(),
+        Some(source.get().name().unwrap())
+    );
 }
 
 #[test]

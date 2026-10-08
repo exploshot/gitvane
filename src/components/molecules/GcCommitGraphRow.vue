@@ -38,7 +38,7 @@ const props = withDefaults(defineProps<{
   refActionPending?: boolean; refActionError?: string | null; commitCardOpen?: boolean
 }>(), {
   widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), worktreePaths: () => [], worktreeBranches: () => [],
-  repositoryKey: null, contextKey: null, pinnedRef: null, refActionPending: false, refActionError: null,
+  repositoryKey: null, contextKey: null, pinnedRef: null, current: undefined, refActionPending: false, refActionError: null,
 })
 const emit = defineEmits<{
   hover: [sha: string | null]; select: [sha: string]; refMenuOpen: [sha: string]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]

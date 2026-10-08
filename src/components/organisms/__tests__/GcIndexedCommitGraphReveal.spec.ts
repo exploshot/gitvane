@@ -82,7 +82,7 @@ it('resolves deep selection ranges from indexed commit positions and keeps missi
   commands.getCommitPosition.mockImplementation(async (_repo, _snapshot, sha) => ({
     status: 'ok', data: sha === 'missing' ? null : Number.parseInt(sha, 16),
   }))
-  commands.getCommitRange.mockImplementation(async (_repo, snapshot, start, count) => ({ status: 'ok', data: {
+  commands.getCommitRange.mockImplementation(async (_repo, { snapshot, start, count }) => ({ status: 'ok', data: {
     snapshot, start, layoutPending: false, indexedCount: 10_000, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
     layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset)),
@@ -105,7 +105,7 @@ it('resolves deep selection ranges from indexed commit positions and keeps missi
   expect(unresolved).toEqual({ status: 'unresolved', reason: 'endpoint-missing' })
   const rangeCalls = commands.getCommitRange.mock.calls
   expect(rangeCalls.length).toBeGreaterThan(0)
-  expect(rangeCalls.some(([, , start]) => start === firstPosition)).toBe(true)
+  expect(rangeCalls.some(([, request]) => request.start === firstPosition && request.snapshot === 'deep-range')).toBe(true)
 })
 
 it('retries a failed commit index and clears its repository error', async () => {

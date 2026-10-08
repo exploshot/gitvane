@@ -43,7 +43,7 @@ class AutoScaleIncusTests(unittest.TestCase):
         with patch.object(auto_scale.platform, 'system', return_value='Darwin'):
             with patch.object(auto_scale.platform, 'machine', return_value='arm64'):
                 with self.assertRaisesRegex(RuntimeError, 'unsupported headless QEMU host'):
-                    auto_scale.release_daemon_digest(Path('/nonexistent/daemon-bundle'))
+                    auto_scale.release_daemon_identity(Path('/nonexistent/daemon-bundle'))
 
     def test_combined_runner_requires_live_provider_test_binary(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -348,6 +348,7 @@ class AutoScaleIncusTests(unittest.TestCase):
             runner = object.__new__(auto_scale.ScaleRunner)
             runner.port = 2222
             runner.digest = 'a' * 64
+            runner.protocol_version = 15
             runner.args = Mock(repository=Path(directory), daemon_bundle=Path('/tmp/bundle'))
             runner.fixture_identity = {'manifest': {'commits': auto_scale_incus.MINIMUM_COMMITS,
                                                     'head': 'a' * 40},
@@ -375,9 +376,9 @@ class AutoScaleIncusTests(unittest.TestCase):
                              f'{auto_scale.VM_SSH_USER}@{auto_scale.VM_SSH_HOST}:'
                              f'{auto_scale.GUEST_DAEMON}')
             probe = runner.command.call_args_list[5]
-            self.assertEqual(probe.args[0][-3:],
+            self.assertEqual(probe.args[0][-4:],
                              [auto_scale.GUEST_DAEMON, auto_scale.GUEST_SCALE_REPOSITORY,
-                              runner.digest])
+                              runner.digest, str(runner.protocol_version)])
             self.assertEqual(probe.kwargs['input_text'], auto_scale.PUSH_PROBE.read_text())
 
     def test_scale_fixture_rejects_qemu_count_mismatch_before_probe(self):
@@ -503,7 +504,7 @@ class AutoScaleIncusTests(unittest.TestCase):
         calls = []
         args = Mock(daemon_bundle=Path('/tmp/bundle'))
         with patch.object(auto_scale, 'enable_subreaper', side_effect=lambda: calls.append('subreaper')):
-            with patch.object(auto_scale, 'release_daemon_digest', return_value='a' * 64):
+            with patch.object(auto_scale, 'release_daemon_identity', return_value=('a' * 64, 15)):
                 with patch.object(auto_scale, 'reserve_port',
                                   side_effect=lambda *_: (calls.append('reserve') or (2222, Mock()))):
                     auto_scale.ScaleRunner(args)

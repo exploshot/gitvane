@@ -1,6 +1,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -53,6 +54,20 @@ class HostProfileSelectionTest(unittest.TestCase):
         targets = {profile.daemon_target for profile in vm.PROFILES.values()}
         self.assertEqual(len(vm.PROFILES), 2)
         self.assertEqual(len(targets), 2)
+
+
+class ImagePinTest(unittest.TestCase):
+    def test_every_profile_pins_a_dated_release_not_a_moving_alias(self):
+        self.assertEqual(len(vm.PROFILES), 2)
+        dates = set()
+        for profile in vm.PROFILES.values():
+            with self.subTest(profile=profile.key):
+                match = re.fullmatch(
+                    r'https://cloud-images\.ubuntu\.com/noble/(\d{8})/' + re.escape(profile.image_filename),
+                    profile.image_url)
+                self.assertIsNotNone(match, profile.image_url)
+                dates.add(match.group(1))
+        self.assertEqual(len(dates), 1)
 
 
 class PortOwnershipTest(unittest.TestCase):

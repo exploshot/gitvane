@@ -53,7 +53,7 @@ EXPECTED_DAEMON_TARGETS = {
 GUEST_AUDIT_COMMAND = "python3 - <<'PY'\n" + auto_scale_incus.GUEST_AUDIT + "\nPY\n"
 
 
-def release_daemon_digest(bundle):
+def release_daemon_identity(bundle):
     target = EXPECTED_DAEMON_TARGETS.get((platform.system(), platform.machine()))
     if target is None:
         raise RuntimeError('unsupported headless QEMU host')
@@ -68,9 +68,10 @@ def release_daemon_digest(bundle):
             or manifest.get('product') != 'gitvane-daemon'
             or manifest.get('target') != target
             or manifest.get('byteLength') != len(binary)
+            or type(manifest.get('protocolVersion')) is not int
             or manifest.get('sha256') != digest or not os.access(binary_path, os.X_OK)):
         raise RuntimeError('release daemon bundle manifest does not match its executable')
-    return digest
+    return digest, manifest['protocolVersion']
 
 
 def assert_release_push(result):
@@ -258,7 +259,7 @@ class ScaleRunner:
         self.args = args
         self.state_dir = Path(os.environ.get('GITVANE_REMOTE_VM_STATE_DIR',
                                              Path.home() / '.local/state/gitvane-remote-vm')).resolve()
-        self.digest = release_daemon_digest(args.daemon_bundle)
+        self.digest, self.protocol_version = release_daemon_identity(args.daemon_bundle)
         self.owner = secrets.token_hex(PORT_OWNER_BYTES)
         self.port, self.reservation = reserve_port(self.state_dir, self.owner)
         self.run_dir = self.state_dir / 'run' / str(self.port)
@@ -412,6 +413,7 @@ class ScaleRunner:
         output = self.command([
             sys.executable, str(VM), 'ssh', '--port', str(self.port),
             'python3', '-', GUEST_DAEMON, self.guest_repository, self.digest,
+            str(self.protocol_version),
         ], PUSH_TIMEOUT_SECONDS, input_text=PUSH_PROBE.read_text(),
             environment=self.environment, track_process_group=True)
         return json.loads(output)

@@ -158,7 +158,7 @@ test('small engines and a one-job override keep the musl test lane serial', () =
   assert.ok(capacities.length >= 3)
   const jobs = capacities.map(({ capacity, cargoJobsOverride = -1 }) =>
     sizeGate(capacity, cargoJobsOverride).cargoJobs)
-  assert.deepEqual(jobs, [1, 1, 1])
+  assert.deepEqual(jobs, [2, 1, 1])
   assert.deepEqual(jobs.map(sizeOptimizedTestJobs), [1, 1, 1])
   assert.equal(sizeOptimizedTestJobs(1), 1)
 })

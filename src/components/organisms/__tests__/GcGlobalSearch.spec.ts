@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -31,8 +31,8 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-function mountSearch() {
-  const wrapper = mount(GcGlobalSearch, { attachTo: document.body, global: { stubs: { teleport: true } } })
+function mountSearch(teleport = true) {
+  const wrapper = mount(GcGlobalSearch, { attachTo: document.body, global: { stubs: { teleport } } })
   return wrapper
 }
 
@@ -147,32 +147,34 @@ describe('GcGlobalSearch', () => {
   it('activates the arrowed result on Enter when another result was active first', async () => {
     const repository = useRepositoryStore()
     repository.$patch({ repoPath: '/repo', branches: [main, topic], commitGraph: [], indexedCommits: [] })
-    const wrapper = mountSearch()
+    const wrapper = mountSearch(false)
     await open(wrapper)
-    const results = wrapper.findAll('[data-ui="global-search.result"]')
+    const body = new DOMWrapper(document.body)
+    const results = body.findAll('[data-ui="global-search.result"]')
     expect(results).toHaveLength(2)
     expect(results[0]?.attributes('aria-selected')).toBe('true')
     expect(results[1]?.attributes('aria-selected')).toBe('false')
 
-    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'ArrowDown' })
+    await body.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'ArrowDown' })
     expect(results[1]?.attributes('aria-selected')).toBe('true')
-    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    await body.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
 
     expect(repository.selectedSha).toBe(topic.targetSha)
-    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+    expect(body.find('[data-ui="global-search.input"]').exists()).toBe(false)
   })
 
   it('NGG-1660 exposes the combobox and listbox pattern with the active option announced', async () => {
     const repository = useRepositoryStore()
     repository.$patch({ repoPath: '/repo', branches: [main, topic], commitGraph: [], indexedCommits: [] })
-    const wrapper = mountSearch()
+    const wrapper = mountSearch(false)
     await open(wrapper)
-    const input = wrapper.get('[data-ui="global-search.input"]')
-    const listbox = wrapper.get('[role="listbox"]')
-    const options = wrapper.findAll('[role="option"]')
+    const body = new DOMWrapper(document.body)
+    const input = body.get('[data-ui="global-search.input"]')
+    const listbox = body.get('[role="listbox"]')
+    const options = body.findAll('[role="option"]')
     expect(options.length).toBeGreaterThan(1)
-    expect(options).toHaveLength(wrapper.findAll('[data-ui="global-search.result"]').length)
-    expect(wrapper.findAll('button[aria-selected]')).toHaveLength(0)
+    expect(options).toHaveLength(body.findAll('[data-ui="global-search.result"]').length)
+    expect(body.findAll('button[aria-selected]')).toHaveLength(0)
     expect(input.attributes('role')).toBe('combobox')
     expect(input.attributes('aria-expanded')).toBe('true')
     expect(input.attributes('aria-autocomplete')).toBe('list')

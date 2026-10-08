@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gitvane_core::provider_commands::{
-    ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
+    LinkedRepositoryRequest, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
     RENAMED_REPOSITORY_STATUS_CODES, get_provider_review_impl, load_provider_review_page_impl,
     map_linked_provider_repository_impl, map_linked_repository, map_provider_repository_impl,
     resolve_repository_by_path_or_remote_id,
@@ -363,7 +363,7 @@ async fn path_lookup_naming_another_project_than_the_cached_one_surfaces_the_ide
 }
 
 #[tokio::test]
-async fn mapping_a_renamed_project_keeps_the_origin_path_and_carries_the_hint() {
+async fn mapping_a_renamed_project_returns_the_current_path_and_carries_the_hint() {
     let locator = RepositoryLocator::parse(STALE_PATH).unwrap();
     let mapped = map_linked_repository(
         GITLAB_CONNECTION,
@@ -375,7 +375,7 @@ async fn mapping_a_renamed_project_keeps_the_origin_path_and_carries_the_hint() 
     )
     .await
     .unwrap();
-    assert_eq!(mapped.repository.full_path, STALE_PATH);
+    assert_eq!(mapped.repository.full_path, CURRENT_PATH);
     assert_eq!(mapped.repository.remote_id, CACHED_REMOTE_ID);
     assert_eq!(mapped.repository.web_url, format!("https://gitlab.example/{CURRENT_PATH}"));
     let stale = mapped.stale_remote_url.unwrap();
@@ -431,9 +431,12 @@ async fn linked_mapping_rejects_an_account_that_does_not_belong_to_the_connectio
     let rejected = map_linked_provider_repository_impl(
         &source,
         &sql,
-        source.connection.scope().id(),
-        foreign.as_str().to_owned(),
-        REQUESTED_REPOSITORY.to_string(),
+        LinkedRepositoryRequest {
+            connection_id: source.connection.scope().id(),
+            provider_account_id: foreign.as_str().to_owned(),
+            full_path: REQUESTED_REPOSITORY.to_string(),
+            linked_remote_id: None,
+        },
     )
     .await;
     assert!(matches!(
@@ -443,9 +446,12 @@ async fn linked_mapping_rejects_an_account_that_does_not_belong_to_the_connectio
     let accepted = map_linked_provider_repository_impl(
         &source,
         &sql,
-        source.connection.scope().id(),
-        registered.as_str().to_owned(),
-        REQUESTED_REPOSITORY.to_string(),
+        LinkedRepositoryRequest {
+            connection_id: source.connection.scope().id(),
+            provider_account_id: registered.as_str().to_owned(),
+            full_path: REQUESTED_REPOSITORY.to_string(),
+            linked_remote_id: None,
+        },
     )
     .await
     .unwrap();

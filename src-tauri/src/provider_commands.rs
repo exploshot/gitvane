@@ -254,13 +254,17 @@ pub async fn map_linked_provider_repository(
     connection_id: String,
     provider_account_id: String,
     full_path: String,
+    linked_remote_id: Option<String>,
 ) -> Result<MappedProviderRepository, IpcError> {
     core::map_linked_provider_repository_impl(
         &**state,
         &**sql,
-        connection_id,
-        provider_account_id,
-        full_path,
+        core::LinkedRepositoryRequest {
+            connection_id,
+            provider_account_id,
+            full_path,
+            linked_remote_id,
+        },
     )
     .await
     .map_err(IpcError::from)

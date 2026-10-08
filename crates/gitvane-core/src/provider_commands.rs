@@ -172,6 +172,8 @@ const BROWSER_REVIEW_URL_INVALID: &str = "Pull request browser URL is invalid";
 const REVIEW_DETAIL_NUMBER_INVALID: &str = "Pull request detail number is invalid";
 const PROVIDER_REPOSITORY_PATH_CHANGED: &str = "Provider returned a different repository";
 const REVIEW_PAGE_NUMBER_INVALID: &str = "Pull request page number is invalid";
+const LINKED_REMOTE_ID_UNKNOWN: &str = "Linked provider repository is not cached";
+const LINKED_REMOTE_ID_NOT_LINKED: &str = "Provider repository is not linked to a local repository";
 const REVIEW_REPOSITORY_IDENTITY_CHANGED: &str = "Provider review repository identity changed";
 const GITHUB_PULL_REQUEST_PATH: &str = "pull";
 const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
@@ -202,18 +204,43 @@ pub fn repository_identity(
     ))
 }
 
+pub async fn resolve_current_provider_repository(
+    source: &impl ProviderCommandSource,
+    repository: &ProviderRepository,
+) -> Result<(Arc<dyn ProviderCommandConnection>, ProviderRepository), Error> {
+    let connection = source.connection(&repository.connection_id).await?;
+    let requested = repository_identity(connection.scope(), repository)?;
+    let identified = resolve_repository_by_path_or_remote_id(
+        connection.scope().instance().kind(),
+        connection.repository(requested.locator()).await,
+        requested.locator(),
+        Some(requested.remote_id().as_str()),
+        |remote_id| {
+            let connection = Arc::clone(&connection);
+            async move { connection.repository_by_remote_id(&remote_id).await }
+        },
+    )
+    .await
+    .map_err(|error| match error {
+        Error::ProviderRepositoryIdentityChanged { .. } => {
+            invalid(REVIEW_REPOSITORY_IDENTITY_CHANGED)
+        }
+        other => other,
+    })?;
+    if identified.stale_remote_url.is_none()
+        && !identified.summary.full_path.eq_ignore_ascii_case(&repository.full_path)
+    {
+        return Err(invalid(REVIEW_REPOSITORY_IDENTITY_CHANGED));
+    }
+    Ok((connection, repository_dto(&repository.connection_id, identified.summary)))
+}
+
 pub async fn resolve_provider_review_read_target(
     source: &impl ProviderCommandSource,
     repository: &ProviderRepository,
 ) -> Result<(Arc<dyn ProviderCommandConnection>, identity::RepositoryIdentity), Error> {
-    let connection = source.connection(&repository.connection_id).await?;
-    let identity = repository_identity(connection.scope(), repository)?;
-    let current = connection.repository(identity.locator()).await?;
-    if current.remote_id != *identity.remote_id()
-        || !current.full_path.eq_ignore_ascii_case(&repository.full_path)
-    {
-        return Err(invalid(REVIEW_REPOSITORY_IDENTITY_CHANGED));
-    }
+    let (connection, current) = resolve_current_provider_repository(source, repository).await?;
+    let identity = repository_identity(connection.scope(), &current)?;
     Ok((connection, identity))
 }
 
@@ -305,6 +332,13 @@ pub async fn map_provider_repository_impl(
 
 pub const RENAMED_REPOSITORY_STATUS_CODES: [u16; 6] = [301, 302, 303, 307, 308, 404];
 
+pub struct LinkedRepositoryRequest {
+    pub connection_id: String,
+    pub provider_account_id: String,
+    pub full_path: String,
+    pub linked_remote_id: Option<String>,
+}
+
 pub struct IdentifiedRepository {
     pub summary: domain::RepositorySummary,
     pub stale_remote_url: Option<StaleRemoteUrl>,
@@ -383,11 +417,10 @@ where
     )
     .await?;
     match identified.stale_remote_url {
-        Some(stale) => {
-            let mut repository = repository_dto(connection_id, identified.summary);
-            repository.full_path = stale.remote_full_path.clone();
-            Ok(MappedProviderRepository { repository, stale_remote_url: Some(stale) })
-        }
+        Some(stale) => Ok(MappedProviderRepository {
+            repository: repository_dto(connection_id, identified.summary),
+            stale_remote_url: Some(stale),
+        }),
         None => Ok(MappedProviderRepository {
             repository: mapped_repository(connection_id, locator, identified.summary)?,
             stale_remote_url: None,
@@ -395,27 +428,70 @@ where
     }
 }
 
+pub async fn persist_repository_rename(
+    sql: &store::SqlStore,
+    provider_account_id: &store::RecordId,
+    mapped: &MappedProviderRepository,
+) -> Result<(), Error> {
+    if mapped.stale_remote_url.is_none() {
+        return Ok(());
+    }
+    sql.rename_provider_repository(
+        provider_account_id.clone(),
+        mapped.repository.remote_id.clone(),
+        mapped.repository.full_path.clone(),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn linked_cached_remote_id(
+    sql: &store::SqlStore,
+    account_id: &store::RecordId,
+    linked_remote_id: Option<String>,
+    full_path: String,
+) -> Result<Option<String>, Error> {
+    let Some(linked_remote_id) = linked_remote_id else {
+        let cached =
+            sql.find_provider_repository_by_full_path(account_id.clone(), full_path).await?;
+        return Ok(cached.map(|record| record.remote_repository_id));
+    };
+    let record = sql
+        .find_provider_repository_by_remote_id(account_id.clone(), linked_remote_id)
+        .await?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::PROVIDER_REPOSITORY_TABLE,
+            detail: LINKED_REMOTE_ID_UNKNOWN.to_owned(),
+        })?;
+    sql.find_repository_provider_link_by_provider_repository(record.id)
+        .await?
+        .ok_or_else(|| invalid(LINKED_REMOTE_ID_NOT_LINKED))?;
+    Ok(Some(record.remote_repository_id))
+}
+
 pub async fn map_linked_provider_repository_impl(
     source: &impl ProviderCommandSource,
     sql: &store::SqlStore,
-    connection_id: String,
-    provider_account_id: String,
-    full_path: String,
+    request: LinkedRepositoryRequest,
 ) -> Result<MappedProviderRepository, Error> {
-    let account_id = store::RecordId::parse(&provider_account_id)?;
-    source.require_registered_account(&connection_id, &account_id).await?;
-    let connection = source.connection(&connection_id).await?;
-    let locator = identity::RepositoryLocator::parse(&full_path)?;
-    let cached = sql.find_provider_repository_by_full_path(account_id, full_path).await?;
-    map_linked_repository(
-        &connection_id,
+    let account_id = store::RecordId::parse(&request.provider_account_id)?;
+    source.require_registered_account(&request.connection_id, &account_id).await?;
+    let connection = source.connection(&request.connection_id).await?;
+    let locator = identity::RepositoryLocator::parse(&request.full_path)?;
+    let cached_remote_id =
+        linked_cached_remote_id(sql, &account_id, request.linked_remote_id, request.full_path)
+            .await?;
+    let mapped = map_linked_repository(
+        &request.connection_id,
         connection.scope().instance().kind(),
         &locator,
-        cached.as_ref().map(|record| record.remote_repository_id.as_str()),
+        cached_remote_id.as_deref(),
         connection.repository(&locator).await,
         |remote_id| async move { connection.repository_by_remote_id(&remote_id).await },
     )
-    .await
+    .await?;
+    persist_repository_rename(sql, &account_id, &mapped).await?;
+    Ok(mapped)
 }
 
 pub async fn list_provider_issues_impl(
@@ -638,14 +714,9 @@ pub async fn submit_provider_review_impl(
         ProviderReviewAction::Approve => domain::ReviewVerdict::Approved,
         ProviderReviewAction::RequestChanges => domain::ReviewVerdict::ChangesRequested,
     };
+    let (_, repository) = resolve_current_provider_repository(source, &request.repository).await?;
     source
-        .submit_review(
-            request.repository,
-            request.number,
-            request.expected_head,
-            verdict,
-            request.body,
-        )
+        .submit_review(repository, request.number, request.expected_head, verdict, request.body)
         .await
 }
 

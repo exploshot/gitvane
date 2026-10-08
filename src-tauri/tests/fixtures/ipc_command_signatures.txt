@@ -66,7 +66,7 @@ async connectProvider(request: ProviderConnectRequest) : Promise<Result<Provider
 async listProviderAccounts() : Promise<Result<ProviderAccountListing, IpcError>> {
 async disconnectProvider(connectionId: string) : Promise<Result<null, IpcError>> {
 async mapProviderRepository(connectionId: string, fullPath: string) : Promise<Result<ProviderRepository, IpcError>> {
-async mapLinkedProviderRepository(connectionId: string, providerAccountId: string, fullPath: string) : Promise<Result<MappedProviderRepository, IpcError>> {
+async mapLinkedProviderRepository(connectionId: string, providerAccountId: string, fullPath: string, linkedRemoteId: string | null) : Promise<Result<MappedProviderRepository, IpcError>> {
 async listProviderIssues(repository: ProviderRepository, cursor: string | null, issueState: ProviderIssueState) : Promise<Result<ProviderIssuePage, IpcError>> {
 async getProviderIssue(repository: ProviderRepository, number: number) : Promise<Result<ProviderIssue, IpcError>> {
 async openProviderIssueInBrowser(repository: ProviderRepository, number: number) : Promise<Result<null, IpcError>> {

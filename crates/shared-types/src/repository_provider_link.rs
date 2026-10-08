@@ -28,13 +28,26 @@ pub enum ForwardRepositoryLinkResolution {
     NoRemote,
     UnrecognizedRemotes,
     UnconnectedHost,
-    Ambiguous { candidates: Vec<LinkedProviderRepository> },
-    Resolved { repository: LinkedProviderRepository },
-    AlreadyLinkedElsewhere { repository: LinkedProviderRepository },
-    ProviderRepositoryAlreadyLinked { repository: LinkedProviderRepository },
+    Ambiguous {
+        candidates: Vec<LinkedProviderRepository>,
+    },
+    Resolved {
+        repository: LinkedProviderRepository,
+    },
+    AlreadyLinkedElsewhere {
+        repository: LinkedProviderRepository,
+    },
+    ProviderRepositoryAlreadyLinked {
+        repository: LinkedProviderRepository,
+    },
     // see NGG-347: single candidate with no cached provider-repository row to
     // confirm it; refuses to resolve rather than trust an unverified folding.
-    Unverified { repository: LinkedProviderRepository },
+    Unverified {
+        repository: LinkedProviderRepository,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[specta(optional)]
+        linked_remote_id: Option<String>,
+    },
 }
 
 // see NGG-1642: the numeric remote id keeps the link; the git remote still

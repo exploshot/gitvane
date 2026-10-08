@@ -132,7 +132,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('resolved'))
     expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledWith('/repos/group/project')
-    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledWith(account.connectionId, linked.providerAccountId, linked.fullPath)
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledWith(account.connectionId, linked.providerAccountId, linked.fullPath, null)
 
     await vi.waitFor(() => expect(usePullRequestDashboardStore(pinia).loadState).toBe('ready'))
     await wrapper.vm.$nextTick()
@@ -234,6 +234,19 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
   })
 
+  it('maps an unverified candidate by the persisted numeric id and shows the current path', async () => {
+    const staleRemoteUrl = { remoteFullPath: 'group/old-name', currentFullPath: 'group/project' }
+    const oldPathLinked: LinkedProviderRepository = { ...linked, fullPath: 'group/old-name' }
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'unverified', repository: oldPathLinked, linkedRemoteId: '42' })))
+    bindings.mapLinkedProviderRepository.mockResolvedValue(ok({ repository: providerRepository, staleRemoteUrl }))
+    api.listCachedPullRequests.mockResolvedValue(page({ items: [], returned: 0 }))
+
+    const { wrapper } = mountPanel('/repos/group/renamed')
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('resolved'))
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledWith(account.connectionId, oldPathLinked.providerAccountId, 'group/old-name', '42')
+    expect(wrapper.findAll('[data-pr-panel-stale-remote]')).toHaveLength(1)
+  })
+
   it('uses exact providerAccountId matching to resolve the correct account among multiple on the same host', async () => {
     const workAccount: ProviderAccountView = {
       connectionId: 'github|account-2', kind: 'gitHub', deployment: 'cloud', accountId: 'account-2',
@@ -248,7 +261,7 @@ describe('GcRepositoryPullRequestsPanel', () => {
 
     const { wrapper } = mountPanel('/repos/group/project')
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('resolved'))
-    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledWith(workAccount.connectionId, workLinked.providerAccountId, workLinked.fullPath)
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledWith(workAccount.connectionId, workLinked.providerAccountId, workLinked.fullPath, null)
   })
 
   it('renders the not-linked state honestly when the resolved account is not connected in this session', async () => {

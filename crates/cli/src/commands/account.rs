@@ -21,6 +21,20 @@ fn compatibility_text(
     }
 }
 
+pub fn provider_map_output(
+    mapped: &shared_types::MappedProviderRepository,
+) -> Result<Output, Failure> {
+    let hint = match &mapped.stale_remote_url {
+        Some(stale) => crate::views::pr_stale_remote_url(stale),
+        None => String::new(),
+    };
+    Output::new(
+        "account.provider.map",
+        mapped,
+        format!("{}  {}\n{hint}", mapped.repository.full_path, mapped.repository.web_url),
+    )
+}
+
 const TOKEN_ENV_MISSING: &str = "provider token environment variable is unavailable";
 const TRUSTED_ROOT_OPERATION: &str = "read_provider_trusted_root";
 const TRUSTED_ROOT_TOO_LARGE: &str = "provider trusted root exceeds its size limit";
@@ -348,16 +362,7 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
             let session =
                 gitvane_core::provider_accounts::Session::open(store, &connection_id, supplied)
                     .await?;
-            let mapped = session.map_linked(&full_path).await?;
-            let hint = match &mapped.stale_remote_url {
-                Some(stale) => crate::views::pr_stale_remote_url(stale),
-                None => String::new(),
-            };
-            Output::new(
-                "account.provider.map",
-                &mapped,
-                format!("{}  {}\n{hint}", mapped.repository.full_path, mapped.repository.web_url),
-            )
+            provider_map_output(&session.map_linked(&full_path).await?)
         }
     }
 }

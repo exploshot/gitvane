@@ -39,7 +39,7 @@ async function load(repoPath: string | null): Promise<void> {
   if (link.kind !== 'connected') { state.value = link; return }
   let result: Result<MappedProviderRepository, IpcError>
   try {
-    result = await commands.mapLinkedProviderRepository(link.connectionId, link.repository.providerAccountId, link.repository.fullPath)
+    result = await commands.mapLinkedProviderRepository(link.connectionId, link.repository.providerAccountId, link.repository.fullPath, link.linkedRemoteId ?? null)
   } catch (reason: unknown) {
     if (owner === generation) state.value = { kind: 'error', message: errorMessage(reason, COPY.errorHeading) }
     return

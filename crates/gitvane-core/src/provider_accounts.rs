@@ -31,7 +31,8 @@ use crate::provider_adapter::{
 };
 use crate::provider_commands::{
     ProviderFuture, ProviderIssueBrowserSource, ProviderIssueListSource, map_linked_repository,
-    mapped_repository, page_cursor, profile_scope, provider_issue_page, repository_identity,
+    mapped_repository, page_cursor, persist_repository_rename, profile_scope, provider_issue_page,
+    repository_identity,
 };
 
 const ACCOUNT_TABLE: &str = "provider profiles";
@@ -538,7 +539,7 @@ impl Session {
     pub async fn map_linked(&self, full_path: &str) -> Result<MappedProviderRepository> {
         let locator = identity::RepositoryLocator::parse(full_path)?;
         let account = scope_identity(self.adapter.scope())?;
-        let cached = match self
+        let record = self
             .store
             .find_provider_account_by_natural_key(
                 account.provider_kind,
@@ -546,16 +547,16 @@ impl Session {
                 account.origin.canonical(),
                 account.remote_account_id,
             )
-            .await?
-        {
+            .await?;
+        let cached = match &record {
             Some(record) => {
                 self.store
-                    .find_provider_repository_by_full_path(record.id, full_path.to_owned())
+                    .find_provider_repository_by_full_path(record.id.clone(), full_path.to_owned())
                     .await?
             }
             None => None,
         };
-        map_linked_repository(
+        let mapped = map_linked_repository(
             &self.adapter.scope().id(),
             self.adapter.scope().instance().kind(),
             &locator,
@@ -563,7 +564,11 @@ impl Session {
             self.adapter.repository(&locator).await,
             |remote_id| async move { self.adapter.repository_by_remote_id(&remote_id).await },
         )
-        .await
+        .await?;
+        if let Some(record) = &record {
+            persist_repository_rename(&self.store, &record.id, &mapped).await?;
+        }
+        Ok(mapped)
     }
 
     pub async fn issue(

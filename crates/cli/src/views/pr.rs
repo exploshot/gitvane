@@ -161,7 +161,7 @@ pub fn link(outcome: &ForwardRepositoryLinkOutcome) -> String {
         ForwardRepositoryLinkResolution::ProviderRepositoryAlreadyLinked { repository } => {
             format!("provider repository linked elsewhere: {}", sanitize(&repository.full_path))
         }
-        ForwardRepositoryLinkResolution::Unverified { repository } => {
+        ForwardRepositoryLinkResolution::Unverified { repository, .. } => {
             format!("unverified: {}", sanitize(&repository.full_path))
         }
     };

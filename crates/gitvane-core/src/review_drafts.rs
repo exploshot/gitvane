@@ -288,7 +288,7 @@ async fn ensure_submission_target_matches_draft(
     provider: &impl ReviewDraftProvider,
     draft: &store::ReviewDraftRecord,
     request: &SubmitReviewDraftRequest,
-) -> Result<(), Error> {
+) -> Result<String, Error> {
     let pull_request =
         store.find_pull_request(draft.pull_request_id.clone()).await?.ok_or_else(|| {
             missing_record(
@@ -330,7 +330,7 @@ async fn ensure_submission_target_matches_draft(
             reason: format!("{SUBMISSION_TARGET_MISMATCH}: draft {}", draft.id),
         });
     }
-    Ok(())
+    Ok(provider_repository.full_path)
 }
 
 pub async fn submit_review_draft_impl(
@@ -357,7 +357,8 @@ pub async fn submit_review_draft_within(
             format!("review draft {} not found", request.review_draft_id),
         )
     })?;
-    ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
+    let current_path =
+        ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
     let (draft, stored_comments) = store
         .begin_review_draft_submission(
             draft_id.clone(),
@@ -381,7 +382,7 @@ pub async fn submit_review_draft_within(
     let submission = tokio::time::timeout(
         provider_timeout,
         provider.submit_review(
-            request.repository,
+            ProviderRepository { full_path: current_path, ..request.repository },
             ReviewSubmission {
                 number: request.number,
                 expected_head: draft.head_oid.as_str().to_string(),

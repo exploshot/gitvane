@@ -584,6 +584,56 @@ async fn stale_clone_remote_never_resolves_offline_to_a_project_cached_at_anothe
     let (_temp_dir, store) = setup_store().await;
     let clone = local_clone(CLONE_NAME);
     let scope = github_cloud_scope(GITHUB_ACCOUNT_ID);
+    let first =
+        register_through_pull_request_cache(&store, &scope, REPO_REMOTE_NUMBER, REPO_FULL_PATH)
+            .await;
+    let initial =
+        resolve_forward_link(&store, discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]))
+            .await
+            .expect("initial resolution");
+    assert!(matches!(initial.resolution, ForwardRepositoryLinkResolution::Resolved { .. }));
+    register_through_pull_request_cache(&store, &scope, REPO_REMOTE_NUMBER, RENAMED_FULL_PATH)
+        .await;
+
+    let stale =
+        resolve_forward_link(&store, discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]))
+            .await
+            .expect("stale remote resolution");
+
+    let expected_remote_id = identity::RemoteRepositoryId::from_number(REPO_REMOTE_NUMBER);
+    match stale.resolution {
+        ForwardRepositoryLinkResolution::Unverified { repository, linked_remote_id } => {
+            assert_eq!(repository.full_path, REPO_FULL_PATH);
+            assert_eq!(linked_remote_id.as_deref(), Some(expected_remote_id.as_str()));
+        }
+        other => panic!("expected Unverified, got {other:?}"),
+    }
+    let local_directory =
+        LocalDirectoryPath::parse(&clone.canonical_git_dir).expect("canonical git dir");
+    let repository = store
+        .find_repository_by_canonical_git_dir(local_directory)
+        .await
+        .expect("repository lookup")
+        .expect("the persisted link must survive the cache path rewrite");
+    let link = store
+        .find_repository_provider_link_by_local_repository(repository.id)
+        .await
+        .expect("link lookup")
+        .expect("the link row must survive the cache path rewrite");
+    assert_eq!(link.provider_repository_id, first.repository.id);
+    let provider_repository = store
+        .find_provider_repository(link.provider_repository_id)
+        .await
+        .expect("provider repository lookup")
+        .expect("provider repository row");
+    assert_eq!(provider_repository.full_path, RENAMED_FULL_PATH);
+}
+
+#[tokio::test]
+async fn stale_clone_remote_without_a_persisted_link_carries_no_linked_remote_id() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let scope = github_cloud_scope(GITHUB_ACCOUNT_ID);
     register_through_pull_request_cache(&store, &scope, REPO_REMOTE_NUMBER, RENAMED_FULL_PATH)
         .await;
 
@@ -593,8 +643,9 @@ async fn stale_clone_remote_never_resolves_offline_to_a_project_cached_at_anothe
             .expect("stale remote resolution");
 
     match stale.resolution {
-        ForwardRepositoryLinkResolution::Unverified { repository } => {
+        ForwardRepositoryLinkResolution::Unverified { repository, linked_remote_id } => {
             assert_eq!(repository.full_path, REPO_FULL_PATH);
+            assert_eq!(linked_remote_id, None);
         }
         other => panic!("expected Unverified, got {other:?}"),
     }
@@ -619,8 +670,9 @@ async fn resolve_forward_link_with_single_uncached_candidate_is_unverified() {
     let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
 
     match outcome.resolution {
-        ForwardRepositoryLinkResolution::Unverified { repository } => {
+        ForwardRepositoryLinkResolution::Unverified { repository, linked_remote_id } => {
             assert_eq!(repository.full_path, REPO_FULL_PATH);
+            assert_eq!(linked_remote_id, None);
         }
         other => panic!("expected Unverified, got {other:?}"),
     }
@@ -647,7 +699,7 @@ async fn resolve_forward_link_with_folded_full_path_mismatch_against_cache_is_un
     let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
 
     match outcome.resolution {
-        ForwardRepositoryLinkResolution::Unverified { repository } => {
+        ForwardRepositoryLinkResolution::Unverified { repository, .. } => {
             assert_eq!(repository.full_path, FOLDED_FULL_PATH);
         }
         other => panic!("expected Unverified, got {other:?}"),
@@ -1330,7 +1382,7 @@ async fn no_forward_resolution_persists_an_owner_name_as_a_remote_repository_id(
     let discovery = discovery_for(&clone, vec![(GITHUB_HOST, OTHER_FULL_PATH)]);
     let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
     match outcome.resolution {
-        ForwardRepositoryLinkResolution::Unverified { repository } => {
+        ForwardRepositoryLinkResolution::Unverified { repository, .. } => {
             assert_eq!(repository.full_path, OTHER_FULL_PATH);
         }
         other => panic!("expected Unverified for an uncached remote, got {other:?}"),

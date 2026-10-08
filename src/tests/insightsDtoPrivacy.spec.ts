@@ -167,9 +167,9 @@ function authorRankedAggregates(dtos: Dto[]): string[] {
       const typeTokens = flattenTokens(field.type)
       const collection = typeTokens.some(token => COLLECTION_TYPES.has(token))
       const type = typeTokens.join('')
-      if (!PERSON_FILTER.test(field.name) && (PERSON_METRIC.test(field.name)
-        || (collection && PERSON_FIELD.test(field.name) && !filterDto) || PERSON_METRIC.test(type)
-        || (!filterDto && collection && PERSON_FIELD.test(type)))) {
+      const filter = filterDto || PERSON_FILTER.test(field.name)
+      if (PERSON_METRIC.test(type) || (!filter && (PERSON_METRIC.test(`${name}.${field.name}`)
+        || (collection && (PERSON_FIELD.test(field.name) || PERSON_FIELD.test(type)))))) {
         rejected.push(`${name}.${field.name}`)
       }
     }
@@ -233,6 +233,22 @@ pub enum RepositoryInsights {
     const rejected = authorRankedAggregates(dtos)
     expect(rejected.length).toBeGreaterThan(0)
     expect(rejected).toContain('RepositoryInsights.Ready.0')
+  })
+
+  it('rejects metric fields in person DTOs', () => {
+    const dtos = publicDtos('pub struct Contributor { pub commits: u32 }')
+    expect(dtos.length).toBeGreaterThanOrEqual(MIN_FIXTURE_DTOS)
+    const rejected = authorRankedAggregates(dtos)
+    expect(rejected.length).toBeGreaterThan(0)
+    expect(rejected).toEqual(['Contributor.commits'])
+  })
+
+  it('rejects filter fields containing person metrics', () => {
+    const dtos = publicDtos('pub struct RepositoryInsightsQuery { pub author_filter: Vec<AuthorScore> }')
+    expect(dtos.length).toBeGreaterThanOrEqual(MIN_FIXTURE_DTOS)
+    const rejected = authorRankedAggregates(dtos)
+    expect(rejected.length).toBeGreaterThan(0)
+    expect(rejected).toEqual(['RepositoryInsightsQuery.author_filter'])
   })
 
   it.each(SYNTAX_CASES)('scans %s', (_, source, expected) => {

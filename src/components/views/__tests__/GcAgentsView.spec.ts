@@ -753,6 +753,17 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('.agents-metrics-columns').text()).toContain('Runs started per day')
   })
 
+  it('renders the metrics panel content without an inert template element', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    const panel = wrapper.get('[data-ui="agent-workspace.metrics"]')
+    expect(panel.findAll('template')).toHaveLength(0)
+    expect(panel.findAll('.agents-stats > *').length).toBeGreaterThan(0)
+    expect(panel.get('.agents-stats').text()).toContain(AGENT_WORKBENCH_COPY.runLedger)
+    expect(panel.get('.agents-metrics-columns').exists()).toBe(true)
+  })
+
   it('zooms and pans the orchestration map', async () => {
     const { wrapper } = mountView()
     await flushPromises()

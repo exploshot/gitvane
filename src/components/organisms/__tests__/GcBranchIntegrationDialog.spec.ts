@@ -385,6 +385,29 @@ describe('branch integration copy', () => {
     expect(dialog.get('[data-integration-conflict]').text()).toContain('Open conflict resolution')
   })
 
+  it('closes the conflict result while the post-operation refresh is still running', async () => {
+    let finishRefresh!: (value: boolean) => void
+    vi.spyOn(useRepositoryStore(), 'refreshRepository').mockReturnValue(new Promise<boolean>(resolve => { finishRefresh = resolve }))
+    commands.integrateBranches.mockResolvedValue({ status: 'ok', data: {
+      kind: 'conflicted', operation: 'merge', worktreePath: '/repo/.gitvane-integration-conflict',
+      sourceWorktreePath: null, paths: ['file.txt'], pause: null,
+    } })
+    const integration = useBranchIntegrationStore()
+    const dialog = mountDialog()
+    await integration.start(source)
+    await integration.drop(main.fullName)
+    await integration.run('merge')
+    await flushPromises()
+
+    expect(useRepositoryStore().refreshRepository).toHaveBeenCalledTimes(1)
+    expect(integration.pending).toBe(false)
+    await dialog.get('[data-integration-inspect-conflicts]').trigger('click')
+    expect(dialog.emitted('inspectConflicts')).toHaveLength(1)
+    expect(integration.outcome).toBeNull()
+    expect(dialog.findComponent(GcModal).props('open')).toBe(false)
+    finishRefresh(true)
+  })
+
   it('shows short refs and keeps each operation label beside its radio', async () => {
     const integration = useBranchIntegrationStore()
     const dialog = mountDialog()

@@ -207,7 +207,9 @@ fn preview_adapter_rejects_stale_cross_session_malformed_and_oversized_messages(
 #[test]
 fn preview_adapter_rejects_traversal_unknown_sources_and_unnegotiated_roots() {
     let root = adapter_root();
-    for path in ["../src/App.vue", "/tmp/App.vue", "src/../App.vue", "src/Missing.vue"] {
+    let unsafe_paths = ["../src/App.vue", "/tmp/App.vue", "src/../App.vue"];
+    assert!(!unsafe_paths.is_empty());
+    for path in unsafe_paths {
         let mut state = PreviewAdapterState::new(root.path().to_path_buf());
         state
             .accept_raw(
@@ -219,8 +221,24 @@ fn preview_adapter_rejects_traversal_unknown_sources_and_unnegotiated_roots() {
         let mounted = adapter_wire(
             serde_json::json!({"kind":"mounted", "value":adapter_instance("first", path)}),
         );
-        assert!(state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err());
+        assert!(matches!(
+            state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION),
+            Err(shared_errors::Error::Validation { .. })
+        ));
+        assert_eq!(state.snapshot().status, PreviewAdapterStatus::Error);
     }
+    let mut missing_state = PreviewAdapterState::new(root.path().to_path_buf());
+    missing_state
+        .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
+        .expect("handshake before missing source");
+    let missing_mount = adapter_wire(serde_json::json!({
+        "kind":"mounted", "value":adapter_instance("missing", "src/Missing.vue")
+    }));
+    assert!(matches!(
+        missing_state.accept_raw(&missing_mount, ADAPTER_SESSION_ID, ADAPTER_REVISION),
+        Err(shared_errors::Error::RepositoryPathUnavailable { .. })
+    ));
+    assert_eq!(missing_state.snapshot().status, PreviewAdapterStatus::Unavailable);
     let mut state = PreviewAdapterState::new(root.path().to_path_buf());
     state
         .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)

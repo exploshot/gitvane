@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use shared_types::preview::{
     MAX_PREVIEW_ADAPTER_MESSAGE_BYTES, PREVIEW_ADAPTER_HOST_CAPABILITIES,
-    PREVIEW_ADAPTER_PROTOCOL_VERSION, PreviewAdapterHostCommand, PreviewAdapterSnapshot,
-    PreviewAdapterStatus, PreviewConnection, PreviewIdentity, PreviewIdentityOutcome,
-    PreviewLocalAuthorization, PreviewPhase, PreviewProposalLayer, PreviewSession,
-    PreviewSessionOutcome, PreviewSettingsOutcome, PreviewStartOutcome, PreviewUnavailable,
-    StartPreviewRequest,
+    PREVIEW_ADAPTER_PROTOCOL_VERSION, PreviewAdapterEnvelope, PreviewAdapterHostCommand,
+    PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewConnection, PreviewIdentity,
+    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewProposalLayer,
+    PreviewSession, PreviewSessionOutcome, PreviewSettingsOutcome, PreviewStartOutcome,
+    PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use specta::Type;
@@ -36,6 +36,7 @@ const PREVIEW_ADAPTER_HOST: &str = "message";
 const PREVIEW_ADAPTER_QUERY: &str = "payload";
 const PREVIEW_ADAPTER_GLOBAL: &str = "gitvanePreviewAdapter";
 const PREVIEW_ADAPTER_EPOCH_EVENT: &str = "gitvane-preview-epoch";
+const PREVIEW_ADAPTER_ACK_EVENT: &str = "gitvane-preview-ack";
 const PREVIEW_ADAPTER_FOCUS_EVENT: &str = "gitvane-preview-focus";
 const MAX_PREVIEW_ADAPTER_PENDING_MESSAGES: usize = 256;
 const PREVIEW_ADAPTER_URL_OVERHEAD_BYTES: usize = 128;
@@ -122,12 +123,24 @@ pub fn receive_preview_adapter_navigation(
     url: &tauri::Url,
     session_id: &str,
     revision: &str,
-) {
+) -> Option<u64> {
     match preview_adapter_navigation_payload(url) {
         Some(payload) => {
-            let _ = adapter.accept_raw(&payload, session_id, revision);
+            let epoch = serde_json::from_str::<PreviewAdapterEnvelope>(&payload)
+                .ok()
+                .map(|envelope| envelope.document_epoch);
+            if adapter.accept_raw(&payload, session_id, revision).is_ok()
+                && epoch == Some(adapter.document_epoch())
+            {
+                epoch
+            } else {
+                None
+            }
         }
-        None => adapter.invalidate(),
+        None => {
+            adapter.invalidate();
+            None
+        }
     }
 }
 
@@ -144,23 +157,31 @@ fn adapter_bridge_script(
     revision: &str,
     endpoint: &tauri::Url,
 ) -> Result<String, IpcError> {
-    let session = serde_json::to_string(session_id).map_err(|_| failed())?;
-    let revision = serde_json::to_string(revision).map_err(|_| failed())?;
-    let capabilities =
-        serde_json::to_string(&PREVIEW_ADAPTER_HOST_CAPABILITIES).map_err(|_| failed())?;
-    let origin = serde_json::to_string(endpoint.origin().ascii_serialization().as_str())
-        .map_err(|_| failed())?;
+    let config = serde_json::json!({
+        "sessionId": session_id,
+        "revision": revision,
+        "origin": endpoint.origin().ascii_serialization(),
+        "protocolVersion": PREVIEW_ADAPTER_PROTOCOL_VERSION,
+        "hostCapabilities": PREVIEW_ADAPTER_HOST_CAPABILITIES,
+        "epochEvent": PREVIEW_ADAPTER_EPOCH_EVENT,
+        "ackEvent": PREVIEW_ADAPTER_ACK_EVENT,
+        "global": PREVIEW_ADAPTER_GLOBAL,
+        "scheme": PREVIEW_ADAPTER_SCHEME,
+        "host": PREVIEW_ADAPTER_HOST,
+        "query": PREVIEW_ADAPTER_QUERY,
+        "messageLimit": MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
+        "pendingLimit": MAX_PREVIEW_ADAPTER_PENDING_MESSAGES,
+    });
     Ok(format!(
-        "if(window.location.origin==={origin}){{let epoch=null;const pending=[];const send=(message)=>{{if(epoch===null){{if(pending.length<{pending_limit})pending.push(message);return}}const payload=JSON.stringify({{sessionId:{session},revision:{revision},documentEpoch:epoch,message}});if(payload.length<={limit})window.location.assign('{scheme}://{host}/?{query}='+encodeURIComponent(payload))}};window.addEventListener({epoch_event:?},event=>{{if(epoch!==null||!Number.isSafeInteger(event.detail))return;epoch=event.detail;for(const message of pending)send(message);pending.length=0}},{{once:true}});Object.defineProperty(window,{global:?},{{value:Object.freeze({{sessionId:{session},revision:{revision},protocolVersion:{version},hostCapabilities:{capabilities},send}}),configurable:false}})}}",
-        global = PREVIEW_ADAPTER_GLOBAL,
-        epoch_event = PREVIEW_ADAPTER_EPOCH_EVENT,
-        version = PREVIEW_ADAPTER_PROTOCOL_VERSION,
-        limit = MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
-        pending_limit = MAX_PREVIEW_ADAPTER_PENDING_MESSAGES,
-        scheme = PREVIEW_ADAPTER_SCHEME,
-        host = PREVIEW_ADAPTER_HOST,
-        query = PREVIEW_ADAPTER_QUERY,
+        "{}\ninstallPreviewAdapterBridge(window,{config})",
+        include_str!("preview_adapter_bridge.js")
     ))
+}
+
+pub fn preview_adapter_ack_script(epoch: u64) -> String {
+    format!(
+        "window.dispatchEvent(new CustomEvent({PREVIEW_ADAPTER_ACK_EVENT:?},{{detail:{epoch}}}))"
+    )
 }
 
 pub fn preview_adapter_epoch_script(epoch: u64) -> String {
@@ -397,6 +418,8 @@ pub async fn open_preview_webview(
     let adapter_session_id = session_id.clone();
     let bridge = adapter_bridge_script(&session_id, &key.identity.revision, &endpoint)?;
     let label = label()?;
+    let adapter_label = label.clone();
+    let adapter_app = app.clone();
     let data_directory = app
         .path()
         .app_local_data_dir()
@@ -413,12 +436,25 @@ pub async fn open_preview_webview(
             if url.scheme() == PREVIEW_ADAPTER_SCHEME {
                 if matches!(live_endpoint(&navigation_key, &navigation_service), Ok(current) if current == navigation_origin) {
                     if let Ok(mut state) = adapter_receiver.lock() {
-                        receive_preview_adapter_navigation(
+                        let acknowledged_epoch = receive_preview_adapter_navigation(
                             &mut state,
                             url,
                             &adapter_session_id,
                             &navigation_key.identity.revision,
                         );
+                        drop(state);
+                        if let Some(epoch) = acknowledged_epoch {
+                            let delivered = adapter_app
+                                .get_webview(&adapter_label)
+                                .is_some_and(|webview| webview.eval(preview_adapter_ack_script(epoch)).is_ok());
+                            if !delivered {
+                                let mut state = match adapter_receiver.lock() {
+                                    Ok(state) => state,
+                                    Err(poisoned) => poisoned.into_inner(),
+                                };
+                                state.invalidate();
+                            }
+                        }
                     }
                 }
                 return false;

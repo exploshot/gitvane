@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -37,6 +38,14 @@ fn valid_id(value: &str) -> bool {
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
 }
 
+fn source_io_error(path: &Path, error: std::io::Error) -> Error {
+    if error.kind() == ErrorKind::NotFound {
+        Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+    } else {
+        invalid()
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 struct SourceIdentity {
     path: PathBuf,
@@ -52,11 +61,13 @@ fn source_identity(root: &Path, source: &PreviewSourceLocation) -> Result<Source
     if source.path == "." || source.line == 0 || source.column == 0 {
         return Err(invalid());
     }
-    let source_path = root.join(&source.path).canonicalize().map_err(|_| invalid())?;
+    let requested = root.join(&source.path);
+    let source_path =
+        requested.canonicalize().map_err(|error| source_io_error(&requested, error))?;
     if !source_path.starts_with(root) {
         return Err(invalid());
     }
-    let metadata = source_path.metadata().map_err(|_| invalid())?;
+    let metadata = source_path.metadata().map_err(|error| source_io_error(&source_path, error))?;
     if !metadata.is_file() {
         return Err(invalid());
     }
@@ -274,8 +285,15 @@ impl PreviewAdapterState {
             return Err(Error::RepositoryPathUnavailable { path: path.clone() });
         }
         let result = self.validate_and_apply(raw, session_id, revision);
-        if result.is_err() {
-            self.invalidate();
+        match &result {
+            Err(Error::RepositoryPathUnavailable { path }) => {
+                self.instances.clear();
+                self.route_sources.clear();
+                self.snapshot = empty_snapshot(PreviewAdapterStatus::Unavailable);
+                self.unavailable_source = Some(path.clone());
+            }
+            Err(_) => self.invalidate(),
+            Ok(()) => {}
         }
         result
     }

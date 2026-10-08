@@ -1,7 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
-import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, PREVIEW_RESIZE_STEP_PX, PREVIEW_VIEWPORT_THROTTLE_MS } from '@/constants/preview'
+import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, PREVIEW_POLL_MS, PREVIEW_RESIZE_STEP_PX, PREVIEW_VIEWPORT_THROTTLE_MS } from '@/constants/preview'
 
 const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn() }))
 const browser = vi.hoisted(() => ({
@@ -221,6 +221,29 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterError)
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.back}"]`).trigger('click')
     expect(browser.navigatePreview).toHaveBeenCalledWith(expect.any(String), 'back')
+  })
+
+  it('keeps a newer unavailable adapter result when an older poll resolves later', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    runningSession()
+    measuredSurface()
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    let finishOlder: ((value: unknown) => void) | undefined
+    browser.getPreviewAdapter.mockImplementationOnce(() => new Promise(resolve => { finishOlder = resolve }))
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'unavailable', adapterName: null,
+      adapterVersion: null, buildMode: null, capabilities: [], instances: [], routeCandidates: [] })
+    vi.advanceTimersByTime(PREVIEW_POLL_MS)
+    expect(browser.getPreviewAdapter).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(PREVIEW_POLL_MS)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnavailable)
+    expect(finishOlder).toBeDefined()
+    finishOlder?.({ status: 'available', adapterName: 'older-adapter', adapterVersion: '1.0',
+      buildMode: 'developmentClient', capabilities: ['sourceMapping'], instances: [], routeCandidates: [] })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnavailable)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain('older-adapter')
   })
 
   it('shows mapped mounted instances and focuses a selected instance', async () => {

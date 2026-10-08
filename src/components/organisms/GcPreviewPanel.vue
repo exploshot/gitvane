@@ -67,6 +67,7 @@ let observer: ResizeObserver | undefined
 let viewportTimer: ReturnType<typeof setTimeout> | undefined
 let attachedSessionId: string | null = null
 let browserEpoch = 0
+let adapterPollToken = 0
 let waitingForBounds = false
 let panelClosing = false
 let dragX: number | null = null
@@ -85,6 +86,7 @@ const adapterMessage = computed(() => {
 
 function loseBrowser(id: string): void {
   if (sessionId.value !== id) return
+  ++adapterPollToken
   browserReady.value = false
   browserUnavailable.value = true
   adapter.value = null
@@ -147,11 +149,12 @@ async function attachBrowser(id: string, epoch: number): Promise<void> {
 
 async function refreshAdapter(id: string): Promise<void> {
   if (attachedSessionId !== id || sessionId.value !== id || !browserReady.value) return
+  const token = ++adapterPollToken
   try {
     const next = await getPreviewAdapter(id)
-    if (attachedSessionId === id && sessionId.value === id && browserReady.value) adapter.value = next
+    if (token === adapterPollToken && attachedSessionId === id && sessionId.value === id && browserReady.value) adapter.value = next
   } catch {
-    if (attachedSessionId === id && sessionId.value === id) adapter.value = null
+    if (token === adapterPollToken && attachedSessionId === id && sessionId.value === id) adapter.value = null
   }
 }
 
@@ -178,6 +181,7 @@ function scheduleViewport(): void {
 watch(sessionId, (id) => {
   if (panelClosing) return
   ++browserEpoch
+  ++adapterPollToken
   browserReady.value = false
   browserUnavailable.value = false
   adapter.value = null
@@ -230,6 +234,7 @@ poll = setInterval(() => {
 }, PREVIEW_POLL_MS)
 onUnmounted(() => {
   ++browserEpoch
+  ++adapterPollToken
   browserReady.value = false
   adapter.value = null
   if (poll !== undefined) clearInterval(poll)
@@ -242,6 +247,7 @@ onUnmounted(() => {
 async function closePanel(): Promise<void> {
   panelClosing = true
   ++browserEpoch
+  ++adapterPollToken
   browserReady.value = false
   adapter.value = null
   const id = attachedSessionId ?? sessionId.value

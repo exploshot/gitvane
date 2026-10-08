@@ -3,8 +3,8 @@ use std::{fs, path::PathBuf};
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, clamp_preview_bounds,
-    preview_adapter_epoch_script, preview_adapter_navigation_payload, preview_focus_script,
-    preview_navigation_allowed, preview_session_is_live, preview_session_key,
+    preview_adapter_ack_script, preview_adapter_epoch_script, preview_adapter_navigation_payload,
+    preview_focus_script, preview_navigation_allowed, preview_session_is_live, preview_session_key,
     receive_preview_adapter_navigation,
 };
 use shared_types::preview::{
@@ -257,6 +257,56 @@ fn preview_adapter_navigation_channel_accepts_only_bounded_messages() {
         assert_eq!(adapter.snapshot().instances.len(), 0);
         assert!(adapter.can_focus("first").is_err());
     }
+
+    let mut adapter = PreviewAdapterState::new(root.path().to_path_buf());
+    let messages = [
+        serde_json::json!({"kind":"handshake", "value":{
+            "protocolVersion":PREVIEW_ADAPTER_PROTOCOL_VERSION,"adapterName":"test-adapter",
+            "adapterVersion":"1.0","buildMode":"developmentClient",
+            "capabilities":["sourceMapping","focus"]
+        }}),
+        serde_json::json!({"kind":"mounted", "value":{
+            "instanceId":"first","source":{"path":"src/App.vue","line":3,"column":2,
+            "evidence":"compilerSourceMap"},"rootId":null
+        }}),
+        serde_json::json!({"kind":"mounted", "value":{
+            "instanceId":"second","source":{"path":"src/App.vue","line":3,"column":2,
+            "evidence":"compilerSourceMap"},"rootId":null
+        }}),
+        serde_json::json!({"kind":"mounted", "value":{
+            "instanceId":"third","source":{"path":"src/App.vue","line":3,"column":2,
+            "evidence":"compilerSourceMap"},"rootId":null
+        }}),
+    ];
+    assert!(!messages.is_empty());
+    for value in messages {
+        let wire = message(value);
+        let navigation = tauri::Url::parse_with_params(
+            "gitvane-preview-adapter://message/",
+            &[("payload", wire.as_str())],
+        )
+        .expect("queued adapter navigation");
+        assert_eq!(
+            receive_preview_adapter_navigation(&mut adapter, &navigation, session_id, &revision),
+            Some(0)
+        );
+    }
+    let snapshot = adapter.snapshot();
+    assert_eq!(snapshot.status, PreviewAdapterStatus::Available);
+    assert_eq!(snapshot.instances.len(), 3);
+    assert!(adapter.can_focus("third").is_ok());
+    adapter.advance_document().expect("next document");
+    let previous = message(serde_json::json!({"kind":"error"}));
+    let stale_navigation = tauri::Url::parse_with_params(
+        "gitvane-preview-adapter://message/",
+        &[("payload", previous.as_str())],
+    )
+    .expect("previous document navigation");
+    assert_eq!(
+        receive_preview_adapter_navigation(&mut adapter, &stale_navigation, session_id, &revision),
+        None
+    );
+    assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Absent);
 }
 
 #[test]
@@ -264,8 +314,10 @@ fn preview_adapter_epoch_bridge_targets_the_loaded_document() {
     let script = preview_adapter_epoch_script(7);
     assert!(script.contains("gitvane-preview-epoch"));
     assert!(script.contains("detail:7"));
+    let acknowledgement = preview_adapter_ack_script(7);
+    assert!(acknowledgement.contains("gitvane-preview-ack"));
+    assert!(acknowledgement.contains("detail:7"));
     let source = include_str!("../src/preview_commands.rs");
-    assert!(source.contains("documentEpoch:epoch"));
     assert!(source.contains("PageLoadEvent::Started"));
     assert!(source.contains("PageLoadEvent::Finished"));
 }

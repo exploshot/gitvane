@@ -38,11 +38,7 @@ pub async fn get_preview_configuration(
     identity: PreviewIdentity,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewSettingsOutcome, IpcError> {
-    match service.settings(identity) {
-        Ok(Some(settings)) => Ok(PreviewSettingsOutcome::Settings(Box::new(settings))),
-        Ok(None) => Ok(PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Configuration)),
-        Err(_) => Ok(PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Storage)),
-    }
+    Ok(service.settings_outcome(identity))
 }
 
 #[tauri::command]

@@ -17,8 +17,8 @@ pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
     PreviewFailure, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
     PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
-    PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
-    StartPreviewRequest, resolve_preview_proposal,
+    PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
+    PreviewUnavailable, StartPreviewRequest, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
@@ -139,6 +139,7 @@ pub struct PreviewService {
     launcher: Arc<dyn PreviewGuestLauncher>,
     clock: Arc<dyn PreviewClock>,
     logs: Arc<Mutex<BTreeMap<PreviewIdentity, PreviewLogs>>>,
+    peer: bool,
 }
 
 enum PreviewWorkspace {
@@ -398,6 +399,18 @@ impl PreviewService {
         )
     }
 
+    pub fn peer(store: Arc<SqlStore>) -> Self {
+        Self {
+            store,
+            live: Arc::new(Mutex::new(BTreeMap::new())),
+            recovery: Ok(BTreeMap::new()),
+            launcher: Arc::new(UnavailablePreviewLauncher),
+            clock: Arc::new(SystemPreviewClock),
+            logs: Arc::new(Mutex::new(BTreeMap::new())),
+            peer: true,
+        }
+    }
+
     pub fn with_launcher_and_clock(
         store: Arc<SqlStore>,
         launcher: Arc<dyn PreviewGuestLauncher>,
@@ -411,6 +424,7 @@ impl PreviewService {
             launcher,
             clock,
             logs: Arc::new(Mutex::new(BTreeMap::new())),
+            peer: false,
         }
     }
 
@@ -439,8 +453,50 @@ impl PreviewService {
         self.store.get_preview_settings(identity)
     }
 
+    pub fn settings_outcome(&self, identity: PreviewIdentity) -> PreviewSettingsOutcome {
+        match self.settings(identity) {
+            Ok(Some(settings)) => PreviewSettingsOutcome::Settings(Box::new(settings)),
+            Ok(None) => PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Configuration),
+            Err(_) => PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Storage),
+        }
+    }
+
     pub fn session(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
+        if self.peer {
+            return Ok(match self.store.get_preview_session(identity) {
+                Ok(Some(session))
+                    if matches!(
+                        session.phase,
+                        PreviewPhase::Running
+                            | PreviewPhase::Ready
+                            | PreviewPhase::Preparing
+                            | PreviewPhase::Installing
+                            | PreviewPhase::Starting
+                            | PreviewPhase::Stopping
+                    ) =>
+                {
+                    PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest)
+                }
+                Ok(Some(session)) if session.cleanup_error => {
+                    PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace)
+                }
+                Ok(Some(session)) => PreviewSessionOutcome::Session(session),
+                Ok(None) => PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session),
+                Err(_) => PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage),
+            });
+        }
         self.poll_session(identity, true)
+    }
+
+    pub fn session_logs(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
+        if self.peer {
+            return Ok(match self.store.get_preview_session(identity) {
+                Ok(Some(_)) => PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest),
+                Ok(None) => PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session),
+                Err(_) => PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage),
+            });
+        }
+        self.session(identity)
     }
 
     fn poll_session(
@@ -618,7 +674,15 @@ impl PreviewService {
     }
 
     pub async fn start(&self, request: StartPreviewRequest) -> Result<PreviewStartOutcome> {
-        request.validate().map_err(|_| invalid())?;
+        if request.validate().is_err() {
+            return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
+        }
+        if self.peer {
+            return Ok(PreviewStartOutcome::Unavailable(match self.check_source(&request).await {
+                Ok(_) => PreviewUnavailable::Guest,
+                Err(reason) => reason,
+            }));
+        }
         let unavailable = match &self.recovery {
             Ok(unavailable) => unavailable,
             Err(reason) => return Ok(PreviewStartOutcome::Unavailable(*reason)),
@@ -1038,6 +1102,20 @@ impl PreviewService {
         identity: PreviewIdentity,
         generation: u64,
     ) -> Result<PreviewSessionOutcome> {
+        if self.peer {
+            return Ok(match self.session(identity)? {
+                PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session) => {
+                    PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace)
+                }
+                PreviewSessionOutcome::Session(session) if session.generation != generation => {
+                    PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session)
+                }
+                PreviewSessionOutcome::Session(_) => {
+                    PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace)
+                }
+                unavailable => unavailable,
+            });
+        }
         let mut live = match self.live.lock() {
             Ok(live) => live,
             Err(_) => return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)),

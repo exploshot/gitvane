@@ -93,6 +93,55 @@ fn begin_authorized_session(store: &store::SqlStore, identity: PreviewIdentity) 
 }
 
 #[test]
+fn peer_preview_reads_do_not_recover_or_stop_an_owned_session() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "provider".to_owned(),
+        pull_request_id: "request".to_owned(),
+        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+    };
+    let session = begin_authorized_session(&store, identity.clone());
+    let peer = PreviewService::peer(Arc::clone(&store));
+    assert_eq!(
+        peer.session(identity.clone()).expect("peer status"),
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest)
+    );
+    assert_eq!(
+        peer.session_logs(identity.clone()).expect("peer logs"),
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest)
+    );
+    assert_eq!(
+        peer.stop(identity.clone(), session.generation).expect("peer stop"),
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest)
+    );
+    let persisted = store.get_preview_session(identity).expect("stored session").expect("session");
+    assert_eq!(persisted.phase, PreviewPhase::Preparing);
+    assert_eq!(persisted.generation, session.generation);
+}
+
+#[tokio::test]
+async fn invalid_preview_start_is_a_typed_repository_unavailable_outcome() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let service = PreviewService::peer(store);
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "provider".to_owned(),
+        pull_request_id: "request".to_owned(),
+        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+    };
+    assert_eq!(
+        service
+            .start(StartPreviewRequest { repository_path: "missing".to_owned(), identity })
+            .await
+            .expect("typed outcome"),
+        PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository)
+    );
+}
+
+#[test]
 fn preview_workspace_uses_exact_detached_revision_without_switching_active_checkout() {
     let directory = tempfile::tempdir().expect("directory");
     let repository = Repository::init(directory.path()).expect("repository");

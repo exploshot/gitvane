@@ -1,6 +1,5 @@
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
-use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
@@ -70,6 +69,8 @@ const REVIEW_ACCOUNT_ID: &str = "1";
 const REVIEW_REQUEST_NUMBER: u64 = 7;
 const REVIEW_MOCK_LOCK_FILE: &str = "mock-stage.lock";
 const REVIEW_STAGED_FILE: &str = "staged";
+const REVIEW_STORE_LOCK_PREFIX: &str = "gitlab-review-";
+const REVIEW_STORE_LOCK_SUFFIX: &str = ".lock";
 
 fn review_lock_dir() -> &'static Path {
     static DIRECTORY: OnceLock<tempfile::TempDir> = OnceLock::new();
@@ -2247,6 +2248,26 @@ fn with_review_stage_state<T>(directory: &Path, action: impl FnOnce(&Path) -> T)
     action(&directory.join(REVIEW_STAGED_FILE))
 }
 
+fn assert_review_store_lock_contended(directory: &Path) {
+    let locks = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+                name.starts_with(REVIEW_STORE_LOCK_PREFIX)
+                    && name.ends_with(REVIEW_STORE_LOCK_SUFFIX)
+            })
+        })
+        .collect::<Vec<_>>();
+    assert!(!locks.is_empty());
+    assert_eq!(locks.len(), 1);
+    let lock = OpenOptions::new().read(true).write(true).open(&locks[0]).unwrap();
+    assert_eq!(
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive),
+        Err(rustix::io::Errno::WOULDBLOCK),
+    );
+}
+
 struct ProcessReviewTransport {
     directory: PathBuf,
     role: String,
@@ -2332,24 +2353,21 @@ async fn gitlab_review_submission_process_child() {
         merge: same_project_gitlab_merge(scope.instance()),
     });
     let adapter = GitlabAdapter::new(client(scope.clone(), transport)).unwrap();
-    let mut submission = Box::pin(adapter.publish_review_notes(
-        &directory,
-        &identity(&scope),
-        REVIEW_REQUEST_NUMBER,
-        HEAD,
-        vec![GitlabDraftNote::body(&role).unwrap()],
-    ));
-    let mut lock_attempt_reported = false;
-    let outcome = std::future::poll_fn(|context| match submission.as_mut().poll(context) {
-        std::task::Poll::Pending if role == REVIEW_SECOND && !lock_attempt_reported => {
-            fs::write(review_event_path(&directory, "lock-attempting", &role), "").unwrap();
-            lock_attempt_reported = true;
-            std::task::Poll::Pending
-        }
-        result => result,
-    })
-    .await
-    .unwrap();
+    if role == REVIEW_SECOND {
+        assert_review_store_lock_contended(&directory);
+        fs::write(review_event_path(&directory, "lock-contended", &role), "").unwrap();
+    }
+    let repository = identity(&scope);
+    let outcome = adapter
+        .publish_review_notes(
+            &directory,
+            &repository,
+            REVIEW_REQUEST_NUMBER,
+            HEAD,
+            vec![GitlabDraftNote::body(&role).unwrap()],
+        )
+        .await
+        .unwrap();
     assert!(matches!(outcome, WriteOutcome::Confirmed(())));
     assert_eq!(
         fs::read_to_string(review_event_path(&directory, "published", &role)).unwrap(),
@@ -2381,17 +2399,23 @@ fn separate_process_review_submissions_publish_only_their_own_batches() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    assert!(wait_for_review_file(
-        &review_event_path(directory.path(), "lock-attempting", REVIEW_SECOND),
+    let lock_contended = wait_for_review_file(
+        &review_event_path(directory.path(), "lock-contended", REVIEW_SECOND),
         REVIEW_CHILD_WAIT,
-    ));
-    let second_checked_early = wait_for_review_file(
-        &review_event_path(directory.path(), "checked", REVIEW_SECOND),
-        REVIEW_SECOND_CHECK_WINDOW,
     );
+    let second_checked_early = lock_contended
+        && wait_for_review_file(
+            &review_event_path(directory.path(), "checked", REVIEW_SECOND),
+            REVIEW_SECOND_CHECK_WINDOW,
+        );
     fs::write(review_event_path(directory.path(), "release", REVIEW_FIRST), "").unwrap();
     let first_output = first.wait_with_output().unwrap();
     let second_output = second.wait_with_output().unwrap();
+    assert!(
+        lock_contended,
+        "second process did not observe lock contention: {}",
+        String::from_utf8_lossy(&second_output.stderr)
+    );
     assert!(!second_checked_early, "second process checked drafts before the first published");
     assert!(first_output.status.success(), "{}", String::from_utf8_lossy(&first_output.stdout));
     assert!(second_output.status.success(), "{}", String::from_utf8_lossy(&second_output.stdout));

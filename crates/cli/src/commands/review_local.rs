@@ -235,7 +235,7 @@ fn services(
         scope,
         scheduler,
         Arc::new(leases),
-        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host: mcp_host, bus: None },
+        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host, bus: None },
     )?;
     Ok(Arc::new(services.as_ref().clone().with_owned_command_runs()))
 }

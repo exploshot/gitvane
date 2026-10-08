@@ -1,12 +1,19 @@
-use std::{io::Cursor, sync::Mutex, time::Duration};
+use std::{
+    io::{Cursor, Read, Write},
+    net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use agents::microvm::backend::{
     BackendDriver, BackendHandle, BackendSpec, Device, DevicePlan, EGRESS_PORT, GuestArtifacts,
     GuestExitFuture, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
-    MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT, VmStream,
+    MIN_MEMORY_BYTES, MIN_VCPUS, PREVIEW_PORT, RELAY_PORT, VmStream,
 };
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
-use agents::microvm::preview::{PreviewVmOwnership, preview_resources, recover_preview_vm};
+use agents::microvm::preview::{
+    PreviewForwarder, PreviewVmOwnership, preview_resources, recover_preview_vm,
+};
 use agents::microvm::task_protocol::MAX_PROCESS_CAP;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
@@ -21,6 +28,9 @@ const KERNEL_BYTES: &[u8] = b"kernel image";
 const BASE_BYTES: &[u8] = b"base";
 const SCRATCH_BYTES: &[u8] = b"scratch";
 const PREVIEW_TEST_SCRATCH_BYTES: u64 = 4096;
+const PREVIEW_TEST_TRANSFER_LIMIT: usize = 8 * 1024 * 1024;
+const PREVIEW_TEST_EXCESS_BYTES: usize = 1024;
+const PREVIEW_TEST_WRITE_CHUNK: usize = 16 * 1024;
 
 fn arch() -> GuestArchitecture {
     #[cfg(target_arch = "aarch64")]
@@ -541,11 +551,119 @@ async fn handle_is_send_static_and_fake_stop_wait_round_trips() {
     assert_eq!(handle.wait().await.expect("wait"), GuestExit::Code { code: 0 });
     let _: Box<dyn VmStream> = handle.connect_vsock(RELAY_PORT).expect("stream");
     let _: Box<dyn VmStream> = handle.connect_vsock(EGRESS_PORT).expect("egress stream");
+    let _: Box<dyn VmStream> = handle.connect_vsock(PREVIEW_PORT).expect("preview stream");
     refusal(
         handle.connect_vsock(RELAY_PORT + 1).err().expect("unapproved port"),
         MicroVmStage::Stream,
         MicroVmRefusal::InvalidGuestProtocol,
     );
+}
+
+struct PreviewProxyDriver {
+    seen: Arc<Mutex<Vec<(u32, u16, String)>>>,
+    status: u16,
+    response_bytes: usize,
+}
+
+impl BackendDriver for PreviewProxyDriver {
+    fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
+        Ok(GuestExit::Code { code: 0 })
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(async { Ok(GuestExit::Code { code: 0 }) })
+    }
+
+    fn connect_vsock(&self, port: u32) -> shared_errors::Result<Box<dyn VmStream>> {
+        let (host, mut guest) =
+            std::os::unix::net::UnixStream::pair().map_err(|_| Error::MicroVmRefused {
+                stage: MicroVmStage::Stream,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            })?;
+        let seen = Arc::clone(&self.seen);
+        let status = self.status;
+        let response_bytes = self.response_bytes;
+        std::thread::spawn(move || {
+            let mut declared = [0; 2];
+            guest.read_exact(&mut declared).expect("declared guest port");
+            let mut request = [0; 512];
+            let count = guest.read(&mut request).expect("request");
+            let route = String::from_utf8_lossy(&request[..count]).to_string();
+            seen.lock().expect("observations").push((port, u16::from_be_bytes(declared), route));
+            write!(guest, "HTTP/1.1 {status} Test\r\nContent-Length: 0\r\n\r\n").expect("response");
+            let chunk = [b'x'; PREVIEW_TEST_WRITE_CHUNK];
+            let mut remaining = response_bytes;
+            while remaining > 0 {
+                let count = remaining.min(chunk.len());
+                if guest.write_all(&chunk[..count]).is_err() {
+                    break;
+                }
+                remaining -= count;
+            }
+        });
+        Ok(Box::new(host))
+    }
+}
+
+#[test]
+fn preview_forwarding_binds_loopback_routes_declared_port_and_tears_down() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
+        seen: Arc::clone(&seen),
+        status: 200,
+        response_bytes: 0,
+    })));
+    let mut forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
+    let endpoint = forwarder.endpoint();
+    let address: SocketAddr =
+        endpoint.strip_prefix("http://").expect("scheme").parse().expect("address");
+    assert_eq!(address.ip(), std::net::IpAddr::V4(Ipv4Addr::LOCALHOST));
+    assert_ne!(address.port(), 0);
+    forwarder.probe_once("/ready").expect("host probe");
+    let observed = seen.lock().expect("observations");
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0].0, PREVIEW_PORT);
+    assert_eq!(observed[0].1, 3000);
+    assert!(observed[0].2.starts_with("GET /ready HTTP/1.1"));
+    drop(observed);
+    forwarder.stop().expect("stop forwarder");
+    assert!(TcpStream::connect(address).is_err());
+}
+
+#[test]
+fn preview_forwarding_rejects_invalid_port_and_guest_readiness_claim() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
+        seen: Arc::clone(&seen),
+        status: 503,
+        response_bytes: 0,
+    })));
+    assert!(PreviewForwarder::start(Arc::clone(&backend), 0).is_err());
+    let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
+    assert!(forwarder.probe_once("/ready").is_err());
+    let observed = seen.lock().expect("observations");
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0].1, 3000);
+}
+
+#[test]
+fn preview_forwarding_caps_response_bytes() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
+        seen,
+        status: 200,
+        response_bytes: PREVIEW_TEST_TRANSFER_LIMIT + PREVIEW_TEST_EXCESS_BYTES,
+    })));
+    let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
+    let address: SocketAddr =
+        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
+    let mut client = TcpStream::connect(address).expect("connect");
+    client.write_all(b"GET /large HTTP/1.1\r\n\r\n").expect("request");
+    client.shutdown(Shutdown::Write).expect("request end");
+    let mut response = Vec::new();
+    client.read_to_end(&mut response).expect("bounded response");
+    assert!(!response.is_empty());
+    assert!(response.len() <= PREVIEW_TEST_TRANSFER_LIMIT);
 }
 
 #[cfg(target_os = "macos")]

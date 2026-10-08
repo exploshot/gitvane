@@ -586,9 +586,12 @@ impl PreviewService {
             Ok(live) => live,
             Err(_) => return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)),
         };
-        if matches!(live.get(&identity), Some(PreviewWorkspace::Live { .. })) {
+        if let Some(PreviewWorkspace::Live { guest, .. }) = live.get(&identity) {
             session.guest_running = Some(true);
             session.snapshot_residue = session.cleanup_error.then_some(true);
+            if matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready) {
+                session.endpoint = guest.endpoint();
+            }
         } else if !session.cleanup_error {
             session.guest_running = Some(false);
             session.snapshot_residue = Some(false);
@@ -854,6 +857,7 @@ impl PreviewService {
                     toolchain: &launch_proposal.toolchain,
                     install: &launch_proposal.install,
                     start: &launch_proposal.start,
+                    readiness: &launch_proposal.readiness,
                     limits: PreviewGuestLimits::default(),
                 },
                 &|ownership| {
@@ -887,6 +891,13 @@ impl PreviewService {
             Err(_) => (Err(state_error()), false),
         };
         let launch_residue = matches!(&launch_result, Err(Error::MicroVmTeardown { .. }));
+        let readiness_failed = matches!(
+            &launch_result,
+            Err(Error::MicroVmRefused {
+                reason: shared_errors::MicroVmRefusal::PreviewNotReady,
+                ..
+            })
+        );
         let guest = match launch_result {
             Ok(guest) => guest,
             Err(_) => {
@@ -922,7 +933,11 @@ impl PreviewService {
                         Some(if cleanup_failed {
                             PreviewFailure::Cleanup
                         } else {
-                            PreviewFailure::Start
+                            if readiness_failed {
+                                PreviewFailure::Readiness
+                            } else {
+                                PreviewFailure::Start
+                            }
                         })
                     } else {
                         None
@@ -942,14 +957,16 @@ impl PreviewService {
             PreviewWorkspace::Starting { cancelled } => cancelled,
             _ => return Err(state_error()),
         };
-        let early_exit = !matches!(guest.wait(), Ok(None));
+        let endpoint = guest.endpoint();
+        let guest_exited = !matches!(guest.wait(), Ok(None));
+        let missing_endpoint = endpoint.is_none();
         live.insert(
             session.identity.clone(),
             PreviewWorkspace::Live { snapshot: workspace, guest, last_activity: self.clock.now() },
         );
-        if !cancelled && !early_exit {
+        if !cancelled && !guest_exited && !missing_endpoint {
             let monitor_identity = session.identity.clone();
-            let running = self.store.advance_preview_session(
+            let mut running = self.store.advance_preview_session(
                 session.identity,
                 session.generation,
                 PreviewPhase::Running,
@@ -957,6 +974,7 @@ impl PreviewService {
                 None,
                 false,
             )?;
+            running.endpoint = endpoint;
             let monitor_generation = running.generation;
             let monitor = self.clone();
             tokio::spawn(async move {
@@ -980,9 +998,17 @@ impl PreviewService {
             session.identity,
             session.generation,
             PreviewStopReason::Cancelled,
-            early_exit.then_some(PreviewFailure::Guest),
+            if missing_endpoint {
+                Some(PreviewFailure::Readiness)
+            } else {
+                guest_exited.then_some(PreviewFailure::Guest)
+            },
         )?;
-        Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session))
+        Ok(PreviewStartOutcome::Unavailable(if missing_endpoint || guest_exited {
+            PreviewUnavailable::Guest
+        } else {
+            PreviewUnavailable::Session
+        }))
     }
 
     fn stop_live(

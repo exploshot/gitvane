@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use git2::{Repository, Signature};
 use shared_types::preview::{
-    PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
+    PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure,
     PreviewIdentity, PreviewIdentityOutcome, PreviewPhase, PreviewProposal, PreviewProposalLayer,
     PreviewReadiness, PreviewSession, PreviewSessionOutcome, PreviewStartAuthorization,
     PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
@@ -934,11 +934,13 @@ struct FakeGuestState {
 
 struct FakeGuest {
     state: Mutex<FakeGuestState>,
+    endpoint_available: AtomicBool,
 }
 
 impl FakeGuest {
     fn new() -> Self {
         Self {
+            endpoint_available: AtomicBool::new(true),
             state: Mutex::new(FakeGuestState {
                 stopped: 0,
                 refuse_stop: false,
@@ -952,6 +954,10 @@ impl FakeGuest {
 }
 
 impl PreviewGuest for FakeGuest {
+    fn endpoint(&self) -> Option<String> {
+        self.endpoint_available.load(Ordering::SeqCst).then(|| "http://127.0.0.1:3000".to_owned())
+    }
+
     fn stop(&self) -> PreviewGuestStop {
         let mut state = self.state.lock().expect("guest state");
         state.stopped += 1;
@@ -1000,6 +1006,7 @@ struct PreviewLaunchRecord {
     toolchain: String,
     install: PreviewCommand,
     start: PreviewCommand,
+    readiness: PreviewReadiness,
     limits: PreviewGuestLimits,
 }
 
@@ -1007,6 +1014,7 @@ struct FakeLauncher {
     guest: Arc<FakeGuest>,
     launches: Mutex<Vec<PreviewLaunchRecord>>,
     refused: AtomicBool,
+    readiness_refused: AtomicBool,
     double_record: AtomicBool,
     gate: Option<Arc<LaunchGate>>,
 }
@@ -1017,6 +1025,7 @@ impl FakeLauncher {
             guest: Arc::new(FakeGuest::new()),
             launches: Mutex::new(Vec::new()),
             refused: AtomicBool::new(false),
+            readiness_refused: AtomicBool::new(false),
             double_record: AtomicBool::new(false),
             gate: None,
         }
@@ -1030,7 +1039,14 @@ impl PreviewGuestLauncher for FakeLauncher {
         record: &dyn Fn(agents::microvm::preview::PreviewVmOwnership) -> shared_errors::Result<()>,
     ) -> shared_errors::Result<Arc<dyn PreviewGuest>> {
         let PreviewLaunchRequest {
-            snapshot_path, image, toolchain, install, start, limits, ..
+            snapshot_path,
+            image,
+            toolchain,
+            install,
+            start,
+            readiness,
+            limits,
+            ..
         } = request;
         if self.double_record.load(Ordering::SeqCst) {
             let root = snapshot_path.parent().expect("snapshot root");
@@ -1051,6 +1067,7 @@ impl PreviewGuestLauncher for FakeLauncher {
             toolchain: toolchain.to_owned(),
             install: install.clone(),
             start: start.clone(),
+            readiness: readiness.clone(),
             limits,
         });
         if let Some(gate) = &self.gate {
@@ -1063,6 +1080,12 @@ impl PreviewGuestLauncher for FakeLauncher {
         if self.refused.load(Ordering::SeqCst) {
             return Err(shared_errors::Error::Validation {
                 reason: REGISTRATION_REFUSED.to_owned(),
+            });
+        }
+        if self.readiness_refused.load(Ordering::SeqCst) {
+            return Err(shared_errors::Error::MicroVmRefused {
+                stage: shared_errors::MicroVmStage::Stream,
+                reason: shared_errors::MicroVmRefusal::PreviewNotReady,
             });
         }
         Ok(Arc::clone(&self.guest) as Arc<dyn PreviewGuest>)
@@ -1227,6 +1250,7 @@ async fn running_fixture(
         panic!("expected running session");
     };
     assert_eq!(session.phase, PreviewPhase::Running);
+    assert_eq!(session.endpoint.as_deref(), Some("http://127.0.0.1:3000"));
     (fixture, session.generation)
 }
 
@@ -1242,6 +1266,7 @@ async fn preview_launch_receives_authorized_image_toolchain_commands_and_limits(
         assert_eq!(launches[0].toolchain, proposal().toolchain);
         assert_eq!(launches[0].install, proposal().install);
         assert_eq!(launches[0].start, proposal().start);
+        assert_eq!(launches[0].readiness, proposal().readiness);
         assert_eq!(launches[0].limits, PreviewGuestLimits::default());
     }
     fixture.service.stop(fixture.identity, generation).expect("stop");
@@ -1259,6 +1284,34 @@ async fn preview_launch_receives_authorized_image_toolchain_commands_and_limits(
         shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
     );
     assert_eq!(refused_launcher.launches.lock().expect("launches").len(), 0);
+}
+
+#[tokio::test]
+async fn host_readiness_failure_never_reports_running() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.readiness_refused.store(true, Ordering::SeqCst);
+    let fixture = launch_fixture(launcher, Arc::new(FakeClock::new()));
+    let outcome = fixture.service.start(fixture.request.clone()).await.expect("start outcome");
+    assert_eq!(outcome, PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest));
+    let stored = fixture.service.session(fixture.identity).expect("session");
+    let PreviewSessionOutcome::Session(session) = stored else { panic!("session missing") };
+    assert_eq!(session.phase, PreviewPhase::Failed);
+    assert_eq!(session.failure, Some(PreviewFailure::Readiness));
+    assert_eq!(session.endpoint, None);
+}
+
+#[tokio::test]
+async fn guest_without_a_forwarded_endpoint_is_unavailable() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.guest.endpoint_available.store(false, Ordering::SeqCst);
+    let fixture = launch_fixture(launcher, Arc::new(FakeClock::new()));
+    let outcome = fixture.service.start(fixture.request.clone()).await.expect("start outcome");
+    assert_eq!(outcome, PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest));
+    let stored = fixture.service.session(fixture.identity).expect("session");
+    let PreviewSessionOutcome::Session(session) = stored else { panic!("session missing") };
+    assert_eq!(session.phase, PreviewPhase::Failed);
+    assert_eq!(session.failure, Some(PreviewFailure::Readiness));
+    assert_eq!(session.endpoint, None);
 }
 
 #[tokio::test]
@@ -1318,6 +1371,7 @@ async fn explicit_preview_stop_stops_guest_before_snapshot_removal() {
     };
     assert_eq!(stopped.phase, PreviewPhase::Stopped);
     assert_eq!(stopped.guest_running, Some(false));
+    assert_eq!(stopped.endpoint, None);
     assert_eq!(stopped.snapshot_residue, Some(false));
     assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
     assert!(!snapshot.exists());
@@ -1728,7 +1782,7 @@ async fn guest_exit_before_running_fails_and_removes_snapshot() {
     let outcome = fixture.service.start(fixture.request).await.expect("start outcome");
     assert_eq!(
         outcome,
-        shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Session)
+        shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
     );
     let PreviewSessionOutcome::Session(failed) =
         fixture.service.session(fixture.identity).expect("session")

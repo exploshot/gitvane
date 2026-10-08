@@ -16,7 +16,7 @@ use shared_errors::{
 };
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::microvm::{GuestArchitecture, GuestExit, SessionEvent};
-use shared_types::preview::{PreviewCommand, PreviewGuestLimits};
+use shared_types::preview::{PreviewCommand, PreviewGuestLimits, PreviewReadiness};
 
 use crate::{
     GuestTask, MAX_WORKER_OUTPUT_UPDATES, WorkerProcessLaunch, WorkerProcessLimits,
@@ -28,6 +28,7 @@ use super::backend::{
     MAX_VCPUS, MIN_MEMORY_BYTES, MIN_VCPUS,
 };
 use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot};
+pub use super::preview_forward::PreviewForwarder;
 use super::session::{SessionArtifacts, connect_worker_stream, validate_preview_snapshot_mount};
 use super::task_protocol::{
     FRAME_DRAIN, GuestTaskProtocol, MAX_OUTPUT_BYTES, MAX_PROCESS_CAP, supported_preview_command,
@@ -48,6 +49,7 @@ pub trait PreviewGuest: Send + Sync {
     fn stop(&self) -> PreviewGuestStop;
     fn wait(&self) -> Result<Option<()>>;
     fn logs(&self) -> Result<Vec<Vec<u8>>>;
+    fn endpoint(&self) -> Option<String>;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,6 +73,7 @@ pub struct PreviewLaunchRequest<'a> {
     pub toolchain: &'a str,
     pub install: &'a PreviewCommand,
     pub start: &'a PreviewCommand,
+    pub readiness: &'a PreviewReadiness,
     pub limits: PreviewGuestLimits,
 }
 
@@ -204,12 +207,21 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
         request: PreviewLaunchRequest<'_>,
         record: &dyn Fn(PreviewVmOwnership) -> Result<()>,
     ) -> Result<Arc<dyn PreviewGuest>> {
-        let PreviewLaunchRequest { snapshot, snapshot_path, image, install, start, limits, .. } =
-            request;
+        let PreviewLaunchRequest {
+            snapshot,
+            snapshot_path,
+            image,
+            install,
+            start,
+            readiness,
+            limits,
+            ..
+        } = request;
         let config = self.config.as_ref().map_err(|(stage, reason)| refused(*stage, *reason))?;
         let (resources, max_processes) = preview_resources(limits)?;
         supported_preview_command(install)?;
         supported_preview_command(start)?;
+        readiness.validate().map_err(|_| invalid())?;
         let digest = config
             .artifacts
             .image_digest()
@@ -344,14 +356,36 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                 return Err(error);
             }
         };
-        Ok(Arc::new(MicroVmPreviewGuest {
+        let guest = Arc::new(MicroVmPreviewGuest {
             id,
             backend,
             scratch: Mutex::new(Some(scratch)),
             share: Mutex::new(Some(share)),
             state,
             reader: Mutex::new(Some(reader)),
-        }))
+            forwarder: Mutex::new(None),
+        });
+        let mut forwarder =
+            match PreviewForwarder::start(Arc::clone(&guest.backend), readiness.port) {
+                Ok(forwarder) => forwarder,
+                Err(error) => {
+                    guest.stop();
+                    return Err(error);
+                }
+            };
+        if let Err(error) = forwarder.probe(&readiness.route) {
+            let forwarding_stop = forwarder.stop();
+            guest.stop();
+            forwarding_stop?;
+            return Err(match error {
+                Error::MicroVmRefused { .. } => {
+                    refused(MicroVmStage::Stream, MicroVmRefusal::PreviewNotReady)
+                }
+                other => other,
+            });
+        }
+        *guest.forwarder.lock().map_err(|_| invalid())? = Some(forwarder);
+        Ok(guest)
     }
 }
 
@@ -382,12 +416,24 @@ struct MicroVmPreviewGuest {
     share: Mutex<Option<PathBuf>>,
     state: Arc<Mutex<PreviewTaskState>>,
     reader: Mutex<Option<JoinHandle<()>>>,
+    forwarder: Mutex<Option<PreviewForwarder>>,
 }
 
 impl PreviewGuest for MicroVmPreviewGuest {
     fn stop(&self) -> PreviewGuestStop {
+        let Ok(mut forwarder) = self.forwarder.lock() else {
+            return PreviewGuestStop::Residue { guest_running: true };
+        };
+        let forwarder_failed = match forwarder.take() {
+            Some(mut active) => active.stop().is_err(),
+            None => false,
+        };
+        drop(forwarder);
         if self.backend.stop(DEFAULT_STOP_GRACE).is_err() {
             return PreviewGuestStop::Residue { guest_running: true };
+        }
+        if forwarder_failed {
+            return PreviewGuestStop::Residue { guest_running: false };
         }
         let Ok(mut reader) = self.reader.lock() else {
             return PreviewGuestStop::Residue { guest_running: false };
@@ -445,6 +491,10 @@ impl PreviewGuest for MicroVmPreviewGuest {
             return Ok(Vec::new());
         }
         Ok(vec![state.logs.drain(..).collect()])
+    }
+
+    fn endpoint(&self) -> Option<String> {
+        self.forwarder.lock().ok()?.as_ref().map(PreviewForwarder::endpoint)
     }
 }
 

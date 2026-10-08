@@ -61,4 +61,24 @@ describe('GcPreviewPanel', () => {
     await wrapper.get('button[aria-label="Close preview"]').trigger('click')
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
+
+  it('shows the forwarded endpoint while the embedded browser is unavailable', () => {
+    preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
+      staleRevision: null, unavailable: null, error: null, loading: false, starting: false, stopping: false,
+      session: { identity: { revision: REVISION }, generation: 2, phase: 'running', connection: 'connected',
+        endpoint: 'http://127.0.0.1:45678', logs: [], droppedLogBytes: 0 } }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect((wrapper.get('input[readonly]').element as HTMLInputElement).value).toBe('http://127.0.0.1:45678')
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.browserUnavailable)
+  })
+
+  it('hides a forwarded endpoint after the review revision changes', () => {
+    preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
+      staleRevision: null, unavailable: null, error: null, loading: false, starting: false, stopping: false,
+      session: { identity: { revision: 'b'.repeat(OID_LENGTH) }, generation: 2, phase: 'running',
+        connection: 'connected', endpoint: 'http://127.0.0.1:45678', logs: [], droppedLogBytes: 0 } }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect((wrapper.get('input[readonly]').element as HTMLInputElement).value).toBe(PREVIEW_COPY.browserUnavailable)
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.endpointUnavailable)
+  })
 })

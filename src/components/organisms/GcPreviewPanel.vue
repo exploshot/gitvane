@@ -25,6 +25,14 @@ const logs = computed(() => {
   return new TextDecoder().decode(new Uint8Array(bytes)).slice(-PREVIEW_LOG_CHAR_LIMIT)
 })
 const active = computed(() => state.value?.session?.phase === 'running' || state.value?.session?.phase === 'ready')
+const endpoint = computed(() => {
+  const current = state.value
+  const session = current?.session
+  if (current === null || session === null || session === undefined || !active.value
+    || current.revision !== props.revision || session.identity.revision !== props.revision
+    || session.connection !== 'connected') return null
+  return session.endpoint
+})
 const stale = computed(() => state.value !== null && state.value.staleRevision !== null && state.value.staleRevision !== props.revision)
 const status = computed(() => {
   const current = state.value
@@ -33,7 +41,8 @@ const status = computed(() => {
   if (current.unavailable !== null) return copy.unavailableReason(current.unavailable)
   if (current.session?.phase === 'failed') return copy.failure(current.session.failure ?? 'unknown')
   if (current.session?.phase === 'stopped') return copy.stopped
-  if (active.value) return copy.running
+  if (active.value && endpoint.value !== null) return copy.running
+  if (active.value) return copy.endpointUnavailable
   if (current.settings === null) return copy.noConfiguration
   if (current.settings.localAuthorization === null) return copy.authorization
   if (!current.settings.proposal.capabilities.browser) return copy.unsupported
@@ -113,7 +122,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <GcButton :disabled="true" :aria-label="copy.back">{{ copy.back }}</GcButton>
       <GcButton :disabled="true" :aria-label="copy.forward">{{ copy.forward }}</GcButton>
       <GcButton :disabled="true" :aria-label="copy.reload">{{ copy.reload }}</GcButton>
-      <input :aria-label="copy.address" :value="copy.browserUnavailable" readonly />
+      <input :aria-label="copy.address" :value="endpoint ?? copy.browserUnavailable" readonly />
       <label>{{ copy.viewport }}
         <select v-model="viewport" :disabled="true">
           <option value="desktop">{{ copy.desktop }}</option>
@@ -124,7 +133,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
     </div>
     <div class="preview-surface" role="status" data-ui="preview.surface">
       <p v-if="status">{{ status }}</p>
-      <p v-if="active">{{ copy.browserUnavailable }}</p>
+      <p v-if="active && endpoint !== null">{{ copy.browserUnavailable }}</p>
     </div>
     <section class="preview-logs" :aria-label="copy.logs">
       <h3>{{ copy.logs }}</h3>

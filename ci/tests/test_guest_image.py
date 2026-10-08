@@ -10,6 +10,8 @@ LINT_SMOKE = ROOT / 'nix/guest-lint-smoke.sh'
 DAGGER = ROOT / 'ci/src/guest_image.ts'
 RELAY = ROOT / 'nix/guest-mcp-relay.c'
 TASK_SERVICE = ROOT / 'nix/guest-task-service.c'
+PREVIEW_PROXY = ROOT / 'nix/guest-preview-proxy.c'
+PREVIEW_BACKEND = ROOT / 'crates/agents/src/microvm/backend.rs'
 PREVIEW_LAUNCHER = ROOT / 'crates/agents/src/microvm/preview.rs'
 LINUX_BACKEND = ROOT / 'crates/agents/src/microvm/linux.rs'
 MACOS_BACKEND = ROOT / 'crates/agents/src/microvm/macos.rs'
@@ -17,6 +19,22 @@ WORKFLOW = ROOT / '.github/workflows/guest-image.yml'
 
 
 class GuestImageDefinitionTests(unittest.TestCase):
+    def test_preview_proxy_is_built_into_the_guest_and_dials_only_loopback(self):
+        image = DEFINITION.read_text()
+        proxy = PREVIEW_PROXY.read_text()
+        self.assertIn('${./guest-preview-proxy.c}', image)
+        self.assertIn('root/bin/gitvane-preview-proxy', image)
+        self.assertIn('::once:/bin/gitvane-preview-proxy', image)
+        self.assertIn('${busybox}/bin/ip link set lo up', image)
+        self.assertIn('.sin_addr.s_addr = htonl(INADDR_LOOPBACK)', proxy)
+        self.assertIn('#define MAX_CONNECTIONS 16', proxy)
+        self.assertIn('#define MAX_BYTES 8388608', proxy)
+        guest_port = re.findall(r'^#define PREVIEW_PORT (\d+)$', proxy, re.MULTILINE)
+        host_port = re.findall(r'^pub const PREVIEW_PORT: u32 = (\d+);$', PREVIEW_BACKEND.read_text(), re.MULTILINE)
+        self.assertEqual(len(guest_port), 1)
+        self.assertEqual(len(host_port), 1)
+        self.assertEqual(guest_port, host_port)
+
     def test_preview_tasks_drop_root_and_cgroup_write_privileges(self):
         task = TASK_SERVICE.read_text()
         image = DEFINITION.read_text()

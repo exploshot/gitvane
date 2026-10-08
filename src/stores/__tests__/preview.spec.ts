@@ -33,6 +33,7 @@ function deferred<T>() {
 
 function session(generation: number): PreviewSession {
   return { identity, generation, phase: 'running', connection: 'connected', failure: null,
+    endpoint: 'http://127.0.0.1:45678',
     stopReason: null, cleanupError: false, logs: [], droppedLogBytes: 0, guestRunning: true, snapshotResidue: false }
 }
 

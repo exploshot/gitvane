@@ -16,7 +16,7 @@ export async function resolvePreviewIdentity(
 
 export type PreviewSessionTelemetry = Pick<
   PreviewSession,
-  'logs' | 'droppedLogBytes' | 'guestRunning' | 'snapshotResidue'
+  'endpoint' | 'logs' | 'droppedLogBytes' | 'guestRunning' | 'snapshotResidue'
 >
 
 export async function savePreviewProposal(

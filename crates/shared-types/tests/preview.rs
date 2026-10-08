@@ -159,6 +159,7 @@ fn every_preview_phase_pair_obeys_the_transition_matrix() {
                 failure: None,
                 stop_reason: None,
                 cleanup_error: false,
+                endpoint: None,
                 logs: Vec::new(),
                 dropped_log_bytes: 0,
                 guest_running: None,
@@ -184,6 +185,7 @@ fn restart_never_reports_a_persisted_ready_session_as_ready() {
         failure: None,
         stop_reason: None,
         cleanup_error: false,
+        endpoint: Some("http://127.0.0.1:45678".to_owned()),
         logs: Vec::new(),
         dropped_log_bytes: 0,
         guest_running: None,
@@ -192,6 +194,27 @@ fn restart_never_reports_a_persisted_ready_session_as_ready() {
     let restarted = session.after_restart();
     assert_eq!(restarted.phase, PreviewPhase::Stopped);
     assert_eq!(restarted.stop_reason, Some(PreviewStopReason::Restarted));
+    assert_eq!(restarted.endpoint, None);
+}
+
+#[test]
+fn stopping_a_preview_removes_its_forwarded_endpoint() {
+    let mut session = PreviewSession {
+        identity: identity(),
+        generation: 2,
+        phase: PreviewPhase::Running,
+        connection: PreviewConnection::Connected,
+        failure: None,
+        stop_reason: None,
+        cleanup_error: false,
+        endpoint: Some("http://127.0.0.1:45678".to_owned()),
+        logs: Vec::new(),
+        dropped_log_bytes: 0,
+        guest_running: Some(true),
+        snapshot_residue: None,
+    };
+    session.transition(PreviewPhase::Stopping).expect("stop transition");
+    assert_eq!(session.endpoint, None);
 }
 
 #[test]
@@ -204,6 +227,7 @@ fn reconnect_requires_ready_and_follows_disconnected_reconnecting_connected() {
         failure: None,
         stop_reason: None,
         cleanup_error: false,
+        endpoint: None,
         logs: Vec::new(),
         dropped_log_bytes: 0,
         guest_running: None,

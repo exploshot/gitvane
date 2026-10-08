@@ -7,7 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SUPPRESSION = re.compile(
     r'#\[\s*(?:(?:allow|expect)\s*\(|cfg_attr\s*\((?:(?!\)\s*\]).)*?\b(?:allow|expect)\s*\()'
-    r'(?:(?!\)\s*\]).)*?\bclippy\s*::',
+    r'(?:(?!\)\s*\]).)*?\b[A-Za-z_][A-Za-z_0-9]*(?:\s*::\s*[A-Za-z_][A-Za-z_0-9]*)?',
     re.DOTALL,
 )
 
@@ -35,7 +35,7 @@ def suppressions(root: Path) -> tuple[int, list[str]]:
 
 
 class ClippySuppressions(unittest.TestCase):
-    def test_production_sources_have_no_clippy_suppressions(self):
+    def test_production_sources_have_no_lint_suppressions(self):
         population, offenders = suppressions(ROOT)
         self.assertGreater(population, 0)
         self.assertEqual(offenders, [])
@@ -49,6 +49,8 @@ class ClippySuppressions(unittest.TestCase):
                 '#[allow(clippy::large_enum_variant)]\n'
                 '#[expect(\n    dead_code,\n    clippy::too_many_arguments\n)]\n'
                 '#[cfg_attr(target_os = "linux", expect(clippy::useless_conversion))]\n'
+                '#[allow(dead_code)]\n'
+                '#[expect(unused_variables)]\n'
             )
             population, offenders = suppressions(root)
         self.assertEqual(population, 1)
@@ -56,10 +58,28 @@ class ClippySuppressions(unittest.TestCase):
             'crates/sample/src/lib.rs:1',
             'crates/sample/src/lib.rs:2',
             'crates/sample/src/lib.rs:6',
+            'crates/sample/src/lib.rs:7',
+            'crates/sample/src/lib.rs:8',
         ])
 
     def test_guard_rejects_empty_source_population(self):
         with tempfile.TemporaryDirectory() as directory:
             population, offenders = suppressions(Path(directory))
         self.assertEqual(population, 0)
+        self.assertEqual(offenders, [])
+
+    def test_production_sources_have_no_redundant_field_names(self):
+        sources = production_sources(ROOT) + sorted((ROOT / 'src-tauri/src').rglob('*.rs'))
+        population = len(sources)
+        redundant = re.compile(
+            r'^\s*([A-Za-z_][A-Za-z_0-9]*)\s*:\s*\1\s*,\s*$',
+            re.MULTILINE,
+        )
+        offenders = [
+            f'{path.relative_to(ROOT)}:{text.count(chr(10), 0, match.start()) + 1}'
+            for path in sources
+            for text in [path.read_text()]
+            for match in redundant.finditer(text)
+        ]
+        self.assertGreater(population, 0)
         self.assertEqual(offenders, [])

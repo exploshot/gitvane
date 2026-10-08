@@ -85,10 +85,7 @@ pub fn initialize(
         scope,
         scheduler,
         leases,
-        gitvane_core::agent_run_setup::RunServiceIntegrations {
-            mcp_host: mcp_host,
-            bus: Some(bus),
-        },
+        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host, bus: Some(bus) },
     )
 }
 

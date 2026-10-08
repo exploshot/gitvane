@@ -822,13 +822,13 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let record = ToolCallRecord::new(ToolCallRecordInput {
             run_id: self.grant.run_id(),
             fence: self.fence.get(),
-            sequence: sequence,
+            sequence,
             server: HOST_TOOL_SERVER.to_owned(),
             tool: name.to_owned(),
-            decision: decision,
+            decision,
             argument_sha256: format!("{:x}", Sha256::digest(raw)),
             result_sha256: Some(format!("{:x}", Sha256::digest(&result_bytes))),
-            elapsed_ms: elapsed_ms,
+            elapsed_ms,
         })?;
         self.audit.append(&record).await?;
         Ok(result)
@@ -849,13 +849,13 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let record = ToolCallRecord::new(ToolCallRecordInput {
             run_id: self.grant.run_id(),
             fence: self.fence.get(),
-            sequence: sequence,
+            sequence,
             server: HOST_TOOL_SERVER.to_owned(),
             tool: name.to_owned(),
-            decision: decision,
+            decision,
             argument_sha256: digest.to_owned(),
             result_sha256: Some(format!("{:x}", Sha256::digest(error.to_string().as_bytes()))),
-            elapsed_ms: elapsed_ms,
+            elapsed_ms,
         })?;
         self.audit.append(&record).await
     }
@@ -881,7 +881,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
         let attempt = ToolCallRecord::new(ToolCallRecordInput {
             run_id: self.grant.run_id(),
             fence: self.fence.get(),
-            sequence: sequence,
+            sequence,
             server: HOST_TOOL_SERVER.to_owned(),
             tool: audit_name.to_owned(),
             decision: ToolDecision::Attempted,
@@ -1048,10 +1048,10 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             sequence: outcome_sequence,
             server: HOST_TOOL_SERVER.to_owned(),
             tool: audit_name.to_owned(),
-            decision: decision,
+            decision,
             argument_sha256: digest,
             result_sha256: Some(result_digest),
-            elapsed_ms: elapsed_ms,
+            elapsed_ms,
         })?;
         self.audit.append(&record).await?;
         Ok(result)

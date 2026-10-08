@@ -50,6 +50,7 @@ pub trait PreviewGuest: Send + Sync {
     fn wait(&self) -> Result<Option<()>>;
     fn logs(&self) -> Result<Vec<Vec<u8>>>;
     fn endpoint(&self) -> Option<String>;
+    fn bootstrap_url(&self) -> Result<Option<String>>;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -494,7 +495,17 @@ impl PreviewGuest for MicroVmPreviewGuest {
     }
 
     fn endpoint(&self) -> Option<String> {
-        self.forwarder.lock().ok()?.as_ref().map(PreviewForwarder::endpoint)
+        let forwarder = self.forwarder.lock().ok()?;
+        let forwarder = forwarder.as_ref()?;
+        forwarder.is_available().then(|| forwarder.endpoint())
+    }
+
+    fn bootstrap_url(&self) -> Result<Option<String>> {
+        let forwarder = self.forwarder.lock().map_err(|_| invalid())?;
+        match forwarder.as_ref() {
+            Some(forwarder) if forwarder.is_available() => forwarder.bootstrap_url().map(Some),
+            _ => Ok(None),
+        }
     }
 }
 

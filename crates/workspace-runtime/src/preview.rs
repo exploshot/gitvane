@@ -519,6 +519,26 @@ impl PreviewService {
         Ok(Some(snapshot.path().to_path_buf()))
     }
 
+    pub fn bootstrap_url(
+        &self,
+        identity: &PreviewIdentity,
+        generation: u64,
+    ) -> Result<Option<String>> {
+        let PreviewSessionOutcome::Session(session) = self.session(identity.clone())? else {
+            return Ok(None);
+        };
+        if session.generation != generation
+            || !matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
+        {
+            return Ok(None);
+        }
+        let live = self.live.lock().map_err(|_| state_error())?;
+        match live.get(identity) {
+            Some(PreviewWorkspace::Live { guest, .. }) => guest.bootstrap_url(),
+            _ => Ok(None),
+        }
+    }
+
     fn poll_session(
         &self,
         identity: PreviewIdentity,

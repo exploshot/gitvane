@@ -83,9 +83,9 @@ export const usePreviewStore = defineStore('preview', () => {
     try {
       const outcome = await getPreviewSession(identity)
       if (!current(tabId, state) || state.identity !== identity || state.session !== observed) return
-      if (outcome.kind === 'session' && generation !== null && outcome.value.generation !== generation) return
-      if (outcome.kind === 'session' && identityMatches(outcome.value.identity, identity)
-        && (generation === null || outcome.value.generation === generation)) {
+      if (outcome.kind === 'session' && (!identityMatches(outcome.value.identity, identity)
+        || (generation !== null && outcome.value.generation < generation))) return
+      if (outcome.kind === 'session') {
         state.session = outcome.value
         state.unavailable = null
       } else {

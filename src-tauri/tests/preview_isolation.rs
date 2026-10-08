@@ -49,6 +49,8 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
     let webview_source = include_str!("../src/preview_commands.rs");
     assert!(webview_source.contains(".on_new_window(|_, _| NewWindowResponse::Deny)"));
     assert!(webview_source.contains(".on_download(|_, _| false)"));
+    assert!(webview_source.contains(".bootstrap_url(&key.identity, key.generation)"));
+    assert!(webview_source.contains("WebviewUrl::External(bootstrap)"));
 }
 
 fn glob_matches(pattern: &str, value: &str) -> bool {

@@ -349,6 +349,15 @@ pub async fn open_preview_webview(
     if state.open.contains_key(&key) {
         return Ok(());
     }
+    let bootstrap = service
+        .bootstrap_url(&key.identity, key.generation)
+        .map_err(|_| refused())?
+        .ok_or_else(refused)?
+        .parse::<tauri::Url>()
+        .map_err(|_| refused())?;
+    if !preview_navigation_allowed(&endpoint, &bootstrap) {
+        return Err(refused());
+    }
     let bounds = state.pending.get(&key).copied().ok_or_else(refused)?;
     let root = service
         .live_revision_root(&key.identity, key.generation)
@@ -369,7 +378,7 @@ pub async fn open_preview_webview(
         .join(&label);
     std::fs::create_dir_all(&data_directory).map_err(|_| failed())?;
     let navigation_origin = endpoint.clone();
-    let builder = WebviewBuilder::new(label, WebviewUrl::External(endpoint))
+    let builder = WebviewBuilder::new(label, WebviewUrl::External(bootstrap))
         .data_directory(data_directory.clone())
         .incognito(true)
         .initialization_script(bridge)

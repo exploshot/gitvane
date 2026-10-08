@@ -52,7 +52,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         source = SOURCE.read_text()
         release_helper = self.method(source, 'probedReleaseCargoJobs')
         self.assertIn('sizeReleaseBuild(await this.engineCapacity(source))', release_helper)
-        release_only = ['daemonBundle', 'daemonMacosBuild', 'tauriLinuxBundle',
+        release_only = ['daemonBuild', 'daemonMacosBuild', 'tauriLinuxBundle',
                         'restackRenameMeasurement', 'restackRepresentativeMeasurement',
                         'historyIndexRangeBenchmark']
         profile_split = 'await (qaMcp ? this.probedCargoJobs(source) : this.probedReleaseCargoJobs(source))'
@@ -76,6 +76,23 @@ class ResourceSizingWiringTests(unittest.TestCase):
         sizing = (ROOT / 'ci/src/resource-sizing.ts').read_text()
         self.assertIn('const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB', sizing)
         self.assertEqual(sizing.count('RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES'), 2)
+
+    def test_daemon_build_functions_run_no_cargo_tests(self):
+        source = SOURCE.read_text()
+        build_functions = ['daemonBuild', 'daemonMacosBuild']
+        population = 0
+        for name in build_functions:
+            body = self.method(source, name)
+            population += body.count("'--release'")
+            self.assertNotIn("'test'", body, name)
+            self.assertNotIn('CARGO_SNAPSHOT, ', body.replace("CARGO_SNAPSHOT, 'build'", ''), name)
+            self.assertNotIn('LANE_POPULATION', body, name)
+            self.assertNotIn('--tests', body, name)
+            self.assertIn('this.probedReleaseCargoJobs(source)', body, name)
+        self.assertGreaterEqual(population, len(build_functions))
+        self.assertNotIn('daemonBundle', source)
+        self.assertNotIn('release-test', source)
+        self.assertNotIn('release-test', (ROOT / 'Cargo.toml').read_text())
 
     def test_cargo_containers_install_the_pinned_toolchain_before_the_source_mount(self):
         source = SOURCE.read_text()
@@ -107,7 +124,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('await this.engineCapacity(source, runId)', verify)
         self.assertIn('? VERIFY_LANE_NAMES', verify)
         self.assertIn('CARGO_LANE_NAMES', verify)
-        for name in ['muslClippy', 'repositoryLeaseTests', 'vitest', 'typecheck']:
+        for name in ['muslClippy', 'muslDaemonTests', 'repositoryLeaseTests', 'vitest', 'typecheck']:
             self.assertIn('cargoJobs: number = -1', self.method(source, name))
 
     def test_make_and_docs_expose_positive_shared_engine_overrides(self):
@@ -181,10 +198,10 @@ class ResourceSizingWiringTests(unittest.TestCase):
         names = re.search(r'export const CARGO_LANE_NAMES = new Set<.*?>\(\[(.*?)\]\)', lane_source, re.DOTALL)
         self.assertIsNotNone(names)
         cargo_lanes = re.findall(r"'(\w+)'", names.group(1))
-        self.assertEqual(len(cargo_lanes), 8)
+        self.assertEqual(len(cargo_lanes), 9)
         self.assertEqual(
             set(cargo_lanes),
-            {'rust', 'muslClippy', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'typecheck', 'tauriWdio', 'licenseAudit'},
+            {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'typecheck', 'tauriWdio', 'licenseAudit'},
         )
         for lane in ('typecheck', 'vitest'):
             body = self.method(source, lane)

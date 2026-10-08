@@ -288,13 +288,16 @@ class LaneWiring(unittest.TestCase):
 
     def test_native_lifecycle_runs_daemon_unit_and_omits_musl_only_binary(self):
         native = re.search(r'async daemonLifecycleTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
-        bundle = re.search(r'async daemonBundle\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        musl = re.search(r'async muslDaemonTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         self.assertIsNotNone(native)
-        self.assertIsNotNone(bundle)
+        self.assertIsNotNone(musl)
         self.assertIn("'--test', 'daemon_unit'", native.group(1))
         self.assertIn("'--test', 'dependency_boundary'", native.group(1))
         self.assertNotIn("'--test', MUSL_GATED_TEST", native.group(1))
-        self.assertIn("'--test', MUSL_GATED_TEST", bundle.group(1))
+        self.assertIn("'--test', MUSL_GATED_TEST", musl.group(1))
+        self.assertIn('LANE_POPULATION_HEADERS', musl.group(1))
+        self.assertIn('MUSL_LINT_TARGET', musl.group(1))
+        self.assertIn('muslDaemonTests: () => this.muslDaemonTests(', self.text)
 
     def test_daemon_lifecycle_runs_the_unignored_fencing_fixture(self):
         native = re.search(r'async daemonLifecycleTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
@@ -313,15 +316,16 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('let stale_cancel =', source)
         self.assertIn('let cancelled =', source)
 
-    def test_daemon_bundle_rebuilds_release_binary_after_process_tests(self):
-        bundle = re.search(r'async daemonBundle\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
-        self.assertIsNotNone(bundle)
-        body = bundle.group(1)
-        tested = body.index("'test', '--locked', '--release', '-p', DAEMON_PACKAGE")
+    def test_daemon_build_runs_no_cargo_tests_and_packages_the_release_binary(self):
+        build = re.search(r'async daemonBuild\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(build)
+        body = build.group(1)
+        self.assertNotIn("'test'", body)
+        self.assertNotIn('MUSL_GATED_TEST', body)
         built = body.index("'build', '--locked', '--release', '-p', DAEMON_PACKAGE")
         copied = body.index("'cp', `${release}/gitvane-daemon`")
-        self.assertLess(tested, built)
         self.assertLess(built, copied)
+        self.assertNotIn('daemonBundle', self.text)
 
     def test_the_store_sql_lane_runs_the_schema_conformance_test(self):
         lane = re.search(r'async storeSqlTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)

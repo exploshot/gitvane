@@ -230,9 +230,9 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   artifactRejected: 'The remote daemon artifact was rejected.',
   // see NGG-269: dist/daemon-bundles/<target>/ is what a packaged build
   // ships and what src-tauri/src/main.rs:189-193 looks for; a dev server
-  // only has it after `make daemon-bundle` writes it locally.
+  // only has it after `make build-daemon` writes it locally.
   artifactUnavailable: import.meta.env.DEV
-    ? "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host. Run `make daemon-bundle` to build one for local development."
+    ? "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host. Run `make build-daemon` to build one for local development."
     : "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host.",
   resourceBundleUnavailable: 'The guest resource bundle is missing or failed verification, so contained tasks cannot run on this host.',
   preparationFailed: 'Preparing the remote daemon failed.',

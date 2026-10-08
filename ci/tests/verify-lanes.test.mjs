@@ -9,13 +9,14 @@ const stuck = () => new Promise(() => {})
 
 test('the production lane list starts Cargo work before other lanes', () => {
   assert.ok(VERIFY_LANE_NAMES.length > 0)
-  assert.equal(VERIFY_LANE_NAMES.length, 15)
-  assert.equal(CARGO_LANE_NAMES.size, 8)
-  assert.deepEqual([...CARGO_LANE_NAMES], ['rust', 'muslClippy', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'typecheck', 'tauriWdio', 'licenseAudit'])
+  assert.equal(VERIFY_LANE_NAMES.length, 16)
+  assert.equal(CARGO_LANE_NAMES.size, 9)
+  assert.deepEqual([...CARGO_LANE_NAMES], ['rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'typecheck', 'tauriWdio', 'licenseAudit'])
   assert.equal(VERIFY_LANE_NAMES[0], 'rust')
   assert.equal(VERIFY_LANE_NAMES[1], 'muslClippy')
-  assert.equal(VERIFY_LANE_NAMES[2], 'repositoryLeaseTests')
-  assert.equal(VERIFY_LANE_NAMES[3], 'gitCredentialAttributes')
+  assert.equal(VERIFY_LANE_NAMES[2], 'muslDaemonTests')
+  assert.equal(VERIFY_LANE_NAMES[3], 'repositoryLeaseTests')
+  assert.equal(VERIFY_LANE_NAMES[4], 'gitCredentialAttributes')
 })
 
 test('explicit scheduling caps at two concurrent lanes and fills released slots', async () => {

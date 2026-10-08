@@ -390,7 +390,7 @@ gate-lock-acquire:
 		fi; \
 		if [ "$$waited" -ge "$(TE_GATE_LOCK_WAIT)" ]; then \
 			echo "gate-lock: another build/verification owns the lock at $(GATE_LOCK) (busy after $${waited}s, not retrying)" >&2; \
-			echo "gate-lock: to wait for it, retry with: TE_GATE_LOCK_WAIT=1800 make $(if $(MAKECMDGOALS),$(MAKECMDGOALS),daemon-bundle)" >&2; \
+			echo "gate-lock: to wait for it, retry with: TE_GATE_LOCK_WAIT=1800 make $(if $(MAKECMDGOALS),$(MAKECMDGOALS),build-daemon)" >&2; \
 			echo "gate-lock: do not delete an active lock" >&2; \
 			exit 17; \
 		fi; \
@@ -481,11 +481,11 @@ DAEMON_HOST_ARCH := $(shell uname -m)
 DAEMON_TARGET ?= $(if $(filter x86_64,$(DAEMON_HOST_ARCH)),$(DAEMON_TARGET_X86_64),$(if $(filter aarch64 arm64,$(DAEMON_HOST_ARCH)),$(DAEMON_TARGET_AARCH64),))
 export DAEMON_TARGET
 
-.PHONY: daemon-bundle
-daemon-bundle: gate-lock-acquire
+.PHONY: build-daemon
+build-daemon: gate-lock-acquire
 	@set -eu; trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
-	case "$${DAEMON_TARGET:-}" in $(DAEMON_TARGET_AARCH64)|$(DAEMON_TARGET_X86_64)|$(DAEMON_TARGET_MACOS)) ;; *) echo "daemon-bundle: unsupported DAEMON_TARGET (detected host arch: $(DAEMON_HOST_ARCH)); set DAEMON_TARGET to one of: $(DAEMON_TARGET_AARCH64), $(DAEMON_TARGET_X86_64), $(DAEMON_TARGET_MACOS)" >&2; exit 1;; esac; \
-	echo "daemon-bundle: using DAEMON_TARGET=$$DAEMON_TARGET"; \
+	case "$${DAEMON_TARGET:-}" in $(DAEMON_TARGET_AARCH64)|$(DAEMON_TARGET_X86_64)|$(DAEMON_TARGET_MACOS)) ;; *) echo "build-daemon: unsupported DAEMON_TARGET (detected host arch: $(DAEMON_HOST_ARCH)); set DAEMON_TARGET to one of: $(DAEMON_TARGET_AARCH64), $(DAEMON_TARGET_X86_64), $(DAEMON_TARGET_MACOS)" >&2; exit 1;; esac; \
+	echo "build-daemon: using DAEMON_TARGET=$$DAEMON_TARGET"; \
 	mkdir -p dist/daemon-bundles; \
 	temporary=$$(mktemp -d dist/daemon-bundles/.export.XXXXXX); \
 	cleanup() { status=$$?; trap - EXIT INT TERM HUP; preserve=0; \
@@ -494,15 +494,15 @@ daemon-bundle: gate-lock-acquire
 				if ! mv "$$temporary/previous" "dist/daemon-bundles/$$DAEMON_TARGET"; then preserve=1; status=1; fi; \
 			elif [ "$$status" -ne 0 ]; then preserve=1; fi; \
 		fi; \
-		if [ "$$preserve" -eq 1 ]; then echo "daemon-bundle: recovery bundle preserved at $$temporary/previous; restore it before retrying" >&2; else rm -rf "$$temporary" || status=1; fi; \
+		if [ "$$preserve" -eq 1 ]; then echo "build-daemon: recovery bundle preserved at $$temporary/previous; restore it before retrying" >&2; else rm -rf "$$temporary" || status=1; fi; \
 		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
 	if [ "$$DAEMON_TARGET" = "$(DAEMON_TARGET_MACOS)" ]; then \
 		sdk="$${MACOS_SDK:-}"; if [ -z "$$sdk" ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path); fi; \
-		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'daemon-bundle: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
+		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'build-daemon: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
 		$(DAGGER_RUN) daemon-macos-build --source=. --macos-sdk="$$sdk" export --path="$$temporary/bundle"; \
 	else \
-		$(DAGGER_RUN) daemon-bundle --source=. --target="$$DAEMON_TARGET" export --path="$$temporary/bundle"; \
+		$(DAGGER_RUN) daemon-build --source=. --target="$$DAEMON_TARGET" export --path="$$temporary/bundle"; \
 	fi; \
 	test -s "$$temporary/bundle/gitvane-daemon"; \
 	test -s "$$temporary/bundle/manifest.json"; \

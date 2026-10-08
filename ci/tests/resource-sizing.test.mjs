@@ -13,7 +13,7 @@ test('engine sizing maximises concurrent cargo jobs within fixed shared headroom
     { capacity: { cpu_count: 64, memory_bytes: 128 * GIB },
       lanes: 12, expected: { cargoJobs: 31, laneConcurrency: 2 } },
     { capacity: { cpu_count: 8, memory_bytes: 16 * GIB },
-      lanes: 12, expected: { cargoJobs: 2, laneConcurrency: 4 } },
+      lanes: 12, expected: { cargoJobs: 2, laneConcurrency: 3 } },
     { capacity: { cpu_count: 64, memory_bytes: 8 * GIB },
       lanes: 12, expected: { cargoJobs: 6, laneConcurrency: 1 } },
     { capacity: { cpu_count: 10, memory_bytes: 12528381952 },
@@ -30,7 +30,7 @@ test('engine sizing maximises concurrent cargo jobs within fixed shared headroom
 
 test('sizing counts the one shared generated bindings job across frontend lanes', () => {
   const capacity = { cpu_count: 32, memory_bytes: 128 * GIB }
-  const excluded = new Set(['gitCredentialAttributes', 'tauriWdio', 'licenseAudit'])
+  const excluded = new Set(['gitCredentialAttributes', 'tauriWdio', 'licenseAudit', 'muslDaemonTests'])
   const lanes = VERIFY_LANE_NAMES.filter(name => !excluded.has(name))
   assert.equal(lanes.length, VERIFY_LANE_NAMES.length - excluded.size)
   assert.deepEqual(sizeGate(capacity, -1, -1, lanes, CARGO_LANE_NAMES),
@@ -42,8 +42,8 @@ test('sizing counts the one shared generated bindings job across frontend lanes'
     { cargoJobs: 10, laneConcurrency: 4 })
 })
 
-test('production fifteen lanes count the shared Rust target once', () => {
-  assert.equal(VERIFY_LANE_NAMES.length, 15)
+test('production sixteen lanes count the shared Rust target once', () => {
+  assert.equal(VERIFY_LANE_NAMES.length, 16)
   assert.deepEqual(sizeGate({ cpu_count: 32, memory_bytes: 128 * GIB }, -1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
     { cargoJobs: 5, laneConcurrency: 15 })
 })
@@ -65,11 +65,12 @@ test('two-lane override fits the measured eight-GiB machine and clamps for verif
 
 test('positive overrides are bounded by available CPU memory and lane count', () => {
   const capacity = { cpu_count: 16, memory_bytes: 32 * GIB }
-  assert.deepEqual(sizeGate(capacity, 1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: VERIFY_LANE_NAMES.length })
+  assert.deepEqual(sizeGate(capacity, 1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: VERIFY_LANE_NAMES.length - 1 })
   assert.deepEqual(sizeGate(capacity, -1, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 7, laneConcurrency: 2 })
   assert.deepEqual(sizeGate(capacity, 1, 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: 1 })
   assert.throws(() => sizeGate(capacity, 8, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
-  assert.deepEqual(sizeGate(capacity, -1, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
+  assert.throws(() => sizeGate(capacity, -1, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
+  assert.deepEqual(sizeGate({ cpu_count: 16, memory_bytes: 40 * GIB }, -1, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
     { cargoJobs: 1, laneConcurrency: VERIFY_LANE_NAMES.length })
 })
 

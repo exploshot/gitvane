@@ -1,6 +1,7 @@
 export const VERIFY_LANE_NAMES = [
   'rust',
   'muslClippy',
+  'muslDaemonTests',
   'repositoryLeaseTests',
   'gitCredentialAttributes',
   'typecheck',
@@ -19,6 +20,7 @@ export const VERIFY_LANE_NAMES = [
 export const CARGO_LANE_NAMES = new Set<(typeof VERIFY_LANE_NAMES)[number] | 'macosClippy'>([
   'rust',
   'muslClippy',
+  'muslDaemonTests',
   'macosClippy',
   'repositoryLeaseTests',
   'gitCredentialAttributes',

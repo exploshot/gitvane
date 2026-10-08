@@ -138,14 +138,13 @@ def redundant_field_lines(source: str) -> list[int]:
     for index, (token, line) in enumerate(tokens):
         if token in ('(', '[', '{'):
             previous = tokens[index - 1][0] if index else ''
-            in_macro = (delimiters and delimiters[-1][2]) or previous == '!'
             initializer = token == '{' and (is_identifier(previous) or previous == '>')
-            delimiters.append((token, initializer, in_macro))
+            delimiters.append((token, initializer))
         elif token in (')', ']', '}'):
             if delimiters:
                 delimiters.pop()
         elif (delimiters and delimiters[-1][0] == '{'
-              and delimiters[-1][1] and not delimiters[-1][2]
+              and delimiters[-1][1]
               and is_identifier(token)):
             field = [value for value, _ in tokens[index:index + 4]]
             if len(field) == 4 and field[1:3] == [':', token] and field[3] in (',', '}'):
@@ -259,6 +258,24 @@ class ClippySuppressions(unittest.TestCase):
         self.assertEqual(population, 1)
         self.assertEqual(offenders, ['crates/sample/src/lib.rs:1'])
 
+    def test_struct_literal_in_expression_macro_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'crates/agents/src/microvm/backend.rs'
+            source.parent.mkdir(parents=True)
+            source.write_text(
+                'let devices = vec![\n'
+                '    Device::Share { host_path: host_path, guest_tag: SHARE_TAG },\n'
+                '];\n'
+                'let other = make_record!(Device::Share { host_path: host_path });\n'
+            )
+            population, offenders = redundant_fields(root)
+        self.assertEqual(population, 1)
+        self.assertEqual(offenders, [
+            'crates/agents/src/microvm/backend.rs:2',
+            'crates/agents/src/microvm/backend.rs:4',
+        ])
+
     def test_brace_character_literal_does_not_close_struct_initializer(self):
         source = "let record = Foo { brace: '}', value: value };"
         self.assertGreater(len(rust_tokens(source)), 0)
@@ -288,7 +305,6 @@ class ClippySuppressions(unittest.TestCase):
             'doc comment': '/// Foo { value: value }\nlet record = Foo { value: value };',
             'block comment': '/* Foo { value: value } */ let record = Foo { value: value };',
             'nested block comment': '/* /* } */ */ let record = Foo { value: value };',
-            'macro invocation': 'make_record!(Foo { value: value }); let record = Foo { value: value };',
         }
         self.assertGreater(len(fixtures), 0)
         for name, source in fixtures.items():
@@ -302,7 +318,7 @@ class ClippySuppressions(unittest.TestCase):
             'unit struct': 'let record = Foo;',
             'enum tuple variant': 'let record = Kind::Tuple(value);',
             'enum unit variant': 'let record = Kind::Unit;',
-            'macro invocation': 'make_record!(Foo { value: value });',
+            'macro token tree': 'make_record! { value: value }',
             'doc comment': '/// Foo { value: value }\nlet record = Foo;',
             'block comment': '/* Foo { value: value } */ let record = Foo;',
             'raw string': 'let text = r#"Foo { value: value }"#;',
@@ -345,7 +361,7 @@ class ClippySuppressions(unittest.TestCase):
         self.assertGreater(len(rust_tokens(source)), 0)
         self.assertEqual(redundant_field_lines(source), [2, 3])
 
-    def test_macro_tokens_are_not_struct_initializers(self):
+    def test_macro_arguments_scan_struct_initializers(self):
         source = (
             'impl ReadResult {\n'
             '    result_accessors!(into_range => Range: Range);\n'
@@ -354,7 +370,7 @@ class ClippySuppressions(unittest.TestCase):
             'let record = Record { value: value };\n'
         )
         self.assertGreater(len(rust_tokens(source)), 0)
-        self.assertEqual(redundant_field_lines(source), [5])
+        self.assertEqual(redundant_field_lines(source), [3, 5])
 
     def test_redundant_field_population_deduplicates_tauri_sources(self):
         with tempfile.TemporaryDirectory() as directory:

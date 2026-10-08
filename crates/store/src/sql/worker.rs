@@ -23,7 +23,7 @@ use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::secure_fs::{
-    create_private_directory, create_private_staging_file, restrict_existing_file,
+    create_private_directory, create_private_staging_file, restrict_existing_sqlite_file,
 };
 use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::bus::{
@@ -359,7 +359,7 @@ pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
                 return Err(sql_err(PEER_MIGRATION_OPERATION, SQL_DATABASE_SUBJECT)(error));
             }
         }
-        restrict_existing_file(&path)?;
+        restrict_existing_sqlite_file(&path)?;
         let mut connection = establish(&path)?;
         restrict_sidecars(&path)?;
         require_current_migrations(&mut connection)?;

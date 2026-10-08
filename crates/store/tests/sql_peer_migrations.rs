@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use diesel::connection::SimpleConnection;
 use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
@@ -14,6 +16,28 @@ const MIGRATION_LOCK_SUFFIX: &str = "-migration.lock";
 const CHILD_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 const CHILD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 const FUTURE_MIGRATION_VERSION: &str = "99999999999999";
+#[cfg(unix)]
+const WAL_READER_ROOT: &str = "NGG_SQL_WAL_READER_ROOT";
+#[cfg(unix)]
+const WAL_READER_ROWS: i64 = 1;
+#[cfg(unix)]
+const WAL_CHECKPOINT_BUSY: i32 = 1;
+#[cfg(unix)]
+const WAL_UPDATED_AT_DELTA: i64 = 1;
+
+#[cfg(unix)]
+#[derive(QueryableByName)]
+struct WalCheckpointRow {
+    #[diesel(sql_type = diesel::sql_types::Integer)]
+    busy: i32,
+}
+
+#[cfg(unix)]
+#[derive(QueryableByName)]
+struct WalReaderRows {
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    count: i64,
+}
 
 diesel::table! {
     #[sql_name = "__diesel_schema_migrations"]
@@ -56,6 +80,51 @@ fn a_second_peer_opens_the_database_created_by_the_first() {
     assert!(sql_database_path(directory.path()).is_file());
     drop(second);
     drop(first);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn opening_a_peer_keeps_an_existing_wal_reader_lock() {
+    if let Some(root) = std::env::var_os(WAL_READER_ROOT) {
+        let path = sql_database_path(std::path::Path::new(&root));
+        let rendered = path.to_str().expect("database path is utf-8");
+        let mut connection = SqliteConnection::establish(rendered).expect("checkpoint connection");
+        let checkpoint: WalCheckpointRow = diesel::sql_query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .get_result(&mut connection)
+            .expect("checkpoint status");
+        assert_eq!(checkpoint.busy, WAL_CHECKPOINT_BUSY);
+        return;
+    }
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let gui = open_app_sql_store(directory.path()).expect("GUI store");
+    gui.upsert_repository(crate::sql_support::repository()).await.expect("repository written");
+    let path = sql_database_path(directory.path());
+    let rendered = path.to_str().expect("database path is utf-8");
+    let mut reader = SqliteConnection::establish(rendered).expect("WAL reader");
+    reader.batch_execute("BEGIN").expect("read transaction");
+    let rows: WalReaderRows = diesel::sql_query("SELECT COUNT(*) AS count FROM repositories")
+        .get_result(&mut reader)
+        .expect("repository snapshot");
+    assert_eq!(rows.count, WAL_READER_ROWS);
+    let mut updated = crate::sql_support::repository();
+    updated.last_opened_at += WAL_UPDATED_AT_DELTA;
+    gui.upsert_repository(updated).await.expect("updated repository written");
+    let peer = open_peer_sql_store(directory.path()).expect("peer store");
+    drop(peer);
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .arg("sql_peer_migrations::opening_a_peer_keeps_an_existing_wal_reader_lock")
+        .arg("--exact")
+        .env(WAL_READER_ROOT, directory.path())
+        .output()
+        .expect("checkpoint child");
+    assert!(
+        output.status.success(),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    reader.batch_execute("ROLLBACK").expect("reader completed");
 }
 
 #[test]

@@ -10,7 +10,10 @@ use diesel::sql_types::{BigInt, Text};
 use gitvane_cli::Cli;
 use serde_json::{Value, json};
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId};
-use shared_types::agent_bus::{BusMessageKind, BusPrincipalId, BusThreadId, SendBusMessageRequest};
+use shared_types::agent_bus::{
+    BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, DeliveryState,
+    SendBusMessageRequest,
+};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
     RunGroupId, RunKind, RunState, WorktreeDisposition,
@@ -57,6 +60,7 @@ const SCOPED_RUN_SECOND_KEY: &str = "scoped-bus-second-key";
 const SCOPED_RUN_TIMESTAMP: i64 = 1;
 const SCOPED_RUN_MAILBOX_CAP: i64 = 50;
 const SCOPED_RUN_PAGE_LIMIT: usize = 1;
+const SCOPED_RUN_START_CURSOR: i64 = 0;
 const STALE_GENERATION_DELTA: u64 = 1;
 const ESCAPED_BODY_CHARACTERS: usize = 400_000;
 const CROSS_PROCESS_THREAD: &str = "cross-process-thread";
@@ -75,6 +79,7 @@ const CROSS_PROCESS_SIGNAL_CAPACITY: usize = 4;
 const CROSS_PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const CROSS_PROCESS_SETTLE_INTERVAL: Duration = Duration::from_secs(2);
 const WAKE_DEADLINE: Duration = Duration::from_secs(15);
+const MAILBOX_REVISION_STEP: i64 = 1;
 
 struct DoorbellGuest {
     run_id: AgentRunId,
@@ -537,6 +542,19 @@ async fn run_bus_held_page_and_release_preserve_authorization_and_invalid_refere
     })
     .await
     .expect("second held run delivery");
+    let gui_held = bus
+        .held_run_page(
+            AgentRunId::from_bytes([SCOPED_RUN_SEED; 16]),
+            BusPageRequest {
+                recipient: BusPrincipalId(run_id_text.clone()),
+                after_seq: SCOPED_RUN_START_CURSOR,
+                limit: SCOPED_RUN_PAGE_LIMIT as u32,
+            },
+        )
+        .await
+        .expect("GUI held page");
+    assert_eq!(gui_held.rows.len(), SCOPED_RUN_PAGE_LIMIT);
+    assert_eq!(gui_held.rows[0].state, DeliveryState::Held);
     let held = scoped_json_success(
         &root,
         &repository.path,
@@ -544,6 +562,7 @@ async fn run_bus_held_page_and_release_preserve_authorization_and_invalid_refere
         "agent.bus.held",
     );
     let second_delivery = held["rows"][0]["id"].as_str().expect("second held delivery");
+    assert_eq!(second_delivery, gui_held.rows[0].id.0);
     let human = invoke_scoped(
         &root,
         &repository.path,
@@ -787,6 +806,7 @@ async fn gv_process_mailbox_mode_and_send_wake_live_gui_run_services_recipient()
     let mailbox =
         mailboxes.iter().find(|mailbox| mailbox.principal_id == recipient).expect("run mailbox");
     assert_eq!(mailbox.mode, shared_types::agent_bus::MailboxMode::Hold);
+    let held_store_revision = mailbox.revision;
     let accepted = scoped_json_success(
         &root,
         &repository.path,
@@ -794,6 +814,15 @@ async fn gv_process_mailbox_mode_and_send_wake_live_gui_run_services_recipient()
         "agent.bus.mailbox-mode",
     );
     assert_eq!(accepted, "accept");
+    let accepted_store_revision = gui
+        .run_mailbox_revisions(&recipient)
+        .await
+        .expect("accepted durable revision")
+        .into_iter()
+        .find(|mailbox| mailbox.principal_id == recipient.0)
+        .expect("run mailbox revision")
+        .revision;
+    assert_eq!(accepted_store_revision, held_store_revision + MAILBOX_REVISION_STEP);
     let accepted_revision = tokio::time::timeout(WAKE_DEADLINE, received.recv())
         .await
         .expect("accepted mailbox deadline")

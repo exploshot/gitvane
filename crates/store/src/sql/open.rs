@@ -4,7 +4,10 @@ use diesel::prelude::*;
 use shared_errors::Result;
 use shared_errors::{AgentBusRejection, Error};
 
-use crate::secure_fs::{create_private_file, restrict_existing_file, restrict_optional_file};
+use crate::secure_fs::{
+    create_private_file, create_private_sqlite_file, restrict_existing_sqlite_file,
+    restrict_optional_sqlite_file,
+};
 use crate::sql::connection::establish;
 #[cfg(unix)]
 use crate::sql::error::sql_err;
@@ -60,9 +63,9 @@ pub fn open_migrated(path: &Path) -> Result<SqliteConnection> {
 }
 
 pub(crate) fn open_migrated_unlocked(path: &Path) -> Result<SqliteConnection> {
-    create_private_file(path)?;
+    create_private_sqlite_file(path)?;
     let mut connection = establish(path)?;
-    restrict_existing_file(path)?;
+    restrict_existing_sqlite_file(path)?;
     restrict_sidecars(path)?;
     apply_migrations(&mut connection)?;
     restrict_sidecars(path)?;
@@ -99,8 +102,8 @@ pub(crate) fn with_migration_lock<T>(_: &Path, _work: impl FnOnce() -> Result<T>
 }
 
 pub(crate) fn restrict_sidecars(path: &Path) -> Result<()> {
-    restrict_optional_file(&sidecar_path(path, WAL_SIDECAR_SUFFIX))?;
-    restrict_optional_file(&sidecar_path(path, SHM_SIDECAR_SUFFIX))
+    restrict_optional_sqlite_file(&sidecar_path(path, WAL_SIDECAR_SUFFIX))?;
+    restrict_optional_sqlite_file(&sidecar_path(path, SHM_SIDECAR_SUFFIX))
 }
 
 pub fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {

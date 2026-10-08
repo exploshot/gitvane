@@ -312,8 +312,8 @@ pub enum Command {
     },
     #[command(about = CHECKOUT_ABOUT)]
     Checkout {
-        #[arg(help = "Branch or revision to check out", value_parser = crate::parse_text)]
-        revision: String,
+        #[command(flatten)]
+        args: checkout::CheckoutArgs,
     },
     #[command(about = TAG_ABOUT)]
     Tag {
@@ -643,7 +643,7 @@ async fn dispatch(
         Command::RemoteHost { command } => remote_host::run(command, global).await,
         Command::Clone { command } => clone::run(command, global).await,
         Command::Branch { command } => branch::run(command, target).await,
-        Command::Checkout { revision } => checkout::run(target, revision).await,
+        Command::Checkout { args } => checkout::run(target, args).await,
         Command::Tag { command } => tag::run(command, target).await,
         Command::Stash { command } => stash::run(command, target).await,
         Command::Stage { args, force } => stage::stage(args, force, target).await,

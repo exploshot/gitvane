@@ -2280,6 +2280,29 @@ fn false_flag_does_not_conflict_with_a_commit_selector() {
 }
 
 #[test]
+fn checkout_mcp_schema_and_tool_support_exact_commit_selection() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 96, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let checkout = tools.iter().find(|tool| tool["name"] == "checkout").unwrap();
+    let oid = fixture.head.to_string();
+    assert!(schema_accepts(&checkout["inputSchema"], &json!({"revision": "HEAD"})));
+    assert!(schema_accepts(&checkout["inputSchema"], &json!({"commit": oid})));
+    assert!(!schema_accepts(&checkout["inputSchema"], &json!({})));
+    assert!(!schema_accepts(&checkout["inputSchema"], &json!({"revision": "HEAD", "commit": oid})));
+
+    let reply = call_tool(&mut server, 97, "checkout", json!({"commit": oid}));
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let result = &reply["result"]["structuredContent"];
+    assert_success(result, "checkout", "checkoutCommit");
+    assert_eq!(result["result"]["data"]["headOid"], oid);
+    assert!(result["result"]["data"]["branchName"].is_null());
+    assert!(fixture.repo.head_detached().unwrap());
+}
+
+#[test]
 fn branch_hygiene_mcp_input_exposes_and_forwards_ignored_opt_in() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

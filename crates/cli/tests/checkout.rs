@@ -152,3 +152,106 @@ fn checkout_over_conflicting_dirty_changes_is_refused_and_preserves_state() {
     assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), DIRTY_CONTENT.as_bytes());
     assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index_before);
 }
+
+#[test]
+fn checkout_commit_detaches_head_and_ignores_an_oid_shaped_branch() {
+    let fixture = common::repository();
+    let topic_oid = create_topic_branch(&fixture);
+    let target = fixture.head.to_string();
+    let topic = fixture.repo.find_commit(topic_oid).unwrap();
+    fixture.repo.branch(&target, &topic, false).unwrap();
+    checkout_topic(&fixture);
+
+    let (exit, reply) = json_in(&fixture.path, ["checkout", "--commit", &target]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "checkout", "checkoutCommit");
+    assert_eq!(reply["result"]["data"]["headOid"], target);
+    assert!(reply["result"]["data"]["branchName"].is_null());
+    assert!(reply["result"]["data"]["refusalReason"].is_null());
+    assert!(fixture.repo.head_detached().unwrap());
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
+    assert_eq!(
+        fixture.repo.find_branch(&target, git2::BranchType::Local).unwrap().get().target(),
+        Some(topic_oid)
+    );
+    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), INITIAL_CONTENT.as_bytes());
+}
+
+#[test]
+fn checkout_commit_detaches_current_head() {
+    let fixture = common::repository();
+    let target = fixture.head.to_string();
+
+    let (exit, reply) = json_in(&fixture.path, ["checkout", "--commit", &target]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "checkout", "checkoutCommit");
+    assert_eq!(reply["result"]["data"]["headOid"], target);
+    assert!(reply["result"]["data"]["branchName"].is_null());
+    assert!(fixture.repo.head_detached().unwrap());
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
+}
+
+fn assert_dirty_checkout_commit_refused(fixture: &Fixture) {
+    let head_before = fixture.repo.head().unwrap().target();
+    let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
+    let target = fixture.head.to_string();
+
+    let (exit, reply) = json_in(&fixture.path, ["checkout", "--commit", &target]);
+    assert_eq!(exit, 1);
+    assert_failure(&reply, "git", "internal");
+    assert_eq!(
+        reply["message"],
+        "git operation 'checkout_refused' failed: checkout requires a clean worktree"
+    );
+    assert_eq!(fixture.repo.head().unwrap().target(), head_before);
+    assert!(!fixture.repo.head_detached().unwrap());
+    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), DIRTY_CONTENT.as_bytes());
+    assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index_before);
+}
+
+#[test]
+fn checkout_commit_refuses_unstaged_tracked_changes() {
+    let fixture = common::repository();
+    create_topic_branch(&fixture);
+    checkout_topic(&fixture);
+    std::fs::write(fixture.path.join(TRACKED), DIRTY_CONTENT).unwrap();
+
+    assert_dirty_checkout_commit_refused(&fixture);
+}
+
+#[test]
+fn checkout_commit_refuses_staged_tracked_changes() {
+    let fixture = common::repository();
+    create_topic_branch(&fixture);
+    checkout_topic(&fixture);
+    std::fs::write(fixture.path.join(TRACKED), DIRTY_CONTENT).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(std::path::Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+
+    assert_dirty_checkout_commit_refused(&fixture);
+}
+
+#[test]
+fn checkout_commit_rejects_revisions_and_missing_commit_oids() {
+    let fixture = common::repository();
+    let (revision_exit, revision_reply) = json_in(&fixture.path, ["checkout", "--commit", "HEAD"]);
+    assert_eq!(revision_exit, 2);
+    assert_failure(&revision_reply, "validation", "invalid_input");
+    assert!(!fixture.repo.head_detached().unwrap());
+
+    let (missing_exit, missing_reply) = json_in(&fixture.path, ["checkout", "--commit"]);
+    assert_eq!(missing_exit, 2);
+    assert_failure(&missing_reply, "validation", "invalid_input");
+
+    let target = fixture.head.to_string();
+    let (mixed_exit, mixed_reply) =
+        json_in(&fixture.path, ["checkout", "HEAD", "--commit", &target]);
+    assert_eq!(mixed_exit, 2);
+    assert_failure(&mixed_reply, "validation", "invalid_input");
+
+    let (empty_exit, empty_reply) = json_in(&fixture.path, ["checkout"]);
+    assert_eq!(empty_exit, 2);
+    assert_failure(&empty_reply, "validation", "invalid_input");
+    assert!(!fixture.repo.head_detached().unwrap());
+}

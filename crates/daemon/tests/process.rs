@@ -1,12 +1,14 @@
 #![cfg(unix)]
 use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
+use futures_util::{SinkExt, StreamExt};
 use gitvane_cli::{Cli, commands, reply::Reply};
 use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, TransportLimits};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunRequest, BoundedText,
     IsolationClass, RunKind, RunState,
 };
+use shared_types::remote_codec::encode_hello;
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcResponse,
 };
@@ -17,6 +19,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use tokio::net::UnixStream;
+use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 use workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE;
 use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -964,6 +967,51 @@ async fn actual_daemon_reports_failed_connections_and_keeps_serving() {
     .await
     .unwrap();
     assert!(!socket.exists());
+}
+
+#[tokio::test]
+async fn daemon_sigterm_after_abrupt_websocket_disconnect_removes_socket() {
+    let root = setup();
+    let mut daemon = spawn(root.path());
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+    let socket_path = root.path().join("gitvane.sock");
+    let stream = UnixStream::connect(&socket_path).await.unwrap();
+    let mut request = "ws://localhost/gitvane".into_client_request().unwrap();
+    let token = TOKEN.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    request.headers_mut().insert("authorization", format!("Bearer {token}").parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::client_async(request, stream).await.unwrap();
+    socket
+        .send(Message::Text(String::from_utf8(encode_hello(&hello()).unwrap()).unwrap().into()))
+        .await
+        .unwrap();
+    tokio::time::timeout(DEADLINE, socket.next()).await.unwrap().unwrap().unwrap();
+    tokio::time::timeout(DEADLINE, socket.next()).await.unwrap().unwrap().unwrap();
+    drop(socket);
+    let pid = rustix::process::Pid::from_raw(daemon.0.id() as i32).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
+    let status = tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Some(status) = daemon.0.try_wait().unwrap() {
+                break status;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut stderr = String::new();
+    daemon.0.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+    assert_eq!(status.code(), Some(0), "{stderr}");
+    assert!(!socket_path.exists());
 }
 #[test]
 fn unsafe_token_modes_and_symlinks_are_refused_without_listening() {

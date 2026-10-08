@@ -420,7 +420,7 @@ async fn private_notes_publish_as_one_bulk_after_the_head_is_reverified() {
     let staged =
         lines.iter().filter(|line| line.starts_with(&format!("POST {DRAFT_NOTES_PATH} "))).count();
     assert_eq!(staged, 2);
-    assert!(lines[0].starts_with(&format!("GET {DRAFT_NOTES_PATH} ")));
+    assert!(lines[0].starts_with(&format!("GET {DRAFT_NOTES_PATH}?per_page=")));
     assert!(lines[3].starts_with("GET /git/api/v4/projects/42/merge_requests/7 "));
     assert!(lines[4].starts_with("GET /git/api/v4/projects/42/repository/branches/topic "));
     assert!(lines[5].starts_with(&format!("POST {DRAFT_NOTES_PATH}/bulk_publish ")));

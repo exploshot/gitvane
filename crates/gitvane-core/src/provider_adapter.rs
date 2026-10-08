@@ -66,7 +66,6 @@ const GITLAB_REVIEW_PAGE_REPEATED: &str = "GitLab diff pagination repeated a pag
 const GITLAB_REVIEW_PAGE_LIMIT: &str = "GitLab diff exceeds the review page limit";
 const GITLAB_REVIEW_BASE_MISSING: &str = "GitLab inline review requires the saved diff base";
 const MAX_GITLAB_REVIEW_FILE_PAGES: usize = 100;
-const RECONCILE_WINDOW_MARGIN_SECONDS: i64 = 10;
 const QUICK_ACTION_PREFIX: char = '/';
 const LINE_SEPARATOR: &str = "\n";
 
@@ -901,12 +900,11 @@ async fn reconcile_gitlab_review(
     }
     let ReviewSubmission { number, expected_head, verdict, body, comments, .. } = submission;
     let user = adapter.authenticated_user().await?;
-    let window_start = server_started_at.saturating_sub(RECONCILE_WINDOW_MARGIN_SECONDS);
     let mut authored: Vec<domain::ReviewComment> = adapter
         .authored_review_comments(repository, number, &user.username)
         .await?
         .into_iter()
-        .filter(|comment| comment.created_at.epoch_seconds() >= window_start)
+        .filter(|comment| comment.created_at.epoch_seconds() >= server_started_at)
         .collect();
     let reading = adapter.review_head_reading(repository, number).await?;
     let anchor_heads = [expected_head.as_str(), reading.tip.as_str()];

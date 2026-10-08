@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock, Weak};
+
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::provider::{
@@ -66,6 +69,11 @@ const GITLAB_DIFF_REFS_PENDING: &str = "GitLab has not refreshed the merge reque
 const GITLAB_DRAFT_NOTES_PENDING: &str = "the merge request has unpublished GitLab draft notes from this account; delete them on GitLab without publishing them, then submit again";
 const GITLAB_DRAFT_CLEANUP_FAILED: &str = "GitLab draft notes were staged but could not be discarded after the failure; nothing is published";
 const GITLAB_NO_DRAFT_NOTES: &str = "a GitLab review submission needs at least one note";
+const GITLAB_DRAFT_PAGE_LIMIT: &str = "GitLab draft notes exceed the page limit";
+
+type ReviewLockKey = (AccountScope, RemoteRepositoryId, u64);
+type ReviewLockRegistry = tokio::sync::Mutex<HashMap<ReviewLockKey, Weak<tokio::sync::Mutex<()>>>>;
+static REVIEW_LOCKS: OnceLock<ReviewLockRegistry> = OnceLock::new();
 
 const GUEST_ACCESS: u64 = 10;
 const REPORTER_ACCESS: u64 = 20;
@@ -612,8 +620,22 @@ impl GitlabAdapter {
     ) -> Result<Vec<u64>> {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?, "draft_notes".into()]);
-        let value = self.client.get(&borrow_path(&path)).await?;
-        wire::root_list(&value, "draft_notes")?.iter().map(|note| wire::count(note, "id")).collect()
+        let mut cursor = PageCursor::First;
+        let mut ids = Vec::new();
+        for _ in 0..MAX_GITLAB_REVIEW_NOTE_PAGES {
+            let page = self.client.page(&borrow_path(&path), &page_query(), cursor).await?;
+            ids.extend(
+                page.items
+                    .iter()
+                    .map(|note| wire::count(note, "id"))
+                    .collect::<Result<Vec<_>>>()?,
+            );
+            match page.cursor() {
+                Some(next) => cursor = next,
+                None => return Ok(ids),
+            }
+        }
+        Err(Error::Validation { reason: GITLAB_DRAFT_PAGE_LIMIT.to_owned() })
     }
 
     async fn discard_pending_draft_notes(
@@ -642,8 +664,7 @@ impl GitlabAdapter {
         Ok(())
     }
 
-    // see NGG-1643: all-or-nothing. Notes become visible only at bulk_publish,
-    // so any failure before it discards the pending drafts and posts nothing.
+    // see NGG-1643
     pub async fn publish_review_notes(
         &self,
         repository: &RepositoryIdentity,
@@ -654,6 +675,21 @@ impl GitlabAdapter {
         if notes.is_empty() {
             return Err(Error::Validation { reason: GITLAB_NO_DRAFT_NOTES.to_owned() });
         }
+        self.repository_path(repository)?;
+        let key = (self.scope().clone(), repository.remote_id().clone(), number);
+        let registry = REVIEW_LOCKS.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()));
+        let lock = {
+            let mut locks = registry.lock().await;
+            locks.retain(|_, lock| lock.strong_count() > 0);
+            if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+                lock
+            } else {
+                let lock = Arc::new(tokio::sync::Mutex::new(()));
+                locks.insert(key, Arc::downgrade(&lock));
+                lock
+            }
+        };
+        let _guard = lock.lock().await;
         if !self.pending_draft_note_ids(repository, number).await?.is_empty() {
             return Err(Error::Validation { reason: GITLAB_DRAFT_NOTES_PENDING.to_owned() });
         }

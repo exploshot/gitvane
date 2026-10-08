@@ -1,7 +1,9 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use tokio::sync::Notify;
 
 use providers::contract::{
     auth::{
@@ -53,6 +55,30 @@ const QUOTED_TITLE_NEXT_LINK: &str =
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
     requests: Mutex<Vec<Request>>,
+}
+
+struct PausedDraftReadTransport {
+    replies: Mutex<VecDeque<TransportResult>>,
+    requests: Mutex<Vec<Request>>,
+    pause_first_read: AtomicBool,
+    first_read_entered: Notify,
+    resume_first_read: Notify,
+}
+
+impl HttpTransport for PausedDraftReadTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            let pause = request.method() == Method::GET
+                && request.url().path().ends_with("/draft_notes")
+                && self.pause_first_read.swap(false, Ordering::SeqCst);
+            self.requests.lock().unwrap().push(request);
+            if pause {
+                self.first_read_entered.notify_one();
+                self.resume_first_read.notified().await;
+            }
+            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
+        })
+    }
 }
 
 impl ScriptedTransport {
@@ -187,7 +213,7 @@ fn instance(kind: ProviderKind, deployment: Deployment) -> ProviderInstance {
 fn account_scope(kind: ProviderKind, deployment: Deployment, account: &str) -> AccountScope {
     AccountScope::new(instance(kind, deployment), AccountId::new(account).unwrap())
 }
-fn client(scope: AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
+fn client<T: HttpTransport + 'static>(scope: AccountScope, transport: Arc<T>) -> ApiClient {
     let credential = BoundCredential::new(
         scope.clone(),
         scope.instance().origin().clone(),
@@ -2159,6 +2185,90 @@ async fn gitlab_failed_stage_deletes_the_pending_drafts_through_204_responses() 
     assert_eq!(deletions.len(), 1);
     assert!(deletions[0].url().path().ends_with("/draft_notes/5"));
     assert!(requests.iter().all(|request| !request.url().path().ends_with("bulk_publish")));
+}
+
+#[tokio::test]
+async fn gitlab_failed_stage_deletes_drafts_from_every_page_before_retry() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let draft_ids: Vec<u64> = (1..=25).collect();
+    assert!(draft_ids.len() > 20);
+    let mut first_page =
+        response(json!(draft_ids[..20].iter().map(|id| json!({"id": id})).collect::<Vec<_>>()))
+            .unwrap();
+    first_page.headers.insert(
+        "link",
+        HeaderValue::from_static(
+            "<https://gitlab.com/api/v4/projects/42/merge_requests/7/draft_notes?per_page=100&page=2>; rel=\"next\"",
+        ),
+    );
+    let mut replies = vec![
+        response(json!([])),
+        response(json!({"id": 1})),
+        response(same_project_gitlab_merge(scope.instance())),
+        response(gitlab_branch(BASE)),
+        Ok(first_page),
+        response(json!(draft_ids[20..].iter().map(|id| json!({"id": id})).collect::<Vec<_>>())),
+    ];
+    replies.extend(draft_ids.iter().map(|_| text_response(StatusCode::NO_CONTENT, "")));
+    let transport = ScriptedTransport::new(replies);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let refused = adapter
+        .publish_review_notes(&identity(&scope), 7, HEAD, vec![gitlab_renamed_inline_note()])
+        .await;
+    assert!(matches!(refused, Err(Error::Validation { .. })), "{refused:?}");
+    transport.assert_exhausted(6 + draft_ids.len());
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[5].url().query_pairs().find(|(key, _)| key == "page").unwrap().1, "2");
+    for (index, id) in draft_ids.iter().enumerate() {
+        let request = &requests[6 + index];
+        assert_eq!(request.method(), Method::DELETE);
+        assert!(request.url().path().ends_with(&format!("/draft_notes/{id}")));
+    }
+}
+
+#[tokio::test]
+async fn concurrent_gitlab_clients_serialize_draft_check_and_bulk_publication() {
+    const CONCURRENT_REVIEW_SETTLE: Duration = Duration::from_millis(25);
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let replies = [1, 2].into_iter().flat_map(|id| {
+        [
+            response(json!([])),
+            response(json!({"id": id})),
+            response(same_project_gitlab_merge(scope.instance())),
+            response(gitlab_branch(HEAD)),
+            text_response(StatusCode::NO_CONTENT, ""),
+        ]
+    });
+    let transport = Arc::new(PausedDraftReadTransport {
+        replies: Mutex::new(replies.collect()),
+        requests: Mutex::new(Vec::new()),
+        pause_first_read: AtomicBool::new(true),
+        first_read_entered: Notify::new(),
+        resume_first_read: Notify::new(),
+    });
+    let first = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let second = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let repository = identity(&scope);
+    let second_repository = repository.clone();
+    let first_submit = tokio::spawn(async move {
+        first.publish_review_notes(&repository, 7, HEAD, vec![gitlab_renamed_inline_note()]).await
+    });
+    transport.first_read_entered.notified().await;
+    let second_submit = tokio::spawn(async move {
+        second
+            .publish_review_notes(&second_repository, 7, HEAD, vec![gitlab_renamed_inline_note()])
+            .await
+    });
+    tokio::time::sleep(CONCURRENT_REVIEW_SETTLE).await;
+    assert_eq!(transport.requests.lock().unwrap().len(), 1);
+    transport.resume_first_read.notify_one();
+    assert!(matches!(first_submit.await.unwrap().unwrap(), WriteOutcome::Confirmed(())));
+    assert!(matches!(second_submit.await.unwrap().unwrap(), WriteOutcome::Confirmed(())));
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 10);
+    assert!(requests[4].url().path().ends_with("/bulk_publish"));
+    assert!(requests[5].url().path().ends_with("/draft_notes"));
+    assert!(transport.replies.lock().unwrap().is_empty());
 }
 
 #[test]

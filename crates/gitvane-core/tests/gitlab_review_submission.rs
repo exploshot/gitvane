@@ -755,10 +755,14 @@ mod reconcile_tests {
     }
 
     #[tokio::test]
-    async fn a_note_created_shortly_before_the_recorded_start_is_still_matched() {
+    async fn a_note_created_shortly_before_the_recorded_start_is_not_matched() {
         let fixture = fixture(
             ProviderKind::GitLab,
-            scripted(vec![inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)], HEAD, Vec::new()),
+            scripted(
+                vec![inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)],
+                HEAD,
+                vec![pending_drafts(0)],
+            ),
         );
         let presence = reconcile(
             &fixture,
@@ -766,7 +770,11 @@ mod reconcile_tests {
             Some(CREATED_EPOCH_SECONDS + WITHIN_MARGIN_SECONDS),
         )
         .await;
-        assert_eq!(presence, ReviewPresence::Posted { expected: 1 });
+        assert_eq!(presence, ReviewPresence::NotPosted { expected: 1 });
+        assert_requested(
+            &fixture,
+            &[USER_PATH, DISCUSSIONS_PATH, MERGE_REQUEST_PATH, BRANCH_PATH, DRAFT_NOTES_PATH],
+        );
     }
 
     #[tokio::test]

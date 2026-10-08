@@ -2119,6 +2119,7 @@ dependencies = [
  "shared-types",
  "specta",
  "store",
+ "syn 2.0.119",
  "tempfile",
  "tokio",
  "url",

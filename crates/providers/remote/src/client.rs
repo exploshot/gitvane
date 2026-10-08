@@ -323,6 +323,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "the session driver records its loss limit")]
 async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'static>(
     mut socket: Socket,
     mut commands: mpsc::Receiver<Command<P, R>>,

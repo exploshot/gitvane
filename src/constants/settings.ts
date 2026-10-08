@@ -75,6 +75,8 @@ export const SETTINGS_COPY = {
   restoreSessionHint: 'Reopens the tabs that were open when GitVane last closed.',
   densityLabel: 'Interface density',
   densityHint: 'Adjusts the shell, tab strip, navigation rail and settings row spacing.',
+  themeLabel: 'Color theme',
+  themeHint: 'Choose a light or dark appearance, or follow your system preference.',
   keyboardHint: 'Every shortcut GitVane currently binds. Custom shortcuts are coming soon.',
   sessionPersistenceFailed: 'The workspace session is not being kept up to date',
   sessionReadFailed: 'Could not read the saved session for Settings',
@@ -101,6 +103,14 @@ export const SETTINGS_TOAST_KEYS = {
   session: 'settings-session',
   sessionRead: 'settings-session-read',
 } as const
+
+export const THEME_DOCUMENT_ATTRIBUTE = 'gcTheme'
+export const THEME_PREFERENCE_DOCUMENT_ATTRIBUTE = 'gcThemePreference'
+export const THEME_OPTIONS = [
+  { value: 'system', label: 'System' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+] as const
 
 export const DENSITY_OPTIONS = [
   { value: 'comfortable', label: 'Comfortable' },
@@ -147,6 +157,7 @@ export const SETTINGS_DETAIL_COPY = {
     : count === SESSION_TAB_COUNT_NONE ? 'No tabs will be restored on the next launch.' : `${count} tabs will be restored on the next launch.`,
   sessionOffEffect: 'The next launch will start without reopening the saved workspace.',
   density: 'Current density', densityEffect: 'Applied to the shell, tabs, navigation and settings.',
+  theme: 'Current theme', themeEffect: 'Applied across the entire interface.',
   shortcuts: 'Available shortcuts', keyboardEffect: 'Coming soon: custom shortcuts.',
   storeRecords: 'Durable records', application: 'This installation',
   telemetry: 'Runtime data unavailable', telemetryReason: 'This section has no connected telemetry source yet.',

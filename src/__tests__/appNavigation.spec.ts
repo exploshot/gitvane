@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 const commands = vi.hoisted(() => ({
-  getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } } }),
+  getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system' } } }),
   saveAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
   getWorkspaceSession: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
   saveWorkspaceSession: vi.fn().mockResolvedValue({ status: 'ok', data: null }),

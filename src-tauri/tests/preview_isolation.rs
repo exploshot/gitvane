@@ -4,9 +4,13 @@ use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, clamp_preview_bounds,
     preview_adapter_navigation_payload, preview_focus_script, preview_navigation_allowed,
-    preview_session_is_live, preview_session_key,
+    preview_session_is_live, preview_session_key, receive_preview_adapter_navigation,
 };
-use shared_types::preview::{PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession};
+use shared_types::preview::{
+    PREVIEW_ADAPTER_PROTOCOL_VERSION, PREVIEW_OID_BYTES, PreviewAdapterStatus, PreviewConnection,
+    PreviewIdentity, PreviewPhase, PreviewSession,
+};
+use workspace_runtime::preview_adapter::PreviewAdapterState;
 
 const CAPABILITY_DIRECTORY: &str = "capabilities";
 const CAPABILITY_FILE_COUNT: usize = 2;
@@ -172,6 +176,15 @@ fn preview_session_key_refuses_stale_generation_and_missing_endpoint() {
 
 #[test]
 fn preview_adapter_navigation_channel_accepts_only_bounded_messages() {
+    let source = include_str!("../src/preview_commands.rs");
+    let callback = source
+        .split_once(".on_navigation(move |url| {")
+        .expect("adapter navigation callback")
+        .1
+        .split_once(".on_new_window")
+        .expect("adapter navigation boundary")
+        .0;
+    assert!(callback.contains("receive_preview_adapter_navigation("));
     let valid: tauri::Url =
         "gitvane-preview-adapter://message/?payload=%7B%22kind%22%3A%22handshake%22%7D"
             .parse()
@@ -196,6 +209,50 @@ fn preview_adapter_navigation_channel_accepts_only_bounded_messages() {
     );
     let url: tauri::Url = oversized.parse().expect("oversized URL");
     assert_eq!(preview_adapter_navigation_payload(&url), None);
+
+    let root = tempfile::tempdir().expect("adapter root");
+    fs::create_dir(root.path().join("src")).expect("source directory");
+    fs::write(root.path().join("src/App.vue"), "component").expect("source file");
+    let mut adapter = PreviewAdapterState::new(root.path().to_path_buf());
+    let session_id = "preview-session";
+    let revision = "a".repeat(PREVIEW_OID_BYTES);
+    let message = |value: serde_json::Value| {
+        serde_json::json!({"sessionId": session_id, "revision": revision, "message": value})
+            .to_string()
+    };
+    for rejected in [
+        url,
+        "gitvane-preview-adapter://message/?payload=%7B"
+            .parse::<tauri::Url>()
+            .expect("malformed channel payload"),
+    ] {
+        adapter
+            .accept_raw(
+                &message(serde_json::json!({"kind":"handshake", "value":{
+                    "protocolVersion":PREVIEW_ADAPTER_PROTOCOL_VERSION,"adapterName":"test-adapter","adapterVersion":"1.0",
+                    "buildMode":"developmentClient","capabilities":["sourceMapping","focus"]
+                }})),
+                session_id,
+                &revision,
+            )
+            .expect("adapter handshake");
+        adapter
+            .accept_raw(
+                &message(serde_json::json!({"kind":"mounted", "value":{
+                    "instanceId":"first","source":{"path":"src/App.vue","line":3,"column":2,
+                    "evidence":"compilerSourceMap"},"rootId":null
+                }})),
+                session_id,
+                &revision,
+            )
+            .expect("mounted instance");
+        assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Available);
+        assert_eq!(adapter.snapshot().instances.len(), 1);
+        receive_preview_adapter_navigation(&mut adapter, &rejected, session_id, &revision);
+        assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Error);
+        assert_eq!(adapter.snapshot().instances.len(), 0);
+        assert!(!adapter.can_focus("first"));
+    }
 }
 
 #[test]

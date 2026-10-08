@@ -115,6 +115,20 @@ pub fn preview_adapter_navigation_payload(url: &tauri::Url) -> Option<String> {
     Some(payload.into_owned())
 }
 
+pub fn receive_preview_adapter_navigation(
+    adapter: &mut PreviewAdapterState,
+    url: &tauri::Url,
+    session_id: &str,
+    revision: &str,
+) {
+    match preview_adapter_navigation_payload(url) {
+        Some(payload) => {
+            let _ = adapter.accept_raw(&payload, session_id, revision);
+        }
+        None => adapter.invalidate(),
+    }
+}
+
 pub fn preview_focus_script(instance_id: String) -> Result<String, IpcError> {
     let command = serde_json::to_string(&PreviewAdapterHostCommand::Focus { instance_id })
         .map_err(|_| failed())?;
@@ -384,11 +398,14 @@ pub async fn open_preview_webview(
         .initialization_script(bridge)
         .on_navigation(move |url| {
             if url.scheme() == PREVIEW_ADAPTER_SCHEME {
-                if let Some(payload) = preview_adapter_navigation_payload(url) {
-                    if matches!(live_endpoint(&navigation_key, &navigation_service), Ok(current) if current == navigation_origin) {
-                        if let Ok(mut state) = adapter_receiver.lock() {
-                            let _ = state.accept_raw(&payload, &adapter_session_id, &navigation_key.identity.revision);
-                        }
+                if matches!(live_endpoint(&navigation_key, &navigation_service), Ok(current) if current == navigation_origin) {
+                    if let Ok(mut state) = adapter_receiver.lock() {
+                        receive_preview_adapter_navigation(
+                            &mut state,
+                            url,
+                            &adapter_session_id,
+                            &navigation_key.identity.revision,
+                        );
                     }
                 }
                 return false;

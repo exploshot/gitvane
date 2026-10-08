@@ -241,6 +241,27 @@ describe('GcPreviewPanel', () => {
     expect(browser.focusPreviewInstance).toHaveBeenCalledWith(expect.any(String), 'first')
   })
 
+  it('clears mapped instances and focus when the child viewport fails', async () => {
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'test-adapter',
+      adapterVersion: '1.0', buildMode: 'developmentClient', capabilities: ['sourceMapping', 'focus'],
+      instances: [{ instanceId: 'first', source: { path: 'src/App.vue', line: 3, column: 2,
+        evidence: 'compilerSourceMap' }, rootId: null }], routeCandidates: [] })
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain('src/App.vue:3:2')
+    browser.setPreviewViewport.mockRejectedValueOnce(new Error('child unavailable'))
+    await wrapper.get('select').setValue('mobile')
+    await new Promise(resolve => setTimeout(resolve, PREVIEW_VIEWPORT_THROTTLE_MS + 1))
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnavailable)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain('src/App.vue:3:2')
+    expect(wrapper.find(`button[aria-label="${PREVIEW_COPY.adapterFocus}: first"]`).exists()).toBe(false)
+    expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeDefined()
+    expect(browser.closePreviewWebview).toHaveBeenCalledTimes(1)
+  })
+
   it('shows unsupported production mode and does not offer focus', async () => {
     runningSession()
     measuredSurface()

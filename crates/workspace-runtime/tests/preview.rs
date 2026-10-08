@@ -137,6 +137,48 @@ fn preview_adapter_tracks_multiple_mounts_unmounts_and_reuse() {
         )
         .expect("new handshake");
     assert!(state.accept_raw(&reused, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err());
+
+    let missing = root.path().join("missing-snapshot");
+    let mut missing_state = PreviewAdapterState::new(missing);
+    assert_eq!(missing_state.snapshot().status, PreviewAdapterStatus::Unavailable);
+    let mut file_state = PreviewAdapterState::new(root.path().join("src/App.vue"));
+    assert_eq!(file_state.snapshot().status, PreviewAdapterStatus::Unavailable);
+
+    state
+        .accept_raw(
+            &adapter_handshake(&["sourceMapping", "focus"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("handshake before root loss");
+    state
+        .accept_raw(
+            &adapter_wire(serde_json::json!({"kind":"mounted", "value":adapter_instance("first", "src/App.vue")})),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("mount before root loss");
+    assert_eq!(state.snapshot().instances.len(), 1);
+    let moved = tempfile::tempdir().expect("moved snapshot parent");
+    std::fs::rename(root.path(), moved.path().join("original")).expect("move snapshot root away");
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
+    assert_eq!(state.snapshot().instances.len(), 0);
+    assert!(!state.can_focus("first"));
+    assert!(matches!(
+        state.accept_raw(&reused, ADAPTER_SESSION_ID, ADAPTER_REVISION),
+        Err(shared_errors::Error::RepositoryPathUnavailable { .. })
+    ));
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
+    std::fs::create_dir(root.path()).expect("replacement snapshot root");
+    assert!(matches!(
+        state.accept_raw(
+            &adapter_handshake(&["sourceMapping"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        ),
+        Err(shared_errors::Error::RepositoryPathUnavailable { .. })
+    ));
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
 }
 
 #[test]

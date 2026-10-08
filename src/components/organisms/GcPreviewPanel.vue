@@ -28,16 +28,6 @@ const surface = ref<HTMLElement | null>(null)
 const browserReady = ref(false)
 const browserUnavailable = ref(false)
 const adapter = ref<PreviewAdapterSnapshot | null>(null)
-const adapterMessage = computed(() => {
-  if (!browserReady.value || adapter.value === null) return copy.adapterUnavailable
-  switch (adapter.value?.status) {
-    case 'available': return copy.adapterReady(adapter.value.adapterName ?? '', adapter.value.adapterVersion ?? '')
-    case 'unsupported': return copy.adapterUnsupported
-    case 'error': return copy.adapterError
-    case 'unavailable': return copy.adapterUnavailable
-    default: return copy.adapterAbsent
-  }
-})
 const logs = computed(() => {
   const bytes = state.value?.session?.logs
   if (bytes === undefined) return ''
@@ -81,6 +71,29 @@ let waitingForBounds = false
 let panelClosing = false
 let dragX: number | null = null
 let dragWidth = 0
+const visibleAdapter = computed(() => browserReady.value && attachedSessionId === sessionId.value ? adapter.value : null)
+const adapterMessage = computed(() => {
+  if (visibleAdapter.value === null) return copy.adapterUnavailable
+  switch (visibleAdapter.value.status) {
+    case 'available': return copy.adapterReady(visibleAdapter.value.adapterName ?? '', visibleAdapter.value.adapterVersion ?? '')
+    case 'unsupported': return copy.adapterUnsupported
+    case 'error': return copy.adapterError
+    case 'unavailable': return copy.adapterUnavailable
+    default: return copy.adapterAbsent
+  }
+})
+
+function loseBrowser(id: string): void {
+  if (sessionId.value !== id) return
+  browserReady.value = false
+  browserUnavailable.value = true
+  adapter.value = null
+  if (attachedSessionId === id) {
+    attachedSessionId = null
+    void closePreviewWebview(id).catch(() => undefined)
+  }
+  void store.refresh(props.tabId)
+}
 
 function surfaceBounds(): PreviewBounds | null {
   const rectangle = surface.value?.getBoundingClientRect()
@@ -95,21 +108,18 @@ function surfaceBounds(): PreviewBounds | null {
 
 async function updateViewport(id: string): Promise<boolean> {
   const bounds = surfaceBounds()
-  if (bounds === null) { waitingForBounds = true; browserUnavailable.value = true; return false }
+  if (bounds === null) {
+    waitingForBounds = true
+    if (attachedSessionId === id) loseBrowser(id)
+    else browserUnavailable.value = true
+    return false
+  }
   waitingForBounds = false
   try {
     await setPreviewViewport(id, bounds)
     return true
   } catch {
-    if (sessionId.value === id) {
-      browserReady.value = false
-      browserUnavailable.value = true
-      void store.refresh(props.tabId)
-      if (attachedSessionId === id) {
-        attachedSessionId = null
-        void closePreviewWebview(id).catch(() => undefined)
-      }
-    }
+    loseBrowser(id)
     return false
   }
 }
@@ -130,8 +140,7 @@ async function attachBrowser(id: string, epoch: number): Promise<void> {
     void refreshAdapter(id)
   } catch {
     if (epoch === browserEpoch) {
-      browserUnavailable.value = true
-      void store.refresh(props.tabId)
+      loseBrowser(id)
     }
   }
 }
@@ -140,7 +149,7 @@ async function refreshAdapter(id: string): Promise<void> {
   if (attachedSessionId !== id || sessionId.value !== id || !browserReady.value) return
   try {
     const next = await getPreviewAdapter(id)
-    if (attachedSessionId === id && sessionId.value === id) adapter.value = next
+    if (attachedSessionId === id && sessionId.value === id && browserReady.value) adapter.value = next
   } catch {
     if (attachedSessionId === id && sessionId.value === id) adapter.value = null
   }
@@ -221,6 +230,8 @@ poll = setInterval(() => {
 }, PREVIEW_POLL_MS)
 onUnmounted(() => {
   ++browserEpoch
+  browserReady.value = false
+  adapter.value = null
   if (poll !== undefined) clearInterval(poll)
   if (viewportTimer !== undefined) clearTimeout(viewportTimer)
   observer?.disconnect()
@@ -231,6 +242,8 @@ onUnmounted(() => {
 async function closePanel(): Promise<void> {
   panelClosing = true
   ++browserEpoch
+  browserReady.value = false
+  adapter.value = null
   const id = attachedSessionId ?? sessionId.value
   attachedSessionId = null
   if (id !== null) {
@@ -251,11 +264,7 @@ function navigate(direction: PreviewNavigation): void {
   const id = attachedSessionId
   if (id === null || sessionId.value !== id) return
   void navigatePreview(id, direction).catch(() => {
-    if (sessionId.value === id) {
-      browserReady.value = false
-      browserUnavailable.value = true
-      void store.refresh(props.tabId)
-    }
+    loseBrowser(id)
   })
 }
 
@@ -310,24 +319,24 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <h3>{{ copy.adapter }}</h3>
       <p>{{ copy.adapterProtocol(PREVIEW_ADAPTER_PROTOCOL_VERSION) }}</p>
       <p>{{ adapterMessage }}</p>
-      <p v-if="adapter?.adapterName && adapter.adapterVersion && adapter.status !== 'available'">{{ copy.adapterReady(adapter.adapterName, adapter.adapterVersion) }}</p>
-      <p v-if="adapter?.buildMode === 'developmentSsrHydrated'">{{ copy.adapterSsr }}</p>
-      <p v-if="adapter?.buildMode === 'productionNoMetadata'">{{ copy.adapterProduction }}</p>
-      <template v-if="adapter?.status === 'available'">
-        <p v-if="!adapter.capabilities.includes('focus')">{{ copy.adapterNoFocus }}</p>
-        <p v-if="adapter.instances.length === 0">{{ copy.adapterEmpty }}</p>
+      <p v-if="visibleAdapter?.adapterName && visibleAdapter.adapterVersion && visibleAdapter.status !== 'available'">{{ copy.adapterReady(visibleAdapter.adapterName, visibleAdapter.adapterVersion) }}</p>
+      <p v-if="visibleAdapter?.buildMode === 'developmentSsrHydrated'">{{ copy.adapterSsr }}</p>
+      <p v-if="visibleAdapter?.buildMode === 'productionNoMetadata'">{{ copy.adapterProduction }}</p>
+      <template v-if="visibleAdapter?.status === 'available'">
+        <p v-if="!visibleAdapter.capabilities.includes('focus')">{{ copy.adapterNoFocus }}</p>
+        <p v-if="visibleAdapter.instances.length === 0">{{ copy.adapterEmpty }}</p>
         <ul v-else>
-          <li v-for="instance in adapter.instances" :key="instance.instanceId">
+          <li v-for="instance in visibleAdapter.instances" :key="instance.instanceId">
             <code>{{ copy.adapterSource(instance.source.path, instance.source.line, instance.source.column) }}</code>
             <span>{{ instance.instanceId }}</span>
-            <GcButton v-if="adapter.capabilities.includes('focus')" :aria-label="`${copy.adapterFocus}: ${instance.instanceId}`"
+            <GcButton v-if="visibleAdapter.capabilities.includes('focus')" :aria-label="`${copy.adapterFocus}: ${instance.instanceId}`"
               @click="focusInstance(instance.instanceId)">{{ copy.adapterFocus }}</GcButton>
           </li>
         </ul>
-        <div v-if="adapter.routeCandidates.length > 0">
+        <div v-if="visibleAdapter.routeCandidates.length > 0">
           <h4>{{ copy.adapterRoutes }}</h4>
           <p>{{ copy.adapterRoutesHint }}</p>
-          <ul><li v-for="candidate in adapter.routeCandidates" :key="candidate.route"><code>{{ candidate.route }}</code></li></ul>
+          <ul><li v-for="candidate in visibleAdapter.routeCandidates" :key="candidate.route"><code>{{ candidate.route }}</code></li></ul>
         </div>
       </template>
     </section>

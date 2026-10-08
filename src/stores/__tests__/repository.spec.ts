@@ -71,8 +71,7 @@ describe('useRepositoryStore', () => {
     expect(tasks.tasks.some(item => item.id === task?.id)).toBe(true)
     finishGraph({ status: 'ok', data: graphData([makeCommit('c1')]) })
     await load
-    expect(settle).toHaveBeenCalledTimes(1)
-    expect(settle).toHaveBeenCalledWith(task?.id)
+    expect(settle.mock.calls.filter(([id]) => id === task?.id)).toHaveLength(1)
     expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
   })
 

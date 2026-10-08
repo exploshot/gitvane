@@ -985,6 +985,10 @@ export const useRepositoryStore = defineStore('repository', {
           || repositoryGeneration !== live.handles.loadGeneration) { tasks.abandon(task); return }
         if (result.status === 'error') {
           live.state.stagingError = result.error
+          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) {
+            live.state.error = result.error
+            live.state.loadState = 'error'
+          }
           tasks.fail(task, result.error.message, null)
         } else if (!isRepositoryStatus(result.data)) {
           live.state.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
@@ -2006,28 +2010,44 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.refreshState = 'error'
         }
       })
+      const statusTasks = useBackgroundTasksStore()
+      const statusTask = statusTasks.begin({ kind: 'repository-status', repoPath })
+      statusTaskEntries(toRaw(this)).set(scope, statusTask)
       const statusPromise = Promise.resolve().then(() => fetchRepositoryStatus(repoPath)).then(result => {
         const live = current()
-        if (live === null || startupStatusGeneration !== live.handles.statusGeneration) return
+        if (live === null || startupStatusGeneration !== live.handles.statusGeneration) {
+          statusTasks.abandon(statusTask)
+          return
+        }
         if (result.status === 'error') {
           live.state.stagingError = result.error
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) {
             live.state.error = result.error
             live.state.loadState = 'error'
           }
+          statusTasks.fail(statusTask, result.error.message, null)
         } else if (!isRepositoryStatus(result.data)) {
           live.state.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
+          statusTasks.fail(statusTask, SHELL_COPY.invalidDto, null)
         } else {
           live.state.status = result.data
           live.state.worktreeRows = live.state.worktreeRows.map(row => row.worktree.path === repoPath
             ? { ...row, state: { worktree: row.worktree, isCurrent: true, status: result.data }, error: null }
             : row)
+          statusTasks.settle(statusTask)
         }
       }).catch((reason: unknown) => {
         const live = current()
         if (live !== null && startupStatusGeneration === live.handles.statusGeneration) {
-          live.state.stagingError = toIpcError(reason, SHELL_COPY.ipcFailed)
+          const error = toIpcError(reason, SHELL_COPY.ipcFailed)
+          live.state.stagingError = error
+          statusTasks.fail(statusTask, error.message, null)
+        } else {
+          statusTasks.abandon(statusTask)
         }
+      }).finally(() => {
+        const entries = statusTaskEntries(toRaw(this))
+        if (entries.get(scope) === statusTask) entries.delete(scope)
       })
       const unpinnedGraphRead = graphPinFor(repoPath) === null
         ? Promise.resolve().then(() => fetchCommitGraph(repoPath, null)) : null
@@ -2065,7 +2085,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (live === null) return
         const error = toIpcError(reason, SHELL_COPY.ipcFailed)
         live.state.graphLoadError = error
-        if (live.state.error?.code !== 'repository_not_in_session') live.state.loadState = 'ready'
+        if (live.state.error === null) live.state.loadState = 'ready'
       })
       const branchesPromise = branchRead.then(result => {
         const live = current()

@@ -36,6 +36,25 @@ it.each(['repository_not_in_session', 'repository_not_found', 'repository_path_u
   expect(store.error).toEqual(refused)
 })
 
+it('keeps a branch unavailable error when the graph IPC rejects afterward', async () => {
+  setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
+  let rejectGraph!: (reason: Error) => void
+  commands.getCommitGraph.mockReturnValueOnce(new Promise((_, reject) => { rejectGraph = reject }))
+  const refused = { code: 'repository_path_unavailable' as const, message: 'Repository path is unavailable.' }
+  commands.listBranches.mockResolvedValueOnce({ status: 'error', error: refused })
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  const store = useRepositoryStore()
+  const load = store.loadRepository('/missing')
+  await vi.waitFor(() => expect(store.branchLoadError).toEqual(refused))
+  rejectGraph(new Error('Graph IPC failed'))
+  expect(await load).toEqual({ status: 'unavailable', error: refused })
+  expect(store.loadState).toBe('error')
+  expect(store.error).toEqual(refused)
+  expect(store.graphLoadError).toEqual({ code: 'ipc', message: 'Graph IPC failed' })
+})
+
 it('keeps history available and reports a rejected change token as a refresh error', async () => {
   vi.clearAllMocks()
   setActivePinia(createPinia())
@@ -145,8 +164,14 @@ it('publishes usable history while status is pending and keeps status errors sep
   await load
   expect(started.mock.calls.filter(([task]) => task.kind === 'repository-load').length).toBeGreaterThan(0)
   expect(tasks.tasks.filter(task => task.kind === 'repository-load')).toHaveLength(0)
+  const pendingStatus = tasks.tasks.filter(task => task.kind === 'repository-status')
+  expect(pendingStatus).toHaveLength(1)
+  expect(pendingStatus[0]?.repoPath).toBe('/repo')
   settle({ status: 'error', error: { code: 'git', message: 'Status scan failed' } })
   await flushPromises()
+  expect(tasks.tasks.filter(task => task.kind === 'repository-status')).toHaveLength(0)
+  expect(tasks.failures.length).toBeGreaterThan(0)
+  expect(tasks.failures.some(failure => failure.kind === 'repository-status' && failure.message === 'Status scan failed')).toBe(true)
   expect(store.loadState).toBe('ready')
   expect(store.stagingError?.message).toBe('Status scan failed')
   expect(store.error).toBeNull()

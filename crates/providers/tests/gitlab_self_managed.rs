@@ -30,7 +30,6 @@ use shared_errors::Error;
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const START: &str = "cccccccccccccccccccccccccccccccccccccccc";
-const CHANGED_START: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const TOKEN: &str = "self-managed-fixture-token";
 const CREATED: &str = "2026-09-06T12:00:00Z";
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(2);

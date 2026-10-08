@@ -10,6 +10,7 @@ import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskOutcome, BackgroundTaskStart } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
+import type { TabId } from '@/stores/workspace'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { commands } from '@/types/generated/bindings'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
@@ -42,6 +43,7 @@ export function useRepositoryCommands() {
   const pullQueryKey = `pull:${crypto.randomUUID()}`
   let epoch = 0
   let remoteRequest = 0
+  const commandLockOwners = new Map<TabId | null, symbol>()
   const busy = computed(() => pending.value || repository.loadState !== 'ready' || repository.repoPath === null
     || repository.branchCheckoutPending || repository.worktreeMutationPending || Object.values(repository.stagingPending).some(Boolean))
   const stagedCount = computed(() => repository.status?.entries.filter(entry => !['unmodified', 'ignored', 'untracked', 'conflicted'].includes(entry.indexStatus)).length ?? 0)
@@ -93,18 +95,23 @@ export function useRepositoryCommands() {
     const path = original.state.repoPath
     const generation = original.handles.loadGeneration
     const requestEpoch = epoch
+    const lockOwner = Symbol()
     let lockReleased = false
     const current = () => {
       const slice = repository.resolveTab(scope)
       return slice !== null && slice.state.repoPath === path && slice.handles.loadGeneration === generation ? slice : null
     }
     repository.cancelRepositoryRefresh(scope)
+    commandLockOwners.set(scope, lockOwner)
     original.state.stagingPending[REPOSITORY_COMMAND_LOCK] = true
     pending.value = true; clearFeedback()
     const releaseLock = (): void => {
       if (lockReleased) return
       const slice = current()
-      if (slice !== null) delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
+      if (commandLockOwners.get(scope) === lockOwner) {
+        if (slice !== null) delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
+        commandLockOwners.delete(scope)
+      }
       lockReleased = true
     }
     try {

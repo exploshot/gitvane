@@ -951,6 +951,9 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   :run-revision="selectedRun.revision"
                 />
               </div>
+              <div v-else-if="repository.repoPath === null">
+                <GcAgentBusPanel :principal-id="null" />
+              </div>
               <GcAgentToolingPanel
                 v-if="detailTab === 'tools' && selectedRun !== null && selectedRunId !== null && repository.repoPath !== null"
                 :key="selectedRunId"

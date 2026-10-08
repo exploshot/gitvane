@@ -785,7 +785,7 @@ describe('GcAgentsView', () => {
     expect(panel.findAll('template')).toHaveLength(0)
     expect(panel.findAll('.agents-stats > *').length).toBeGreaterThan(0)
     expect(panel.get('.agents-stats').text()).toContain(AGENT_WORKBENCH_COPY.runLedger)
-    expect(panel.get('.agents-metrics-columns').exists()).toBe(true)
+    expect(panel.find('.agents-metrics-columns').exists()).toBe(true)
   })
 
   it('zooms and pans the orchestration map', async () => {

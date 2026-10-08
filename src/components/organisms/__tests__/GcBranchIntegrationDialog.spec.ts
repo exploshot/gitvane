@@ -431,7 +431,7 @@ type IntegrationStore = ReturnType<typeof useBranchIntegrationStore>
 
 interface PostOperationAction {
   name: string
-  arm: (integration: IntegrationStore) => Promise<void> | undefined
+  arm: (integration: IntegrationStore) => void | Promise<void>
   run: (integration: IntegrationStore) => Promise<unknown>
 }
 

@@ -100,23 +100,30 @@ export function useRepositoryCommands() {
     repository.cancelRepositoryRefresh(scope)
     original.state.stagingPending[REPOSITORY_COMMAND_LOCK] = true
     pending.value = true; clearFeedback()
+    const releaseLock = (): void => {
+      if (lockReleased) return
+      const slice = current()
+      if (slice !== null) delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
+      lockReleased = true
+    }
     try {
       const result = await action(path)
       const slice = current()
       if (slice === null) return false
-      delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
-      lockReleased = true
       if (result.status === 'error') {
+        releaseLock()
         if (epoch === requestEpoch) error.value = result.error.message
         return false
       }
       if (!validate(result.data)) {
+        releaseLock()
         if (epoch === requestEpoch) error.value = copy.invalid
         return false
       }
       if (epoch === requestEpoch) onValid?.(result.data)
       const revision = repository.refreshRevision
-      const refreshed = await repository.refreshRepository(scope)
+      const refreshed = await repository.refreshRepository(scope, false, { holdsCommandLock: true, onStatusApplied: releaseLock })
+      releaseLock()
       if (epoch !== requestEpoch || current() === null) return false
       if (!refreshed && repository.refreshRevision === revision) { error.value = copy.refreshFailed; return true }
       notice.value = copy.completed
@@ -125,8 +132,7 @@ export function useRepositoryCommands() {
       if (epoch === requestEpoch) error.value = errorMessage(reason, copy.error)
       return false
     } finally {
-      const slice = current()
-      if (slice !== null && !lockReleased) delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
+      releaseLock()
       if (epoch === requestEpoch) pending.value = false
     }
   }

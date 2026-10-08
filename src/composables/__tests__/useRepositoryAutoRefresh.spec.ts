@@ -6,7 +6,7 @@ import { defineComponent, nextTick } from 'vue'
 
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
-import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { READ_LANE, REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
 import { linearStackFixture } from '@/tests/support/stackFixtures'
@@ -492,6 +492,19 @@ describe('automatic repository refresh', () => {
     getToken.mockResolvedValue({ status: 'ok', data: TOKEN_B })
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+  it('reads the graph in the interactive lane for a changed token and in the background lane for a focus reconcile', async () => {
+    const { refresh } = setup()
+    await flushPromises()
+    refresh.mockClear()
+    getToken.mockResolvedValue({ status: 'ok', data: TOKEN_B })
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(refresh.mock.lastCall?.[2]).toEqual({ lane: READ_LANE.interactive })
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(refresh.mock.calls.length).toBeGreaterThan(1)
+    expect(refresh.mock.lastCall?.[2]).toEqual({ lane: READ_LANE.background })
   })
   it('still refreshes on open when the seeded token no longer matches the live one', async () => {
     const pinia = createPinia()

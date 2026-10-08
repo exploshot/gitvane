@@ -11,7 +11,7 @@ import { isRemoteRepository, isRemoteRepositoryEvent, REMOTE_EVENT_NAME, REMOTE_
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 
 import { isIpcErrorCode } from '@/composables/useWorktrees'
-import { isRepositoryChangeToken, REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES, REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { isRepositoryChangeToken, READ_LANE, REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
@@ -165,7 +165,8 @@ function createTabController(
           && result.data === acceptedToken && tab?.state.graphLoadError === null
           && accepted?.graphContext === requestedGraphContext
         refreshGenerationBeforeRefresh = tab?.handles.refreshGeneration ?? null
-        const refreshed = await store.refreshRepository(tabId, skipGraph)
+        const lane = trigger === 'reconcile' || trigger === 'focus' ? READ_LANE.background : READ_LANE.interactive
+        const refreshed = await store.refreshRepository(tabId, skipGraph, { lane })
         refreshSkipped = !refreshed
         if (refreshed && alive && current === generation && path === repoPath.value) {
           const settled = store.resolveTab(tabId)

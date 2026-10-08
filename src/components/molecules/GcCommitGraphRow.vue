@@ -11,6 +11,7 @@ import { graphRefEntries, graphRefIdentity } from '@/composables/useGraphRefMenu
 import type { GraphRefAnchor, GraphRefEntry, GraphRefRequest, GraphRefViewport, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { refLabel, refTone } from '@/composables/useRefTone'
 import { relativeShort } from '@/composables/useRelativeTime'
+import { useInteractiveRebaseAvailability } from '@/composables/useInteractiveRebaseAvailability'
 import { useStartPullRequest } from '@/composables/useStartPullRequest'
 import { signatureLabel } from '@/composables/useSignature'
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
@@ -215,6 +216,7 @@ const { labels: menuLabels, unavailable } = CONTEXT_MENU_COPY
 const primaryRef = computed(() => props.refs[0] ?? null)
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() =>
   props.refs.find(branch => branch.kind === 'remoteBranch') ?? primaryRef.value))
+const rebaseAvailability = useInteractiveRebaseAvailability(computed(() => props.commit.sha))
 const pinnedHere = computed(() => primaryRef.value !== null && primaryRef.value.fullName === props.pinnedRef)
 
 function commitActions(): ContextMenuAction[] {
@@ -234,7 +236,8 @@ function commitActions(): ContextMenuAction[] {
     conditionalItem(revertable, COMMIT_ACTION_IDS.revert, menuLabels.revertCommit, unavailable.revertRootCommit, true),
     menuItem(COMMIT_ACTION_IDS.drop, menuLabels.dropCommit, true),
     menuItem(COMMIT_ACTION_IDS.moveDown, menuLabels.moveCommitDown),
-    menuItem(COMMIT_ACTION_IDS.rebaseInteractive, menuLabels.rebaseInteractiveFromHere),
+    conditionalItem(rebaseAvailability.reason.value === null, COMMIT_ACTION_IDS.rebaseInteractive,
+      menuLabels.rebaseInteractiveFromHere, rebaseAvailability.reason.value ?? unavailable.rebaseChecking),
     menuItem(COMMIT_ACTION_IDS.applyPatch, menuLabels.applyPatch),
     menuItem(COMMIT_ACTION_IDS.createPatch, menuLabels.createPatchFromCommit),
     menuSeparator('separator-review'),
@@ -297,7 +300,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 <template>
   <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" :data-hover-origin="hoverOrigin === true" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :data-range-member="rangeMember || undefined" :draggable="reorderModifierHeld"
     :actions="commitActions()" :label="commit.summary" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
-    @open="startPullRequest.check()" @close="startPullRequest.close()"
+    @open="startPullRequest.check(); rebaseAvailability.check()" @close="startPullRequest.close(); rebaseAvailability.close()"
     class="commit-row graph-hover-row grid items-center border-b text-gc-12"
     :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px` }"
     @mouseenter="emit('hover', commit.sha)" @mouseleave="emit('hover', null); issueText?.leave($event)" @click="onRowClick" @contextmenu="issueText?.dismiss()" @select="chooseCommitAction">

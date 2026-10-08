@@ -6,7 +6,7 @@ use shared_errors::{
     PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 278;
+const EXPECTED_ERROR_CODE_COUNT: usize = 279;
 const EXPECTED_CLASS_COUNT: usize = 9;
 const PROVIDER_RESPONSE_CODE: &str = "provider_response";
 const HELPER_MISSING: &str = "missing";
@@ -182,6 +182,7 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Conflict,
         ),
     ];
+    assert!(cases.len() >= EXPECTED_CLASS_COUNT);
     let covered: HashSet<ErrorClass> = cases.iter().map(|(_, _, class)| *class).collect();
     let every: HashSet<ErrorClass> = ErrorClass::ALL.into_iter().collect();
     assert_eq!(covered, every);

@@ -239,6 +239,10 @@ fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
             IpcErrorCode::RebasePlanIllegalReorder,
         ),
         (
+            Error::RebaseRangeContainsMerge { merge_oid: "merge".into() },
+            IpcErrorCode::RebaseRangeContainsMerge,
+        ),
+        (
             Error::RebaseConflict {
                 commit_oid: "commit".into(),
                 paths: vec!["conflict".into()],

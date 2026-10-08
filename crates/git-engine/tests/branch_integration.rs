@@ -1403,3 +1403,253 @@ fn symlinked_repository_path_matches_current_worktree() {
     .expect("integration through alias");
     assert_eq!(tip(&fixture.repository, MAIN), fixture.feature);
 }
+
+const SCRATCH: &str = "scratch.txt";
+const ADDED: &str = "added.txt";
+const ADDITION: &str = "refs/heads/addition";
+const NESTED_DIRECTORY: &str = "docs";
+const NESTED_FILE: &str = "docs/guide.txt";
+const DIRTY_SOURCE_PATH_COUNT: usize = 40;
+const REPORTED_DIRTY_PATH_LIMIT: usize = 32;
+
+fn main_candidate_reason(fixture: &Fixture) -> Option<BranchIntegrationBlockReason> {
+    let preview = git_engine::preview_branch_integration(fixture.path(), FEATURE).expect("preview");
+    let mut candidates: Vec<_> =
+        preview.candidates.into_iter().filter(|candidate| candidate.target_ref == MAIN).collect();
+    assert_eq!(candidates.len(), 1);
+    candidates.remove(0).blocked_reason
+}
+
+fn dirty_target_paths(error: Error) -> (Vec<String>, usize) {
+    match error {
+        Error::BranchIntegration {
+            reason: BranchIntegrationRejection::DirtyTarget { paths, omitted },
+        } => (paths, omitted),
+        other => panic!("expected dirty target refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn unrelated_dirty_files_do_not_block_fast_forward_or_merge_preview() {
+    let fixture = Fixture::new();
+    fs::write(fixture.path.join(SCRATCH), "unrelated\n").expect("untracked file");
+    assert_eq!(main_candidate_reason(&fixture), None);
+    let outcome = git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("fast forward past unrelated untracked file");
+    assert!(matches!(outcome, BranchIntegrationOutcome::Applied { .. }));
+    assert_eq!(tip(&fixture.repository, MAIN), fixture.feature);
+    assert_eq!(fs::read_to_string(fixture.path.join(SCRATCH)).expect("scratch"), "unrelated\n");
+}
+
+#[test]
+fn unrelated_modified_file_does_not_block_a_clean_merge() {
+    let fixture = Fixture::new();
+    let main = fixture.advance_main("other\n");
+    fs::write(fixture.path.join(OTHER), "locally edited\n").expect("modified tracked file");
+    let outcome = git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, main, BranchIntegrationOperation::Merge),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("merge past an unrelated modified file");
+    assert!(matches!(outcome, BranchIntegrationOutcome::Applied { .. }));
+    assert_eq!(
+        fs::read_to_string(fixture.path.join(OTHER)).expect("edited file"),
+        "locally edited\n"
+    );
+    assert_eq!(fs::read_to_string(fixture.path.join(FILE)).expect("merged file"), FEATURE_CONTENT);
+}
+
+#[test]
+fn overlapping_modified_file_is_refused_with_a_repository_relative_path() {
+    let fixture = Fixture::new();
+    fs::write(fixture.path.join(FILE), "dirty\n").expect("modified file");
+    fs::write(fixture.path.join(SCRATCH), "unrelated\n").expect("untracked file");
+    let reason = main_candidate_reason(&fixture);
+    assert_eq!(
+        reason,
+        Some(BranchIntegrationBlockReason::DirtyTarget {
+            paths: vec![FILE.to_owned()],
+            omitted: 0,
+        })
+    );
+    let error = git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("overlapping dirty file must refuse");
+    let (paths, omitted) = dirty_target_paths(error);
+    assert_eq!(paths, vec![FILE.to_owned()]);
+    assert_eq!(omitted, 0);
+    assert!(paths.iter().all(|path| !Path::new(path).is_absolute()));
+    assert_eq!(tip(&fixture.repository, MAIN), fixture.base);
+}
+
+#[test]
+fn dirty_source_preview_reports_the_bounded_path_set_and_omitted_count() {
+    let fixture = Fixture::new();
+    let source_path = fixture.directory.path().join("source-worktree");
+    let source = fixture.repository.find_reference(FEATURE).expect("source reference");
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(&source));
+    fixture
+        .repository
+        .worktree("source-worktree", &source_path, Some(&options))
+        .expect("source worktree");
+    let all_paths: Vec<String> =
+        (0..DIRTY_SOURCE_PATH_COUNT).map(|index| format!("dirty-{index:02}.txt")).collect();
+    assert!(all_paths.len() > REPORTED_DIRTY_PATH_LIMIT, "dirty path population above cap");
+    for path in &all_paths {
+        fs::write(source_path.join(path), "untracked\n").expect("dirty source path");
+    }
+
+    let preview = git_engine::preview_branch_integration(fixture.path(), FEATURE)
+        .expect("preview dirty source");
+    assert!(preview.candidates.len() >= 2, "candidate population");
+    let main = preview
+        .candidates
+        .iter()
+        .find(|candidate| candidate.target_ref == MAIN)
+        .expect("main candidate");
+    let Some(BranchIntegrationBlockReason::DirtySource { paths, omitted }) = &main.rebase_reason
+    else {
+        panic!("expected dirty source reason, got {:?}", main.rebase_reason);
+    };
+    assert!(paths.len() > 1, "reported dirty path population");
+    let expected: Vec<String> = all_paths.iter().take(REPORTED_DIRTY_PATH_LIMIT).cloned().collect();
+    assert_eq!(paths, &expected);
+    assert_eq!(*omitted, DIRTY_SOURCE_PATH_COUNT - REPORTED_DIRTY_PATH_LIMIT);
+}
+
+#[test]
+fn staged_conflict_paths_report_the_bounded_path_set_and_omitted_count() {
+    let fixture = Fixture::new();
+    let target = commit(
+        &fixture.repository,
+        MAIN,
+        &[fixture.base],
+        &[(FILE, MAIN_CONTENT)],
+        "main conflict",
+    );
+    checkout(&fixture.repository);
+    let all_paths: Vec<String> =
+        (0..DIRTY_SOURCE_PATH_COUNT).map(|index| format!("staged-{index:02}.txt")).collect();
+    assert!(all_paths.len() > REPORTED_DIRTY_PATH_LIMIT, "staged path population above cap");
+    for path in &all_paths {
+        fs::write(fixture.path.join(path), "staged\n").expect("staged path");
+    }
+    let mut index = fixture.repository.index().expect("index");
+    for path in &all_paths {
+        index.add_path(Path::new(path)).expect("stage path");
+    }
+    index.write().expect("write index");
+
+    let error = git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, target, BranchIntegrationOperation::Merge),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("staged files must refuse a conflicting merge");
+    let (paths, omitted) = dirty_target_paths(error);
+    assert!(paths.len() > 1, "reported staged path population");
+    let expected: Vec<String> = all_paths.iter().take(REPORTED_DIRTY_PATH_LIMIT).cloned().collect();
+    assert_eq!(paths, expected);
+    assert_eq!(omitted, DIRTY_SOURCE_PATH_COUNT - REPORTED_DIRTY_PATH_LIMIT);
+}
+
+#[test]
+fn overlapping_untracked_file_is_refused() {
+    let fixture = Fixture::new();
+    let addition = commit(
+        &fixture.repository,
+        ADDITION,
+        &[fixture.base],
+        &[(FILE, BASE_CONTENT), (ADDED, "added\n")],
+        "addition",
+    );
+    fs::write(fixture.path.join(ADDED), "local\n").expect("untracked overlap");
+    let request = BranchIntegrationRequest {
+        source_ref: ADDITION.to_owned(),
+        target_ref: MAIN.to_owned(),
+        expected_source_oid: addition.to_string(),
+        expected_target_oid: fixture.base.to_string(),
+        operation: BranchIntegrationOperation::FastForward,
+    };
+    let error = git_engine::integrate_branches(
+        fixture.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("untracked overlap must refuse");
+    assert_eq!(dirty_target_paths(error), vec![ADDED.to_owned()]);
+    assert_eq!(fs::read_to_string(fixture.path.join(ADDED)).expect("kept"), "local\n");
+}
+
+#[test]
+fn untracked_directory_containing_an_incoming_file_is_refused() {
+    let fixture = Fixture::new();
+    let addition = commit(
+        &fixture.repository,
+        ADDITION,
+        &[fixture.base],
+        &[(FILE, BASE_CONTENT), (NESTED_FILE, "guide\n")],
+        "nested addition",
+    );
+    fs::create_dir_all(fixture.path.join(NESTED_DIRECTORY)).expect("directory");
+    fs::write(fixture.path.join(NESTED_FILE), "local guide\n").expect("nested untracked");
+    let request = BranchIntegrationRequest {
+        source_ref: ADDITION.to_owned(),
+        target_ref: MAIN.to_owned(),
+        expected_source_oid: addition.to_string(),
+        expected_target_oid: fixture.base.to_string(),
+        operation: BranchIntegrationOperation::FastForward,
+    };
+    let error = git_engine::integrate_branches(
+        fixture.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("nested overlap must refuse");
+    assert_eq!(dirty_target_paths(error), vec![NESTED_FILE.to_owned()]);
+}
+
+#[test]
+fn staged_unrelated_file_blocks_a_conflicting_merge_but_unstaged_does_not() {
+    let fixture = Fixture::new();
+    let main = commit(
+        &fixture.repository,
+        MAIN,
+        &[fixture.base],
+        &[(FILE, MAIN_CONTENT)],
+        "main conflict",
+    );
+    checkout(&fixture.repository);
+    fs::write(fixture.path.join(SCRATCH), "staged\n").expect("scratch file");
+    let mut index = fixture.repository.index().expect("index");
+    index.add_path(Path::new(SCRATCH)).expect("stage scratch");
+    index.write().expect("write index");
+    let request = fixture.request(MAIN, main, BranchIntegrationOperation::Merge);
+    let error = git_engine::integrate_branches(
+        fixture.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("staged unrelated file must refuse a conflicting merge");
+    assert_eq!(dirty_target_paths(error), vec![SCRATCH.to_owned()]);
+    assert!(!fixture.repository.path().join("MERGE_HEAD").exists());
+    index.remove_path(Path::new(SCRATCH)).expect("unstage scratch");
+    index.write().expect("write index");
+    let outcome = git_engine::integrate_branches(
+        fixture.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("unstaged unrelated file allows the conflict surface");
+    assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
+    assert_eq!(fs::read_to_string(fixture.path.join(SCRATCH)).expect("kept"), "staged\n");
+}

@@ -1,7 +1,7 @@
 use crate::agent_run_egress::ProviderSessionGateway;
 use agents::LeaseService;
 use agents::microvm::session::MicroVmRunner;
-use shared_errors::Result;
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::agent_runtime::{AgentRun, AgentRunRequest};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,17 +24,50 @@ const MACOS_APP_RESOURCE_DIRECTORY: &str = "Applications/GitVane.app/Contents/Re
 #[cfg(target_os = "linux")]
 const LINUX_RESOURCE_DIRECTORY: &str = "GitVane";
 
+pub fn guest_image_installed(directory: &Path) -> Result<bool> {
+    match std::fs::symlink_metadata(directory.join(GUEST_MANIFEST_PATH)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        }),
+    }
+}
+
+pub fn locate_installed_bundle(
+    resource_dir: &Path,
+    app_data_dir: &Path,
+) -> Result<Option<MicroVmBundle>> {
+    if !guest_image_installed(resource_dir)? {
+        return Ok(None);
+    }
+    MicroVmBundle::locate(resource_dir, app_data_dir).map(Some)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn first_installed(candidates: impl IntoIterator<Item = PathBuf>) -> Result<Option<PathBuf>> {
+    for directory in candidates {
+        if guest_image_installed(&directory)? {
+            return Ok(Some(directory));
+        }
+    }
+    Ok(None)
+}
+
 pub fn packaged_cli_resource_directory(
     executable: &Path,
     override_directory: Option<&Path>,
     appdir: Option<&Path>,
     home: Option<&Path>,
     gui_resources: Option<&Path>,
-) -> Option<PathBuf> {
+) -> Result<Option<PathBuf>> {
     if let Some(directory) = override_directory {
-        return Some(directory.to_path_buf());
+        return Ok(Some(directory.to_path_buf()));
     }
-    let executable_directory = executable.parent()?;
+    let Some(executable_directory) = executable.parent() else {
+        return Ok(None);
+    };
     #[cfg(target_os = "macos")]
     {
         let _ = appdir;
@@ -48,15 +81,16 @@ pub fn packaged_cli_resource_directory(
             .filter(|path| path.is_absolute())
             .map(|path| path.join(MACOS_APP_RESOURCE_DIRECTORY));
         let system_installation = Path::new("/").join(MACOS_APP_RESOURCE_DIRECTORY);
-        [
-            adjacent,
-            gui_resources.filter(|path| path.is_absolute()).map(Path::to_path_buf),
-            user_installation,
-            Some(system_installation),
-        ]
-        .into_iter()
-        .flatten()
-        .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file())
+        first_installed(
+            [
+                adjacent,
+                gui_resources.filter(|path| path.is_absolute()).map(Path::to_path_buf),
+                user_installation,
+                Some(system_installation),
+            ]
+            .into_iter()
+            .flatten(),
+        )
     }
     #[cfg(target_os = "linux")]
     {
@@ -66,20 +100,21 @@ pub fn packaged_cli_resource_directory(
             .filter(|root| root.is_absolute())
             .map(|root| root.join("usr/lib").join(LINUX_RESOURCE_DIRECTORY));
         let installed = Path::new("/usr/lib").join(LINUX_RESOURCE_DIRECTORY);
-        [
-            Some(adjacent),
-            app_image,
-            gui_resources.filter(|path| path.is_absolute()).map(Path::to_path_buf),
-            Some(installed),
-        ]
-        .into_iter()
-        .flatten()
-        .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file())
+        first_installed(
+            [
+                Some(adjacent),
+                app_image,
+                gui_resources.filter(|path| path.is_absolute()).map(Path::to_path_buf),
+                Some(installed),
+            ]
+            .into_iter()
+            .flatten(),
+        )
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (executable_directory, appdir, home, gui_resources);
-        None
+        Ok(None)
     }
 }
 
@@ -126,14 +161,15 @@ pub fn initialize_run_services(
 
     let mut local_check_vm = None;
     if let Some(resource_dir) = resource_dir {
-        match MicroVmBundle::locate(resource_dir, app_data_dir).and_then(|bundle| {
-            let gateway = ProviderSessionGateway::configured(Arc::clone(&store));
-            bundle.runner(store, Arc::new(gateway))
-        }) {
-            Ok(runner) => {
+        let gateway = Arc::new(ProviderSessionGateway::configured(Arc::clone(&store)));
+        match locate_installed_bundle(resource_dir, app_data_dir)
+            .and_then(|bundle| bundle.map(|bundle| bundle.runner(store, gateway)).transpose())
+        {
+            Ok(Some(runner)) => {
                 services = services.with_micro_vm_runner(Arc::clone(&runner));
                 local_check_vm = Some(runner);
             }
+            Ok(None) => {}
             Err(error) => eprintln!("agent run isolation unavailable: {error}"),
         }
     }

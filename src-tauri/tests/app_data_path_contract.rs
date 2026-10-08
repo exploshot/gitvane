@@ -5,9 +5,16 @@ fn daemon_and_gui_resolve_the_same_app_data_path() {
     let gui_setup = gui.split("fn register_services(").nth(1).expect("GUI setup");
     let daemon_setup =
         daemon.split("async fn initialize_agent_runs(").nth(1).expect("daemon setup");
-    let resolution = "workspace_runtime::app_data::app_data_dir()?";
-    assert!(gui_setup.contains(resolution));
-    assert!(daemon_setup.contains(resolution));
+    let daemon_data = daemon
+        .split("fn run_data_directory(")
+        .nth(1)
+        .and_then(|body| body.split("fn packaged_resource_directory()").next())
+        .expect("daemon data directory");
+    let resolution = "workspace_runtime::app_data::app_data_dir()";
+    assert!(gui_setup.contains(&format!("{resolution}?")));
+    assert!(daemon_setup.contains("run_data_directory(config_directory, owned)?"));
+    assert!(daemon_data.contains(resolution));
+    assert!(daemon_data.contains("runtime_data_directory(config_directory)"));
     assert!(!gui_setup.contains(".app_data_dir()"));
 }
 

@@ -1,5 +1,6 @@
 const GIB = 1024 ** 3
 const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = GIB
+const OPTIMIZED_TEST_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
 const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
 const ENGINE_CPU_HEADROOM = 2
@@ -84,4 +85,9 @@ export function sizeReleaseBuild(capacity: EngineCapacity, cargoJobsOverride: nu
     throw new Error('Engine CPU or memory budget cannot fit the requested release build jobs')
   }
   return jobs
+}
+
+export function sizeOptimizedTestJobs(gateCargoJobs: number): number {
+  const jobs = positiveSafeInteger(gateCargoJobs, 'Gate Cargo jobs')
+  return Math.max(1, Math.floor(jobs * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES / OPTIMIZED_TEST_JOB_PEAK_MEMORY_BUDGET_BYTES))
 }

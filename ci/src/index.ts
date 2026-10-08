@@ -2,7 +2,7 @@ import { Container, Directory, File, Secret, type Platform, argument, dag, func,
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { guestImage } from './guest_image.js'
 import { sidecarBundle } from './sidecar_bundle.js'
-import { AUTO_SIZING, sizeGate, sizeReleaseBuild, type EngineCapacity } from './resource-sizing.js'
+import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, type EngineCapacity } from './resource-sizing.js'
 import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { verifyLanes } from './verify-lanes.js'
 
@@ -119,7 +119,7 @@ const DOC_TESTS = 'docs/tests'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/indexed_history_scale.js', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/agents/tests/**', 'tools/tauri-mcp/vendor/**/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'package.json', 'pnpm-lock.yaml', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/ssh_owned_process.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/migrations/**', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'src-tauri/**', 'src-tauri/Cargo.toml', 'src-tauri/src/dev/generate_types.rs', 'src-tauri/src/lib.rs', 'src-tauri/tests/*.rs', 'src-tauri/tests/ngg/main.rs', 'Cargo.toml', 'Cargo.lock', 'tools/tauri-wdio/README.md', 'tools/tauri-wdio/run.mjs', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'src/stores/**', 'CLAUDE.md', 'docs/architecture-plan.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
+const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/indexed_history_scale.js', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/agents/tests/**', 'tools/tauri-mcp/vendor/**/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'package.json', 'pnpm-lock.yaml', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/migrations/**', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'src-tauri/**', 'src-tauri/Cargo.toml', 'src-tauri/src/dev/generate_types.rs', 'src-tauri/src/lib.rs', 'src-tauri/tests/*.rs', 'src-tauri/tests/ngg/main.rs', 'Cargo.toml', 'Cargo.lock', 'tools/tauri-wdio/README.md', 'tools/tauri-wdio/run.mjs', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'src/stores/**', 'CLAUDE.md', 'docs/architecture-plan.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
@@ -140,16 +140,28 @@ const IPC_REBASELINE_TICKET = /^NGG-[1-9][0-9]*$/
 const MUSL_IMAGE = 'rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235'
 const MUSL_RUNTIME_IMAGE = 'alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40'
 const MUSL_PACKAGES = ['build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git']
-const MUSL_PLATFORMS: Record<string, Platform | undefined> = { 'aarch64-unknown-linux-musl': 'linux/arm64' as Platform, 'x86_64-unknown-linux-musl': 'linux/amd64' as Platform }
-const MUSL_TARGET_CFLAGS: Record<string, string | undefined> = { 'aarch64-unknown-linux-musl': '-mno-outline-atomics' }
+const MUSL_TARGET_AARCH64 = 'aarch64-unknown-linux-musl'
+const MUSL_TARGET_X86_64 = 'x86_64-unknown-linux-musl'
+const ENGINE_PLATFORM_ARM64 = 'linux/arm64' as Platform
+const ENGINE_PLATFORM_AMD64 = 'linux/amd64' as Platform
+const MUSL_PLATFORMS: Record<string, Platform | undefined> = { [MUSL_TARGET_AARCH64]: ENGINE_PLATFORM_ARM64, [MUSL_TARGET_X86_64]: ENGINE_PLATFORM_AMD64 }
+const MUSL_NATIVE_TARGETS: Record<string, string | undefined> = { [ENGINE_PLATFORM_ARM64]: MUSL_TARGET_AARCH64, [ENGINE_PLATFORM_AMD64]: MUSL_TARGET_X86_64 }
+const MUSL_TARGET_CFLAGS: Record<string, string | undefined> = { [MUSL_TARGET_AARCH64]: '-mno-outline-atomics' }
 const MUSL_TARGET_UNSUPPORTED = 'musl lanes require aarch64-unknown-linux-musl or x86_64-unknown-linux-musl'
 const MUSL_LINT_TARGET = 'x86_64-unknown-linux-musl'
-const MUSL_GATED_TEST = 'ssh_owned_process'
 const MUSL_GATED_TEST_SOURCE = 'crates/daemon/tests/ssh_owned_process.rs'
+const MUSL_DAEMON_TESTS = ['probe', 'process', 'dependency_boundary', 'prepare_bootstrap', 'owned_process', 'ssh_owned_process']
+const MUSL_POPULATION_SOURCES = ['crates/daemon/tests/prepare_bootstrap.rs', MUSL_GATED_TEST_SOURCE]
+const POPULATION_SOURCE_SEPARATOR = ','
+const DAEMON_ARTIFACT_TEST = 'daemon_artifact'
+const DAEMON_ARTIFACT_SHARED_TYPES = 'shared-types'
+const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_CACHE = 'rust-1.98-release'
 const DAEMON_LINT_CACHE = 'rust-1.98-clippy'
+const DAEMON_TEST_CACHE = 'rust-1.98-test'
+const DAEMON_TEST_PROFILE = 'release-test'
 const REMOTE_LIVE_PACKAGE = 'providers-remote'
 const MICROVM_MEASUREMENT_PACKAGE = 'agents'
 const MICROVM_MEASUREMENT_TEST = 'agents_integration'
@@ -159,6 +171,7 @@ const E2E_FIXTURE_BINARY = 'e2e_fixtures'
 const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
 const LANE_POPULATION_HEADERS = 'headers'
 const LANE_POPULATION_GATED = 'gated'
+const LANE_POPULATION_PLATFORM = 'platform'
 const LANE_RUN_ID_VARIABLE = 'NGG_LANE_RUN_ID'
 const CAPACITY_PROBE_RUN_ID_VARIABLE = 'NGG_CAPACITY_PROBE_RUN_ID'
 const CAPACITY_PROBE_PATH = '/probe/resource_observation.py'
@@ -335,11 +348,9 @@ export class Ci {
   }
 
   @func()
-  async daemonBundle(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<Directory> {
+  async daemonBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<Directory> {
     const release = `/src/target/${target}/release`
     const builder = this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_RELEASE_CACHE}`, await this.probedReleaseCargoJobs(source))
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', DAEMON_PACKAGE, '--target', target, '--bin', 'gitvane-daemon', '--test', 'probe', '--test', 'process', '--test', 'dependency_boundary', '--test', 'prepare_bootstrap', '--test', 'owned_process', '--test', MUSL_GATED_TEST, '--no-fail-fast'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'shared-types', '-p', 'providers-remote', '--target', target, '--test', 'daemon_artifact', '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bins', '--target', target])
       .withExec(['mkdir', '/bundle'])
       .withExec(['cp', `${release}/gitvane-daemon`, '/bundle/gitvane-daemon'])
@@ -358,6 +369,27 @@ export class Ci {
     return this.withLaneRunId(this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_LINT_CACHE}`, jobs), runId)
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--', '-D', 'warnings'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_GATED, MUSL_GATED_TEST_SOURCE, '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--message-format=json', '--', '-D', 'warnings'])
+      .stdout()
+  }
+
+  private async nativeMuslTarget(): Promise<string> {
+    const target = MUSL_NATIVE_TARGETS[await dag.defaultPlatform()]
+    if (target === undefined) throw new Error(MUSL_TARGET_UNSUPPORTED)
+    return target
+  }
+
+  private daemonArtifactTestArguments(name: string, target: string): string[] {
+    return [...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--profile', DAEMON_TEST_PROFILE, '-p', name, '--target', target, '--test', DAEMON_ARTIFACT_TEST, '--no-fail-fast']
+  }
+
+  @func()
+  async muslDaemonTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+    const target = await this.nativeMuslTarget()
+    const jobs = sizeOptimizedTestJobs(await this.probedCargoJobs(source, cargoJobs))
+    return this.withLaneRunId(this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`, jobs), runId)
+      .withExec([...LANE_POPULATION, LANE_POPULATION_PLATFORM, target, MUSL_POPULATION_SOURCES.join(POPULATION_SOURCE_SEPARATOR), '--locked', '--profile', DAEMON_TEST_PROFILE, '-p', DAEMON_PACKAGE, '--target', target, ...MUSL_DAEMON_TESTS.flatMap(name => ['--test', name]), '--no-fail-fast'])
+      .withExec(this.daemonArtifactTestArguments(DAEMON_ARTIFACT_SHARED_TYPES, target))
+      .withExec(this.daemonArtifactTestArguments(DAEMON_ARTIFACT_REMOTE, target))
       .stdout()
   }
 
@@ -1020,6 +1052,7 @@ export class Ci {
     const laneRunners: Record<(typeof VERIFY_LANE_NAMES)[number], () => Promise<string>> = {
       rust: () => runRust(),
       muslClippy: () => this.muslClippy(source, runId, sizing.cargoJobs),
+      muslDaemonTests: () => this.muslDaemonTests(source, runId, sizing.cargoJobs),
       gitCredentialAttributes: () => this.gitCredentialAttributes(source, runId, sizing.cargoJobs),
       typecheck: () => this.typecheck(source, runId, sizing.cargoJobs),
       eslint: () => this.eslint(source, runId),
@@ -1212,8 +1245,6 @@ export class Ci {
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--tests', '--no-fail-fast'])
-      .withExec(['cargo', 'zigbuild', '--locked', '--release', '-p', DAEMON_PACKAGE, '--tests', '--target', DAEMON_MACOS_TARGET])
       .withExec(['cargo', 'zigbuild', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/release/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['cargo', 'build', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])

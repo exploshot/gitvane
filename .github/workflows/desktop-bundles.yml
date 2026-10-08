@@ -114,7 +114,7 @@ jobs:
         run: |
           set -euo pipefail
           sdk=$(xcrun --sdk macosx --show-sdk-path)
-          make daemon-bundle DAEMON_TARGET=aarch64-apple-darwin MACOS_SDK="$sdk" DAGGER_RUN='dagger --mod ci call --progress plain'
+          make build-daemon DAEMON_TARGET=aarch64-apple-darwin MACOS_SDK="$sdk" DAGGER_RUN='dagger --mod ci call --progress plain'
 
       - name: Import signing certificate
         if: env.APPLE_CERTIFICATE != ''

@@ -7,7 +7,6 @@ mod prepare_bootstrap;
 mod worker_catalog;
 
 use daemon_binding::{DaemonReadBinding, WorkerHost};
-use gitvane_core::agent_run_egress::ProviderSessionGateway;
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use shared_errors::{Error, Result};
 use shared_types::daemon_probe::{
@@ -23,8 +22,6 @@ use std::sync::{Arc, Mutex};
 use tokio::net::UnixListener;
 use tokio::task::JoinSet;
 use workspace_runtime::agent_bus::BusService;
-use workspace_runtime::agent_run_accounts::initialize_model_pool;
-use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::agent_tooling::{
     AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
@@ -78,6 +75,11 @@ fn worker_bundle(
         stage: shared_errors::MicroVmStage::Artifact,
         reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
     })?;
+    let data = runtime_data_directory(config_directory)?;
+    workspace_runtime::agent_run_microvm::MicroVmBundle::locate(&resources, &data)
+}
+
+fn runtime_data_directory(config_directory: &Path) -> Result<PathBuf> {
     let parent = config_directory.parent().ok_or(shared_errors::Error::MicroVmRefused {
         stage: shared_errors::MicroVmStage::Artifact,
         reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
@@ -105,7 +107,15 @@ fn worker_bundle(
             reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
         });
     }
-    workspace_runtime::agent_run_microvm::MicroVmBundle::locate(&resources, &data)
+    Ok(data)
+}
+
+fn run_data_directory(config_directory: &Path, owned: bool) -> Result<PathBuf> {
+    if owned {
+        runtime_data_directory(config_directory)
+    } else {
+        workspace_runtime::app_data::app_data_dir()
+    }
 }
 
 fn packaged_resource_directory() -> Result<Option<PathBuf>> {
@@ -125,13 +135,13 @@ fn packaged_resource_directory() -> Result<Option<PathBuf>> {
     let home = std::env::var_os(HOME_ENV).map(PathBuf::from);
     #[cfg(not(target_os = "macos"))]
     let home: Option<PathBuf> = None;
-    Ok(gitvane_core::agent_run_setup::packaged_cli_resource_directory(
+    gitvane_core::agent_run_setup::packaged_cli_resource_directory(
         &executable,
         override_dir.as_deref(),
         appdir.as_deref(),
         home.as_deref(),
         None,
-    ))
+    )
 }
 
 fn main() {
@@ -300,16 +310,21 @@ async fn serve_claimed(
     })()
     .map_err(owned_runtime::lifecycle)?;
     let (scope, scheduler, services, leases, repositories, graph_cache, history_index) = setup;
-    let run_host =
-        match initialize_agent_runs(Arc::clone(&scope), scheduler.clone(), Arc::clone(&leases))
-            .await
-        {
-            Ok(host) => Some(host),
-            Err(error) => {
-                eprintln!("agent run host unavailable: {error}");
-                None
-            }
-        };
+    let run_host = match initialize_agent_runs(
+        Arc::clone(&scope),
+        scheduler.clone(),
+        Arc::clone(&leases),
+        &runtime.config.path,
+        owned,
+    )
+    .await
+    {
+        Ok(host) => Some(host),
+        Err(error) => {
+            eprintln!("agent run host unavailable: {error}");
+            None
+        }
+    };
     let binding = match DaemonReadBinding::with_repositories_and_watches(
         scope,
         scheduler,
@@ -367,11 +382,11 @@ async fn initialize_agent_runs(
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     leases: Arc<agents::LeaseService>,
+    config_directory: &Path,
+    owned: bool,
 ) -> Result<(Arc<RunServices>, Arc<store::SqlStore>)> {
-    let app_data_dir = workspace_runtime::app_data::app_data_dir()?;
+    let app_data_dir = run_data_directory(config_directory, owned)?;
     let store = Arc::new(store::open_cli_bus_sql_store(&app_data_dir)?);
-    let (registry, pool, dispatcher) = initialize_model_pool(&store, &app_data_dir)?;
-    let launch = RunLaunchConfig::from_host_environment();
     let bus = BusService::new(store.bus()?);
     let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
     let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);
@@ -383,49 +398,20 @@ async fn initialize_agent_runs(
         Arc::clone(&store),
         bus.clone(),
     ));
-    let mut services = if registry.accounts().is_empty() {
-        RunServices::new_isolated_no_accounts(
-            scope,
-            Arc::clone(&store),
-            scheduler,
-            leases,
-            MAX_AGENT_WORKERS,
-            launch,
-        )?
-    } else {
-        RunServices::new_isolated(
-            scope,
-            Arc::clone(&store),
-            scheduler,
-            leases,
-            MAX_AGENT_WORKERS,
-            launch,
-        )?
-    }
-    .with_history_root(app_data_dir.clone())
-    .with_granted_scope()
-    .with_mcp_host(host)
-    .with_bus(bus);
-    if let (Some(pool), Some(dispatcher)) = (pool, dispatcher) {
-        services = services.with_account_pool(pool).with_lane_dispatcher(dispatcher);
-    }
-    if let Some(resource_dir) = packaged_resource_directory()? {
-        match workspace_runtime::agent_run_microvm::MicroVmBundle::locate(
-            &resource_dir,
-            &app_data_dir,
-        )
-        .and_then(|bundle| {
-            bundle.runner(
-                Arc::clone(&store),
-                Arc::new(ProviderSessionGateway::configured(Arc::clone(&store))),
-            )
-        }) {
-            Ok(runner) => services = services.with_micro_vm_runner(runner),
-            Err(error) => eprintln!("agent run isolation unavailable: {error}"),
-        }
-    }
+    let resource_dir = packaged_resource_directory()?;
+    let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
+        Arc::clone(&store),
+        &app_data_dir,
+        resource_dir.as_deref(),
+        scope,
+        scheduler,
+        leases,
+        host,
+        Some(bus),
+    )?;
+    let services = Arc::new(services.as_ref().clone().with_granted_scope());
     services.reconcile().await?;
-    Ok((Arc::new(services), store))
+    Ok((services, store))
 }
 
 // see NGG-241

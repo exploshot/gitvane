@@ -92,6 +92,46 @@ pub fn public() {}
 ''')
             self.assertEqual(repin.source_tests(source), ['crate_visible', 'scoped_visible', 'public'])
 
+    def test_target_triple_selects_env_arch_and_whole_file_cfg(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gated = root / 'gated.rs'
+            gated.write_text('''
+#![cfg(all(target_os = "linux", target_env = "musl", any(target_arch = "aarch64", target_arch = "x86_64")))]
+#[test]
+fn only_on_musl() {}
+''')
+            nested = root / 'nested.rs'
+            nested.write_text('''
+#[test]
+fn always() {}
+#[cfg(any(all(target_os = "linux", target_env = "musl"), all(target_os = "macos", target_arch = "aarch64")))]
+mod supported {
+    #[test]
+    fn inner() {}
+}
+#[cfg(unix)]
+#[test]
+fn unix_only() {}
+''')
+            expectations = {
+                'x86_64-unknown-linux-musl': (['only_on_musl'], ['always', 'supported::inner', 'unix_only']),
+                'aarch64-unknown-linux-musl': (['only_on_musl'], ['always', 'supported::inner', 'unix_only']),
+                'x86_64-unknown-linux-gnu': ([], ['always', 'unix_only']),
+                'aarch64-apple-darwin': ([], ['always', 'supported::inner', 'unix_only']),
+                'x86_64-apple-darwin': ([], ['always', 'unix_only']),
+            }
+            self.assertEqual(len(expectations), 5)
+            for triple, (gated_names, nested_names) in expectations.items():
+                with self.subTest(triple=triple):
+                    self.assertEqual(repin.target_tests(gated, triple), gated_names)
+                    self.assertEqual(repin.target_tests(nested, triple), nested_names)
+            self.assertEqual(repin.platform, repin.DEFAULT_PLATFORM)
+
+    def test_unsupported_target_triple_is_refused(self):
+        with self.assertRaises(ValueError):
+            repin.triple_platform('wasm32-unknown-unknown')
+
     def test_recomputed_empty_population_is_rejected(self):
         with mock.patch.object(repin, 'source_tests', return_value=[]), mock.patch.object(repin, 'dev_features', return_value=set()):
             with self.assertRaisesRegex(ValueError, 'empty population'):

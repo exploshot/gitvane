@@ -477,7 +477,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         appdir.as_deref(),
         home.as_deref(),
         gui_resources.as_deref(),
-    );
+    )?;
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         store,
         &root,

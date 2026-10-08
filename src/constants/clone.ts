@@ -2,7 +2,7 @@ export type CloneTab = 'local' | 'remote'
 
 export const CLONE_TABS: readonly CloneTab[] = ['local', 'remote']
 const CLONE_GIT_SUFFIX = '.git'
-const CLONE_DIRECTORY_NAME = /^[A-Za-z0-9._-]+$/
+const CLONE_DIRECTORY_NAME = /^[A-Za-z0-9._ -]+$/
 const LOCAL_PATH_SEPARATOR = '/'
 
 export function localCloneDirectoryName(source: string): string | null {

@@ -142,30 +142,33 @@ impl fmt::Display for GuestImageProbeFailure {
 
 impl fmt::Display for MicroVmRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Self::GuestImageUnreadable(failure) = self {
-            return write!(formatter, "guest image unreadable: {failure}");
+        match self {
+            Self::InvalidSessionId => formatter.write_str("invalid session ID"),
+            Self::InvalidGuestDigest => formatter.write_str("invalid guest digest"),
+            Self::WrongArchitecture => formatter.write_str("wrong architecture"),
+            Self::MissingKvm => formatter.write_str("KVM unavailable"),
+            Self::MissingEntitlement => {
+                formatter.write_str("virtualization entitlement unavailable")
+            }
+            Self::MissingSidecar => formatter.write_str("sidecar unavailable"),
+            Self::SidecarDigestMismatch => formatter.write_str("sidecar digest mismatch"),
+            Self::UserNamespaceDenied => formatter.write_str("user namespace denied"),
+            Self::UnsafeWorktree => formatter.write_str("unsafe worktree"),
+            Self::ShareMountMismatch => {
+                formatter.write_str("share mount does not match held worktree")
+            }
+            Self::InsufficientIsolation => formatter.write_str("insufficient isolation"),
+            Self::UnsupportedGuestCommand => formatter.write_str("unsupported guest command"),
+            Self::InvalidGuestProtocol => formatter.write_str("invalid guest protocol"),
+            Self::GuestTaskTimedOut => formatter.write_str("guest task timed out"),
+            Self::EgressDenied => formatter.write_str("egress denied"),
+            Self::DiskLimit => formatter.write_str("disk limit exceeded"),
+            Self::StaleFence => formatter.write_str("stale fence"),
+            Self::HarvestRefused => formatter.write_str("harvest refused"),
+            Self::GuestImageUnreadable(failure) => {
+                write!(formatter, "guest image unreadable: {failure}")
+            }
         }
-        formatter.write_str(match self {
-            Self::InvalidSessionId => "invalid session ID",
-            Self::InvalidGuestDigest => "invalid guest digest",
-            Self::WrongArchitecture => "wrong architecture",
-            Self::MissingKvm => "KVM unavailable",
-            Self::MissingEntitlement => "virtualization entitlement unavailable",
-            Self::MissingSidecar => "sidecar unavailable",
-            Self::SidecarDigestMismatch => "sidecar digest mismatch",
-            Self::UserNamespaceDenied => "user namespace denied",
-            Self::UnsafeWorktree => "unsafe worktree",
-            Self::ShareMountMismatch => "share mount does not match held worktree",
-            Self::InsufficientIsolation => "insufficient isolation",
-            Self::UnsupportedGuestCommand => "unsupported guest command",
-            Self::InvalidGuestProtocol => "invalid guest protocol",
-            Self::GuestTaskTimedOut => "guest task timed out",
-            Self::EgressDenied => "egress denied",
-            Self::DiskLimit => "disk limit exceeded",
-            Self::StaleFence => "stale fence",
-            Self::HarvestRefused => "harvest refused",
-            Self::GuestImageUnreadable(_) => "guest image unreadable",
-        })
     }
 }
 

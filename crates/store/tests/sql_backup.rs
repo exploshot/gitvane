@@ -18,11 +18,33 @@ const ROWS_AFTER_MUTATION: usize = 2;
 const ABSENT_SOURCE_FILE: &str = "absent.sqlite3";
 const TRUNCATED_SOURCE_FILE: &str = "truncated.sqlite3";
 const FOREIGN_SOURCE_FILE: &str = "foreign.sqlite3";
+const MALFORMED_SOURCE_FILE: &str = "malformed.sqlite3";
+const MALFORMED_SOURCE_BYTES: &[u8] = b"not a SQLite database, despite being long enough";
 const ALIEN_TABLE_STATEMENT: &str =
     "CREATE TABLE alien_ledger (id TEXT PRIMARY KEY NOT NULL) STRICT;";
 const FOREIGN_MIGRATION_VERSION: &str = "99999999999999";
 const CHANGED_MIGRATION_ROWS: usize = 1;
 const RESTORE_SOURCE_OPERATION: &str = "sql_schema_restore_source";
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const LIVE_SOURCE_LOCK_PROBE: &str = "NGG1631_LIVE_SOURCE_LOCK_PROBE";
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const LIVE_WAL_READER_PROBE: &str = "NGG1631_LIVE_WAL_READER_PROBE";
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const SQLITE_SHARED_LOCK_START: libc::off_t = 0x4000_0002;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const SQLITE_SHARED_LOCK_LENGTH: libc::off_t = 510;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const DELETE_JOURNAL_MODE: &str = "delete";
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const SQLITE_READ_TRANSACTION: &str = "BEGIN";
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const SQLITE_END_TRANSACTION: &str = "ROLLBACK";
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const SQLITE_REPOSITORY_COUNT: &str = "SELECT COUNT(*) FROM repositories";
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const WAL_CHECKPOINT: &str = "PRAGMA wal_checkpoint(TRUNCATE)";
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const BUSY_CHECKPOINT: i32 = 1;
 
 diesel::table! {
     #[sql_name = "__diesel_schema_migrations"]
@@ -89,6 +111,117 @@ async fn a_restored_store_keeps_serving_writes() {
 
     sql_store.upsert_repository(second_repository()).await.expect("second repository written");
     assert_eq!(row_count(&sql_store).await, ROWS_AFTER_MUTATION);
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn assert_external_source_read_lock(path: &std::path::Path) {
+    use std::os::fd::AsRawFd;
+
+    let file = std::fs::File::open(path).expect("source lock probe file");
+    let mut lock = libc::flock {
+        l_start: SQLITE_SHARED_LOCK_START,
+        l_len: SQLITE_SHARED_LOCK_LENGTH,
+        l_pid: 0,
+        l_type: libc::F_WRLCK as libc::c_short,
+        l_whence: libc::SEEK_SET as libc::c_short,
+    };
+    let status = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut lock) };
+    assert_eq!(status, 0, "source lock probe failed");
+    assert_eq!(lock.l_type, libc::F_RDLCK as libc::c_short);
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn probe_source_read_lock(path: &std::path::Path) {
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .arg("sql_backup::a_live_backup_source_keeps_its_sqlite_read_lock_during_restore")
+        .arg("--exact")
+        .env(LIVE_SOURCE_LOCK_PROBE, path)
+        .output()
+        .expect("source lock probe child");
+    assert!(
+        output.status.success(),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn a_live_backup_source_keeps_its_sqlite_read_lock_during_restore() {
+    if let Some(path) = std::env::var_os(LIVE_SOURCE_LOCK_PROBE) {
+        assert_external_source_read_lock(std::path::Path::new(path.as_os_str()));
+        return;
+    }
+
+    let directory = scratch();
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let backup_path = directory.path().join(BACKUP_CHILD).join(BACKUP_FILE_NAME);
+    let sql_store = store_with_one_repository(&app_data_dir).await;
+    sql_store.backup_to(backup_path.clone()).await.expect("backup taken");
+    let source = rusqlite::Connection::open(&backup_path).expect("backup source opened");
+    let journal_mode: String = source
+        .query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))
+        .expect("backup source journal mode");
+    assert_eq!(journal_mode, DELETE_JOURNAL_MODE);
+    source.execute_batch(SQLITE_READ_TRANSACTION).expect("source read transaction");
+    let count: i64 = source
+        .query_row(SQLITE_REPOSITORY_COUNT, [], |row| row.get(0))
+        .expect("source read snapshot");
+    assert_eq!(count, ROWS_BEFORE_BACKUP as i64);
+    probe_source_read_lock(&backup_path);
+
+    sql_store.restore_from(backup_path.clone()).await.expect("backup restored");
+
+    probe_source_read_lock(&backup_path);
+    source.execute_batch(SQLITE_END_TRANSACTION).expect("source read finished");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn a_backup_keeps_a_live_wal_reader_lock() {
+    if let Some(path) = std::env::var_os(LIVE_WAL_READER_PROBE) {
+        let connection =
+            rusqlite::Connection::open(std::path::Path::new(path.as_os_str())).expect("probe open");
+        let busy: i32 =
+            connection.query_row(WAL_CHECKPOINT, [], |row| row.get(0)).expect("checkpoint probe");
+        assert_eq!(busy, BUSY_CHECKPOINT);
+        return;
+    }
+
+    let directory = scratch();
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let backup_path = directory.path().join(BACKUP_CHILD).join(BACKUP_FILE_NAME);
+    let sql_store = store_with_one_repository(&app_data_dir).await;
+    let database_path = store::sql_database_path(&app_data_dir);
+    let reader = rusqlite::Connection::open(&database_path).expect("live reader opened");
+    reader.execute_batch(SQLITE_READ_TRANSACTION).expect("reader transaction");
+    let count: i64 =
+        reader.query_row(SQLITE_REPOSITORY_COUNT, [], |row| row.get(0)).expect("reader snapshot");
+    assert_eq!(count, ROWS_BEFORE_BACKUP as i64);
+    sql_store.upsert_repository(second_repository()).await.expect("new WAL frame written");
+    probe_wal_reader_lock(&database_path);
+
+    sql_store.backup_to(backup_path).await.expect("backup taken");
+
+    probe_wal_reader_lock(&database_path);
+    reader.execute_batch(SQLITE_END_TRANSACTION).expect("reader finished");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn probe_wal_reader_lock(path: &std::path::Path) {
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .arg("sql_backup::a_backup_keeps_a_live_wal_reader_lock")
+        .arg("--exact")
+        .env(LIVE_WAL_READER_PROBE, path)
+        .output()
+        .expect("WAL reader probe child");
+    assert!(
+        output.status.success(),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[tokio::test]
@@ -185,6 +318,19 @@ async fn a_restore_from_a_foreign_database_is_refused() {
     let app_data_dir = directory.path().join(APP_DATA_CHILD);
     let source = directory.path().join(FOREIGN_SOURCE_FILE);
     write_foreign_database(&source);
+
+    let sql_store = store_with_one_repository(&app_data_dir).await;
+    assert_restore_refused(&sql_store, source).await;
+
+    assert_live_store_intact(&sql_store).await;
+}
+
+#[tokio::test]
+async fn a_restore_from_a_malformed_header_is_refused() {
+    let directory = scratch();
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let source = directory.path().join(MALFORMED_SOURCE_FILE);
+    std::fs::write(&source, MALFORMED_SOURCE_BYTES).expect("malformed source written");
 
     let sql_store = store_with_one_repository(&app_data_dir).await;
     assert_restore_refused(&sql_store, source).await;

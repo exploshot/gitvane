@@ -124,7 +124,7 @@ pub(crate) fn create_private_sqlite_file(path: &Path) -> Result<()> {
     if let Some(parent) = parent {
         create_private_directory(parent)?;
     }
-    if restrict_sqlite_file(path)? { Ok(()) } else { open_private(path) }
+    if restrict_sqlite_file(path)? { Ok(()) } else { create_missing_sqlite_file(path) }
 }
 
 pub(crate) fn restrict_existing_sqlite_file(path: &Path) -> Result<()> {
@@ -243,6 +243,25 @@ fn open_private(path: &Path) -> Result<()> {
         PRIVATE_FILE_PERMISSIONS,
     )
     .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
+    rustix::fs::fchmod(&file, PRIVATE_FILE_PERMISSIONS)
+        .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
+}
+
+#[cfg(unix)]
+pub(crate) fn create_missing_sqlite_file(path: &Path) -> Result<()> {
+    use rustix::fs::{OFlags, open};
+
+    let file = match open(
+        path,
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        PRIVATE_FILE_PERMISSIONS,
+    ) {
+        Ok(file) => file,
+        Err(error) if error == rustix::io::Errno::EXIST => {
+            return restrict_existing_sqlite_file(path);
+        }
+        Err(error) => return Err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT)(error)),
+    };
     rustix::fs::fchmod(&file, PRIVATE_FILE_PERMISSIONS)
         .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
 }
@@ -388,7 +407,7 @@ fn restrict_file(path: &Path) -> Result<bool> {
         .map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn restrict_sqlite_file(path: &Path) -> Result<bool> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -396,16 +415,57 @@ fn restrict_sqlite_file(path: &Path) -> Result<bool> {
         Err(error) => return Err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT)(error)),
     };
     if !metadata.is_file() {
-        return Err(Error::Store {
-            operation: RESTRICT_OPERATION,
-            table: SECURE_FS_SUBJECT.to_string(),
-            detail: IRREGULAR_FILE_DETAIL.to_string(),
-        });
+        return Err(irregular_sqlite_file());
     }
-    match rustix::fs::chmod(path, PRIVATE_FILE_PERMISSIONS) {
+    restrict_sqlite_path(path)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+pub(crate) fn restrict_sqlite_path(path: &Path) -> Result<bool> {
+    match rustix::fs::chmodat(
+        rustix::fs::CWD,
+        path,
+        PRIVATE_FILE_PERMISSIONS,
+        rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+    ) {
         Ok(()) => Ok(true),
         Err(error) if error == rustix::io::Errno::NOENT => Ok(false),
         Err(error) => Err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT)(error)),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn restrict_sqlite_file(path: &Path) -> Result<bool> {
+    use rustix::fs::{Mode, OFlags, open};
+
+    let file = match open(path, OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty()) {
+        Ok(file) => File::from(file),
+        Err(error) if error == rustix::io::Errno::NOENT => return Ok(false),
+        Err(error) => return Err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT)(error)),
+    };
+    restrict_sqlite_handle(&file)?;
+    Ok(true)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn restrict_sqlite_handle(file: &File) -> Result<()> {
+    use std::os::fd::AsRawFd;
+
+    let metadata = file.metadata().map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))?;
+    if !metadata.is_file() {
+        return Err(irregular_sqlite_file());
+    }
+    let descriptor_path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    rustix::fs::chmod(descriptor_path, PRIVATE_FILE_PERMISSIONS)
+        .map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))
+}
+
+#[cfg(unix)]
+fn irregular_sqlite_file() -> Error {
+    Error::Store {
+        operation: RESTRICT_OPERATION,
+        table: SECURE_FS_SUBJECT.to_string(),
+        detail: IRREGULAR_FILE_DETAIL.to_string(),
     }
 }
 
@@ -528,6 +588,11 @@ fn open_private(path: &Path) -> Result<()> {
         .open(path)
         .map(drop)
         .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
+}
+
+#[cfg(not(unix))]
+fn create_missing_sqlite_file(path: &Path) -> Result<()> {
+    open_private(path)
 }
 
 #[cfg(not(unix))]

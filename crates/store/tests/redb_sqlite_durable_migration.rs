@@ -268,6 +268,7 @@ fn legacy_database(root: &Path, malformed: bool) -> (redb::Database, PathBuf) {
             appearance: shared_types::AppearanceSettings {
                 density: SurfaceDensity::Compact,
                 theme: shared_types::AppearanceTheme::System,
+                ..shared_types::AppearanceSettings::default()
             },
             review_order: shared_types::ReviewOrderRules::default(),
             dependency_insights: shared_types::DependencyInsightSettings::default(),

@@ -381,10 +381,14 @@ fn configure(
                 };
                 blocks.push(block);
             }
-            Device::Share { host_path, guest_tag } => {
+            Device::Share { host_path, guest_tag, read_only } => {
                 let url = file_url(host_path, session_id)?;
                 let directory = unsafe {
-                    VZSharedDirectory::initWithURL_readOnly(VZSharedDirectory::alloc(), &url, false)
+                    VZSharedDirectory::initWithURL_readOnly(
+                        VZSharedDirectory::alloc(),
+                        &url,
+                        *read_only,
+                    )
                 };
                 let share = unsafe {
                     VZSingleDirectoryShare::initWithDirectory(

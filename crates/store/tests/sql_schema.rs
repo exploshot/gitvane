@@ -14,9 +14,9 @@ use store::sql_schema::{
     mcp_approval_boundaries, mcp_approval_policy_digests, mcp_approval_scope,
     mcp_server_activations, mcp_tool_approvals, microvm_residue, microvm_sessions,
     model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
-    pool_history_retention_settings, pr_inbox_last_used_filter, provider_account,
-    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
-    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
+    pool_history_retention_settings, pr_inbox_last_used_filter, preview_sessions, preview_settings,
+    provider_account, provider_account_team, provider_account_team_refresh, provider_repository,
+    pull_request, pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
     pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
     pull_request_sync_state, recent_repository, recent_repository_import, repository,
     repository_configuration_legacy_keys, repository_provider_link, review_analysis,
@@ -1426,6 +1426,53 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, String, i64)>(&mut connection)
         .expect("microVM residue projection");
     assert!(microvm_residue_rows.is_empty());
+    covered += 1;
+
+    let preview_settings_rows = preview_settings::table
+        .select((
+            preview_settings::repository_identity,
+            preview_settings::provider_repository_id,
+            preview_settings::pull_request_id,
+            preview_settings::revision,
+            preview_settings::schema_version,
+            preview_settings::proposal_json,
+            preview_settings::local_authorization_json,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, i32, String, Option<String>)>(&mut connection)
+        .expect("preview settings projection");
+    assert!(preview_settings_rows.is_empty());
+    covered += 1;
+
+    let preview_session_rows =
+        preview_sessions::table
+            .select((
+                preview_sessions::repository_identity,
+                preview_sessions::provider_repository_id,
+                preview_sessions::pull_request_id,
+                preview_sessions::revision,
+                preview_sessions::generation,
+                preview_sessions::phase,
+                preview_sessions::connection,
+                preview_sessions::failure,
+                preview_sessions::stop_reason,
+                preview_sessions::cleanup_error,
+            ))
+            .limit(ZERO_ROWS)
+            .load::<(
+                String,
+                String,
+                String,
+                String,
+                i64,
+                String,
+                String,
+                Option<String>,
+                Option<String>,
+                i32,
+            )>(&mut connection)
+            .expect("preview session projection");
+    assert!(preview_session_rows.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

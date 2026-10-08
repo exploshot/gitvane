@@ -37,7 +37,7 @@ class GuestInboxTests(unittest.TestCase):
         self.assertIn('send(channel, revision, sizeof(revision), 0)', service)
         self.assertIn('active = child', service)
         self.assertIn('waitpid(active, NULL, WNOHANG)', service)
-        self.assertIn('value != (long)getppid()', service)
+        self.assertIn('"%s/cgroup.procs", cgroup', service)
         self.assertIn('serve_inbox_doorbell(channel, &task)', service)
         self.assertIn('send_inbox_doorbell(task->arguments[1])', service)
         self.assertIn('send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES, deadline_ms)', service)

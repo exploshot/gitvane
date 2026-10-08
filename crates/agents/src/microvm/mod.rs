@@ -4,6 +4,7 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod overlay;
+pub mod preview;
 pub mod protocol;
 pub mod session;
 pub mod share;

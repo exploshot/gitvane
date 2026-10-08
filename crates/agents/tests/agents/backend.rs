@@ -5,17 +5,22 @@ use agents::microvm::backend::{
     GuestExitFuture, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
     MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT, VmStream,
 };
+use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
+use agents::microvm::preview::{PreviewVmOwnership, preview_resources, recover_preview_vm};
+use agents::microvm::task_protocol::MAX_PROCESS_CAP;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::microvm::{GuestArchitecture, GuestExit};
+use shared_types::preview::PreviewGuestLimits;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use tempfile::TempDir;
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const KERNEL_BYTES: &[u8] = b"kernel image";
 const BASE_BYTES: &[u8] = b"base";
 const SCRATCH_BYTES: &[u8] = b"scratch";
+const PREVIEW_TEST_SCRATCH_BYTES: u64 = 4096;
 
 fn arch() -> GuestArchitecture {
     #[cfg(target_arch = "aarch64")]
@@ -60,6 +65,98 @@ fn fixture() -> (TempDir, BackendSpec) {
     (root, spec)
 }
 
+#[test]
+fn preview_share_is_read_only_in_device_plan() {
+    let (_root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec.read_only_share()).expect("preview plan");
+    let shares: Vec<_> = plan
+        .devices()
+        .iter()
+        .filter_map(|device| match device {
+            Device::Share { read_only, .. } => Some(*read_only),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shares.len(), 1);
+    assert_eq!(shares, vec![true]);
+}
+
+#[test]
+fn preview_recovery_removes_recorded_share_after_vm_exit() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    let scratch_root_path = root.path().join("scratch");
+    std::fs::create_dir(&scratch_root_path).expect("scratch directory");
+    std::fs::set_permissions(&scratch_root_path, std::fs::Permissions::from_mode(0o700))
+        .expect("scratch permissions");
+    let scratch_root = ScratchRoot::new(scratch_root_path.clone()).expect("scratch root");
+    let base_path = root.path().join("base.img");
+    std::fs::write(&base_path, BASE_BYTES).expect("base image");
+    std::fs::set_permissions(&base_path, std::fs::Permissions::from_mode(0o444))
+        .expect("base permissions");
+    let base = BaseImage::new(base_path, Sha256::digest(BASE_BYTES).into());
+    let layer = ScratchLayer::create(
+        &session_id,
+        &scratch_root,
+        &base,
+        ScratchQuota::new(PREVIEW_TEST_SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch layer");
+    let scratch_path = layer.scratch_path();
+    let share_path = scratch_root_path.join(format!("gitvane-preview-{SESSION_ID}"));
+    std::fs::create_dir(&share_path).expect("share");
+    std::fs::set_permissions(&share_path, std::fs::Permissions::from_mode(0o700))
+        .expect("share permissions");
+    std::fs::write(share_path.join("index.html"), b"snapshot").expect("share file");
+    let ownership = PreviewVmOwnership {
+        session_id,
+        share_path: share_path.clone(),
+        scratch_path: scratch_path.clone(),
+        process_identity: None,
+        launched: true,
+    };
+    drop(layer);
+    recover_preview_vm(&ownership).expect("recover share");
+    assert!(!share_path.exists());
+    assert!(!scratch_path.exists());
+}
+
+#[test]
+fn preview_recovery_refuses_an_unowned_share_path() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let unrelated = tempfile::tempdir().expect("unrelated directory");
+    let sentinel = unrelated.path().join("keep");
+    std::fs::write(&sentinel, b"keep").expect("sentinel");
+    let ownership = PreviewVmOwnership {
+        session_id: MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id"),
+        share_path: unrelated.path().to_path_buf(),
+        scratch_path: root.path().join(SESSION_ID).join("scratch.raw"),
+        process_identity: None,
+        launched: true,
+    };
+    assert!(recover_preview_vm(&ownership).is_err());
+    assert_eq!(std::fs::read(&sentinel).expect("sentinel remains"), b"keep");
+}
+
+#[test]
+fn preview_recovery_refuses_a_replaced_share_symlink() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let unrelated = tempfile::tempdir().expect("unrelated directory");
+    let sentinel = unrelated.path().join("keep");
+    std::fs::write(&sentinel, b"keep").expect("sentinel");
+    let share_path = root.path().join(format!("gitvane-preview-{SESSION_ID}"));
+    symlink(unrelated.path(), &share_path).expect("replacement symlink");
+    let ownership = PreviewVmOwnership {
+        session_id: MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id"),
+        share_path,
+        scratch_path: root.path().join(SESSION_ID).join("scratch.raw"),
+        process_identity: None,
+        launched: true,
+    };
+    assert!(recover_preview_vm(&ownership).is_err());
+    assert_eq!(std::fs::read(&sentinel).expect("sentinel remains"), b"keep");
+}
+
 fn refusal(error: Error, stage: MicroVmStage, reason: MicroVmRefusal) {
     assert!(
         matches!(error, Error::MicroVmRefused { stage: found_stage, reason: found_reason } if found_stage == stage && found_reason == reason)
@@ -68,6 +165,34 @@ fn refusal(error: Error, stage: MicroVmStage, reason: MicroVmRefusal) {
 
 #[test]
 fn device_plan_has_one_vsock_no_network_and_correct_disk_access() {
+    let limits = PreviewGuestLimits {
+        vcpus: MAX_VCPUS,
+        memory_bytes: MAX_MEMORY_BYTES,
+        disk_bytes: MAX_SCRATCH_BYTES,
+        max_processes: u32::from(MAX_PROCESS_CAP),
+    };
+    let (resources, cap) = preview_resources(limits).expect("mapped limits");
+    assert_eq!(resources.vcpus, limits.vcpus);
+    assert_eq!(resources.memory_bytes, limits.memory_bytes);
+    assert_eq!(resources.scratch_bytes, limits.disk_bytes);
+    assert_eq!(cap, MAX_PROCESS_CAP);
+    assert!(matches!(
+        preview_resources(PreviewGuestLimits { max_processes: 0, ..limits }),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    ));
+    assert!(matches!(
+        preview_resources(PreviewGuestLimits {
+            max_processes: u32::from(MAX_PROCESS_CAP) + 1,
+            ..limits
+        }),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    ));
     let (_root, spec) = fixture();
     let plan = DevicePlan::from_spec(&spec).expect("plan");
     let devices = plan.devices();

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agents::microvm::task_protocol::{
-    GuestTaskProtocol, encode_cli_request, encode_inbox_doorbell, encode_request,
-    supported_executable,
+    DEFAULT_PROCESS_CAP, GuestTaskProtocol, MAX_PROCESS_CAP, encode_cli_request,
+    encode_inbox_doorbell, encode_request, supported_executable, supported_preview_command,
 };
 use agents::{
     GuestCommandSpec, GuestTask, MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT,
@@ -16,9 +16,10 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::agent_tooling::{CliSessionId, MAX_CLI_SESSION_ID_BYTES};
 use shared_types::microvm::{GuestExit, SessionEvent};
+use shared_types::preview::PreviewCommand;
 
 const DECLARED_COMMANDS: &str = include_str!("../../../../nix/guest-commands.json");
-const DECLARED_COMMAND_COUNT: usize = 9;
+const DECLARED_COMMAND_COUNT: usize = 13;
 const DOORBELL_REVISION: u64 = 17;
 const TEST_RUNTIME: Duration = Duration::from_millis(2345);
 const TEST_WINDOW: Duration = Duration::from_secs(2);
@@ -26,7 +27,9 @@ const TEST_OUTPUT_UPDATES: usize = 3;
 const TEST_ARGUMENTS: [&str; 2] = ["-c", "$(touch /tmp/should-not-run); 'literal'"];
 const TEST_ENVIRONMENT: [(&str, &str); 2] = [("LANG", "C"), ("TASK_FLAG", "a=b")];
 const REQUEST_PREFIX_BYTES: usize = 4;
-const REQUEST_HEADER_BYTES: usize = 17;
+const REQUEST_HEADER_BYTES: usize = 20;
+const PROCESS_CAP_OFFSET: usize = 17;
+const PREVIEW_FLAG_OFFSET: usize = 19;
 const CLI_REQUEST_HEADER_BYTES: usize = REQUEST_HEADER_BYTES + 2;
 const CLI_SESSION: &str = "550e8400-e29b-41d4-a716-446655440000";
 const CLI_INPUT: &str = "Review the changes";
@@ -114,6 +117,11 @@ fn cli_launch_frame_round_trips_selected_program_arguments_and_resume_session() 
     assert_eq!(usize::from(body[5]), command.arguments.len());
     assert_eq!(usize::from(body[6]), command.environment.len());
     assert_eq!(
+        u16::from_be_bytes(body[PROCESS_CAP_OFFSET..PREVIEW_FLAG_OFFSET].try_into().expect("cap")),
+        DEFAULT_PROCESS_CAP
+    );
+    assert_eq!(body[PREVIEW_FLAG_OFFSET], 0);
+    assert_eq!(
         usize::from(u16::from_be_bytes(
             body[REQUEST_HEADER_BYTES..CLI_REQUEST_HEADER_BYTES].try_into().expect("resume length")
         )),
@@ -199,6 +207,19 @@ fn declared_guest_commands_accept_and_other_programs_refuse() {
             reason: MicroVmRefusal::UnsupportedGuestCommand,
         })
     )));
+    let install = PreviewCommand {
+        executable: "unlisted-install".to_owned(),
+        args: vec!["install".to_owned()],
+    };
+    assert!(matches!(
+        supported_preview_command(&install),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::UnsupportedGuestCommand,
+        })
+    ));
+    let known = PreviewCommand { executable: "npm".to_owned(), args: vec!["ci".to_owned()] };
+    assert_eq!(supported_preview_command(&known).expect("npm"), "/bin/npm");
 }
 
 #[test]
@@ -263,6 +284,11 @@ fn guest_request_preserves_argument_vector_environment_and_limits() {
         usize::from(u16::from_be_bytes(body[15..17].try_into().expect("updates"))),
         TEST_OUTPUT_UPDATES
     );
+    assert_eq!(
+        u16::from_be_bytes(body[PROCESS_CAP_OFFSET..PREVIEW_FLAG_OFFSET].try_into().expect("cap")),
+        DEFAULT_PROCESS_CAP
+    );
+    assert_eq!(body[PREVIEW_FLAG_OFFSET], 0);
     let mut cursor = REQUEST_HEADER_BYTES;
     let arguments = (0..TEST_ARGUMENTS.len()).map(|_| field(body, &mut cursor)).collect::<Vec<_>>();
     assert_eq!(
@@ -273,6 +299,32 @@ fn guest_request_preserves_argument_vector_environment_and_limits() {
         (0..TEST_ENVIRONMENT.len()).map(|_| field(body, &mut cursor)).collect::<Vec<_>>();
     assert_eq!(environment, vec![b"LANG=C".to_vec(), b"TASK_FLAG=a=b".to_vec()]);
     assert_eq!(cursor, body.len());
+    let bounded = task("/bin/cat", TEST_RUNTIME, TEST_OUTPUT_UPDATES)
+        .with_process_cap(MAX_PROCESS_CAP)
+        .expect("bounded cap");
+    let request = encode_request(&bounded).expect("bounded request");
+    let body = &request[REQUEST_PREFIX_BYTES..];
+    assert_eq!(
+        u16::from_be_bytes(body[PROCESS_CAP_OFFSET..PREVIEW_FLAG_OFFSET].try_into().expect("cap")),
+        MAX_PROCESS_CAP
+    );
+    let preview = bounded.for_preview();
+    let preview_request = encode_request(&preview).expect("preview request");
+    assert_eq!(preview_request[REQUEST_PREFIX_BYTES + PREVIEW_FLAG_OFFSET], 1);
+    assert!(matches!(
+        task("/bin/cat", TEST_RUNTIME, TEST_OUTPUT_UPDATES).with_process_cap(0),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    ));
+    assert!(matches!(
+        task("/bin/cat", TEST_RUNTIME, TEST_OUTPUT_UPDATES).with_process_cap(MAX_PROCESS_CAP + 1),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    ));
 }
 
 #[test]

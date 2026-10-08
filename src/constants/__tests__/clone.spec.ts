@@ -19,6 +19,11 @@ describe('local clone destination names', () => {
     expect(localCloneDirectoryName('/tmp/./repo')).toBeNull()
   })
 
+  it('rejects traversal names exposed by stripping the clone suffix', () => {
+    expect(localCloneDirectoryName('/tmp/...git')).toBeNull()
+    expect(localCloneDirectoryName('/tmp/..git')).toBeNull()
+  })
+
   it('rejects null characters in local path components', () => {
     expect(localCloneDirectoryName('/tmp/unsafe\0/repo')).toBeNull()
   })

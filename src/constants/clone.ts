@@ -28,6 +28,7 @@ export function localCloneDirectoryName(source: string): string | null {
   const segment = components.at(-1)
   if (segment === undefined) return null
   const name = segment.endsWith(CLONE_GIT_SUFFIX) ? segment.slice(0, -CLONE_GIT_SUFFIX.length) : segment
+  if (name === CURRENT_PATH_COMPONENT || name === PARENT_PATH_COMPONENT) return null
   return name.length > 0 ? name : null
 }
 

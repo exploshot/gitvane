@@ -990,7 +990,7 @@ describe('dependency header row', () => {
     const row = wrapper.get('[data-dependency-analysis]')
     expect(row.findAll('p')).toHaveLength(0)
     expect(row.get('[role="status"]').attributes('data-state')).toBe('unknown')
-    expect(row.get('[role="status"] svg').exists()).toBe(true)
+    expect(row.find('[role="status"] svg').exists()).toBe(true)
     const dependencyCount = report().insights.length
     expect(dependencyCount).toBeGreaterThan(0)
     expect(row.get('[data-dependency-summary]').text()).toBe(DEPENDENCY_SUMMARY_COPY.dependencies(dependencyCount))

@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "c2fc6c8cdace5adcc672dfe090694a3248ee9e3a",
-  "commandCount": 315,
+  "baselineCommit": "567adba93857f4c9b4558374e6f34352cddfc6e7",
+  "commandCount": 316,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -241,6 +241,7 @@
     "get_store_identity",
     "get_application_identity",
     "open_repository",
+    "pick_clone_destination",
     "canonicalize_repository_path",
     "probe_repository_path",
     "list_repository_grants",
@@ -319,6 +320,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 227542,
-  "sha256": "3bbdbb4468b1e490137f29788a542408464f86335b2be469084922f9bbd267e2"
+  "byteLength": 227682,
+  "sha256": "03762fdf111bd702195cc50e42277bef33907599411dc5b5627b17eaef017723"
 }

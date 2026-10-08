@@ -35,7 +35,7 @@ const REPOSITORY_METADATA_OPERATION: &str = "repository_metadata";
 const REPOSITORY_METADATA_CHANGED: &str = "repository metadata changed during the Git operation";
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const OPEN_OPERATION: &str = "open";
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 const FD_DIRECTORY_PREFIX: &str = "/dev/fd";
 const INDEX_FILE_NAME: &str = "index";
 #[cfg(unix)]
@@ -1148,7 +1148,7 @@ pub fn confirm_pinned_directory_path(pin: &std::fs::File, path: &Path) -> Result
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn pinned_file_path(file: &std::fs::File) -> PathBuf {
     Path::new(FD_DIRECTORY_PREFIX).join(file.as_raw_fd().to_string())
 }

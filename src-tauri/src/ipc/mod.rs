@@ -110,15 +110,7 @@ pub async fn get_commit_graph(
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<CommitGraph, IpcError> {
-    if pinned_sha
-        .as_deref()
-        .is_some_and(|sha| !workspace_runtime::graph_layout::valid_pinned_sha(sha))
-    {
-        return Err(shared_errors::Error::Validation {
-            reason: "pinned commit is not an object id".to_owned(),
-        }
-        .into());
-    }
+    workspace_runtime::graph_layout::validate_pinned_sha(pinned_sha.as_deref())?;
     run_repository_read_in_lane(
         route(&window, &remote, &windows),
         repo_path,

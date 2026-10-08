@@ -303,7 +303,7 @@ fn assert_index_subcommands_reject_parent_option(option: &str, value: &str) {
             rejected["message"]
                 .as_str()
                 .expect("message")
-                .contains("graph paging options cannot be used with indexed subcommands"),
+                .contains("graph page options cannot be used with graph subcommands"),
             "{rejected}"
         );
     }

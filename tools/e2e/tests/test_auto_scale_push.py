@@ -2,16 +2,19 @@ import hashlib
 import importlib.util
 import json
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_constants import PROTOCOL_VERSION
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'auto_scale_push.py'
 SPEC = importlib.util.spec_from_file_location('auto_scale_push', SOURCE)
 auto_scale_push = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(auto_scale_push)
-PROTOCOL_VERSION = 15
 
 
 class ScalePushProbeTests(unittest.TestCase):
@@ -168,4 +171,3 @@ class ScalePushProbeTests(unittest.TestCase):
                         auto_scale_push.run(binary, Path(directory), digest,
                                             PROTOCOL_VERSION - 1)
             launch.assert_not_called()
-

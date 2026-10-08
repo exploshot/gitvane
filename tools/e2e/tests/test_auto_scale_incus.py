@@ -9,6 +9,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_constants import PROTOCOL_VERSION
+
 
 SOURCE = Path(__file__).resolve().parents[1] / 'auto_scale_incus.py'
 sys.path.insert(0, str(SOURCE.parent))
@@ -22,6 +25,14 @@ SCALE_SPEC.loader.exec_module(auto_scale)
 
 
 class AutoScaleIncusTests(unittest.TestCase):
+    def test_configured_ssh_endpoint_is_used(self):
+        args = Mock(ssh_host='remote-host', ssh_port=2222)
+        self.assertEqual(auto_scale.configured_ssh_endpoint(args), ('remote-host', 2222))
+
+    def test_ssh_endpoint_defaults_to_local_qemu(self):
+        self.assertEqual(auto_scale.configured_ssh_endpoint(Mock(ssh_host=None, ssh_port=None)),
+                         (auto_scale.DEFAULT_VM_SSH_HOST, None))
+
     def test_auto_scale_target_runs_combined_runner(self):
         makefile = SCALE_SOURCE.parents[2] / 'Makefile'
         self.assertIn('test-e2e-auto-scale:\n\tpython3 tools/e2e/auto_scale.py',
@@ -180,6 +191,7 @@ class AutoScaleIncusTests(unittest.TestCase):
     def test_consented_stage_lifecycle_cleans_remote_resources(self):
         runner = object.__new__(auto_scale.ScaleRunner)
         runner.port = 2222
+        runner.ssh_host = auto_scale.DEFAULT_VM_SSH_HOST
         runner.environment = {'GITVANE_REMOTE_VM_PORT_OWNER': 'this-run'}
         runner.args = Mock(daemon_bundle=Path('/tmp/bundle'),
                            live_test_binary=Path('/tmp/live_remote'))
@@ -197,7 +209,7 @@ class AutoScaleIncusTests(unittest.TestCase):
         self.assertEqual(timeout, auto_scale.STAGE_LIFECYCLE_TIMEOUT_SECONDS)
         self.assertTrue(runner.command.call_args.kwargs['track_process_group'])
         environment = runner.command.call_args.kwargs['environment']
-        self.assertEqual(environment['GITVANE_LIVE_SSH_HOST'], auto_scale.VM_SSH_HOST)
+        self.assertEqual(environment['GITVANE_LIVE_SSH_HOST'], runner.ssh_host)
         self.assertEqual(environment['GITVANE_LIVE_SSH_PORT'], '2222')
         self.assertEqual(environment['GITVANE_LIVE_SSH_USER'], auto_scale.VM_SSH_USER)
         self.assertEqual(environment['GITVANE_LIVE_SSH_KEY'], '/tmp/key')
@@ -295,7 +307,7 @@ class AutoScaleIncusTests(unittest.TestCase):
             for port, listener in zip((2222, 2223), sockets):
                 listener.__enter__ = Mock(return_value=listener)
                 listener.__exit__ = Mock(return_value=False)
-                listener.getsockname.return_value = (auto_scale.VM_SSH_HOST, port)
+                listener.getsockname.return_value = (auto_scale.DEFAULT_VM_SSH_HOST, port)
             with patch.object(auto_scale.socket, 'socket', side_effect=sockets):
                 port, reservation = auto_scale.reserve_port(state_dir, 'this-run')
             self.assertEqual(port, 2223)
@@ -329,7 +341,7 @@ class AutoScaleIncusTests(unittest.TestCase):
                 'owner_token': runner.owner,
                 'qemu_identity': str(runner.run_dir / 'overlay.qcow2'),
                 'pid': 42,
-                'host': auto_scale.VM_SSH_HOST,
+                'host': auto_scale.DEFAULT_VM_SSH_HOST,
                 'user': auto_scale.VM_SSH_USER,
                 'ssh_key': '/tmp/key',
                 'known_hosts': '/tmp/known_hosts',
@@ -348,7 +360,8 @@ class AutoScaleIncusTests(unittest.TestCase):
             runner = object.__new__(auto_scale.ScaleRunner)
             runner.port = 2222
             runner.digest = 'a' * 64
-            runner.protocol_version = 15
+            runner.protocol_version = PROTOCOL_VERSION
+            runner.ssh_host = 'remote-host'
             runner.args = Mock(repository=Path(directory), daemon_bundle=Path('/tmp/bundle'))
             runner.fixture_identity = {'manifest': {'commits': auto_scale_incus.MINIMUM_COMMITS,
                                                     'head': 'a' * 40},
@@ -365,7 +378,7 @@ class AutoScaleIncusTests(unittest.TestCase):
             transfer = runner.command.call_args_list[0]
             self.assertEqual(transfer.args[0][0], 'scp')
             self.assertEqual(transfer.args[0][-1],
-                             f'{auto_scale.VM_SSH_USER}@{auto_scale.VM_SSH_HOST}:'
+                             f'{auto_scale.VM_SSH_USER}@{runner.ssh_host}:'
                              f'{auto_scale.GUEST_SCALE_REPOSITORY}')
             guest_count = runner.command.call_args_list[1]
             self.assertEqual(guest_count.args[0][-6:],
@@ -373,7 +386,7 @@ class AutoScaleIncusTests(unittest.TestCase):
                               'rev-list', '--count', '--all'])
             runner.measure_push()
             self.assertEqual(runner.command.call_args_list[4].args[0][-1],
-                             f'{auto_scale.VM_SSH_USER}@{auto_scale.VM_SSH_HOST}:'
+                             f'{auto_scale.VM_SSH_USER}@{runner.ssh_host}:'
                              f'{auto_scale.GUEST_DAEMON}')
             probe = runner.command.call_args_list[5]
             self.assertEqual(probe.args[0][-4:],
@@ -385,6 +398,7 @@ class AutoScaleIncusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             runner = object.__new__(auto_scale.ScaleRunner)
             runner.port = 2222
+            runner.ssh_host = auto_scale.DEFAULT_VM_SSH_HOST
             runner.args = Mock(repository=Path(directory))
             runner.fixture_identity = {'manifest': {'commits': auto_scale_incus.MINIMUM_COMMITS},
                                        'refsSha256': 'b' * 64}
@@ -429,6 +443,7 @@ class AutoScaleIncusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             runner = object.__new__(auto_scale.ScaleRunner)
             runner.port = 2222
+            runner.ssh_host = auto_scale.DEFAULT_VM_SSH_HOST
             runner.environment = {}
             runner.fixture_identity = {'manifest': {'commits': auto_scale_incus.MINIMUM_COMMITS,
                                                     'head': 'a' * 40}, 'refsSha256': 'b' * 64}

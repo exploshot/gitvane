@@ -57,6 +57,13 @@ class HostProfileSelectionTest(unittest.TestCase):
 
 
 class ImagePinTest(unittest.TestCase):
+    def test_every_profile_has_a_sha256_pin(self):
+        profiles = list(vm.PROFILES.values())
+        self.assertGreaterEqual(len(profiles), 1)
+        for profile in profiles:
+            with self.subTest(profile=profile.key):
+                self.assertRegex(profile.image_sha256, r'^[0-9a-f]{64}$')
+
     def test_every_profile_pins_a_dated_release_not_a_moving_alias(self):
         self.assertEqual(len(vm.PROFILES), 2)
         dates = set()
@@ -68,6 +75,27 @@ class ImagePinTest(unittest.TestCase):
                 self.assertIsNotNone(match, profile.image_url)
                 dates.add(match.group(1))
         self.assertEqual(len(dates), 1)
+
+    def test_download_with_mismatched_digest_is_rejected_and_removed(self):
+        payload = b'untrusted image bytes'
+        profile = vm.HostProfile(
+            key='test', qemu_binary='qemu', daemon_target='test-target',
+            image_url='https://example.invalid/image.img', image_filename='image.img',
+            image_sha256='0' * 64, image_size_bytes=len(payload))
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = Path(directory) / profile.image_filename
+            response = Mock()
+            response.read.side_effect = [payload, b'']
+            response.__enter__ = Mock(return_value=response)
+            response.__exit__ = Mock(return_value=False)
+            with patch.object(vm, 'BASE_DIR', Path(directory)):
+                with patch.object(vm, 'HOST_PROFILE', profile):
+                    with patch.object(vm.urllib.request, 'urlopen', return_value=response):
+                        with self.assertRaisesRegex(SystemExit, 'sha256 mismatch'):
+                            vm.ensure_base_image()
+            self.assertFalse(image_path.exists())
+            self.assertFalse(image_path.with_name(
+                f'{image_path.name}.{vm.os.getpid()}.part').exists())
 
 
 class PortOwnershipTest(unittest.TestCase):

@@ -8,13 +8,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 E2E = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(E2E))
+from test_constants import PROTOCOL_VERSION
+
 SPEC = importlib.util.spec_from_file_location('auto_scale', E2E / 'auto_scale.py')
 auto_scale = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(auto_scale)
 
 TARGET = 'x86_64-unknown-linux-musl'
-PROTOCOL_VERSION = 15
 
 
 def write_bundle(directory, **overrides):
@@ -46,7 +48,7 @@ class ReleaseDaemonIdentityTest(unittest.TestCase):
     def test_manifest_without_an_integer_protocol_version_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(RuntimeError, 'does not match'):
-                self.identity(write_bundle(directory, protocolVersion='15'))
+                self.identity(write_bundle(directory, protocolVersion=str(PROTOCOL_VERSION)))
 
 
 if __name__ == '__main__':

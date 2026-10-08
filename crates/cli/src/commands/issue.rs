@@ -85,10 +85,11 @@ pub enum ProviderIssueCommand {
     },
     #[command(about = "Open a provider issue in the browser")]
     Browse {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Provider repository to inspect")]
         repository: String,
+        #[arg(help = "Issue number to open")]
         number: u64,
         #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
         token_env: Option<String>,
@@ -168,9 +169,9 @@ pub enum TrackerCommand {
     },
     #[command(about = "Open a repository-bound issue tracker issue in the browser")]
     Browse {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Issue to open")]
         issue_id: String,
     },
 }

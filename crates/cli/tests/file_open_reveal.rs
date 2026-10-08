@@ -19,6 +19,18 @@ const ACTIONS: [&str; 2] = ["open", "reveal"];
 const OUTSIDE_FILE: &str = "outside.txt";
 const EXECUTABLE_FILE: &str = "script.command";
 const OPENER_FAILURE: &str = "platform opener failed";
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const OPENER_ARGS_ENV: &str = "GITVANE_TEST_OPENER_ARGS";
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const OPENER_ARGS_FILE: &str = "opener-args.txt";
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const OPENER_SCRIPT: &str = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$GITVANE_TEST_OPENER_ARGS\"\n";
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const FAILING_OPENER_SCRIPT: &str = "#!/bin/sh\nexit 1\n";
+#[cfg(target_os = "macos")]
+const OPENER_PROGRAM: &str = "open";
+#[cfg(target_os = "linux")]
+const OPENER_PROGRAM: &str = "xdg-open";
 #[cfg(debug_assertions)]
 const TEST_FILE_ACTION_GATE: &str = "GITVANE_TEST_FILE_ACTION_GATE";
 #[cfg(debug_assertions)]
@@ -235,6 +247,69 @@ fn file_open_and_reveal_return_platform_opener_failures() {
         };
         assert!(detail.contains(OPENER_FAILURE), "{detail}");
         assert!(detail.contains(action), "{detail}");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn file_open_and_reveal_dispatch_to_the_platform_opener_and_report_exit_failures() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = common::repository();
+    let binary_dir = fixture.temp.path().join("bin");
+    fs::create_dir(&binary_dir).unwrap();
+    let opener = binary_dir.join(OPENER_PROGRAM);
+    fs::write(&opener, OPENER_SCRIPT).unwrap();
+    fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
+    let recorded = fixture.temp.path().join(OPENER_ARGS_FILE);
+    let inherited_path = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(binary_dir.clone()).chain(std::env::split_paths(&inherited_path)),
+    )
+    .unwrap();
+    let expected_path = fixture.path.join(common::TRACKED).canonicalize().unwrap();
+    let expected_file = expected_path.to_str().unwrap();
+
+    for action in ACTIONS {
+        let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(&fixture.path)
+            .arg("--json")
+            .args(["git", "file", action, common::TRACKED])
+            .env("PATH", &path)
+            .env(OPENER_ARGS_ENV, &recorded)
+            .output()
+            .unwrap();
+        assert!(output.stderr.is_empty());
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        let actual = fs::read_to_string(&recorded).unwrap();
+        #[cfg(target_os = "macos")]
+        let expected =
+            if action == "open" { vec![expected_file] } else { vec!["-R", expected_file] };
+        #[cfg(target_os = "linux")]
+        let expected = if action == "open" {
+            vec![expected_file]
+        } else {
+            vec![expected_path.parent().unwrap().to_str().unwrap()]
+        };
+        assert_eq!(actual.lines().collect::<Vec<_>>(), expected, "{action}");
+    }
+
+    fs::write(&opener, FAILING_OPENER_SCRIPT).unwrap();
+    for action in ACTIONS {
+        let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(&fixture.path)
+            .arg("--json")
+            .args(["git", "file", action, common::TRACKED])
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert!(output.stderr.is_empty());
+        assert_eq!(output.status.code(), Some(1));
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_failure(&reply, "ipc", "internal");
+        assert!(reply["message"].as_str().unwrap().contains("system opener exited unsuccessfully"));
     }
 }
 

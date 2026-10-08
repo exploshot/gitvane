@@ -25,25 +25,25 @@ const ALIEN_TABLE_STATEMENT: &str =
 const FOREIGN_MIGRATION_VERSION: &str = "99999999999999";
 const CHANGED_MIGRATION_ROWS: usize = 1;
 const RESTORE_SOURCE_OPERATION: &str = "sql_schema_restore_source";
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 const LIVE_SOURCE_LOCK_PROBE: &str = "NGG1631_LIVE_SOURCE_LOCK_PROBE";
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 const LIVE_WAL_READER_PROBE: &str = "NGG1631_LIVE_WAL_READER_PROBE";
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 const SQLITE_SHARED_LOCK_START: libc::off_t = 0x4000_0002;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 const SQLITE_SHARED_LOCK_LENGTH: libc::off_t = 510;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 const DELETE_JOURNAL_MODE: &str = "delete";
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 const SQLITE_READ_TRANSACTION: &str = "BEGIN";
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 const SQLITE_END_TRANSACTION: &str = "ROLLBACK";
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-const SQLITE_REPOSITORY_COUNT: &str = "SELECT COUNT(*) FROM repositories";
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
+const SQLITE_REPOSITORY_COUNT: &str = "SELECT COUNT(*) FROM repository";
+#[cfg(unix)]
 const WAL_CHECKPOINT: &str = "PRAGMA wal_checkpoint(TRUNCATE)";
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 const BUSY_CHECKPOINT: i32 = 1;
 
 diesel::table! {
@@ -113,7 +113,7 @@ async fn a_restored_store_keeps_serving_writes() {
     assert_eq!(row_count(&sql_store).await, ROWS_AFTER_MUTATION);
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 fn assert_external_source_read_lock(path: &std::path::Path) {
     use std::os::fd::AsRawFd;
 
@@ -130,7 +130,7 @@ fn assert_external_source_read_lock(path: &std::path::Path) {
     assert_eq!(lock.l_type, libc::F_RDLCK as libc::c_short);
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 fn probe_source_read_lock(path: &std::path::Path) {
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
         .arg("sql_backup::a_live_backup_source_keeps_its_sqlite_read_lock_during_restore")
@@ -208,7 +208,7 @@ async fn a_backup_keeps_a_live_wal_reader_lock() {
     reader.execute_batch(SQLITE_END_TRANSACTION).expect("reader finished");
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 fn probe_wal_reader_lock(path: &std::path::Path) {
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
         .arg("sql_backup::a_backup_keeps_a_live_wal_reader_lock")

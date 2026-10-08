@@ -2089,7 +2089,6 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "store",
- "tauri-plugin-opener",
  "tempfile",
  "tokio",
  "unicode-width 0.2.2",

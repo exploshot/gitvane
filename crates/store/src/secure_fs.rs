@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, Result};
 
-use crate::error::store_err;
+use crate::error::{store_err, store_failure};
 
 pub const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 pub const PRIVATE_FILE_MODE: u32 = 0o600;
@@ -462,11 +462,7 @@ pub(crate) fn restrict_sqlite_handle(file: &File) -> Result<()> {
 
 #[cfg(unix)]
 fn irregular_sqlite_file() -> Error {
-    Error::Store {
-        operation: RESTRICT_OPERATION,
-        table: SECURE_FS_SUBJECT.to_string(),
-        detail: IRREGULAR_FILE_DETAIL.to_string(),
-    }
+    store_failure(RESTRICT_OPERATION, SECURE_FS_SUBJECT, IRREGULAR_FILE_DETAIL)
 }
 
 #[cfg(not(unix))]

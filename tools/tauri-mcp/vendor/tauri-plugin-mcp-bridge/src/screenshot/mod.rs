@@ -1,4 +1,5 @@
 use std::env;
+use std::future::Future;
 use std::io::Cursor;
 
 use image::imageops::FilterType;
@@ -23,6 +24,7 @@ mod android;
 
 /// Environment variable name for default max width
 const ENV_MAX_WIDTH: &str = "TAURI_MCP_SCREENSHOT_MAX_WIDTH";
+pub const DISPLAY_SNAPSHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 #[cfg(target_os = "macos")]
 const UNKNOWN_DISPLAY: &str = "unknown display";
 
@@ -68,6 +70,15 @@ pub enum ScreenshotError {
 
     #[error("Snapshot timed out on display: {0}")]
     DisplayTimeout(String),
+}
+
+pub async fn timeout_snapshot<T, F>(display_name: String, snapshot: F) -> Result<T, ScreenshotError>
+where
+    F: Future<Output = Result<T, ScreenshotError>>,
+{
+    tokio::time::timeout(DISPLAY_SNAPSHOT_TIMEOUT, snapshot)
+        .await
+        .map_err(|_| ScreenshotError::DisplayTimeout(display_name))?
 }
 
 /// Get the effective max_width value.

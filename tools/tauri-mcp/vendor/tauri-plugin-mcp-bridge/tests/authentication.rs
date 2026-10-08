@@ -1,6 +1,9 @@
 use std::net::SocketAddr;
 use tauri_plugin_mcp_bridge::authentication::AuthPolicy;
-use tauri_plugin_mcp_bridge::screenshot::ScreenshotError;
+use tauri_plugin_mcp_bridge::screenshot::{
+    timeout_snapshot, ScreenshotError, DISPLAY_SNAPSHOT_TIMEOUT,
+};
+use tauri_plugin_mcp_bridge::websocket::{run_bounded_commands, MAX_CONCURRENT_COMMANDS};
 use tokio_tungstenite::tungstenite::handshake::server::Request;
 use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, HOST, ORIGIN};
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
@@ -23,6 +26,113 @@ fn policy() -> AuthPolicy {
 fn screenshot_timeout_names_the_display() {
     let error = ScreenshotError::DisplayTimeout("MacBook Pro von Andreas".to_string());
     assert_eq!(error.to_string(), "Snapshot timed out on display: MacBook Pro von Andreas");
+}
+
+#[tokio::test]
+async fn screenshot_snapshot_timeout_expires_after_the_configured_limit() {
+    assert_eq!(DISPLAY_SNAPSHOT_TIMEOUT, std::time::Duration::from_secs(2));
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        timeout_snapshot(
+            "fixture display".to_string(),
+            std::future::pending::<Result<(), ScreenshotError>>(),
+        ),
+    )
+    .await
+    .expect("snapshot timeout completed")
+    .expect_err("pending snapshot must time out");
+    assert!(matches!(result, ScreenshotError::DisplayTimeout(name) if name == "fixture display"));
+}
+
+#[tokio::test]
+async fn bounded_command_dispatch_runs_independent_commands_concurrently() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::{Barrier, mpsc};
+
+    let (command_tx, command_rx) = mpsc::channel(MAX_CONCURRENT_COMMANDS);
+    let (response_tx, _response_rx) = mpsc::channel(MAX_CONCURRENT_COMMANDS);
+    let active = Arc::new(AtomicUsize::new(0));
+    let maximum_active = Arc::new(AtomicUsize::new(0));
+    let barrier = Arc::new(Barrier::new(MAX_CONCURRENT_COMMANDS));
+    let dispatch = {
+        let active = active.clone();
+        let maximum_active = maximum_active.clone();
+        let barrier = barrier.clone();
+        let started = Arc::new(AtomicUsize::new(0));
+        move |_| {
+            let active = active.clone();
+            let maximum_active = maximum_active.clone();
+            let barrier = barrier.clone();
+            let started = started.clone();
+            async move {
+                let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                maximum_active.fetch_max(current, Ordering::SeqCst);
+                if started.fetch_add(1, Ordering::SeqCst) < MAX_CONCURRENT_COMMANDS {
+                    barrier.wait().await;
+                }
+                active.fetch_sub(1, Ordering::SeqCst);
+                serde_json::Value::Null
+            }
+        }
+    };
+    let producer = async move {
+        for command in 0..MAX_CONCURRENT_COMMANDS + 1 {
+            command_tx.send(serde_json::json!(command)).await.expect("queue command");
+        }
+        drop(command_tx);
+    };
+    tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        tokio::join!(run_bounded_commands(command_rx, response_tx, dispatch), producer),
+    )
+    .await
+    .expect("bounded command dispatch completed");
+    assert_eq!(maximum_active.load(Ordering::SeqCst), MAX_CONCURRENT_COMMANDS);
+}
+
+#[tokio::test]
+async fn bounded_command_dispatch_cancels_connection_work_when_input_closes() {
+    use tokio::sync::mpsc;
+
+    struct CancellationSignal(mpsc::UnboundedSender<()>);
+
+    impl Drop for CancellationSignal {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+
+    let (command_tx, command_rx) = mpsc::channel(MAX_CONCURRENT_COMMANDS);
+    let (response_tx, _response_rx) = mpsc::channel(MAX_CONCURRENT_COMMANDS);
+    let (started_tx, mut started_rx) = mpsc::unbounded_channel();
+    let (cancelled_tx, mut cancelled_rx) = mpsc::unbounded_channel();
+    let dispatch = {
+        move |_| {
+            let started_tx = started_tx.clone();
+            let cancelled_tx = cancelled_tx.clone();
+            async move {
+                let _signal = CancellationSignal(cancelled_tx);
+                let _ = started_tx.send(());
+                std::future::pending::<serde_json::Value>().await
+            }
+        }
+    };
+    command_tx.send(serde_json::Value::Null).await.expect("queue command");
+    let task = tokio::spawn(run_bounded_commands(command_rx, response_tx, dispatch));
+    tokio::time::timeout(std::time::Duration::from_secs(1), started_rx.recv())
+        .await
+        .expect("command started")
+        .expect("start signal received");
+    drop(command_tx);
+    tokio::time::timeout(std::time::Duration::from_secs(1), task)
+        .await
+        .expect("command supervisor stopped")
+        .expect("command supervisor joined");
+    tokio::time::timeout(std::time::Duration::from_secs(1), cancelled_rx.recv())
+        .await
+        .expect("command task was cancelled")
+        .expect("cancellation signal received");
 }
 
 fn request() -> Request {

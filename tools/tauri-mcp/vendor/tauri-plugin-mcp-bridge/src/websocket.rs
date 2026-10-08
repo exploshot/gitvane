@@ -14,10 +14,46 @@ use std::net::SocketAddr;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, mpsc};
+use tokio::task::JoinSet;
 use tokio_tungstenite::{
     accept_hdr_async,
     tungstenite::{handshake::server::{Request, Response}, Message},
 };
+
+pub const MAX_CONCURRENT_COMMANDS: usize = 8;
+
+pub async fn run_bounded_commands<F, Fut>(
+    mut command_rx: mpsc::Receiver<Value>,
+    response_tx: mpsc::Sender<String>,
+    dispatch: F,
+) where
+    F: Fn(Value) -> Fut + Clone + Send + 'static,
+    Fut: std::future::Future<Output = Value> + Send + 'static,
+{
+    let mut tasks = JoinSet::new();
+    loop {
+        tokio::select! {
+            command = command_rx.recv(), if tasks.len() < MAX_CONCURRENT_COMMANDS => {
+                let Some(command) = command else {
+                    break;
+                };
+                let dispatch = dispatch.clone();
+                let response_tx = response_tx.clone();
+                tasks.spawn(async move {
+                    let response = dispatch(command).await;
+                    let _ = response_tx.send(response.to_string()).await;
+                });
+            }
+            result = tasks.join_next(), if !tasks.is_empty() => {
+                if let Some(Err(error)) = result {
+                    eprintln!("WebSocket command task failed: {error}");
+                }
+            }
+            else => break,
+        }
+    }
+    tasks.abort_all();
+}
 
 /// WebSocket server for real-time event streaming to MCP clients.
 ///
@@ -710,7 +746,17 @@ async fn handle_connection<R: Runtime>(
     let (mut ws_sender, mut ws_receiver) = ws_stream.split();
     let mut event_rx = event_tx.subscribe();
 
-    let (response_tx, mut response_rx) = mpsc::unbounded_channel::<String>();
+    let (response_tx, mut response_rx) = mpsc::channel::<String>(MAX_CONCURRENT_COMMANDS);
+    let (command_tx, command_rx) = mpsc::channel::<Value>(MAX_CONCURRENT_COMMANDS);
+    let command_app = app.clone();
+    let command_task = tokio::spawn(run_bounded_commands(
+        command_rx,
+        response_tx,
+        move |command| {
+            let command_app = command_app.clone();
+            async move { dispatch_command(&command_app, &command).await }
+        },
+    ));
 
     let send_task = tokio::spawn(async move {
         loop {
@@ -736,12 +782,9 @@ async fn handle_connection<R: Runtime>(
         match msg {
             Ok(Message::Text(text)) => {
                 if let Ok(command) = serde_json::from_str::<Value>(&text) {
-                    let command_app = app.clone();
-                    let command_response_tx = response_tx.clone();
-                    tokio::spawn(async move {
-                        let response = dispatch_command(&command_app, &command).await;
-                        let _ = command_response_tx.send(response.to_string());
-                    });
+                    if command_tx.try_send(command).is_err() {
+                        eprintln!("Dropped WebSocket command because the queue is full");
+                    }
                 } else {
                     eprintln!("Failed to parse command: {text}");
                 }
@@ -758,6 +801,8 @@ async fn handle_connection<R: Runtime>(
         }
     }
 
+    drop(command_tx);
+    command_task.abort();
     send_task.abort();
     Ok(())
 }

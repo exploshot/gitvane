@@ -1,11 +1,8 @@
-use super::{Screenshot, ScreenshotError};
+use super::{timeout_snapshot, Screenshot, ScreenshotError};
 use tauri::{Runtime, WebviewWindow};
 
 #[cfg(target_os = "macos")]
 const LOG_SCOPE: &str = "SCREENSHOT_MACOS";
-
-#[cfg(target_os = "macos")]
-const SNAPSHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// macOS-specific screenshot implementation using WKWebView's takeSnapshot
 ///
@@ -99,18 +96,23 @@ pub async fn capture_viewport<R: Runtime>(
             })?;
 
         // Wait for result
-        match tokio::time::timeout(SNAPSHOT_TIMEOUT, rx).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(ScreenshotError::CaptureFailed(
-                "takeSnapshot completion handler was canceled".to_string(),
-            )),
-            Err(_) => {
+        match timeout_snapshot(display_name, async {
+            rx.await.map_err(|_| {
+                ScreenshotError::CaptureFailed(
+                    "takeSnapshot completion handler was canceled".to_string(),
+                )
+            })?
+        })
+        .await
+        {
+            Err(ScreenshotError::DisplayTimeout(display_name)) => {
                 crate::logging::mcp_log_error(
                     LOG_SCOPE,
                     "Timed out waiting for takeSnapshot completion handler",
                 );
                 Err(ScreenshotError::DisplayTimeout(display_name))
             }
+            result => result,
         }
     }
 

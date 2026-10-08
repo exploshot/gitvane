@@ -319,6 +319,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             checked.insert(stringify!($ty));
         }};
     }
+    check!(MergeState, MergeState { source_ref: None }, ["sourceRef"]);
     check!(
         CommitRequest,
         CommitRequest {

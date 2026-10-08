@@ -494,6 +494,8 @@ function isRepositoryStatus(value: unknown): value is RepositoryStatus {
     isRecord(value) &&
     (typeof value.head === 'string' || value.head === null) &&
     typeof value.detached === 'boolean' &&
+    (value.mergeState === undefined || (isRecord(value.mergeState)
+      && (value.mergeState.sourceRef === null || typeof value.mergeState.sourceRef === 'string'))) &&
     Array.isArray(value.entries)
   )
 }

@@ -2,9 +2,12 @@ import type { BranchIntegrationBlockReason, BranchIntegrationOperation } from '@
 import { pluralize } from '@/utils/pluralize'
 
 const LOCAL_BRANCH_PREFIX = 'refs/heads/'
+const REMOTE_BRANCH_PREFIX = 'refs/remotes/'
 
 export function integrationBranchName(reference: string): string {
-  return reference.startsWith(LOCAL_BRANCH_PREFIX) ? reference.slice(LOCAL_BRANCH_PREFIX.length) : reference
+  if (reference.startsWith(LOCAL_BRANCH_PREFIX)) return reference.slice(LOCAL_BRANCH_PREFIX.length)
+  if (reference.startsWith(REMOTE_BRANCH_PREFIX)) return reference.slice(REMOTE_BRANCH_PREFIX.length)
+  return reference
 }
 
 function commits(count: number): string {

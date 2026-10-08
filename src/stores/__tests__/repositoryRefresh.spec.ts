@@ -74,6 +74,14 @@ function ready() {
 }
 
 describe('repository refresh reconciliation', () => {
+  it('rejects an invalid merge source without replacing the current status', async () => {
+    const store = ready()
+    commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: { ...clean, mergeState: { sourceRef: 42 } } })
+    expect(await store.refreshRepository()).toBe(false)
+    expect(store.refreshError?.code).toBe('validation')
+    expect(store.status).toEqual(dirty)
+  })
+
   it('submits automatic graph and bulk worktree reads in the background lane', async () => {
     const store = ready()
     expect(await store.refreshRepository()).toBe(true)

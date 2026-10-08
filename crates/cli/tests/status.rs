@@ -1,6 +1,9 @@
 use crate::common;
 
 use common::{TRACKED, assert_failure, assert_success, gv_in, json_in};
+use git2::build::CheckoutBuilder;
+use gitvane_cli::target::PathDisplay;
+use shared_types::{MergeState, RepositoryStatus};
 use std::process::{Command, Stdio};
 
 const UNTRACKED: &str = "new file.txt";
@@ -9,6 +12,104 @@ const NESTED_UNTRACKED_TWO: &str = "untracked/two.txt";
 const UNTRACKED_DIRECTORY: &str = "untracked/";
 const SHOW_UNTRACKED_FILES_CONFIG: &str = "status.showUntrackedFiles";
 const CONCURRENT_READERS: usize = 4;
+const SOURCE_BRANCH: &str = "external-source";
+const SOURCE_CONTENT: &str = "incoming\n";
+const TARGET_CONTENT: &str = "current\n";
+
+fn commit_change(fixture: &common::Fixture, content: &str) -> git2::Oid {
+    std::fs::write(fixture.path.join(TRACKED), content).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(std::path::Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "conflicting change", &tree, &[&parent])
+        .unwrap()
+}
+
+fn external_merge(named_source: bool) -> (common::Fixture, String) {
+    let fixture = common::repository();
+    let target_ref = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch(SOURCE_BRANCH, &base, false).unwrap();
+    fixture.repo.set_head(&format!("refs/heads/{SOURCE_BRANCH}")).unwrap();
+    fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    let source_oid = commit_change(&fixture, SOURCE_CONTENT);
+    fixture.repo.set_head(&target_ref).unwrap();
+    fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    commit_change(&fixture, TARGET_CONTENT);
+    if !named_source {
+        fixture.repo.find_branch(SOURCE_BRANCH, git2::BranchType::Local).unwrap().delete().unwrap();
+    }
+    let revision = if named_source { SOURCE_BRANCH.to_owned() } else { source_oid.to_string() };
+    let merge = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["merge", "--no-edit", &revision])
+        .output()
+        .unwrap();
+    assert!(!merge.status.success(), "{}", String::from_utf8_lossy(&merge.stdout));
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Merge);
+    (fixture, target_ref)
+}
+
+#[test]
+fn status_names_the_source_of_a_merge_started_outside_gitvane() {
+    let (fixture, target_ref) = external_merge(true);
+    let (exit, reply) = json_in(&fixture.path, ["status"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "status", "status");
+    assert_eq!(
+        reply["result"]["data"]["mergeState"]["sourceRef"],
+        format!("refs/heads/{SOURCE_BRANCH}")
+    );
+    let human = gv_in(&fixture.path, ["status"]);
+    assert!(human.status.success());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(
+        text.contains(&format!(
+            "Merging {SOURCE_BRANCH} into {}\n",
+            target_ref.trim_start_matches("refs/heads/")
+        )),
+        "{text}"
+    );
+}
+
+#[test]
+fn status_does_not_call_an_unfinished_merge_clean_when_no_paths_differ() {
+    let status = RepositoryStatus {
+        head: Some("main".to_owned()),
+        head_sha: None,
+        detached: false,
+        merge_state: Some(MergeState { source_ref: None }),
+        entries: Vec::new(),
+    };
+    let text = gitvane_cli::views::status(&status, &PathDisplay::RootRelative).unwrap();
+    assert!(text.contains("Merging unknown source into main\n"));
+    assert!(text.ends_with("Merge in progress; commit to finish.\n"));
+}
+
+#[test]
+fn status_marks_a_detached_external_merge_source_unknown() {
+    let (fixture, target_ref) = external_merge(false);
+    let (exit, reply) = json_in(&fixture.path, ["status"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "status", "status");
+    assert!(reply["result"]["data"]["mergeState"]["sourceRef"].is_null());
+    let human = gv_in(&fixture.path, ["status"]);
+    assert!(human.status.success());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(
+        text.contains(&format!(
+            "Merging unknown source into {}\n",
+            target_ref.trim_start_matches("refs/heads/")
+        )),
+        "{text}"
+    );
+}
 
 #[test]
 fn status_reports_modified_and_untracked_entries_in_json_and_table() {
@@ -20,6 +121,7 @@ fn status_reports_modified_and_untracked_entries_in_json_and_table() {
     assert_eq!(exit, 0);
     assert_success(&reply, "status", "status");
     let status = &reply["result"]["data"];
+    assert!(status.get("mergeState").is_none());
     assert_eq!(status["headSha"], fixture.head.to_string());
     assert_eq!(status["detached"], false);
     let entries = status["entries"].as_array().unwrap();

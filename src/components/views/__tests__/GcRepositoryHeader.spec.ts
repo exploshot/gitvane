@@ -8,6 +8,7 @@ import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vu
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { REPOSITORY_HEADER_COMPACT_BELOW_PX, REPOSITORY_HEADER_COPY, REPOSITORY_VIEW_TABS } from '@/constants/repositoryHeader'
+import { CONFLICT_COPY } from '@/constants/conflict'
 import { COMMIT_ACTION_IDS } from '@/constants/commitActions'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
@@ -118,6 +119,24 @@ describe('merged repository header', () => {
     repository.status = { head: 'main', headSha: HEAD_SHA, detached: false, entries: [] }
     await nextTick()
     expect(wrapper.find('[data-ui="repo.operation"]').exists()).toBe(false)
+  })
+
+  it('passes an external merge source from status to the conflict panel', async () => {
+    const { wrapper, repository, shell } = mountView()
+    repository.status = {
+      head: 'main', headSha: HEAD_SHA, detached: false,
+      mergeState: { sourceRef: 'refs/heads/feature/external' }, entries: [unmerged],
+    }
+    await nextTick()
+    shell.navigate({ view: 'repository', surface: 'conflicts' })
+    await flushPromises()
+    expect(wrapper.get('[data-merging]').text()).toBe(CONFLICT_COPY.merging('feature/external', 'main'))
+    repository.status = {
+      head: 'main', headSha: HEAD_SHA, detached: false,
+      mergeState: { sourceRef: null }, entries: [unmerged],
+    }
+    await nextTick()
+    expect(wrapper.get('[data-merging]').text()).toBe(CONFLICT_COPY.mergingInto('main'))
   })
 
   it('replaces the switcher with the rebase mode bar and returns on Cancel', async () => {

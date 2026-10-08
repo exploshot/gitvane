@@ -411,7 +411,16 @@ pub struct RepositoryStatus {
     pub head: Option<String>,
     pub head_sha: Option<String>,
     pub detached: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub merge_state: Option<MergeState>,
     pub entries: Vec<StatusEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeState {
+    pub source_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

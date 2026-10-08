@@ -14,6 +14,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Arg, ArgAction, CommandFactory, Parser};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, ErrorClass};
 use shared_types::BranchIntegrationPreview;
 use std::borrow::Cow;
@@ -174,8 +175,8 @@ const MCP_MIN_READ_PAGE_BYTES: usize = 1;
 const MCP_READ_OFFSET_ARG: &str = "offset";
 const MCP_READ_LIMIT_ARG: &str = "limit";
 const MCP_CONTENT_DIGEST_ARG: &str = "contentDigest";
-const MCP_CONTENT_DIGEST_MISSING: &str = "rebase parse page requires a content digest";
-const MCP_CONTENT_DIGEST_MISMATCH: &str = "rebase parse input changed between pages";
+const MCP_CONTENT_DIGEST_MISSING: &str = "MCP paged read requires a content digest";
+const MCP_CONTENT_DIGEST_MISMATCH: &str = "MCP paged read input changed between pages";
 const SHA256_HEX_BYTES: usize = 64;
 const MCP_READ_RANGE_INVALID: &str = "invalid MCP read byte range";
 const MCP_READ_RANGE_BOUNDARY: &str = "MCP read offset must be a UTF-8 boundary";
@@ -193,6 +194,7 @@ const MCP_RESPONSE_TOO_LARGE: &str = "MCP tool response exceeds the reply limit"
 const MCP_REQUEST_ID_TOO_LARGE: &str = "MCP request id exceeds the byte limit";
 const REBASE_PARSE_TOOL: &str = "git.rebase.parse";
 const REBASE_EXECUTE_TOOL: &str = "git.rebase.execute";
+const INITIAL_GRAPH_TOOL: &str = "graph.initial";
 const TRACKER_ASSET_TOOL: &str = "issue.tracker.asset";
 const TRACKER_ASSET_TOO_LARGE_CODE: &str = "mcp_asset_too_large";
 
@@ -610,7 +612,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             MCP_READ_LIMIT_ARG.to_owned(),
             json!({"type": "integer", "minimum": MCP_MIN_READ_PAGE_BYTES, "maximum": MCP_READ_PAGE_BYTES}),
         );
-        if tool == REBASE_PARSE_TOOL {
+        if matches!(tool, REBASE_PARSE_TOOL | INITIAL_GRAPH_TOOL) {
             properties.insert(
                 MCP_CONTENT_DIGEST_ARG.to_owned(),
                 json!({"type": "string", "minLength": SHA256_HEX_BYTES, "maxLength": SHA256_HEX_BYTES}),
@@ -926,7 +928,7 @@ async fn call(
 }
 
 fn is_paged_read(name: &str) -> bool {
-    name == FILE_READ_TOOL || name == PATCH_FROM_COMMIT_TOOL || name == REBASE_PARSE_TOOL
+    matches!(name, FILE_READ_TOOL | PATCH_FROM_COMMIT_TOOL | REBASE_PARSE_TOOL | INITIAL_GRAPH_TOOL)
 }
 
 fn read_range(name: &str, input: &mut Value) -> Result<Option<ReadRange>, Error> {
@@ -945,7 +947,7 @@ fn read_range(name: &str, input: &mut Value) -> Result<Option<ReadRange>, Error>
     }
     .filter(|limit| (MCP_MIN_READ_PAGE_BYTES..=MCP_READ_PAGE_BYTES).contains(limit))
     .ok_or_else(|| argument_error(MCP_READ_RANGE_INVALID))?;
-    let expected_digest = if name == REBASE_PARSE_TOOL {
+    let expected_digest = if matches!(name, REBASE_PARSE_TOOL | INITIAL_GRAPH_TOOL) {
         match fields.remove(MCP_CONTENT_DIGEST_ARG) {
             Some(value) => Some(
                 value
@@ -964,17 +966,7 @@ fn read_range(name: &str, input: &mut Value) -> Result<Option<ReadRange>, Error>
 }
 
 fn page_read_output(output: &mut Output, range: ReadRange) -> Result<(), Error> {
-    let digest = if output.command == REBASE_PARSE_TOOL {
-        let digest =
-            output.content_digest.as_deref().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
-        if range.expected_digest.as_deref().is_some_and(|expected| expected != digest) {
-            return Err(argument_error(MCP_CONTENT_DIGEST_MISMATCH));
-        }
-        Some(digest.to_owned())
-    } else {
-        None
-    };
-    let content = if output.command == REBASE_PARSE_TOOL {
+    let content = if matches!(output.command, REBASE_PARSE_TOOL | INITIAL_GRAPH_TOOL) {
         Cow::Owned(serde_json::to_string(&output.result).map_err(json_error)?)
     } else {
         let content = if output.command == FILE_READ_TOOL {
@@ -993,6 +985,21 @@ fn page_read_output(output: &mut Output, range: ReadRange) -> Result<(), Error> 
         })?;
         Cow::Borrowed(content)
     };
+    let digest = match output.command {
+        REBASE_PARSE_TOOL => Some(
+            output
+                .content_digest
+                .as_deref()
+                .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
+                .to_owned(),
+        ),
+        INITIAL_GRAPH_TOOL => Some(format!("{:x}", Sha256::digest(content.as_bytes()))),
+        _ => None,
+    };
+    if range.expected_digest.as_deref().is_some_and(|expected| Some(expected) != digest.as_deref())
+    {
+        return Err(argument_error(MCP_CONTENT_DIGEST_MISMATCH));
+    }
     let total_bytes = content.len();
     if range.offset > total_bytes || !content.is_char_boundary(range.offset) {
         return Err(argument_error(MCP_READ_RANGE_BOUNDARY));

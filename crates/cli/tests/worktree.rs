@@ -243,6 +243,105 @@ fn worktree_add_bare_start_point_at_a_commit_detaches_head_like_stock_git() {
 }
 
 #[test]
+fn worktree_add_detached_uses_the_commit_oid_and_repository_root() {
+    let fixture = common::repository();
+    let original = fixture.repo.find_commit(fixture.head).unwrap();
+    let tree = original.tree().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let later =
+        fixture.repo.commit(None, &signature, &signature, "later", &tree, &[&original]).unwrap();
+    let oid = fixture.head.to_string();
+    fixture.repo.branch(&oid, &fixture.repo.find_commit(later).unwrap(), false).unwrap();
+    let nested = fixture.path.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+
+    let (exit, reply) = json_in(
+        &nested,
+        ["worktree", "add-detached", "detached-checkout", &oid, "--name", "detached-admin"],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add-detached", "addDetachedWorktree");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["worktree"]["path"], fixture.path.join("detached-checkout").to_str().unwrap());
+    assert_eq!(data["worktree"]["headOid"], oid);
+    assert!(data["worktree"]["branchName"].is_null());
+    assert_eq!(data["isCurrent"], false);
+    let linked = git2::Repository::open(fixture.path.join("detached-checkout")).unwrap();
+    assert!(linked.head_detached().unwrap());
+    assert_eq!(linked.head().unwrap().target(), Some(fixture.head));
+    assert!(fixture.repo.find_worktree("detached-admin").is_ok());
+    let oid_branch = fixture.repo.find_branch(&oid, git2::BranchType::Local).unwrap();
+    assert_eq!(oid_branch.get().target(), Some(later));
+}
+
+#[test]
+fn worktree_add_detached_refuses_revisions_that_are_not_full_commit_oids() {
+    const ABBREVIATION_LENGTH: usize = 8;
+    let fixture = common::repository();
+    let oid = fixture.head.to_string();
+    for revision in ["HEAD", &oid[..ABBREVIATION_LENGTH]] {
+        let (exit, reply) = json_in(
+            &fixture.path,
+            ["worktree", "add-detached", "refused-revision", revision, "--name", "refused"],
+        );
+        assert_eq!(exit, 2, "{reply}");
+        assert_failure(&reply, "validation", "invalid_input");
+        assert!(reply["message"].as_str().unwrap().contains("commit OID"));
+        assert!(!fixture.path.join("refused-revision").exists());
+    }
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 0);
+}
+
+#[test]
+fn worktree_add_detached_refuses_paths_outside_the_gui_policy() {
+    let fixture = common::repository();
+    let oid = fixture.head.to_string();
+    let outside = fixture.temp.path().join("outside");
+    for path in [outside.to_str().unwrap(), "../outside", ".git/metadata-target"] {
+        let (exit, reply) =
+            json_in(&fixture.path, ["worktree", "add-detached", path, &oid, "--name", "refused"]);
+        assert_eq!(exit, 1, "{reply}");
+        assert_failure(&reply, "worktree", "internal");
+        assert!(!outside.exists());
+    }
+    assert!(!fixture.repo.path().join("metadata-target").exists());
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 0);
+}
+
+#[test]
+fn worktree_add_detached_refuses_an_occupied_path_and_duplicate_name() {
+    let fixture = common::repository();
+    let oid = fixture.head.to_string();
+    let occupied = fixture.path.join("occupied");
+    std::fs::create_dir(&occupied).unwrap();
+    std::fs::write(occupied.join("existing"), "keep").unwrap();
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["worktree", "add-detached", "occupied", &oid, "--name", "detached-admin"],
+    );
+    assert_eq!(exit, 1, "{reply}");
+    assert_failure(&reply, "worktree", "internal");
+    assert!(reply["message"].as_str().unwrap().contains("not an empty directory"));
+    assert_eq!(std::fs::read_to_string(occupied.join("existing")).unwrap(), "keep");
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 0);
+
+    let (exit, added) = json_in(
+        &fixture.path,
+        ["worktree", "add-detached", "first-detached", &oid, "--name", "detached-admin"],
+    );
+    assert_eq!(exit, 0, "{added}");
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["worktree", "add-detached", "second-detached", &oid, "--name", "detached-admin"],
+    );
+    assert_eq!(exit, 1, "{reply}");
+    assert_failure(&reply, "worktree", "internal");
+    assert!(reply["message"].as_str().unwrap().contains("worktree name already exists"));
+    assert!(!fixture.path.join("second-detached").exists());
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 1);
+}
+
+#[test]
 fn worktree_add_bare_start_point_at_a_tag_detaches_head_like_stock_git() {
     let fixture = common::repository();
     let commit = fixture.repo.find_commit(fixture.head).unwrap();

@@ -31,6 +31,7 @@ fn schema_lists_every_exit_class_and_error_code_without_a_repository() {
         "push",
         "branch.create",
         "worktree.add",
+        "worktree.add-detached",
     ] {
         assert!(commands.iter().any(|name| name == expected));
     }

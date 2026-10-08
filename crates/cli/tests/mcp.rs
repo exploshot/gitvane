@@ -3807,6 +3807,42 @@ fn mcp_worktree_add_refuses_a_path_outside_the_repository() {
     assert!(repo.find_worktree("mcp-outside").is_err());
 }
 
+#[test]
+fn mcp_worktree_add_detached_advertises_and_runs_the_explicit_oid_tool() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 12, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let detached: Vec<_> =
+        tools.iter().filter(|tool| tool["name"] == "worktree.add-detached").collect();
+    assert_eq!(detached.len(), 1);
+    let required = detached[0]["inputSchema"]["required"].as_array().unwrap();
+    assert_eq!(required.len(), 3);
+    for field in ["path", "commit_oid", "name"] {
+        assert!(required.iter().any(|entry| entry.as_str() == Some(field)));
+    }
+
+    let oid = fixture.head.to_string();
+    let reply = server.send(&json!({
+        "jsonrpc": "2.0", "id": 13, "method": "tools/call",
+        "params": {
+            "name": "worktree.add-detached",
+            "arguments": {"path": "mcp-detached", "commit_oid": oid, "name": "mcp-detached-admin"}
+        }
+    }));
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let content = &reply["result"]["structuredContent"];
+    assert_success(content, "worktree.add-detached", "addDetachedWorktree");
+    assert_eq!(
+        content["result"]["data"]["worktree"]["path"],
+        fixture.path.join("mcp-detached").to_str().unwrap()
+    );
+    let linked = git2::Repository::open(fixture.path.join("mcp-detached")).unwrap();
+    assert!(linked.head_detached().unwrap());
+    assert_eq!(linked.head().unwrap().target(), Some(fixture.head));
+}
+
 // NGG-598
 #[test]
 fn tools_list_includes_lease_take() {

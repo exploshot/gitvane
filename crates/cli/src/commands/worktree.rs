@@ -11,6 +11,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const LIST_ABOUT: &str = "List worktrees";
 const ADD_ABOUT: &str = "Add a linked worktree";
+const ADD_DETACHED_ABOUT: &str = "Add a detached worktree at a commit";
 const REMOVE_ABOUT: &str = "Remove a linked worktree";
 const PRUNE_ABOUT: &str = "Prune missing worktrees and recover recorded removals";
 const LOCK_ABOUT: &str = "Lock a worktree against removal";
@@ -18,6 +19,7 @@ const UNLOCK_ABOUT: &str = "Unlock a worktree";
 
 const LIST_COMMAND: &str = "worktree.list";
 const ADD_COMMAND: &str = "worktree.add";
+const ADD_DETACHED_COMMAND: &str = "worktree.add-detached";
 const REMOVE_COMMAND: &str = "worktree.remove";
 const PRUNE_COMMAND: &str = "worktree.prune";
 const UNRECOVERED_STAGING_PATH: &str = "Unrecovered staging path";
@@ -47,6 +49,15 @@ pub enum WorktreeCommand {
         start: Option<String>,
         #[arg(help = "Administrative name of the new worktree", long, value_parser = crate::parse_text)]
         name: Option<String>,
+    },
+    #[command(about = ADD_DETACHED_ABOUT)]
+    AddDetached {
+        #[arg(help = "Directory inside the repository for the new worktree", value_parser = crate::parse_text)]
+        path: String,
+        #[arg(help = "Full commit OID to check out", value_parser = crate::parse_text)]
+        commit_oid: String,
+        #[arg(help = "Administrative name of the new worktree", long, value_parser = crate::parse_text)]
+        name: String,
     },
     #[command(about = REMOVE_ABOUT)]
     Remove {
@@ -82,6 +93,9 @@ pub async fn run(
         WorktreeCommand::List => list(target).await,
         WorktreeCommand::Add { path, branch, new_branch, start, name } => {
             add(target, path, branch, new_branch, start, name, placement).await
+        }
+        WorktreeCommand::AddDetached { path, commit_oid, name } => {
+            add_detached(target, path, commit_oid, name).await
         }
         WorktreeCommand::Remove { path, with_branch, force } => {
             remove(target, path, with_branch, force).await
@@ -203,6 +217,21 @@ async fn add(
         _ => return Err(result_mismatch(ADD_COMMAND)),
     };
     Output::new(ADD_COMMAND, &result, views::worktree_state(state))
+}
+
+async fn add_detached(
+    target: &Target,
+    path: String,
+    commit_oid: String,
+    name: String,
+) -> Result<Output, Failure> {
+    let result = target
+        .mutate(MutationOperation::AddDetachedWorktree { name, worktree_path: path, commit_oid })
+        .await?;
+    let MutationResult::AddDetachedWorktree(state) = &result else {
+        return Err(result_mismatch(ADD_DETACHED_COMMAND));
+    };
+    Output::new(ADD_DETACHED_COMMAND, &result, views::worktree_state(state))
 }
 
 async fn remove(

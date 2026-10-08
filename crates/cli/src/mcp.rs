@@ -93,6 +93,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "issue.tracker.disconnect",
     "issue.tracker.bind",
     "issue.tracker.unbind",
+    "issue.tracker.browse",
+    "issue.provider.browse",
     "feedback.submit",
     "review.submit",
     "review.provider.submit",
@@ -100,7 +102,6 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
 ];
 const GRANTED_PROVIDER_TOOLS: &[&str] =
     &["account.provider.map", "issue.provider.list", "issue.provider.show"];
-const PROVIDER_ISSUE_BROWSE_TOOL: &str = "issue.provider.browse";
 const REMOTE_PR_HIDDEN_TOOLS: &[&str] = &[
     "pr.inbox.filter.list",
     "pr.inbox.filter.upsert",
@@ -119,7 +120,6 @@ const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.open",
 ];
 const LOCAL_WORKDIR_FILE_TOOLS: [&str; 2] = ["git.file.open", "git.file.reveal"];
-const LOCAL_BROWSER_TOOLS: [&str; 2] = ["issue.tracker.browse", "issue.provider.browse"];
 const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 7] = [
     "agent.bus.mode",
     "agent.bus.release",
@@ -530,14 +530,9 @@ fn tool_available(
         && (!name.starts_with(REVIEW_TOOL_PREFIX) || global.remote.is_none())
         && (!LOCAL_TRACKER_TOOLS.contains(&name) || global.remote.is_none())
         && (!LOCAL_WORKDIR_FILE_TOOLS.contains(&name) || global.remote.is_none())
-        && (!LOCAL_BROWSER_TOOLS.contains(&name) || global.remote.is_none())
         && (!REMOTE_PR_HIDDEN_TOOLS.contains(&name) || global.remote.is_none())
         && (!GRANTED_PROVIDER_TOOLS.contains(&name)
             || (global.remote.is_some() && global.grant.is_some()))
-}
-
-fn saved_credential_tool(name: &str) -> bool {
-    GRANTED_PROVIDER_TOOLS.contains(&name) || name == PROVIDER_ISSUE_BROWSE_TOOL
 }
 
 fn tool_schema(tool: &str, command: &clap::Command) -> Value {
@@ -545,7 +540,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
     let mut required = Vec::new();
     for arg in command.get_arguments() {
         let name = arg.get_id().as_str();
-        if (saved_credential_tool(tool) && name == PROVIDER_TOKEN_ENV)
+        if (GRANTED_PROVIDER_TOOLS.contains(&tool) && name == PROVIDER_TOKEN_ENV)
             || (RESOURCE_DIR_TOOLS.contains(&tool) && name == RESOURCE_DIR_ARG)
         {
             continue;
@@ -1468,7 +1463,7 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
     let mut options = Vec::new();
     let mut positionals = BTreeMap::new();
     for (name, value) in object {
-        if saved_credential_tool(&tool.name) && name == PROVIDER_TOKEN_ENV {
+        if GRANTED_PROVIDER_TOOLS.contains(&tool.name.as_str()) && name == PROVIDER_TOKEN_ENV {
             return Err(argument_error(PROVIDER_TOKEN_ENV_REFUSED));
         }
         if RESOURCE_DIR_TOOLS.contains(&tool.name.as_str()) && name == RESOURCE_DIR_ARG {
@@ -1808,8 +1803,7 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
                         IssueCommand::Provider {
                             command:
                                 ProviderIssueCommand::List { token_env, .. }
-                                | ProviderIssueCommand::Show { token_env, .. }
-                                | ProviderIssueCommand::Browse { token_env, .. },
+                                | ProviderIssueCommand::Show { token_env, .. },
                         },
                 } => token_env.is_some(),
                 _ => false,

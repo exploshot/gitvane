@@ -86,35 +86,6 @@ fn remote_mcp_does_not_advertise_local_file_handoffs() {
 }
 
 #[test]
-fn local_mcp_advertises_issue_browser_tools_without_token_overrides() {
-    let fixture = common::repository();
-    let mut server = Server::start(&fixture.path);
-    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1632, "method": "tools/list"}));
-    let tools = listed["result"]["tools"].as_array().unwrap();
-    assert!(tools.len() >= 2);
-    for (name, required) in [
-        ("issue.provider.browse", &["connection_id", "repository", "number"][..]),
-        ("issue.tracker.browse", &["connection_id", "issue_id"][..]),
-    ] {
-        let matches: Vec<_> = tools.iter().filter(|tool| tool["name"] == name).collect();
-        assert_eq!(matches.len(), 1, "{name}");
-        let schema = &matches[0]["inputSchema"];
-        assert!(schema["properties"]["token_env"].is_null(), "{name}");
-        let fields = schema["required"].as_array().unwrap();
-        for field in required {
-            assert!(fields.contains(&json!(field)), "{name}: {field}");
-        }
-    }
-    let refused = call_tool(
-        &mut server,
-        1633,
-        "issue.provider.browse",
-        json!({"connection_id": "missing", "repository": "team/repo", "number": 1, "token_env": "HOME"}),
-    );
-    assert_eq!(refused["error"]["code"], -32602, "{refused}");
-}
-
-#[test]
 fn mcp_advertises_integration_paged_git_and_local_provider_tools_together() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
@@ -1855,6 +1826,7 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "account.provider.map",
         "issue.provider.list",
         "issue.provider.show",
+        "issue.provider.browse",
         "account.provider.connect",
         "account.provider.disconnect",
         "account.provider.oauth.availability",
@@ -1865,14 +1837,12 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "issue.tracker.disconnect",
         "issue.tracker.bind",
         "issue.tracker.unbind",
+        "issue.tracker.browse",
         "feedback.submit",
         "review.submit",
         "review.provider.submit",
     ] {
         assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
-    }
-    for name in ["issue.provider.browse", "issue.tracker.browse"] {
-        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
     }
     let refused = server.send(&json!({
         "jsonrpc": "2.0", "id": 1539, "method": "tools/call",
@@ -2794,6 +2764,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "issue.tracker.disconnect",
         "issue.tracker.bind",
         "issue.tracker.unbind",
+        "issue.tracker.browse",
+        "issue.provider.browse",
         "feedback.submit",
         "agent.bus.mode",
         "agent.bus.release",

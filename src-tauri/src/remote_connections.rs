@@ -1640,6 +1640,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "history_purge_plan_changed" => Ok(IpcErrorCode::HistoryPurgePlanChanged),
         "history_purge_malformed_remote_ref" => Ok(IpcErrorCode::HistoryPurgeMalformedRemoteRef),
         "review_partially_submitted" => Ok(IpcErrorCode::ReviewPartiallySubmitted),
+        "review_draft_cleanup_incomplete" => Ok(IpcErrorCode::ReviewPartiallySubmitted),
         "branch_removal_backup_ref_malformed" => Ok(IpcErrorCode::BranchRemovalBackupRefMalformed),
         "worktree_rollback_failed" => Ok(IpcErrorCode::WorktreeRollbackFailed),
         "local_check_cleanup_failed" => Ok(IpcErrorCode::Worktree),

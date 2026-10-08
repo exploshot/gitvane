@@ -426,7 +426,10 @@ pub async fn submit_review_draft_within(
             land_provider_receipt(store, clock, draft_id, receipt).await
         }
         Ok(Err(err)) => {
-            if matches!(err, Error::ReviewPartiallySubmitted { .. }) {
+            if matches!(
+                err,
+                Error::ReviewPartiallySubmitted { .. } | Error::ReviewDraftCleanupIncomplete { .. }
+            ) {
                 let receipt = ProviderReviewReceipt {
                     confirmed: false,
                     receipt_id: None,

@@ -1768,6 +1768,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("history_purge_plan_changed", IpcErrorCode::HistoryPurgePlanChanged),
         ("history_purge_malformed_remote_ref", IpcErrorCode::HistoryPurgeMalformedRemoteRef),
         ("review_partially_submitted", IpcErrorCode::ReviewPartiallySubmitted),
+        ("review_draft_cleanup_incomplete", IpcErrorCode::ReviewPartiallySubmitted),
         ("branch_removal_backup_ref_malformed", IpcErrorCode::BranchRemovalBackupRefMalformed),
         ("worktree_rollback_failed", IpcErrorCode::WorktreeRollbackFailed),
         ("local_check_cleanup_failed", IpcErrorCode::Worktree),

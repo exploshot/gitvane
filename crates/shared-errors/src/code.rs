@@ -230,6 +230,7 @@ define_error_codes! {
     Error::HistoryPurgeMalformedRemoteRef { .. } => "history_purge_malformed_remote_ref", InvalidInput,
     Error::BranchIntegration { .. } => "branch_integration", Refused,
     Error::ReviewPartiallySubmitted { .. } => "review_partially_submitted", Conflict,
+    Error::ReviewDraftCleanupIncomplete { .. } => "review_draft_cleanup_incomplete", Conflict,
     Error::Authentication { .. } => "authentication", Credential,
     Error::Transport { cause: TransportCause::Dns, .. } => "transport_dns", Transport,
     Error::Transport { cause: TransportCause::Unreachable, .. } => "transport_unreachable", Transport,

@@ -900,15 +900,16 @@ async fn reconcile_gitlab_review(
     }
     let ReviewSubmission { number, expected_head, verdict, body, comments, .. } = submission;
     let user = adapter.authenticated_user().await?;
-    let mut authored: Vec<domain::ReviewComment> = adapter
+    let (mut authored, ambiguous): (Vec<_>, Vec<_>) = adapter
         .authored_review_comments(repository, number, &user.username)
         .await?
         .into_iter()
         .filter(|comment| comment.created_at.epoch_seconds() >= server_started_at)
-        .collect();
+        .partition(|comment| comment.created_at.epoch_seconds() > server_started_at);
     let reading = adapter.review_head_reading(repository, number).await?;
     let anchor_heads = [expected_head.as_str(), reading.tip.as_str()];
     let mut posted = 0usize;
+    let mut ambiguous_match = false;
     for comment in &comments {
         let wanted = normalized_note_body(&comment.body);
         if wanted.is_empty() {
@@ -918,6 +919,9 @@ async fn reconcile_gitlab_review(
         {
             authored.swap_remove(index);
             posted += 1;
+        } else if find_authored_note(&ambiguous, &wanted, Some((comment, &anchor_heads))).is_some()
+        {
+            ambiguous_match = true;
         }
     }
     let wanted_body = normalized_note_body(&body);
@@ -926,6 +930,10 @@ async fn reconcile_gitlab_review(
     {
         authored.swap_remove(index);
         posted += 1;
+    } else if !wanted_body.is_empty()
+        && find_authored_note(&ambiguous, &wanted_body, None).is_some()
+    {
+        ambiguous_match = true;
     }
     let mut approvals_known = true;
     if verdict == domain::ReviewVerdict::Approved {
@@ -944,7 +952,8 @@ async fn reconcile_gitlab_review(
     let staged = adapter.pending_draft_note_ids(repository, number).await?.len();
     Ok(if staged > 0 {
         ReviewPresence::Staged { staged, expected }
-    } else if !approvals_known
+    } else if ambiguous_match
+        || !approvals_known
         || reading.tip != expected_head
         || reading.diff_refs_head != reading.tip
     {

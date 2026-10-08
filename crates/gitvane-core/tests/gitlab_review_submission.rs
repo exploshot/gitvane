@@ -243,6 +243,9 @@ mod reconcile_tests {
     const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const CREATED: &str = "2026-09-06T12:00:00Z";
     const CREATED_EPOCH_SECONDS: i64 = 1_788_696_000;
+    const EARLIER_STARTED_AT: i64 = CREATED_EPOCH_SECONDS - 1;
+    const SAME_SECOND_FRACTION: &str = "2026-09-06T12:00:00.500Z";
+    const AFTER_START: &str = "2026-09-06T12:00:01Z";
     const SERVER_CLOCK_LEAD_SECONDS: i64 = 30;
     const SERVER_DATE: &str = "Sun, 06 Sep 2026 12:00:30 GMT";
     const PRE_EPOCH_DATE: &str = "Wed, 31 Dec 1969 23:59:59 GMT";
@@ -425,13 +428,17 @@ mod reconcile_tests {
 
     fn requested_paths(fixture: &Fixture) -> Vec<String> {
         let requests = fixture.transport.requests.lock().unwrap();
-        assert!(requests.iter().all(|request| request.method() == Method::GET));
         requests.iter().map(|request| request.url().path().to_owned()).collect()
     }
 
     fn assert_requested(fixture: &Fixture, expected: &[&str]) {
         assert!(!expected.is_empty());
-        assert_eq!(requested_paths(fixture), expected);
+        let requests = fixture.transport.requests.lock().unwrap();
+        assert!(!requests.is_empty());
+        assert!(requests.iter().all(|request| request.method() == Method::GET));
+        let paths: Vec<_> =
+            requests.iter().map(|request| request.url().path().to_owned()).collect();
+        assert_eq!(paths, expected);
     }
 
     async fn reconcile(
@@ -464,7 +471,7 @@ mod reconcile_tests {
         let presence = reconcile(
             &fixture,
             submission(ReviewVerdict::Commented, SUMMARY_BODY, INLINE_BODY),
-            Some(CREATED_EPOCH_SECONDS),
+            Some(EARLIER_STARTED_AT),
         )
         .await;
         assert_eq!(presence, ReviewPresence::Posted { expected: 2 });
@@ -485,7 +492,7 @@ mod reconcile_tests {
         let presence = reconcile(
             &fixture,
             submission(ReviewVerdict::Approved, "", INLINE_BODY),
-            Some(CREATED_EPOCH_SECONDS),
+            Some(EARLIER_STARTED_AT),
         )
         .await;
         assert_eq!(presence, ReviewPresence::Posted { expected: 2 });
@@ -503,7 +510,7 @@ mod reconcile_tests {
         let presence = reconcile(
             &fixture,
             submission(ReviewVerdict::Commented, SUMMARY_BODY, INLINE_BODY),
-            Some(CREATED_EPOCH_SECONDS),
+            Some(EARLIER_STARTED_AT),
         )
         .await;
         assert_eq!(presence, ReviewPresence::NotPosted { expected: 2 });
@@ -527,7 +534,7 @@ mod reconcile_tests {
         let presence = reconcile(
             &fixture,
             submission(ReviewVerdict::Commented, SUMMARY_BODY, INLINE_BODY),
-            Some(CREATED_EPOCH_SECONDS),
+            Some(EARLIER_STARTED_AT),
         )
         .await;
         assert_eq!(presence, ReviewPresence::Partial { posted: 1, expected: 2 });
@@ -550,7 +557,7 @@ mod reconcile_tests {
             let presence = reconcile(
                 &fixture,
                 submission(ReviewVerdict::Commented, SUMMARY_BODY, INLINE_BODY),
-                Some(CREATED_EPOCH_SECONDS),
+                Some(EARLIER_STARTED_AT),
             )
             .await;
             assert_eq!(presence, ReviewPresence::Staged { staged, expected: 2 });
@@ -578,7 +585,7 @@ mod reconcile_tests {
         let presence = reconcile(
             &fixture,
             submission(ReviewVerdict::Approved, SUMMARY_BODY, INLINE_BODY),
-            Some(CREATED_EPOCH_SECONDS),
+            Some(EARLIER_STARTED_AT),
         )
         .await;
         assert_eq!(presence, ReviewPresence::Undetermined { expected: 3 });
@@ -593,7 +600,7 @@ mod reconcile_tests {
             false,
             &fixture.repository,
             submission(ReviewVerdict::Commented, "", INLINE_BODY),
-            Some(CREATED_EPOCH_SECONDS),
+            Some(EARLIER_STARTED_AT),
         )
         .await;
         assert!(refused.is_err(), "{refused:?}");
@@ -617,7 +624,7 @@ mod reconcile_tests {
             let presence = reconcile(
                 &fixture,
                 submission(ReviewVerdict::Commented, "", INLINE_BODY),
-                Some(CREATED_EPOCH_SECONDS),
+                Some(EARLIER_STARTED_AT),
             )
             .await;
             assert_eq!(presence, ReviewPresence::NotPosted { expected: 1 });
@@ -635,7 +642,7 @@ mod reconcile_tests {
         let presence = reconcile(
             &fixture,
             submission(ReviewVerdict::Commented, "", INLINE_BODY),
-            Some(CREATED_EPOCH_SECONDS),
+            Some(EARLIER_STARTED_AT),
         )
         .await;
         assert_eq!(presence, ReviewPresence::NotPosted { expected: 1 });
@@ -651,7 +658,7 @@ mod reconcile_tests {
         let presence = reconcile(
             &fixture,
             submission(ReviewVerdict::Commented, "", &submitted),
-            Some(CREATED_EPOCH_SECONDS),
+            Some(EARLIER_STARTED_AT),
         )
         .await;
         assert_eq!(presence, ReviewPresence::Posted { expected: 1 });
@@ -664,7 +671,7 @@ mod reconcile_tests {
             submission(ReviewVerdict::Commented, QUICK_ACTION_LINE, QUICK_ACTION_LINE);
         assert_eq!(only_action.expected_notes(ProviderKind::GitLab), 0);
         assert_eq!(only_action.expected_notes(ProviderKind::GitHub), 2);
-        let presence = reconcile(&fixture, only_action, Some(CREATED_EPOCH_SECONDS)).await;
+        let presence = reconcile(&fixture, only_action, Some(EARLIER_STARTED_AT)).await;
         assert_eq!(presence, ReviewPresence::Undetermined { expected: 0 });
         assert!(requested_paths(&fixture).is_empty());
     }
@@ -682,7 +689,7 @@ mod reconcile_tests {
         let presence = reconcile(
             &fixture,
             submission(ReviewVerdict::Commented, "", INLINE_BODY),
-            Some(CREATED_EPOCH_SECONDS),
+            Some(EARLIER_STARTED_AT),
         )
         .await;
         assert_eq!(presence, ReviewPresence::Posted { expected: 1 });
@@ -699,7 +706,7 @@ mod reconcile_tests {
             let presence = reconcile(
                 &fixture,
                 submission(ReviewVerdict::Commented, "", INLINE_BODY),
-                Some(CREATED_EPOCH_SECONDS),
+                Some(EARLIER_STARTED_AT),
             )
             .await;
             assert_eq!(presence, ReviewPresence::Undetermined { expected: 1 });
@@ -725,7 +732,7 @@ mod reconcile_tests {
         let presence = reconcile(
             &fixture,
             submission(ReviewVerdict::Commented, "", INLINE_BODY),
-            Some(CREATED_EPOCH_SECONDS),
+            Some(EARLIER_STARTED_AT),
         )
         .await;
         assert_eq!(presence, ReviewPresence::Posted { expected: 1 });
@@ -743,6 +750,45 @@ mod reconcile_tests {
                 merge_request(HEAD, TARGET_PROJECT_ID),
                 source_branch(HEAD),
             ],
+        );
+        let presence = reconcile(
+            &fixture,
+            submission(ReviewVerdict::Commented, "", INLINE_BODY),
+            Some(EARLIER_STARTED_AT),
+        )
+        .await;
+        assert_eq!(presence, ReviewPresence::Posted { expected: 1 });
+        assert_requested(&fixture, &[USER_PATH, DISCUSSIONS_PATH, MERGE_REQUEST_PATH, BRANCH_PATH]);
+    }
+
+    #[tokio::test]
+    async fn a_matching_note_in_the_start_second_remains_undetermined() {
+        let fixture = fixture(
+            ProviderKind::GitLab,
+            scripted(
+                vec![inline_note(USERNAME, INLINE_BODY, SAME_SECOND_FRACTION, HEAD)],
+                HEAD,
+                vec![pending_drafts(0)],
+            ),
+        );
+        let presence = reconcile(
+            &fixture,
+            submission(ReviewVerdict::Commented, "", INLINE_BODY),
+            Some(CREATED_EPOCH_SECONDS),
+        )
+        .await;
+        assert_eq!(presence, ReviewPresence::Undetermined { expected: 1 });
+        assert_requested(
+            &fixture,
+            &[USER_PATH, DISCUSSIONS_PATH, MERGE_REQUEST_PATH, BRANCH_PATH, DRAFT_NOTES_PATH],
+        );
+    }
+
+    #[tokio::test]
+    async fn a_matching_note_in_the_next_second_is_posted() {
+        let fixture = fixture(
+            ProviderKind::GitLab,
+            scripted(vec![inline_note(USERNAME, INLINE_BODY, AFTER_START, HEAD)], HEAD, Vec::new()),
         );
         let presence = reconcile(
             &fixture,
@@ -793,7 +839,7 @@ mod reconcile_tests {
             let presence = reconcile(
                 &fixture,
                 submission(ReviewVerdict::Commented, "", INLINE_BODY),
-                Some(CREATED_EPOCH_SECONDS),
+                Some(EARLIER_STARTED_AT),
             )
             .await;
             assert_eq!(presence, ReviewPresence::Undetermined { expected: 1 });
@@ -816,7 +862,7 @@ mod reconcile_tests {
         let presence = reconcile(
             &fixture,
             submission(ReviewVerdict::Commented, "", INLINE_BODY),
-            Some(CREATED_EPOCH_SECONDS),
+            Some(EARLIER_STARTED_AT),
         )
         .await;
         assert_eq!(presence, ReviewPresence::Posted { expected: 1 });
@@ -892,7 +938,7 @@ mod reconcile_tests {
             let presence = reconcile(
                 &fixture,
                 submission(ReviewVerdict::Approved, "", INLINE_BODY),
-                Some(CREATED_EPOCH_SECONDS),
+                Some(EARLIER_STARTED_AT),
             )
             .await;
             assert_eq!(presence, wanted);

@@ -312,6 +312,7 @@ define_ipc_error_codes! {
     shared_errors::Error::HistoryPurgeMalformedRemoteRef { .. } => HistoryPurgeMalformedRemoteRef,
     shared_errors::Error::BranchIntegration { .. } => BranchIntegration,
     shared_errors::Error::ReviewPartiallySubmitted { .. } => ReviewPartiallySubmitted,
+    shared_errors::Error::ReviewDraftCleanupIncomplete { .. } => ReviewPartiallySubmitted,
     shared_errors::Error::Authentication { .. } => Credential,
     shared_errors::Error::Transport { .. } => Transport,
     shared_errors::Error::Validation { .. } => Validation,

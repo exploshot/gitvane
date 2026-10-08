@@ -1180,6 +1180,46 @@ async fn partially_submitted_gitlab_draft(
     }
 }
 
+#[tokio::test]
+async fn unattributed_gitlab_draft_note_keeps_the_local_draft_unconfirmed() {
+    let (_directory, sql, ids) = seeded_gitlab_store().await;
+    let draft_id = fresh_id();
+    let sent = draft_dto(
+        &draft_id,
+        &ids,
+        HEAD,
+        ReviewDraftVerdictDto::Commented,
+        vec![comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 7, HEAD)],
+    );
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+    let scope = gitlab_scope();
+    let transport = ScriptedTransport::new(vec![
+        response_dated(gitlab_user(), SUBMIT_SERVER_DATE),
+        response(gitlab_merge_request()),
+        response(gitlab_source_branch()),
+        response(json!([{"new_path":"src/main.rs","old_path":"src/main.rs",
+            "renamed_file":false,"new_file":false,"deleted_file":false}])),
+        response(json!([])),
+        response(json!({})),
+    ]);
+    let adapter =
+        Adapter::GitLab(GitlabAdapter::new(fixture_client(&scope, transport.clone())).unwrap());
+    let (_provider_dir, service) =
+        service_with_connection(&scope, adapter, ProviderKind::GitLab, ProviderDeployment::Cloud)
+            .await;
+    let request = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    let result =
+        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request).await;
+    assert!(matches!(result, Err(shared_errors::Error::ReviewDraftCleanupIncomplete { .. })));
+    assert_eq!(stored_state(&sql, &returned.id).await, store::ReviewDraftState::Unconfirmed);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 6);
+}
+
 impl PartialGitlabFixture {
     async fn state(&self) -> store::ReviewDraftState {
         stored_state(&self.sql, &self.request.review_draft_id).await
@@ -1434,6 +1474,15 @@ fn a_review_anchor_rejection_maps_to_its_own_ipc_code() {
     };
     let mapped = IpcError::from(&error);
     assert_eq!(mapped.code, IpcErrorCode::ReviewAnchorRejected);
+}
+
+#[test]
+fn incomplete_review_draft_cleanup_maps_to_partial_submission_for_the_ui() {
+    let error = shared_errors::Error::ReviewDraftCleanupIncomplete {
+        source: Box::new(shared_errors::Error::Validation { reason: "missing note ID".into() }),
+        detail: "unknown note".into(),
+    };
+    assert_eq!(IpcError::from(&error).code, IpcErrorCode::ReviewPartiallySubmitted);
 }
 
 async fn stored_state(sql: &SqlStore, draft_id: &str) -> store::ReviewDraftState {

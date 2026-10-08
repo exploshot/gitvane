@@ -434,7 +434,7 @@ async fn private_notes_publish_as_one_bulk_after_the_head_is_reverified() {
 }
 
 #[tokio::test]
-async fn a_head_that_moves_while_staging_discards_every_draft_and_publishes_nothing() {
+async fn a_head_that_moves_discards_only_this_submissions_drafts() {
     let server = LocalGitlab::start(|address| {
         let scope = LocalGitlab::scope_for(address, "1");
         vec![
@@ -443,7 +443,6 @@ async fn a_head_that_moves_while_staging_discards_every_draft_and_publishes_noth
             FixtureReply::json(json!({"id":12})),
             FixtureReply::json(merge_request(&scope, START, false)),
             FixtureReply::json(source_branch(OTHER_TIP)),
-            FixtureReply::json(json!([{"id":11},{"id":12}])),
             FixtureReply::json(json!({})),
             FixtureReply::json(json!({})),
         ]
@@ -457,13 +456,14 @@ async fn a_head_that_moves_while_staging_discards_every_draft_and_publishes_noth
         "{refused:?}"
     );
     let requests = server.finish();
-    assert_eq!(requests.len(), 8);
+    assert_eq!(requests.len(), 7);
     let lines: Vec<String> = requests.iter().map(|request| request_line(request)).collect();
     assert!(lines.iter().all(|line| !line.contains("bulk_publish")));
     let deletions: Vec<&String> = lines.iter().filter(|line| line.starts_with("DELETE ")).collect();
     assert_eq!(deletions.len(), 2);
     assert!(deletions[0].contains("/draft_notes/11 "));
     assert!(deletions[1].contains("/draft_notes/12 "));
+    assert!(lines.iter().filter(|line| line.starts_with("GET ")).count() == 3);
 }
 
 #[tokio::test]

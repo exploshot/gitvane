@@ -1,6 +1,3 @@
-use std::collections::HashMap;
-use std::sync::{Arc, OnceLock, Weak};
-
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::provider::{
@@ -67,13 +64,11 @@ const TOKEN_INTROSPECTION_ABSENT_STATUS: u16 = PROVIDER_NOT_FOUND_STATUS;
 const MAX_GITLAB_REVIEW_NOTE_PAGES: usize = 100;
 const GITLAB_DIFF_REFS_PENDING: &str = "GitLab has not refreshed the merge request diff for the pushed head yet; retry the submission shortly";
 const GITLAB_DRAFT_NOTES_PENDING: &str = "the merge request has unpublished GitLab draft notes from this account; delete them on GitLab without publishing them, then submit again";
-const GITLAB_DRAFT_CLEANUP_FAILED: &str = "GitLab draft notes were staged but could not be discarded after the failure; nothing is published";
+const GITLAB_DRAFT_CLEANUP_FAILED: &str = "created GitLab draft notes could not all be discarded";
+const GITLAB_DRAFT_ID_UNATTRIBUTED: &str =
+    "a GitLab draft note could not be attributed to this submission";
 const GITLAB_NO_DRAFT_NOTES: &str = "a GitLab review submission needs at least one note";
 const GITLAB_DRAFT_PAGE_LIMIT: &str = "GitLab draft notes exceed the page limit";
-
-type ReviewLockKey = (AccountScope, RemoteRepositoryId, u64);
-type ReviewLockRegistry = tokio::sync::Mutex<HashMap<ReviewLockKey, Weak<tokio::sync::Mutex<()>>>>;
-static REVIEW_LOCKS: OnceLock<ReviewLockRegistry> = OnceLock::new();
 
 const GUEST_ACCESS: u64 = 10;
 const REPORTER_ACCESS: u64 = 20;
@@ -638,12 +633,13 @@ impl GitlabAdapter {
         Err(Error::Validation { reason: GITLAB_DRAFT_PAGE_LIMIT.to_owned() })
     }
 
-    async fn discard_pending_draft_notes(
+    async fn discard_created_draft_notes(
         &self,
         repository: &RepositoryIdentity,
         number: u64,
+        created_ids: &[u64],
     ) -> Result<()> {
-        for id in self.pending_draft_note_ids(repository, number).await? {
+        for id in created_ids {
             let mut path = self.repository_path(repository)?;
             path.extend([
                 "merge_requests".into(),
@@ -676,32 +672,38 @@ impl GitlabAdapter {
             return Err(Error::Validation { reason: GITLAB_NO_DRAFT_NOTES.to_owned() });
         }
         self.repository_path(repository)?;
-        let key = (self.scope().clone(), repository.remote_id().clone(), number);
-        let registry = REVIEW_LOCKS.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()));
-        let lock = {
-            let mut locks = registry.lock().await;
-            locks.retain(|_, lock| lock.strong_count() > 0);
-            if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
-                lock
-            } else {
-                let lock = Arc::new(tokio::sync::Mutex::new(()));
-                locks.insert(key, Arc::downgrade(&lock));
-                lock
-            }
-        };
-        let _guard = lock.lock().await;
         if !self.pending_draft_note_ids(repository, number).await?.is_empty() {
             return Err(Error::Validation { reason: GITLAB_DRAFT_NOTES_PENDING.to_owned() });
         }
-        match self.stage_and_publish(repository, number, expected_head, notes).await {
+        let mut created_ids = Vec::new();
+        let mut unattributed = false;
+        match self
+            .stage_and_publish(
+                repository,
+                number,
+                expected_head,
+                notes,
+                &mut created_ids,
+                &mut unattributed,
+            )
+            .await
+        {
             Ok(outcome) => Ok(outcome),
-            Err(source) => match self.discard_pending_draft_notes(repository, number).await {
-                Ok(()) => Err(source),
-                Err(cleanup) => Err(Error::Provider {
-                    provider: self.scope().instance().kind().label().to_owned(),
-                    detail: format!("{GITLAB_DRAFT_CLEANUP_FAILED}: {source}: {cleanup}"),
-                }),
-            },
+            Err(source) => {
+                let cleanup =
+                    self.discard_created_draft_notes(repository, number, &created_ids).await;
+                match (unattributed, cleanup) {
+                    (false, Ok(())) => Err(source),
+                    (true, Ok(())) => Err(Error::ReviewDraftCleanupIncomplete {
+                        source: Box::new(source),
+                        detail: GITLAB_DRAFT_ID_UNATTRIBUTED.to_owned(),
+                    }),
+                    (_, Err(cleanup)) => Err(Error::ReviewDraftCleanupIncomplete {
+                        source: Box::new(source),
+                        detail: format!("{GITLAB_DRAFT_CLEANUP_FAILED}: {cleanup}"),
+                    }),
+                }
+            }
         }
     }
 
@@ -711,13 +713,31 @@ impl GitlabAdapter {
         number: u64,
         expected_head: &str,
         notes: Vec<GitlabDraftNote>,
+        created_ids: &mut Vec<u64>,
+        unattributed: &mut bool,
     ) -> Result<WriteOutcome<()>> {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?, "draft_notes".into()]);
         for note in notes {
-            match self.client.post(&borrow_path(&path), note.payload).await? {
-                WriteOutcome::Confirmed(_) | WriteOutcome::ConfirmedWithFault { .. } => {}
+            let created = match self.client.post(&borrow_path(&path), note.payload).await {
+                Ok(created) => created,
+                Err(source) => {
+                    *unattributed = true;
+                    return Err(source);
+                }
+            };
+            match created {
+                WriteOutcome::Confirmed(value) | WriteOutcome::ConfirmedWithFault { value, .. } => {
+                    match wire::count(&value, "id") {
+                        Ok(id) => created_ids.push(id),
+                        Err(source) => {
+                            *unattributed = true;
+                            return Err(source);
+                        }
+                    }
+                }
                 WriteOutcome::Uncertain { detail } => {
+                    *unattributed = true;
                     return Err(Error::Provider {
                         provider: self.scope().instance().kind().label().to_owned(),
                         detail,

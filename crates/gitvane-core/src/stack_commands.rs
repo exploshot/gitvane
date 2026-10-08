@@ -171,6 +171,7 @@ const CLOCK_OPERATION: &str = "stack_restack_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LIST_STACKS_COMMAND: &str = "list_stacks_for_repository";
+const STACK_DISCOVERY_TASK_FAILED: &str = "local stack discovery did not complete";
 const GET_STACK_COMMAND: &str = "get_stack";
 const PREVIEW_STACK_RESTACK_COMMAND: &str = "preview_stack_restack";
 const APPLY_STACK_RESTACK_COMMAND: &str = "apply_stack_restack";
@@ -1751,6 +1752,26 @@ pub async fn list_stacks_for_repository_impl(
         };
         stacks.push(stack_with_import_to_dto(services, with_import)?);
     }
+    let discovery_identity = repository_identity.clone();
+    let discovery = tokio::task::spawn_blocking(move || {
+        let repository = git_engine::StackRepository::open(
+            &discovery_identity,
+            git_engine::STACK_ANCESTRY_MAX_COMMITS,
+        )?;
+        repository.discover_local_stacks_auto(&discovery_identity)
+    })
+    .await
+    .map_err(|error| Error::Ipc { detail: format!("{STACK_DISCOVERY_TASK_FAILED}: {error}") })??;
+    if let Some(rejected) = discovery.rejected.into_iter().next() {
+        return Err(Error::Stack { reason: rejected.reason });
+    }
+    let represented: BTreeSet<String> = stacks
+        .iter()
+        .flat_map(|stack| stack.nodes.iter().map(|node| node.branch_name.clone()))
+        .collect();
+    stacks.extend(discovery.stacks.into_iter().map(|validated| validated.stack().clone()).filter(
+        |stack| stack.nodes.iter().all(|node| !represented.contains(node.branch_name.as_str())),
+    ));
     Ok(stacks)
 }
 

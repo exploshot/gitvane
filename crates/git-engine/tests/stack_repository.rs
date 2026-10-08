@@ -42,6 +42,7 @@ const EMPTY_WALK_BOUND: usize = 0;
 const FIRST_CHANGE_REQUEST: u64 = 11;
 const LATER_CHANGE_REQUEST: u64 = 20;
 const LINEAR_BRANCHES: [&str; 3] = [BRANCH_A, BRANCH_B, BRANCH_C];
+const AUTOMATIC_BRANCHES: [&str; 3] = [BRANCH_C, BRANCH_A, BRANCH_B];
 const FAN_OUT_BRANCHES: [&str; 3] = [BRANCH_A, BRANCH_B, BRANCH_C];
 const JOIN_BRANCHES: [&str; 4] = [BRANCH_A, BRANCH_B, BRANCH_C, BRANCH_D];
 const REJECTED_PROVIDER_INPUTS: usize = 3;
@@ -184,6 +185,30 @@ fn linear_stack_is_discovered_from_local_fork_points_and_reconciles_in_sync() {
     let outcomes = stacks.reconcile(&validated).unwrap();
     assert_eq!(outcomes.len(), LINEAR_BRANCHES.len());
     assert!(outcomes.iter().all(|entry| entry.outcome == StackNodeOutcome::InSync));
+}
+
+#[test]
+fn automatic_local_discovery_orders_three_branches_and_excludes_a_sibling() {
+    let fixture = BareRemoteFixture::new("stack-automatic-linear");
+    let repo = &fixture.local;
+    let trunk = main_tip(repo);
+    let first = branch_commit(repo, AUTOMATIC_BRANCHES[0], &[trunk]);
+    let second = branch_commit(repo, AUTOMATIC_BRANCHES[1], &[first]);
+    branch_commit(repo, AUTOMATIC_BRANCHES[2], &[second]);
+    branch_commit(repo, SOLO_BRANCH, &[trunk]);
+    repo.set_head(&format!("{REF_PREFIX}{}", AUTOMATIC_BRANCHES[2])).unwrap();
+
+    let validated =
+        only_stack(open(&fixture).discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap());
+    assert_eq!(node_names(&validated), AUTOMATIC_BRANCHES.to_vec());
+    assert_eq!(validated.stack().nodes.len(), AUTOMATIC_BRANCHES.len());
+    let stored_order: Vec<&str> =
+        validated.stack().nodes.iter().map(|node| node.branch_name.as_str()).collect();
+    assert_eq!(stored_order, AUTOMATIC_BRANCHES);
+    assert!(!validated.stack().nodes.iter().any(|node| node.branch_name == SOLO_BRANCH));
+    assert_eq!(edge_of(&validated, BRANCH_A, BRANCH_C).parent_branch, BRANCH_C);
+    assert_eq!(edge_of(&validated, BRANCH_B, BRANCH_A).parent_branch, BRANCH_A);
+    assert_eq!(validated.stack().trunk_branch, MAIN_BRANCH);
 }
 
 #[test]

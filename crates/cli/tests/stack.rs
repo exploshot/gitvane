@@ -56,6 +56,9 @@ const BIND_LAND_REMOTE: &str = "origin";
 const BIND_UNEXPECTED_LAND_WRITE: &str = "unexpected land write";
 const UNAVAILABLE_LINKED_WORKTREE: &str = "linked-unavailable";
 const BIND_TEST_STORE_REVISION: i64 = 0;
+const LOCAL_CHAIN_BRANCHES: [&str; 3] = ["feature/z", "feature/a", "feature/m"];
+const UNRELATED_LOCAL_BRANCH: &str = "other";
+const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 
 struct NoCancellation;
 
@@ -137,6 +140,16 @@ fn commit_on_branch(
         fixture.repo.commit(None, &signature, &signature, message, &tree, &[&parent]).unwrap();
     fixture.repo.find_reference(&branch_ref).unwrap().set_target(tip, message).unwrap();
     tip
+}
+
+fn create_branch_commit(
+    fixture: &common::Fixture,
+    branch_name: &str,
+    parent_oid: git2::Oid,
+) -> git2::Oid {
+    let parent = fixture.repo.find_commit(parent_oid).unwrap();
+    fixture.repo.branch(branch_name, &parent, false).unwrap();
+    commit_on_branch(fixture, branch_name, parent_oid, branch_name)
 }
 
 fn stacked_fixture_with_node_edit(path: &str, content: &str) -> StackedFixture {
@@ -248,6 +261,43 @@ fn local_stack_discovery_is_available_through_the_cli() {
     assert_success(&reply, "stack.discover-local", "discover");
     assert_eq!(reply["result"]["data"]["stacks"].as_array().unwrap().len(), 0);
     assert_eq!(reply["result"]["data"]["rejected"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn list_and_explicit_discovery_agree_on_a_plain_local_chain() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let trunk = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let first = create_branch_commit(&fixture, LOCAL_CHAIN_BRANCHES[0], fixture.head);
+    let second = create_branch_commit(&fixture, LOCAL_CHAIN_BRANCHES[1], first);
+    create_branch_commit(&fixture, LOCAL_CHAIN_BRANCHES[2], second);
+    create_branch_commit(&fixture, UNRELATED_LOCAL_BRANCH, fixture.head);
+    fixture
+        .repo
+        .set_head(&format!("{LOCAL_BRANCH_REF_PREFIX}{}", LOCAL_CHAIN_BRANCHES[2]))
+        .unwrap();
+
+    let (list_exit, listing) = json_data(data_dir.path(), &fixture.path, &["stack", "list"]);
+    assert_eq!(list_exit, 0, "{listing}");
+    assert_success(&listing, "stack.list", "list");
+    let stacks = listing["result"]["data"].as_array().unwrap();
+    assert_eq!(stacks.len(), 1, "expected one local stack, found {}", stacks.len());
+    let nodes = stacks[0]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), LOCAL_CHAIN_BRANCHES.len());
+    let names: Vec<&str> = nodes.iter().map(|node| node["branchName"].as_str().unwrap()).collect();
+    assert_eq!(names, LOCAL_CHAIN_BRANCHES);
+    assert!(nodes.iter().all(|node| node["branchName"] != UNRELATED_LOCAL_BRANCH));
+
+    let (discover_exit, discovery) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &["stack", "discover-local", "--trunk-branch", &trunk],
+    );
+    assert_eq!(discover_exit, 0, "{discovery}");
+    assert_success(&discovery, "stack.discover-local", "discover");
+    let discovered = discovery["result"]["data"]["stacks"].as_array().unwrap();
+    assert_eq!(discovered.len(), 1);
+    assert_eq!(stacks[0], discovered[0]);
 }
 
 #[test]

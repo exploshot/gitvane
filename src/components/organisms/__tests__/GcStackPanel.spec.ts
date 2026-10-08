@@ -526,6 +526,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(false)
     expect(wrapper.get('[data-stack-empty]').text()).toBe(STACK_COPY.empty)
     expect(STACK_COPY.empty).not.toMatch(/^Open a repository/)
+    expect(STACK_COPY.empty).toContain('local branches')
   })
 
   it('points to the visible import offer when a local stack is detected', async () => {

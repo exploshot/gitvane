@@ -28,6 +28,10 @@ const DISCOVERED_STACK_MIN_NODES: usize = 2;
 const DISCOVERED_STACK_ID_PREFIX: &str = "discovered-";
 const LOCAL_DISCOVERY_SOURCE: &str = "local";
 const PROVIDER_DISCOVERY_SOURCE: &str = "provider";
+const ORIGIN_HEAD_REF: &str = "refs/remotes/origin/HEAD";
+const ORIGIN_BRANCH_REF_PREFIX: &str = "refs/remotes/origin/";
+const HEAD_REF: &str = "HEAD";
+const COMMON_TRUNK_BRANCHES: [&str; 2] = ["main", "master"];
 const STACK_ID_FIELD_SEPARATOR: [u8; 1] = [0];
 const OPERATION: &str = "stack_repository";
 const WALK_BOUND_REASON: &str = "stack ancestry walk bound is outside the supported range";
@@ -134,6 +138,47 @@ impl StackRepository {
 
     pub fn branch_tip(&self, branch_name: &str) -> Result<String, Error> {
         Ok(self.branch_tip_oid(branch_name)?.to_string())
+    }
+
+    pub fn discover_local_stacks_auto(
+        &self,
+        repository_identity: &str,
+    ) -> Result<StackDiscovery, Error> {
+        let Some(trunk_branch) = self.local_trunk_branch()? else {
+            return Ok(StackDiscovery { stacks: Vec::new(), rejected: Vec::new() });
+        };
+        self.discover_local_stacks(repository_identity, &trunk_branch)
+    }
+
+    fn local_trunk_branch(&self) -> Result<Option<String>, Error> {
+        let local_tips = self.local_branch_tips()?;
+        let origin_head = match self.repository.find_reference(ORIGIN_HEAD_REF) {
+            Ok(reference) => reference
+                .symbolic_target()
+                .and_then(|target| target.strip_prefix(ORIGIN_BRANCH_REF_PREFIX))
+                .filter(|branch| local_tips.contains_key(*branch))
+                .map(str::to_string),
+            Err(error) if error.code() == ErrorCode::NotFound => None,
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        if origin_head.is_some() {
+            return Ok(origin_head);
+        }
+        for branch in COMMON_TRUNK_BRANCHES {
+            if local_tips.contains_key(branch) {
+                return Ok(Some(branch.to_string()));
+            }
+        }
+        let head = match self.repository.find_reference(HEAD_REF) {
+            Ok(reference) => reference
+                .symbolic_target()
+                .and_then(|target| target.strip_prefix(LOCAL_BRANCH_REF_PREFIX))
+                .filter(|branch| local_tips.contains_key(*branch))
+                .map(str::to_string),
+            Err(error) if error.code() == ErrorCode::NotFound => None,
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        Ok(head)
     }
 
     pub fn land_containment(&self, stack: &Stack, remote: &str) -> Result<String, Error> {
@@ -528,7 +573,7 @@ impl StackRepository {
                 frozen_branches: Vec::new(),
             };
             match validate_stack(&candidate, self) {
-                Ok(validated) => discovery.stacks.push(validated),
+                Ok(validated) => discovery.stacks.push(validated.with_ordered_nodes()),
                 Err(Error::Stack { reason }) => {
                     discovery.rejected.push(RejectedStackCandidate {
                         branch_names: component.iter().map(|name| name.to_string()).collect(),

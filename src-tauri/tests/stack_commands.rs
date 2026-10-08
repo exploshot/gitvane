@@ -109,6 +109,8 @@ const ANCHOR_TRUNK_MESSAGE: &str = "edit after landing";
 const ANCHOR_STACK_ID: &str = "anchor-decline-ipc";
 // see NGG-453: the secondary parent of the join at BRANCH_B.
 const BRANCH_C: &str = "stack/c";
+const UNRELATED_LOCAL_BRANCH: &str = "other";
+const LOCAL_CHAIN_BRANCHES: [&str; 3] = [BRANCH_C, BRANCH_A, BRANCH_B];
 const NON_RECORD_RESTORE_OPERATION_ID: &str = "restack-not-a-record-id";
 const JOIN_STACK_ID: &str = "ngg-453-join-stack";
 const JOIN_SECONDARY_EDGE_COUNT: usize = 1;
@@ -230,6 +232,44 @@ fn build_linear_two_node_stack(path: &Path) -> Stack {
     commit_all(path, "b commit");
     git(path, &["checkout", TRUNK_BRANCH]);
     discover_stack(path)
+}
+
+#[tokio::test]
+async fn typed_ipc_list_detects_a_plain_local_chain_without_unrelated_branches() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    init_repo_with_trunk_file(path);
+    for branch in LOCAL_CHAIN_BRANCHES {
+        git(path, &["checkout", "-b", branch]);
+        write_file(path, &format!("{}.txt", branch.replace('/', "-")), branch);
+        commit_all(path, branch);
+    }
+    git(path, &["checkout", TRUNK_BRANCH]);
+    git(path, &["checkout", "-b", UNRELATED_LOCAL_BRANCH]);
+    write_file(path, "other.txt", UNRELATED_LOCAL_BRANCH);
+    commit_all(path, UNRELATED_LOCAL_BRANCH);
+    git(path, &["checkout", LOCAL_CHAIN_BRANCHES[2]]);
+    enroll(path);
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    let repo_path = path.to_str().unwrap().to_string();
+
+    let stacks =
+        ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+    assert_eq!(stacks.len(), 1);
+    let stack = &stacks[0];
+    assert_eq!(stack.nodes.len(), LOCAL_CHAIN_BRANCHES.len());
+    let names: Vec<&str> = stack.nodes.iter().map(|node| node.branch_name.as_str()).collect();
+    assert_eq!(names, LOCAL_CHAIN_BRANCHES);
+    assert_eq!(stack.trunk_branch, TRUNK_BRANCH);
+    assert!(matches!(&stack.provenance, StackProvenance::Native {}));
+    assert!(!stack.nodes.iter().any(|node| node.branch_name == UNRELATED_LOCAL_BRANCH));
+    assert!(stack.edges.iter().any(|edge| {
+        edge.child_branch == BRANCH_A && edge.parent_branch == BRANCH_C && edge.primary
+    }));
+    assert!(stack.edges.iter().any(|edge| {
+        edge.child_branch == BRANCH_B && edge.parent_branch == BRANCH_A && edge.primary
+    }));
 }
 
 fn build_conflicting_two_node_stack(path: &Path) -> Stack {
@@ -1551,12 +1591,10 @@ async fn typed_ipc_import_refuses_unsupported_or_busy_graphite_and_gitbutler_met
             refusal.refusal,
             Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignSchemaUnsupported })
         ));
-        assert!(
-            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        let listed =
+            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(matches!(&listed[0].provenance, StackProvenance::Native {}));
         assert_metadata_bytes_unchanged(&metadata_paths, &metadata_before);
         unsupported.push(tool);
 
@@ -1581,12 +1619,10 @@ async fn typed_ipc_import_refuses_unsupported_or_busy_graphite_and_gitbutler_met
             refusal.refusal,
             Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignToolBusy })
         ));
-        assert!(
-            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        let listed =
+            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(matches!(&listed[0].provenance, StackProvenance::Native {}));
         assert_metadata_bytes_unchanged(&metadata_paths, &metadata_before);
         busy.push(tool);
     }

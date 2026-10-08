@@ -324,7 +324,7 @@ export const STACK_COPY = {
   idle: 'Open a repository to see its stacks.',
   loading: 'Loading stacks…',
   loadFailed: 'Could not load stacks.',
-  empty: 'No stacks in this repository yet. A stack appears here when its branches form a chain of pull requests, or when you import one from gh-stack, Graphite or GitButler.',
+  empty: 'No stacks in this repository yet. A stack appears here when local branches or pull requests form a chain, or when you import one from gh-stack, Graphite or GitButler.',
   emptyWithImportOffer: 'No stacks yet. Review the import offer above.',
   nodeCount: (count: number) => pluralize(count, 'branch', 'branches'),
   provenanceNative: 'Native',

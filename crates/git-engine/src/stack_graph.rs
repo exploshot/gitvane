@@ -57,6 +57,11 @@ impl ValidatedStack {
     pub fn ordered_nodes(&self) -> &[StackNode] {
         &self.ordered_nodes
     }
+
+    pub(crate) fn with_ordered_nodes(mut self) -> Self {
+        self.stack.nodes = self.ordered_nodes.clone();
+        self
+    }
 }
 
 pub fn stack_subtree_branches(

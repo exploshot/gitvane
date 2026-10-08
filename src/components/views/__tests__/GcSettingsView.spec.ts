@@ -363,7 +363,9 @@ describe('GcSettingsView', () => {
     expect(document.documentElement.dataset.gcAccent).toBe('teal')
     commands.saveAppSettings.mockClear()
     const fontSize = wrapper.get('#gc-ui-font-size')
-    await fontSize.setValue('18')
+    const fontSizeInput = fontSize.element as HTMLInputElement
+    fontSizeInput.value = '18'
+    await fontSize.trigger('input')
     expect(commands.saveAppSettings).not.toHaveBeenCalled()
     expect(document.documentElement.style.getPropertyValue('--gc-ui-font-size')).toBe('18px')
     await fontSize.trigger('change')

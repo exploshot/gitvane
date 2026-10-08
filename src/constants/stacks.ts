@@ -12,7 +12,7 @@ import type {
   StackUnimportableReason,
   StackImportVerificationReason,
 } from '@/types/generated/bindings'
-import { pluralize } from '@/utils/pluralize'
+import { pluralize, pluralNoun } from '@/utils/pluralize'
 
 export type StackTone = StatusTone
 
@@ -467,7 +467,7 @@ export const STACK_COPY = {
   importPreviewBindingHints: (count: number) => `${pluralize(count, 'pull request binding')} detected`,
   importPreviewBindingHint: (branch: string, changeRequestNumber: number) => `${branch} → #${changeRequestNumber}`,
   importUnverifiedBindingHints: (count: number) => `${pluralize(count, 'pull request hint')} could not be verified and remain unbound.`,
-  importPreviewMembershipChoice: (count: number) => `${count === 1 ? 'This branch is' : `These ${count} branches are`} already in a GitVane stack. Choose which membership to keep.`,
+  importPreviewMembershipChoice: (count: number) => `${pluralNoun(count, 'This branch is', `These ${count} branches are`)} already in a GitVane stack. Choose which membership to keep.`,
   importPreviewAlreadyImported: 'Already imported — existing membership retained',
   importPreviewFrozen: (count: number) => `${pluralize(count, 'branch', 'branches')} frozen by the foreign tool`,
   importConfirm: 'Import',
@@ -480,9 +480,9 @@ export const STACK_COPY = {
 
   joinGateSeparator: ', ',
   joinGateOpenExplainer: (parents: string, count: number) =>
-    `${parents} ${count === 1 ? 'is' : 'are'} merged into this branch and already landed on the trunk, so a restack will not rebuild that merge.`,
+    `${parents} ${pluralNoun(count, 'is', 'are')} merged into this branch and already landed on the trunk, so a restack will not rebuild that merge.`,
   joinGateBlockedExplainer: (parents: string, count: number) =>
-    `${parents} ${count === 1 ? 'is' : 'are'} merged into this branch but ${count === 1 ? 'has' : 'have'} not landed on the trunk yet. Land ${count === 1 ? 'it' : 'them'} before restacking, or the merge is rebuilt from unlanded work.`,
+    `${parents} ${pluralNoun(count, 'is', 'are')} merged into this branch but ${pluralNoun(count, 'has', 'have')} not landed on the trunk yet. Land ${pluralNoun(count, 'it', 'them')} before restacking, or the merge is rebuilt from unlanded work.`,
   joinNavigationFailed: 'Could not check whether this stack\'s joins are ready.',
 
   refusalFallback: 'The stack operation was refused.',

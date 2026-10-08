@@ -100,7 +100,7 @@ export const DASHBOARD_CONNECTION_COPY = {
   accountsConnected: (count: number) => `${pluralize(count, 'account')} connected`,
   connected: (accounts: string) => `Connected as ${accounts}.`,
   notConnected: 'Not connected',
-  unavailable: (count: number) => `${count} saved ${count === 1 ? 'account is' : 'accounts are'} unavailable.`,
+  unavailable: (count: number) => `${count} saved ${pluralNoun(count, 'account is', 'accounts are')} unavailable.`,
   connectAccount: 'Connect a GitHub or GitLab account in Settings → Git host accounts.',
   accountSeparator: ', ',
 } as const

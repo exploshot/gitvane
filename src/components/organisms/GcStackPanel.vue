@@ -66,6 +66,8 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.branchSummaryState === 'loading',
   repoPath: () => props.repoPath, subject: () => STACK_ROW_COPY.branchDetailsLoading,
   identityKey: () => stack.value?.id ?? null, failure: () => state.value.branchSummaryError?.message ?? null })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.restorePointLoadState === 'loading',
+  repoPath: () => props.repoPath, subject: () => STACK_COPY.restorePointsLoading })
 const branchSummaries = computed(() => new Map(state.value.branchSummaries.map((row) => [row.branchName, row])))
 const expandedCommits = ref<string[]>([])
 const rowErrors = ref<Record<string, string>>({})
@@ -896,10 +898,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             <p v-if="state.restorePointLoadState === 'error'" role="alert" data-stack-restore-points-error class="text-gc-12 text-red">
               {{ errorMessage(state.restorePointError) ?? STACK_COPY.restorePointsLoadFailed }}
             </p>
-            <p v-else-if="state.restorePointLoadState !== 'ready'" data-stack-restore-points-loading class="text-gc-12 text-tx2">
-              {{ STACK_COPY.restorePointsLoading }}
-            </p>
-            <p v-else-if="state.restorePoints.length === 0" data-stack-restore-points-empty class="text-gc-12 text-tx2">
+            <p v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" data-stack-restore-points-empty class="text-gc-12 text-tx2">
               {{ STACK_COPY.restorePointsEmpty }}
             </p>
             <details v-for="point in restorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="flex flex-col gap-gc-4 rounded-gc-6 border border-bd p-gc-10">

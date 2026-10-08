@@ -146,7 +146,7 @@ fn probe_source_read_lock(path: &std::path::Path) {
     );
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 #[tokio::test]
 async fn a_live_backup_source_keeps_its_sqlite_read_lock_during_restore() {
     if let Some(path) = std::env::var_os(LIVE_SOURCE_LOCK_PROBE) {
@@ -177,7 +177,7 @@ async fn a_live_backup_source_keeps_its_sqlite_read_lock_during_restore() {
     source.execute_batch(SQLITE_END_TRANSACTION).expect("source read finished");
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 #[tokio::test]
 async fn a_backup_keeps_a_live_wal_reader_lock() {
     if let Some(path) = std::env::var_os(LIVE_WAL_READER_PROBE) {

@@ -158,6 +158,7 @@ mod network_timeouts;
 mod overlap;
 #[path = "../patch_apply.rs"]
 mod patch_apply;
+#[allow(dead_code)]
 #[path = "../../src/path_identity.rs"]
 mod path_identity;
 #[path = "../persisted_history_layout.rs"]
@@ -292,6 +293,9 @@ mod subtrees;
 mod tags;
 #[path = "../transport_tls.rs"]
 mod transport_tls;
+#[allow(dead_code)]
+#[path = "../../src/validation.rs"]
+mod validation;
 #[path = "../watch_paths_recovery_roots.rs"]
 mod watch_paths_recovery_roots;
 #[path = "../watch_snapshot.rs"]

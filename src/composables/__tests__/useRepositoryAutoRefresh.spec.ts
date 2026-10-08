@@ -8,6 +8,7 @@ import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
 import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
+import type { RepositoryLoadResult } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
 import { linearStackFixture } from '@/tests/support/stackFixtures'
 import { control, internals } from '../../../qa/ipc-mock'
@@ -69,6 +70,21 @@ function watchFor(tabId: string): WatchInstance {
 }
 
 describe('automatic repository refresh', () => {
+  it('does not duplicate the startup change-token read while the repository load is pending', async () => {
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.registerTab('opening-tab')
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    vi.spyOn(store, 'pendingRepositoryLoad').mockReturnValue(new Promise<RepositoryLoadResult>(() => undefined))
+    const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
+    wrapper = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }), { global: { plugins: [pinia] } })
+
+    await flushPromises()
+
+    expect(getToken).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
   it('reloads the stack list and reconciliation after a repository watch invalidation', async () => {
     const stack = linearStackFixture()
     listStacks.mockResolvedValue({ status: 'ok', data: [stack] })

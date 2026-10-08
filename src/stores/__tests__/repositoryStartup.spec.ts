@@ -7,6 +7,7 @@ import GcCommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { childCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), listDiffFiles: vi.fn() }))
@@ -20,10 +21,10 @@ beforeEach(() => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: null })
 })
 
-it('keeps a session admission refusal as the repository load error', async () => {
+it.each(['repository_not_in_session', 'repository_not_found', 'repository_path_unavailable'] as const)('keeps %s as a typed repository load error', async code => {
   setActivePinia(createPinia())
   useRepositoryStore().registerTab(TEST_TAB_ID)
-  const refused = { code: 'repository_not_in_session' as const, message: 'Repository is not open in this session.' }
+  const refused = { code, message: 'Repository is unavailable.' }
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'error', error: refused })
   commands.getCommitGraph.mockResolvedValue({ status: 'error', error: refused })
   commands.listBranches.mockResolvedValue({ status: 'error', error: refused })
@@ -35,19 +36,23 @@ it('keeps a session admission refusal as the repository load error', async () =>
   expect(store.error).toEqual(refused)
 })
 
-it('surfaces a rejected change token read as the repository load error', async () => {
+it('keeps history available and reports a rejected change token as a refresh error', async () => {
   vi.clearAllMocks()
   setActivePinia(createPinia())
   useRepositoryStore().registerTab(TEST_TAB_ID)
   commands.getRepositoryChangeToken.mockRejectedValueOnce(new Error('Change token IPC failed'))
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
   const store = useRepositoryStore()
 
-  await store.loadRepository('/repo')
+  const loaded = await store.loadRepository('/repo')
 
-  expect(store.loadState).toBe('error')
-  expect(store.error).toEqual({ code: 'ipc', message: 'Change token IPC failed' })
-  expect(commands.getCommitGraph).not.toHaveBeenCalled()
-  expect(commands.listBranches).not.toHaveBeenCalled()
+  expect(loaded).toEqual({ status: 'ready' })
+  expect(store.loadState).toBe('ready')
+  expect(store.refreshError).toEqual({ code: 'ipc', message: 'Change token IPC failed' })
+  expect(commands.getCommitGraph).toHaveBeenCalledOnce()
+  expect(commands.listBranches).toHaveBeenCalledOnce()
 })
 
 it('records a commit index status error without replacing loaded history', async () => {
@@ -126,6 +131,8 @@ it('publishes usable history while status is pending and keeps status errors sep
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
   const store = useRepositoryStore()
+  const tasks = useBackgroundTasksStore()
+  const started = vi.spyOn(tasks, 'begin')
   const wrapper = mount(GcCommitGraphView, { global: { plugins: [pinia] }, slots: { default: '<div data-history-ready>History visible</div>' } })
   const load = store.loadRepository('/repo')
   await flushPromises()
@@ -135,8 +142,11 @@ it('publishes usable history while status is pending and keeps status errors sep
   expect(store.commitGraph[0]?.sha).toBe(childCommit.sha)
   expect(store.status).toBeNull()
   expect(wrapper.find('[data-history-ready]').exists()).toBe(true)
-  settle({ status: 'error', error: { code: 'git', message: 'Status scan failed' } })
   await load
+  expect(started.mock.calls.filter(([task]) => task.kind === 'repository-load').length).toBeGreaterThan(0)
+  expect(tasks.tasks.filter(task => task.kind === 'repository-load')).toHaveLength(0)
+  settle({ status: 'error', error: { code: 'git', message: 'Status scan failed' } })
+  await flushPromises()
   expect(store.loadState).toBe('ready')
   expect(store.stagingError?.message).toBe('Status scan failed')
   expect(store.error).toBeNull()

@@ -86,8 +86,5 @@ export function sizeReleaseBuild(capacity: EngineCapacity): number {
 export function sizeOptimizedTestJobs(gateCargoJobs: number): number {
   const jobs = positiveSafeInteger(gateCargoJobs, 'Gate Cargo jobs')
   const optimizedJobs = Math.floor(jobs * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES / OPTIMIZED_TEST_JOB_PEAK_MEMORY_BUDGET_BYTES)
-  if (optimizedJobs < 1) {
-    throw new Error('Gate Cargo jobs cannot fit one optimized test job')
-  }
-  return optimizedJobs
+  return Math.max(1, optimizedJobs)
 }

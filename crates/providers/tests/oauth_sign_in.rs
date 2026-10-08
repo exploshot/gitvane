@@ -139,10 +139,18 @@ struct DeferredOpener {
     result: Mutex<Option<oneshot::Receiver<Result<()>>>>,
     calls: AtomicI64,
     first_ready: bool,
+    urls: Mutex<Vec<String>>,
+}
+
+impl DeferredOpener {
+    fn urls(&self) -> Vec<String> {
+        self.urls.lock().expect("opened urls").clone()
+    }
 }
 
 impl BrowserOpener for DeferredOpener {
-    fn open(&self, _url: &str) -> Result<providers::oauth::attempt::BrowserExit> {
+    fn open(&self, url: &str) -> Result<providers::oauth::attempt::BrowserExit> {
+        self.urls.lock().expect("opened urls").push(url.to_owned());
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         if self.first_ready && call == 0 {
             return Ok(Box::pin(std::future::ready(Ok(()))));
@@ -159,6 +167,7 @@ fn deferred_opener(first_ready: bool) -> (Arc<DeferredOpener>, oneshot::Sender<R
             result: Mutex::new(Some(receiver)),
             calls: AtomicI64::new(0),
             first_ready,
+            urls: Mutex::new(Vec::new()),
         }),
         sender,
     )
@@ -796,7 +805,7 @@ async fn cancellation_serializes_with_manual_device_verification_reopen() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_pending_manual_reopen_does_not_block_cancellation() {
+async fn a_pending_manual_reopen_returns_and_observes_late_exit_failure() {
     let clock = FakeClock::new();
     let sleeper = FakeSleeper::new(&clock, false);
     configure();
@@ -826,11 +835,24 @@ async fn a_pending_manual_reopen_does_not_block_cancellation() {
         tokio::time::sleep(SETTLE_TICK).await;
     }
     assert_eq!(opener.calls.load(Ordering::SeqCst), 2);
-    let cancelled =
-        tokio::time::timeout(BACKGROUND_SETTLE_TIMEOUT, registry.cancel(&started.attempt_id)).await;
-    browser_result.send(Ok(())).unwrap();
-    assert_eq!(cancelled.unwrap().unwrap().state, ProviderSignInState::Cancelled);
-    reopening.await.unwrap().unwrap();
+    tokio::time::timeout(BACKGROUND_SETTLE_TIMEOUT, reopening).await.unwrap().unwrap().unwrap();
+    assert_eq!(
+        registry.status(&started.attempt_id).await.unwrap().state,
+        ProviderSignInState::Waiting
+    );
+    browser_result.send(Err(Error::Ipc { detail: "browser exited".to_owned() })).unwrap();
+    let waiting = settle(&registry, &started.attempt_id, |status| {
+        status
+            .failure
+            .as_ref()
+            .is_some_and(|failure| failure.code == ProviderSignInErrorCode::BrowserLaunchFailed)
+    })
+    .await;
+    assert_eq!(waiting.state, ProviderSignInState::Waiting);
+    assert_eq!(
+        registry.cancel(&started.attempt_id).await.unwrap().state,
+        ProviderSignInState::Cancelled
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1178,6 +1200,37 @@ async fn a_delayed_gitlab_browser_failure_stops_the_attempt_before_any_callback(
         failed.failure.map(|failure| failure.code),
         Some(ProviderSignInErrorCode::BrowserLaunchFailed)
     );
+}
+
+#[tokio::test]
+async fn a_delivered_gitlab_callback_wins_over_a_ready_browser_failure() {
+    let clock = FakeClock::new();
+    let sleeper = FakeSleeper::new(&clock, false);
+    configure();
+    let (opener, browser_result) = deferred_opener(false);
+    let sink = RecordingSink::new();
+    let registry = Arc::new(SignInRegistry::new(
+        ScriptedTransport::new(vec![gitlab_grant()]) as Arc<dyn HttpTransport>,
+        Arc::clone(&opener) as Arc<dyn BrowserOpener>,
+        sleeper as Arc<dyn Sleeper>,
+        clock as Arc<dyn Clock>,
+        Arc::clone(&sink) as Arc<dyn SignInSink>,
+    ));
+    let started = registry.begin(ProviderKind::GitLab, ProviderScopeProfile::Full).await.unwrap();
+    settle(&registry, &started.attempt_id, |status| status.state == ProviderSignInState::Waiting)
+        .await;
+    let state = authorize_parameter(&opener.urls()[0], "state");
+    registry
+        .deliver_callback(&format!(
+            "dev.gitvane.app://oauth/gitlab?state={state}&code={AUTHORIZATION_CODE}"
+        ))
+        .await
+        .unwrap();
+    browser_result.send(Err(Error::Ipc { detail: "browser exited".to_owned() })).unwrap();
+    let settled = settle(&registry, &started.attempt_id, terminal).await;
+    assert_eq!(settled.state, ProviderSignInState::Connected);
+    assert!(settled.failure.is_none());
+    assert_eq!(sink.completions().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -57,6 +57,8 @@ const BROWSER_COMMAND_DEADLINE: Duration = Duration::from_secs(20);
 const DELAYED_BROWSER_FAILURE_SCRIPT: &str =
     "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$GITVANE_BROWSER_LOG\"\nsleep 0.2\nexit 7\n";
 #[cfg(unix)]
+const BLOCKING_BROWSER_SCRIPT: &str = "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$GITVANE_BROWSER_LOG\"\nwhile [ ! -e \"$GITVANE_BROWSER_RELEASE\" ]; do sleep 0.05; done\nprintf 'ack' > \"$GITVANE_BROWSER_ACK\"\n";
+#[cfg(unix)]
 const OAUTH_CODE: &str = "fixture-authorized-code";
 #[cfg(unix)]
 const OAUTH_ACCESS: &str = "fixture-access-token";
@@ -691,11 +693,7 @@ fn oauth_gitlab_browser_callback_reaches_the_session_registry() {
     let release =
         BrowserRelease(temp.path().join("browser-release"), temp.path().join("browser-ack"));
     for name in ["open", "xdg-open"] {
-        std::fs::write(
-            temp.path().join("bin").join(name),
-            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$GITVANE_BROWSER_LOG\"\nwhile [ ! -e \"$GITVANE_BROWSER_RELEASE\" ]; do sleep 0.05; done\nprintf 'ack' > \"$GITVANE_BROWSER_ACK\"\n",
-        )
-        .unwrap();
+        std::fs::write(temp.path().join("bin").join(name), BLOCKING_BROWSER_SCRIPT).unwrap();
     }
     let mut begin = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["account", "provider", "oauth", "begin", "git-lab", "--json"])
@@ -965,6 +963,8 @@ fn oauth_gitlab_delayed_browser_failure_stops_the_attempt() {
 fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() {
     let temp = tempfile::tempdir().unwrap();
     let (path, browser_log) = oauth_browser(&temp);
+    let release_path = temp.path().join("browser-release");
+    let ack_path = temp.path().join("browser-ack");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/device", listener.local_addr().unwrap());
     listener.set_nonblocking(true).unwrap();
@@ -1006,6 +1006,8 @@ fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() 
         .env("GITVANE_DATA_DIR", temp.path())
         .env("GITVANE_OAUTH_DEVICE_ENDPOINT", endpoint)
         .env("GITVANE_BROWSER_LOG", &browser_log)
+        .env("GITVANE_BROWSER_RELEASE", &release_path)
+        .env("GITVANE_BROWSER_ACK", &ack_path)
         .env("PATH", &path)
         .output()
         .unwrap();
@@ -1026,18 +1028,56 @@ fn oauth_device_sign_in_survives_separate_cli_invocations_and_redacts_secrets() 
     assert_eq!(verify.status.code(), Some(0));
     let opened: serde_json::Value = serde_json::from_slice(&verify.stdout).unwrap();
     assert_eq!(opened["command"], "account.provider.oauth.verify");
-    assert_eq!(oauth_wait_for_browser_log(&browser_log, 1), "https://github.com/login/device\n");
+    assert_eq!(
+        oauth_wait_for_browser_log(&browser_log, 2).lines().collect::<Vec<_>>(),
+        vec!["https://github.com/login/device", "https://github.com/login/device"]
+    );
+    let release = BrowserRelease(release_path, ack_path);
     for name in ["open", "xdg-open"] {
-        std::fs::write(temp.path().join("bin").join(name), DELAYED_BROWSER_FAILURE_SCRIPT).unwrap();
+        std::fs::write(
+            temp.path().join("bin").join(name),
+            format!("{BLOCKING_BROWSER_SCRIPT}exit 7\n"),
+        )
+        .unwrap();
     }
-    let delayed = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+    let mut verify = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["account", "provider", "oauth", "verify", attempt, "--json"])
         .env("GITVANE_DATA_DIR", temp.path())
-        .output()
+        .env("GITVANE_BROWSER_LOG", &browser_log)
+        .env("GITVANE_BROWSER_RELEASE", &release.0)
+        .env("GITVANE_BROWSER_ACK", &release.1)
+        .env("PATH", &path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
-    assert_eq!(delayed.status.code(), Some(1));
-    let delayed: serde_json::Value = serde_json::from_slice(&delayed.stdout).unwrap();
-    common::assert_failure(&delayed, "ipc", "internal");
+    oauth_wait_for_browser_log(&browser_log, 3);
+    let deadline = Instant::now() + BROWSER_COMMAND_DEADLINE;
+    loop {
+        if verify.try_wait().unwrap().is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            std::fs::write(&release.0, "release").unwrap();
+            verify.kill().unwrap();
+            verify.wait().unwrap();
+            panic!("device verification waited for the browser opener to exit");
+        }
+        std::thread::sleep(SOCKET_READY_POLL);
+    }
+    let verified = verify.wait_with_output().unwrap();
+    assert_eq!(verified.status.code(), Some(0));
+    assert!(!release.1.exists());
+    drop(release);
+    let deadline = Instant::now() + SOCKET_READY_DEADLINE;
+    loop {
+        let polled = oauth_wait_for_state(temp.path(), attempt, "waiting");
+        if polled["result"]["failure"]["code"] == "browserLaunchFailed" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "late browser exit was not recorded");
+        std::thread::sleep(SOCKET_READY_POLL);
+    }
     for name in ["open", "xdg-open"] {
         std::fs::write(temp.path().join("bin").join(name), "#!/missing-browser-interpreter\n")
             .unwrap();

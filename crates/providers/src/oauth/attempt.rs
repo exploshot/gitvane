@@ -26,6 +26,7 @@ pub const MAX_ACTIVE_ATTEMPTS: usize = 4;
 pub const MAX_RETAINED_ATTEMPTS: usize = 16;
 pub const MAX_ATTEMPT_LIFETIME_SECONDS: u64 = 60 * 15;
 pub const ATTEMPT_ID_CHARACTERS: usize = ATTEMPT_ID_BYTES * 2;
+const BROWSER_LAUNCH_CHECK: Duration = Duration::from_millis(100);
 
 const INVALID_ATTEMPT_ID: &str = "provider sign-in attempt identifier is invalid";
 const UNKNOWN_ATTEMPT: &str = "provider sign-in attempt is unknown or already finished";
@@ -398,9 +399,19 @@ impl SignInRegistry {
         let verification_url = attempt.record.lock().await.verification_url.clone();
         let verification_url = verification_url
             .ok_or_else(|| Error::Validation { reason: ATTEMPT_NO_VERIFICATION_URL.to_owned() })?;
-        let launched = self.opener.open(&verification_url)?;
+        let mut launched = self.opener.open(&verification_url)?;
         drop(_poll);
-        launched.await
+        match tokio::time::timeout(BROWSER_LAUNCH_CHECK, &mut launched).await {
+            Ok(result) => result,
+            Err(_) => {
+                tokio::spawn(async move {
+                    if launched.await.is_err() {
+                        attempt.note(failure(ProviderSignInErrorCode::BrowserLaunchFailed)).await;
+                    }
+                });
+                Ok(())
+            }
+        }
     }
 
     pub async fn deliver_callback(&self, raw: &str) -> Result<()> {
@@ -639,20 +650,21 @@ impl SignInRegistry {
         tokio::pin!(callback);
         let outcome = tokio::select! {
             biased;
+            outcome = &mut callback => outcome,
             result = launched => {
                 if result.is_err() {
-                    attempt.pending.lock().await.take();
-                    attempt
-                        .finish(
-                            ProviderSignInState::Failed,
-                            Some(failure(ProviderSignInErrorCode::BrowserLaunchFailed)),
-                        )
-                        .await;
-                    return Ok(());
+                    if attempt.pending.lock().await.take().is_some() {
+                        attempt
+                            .finish(
+                                ProviderSignInState::Failed,
+                                Some(failure(ProviderSignInErrorCode::BrowserLaunchFailed)),
+                            )
+                            .await;
+                        return Ok(());
+                    }
                 }
                 callback.await
             }
-            outcome = &mut callback => outcome,
         };
         attempt.pending.lock().await.take();
         let callback = match outcome {

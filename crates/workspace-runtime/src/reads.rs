@@ -136,6 +136,7 @@ pub enum ReadOperation {
     Branches {},
     BranchHygiene {
         base_ref: String,
+        stale_after_days: u32,
     },
     Tags {},
     ResolveRevision {
@@ -898,8 +899,21 @@ fn dispatch_read(
             Ok(ReadResult::CommitGraph(cache.load(&snapshot)?))
         }
         ReadOperation::Branches {} => Ok(ReadResult::Branches(git_engine::list_branches(path)?)),
-        ReadOperation::BranchHygiene { base_ref } => {
-            Ok(ReadResult::BranchHygiene(crate::branch_hygiene::classify(path, &base_ref)?))
+        ReadOperation::BranchHygiene { base_ref, stale_after_days } => {
+            let indexed_nodes = match &services.history_index {
+                Some(index) => index.complete_nodes(
+                    &authority.history_admission()?,
+                    crate::branch_hygiene::MAX_INDEXED_HEALTH_NODES,
+                )?,
+                None => None,
+            };
+            Ok(ReadResult::BranchHygiene(crate::branch_hygiene::classify_with_cache(
+                path,
+                &base_ref,
+                stale_after_days,
+                services.graph_cache.as_ref().map(|cache| cache.database()),
+                indexed_nodes.as_deref(),
+            )?))
         }
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
         ReadOperation::ResolveRevision { revision } => {

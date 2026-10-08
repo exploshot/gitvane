@@ -56,6 +56,11 @@ impl ReadOperation {
             }
             Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
             Self::ResolveMergeBase { base_sha, head_sha } => sha(base_sha) && sha(head_sha),
+            Self::BranchHygiene { stale_after_days, .. } => {
+                (crate::branch_hygiene::MIN_STALE_AFTER_DAYS
+                    ..=crate::branch_hygiene::MAX_STALE_AFTER_DAYS)
+                    .contains(stale_after_days)
+            }
             Self::Remotes { .. }
             | Self::ResolveRepositoryProviderLink { .. }
             | Self::RemoteShow { .. }
@@ -72,7 +77,6 @@ impl ReadOperation {
             | Self::BranchIntegrationSessions {}
             | Self::BranchIntegrationMovedCommits { .. }
             | Self::BranchIntegrationConflicts { .. }
-            | Self::BranchHygiene { .. }
             | Self::Worktrees { .. }
             | Self::WorktreeState { .. }
             | Self::WorktreeStates { .. }

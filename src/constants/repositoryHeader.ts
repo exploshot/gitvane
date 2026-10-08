@@ -18,6 +18,7 @@ export const REPOSITORY_VIEW_TABS: readonly RepositoryViewTab[] = [
   { id: 'graph', label: 'History', title: surfaceTitle('graph') },
   { id: 'pullRequests', label: 'PRs', title: surfaceTitle('pullRequests') },
   { id: 'stacks', label: 'Stacks', title: surfaceTitle('stacks') },
+  { id: 'branchHealth', label: 'Branches', title: surfaceTitle('branchHealth') },
   { id: 'issues', label: 'Issues', title: surfaceTitle('issues') },
 ]
 

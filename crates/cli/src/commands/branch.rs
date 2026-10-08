@@ -292,7 +292,13 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
                 let report = workspace_runtime::branch_hygiene::classify(path, &base)?;
                 cleanup_branches(target, path, report, dry_run, include_ignored).await
             } else {
-                let result = target.read(ReadOperation::BranchHygiene { base_ref: base }).await?;
+                let result = target
+                    .read(ReadOperation::BranchHygiene {
+                        base_ref: base,
+                        stale_after_days:
+                            workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+                    })
+                    .await?;
                 let ReadResult::BranchHygiene(report) = result else {
                     return Err(result_mismatch(HYGIENE_COMMAND));
                 };

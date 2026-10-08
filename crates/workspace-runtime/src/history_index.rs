@@ -762,6 +762,43 @@ fn index_snapshot(
 }
 
 impl HistoryIndexService {
+    pub fn complete_nodes(
+        &self,
+        admission: &HistoryAdmission,
+        max_nodes: u64,
+    ) -> Result<Option<Vec<shared_types::CommitNode>>> {
+        self.validate(admission)?;
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        let entry = entries.values().find(|entry| {
+            entry.authority.owner == admission.owner
+                && entry.canonical_repo.as_path() == admission.repository_key()
+        });
+        let Some(entry) = entry else { return Ok(None) };
+        let status = store::get_commit_index_status(&self.db, &entry.store_key)?;
+        let Some(status) = status else { return Ok(None) };
+        if !status.is_complete
+            || status.snapshot != entry.snapshot
+            || status.indexed_count > max_nodes
+        {
+            return Ok(None);
+        }
+        let mut nodes = Vec::with_capacity(status.indexed_count as usize);
+        while (nodes.len() as u64) < status.indexed_count {
+            let range = store::get_commit_range(
+                &self.db,
+                &entry.store_key,
+                &entry.snapshot,
+                nodes.len() as u64,
+                store::COMMIT_INDEX_MAX_RANGE,
+            )?;
+            if range.nodes.is_empty() {
+                return Err(invalid("complete history index has a missing range"));
+            }
+            nodes.extend(range.nodes);
+        }
+        self.validate(admission)?;
+        Ok(Some(nodes))
+    }
     fn reserve_retiring_pin_workers<'a>(
         &self,
         entries: impl IntoIterator<Item = &'a Entry>,

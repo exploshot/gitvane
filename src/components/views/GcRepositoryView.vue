@@ -30,6 +30,7 @@ import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPullRequestsPanel.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
+import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
 import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.vue'
@@ -1192,6 +1193,7 @@ watch(tab, async value => {
       <GcRepositoryPullRequestsPanel v-else-if="surface === 'pullRequests'" :repo-path="repoPath" />
       <div v-else-if="surface === 'issues'" class="min-h-0 min-w-0 flex-1"><GcIssueIntake :repo-path="repoPath" /></div>
       <GcStackPanel v-else-if="surface === 'stacks'" :repo-path="repoPath" @open-history="openStackHistory" @open-diff="openStackDiff" />
+      <GcBranchHealthPanel v-else-if="surface === 'branchHealth'" :repo-path="repoPath" active @open-graph="openStackHistory" />
       <div v-else class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div v-if="branchIntegration.mergeRequest !== null" class="flex shrink-0 items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
           <span class="text-gc-12 text-tx2">{{ BRANCH_INTEGRATION_COPY.mergeResolution }}</span>

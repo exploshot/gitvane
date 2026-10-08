@@ -49,7 +49,12 @@ def rust_tokens(source: str) -> list[tuple[str, int]]:
                     end = source.find(delimiter, quote + 1)
                     index = len(source) if end < 0 else end + len(delimiter)
             if index == start:
-                index += 1
+                if (source.startswith('r#', index)
+                    and len(source) > index + 2
+                    and (source[index + 2].isalpha() or source[index + 2] == '_')):
+                    index += 2
+                else:
+                    index += 1
                 while index < len(source) and (source[index].isalnum() or source[index] == '_'):
                     index += 1
                 tokens.append((source[start:index], line))
@@ -95,6 +100,10 @@ def rust_tokens(source: str) -> list[tuple[str, int]]:
     return tokens
 
 
+def is_identifier(token: str) -> bool:
+    return token.isidentifier() or (token.startswith('r#') and token[2:].isidentifier())
+
+
 def suppression_lines(source: str) -> list[int]:
     tokens = rust_tokens(source)
     lines = []
@@ -130,14 +139,14 @@ def redundant_field_lines(source: str) -> list[int]:
         if token in ('(', '[', '{'):
             previous = tokens[index - 1][0] if index else ''
             in_macro = (delimiters and delimiters[-1][2]) or previous == '!'
-            initializer = token == '{' and (previous.isidentifier() or previous == '>')
+            initializer = token == '{' and (is_identifier(previous) or previous == '>')
             delimiters.append((token, initializer, in_macro))
         elif token in (')', ']', '}'):
             if delimiters:
                 delimiters.pop()
         elif (delimiters and delimiters[-1][0] == '{'
               and delimiters[-1][1] and not delimiters[-1][2]
-              and token.isidentifier()):
+              and is_identifier(token)):
             field = [value for value, _ in tokens[index:index + 4]]
             if len(field) == 4 and field[1:3] == [':', token] and field[3] in (',', '}'):
                 lines.append(line)
@@ -254,6 +263,56 @@ class ClippySuppressions(unittest.TestCase):
         source = "let record = Foo { brace: '}', value: value };"
         self.assertGreater(len(rust_tokens(source)), 0)
         self.assertEqual(redundant_field_lines(source), [1])
+
+    def test_raw_identifiers_are_single_tokens_and_redundant_fields_are_rejected(self):
+        source = 'let record = r#type { r#type: r#type };'
+        tokens = rust_tokens(source)
+        self.assertGreater(len(tokens), 0)
+        self.assertEqual([token for token, _ in tokens].count('r#type'), 3)
+        self.assertEqual(redundant_field_lines(source), [1])
+
+    def test_rust_syntax_forms_preserve_redundant_field_detection(self):
+        fixtures = {
+            'raw string': 'let record = Foo { text: r#"}"#, value: value };',
+            'raw byte string': 'let record = Foo { text: br#"}"#, value: value };',
+            'byte string': 'let record = Foo { text: b"}", value: value };',
+            'character literal': "let record = Foo { text: '}', value: value };",
+            'byte character literal': "let record = Foo { text: b'}', value: value };",
+            'escaped character literal': "let record = Foo { text: '\\u{7d}', value: value };",
+            'lifetime': "let record = Foo::<'a> { value: value };",
+            'nested generics': 'let record = Foo::<Vec<Vec<u8>>> { value: value };',
+            'private field': 'let record = Foo { private: private };',
+            'enum struct variant': 'let record = Kind::Named { value: value };',
+            'type alias': 'type Alias = Foo; let record = Alias { value: value };',
+            'cfg attribute': '#[cfg(feature = "sample")] let record = Foo { value: value };',
+            'doc comment': '/// Foo { value: value }\nlet record = Foo { value: value };',
+            'block comment': '/* Foo { value: value } */ let record = Foo { value: value };',
+            'nested block comment': '/* /* } */ */ let record = Foo { value: value };',
+            'macro invocation': 'make_record!(Foo { value: value }); let record = Foo { value: value };',
+        }
+        self.assertGreater(len(fixtures), 0)
+        for name, source in fixtures.items():
+            with self.subTest(name=name):
+                self.assertGreater(len(rust_tokens(source)), 0)
+                self.assertEqual(redundant_field_lines(source), [source[:source.index('let record')].count('\n') + 1])
+
+    def test_non_initializer_rust_forms_do_not_report_redundant_fields(self):
+        fixtures = {
+            'tuple struct': 'let record = Foo(value);',
+            'unit struct': 'let record = Foo;',
+            'enum tuple variant': 'let record = Kind::Tuple(value);',
+            'enum unit variant': 'let record = Kind::Unit;',
+            'macro invocation': 'make_record!(Foo { value: value });',
+            'doc comment': '/// Foo { value: value }\nlet record = Foo;',
+            'block comment': '/* Foo { value: value } */ let record = Foo;',
+            'raw string': 'let text = r#"Foo { value: value }"#;',
+            'cfg attribute': '#[cfg_attr(test, allow(dead_code))] let record = Foo;',
+        }
+        self.assertGreater(len(fixtures), 0)
+        for name, source in fixtures.items():
+            with self.subTest(name=name):
+                self.assertGreater(len(rust_tokens(source)), 0)
+                self.assertEqual(redundant_field_lines(source), [])
 
     def test_guard_catches_inline_redundant_field_names(self):
         source = 'let record = Record { value: value };'

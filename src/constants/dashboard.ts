@@ -1,3 +1,5 @@
+import { pluralize, pluralNoun } from '@/utils/pluralize'
+
 export const WORKSPACE_COPY = {
   title: 'Workspace',
   recent: 'Recent repositories',
@@ -14,8 +16,8 @@ export const WORKSPACE_COPY = {
   missingPath: 'This folder no longer exists. Remove it from recents or choose it again.',
   clear: 'Working tree is clean.',
   retry: 'Retry repository',
-  changes: (count: number) => `${count} ${count === 1 ? 'file has' : 'files have'} uncommitted changes`,
-  conflicts: (count: number) => `${count} ${count === 1 ? 'file needs' : 'files need'} conflict resolution`,
+  changes: (count: number) => `${pluralize(count, 'file')} ${pluralNoun(count, 'has', 'have')} uncommitted changes`,
+  conflicts: (count: number) => `${pluralize(count, 'file')} ${pluralNoun(count, 'needs', 'need')} conflict resolution`,
   reviewChanges: 'Review changes',
   resolve: 'Resolve conflicts',
   detached: 'This repository is not on a branch',
@@ -36,8 +38,8 @@ export const WORKSPACE_COPY = {
   unbornHead: 'No commits yet',
   cleanSummary: 'Clean',
   previousClean: 'Previously clean',
-  changedFiles: (count: number) => `${count} changed ${count === 1 ? 'file' : 'files'}`,
-  conflictFiles: (count: number) => `${count} ${count === 1 ? 'conflict' : 'conflicts'}`,
+  changedFiles: (count: number) => `${count} changed ${pluralNoun(count, 'file')}`,
+  conflictFiles: (count: number) => pluralize(count, 'conflict'),
   ahead: (count: number) => `${count} ahead`,
   behind: (count: number) => `${count} behind`,
   checked: (time: string) => `Checked ${time}`,
@@ -67,8 +69,8 @@ export const DASHBOARD_ATTENTION_COPY = {
   unavailable: 'Open a repository from the list to check its status.',
   checking: 'Checking repositories…',
   staleAction: 'Open to check again',
-  incomplete: (count: number) => `${count} ${count === 1 ? 'repository could' : 'repositories could'} not be checked.`,
-  showIncomplete: (count: number) => `Show ${count} ${count === 1 ? 'repository' : 'repositories'} that could not be checked`,
+  incomplete: (count: number) => `${pluralize(count, 'repository', 'repositories')} could not be checked.`,
+  showIncomplete: (count: number) => `Show ${pluralize(count, 'repository', 'repositories')} that could not be checked`,
   statusFilter: 'Unavailable repositories',
   clearStatusFilter: 'Show all repositories',
   statusFilterClear: 'No unavailable repository statuses.',
@@ -95,10 +97,10 @@ export const DASHBOARD_ROW_COPY = {
 export const DASHBOARD_CONNECTION_COPY = {
   title: 'Pull requests & reviews',
   openReviews: 'View pull requests',
-  accountsConnected: (count: number) => `${count} ${count === 1 ? 'account' : 'accounts'} connected`,
+  accountsConnected: (count: number) => `${pluralize(count, 'account')} connected`,
   connected: (accounts: string) => `Connected as ${accounts}.`,
   notConnected: 'Not connected',
-  unavailable: (count: number) => `${count} saved ${count === 1 ? 'account is' : 'accounts are'} unavailable.`,
+  unavailable: (count: number) => `${count} saved ${pluralNoun(count, 'account is', 'accounts are')} unavailable.`,
   connectAccount: 'Connect a GitHub or GitLab account in Settings → Git host accounts.',
   accountSeparator: ', ',
 } as const

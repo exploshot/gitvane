@@ -1,3 +1,5 @@
+import { pluralNoun } from '@/utils/pluralize'
+
 export const REVIEW_REPOSITORY_NOT_FOUND = 'not_found'
 export const REVIEW_REPOSITORY_NOT_IN_SESSION = 'repository_not_in_session'
 
@@ -13,5 +15,5 @@ export const REVIEW_REPOSITORY_LINK_COPY = {
 
 export const REVIEW_REPOSITORY_GRANT_RECOVERY_COPY = {
   toastKey: 'review-repository-grant-recovery',
-  message: (count: number): string => `${count} saved repository access ${count === 1 ? 'record is' : 'records are'} unreadable. The matching local clone was linked.`,
+  message: (count: number): string => `${count} saved repository access ${pluralNoun(count, 'record is', 'records are')} unreadable. The matching local clone was linked.`,
 } as const

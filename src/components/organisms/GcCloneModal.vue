@@ -17,7 +17,6 @@ import {
 import { useLocalCloneStore } from '@/stores/localClone'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
-import { useRepositoryStore } from '@/stores/repository'
 import type { CloneTab } from '@/constants/clone'
 
 const emit = defineEmits<{ 'connect-remote': [] }>()
@@ -25,7 +24,6 @@ const emit = defineEmits<{ 'connect-remote': [] }>()
 const clones = useRemoteCloneStore()
 const localClones = useLocalCloneStore()
 const connections = useRemoteConnectionsStore()
-const repository = useRepositoryStore()
 const navigation = useRepositoryNavigation()
 
 const open = ref(false)
@@ -120,10 +118,10 @@ async function openLocal(): Promise<void> {
   openingLocal.value = true
   localOpenError.value = null
   try {
-    await navigation.openPath(localJob.value.destination)
+    const opened = await navigation.openPath(localJob.value.destination)
     if (requestGeneration !== dialogGeneration) return
-    if (repository.loadState === 'ready') close()
-    else localOpenError.value = repository.error?.message ?? LOCAL_CLONE_COPY.openFailed
+    if (opened.status === 'unavailable') localOpenError.value = opened.error?.message ?? LOCAL_CLONE_COPY.openFailed
+    else close()
   } catch (reason: unknown) {
     if (requestGeneration === dialogGeneration) {
       localOpenError.value = errorMessage(reason, LOCAL_CLONE_COPY.openFailed)
@@ -172,7 +170,7 @@ defineExpose({ show, close, reopenOnRemoteTab })
             {{ CLONE_MODAL_COPY.destinationLabel }}
             <input
               :id="destinationInputId" v-model.trim="destination" type="text" data-ui="clone-modal.local-destination"
-              :placeholder="remoteCopy.destinationPlaceholder" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
+              :placeholder="LOCAL_CLONE_COPY.destinationPlaceholder" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
             >
           </label>
 

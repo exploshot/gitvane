@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { focusableWithin, trapTab } from '@/composables/useFocusTrap'
-import { CONTEXT_MENU_COPY, CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS } from '@/constants/contextMenu'
+import { CONTEXT_MENU_COPY, CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS, withoutEmptySeparatorGroups } from '@/constants/contextMenu'
 import type { ContextMenuAction, ContextMenuCommand } from '@/constants/contextMenu'
 
 const props = withDefaults(defineProps<{ actions: readonly ContextMenuAction[]; as?: string }>(), { as: 'div' })
+const visibleActions = computed(() => withoutEmptySeparatorGroups(props.actions))
 const emit = defineEmits<{ select: [id: string]; open: []; close: [] }>()
 
 const open = ref(false)
@@ -26,7 +27,7 @@ function place(): void {
   const element = panel.value
   const width = element === null ? CONTEXT_MENU_GEOMETRY.panelWidth : element.offsetWidth
   const height = element === null
-    ? props.actions.length * CONTEXT_MENU_GEOMETRY.estimatedItemHeight
+    ? visibleActions.value.length * CONTEXT_MENU_GEOMETRY.estimatedItemHeight
     : element.offsetHeight
   left.value = Math.max(margin, Math.min(requested.value.x, window.innerWidth - width - margin))
   top.value = Math.max(margin, Math.min(requested.value.y, window.innerHeight - height - margin))
@@ -168,7 +169,7 @@ onBeforeUnmount(() => close())
           maxHeight: `calc(100vh - ${CONTEXT_MENU_GEOMETRY.viewportMargin * 2}px)`,
         }"
       >
-        <template v-for="action in actions" :key="action.id">
+        <template v-for="action in visibleActions" :key="action.id">
           <div v-if="action.kind === 'separator'" role="separator" class="my-gc-4 border-t border-bd" />
           <GcTooltip
             v-else-if="action.kind === 'disabled'" v-slot="{ describedBy }"

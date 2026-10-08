@@ -513,12 +513,25 @@ describe('GcExplorerRefRow', () => {
     backed.forEach((label) => expect(enabled).toContain(label))
     expect(enabled.length).toBeGreaterThanOrEqual(backed.length)
 
-    const unbacked = [
-      labels.pull, labels.push, labels.setUpstream, labels.startPullRequest,
-      labels.explainBranchChanges, labels.recomposeCommit,
-    ]
+    const unbacked = [labels.setUpstream, labels.startPullRequest]
     expect(new Set(unbacked).size).toBe(unbacked.length)
     unbacked.forEach((label) => expect(disabled).toContain(label))
+  })
+
+  it('offers no permanently disabled placeholders and no empty separator groups', async () => {
+    const { wrapper, items } = await openMenu(localBranch)
+    const texts = items.map((item) => item.text())
+    const removedPlaceholders = ['Pull (fast-forward if possible)', 'Push', 'Recompose commit with AI (Preview)', 'Explain Branch Changes (Preview)']
+    expect(texts.length).toBeGreaterThan(0)
+    removedPlaceholders.forEach((label) => expect(texts).not.toContain(label))
+    const children = Array.from(wrapper.get('[role="menu"]').element.children)
+    expect(children.length).toBeGreaterThan(0)
+    const roles = children.map((child) => child.getAttribute('role'))
+    expect(roles[0]).not.toBe('separator')
+    expect(roles.at(-1)).not.toBe('separator')
+    roles.forEach((role, index) => {
+      if (role === 'separator') expect(roles[index - 1]).not.toBe('separator')
+    })
   })
 
   it('resets the current branch straight through for a soft reset', async () => {

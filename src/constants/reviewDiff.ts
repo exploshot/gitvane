@@ -1,5 +1,6 @@
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { ReviewPriority } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 export const REVIEW_DIFF_PREFERENCES_KEY = 'gitvane.reviewDiffPreferences.v1'
 export const REVIEW_DIFF_FALLBACK_PATCH_NAME = 'file.patch'
@@ -60,14 +61,14 @@ export const REVIEW_DIFF_COPY = {
   addCommentGlyph: '+',
   fileActions: 'File actions',
   fileActionsGlyph: '…',
-  collapsedHunks: (count: number): string => `${count} ${count === 1 ? 'hunk' : 'hunks'} · expand`,
+  collapsedHunks: (count: number): string => `${pluralize(count, 'hunk')} · expand`,
   expandAllHunks: 'Expand all',
   collapseAllHunks: 'Collapse all',
 } as const
 
 export const REVIEW_SCOPED_DIFF_COPY = {
   hiddenHunks: (count: number): string =>
-    `${count} ${count === 1 ? 'hunk is' : 'hunks are'} outside this node`,
+    `${pluralize(count, 'hunk is', 'hunks are')} outside this node`,
   reveal: 'Show the whole file',
   restrict: 'Show only this node',
 } as const

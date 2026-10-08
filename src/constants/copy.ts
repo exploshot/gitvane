@@ -1,3 +1,5 @@
+import { pluralize } from '@/utils/pluralize'
+
 export const REPOSITORY_COPY = {
   pickerFailed: 'Could not open the directory chooser.',
   invalidSelection: 'The directory chooser returned an invalid selection.',
@@ -51,7 +53,7 @@ export const REPOSITORY_COPY = {
   unified: 'Unified',
   elapsed: (amount: number, suffix: string) => `${amount}${suffix} ago`,
   committed: (when: string) => `committed ${when}`,
-  files: (count: number) => `${count} ${count === 1 ? 'file' : 'files'} changed`,
+  files: (count: number) => `${pluralize(count, 'file')} changed`,
   additions: (count: number) => `+${count}`,
   deletions: (count: number) => `−${count}`,
   remoteMeta: (names: readonly string[]) => `· ${names.join(', ')}`,
@@ -86,7 +88,7 @@ export const SHELL_COPY = {
   separator: ' · ',
   ipcFailed: 'IPC invocation failed',
   invalidDto: 'IPC response shape did not match the expected DTO',
-  changes: (count: number) => `${count} ${count === 1 ? 'change' : 'changes'}`,
+  changes: (count: number) => pluralize(count, 'change'),
   sessionDegraded: 'Session persistence is degraded',
   sessionDegradedAction: 'Review in Settings',
   dismiss: 'Dismiss',

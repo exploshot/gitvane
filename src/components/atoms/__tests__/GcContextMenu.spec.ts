@@ -5,7 +5,7 @@ import { nextTick } from 'vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import {
   CONTEXT_MENU_COPY, CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS,
-  disabledItem, menuItem, menuSeparator,
+  disabledItem, menuItem, menuSeparator, withoutEmptySeparatorGroups,
 } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 
@@ -228,5 +228,31 @@ describe('GcContextMenu', () => {
     expect(wrapper.emitted('select')).toEqual([['copy-path']])
     expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(false)
     expect(document.activeElement).toBe(invoker)
+  })
+})
+
+describe('empty separator groups', () => {
+  it('drops leading, trailing and adjacent separators and keeps a single separator between groups', () => {
+    const first = menuItem('first', labels.openDiff)
+    const second = menuItem('second', labels.copyFilePath)
+    const input: ContextMenuAction[] = [
+      menuSeparator('lead'), first, menuSeparator('a'), menuSeparator('b'), second, menuSeparator('tail'),
+    ]
+    const output = withoutEmptySeparatorGroups(input)
+    expect(output.map((action) => action.id)).toEqual(['first', 'a', 'second'])
+    expect(withoutEmptySeparatorGroups([menuSeparator('only')])).toEqual([])
+  })
+
+  it('renders no adjacent separators', async () => {
+    const wrapper = mount(GcContextMenu, {
+      attachTo: document.body,
+      props: { actions: [menuItem('a', labels.openDiff), menuSeparator('x'), menuSeparator('y'), menuItem('b', labels.copyFilePath)] },
+      slots: { default: '<button type="button" data-invoker>Row</button>' },
+      global: { stubs: { teleport: true } },
+    })
+    await wrapper.get('[data-invoker]').trigger('contextmenu', { clientX: 10, clientY: 10 })
+    await nextTick()
+    expect(wrapper.findAll('[role="menuitem"]')).toHaveLength(2)
+    expect(wrapper.findAll('[role="separator"]')).toHaveLength(1)
   })
 })

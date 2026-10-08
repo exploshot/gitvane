@@ -1,3 +1,5 @@
+import { pluralize } from '@/utils/pluralize'
+
 export const DASHBOARD_SUMMARY_COPY = {
   overview: 'Workspace overview',
   repositories: 'Repositories',
@@ -5,13 +7,14 @@ export const DASHBOARD_SUMMARY_COPY = {
   awaitingReview: 'Awaiting review',
   authored: 'Your pull requests',
   unknown: '—',
-  checked: (ready: number, total: number) => `${ready} of ${total} repositories checked`,
-  currentStatus: 'All repositories checked',
-  partialStatus: (unavailable: number, total: number) => `${unavailable} of ${total} repositories could not be checked`,
+  atLeast: (count: number) => `${count}+`,
+  checked: (ready: number, total: number) => `${ready} of ${pluralize(total, 'repository', 'repositories')} checked`,
+  currentStatus: (total: number) => `of ${pluralize(total, 'repository', 'repositories')}`,
+  partialStatus: (checked: number, unavailable: number) => `of ${checked} checked · ${unavailable} unavailable`,
   cached: 'Saved results',
   partialCache: 'Some results unavailable',
-  moreCached: 'More pull requests may be available',
+  newestOnly: 'Newest results only',
+  loadedOfAvailable: (loaded: number, available: number) => `${loaded} of ${available} loaded`,
   unavailable: 'Status unavailable',
-  more: (count: number) => `${count} pull requests shown`,
   accessible: (value: string, label: string, detail: string) => `${label}: ${value}. ${detail}`,
 } as const

@@ -33,13 +33,7 @@ export const CONTEXT_MENU_COPY = {
     defaultBranchStartPr: 'The source branch is the default branch.',
     staleRemoteBranch: 'The selected remote branch changed. Open the menu again.',
     graphAction: 'This graph action is not available from this menu yet.',
-    pullFromMenu: 'Pull is available from the repository command bar, not this menu.',
-    pushFromMenu: 'Push is available from the repository command bar, not this menu.',
-    pullFromBar: 'Pull is available from the repository command bar.',
-    pushFromBar: 'Push is available from the repository command bar.',
     upstream: 'Upstream configuration is not available from this menu yet.',
-    aiCommit: 'AI commit actions are not connected yet.',
-    aiReview: 'AI review actions are not connected yet.',
     patchExport: 'Patch export is not available from this menu yet.',
     fileStash: 'File-level stashing is not available from this menu yet.',
     externalDiff: 'External diff-tool selection is not connected yet.',
@@ -64,8 +58,6 @@ export const CONTEXT_MENU_COPY = {
     openWorktreeInNewTab: 'Open worktree in new tab',
     removeWorktreeAndBranch: 'Remove worktree and delete branch',
     lockWorktree: 'Lock this worktree',
-    pull: 'Pull (fast-forward if possible)',
-    push: 'Push',
     setUpstream: 'Set Upstream',
     createBranchHere: 'Create branch here',
     checkoutCommit: 'Checkout this commit (detached HEAD)',
@@ -77,12 +69,10 @@ export const CONTEXT_MENU_COPY = {
     resetCurrentBranchHard: 'Reset current branch to this commit (hard)',
     editCommitMessage: 'Edit commit message',
     revertCommit: 'Revert commit',
-    recomposeCommit: 'Recompose commit with AI (Preview)',
     dropCommit: 'Drop commit',
     moveCommitDown: 'Move commit down',
     rebaseInteractiveFromHere: 'Rebase interactively from here…',
     startPullRequest: 'Start a pull request',
-    explainBranchChanges: 'Explain Branch Changes (Preview)',
     viewPullRequestChanges: 'View pull request changes',
     openPullRequestInBrowser: 'Open pull request in browser',
     viewPullRequestOnGitHub: 'View pull request',
@@ -152,4 +142,14 @@ export function conditionalItem(
   available: boolean, id: string, label: string, reason: string, destructive = false,
 ): ContextMenuAction {
   return available ? menuItem(id, label, destructive) : disabledItem(id, label, reason, destructive)
+}
+
+export function withoutEmptySeparatorGroups(actions: readonly ContextMenuAction[]): ContextMenuAction[] {
+  const grouped: ContextMenuAction[] = []
+  for (const action of actions) {
+    const previous = grouped.at(-1)
+    if (action.kind === 'separator' && (previous === undefined || previous.kind === 'separator')) continue
+    grouped.push(action)
+  }
+  return grouped.at(-1)?.kind === 'separator' ? grouped.slice(0, -1) : grouped
 }

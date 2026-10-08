@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 
+import { attentionChip, pullRequestChip } from '@/composables/dashboardSummaryChip'
 import { useDashboardAttention } from '@/composables/useDashboardAttention'
 import { DASHBOARD_SUMMARY_COPY as copy } from '@/constants/dashboardSummary'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
@@ -19,9 +20,10 @@ const { items, valid, hasStatus } = useDashboardAttention()
 const readyCount = computed(() => rows.value.filter(row => row.phase === 'ready' && row.summary !== null).length)
 const unavailableCount = computed(() => rows.value.filter(row => row.phase !== 'ready' || row.summary === null).length)
 const attentionCount = computed(() => new Set(items.value.map(item => item.repoPath)).size)
-const attentionValue = computed(() => !hasStatus.value || (attentionCount.value === 0 && !valid.value) ? copy.unknown : String(attentionCount.value))
-const attentionDetail = computed(() => refreshing.value ? copy.unknown : valid.value ? copy.currentStatus
-  : copy.partialStatus(unavailableCount.value, rows.value.length))
+const attention = computed(() => attentionChip({
+  hasStatus: hasStatus.value, valid: valid.value, refreshing: refreshing.value,
+  attentionCount: attentionCount.value, total: rows.value.length, unavailable: unavailableCount.value,
+}))
 
 function reviewSummary(bucket: PrInboxBucket) {
   const page = pages.value[bucket]
@@ -29,13 +31,12 @@ function reviewSummary(bucket: PrInboxBucket) {
   const coverage = page.accounts.filter(account => account.bucket === null || account.bucket === bucket)
   const incomplete = error.value !== null || syncError.value !== null || coverage.length === 0 || coverage.some(account => account.state.kind !== 'complete'
     || (bucket === 'reviewRequested' && (account.teamMembership?.kind === 'unavailable' || account.teamMembership?.kind === 'refreshFailed')))
-  const count = page.items.length
-  const available = bucket === 'reviewRequested' ? page.reviewRequestedCount : page.authoredCount
-  const moreAvailable = page.truncated || available > count
-  const limited = moreAvailable || incomplete
-  const value = count === 0 && limited ? copy.unknown : limited ? copy.more(count) : String(count)
-  const detail = incomplete ? copy.partialCache : moreAvailable ? copy.moreCached : copy.cached
-  return { value, detail }
+  return pullRequestChip({
+    loaded: page.items.length,
+    available: bucket === 'reviewRequested' ? page.reviewRequestedCount : page.authoredCount,
+    truncated: page.truncated,
+    incomplete,
+  })
 }
 
 const reviewRequested = computed(() => reviewSummary('reviewRequested'))
@@ -48,9 +49,9 @@ const authored = computed(() => reviewSummary('authored'))
       <span class="summary-value">{{ rows.length }}</span>
       <span class="summary-copy"><span>{{ copy.repositories }}</span><span class="summary-detail">{{ copy.checked(readyCount, rows.length) }}</span></span>
     </button>
-    <button type="button" class="summary-chip" :aria-pressed="attentionOnly" :disabled="attentionCount === 0" :aria-label="copy.accessible(attentionValue, copy.attention, attentionDetail)" @click="$emit('attention')">
-      <span class="summary-value">{{ attentionValue }}</span>
-      <span class="summary-copy"><span>{{ copy.attention }}</span><span class="summary-detail">{{ attentionDetail }}</span></span>
+    <button type="button" class="summary-chip" :aria-pressed="attentionOnly" :disabled="attentionCount === 0" :aria-label="copy.accessible(attention.value, copy.attention, attention.detail)" @click="$emit('attention')">
+      <span class="summary-value">{{ attention.value }}</span>
+      <span class="summary-copy"><span>{{ copy.attention }}</span><span class="summary-detail">{{ attention.detail }}</span></span>
     </button>
     <template v-if="accounts.length > 0">
       <button type="button" class="summary-chip" :aria-pressed="bucket === 'reviewRequested'" :aria-label="copy.accessible(reviewRequested.value, copy.awaitingReview, reviewRequested.detail)" @click="$emit('reviews', 'reviewRequested')">

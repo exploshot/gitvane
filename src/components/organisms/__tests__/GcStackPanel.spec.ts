@@ -524,9 +524,8 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(false)
-    expect(wrapper.get('[data-stack-empty]').text()).toBe(
-      'No stacks yet. Open a repository with a chain of pull requests or a supported local stack.',
-    )
+    expect(wrapper.get('[data-stack-empty]').text()).toBe(STACK_COPY.empty)
+    expect(STACK_COPY.empty).not.toMatch(/^Open a repository/)
   })
 
   it('points to the visible import offer when a local stack is detected', async () => {
@@ -2276,6 +2275,46 @@ describe('stack QA regressions', () => {
     }
     expect(wrapper.find('.sp-main [data-branch="main"]').exists()).toBe(true)
     expect(wrapper.find('.sp-inspector [data-stack-restore-points]').exists()).toBe(true)
+  })
+
+  it('NGG-1663 states that there are no restore points instead of an empty heading', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([]))
+    const { wrapper } = panel()
+    await flushPromises()
+    expect(wrapper.get('[data-stack-restore-points]').text()).toContain(STACK_COPY.restorePointsEmpty)
+    expect(STACK_COPY.restorePointsEmpty).toBe('No restore points yet.')
+    expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(0)
+  })
+
+  it('NGG-1663 tracks restore point loading as one background task and renders nothing inline', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    let resolveRead!: (value: ReturnType<typeof ok>) => void
+    mockCommands.listStackRestorePoints.mockImplementation(() => new Promise((resolve) => { resolveRead = resolve }))
+    const { wrapper, store, tasks } = panel()
+    await flushPromises()
+    expect(store.repoState(repoPath).restorePointLoadState).toBe('loading')
+    expect(tasks.tasks.filter(task => task.subject === STACK_COPY.restorePointsLoading)).toHaveLength(1)
+    expect(wrapper.find('[data-stack-restore-points-loading]').exists()).toBe(false)
+    expect(wrapper.get('[data-stack-restore-points]').text()).not.toContain(STACK_COPY.restorePointsLoading)
+    expect(wrapper.get('[data-stack-restore-points]').text()).not.toContain(STACK_COPY.restorePointsEmpty)
+    resolveRead(ok([]))
+    await flushPromises()
+    expect(tasks.tasks.filter(task => task.subject === STACK_COPY.restorePointsLoading)).toHaveLength(0)
+    expect(wrapper.get('[data-stack-restore-points]').text()).toContain(STACK_COPY.restorePointsEmpty)
+  })
+
+  it('NGG-1663 shows no restore point note while the load has not started', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([]))
+    const { wrapper, store, tasks } = panel()
+    await flushPromises()
+    store.repoState(repoPath).restorePointLoadState = 'idle'
+    await flushPromises()
+    expect(wrapper.find('[data-stack-restore-points-empty]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-restore-points-loading]').exists()).toBe(false)
+    expect(wrapper.get('[data-stack-restore-points]').text()).toBe(STACK_COPY.restorePointsHeading)
+    expect(tasks.tasks.filter(task => task.subject === STACK_COPY.restorePointsLoading)).toHaveLength(0)
   })
 
   it('NGG-933 walks branch details in primary parent order', async () => {

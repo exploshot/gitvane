@@ -1,4 +1,5 @@
 import type { HunkLineSelection } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 export const WORKING_CHANGES_OVERSCAN_ROWS = 8
 
@@ -24,7 +25,7 @@ export const STAGING_COPY = {
   stageFile: (path: string) => `Stage ${path}`,
   unstageFile: (path: string) => `Unstage ${path}`,
   progress: (verb: string, current: number, total: number) => `${verb} ${current} of ${total}…`,
-  failureCount: (count: number) => count === 1 ? '1 file failed.' : `${count} files failed.`,
+  failureCount: (count: number) => `${pluralize(count, 'file')} failed.`,
   failureDetail: (path: string, message: string) => `${path}: ${message}`,
 } as const
 

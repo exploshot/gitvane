@@ -65,7 +65,6 @@ import { WORKTREE_VIEW_SEARCH_MAX_LENGTH } from '@/constants/explorer'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
 import { VIEW_STATE_COPY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_RENDER_FRAMES, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
-import { CONFLICT_COPY } from '@/constants/conflict'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { DIFF_COPY } from '@/constants/diff'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
@@ -1216,7 +1215,7 @@ watch(tab, async value => {
           :scope-repo-path="integrationConflictSourcePath !== null || branchIntegration.mergeRequest !== null ? repoPath : null"
           :source-worktree-path="integrationConflictSourcePath" :merge-request="branchIntegration.mergeRequest"
           :rebase-request="branchIntegration.rebaseRequest" :rebase-pause="branchIntegration.rebasePause"
-          :our-label="CONFLICT_COPY.sides.ours" :their-label="CONFLICT_COPY.sides.theirs" />
+          :our-label="repository.currentBranch?.name ?? null" />
       </div>
     </div>
   </div>

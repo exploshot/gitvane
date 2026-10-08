@@ -286,7 +286,7 @@ watch(() => props.activeLine, (line) => {
       <template v-for="row in rows" :key="row.index">
         <div v-if="row.kind === 'header'" class="hunk-header" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" data-diff-hunk>
           <h3>{{ row.hunk.header }}</h3>
-          <span v-if="selectable && lineSelection.count(row.hunk) > 0" class="selected-summary">{{ lineSelection.count(row.hunk) }} {{ LINE_SELECTION_COPY.selected }} <button type="button" :disabled="selectionDisabled || preparing" @click="lineSelection.clear(row.hunk)">{{ LINE_SELECTION_COPY.clear }}</button></span>
+          <span v-if="selectable && lineSelection.count(row.hunk) > 0" class="selected-summary">{{ LINE_SELECTION_COPY.selected(lineSelection.count(row.hunk)) }} <button type="button" :disabled="selectionDisabled || preparing" @click="lineSelection.clear(row.hunk)">{{ LINE_SELECTION_COPY.clear }}</button></span>
           <slot v-if="!preparing" name="actions" :hunk="row.hunk" :selection="lineSelection.selection(row.hunk)" :selected-count="lineSelection.count(row.hunk)" />
         </div>
         <div v-else-if="row.kind === 'gap' && row.gap" class="context-gap" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-context-gap="row.gap.id">

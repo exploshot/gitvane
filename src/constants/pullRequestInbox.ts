@@ -1,6 +1,7 @@
 import type { PrInboxBucket, PrInboxProviderFailure, PrInboxStaleReason } from '@/types/generated/bindings'
 import { PR_INBOX_CONSTANTS } from '@/types/generated/bindings'
 import { PROVIDER_POLL } from '@/constants/providerPoll'
+import { pluralize } from '@/utils/pluralize'
 
 export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
 export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
@@ -76,8 +77,8 @@ export const PR_INBOX_COPY = {
   truncated: 'Only the most recent pull requests are shown. Narrow the filter to see others.',
   reconnect: 'Reconnect this account in Settings → Git host accounts to include its pull requests.',
   neverSynced: 'This account has not synced yet. Refresh to load its pull requests.',
-  teamCurrent: (teams: number) => `Team membership is current (${teams} teams).`,
-  teamRefreshed: (teams: number) => `Team membership refreshed (${teams} teams).`,
+  teamCurrent: (teams: number) => `Team membership is current (${pluralize(teams, 'team')}).`,
+  teamRefreshed: (teams: number) => `Team membership refreshed (${pluralize(teams, 'team')}).`,
   teamRefreshFailed: 'Team membership could not be refreshed. Team-routed review requests may be missing.',
   teamUnavailable: 'Team membership is unavailable. Team-routed review requests may be missing.',
   gitLabVerdictUnavailable: 'GitLab per-reviewer review verdicts are not yet synced.',
@@ -86,7 +87,7 @@ export const PR_INBOX_COPY = {
   unknownAuthor: 'Unknown author',
   ciStatus: (status: string) => `CI: ${status}`,
   changeSize: (additions: number, deletions: number) => `+${additions} −${deletions}`,
-  fileCount: (count: number) => `${count} files changed`,
+  fileCount: (count: number) => `${pluralize(count, 'file')} changed`,
   changeSizeTooLarge: 'Change size unavailable: too large to calculate',
   filterTitle: 'Title contains',
   filterRepository: 'Repository contains',

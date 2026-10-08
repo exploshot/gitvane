@@ -21,7 +21,6 @@ use providers::oauth::secret::OsOAuthCredentialStore;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::pr_query::{PrQuery, PrQueryState};
-use shared_types::provider::ProviderTokenKind;
 use shared_types::pull_request_inbox::{
     PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter, PrInboxListRequest, SavedPrInboxFilterInput,
 };
@@ -58,8 +57,6 @@ const BROWSER_OPEN_FAILED: &str = "could not open the pull request in your brows
 const BROWSE_COMPLETE: &str = "pull request opened in browser\n";
 const START_COMPLETE: &str = "pull request start page opened in browser\n";
 const BROWSER_COMMAND_MISMATCH: &str = "pull request browser command did not match its handler";
-const OAUTH_TOKEN_OVERRIDE_UNSUPPORTED: &str =
-    "token flags cannot override a connected OAuth provider account";
 const BROWSER_STARTUP_WINDOW: Duration = Duration::from_millis(500);
 const BROWSER_STARTUP_POLL: Duration = Duration::from_millis(10);
 #[cfg(target_os = "macos")]
@@ -393,7 +390,6 @@ fn provider_service(
 
 struct ScopedCredentialStore {
     scope_id: String,
-    profile: shared_types::provider::ProviderProfile,
     token: TokenArgs,
 }
 
@@ -402,7 +398,7 @@ impl ApiCredentialStore for ScopedCredentialStore {
         if scope.id() != self.scope_id {
             return OsApiCredentialStore.load(scope);
         }
-        match self.token.provider_token(&self.profile) {
+        match self.token.provider_token_for_origin(&scope.instance().web_origin().canonical()) {
             Ok(Some(token)) => Ok(token),
             Ok(None) => Err(Error::MissingCredential {
                 host: scope.instance().web_origin().host().to_owned(),
@@ -430,27 +426,15 @@ fn provider_service_with_token(
     if !token.selected() {
         return provider_service(sql);
     }
-    let profile = store::list_provider_profiles(sql)?
-        .profiles
-        .into_iter()
-        .find(|profile| profile.account.connection_id == connection_id)
-        .ok_or_else(|| Error::Validation {
-            reason: gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned(),
-        })?;
-    if profile.token_kind == ProviderTokenKind::OAuth {
-        return Err(
-            Error::Validation { reason: OAUTH_TOKEN_OVERRIDE_UNSUPPORTED.to_owned() }.into()
-        );
-    }
-    Ok(gitvane_core::provider_service::ProviderService::with_stores(
+    Ok(gitvane_core::provider_service::ProviderService::deferred_with_dependencies(
         Arc::clone(sql),
         Arc::clone(sql),
         Arc::new(ScopedCredentialStore {
             scope_id: connection_id.to_owned(),
-            profile,
             token: token.clone(),
         }),
         Arc::new(OsOAuthCredentialStore),
+        Arc::new(gitvane_core::provider_adapter::SystemProviderTransportFactory),
     )?)
 }
 
@@ -560,7 +544,11 @@ pub async fn run_global(
                 );
             };
             let service = provider_service_with_token(&sql, token, connection_id)?;
-            service.restore().await?;
+            if token.selected() {
+                service.restore_with_personal_access(connection_id).await?;
+            } else {
+                service.restore().await?;
+            }
             browse_command_with_source(browse, &service, open_browser_url).await
         }
         PrCommand::Inbox { command } => run_inbox(command, &sql).await,
@@ -833,11 +821,15 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             };
             let service = if token.selected() {
                 let linked = linked_account(&sql, local).await?;
-                provider_service_with_token(&sql, token, &linked.profile.account.connection_id)?
+                let connection_id = &linked.profile.account.connection_id;
+                let service = provider_service_with_token(&sql, token, connection_id)?;
+                service.restore_with_personal_access(connection_id).await?;
+                service
             } else {
-                provider_service(&sql)?
+                let service = provider_service(&sql)?;
+                service.restore().await?;
+                service
             };
-            service.restore().await?;
             let admission = local.admission()?;
             let source = gitvane_core::repository_provider_links::LocalRemoteBranchReviewSource {
                 store: &sql,

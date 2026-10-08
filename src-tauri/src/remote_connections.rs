@@ -1438,6 +1438,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "rate_limited" => Ok(IpcErrorCode::Provider),
         "provider_response" => Ok(IpcErrorCode::Provider),
         "provider_refused" => Ok(IpcErrorCode::Provider),
+        "provider_not_found" => Ok(IpcErrorCode::Provider),
         "provider_response_field" => Ok(IpcErrorCode::Provider),
         "provider_repository_not_admitted" => Ok(IpcErrorCode::RepositoryNotInSession),
         "provider_account_in_use" => Ok(IpcErrorCode::AccountRegistry),

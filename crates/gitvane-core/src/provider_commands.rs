@@ -12,6 +12,8 @@ use shared_types::provider::*;
 
 pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
 const PROFILE_IDENTITY_CHANGED: &str = "Provider profile identity changed";
+const TOKEN_WRITE_SCOPE_MISSING: &str =
+    "Token scope: the credential cannot write (GitLab scope api is required)";
 
 pub fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope, Error> {
     store::validate_provider_profile(profile)?;
@@ -33,6 +35,9 @@ pub fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope
 pub trait ProviderCommandConnection: Send + Sync {
     fn scope(&self) -> &identity::AccountScope;
     fn can_review(&self) -> bool;
+    fn token_permits_write<'a>(&'a self) -> ProviderFuture<'a, bool> {
+        Box::pin(async { Ok(true) })
+    }
     fn repository<'a>(
         &'a self,
         locator: &'a identity::RepositoryLocator,
@@ -448,18 +453,27 @@ pub async fn get_provider_review_impl(
                 ProviderReviewAction::Approve,
                 ProviderReviewAction::RequestChanges,
             ],
-            identity::ProviderKind::GitLab => match connection.approvals(&repository, number).await
-            {
-                Ok(CapabilityOutcome::Available(_)) => {
-                    vec![ProviderReviewAction::Comment, ProviderReviewAction::Approve]
-                }
-                Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
-                    diagnostics.push(format!("Approvals: {detail}"));
-                    vec![ProviderReviewAction::Comment]
+            identity::ProviderKind::GitLab => match connection.token_permits_write().await {
+                Ok(true) => match connection.approvals(&repository, number).await {
+                    Ok(CapabilityOutcome::Available(_)) => {
+                        vec![ProviderReviewAction::Comment, ProviderReviewAction::Approve]
+                    }
+                    Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
+                        diagnostics.push(format!("Approvals: {detail}"));
+                        vec![ProviderReviewAction::Comment]
+                    }
+                    Err(error) => {
+                        diagnostics.push(format!("Approvals: {error}"));
+                        vec![ProviderReviewAction::Comment]
+                    }
+                },
+                Ok(false) => {
+                    diagnostics.push(TOKEN_WRITE_SCOPE_MISSING.to_owned());
+                    Vec::new()
                 }
                 Err(error) => {
-                    diagnostics.push(format!("Approvals: {error}"));
-                    vec![ProviderReviewAction::Comment]
+                    diagnostics.push(format!("Token scope: {error}"));
+                    Vec::new()
                 }
             },
         }

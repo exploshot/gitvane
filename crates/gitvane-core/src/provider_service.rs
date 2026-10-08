@@ -102,11 +102,15 @@ impl ProviderCommandConnection for Connection {
         Connection::can_review(self)
     }
 
+    fn token_permits_write<'a>(&'a self) -> ProviderFuture<'a, bool> {
+        Box::pin(self.adapter.token_permits_write())
+    }
+
     fn repository<'a>(
         &'a self,
         locator: &'a identity::RepositoryLocator,
     ) -> ProviderFuture<'a, domain::RepositorySummary> {
-        Box::pin(self.adapter.repository(locator))
+        Box::pin(self.adapter.repository_within_token_scope(locator))
     }
 
     fn issues<'a>(

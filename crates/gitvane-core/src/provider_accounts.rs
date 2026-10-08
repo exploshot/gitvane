@@ -15,7 +15,8 @@ use providers::oauth::session::{
     RefreshLockFuture,
 };
 use providers::transport::{
-    ApiClient, HttpTransport, ReqwestTransport, TransportConfig, origin::InstanceOrigin,
+    ApiClient, HttpTransport, ReqwestTransport, TransportConfig, diagnostics::CredentialSource,
+    origin::InstanceOrigin,
 };
 use shared_errors::{Error, Result};
 use shared_types::RemoteEntry;
@@ -317,8 +318,12 @@ pub async fn prepare_connection(
     };
     let token = ApiToken::from_secret(request.token.into_bytes())?;
     let credential = BoundCredential::new(scope, api, scheme, token)?;
-    let (client, login) = ApiClient::new(credential, transport)?.authenticate().await?;
-    let adapter = Adapter::for_kind(request.kind, client)?;
+    let (client, login) = ApiClient::new(credential, transport)?
+        .with_credential_source(CredentialSource::Supplied)
+        .authenticate()
+        .await?;
+    let adapter =
+        Adapter::for_kind(request.kind, client.with_credential_source(CredentialSource::Stored))?;
     let version = adapter.verify_connection().await?;
     let scope = adapter.scope();
     let account = ProviderAccount {
@@ -497,7 +502,7 @@ impl Session {
         let sessions =
             session_dependencies_with_clock(Arc::clone(&store), oauth_credentials, clock)?;
         let credential = match (profile.oauth.as_ref(), supplied) {
-            (_, Some(token)) => AdapterCredential::Token(token),
+            (_, Some(token)) => AdapterCredential::Supplied(token),
             (Some(_), None) => AdapterCredential::Stored { credentials, sessions: &sessions },
             (None, None) => AdapterCredential::Token(headless_token(&profile, None, credentials)?),
         };

@@ -912,6 +912,10 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
         (429, ConnectionFailure::RateLimited),
         (502, ConnectionFailure::ServerUnavailable),
         (302, ConnectionFailure::Redirect),
+        (301, ConnectionFailure::Moved),
+        (308, ConnectionFailure::Moved),
+        (404, ConnectionFailure::NotFound),
+        (409, ConnectionFailure::Protocol),
     ];
     assert!(cases.len() > 1);
     for (status, expected) in cases {

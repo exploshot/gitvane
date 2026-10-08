@@ -50,13 +50,42 @@ const GITLAB_ORDER_BY_CREATED_AT: &str = "created_at";
 const GITLAB_SORT_KEY: &str = "sort";
 const GITLAB_SORT_ASCENDING: &str = "asc";
 
+pub const ACCOUNT_MISMATCH: &str =
+    "the token belongs to a different account than the linked connection";
+
+const GITLAB_WRITE_SCOPE: &str = "api";
+const TOKEN_SELF_PATH: [&str; 2] = ["personal_access_tokens", "self"];
+const TOKEN_SCOPES_FIELD: &str = "scopes";
+
 const GUEST_ACCESS: u64 = 10;
 const REPORTER_ACCESS: u64 = 20;
 const DEVELOPER_ACCESS: u64 = 30;
 const MAINTAINER_ACCESS: u64 = 40;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenWriteAccess {
+    Granted,
+    ReadOnly,
+    Unknown,
+}
+
+impl TokenWriteAccess {
+    fn from_scopes<'a>(scopes: impl IntoIterator<Item = &'a str>) -> Self {
+        if scopes.into_iter().any(|scope| scope == GITLAB_WRITE_SCOPE) {
+            Self::Granted
+        } else {
+            Self::ReadOnly
+        }
+    }
+
+    pub fn permits_write(self) -> bool {
+        self == Self::Granted
+    }
+}
+
 pub struct GitlabAdapter {
     client: ApiClient,
+    token_access: tokio::sync::Mutex<Option<TokenWriteAccess>>,
 }
 
 pub struct GitlabCompatibility {
@@ -71,7 +100,7 @@ impl GitlabAdapter {
             return Err(wire::rejected("provider kind"));
         }
         client.scope().instance().origin().gitlab_graphql_url()?;
-        Ok(Self { client })
+        Ok(Self { client, token_access: tokio::sync::Mutex::new(None) })
     }
     pub fn save_credential(
         &self,
@@ -143,10 +172,36 @@ impl GitlabAdapter {
         let value = self.client.get(&["user"]).await?;
         let account = AccountId::new(&wire::count(&value, "id")?.to_string())?;
         if &account != self.scope().account() {
-            return Err(wire::rejected("authenticated account"));
+            return Err(Error::Provider {
+                provider: self.scope().instance().kind().label().to_owned(),
+                detail: ACCOUNT_MISMATCH.to_owned(),
+            });
         }
         Ok(account)
     }
+    pub async fn token_write_access(&self) -> Result<TokenWriteAccess> {
+        if let Some(session) = self.client.session() {
+            return Ok(TokenWriteAccess::from_scopes(session.scopes().iter().map(String::as_str)));
+        }
+        let mut known = self.token_access.lock().await;
+        if let Some(access) = *known {
+            return Ok(access);
+        }
+        let access = match self.client.get(&TOKEN_SELF_PATH).await {
+            Ok(value) => {
+                let scopes = wire::list(&value, TOKEN_SCOPES_FIELD)?
+                    .iter()
+                    .map(|scope| scope.as_str().ok_or_else(|| wire::rejected(TOKEN_SCOPES_FIELD)))
+                    .collect::<Result<Vec<&str>>>()?;
+                TokenWriteAccess::from_scopes(scopes)
+            }
+            Err(Error::ProviderResponse { .. }) => return Ok(TokenWriteAccess::Unknown),
+            Err(other) => return Err(other),
+        };
+        *known = Some(access);
+        Ok(access)
+    }
+
     pub async fn repositories(&self, cursor: PageCursor) -> Result<Page<RepositorySummary>> {
         let mut query = page_query();
         query.push(("membership", "true".into()));
@@ -159,6 +214,18 @@ impl GitlabAdapter {
             &self.client.get(&["projects", &locator.full_path()]).await?,
             self.scope().instance(),
         )
+    }
+    pub async fn repository_within_token_scope(
+        &self,
+        locator: &RepositoryLocator,
+    ) -> Result<RepositorySummary> {
+        let mut summary = self.repository(locator).await?;
+        if !self.token_write_access().await?.permits_write() {
+            summary.permissions.write = false;
+            summary.permissions.review = false;
+            summary.permissions.administer = false;
+        }
+        Ok(summary)
     }
     pub(crate) fn repository_path(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
         if repository.scope() != self.scope() {
@@ -800,9 +867,13 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
             .filter(|line| line.starts_with('-'))
             .count() as u64
     });
+    let previous_path = match kind {
+        FileChangeKind::Added => None,
+        _ => Some(wire::repository_relative_path_field(value, "old_path")?),
+    };
     Ok(ChangedFile {
         path: wire::repository_relative_path_field(value, "new_path")?,
-        previous_path: Some(wire::repository_relative_path_field(value, "old_path")?),
+        previous_path,
         kind,
         additions,
         deletions,

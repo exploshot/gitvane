@@ -25,6 +25,7 @@ use providers::review_repository::{ReviewRepositoryCredentialSource, ReviewRepos
 use providers::transport::{
     ApiClient, HttpTransport, ReqwestTransport, TransportConfig,
     conditional::{InboxSignalPoll, ValidatorCapture},
+    diagnostics::CredentialSource,
     pagination::{Page, PageCursor},
     refresh::{MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS, RefreshLimiter},
 };
@@ -129,6 +130,23 @@ impl Adapter {
             identity::ProviderKind::GitHub => Self::GitHub(GithubAdapter::new(client)?),
             identity::ProviderKind::GitLab => Self::GitLab(GitlabAdapter::new(client)?),
         })
+    }
+
+    pub async fn repository_within_token_scope(
+        &self,
+        locator: &identity::RepositoryLocator,
+    ) -> Result<domain::RepositorySummary, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.repository(locator).await,
+            Self::GitLab(adapter) => adapter.repository_within_token_scope(locator).await,
+        }
+    }
+
+    pub async fn token_permits_write(&self) -> Result<bool, Error> {
+        match self {
+            Self::GitHub(_) => Ok(true),
+            Self::GitLab(adapter) => Ok(adapter.token_write_access().await?.permits_write()),
+        }
     }
 
     pub async fn verify_connection(&self) -> Result<ServerVersion, Error> {
@@ -559,6 +577,7 @@ pub fn oauth_refresh_limiter(clock: Arc<dyn Clock>) -> Result<Arc<RefreshLimiter
 pub enum AdapterCredential<'a> {
     Stored { credentials: &'a dyn ApiCredentialStore, sessions: &'a SessionDependencies },
     Token(ApiToken),
+    Supplied(ApiToken),
 }
 
 pub struct RestoredAdapter {
@@ -609,6 +628,11 @@ pub fn restore_adapter_with_transport(
     };
     let (client, session) = match (credential, &profile.oauth) {
         (AdapterCredential::Token(token), _) => (ApiClient::new(bind(token)?, transport)?, None),
+        (AdapterCredential::Supplied(token), _) => (
+            ApiClient::new(bind(token)?, transport)?
+                .with_credential_source(CredentialSource::Supplied),
+            None,
+        ),
         (AdapterCredential::Stored { credentials, .. }, None) => {
             (ApiClient::new(bind(credentials.load(&scope)?)?, transport)?, None)
         }

@@ -164,7 +164,10 @@ impl GithubAdapter {
         let value = self.client.get(&["user"]).await?;
         let account = AccountId::new(&wire::count(&value, "id")?.to_string())?;
         if &account != self.scope().account() {
-            return Err(wire::rejected("authenticated account"));
+            return Err(Error::Provider {
+                provider: self.scope().instance().kind().label().to_owned(),
+                detail: crate::gitlab::ACCOUNT_MISMATCH.to_owned(),
+            });
         }
         Ok(account)
     }

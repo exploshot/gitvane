@@ -197,7 +197,7 @@ impl LinkedAccount {
         let locator = identity::RepositoryLocator::parse(&self.full_path)?;
         let repository = repository_dto(
             connection.adapter.scope().id().as_str(),
-            connection.adapter.repository(&locator).await?,
+            connection.adapter.repository_within_token_scope(&locator).await?,
         );
         if repository.full_path != self.full_path
             || repository.remote_id != cached.remote_repository_id
@@ -290,8 +290,15 @@ pub struct HeadlessConnection {
 
 impl HeadlessConnection {
     pub fn open(profile: &ProviderProfile, token: Option<ApiToken>) -> Result<Self> {
-        let token = provider_adapter::headless_token(profile, token, &OsApiCredentialStore)?;
-        let restored = provider_adapter::restore_adapter(profile, AdapterCredential::Token(token))?;
+        let credential = match token {
+            Some(supplied) => AdapterCredential::Supplied(supplied),
+            None => AdapterCredential::Token(provider_adapter::headless_token(
+                profile,
+                None,
+                &OsApiCredentialStore,
+            )?),
+        };
+        let restored = provider_adapter::restore_adapter(profile, credential)?;
         let can_review = provider_adapter::review_permitted(
             restored.adapter.scope().instance().kind(),
             profile.oauth.as_ref().map(|grant| grant.scopes.as_slice()),

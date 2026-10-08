@@ -175,8 +175,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 driver_binding,
                 limits,
                 streams,
-                &event_welcome,
-                granted,
+                DriverSession { welcome: event_welcome, granted },
                 &driver_loss_limit,
             )
             .await
@@ -323,17 +322,21 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "the session driver records its loss limit")]
+struct DriverSession {
+    welcome: ServerWelcome,
+    granted: BTreeSet<RemoteGrantId>,
+}
+
 async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'static>(
     mut socket: Socket,
     mut commands: mpsc::Receiver<Command<P, R>>,
     binding: ProtocolBinding,
     limits: TransportLimits,
     streams: ClientStreams,
-    welcome: &ServerWelcome,
-    granted: BTreeSet<RemoteGrantId>,
+    session: DriverSession,
     loss_limit: &OnceLock<RemoteLossLimit>,
 ) -> Result<()> {
+    let DriverSession { welcome, granted } = session;
     let mut event_order = InvalidationOrder::default();
     let mut progress_order = CloneProgressOrder::default();
     let mut worker_order =

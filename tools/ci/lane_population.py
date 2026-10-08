@@ -47,8 +47,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-daemon', 'daemon_unit', 29),
     ('gitvane-daemon', 'owned_process', 19),
 )
-TOOLS_CI_TEST_COUNT = 224
-TOOLS_CI_TEST_DIGEST = '7a1b9629b7ad7fcd75a539c612a549f2f2ddeb8a174db30b06d111b14c7ab8ce'
+TOOLS_CI_TEST_COUNT = 225
+TOOLS_CI_TEST_DIGEST = '45e203a3e592bcb7007010097e6536808b7e9f400018402a691a8ad57a3ec2a4'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

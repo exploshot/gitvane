@@ -48,7 +48,7 @@ fn local_check_worktree_detaches_at_requested_head_and_removes_temporary_branch(
 }
 
 #[test]
-fn interrupted_local_check_worktree_is_recovered_without_touching_active_checkout() {
+fn interrupted_local_check_worktree_with_independent_directory_name_is_recovered() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let repository = Repository::init(directory.path()).expect("fixture repository");
     let tree_oid = repository.treebuilder(None).expect("tree builder").write().expect("tree");
@@ -68,6 +68,7 @@ fn interrupted_local_check_worktree_is_recovered_without_touching_active_checkou
     let common = workspace.common_repository_path().to_path_buf();
     let name = workspace.name().to_owned();
     let path = workspace.path().to_path_buf();
+    assert_ne!(path.file_name().and_then(|part| part.to_str()), Some(name.as_str()));
     std::mem::forget(workspace);
     assert_eq!(repository.worktrees().expect("registered worktrees").len(), 1);
 

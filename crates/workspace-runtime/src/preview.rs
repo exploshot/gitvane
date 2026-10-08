@@ -65,7 +65,8 @@ pub fn prepare_preview_workspace(
 pub struct PreviewService {
     store: Arc<SqlStore>,
     live: Mutex<BTreeMap<PreviewIdentity, PreviewWorkspace>>,
-    recovery_unavailable: Option<PreviewUnavailable>,
+    recovery:
+        std::result::Result<BTreeMap<PreviewIdentity, PreviewUnavailable>, PreviewUnavailable>,
 }
 
 enum PreviewWorkspace {
@@ -74,22 +75,31 @@ enum PreviewWorkspace {
 }
 
 impl PreviewService {
-    fn recover(store: &SqlStore) -> std::result::Result<(), PreviewUnavailable> {
+    fn recover(
+        store: &SqlStore,
+    ) -> std::result::Result<BTreeMap<PreviewIdentity, PreviewUnavailable>, PreviewUnavailable>
+    {
         let workspaces =
             store.list_preview_recovery_workspaces().map_err(|_| PreviewUnavailable::Storage)?;
+        let mut unavailable = BTreeMap::new();
         for workspace in workspaces {
-            git_engine::recover_local_check_worktree(
+            let recovery = git_engine::recover_local_check_worktree(
                 Path::new(&workspace.common_path),
                 &workspace.name,
                 Path::new(&workspace.path),
             )
-            .map_err(|_| PreviewUnavailable::Workspace)?;
-            store
-                .complete_preview_recovery(workspace.identity, workspace.generation)
-                .map_err(|_| PreviewUnavailable::Storage)?;
+            .map_err(|_| PreviewUnavailable::Workspace)
+            .and_then(|()| {
+                store
+                    .complete_preview_recovery(workspace.identity.clone(), workspace.generation)
+                    .map_err(|_| PreviewUnavailable::Storage)
+            });
+            if let Err(reason) = recovery {
+                unavailable.insert(workspace.identity, reason);
+            }
         }
         store.recover_preview_sessions().map_err(|_| PreviewUnavailable::Storage)?;
-        Ok(())
+        Ok(unavailable)
     }
 
     fn register_preparing(
@@ -201,8 +211,8 @@ impl PreviewService {
     }
 
     pub fn new(store: Arc<SqlStore>) -> Self {
-        let recovery_unavailable = Self::recover(&store).err();
-        Self { store, live: Mutex::new(BTreeMap::new()), recovery_unavailable }
+        let recovery = Self::recover(&store);
+        Self { store, live: Mutex::new(BTreeMap::new()), recovery }
     }
 
     pub fn save_proposals(
@@ -231,8 +241,12 @@ impl PreviewService {
     }
 
     pub fn session(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
-        if let Some(reason) = self.recovery_unavailable {
-            return Ok(PreviewSessionOutcome::Unavailable(reason));
+        let unavailable = match &self.recovery {
+            Ok(unavailable) => unavailable,
+            Err(reason) => return Ok(PreviewSessionOutcome::Unavailable(*reason)),
+        };
+        if let Some(reason) = unavailable.get(&identity) {
+            return Ok(PreviewSessionOutcome::Unavailable(*reason));
         }
         let session = match self.store.get_preview_session(identity.clone()) {
             Ok(Some(session)) => session,
@@ -322,8 +336,12 @@ impl PreviewService {
 
     pub async fn start(&self, request: StartPreviewRequest) -> Result<PreviewStartOutcome> {
         request.validate().map_err(|_| invalid())?;
-        if let Some(reason) = self.recovery_unavailable {
-            return Ok(PreviewStartOutcome::Unavailable(reason));
+        let unavailable = match &self.recovery {
+            Ok(unavailable) => unavailable,
+            Err(reason) => return Ok(PreviewStartOutcome::Unavailable(*reason)),
+        };
+        if let Some(reason) = unavailable.get(&request.identity) {
+            return Ok(PreviewStartOutcome::Unavailable(*reason));
         }
         let authorization = PreviewStartAuthorization::reviewer_action(request.identity.clone())
             .map_err(|_| invalid())?;

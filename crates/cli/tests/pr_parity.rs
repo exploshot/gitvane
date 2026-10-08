@@ -1,10 +1,11 @@
 use crate::common;
 
 use clap::{Parser, ValueEnum};
-use gitvane_cli::Cli;
 use gitvane_cli::commands::pr::{
-    PrCommand, PrStateArg, browse_with_source, open_browser_url_with_launcher, start_with_source,
+    PrCommand, PrStateArg, browse_command_with_source, browse_with_source,
+    open_browser_url_with_launcher, start_command_with_source, start_with_source,
 };
+use gitvane_cli::{Cli, Command, Reply};
 use gitvane_core::provider_commands::{
     ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
 };
@@ -38,6 +39,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 use store::{PullRequestObservation, PullRequestPage, PullRequestState, PullRequestSyncScope};
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
@@ -48,6 +50,10 @@ const START_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const START_URL: &str = "https://github.com/owner/repo/compare/main...topic";
 const BROWSE_NUMBER: u64 = 17;
 const BROWSE_ACCOUNT_ID: &str = "00000000000000000000000000000042";
+const LAUNCHER_WAIT: Duration = Duration::from_secs(5);
+const LAUNCHER_POLL: Duration = Duration::from_millis(10);
+const LONG_LAUNCHER_RUN: u64 = 5;
+const MAX_LAUNCH_TIME: Duration = Duration::from_secs(2);
 
 fn unused<'a, T>() -> ProviderFuture<'a, T> {
     Box::pin(async { Err(Error::Validation { reason: "unused operation".to_owned() }) })
@@ -176,9 +182,10 @@ struct BrowseSource {
 impl ProviderCommandSource for BrowseSource {
     fn connection<'a>(
         &'a self,
-        _: &'a str,
+        connection_id: &'a str,
     ) -> ProviderFuture<'a, Arc<dyn ProviderCommandConnection>> {
         Box::pin(async move {
+            assert_eq!(connection_id, CONNECTION_ID);
             let connection: Arc<dyn ProviderCommandConnection> = self.connection.clone();
             Ok(connection)
         })
@@ -188,8 +195,15 @@ impl ProviderCommandSource for BrowseSource {
         Box::pin(async { store::RecordId::parse(BROWSE_ACCOUNT_ID) })
     }
 
-    fn cached_repository_path(&self, _: store::RecordId, _: String) -> ProviderFuture<'_, String> {
-        Box::pin(async { Ok("owner/repo".to_owned()) })
+    fn cached_repository_path(
+        &self,
+        _: store::RecordId,
+        remote_id: String,
+    ) -> ProviderFuture<'_, String> {
+        Box::pin(async move {
+            assert_eq!(remote_id, "42");
+            Ok("owner/repo".to_owned())
+        })
     }
 
     fn require_registered_account<'a>(
@@ -242,9 +256,11 @@ struct StartSource {
 impl RemoteBranchReviewSource<Error> for StartSource {
     fn snapshot(
         &self,
-        _: String,
-        _: String,
+        repo_path: String,
+        remote_ref_name: String,
     ) -> ReviewFuture<'_, RemoteBranchReviewSnapshotOutcome, Error> {
+        assert_eq!(repo_path, "/repositories/project");
+        assert_eq!(remote_ref_name, REMOTE_REF);
         self.snapshots.fetch_add(1, Ordering::SeqCst);
         Box::pin(async {
             Ok(RemoteBranchReviewSnapshotOutcome::Snapshot(RemoteBranchReviewSnapshot {
@@ -326,6 +342,35 @@ fn json_command(data_dir: &Path, args: &[&str]) -> (i32, Value) {
         output.status.code().expect("gv exit code"),
         serde_json::from_slice(&output.stdout).expect("gv JSON reply"),
     )
+}
+
+fn assert_captured_url(path: &Path, expected: &str) {
+    let deadline = Instant::now() + LAUNCHER_WAIT;
+    loop {
+        match std::fs::read_to_string(path) {
+            Ok(url) if url == expected => return,
+            Ok(url) if Instant::now() >= deadline => assert_eq!(url, expected),
+            Ok(_) => std::thread::sleep(LAUNCHER_POLL),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound && Instant::now() < deadline =>
+            {
+                std::thread::sleep(LAUNCHER_POLL);
+            }
+            Err(error) => panic!("browser URL was not captured: {error}"),
+        }
+    }
+}
+
+fn browser_launcher(directory: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let launcher = directory.join("browser");
+    let capture = directory.join("url");
+    std::fs::write(&launcher, format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", capture.display()))
+        .expect("launcher");
+    use std::os::unix::fs::PermissionsExt;
+    let mut permissions = std::fs::metadata(&launcher).expect("launcher metadata").permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&launcher, permissions).expect("launcher executable");
+    (launcher, capture)
 }
 
 fn profile() -> ProviderProfile {
@@ -515,16 +560,9 @@ fn pr_start_refuses_stale_remote_and_disconnected_account() {
 }
 
 #[test]
-fn browser_launcher_receives_core_generated_url_and_reports_failure() {
+fn browser_launcher_receives_core_generated_url_and_reports_spawn_failure() {
     let directory = tempfile::tempdir().expect("directory");
-    let launcher = directory.path().join("browser");
-    let capture = directory.path().join("url");
-    std::fs::write(&launcher, format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", capture.display()))
-        .expect("launcher");
-    use std::os::unix::fs::PermissionsExt;
-    let mut permissions = std::fs::metadata(&launcher).expect("launcher metadata").permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(&launcher, permissions).expect("launcher executable");
+    let (launcher, capture) = browser_launcher(directory.path());
     let api = InstanceOrigin::parse("https://api.github.com").expect("api origin");
     let web = InstanceOrigin::parse("https://github.com").expect("web origin");
     let instance = ProviderInstance::new(ProviderKind::GitHub, Deployment::Cloud, api, web);
@@ -533,10 +571,91 @@ fn browser_launcher_receives_core_generated_url_and_reports_failure() {
         .expect("validated URL");
     open_browser_url_with_launcher(&url, launcher.to_str().expect("launcher path"))
         .expect("browser launched");
-    assert_eq!(std::fs::read_to_string(capture).expect("captured URL"), url);
+    assert_captured_url(&capture, &url);
     let failure = open_browser_url_with_launcher(&url, "/nonexistent/gitvane-browser")
         .expect_err("missing browser must fail");
     assert_eq!(failure.code(), "ipc");
+}
+
+#[tokio::test]
+async fn pr_browse_cli_success_dispatches_to_provider_and_browser() {
+    let cli = Cli::try_parse_from(["gv", "pr", "browse", CONNECTION_ID, "42", "17", "--json"])
+        .expect("browse command parses");
+    let Command::Pr { command } = cli.command else {
+        panic!("expected PR command");
+    };
+    assert!(command.detached());
+    let directory = tempfile::tempdir().expect("directory");
+    let (launcher, capture) = browser_launcher(directory.path());
+    let source = browse_source(BROWSE_NUMBER, true);
+    let output = browse_command_with_source(command, &source, |url| {
+        open_browser_url_with_launcher(url, launcher.to_str().expect("launcher path"))
+    })
+    .await
+    .expect("browse succeeds");
+    let reply: Value =
+        serde_json::from_str(&Reply::from_output(&output).to_json().expect("JSON")).expect("reply");
+    assert_eq!(reply["command"], "pr.browse");
+    assert_eq!(reply["result"], true);
+    assert_captured_url(&capture, "https://github.com/owner/repo/pull/17");
+}
+
+#[tokio::test]
+async fn pr_start_cli_success_dispatches_to_provider_and_browser() {
+    let cli = Cli::try_parse_from([
+        "gv",
+        "pr",
+        "start",
+        "--remote-ref-name",
+        REMOTE_REF,
+        "--expected-oid",
+        START_OID,
+        "--json",
+    ])
+    .expect("start command parses");
+    let Command::Pr { command } = cli.command else {
+        panic!("expected PR command");
+    };
+    assert!(!command.detached());
+    let directory = tempfile::tempdir().expect("directory");
+    let (launcher, capture) = browser_launcher(directory.path());
+    let source = StartSource { snapshots: AtomicUsize::new(0), connected: true };
+    let output =
+        start_command_with_source(command, Path::new("/repositories/project"), &source, |url| {
+            open_browser_url_with_launcher(url, launcher.to_str().expect("launcher path"))
+        })
+        .await
+        .expect("start succeeds");
+    let reply: Value =
+        serde_json::from_str(&Reply::from_output(&output).to_json().expect("JSON")).expect("reply");
+    assert_eq!(reply["command"], "pr.start");
+    assert_eq!(reply["result"], true);
+    assert_eq!(source.snapshots.load(Ordering::SeqCst), 2);
+    assert_captured_url(&capture, START_URL);
+}
+
+#[test]
+fn browser_launcher_returns_before_a_long_running_handler_exits() {
+    let directory = tempfile::tempdir().expect("directory");
+    let launcher = directory.path().join("browser");
+    let capture = directory.path().join("url");
+    std::fs::write(
+        &launcher,
+        format!(
+            "#!/bin/sh\nprintf '%s' \"$1\" > '{}'\nsleep {LONG_LAUNCHER_RUN}\n",
+            capture.display()
+        ),
+    )
+    .expect("launcher");
+    use std::os::unix::fs::PermissionsExt;
+    let mut permissions = std::fs::metadata(&launcher).expect("launcher metadata").permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&launcher, permissions).expect("launcher executable");
+    let start = Instant::now();
+    open_browser_url_with_launcher(START_URL, launcher.to_str().expect("launcher path"))
+        .expect("browser launched");
+    assert!(start.elapsed() < MAX_LAUNCH_TIME);
+    assert_captured_url(&capture, START_URL);
 }
 
 #[tokio::test]

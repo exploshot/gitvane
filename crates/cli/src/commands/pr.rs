@@ -50,6 +50,7 @@ const START_COMMAND: &str = "pr.start";
 const BROWSER_OPEN_FAILED: &str = "could not open the pull request in your browser";
 const BROWSE_COMPLETE: &str = "pull request opened in browser\n";
 const START_COMPLETE: &str = "pull request start page opened in browser\n";
+const BROWSER_COMMAND_MISMATCH: &str = "pull request browser command did not match its handler";
 #[cfg(target_os = "macos")]
 const BROWSER_LAUNCHER: &str = "open";
 #[cfg(not(target_os = "macos"))]
@@ -474,10 +475,10 @@ pub async fn run_global(
     }
     let sql = sql_store()?;
     match command {
-        PrCommand::Browse { connection_id, remote_id, number } => {
+        browse @ PrCommand::Browse { .. } => {
             let service = provider_service(&sql)?;
             service.restore().await?;
-            browse_with_source(&service, connection_id, remote_id, number, open_browser_url).await
+            browse_command_with_source(browse, &service, open_browser_url).await
         }
         PrCommand::Inbox { command } => run_inbox(command, &sql).await,
         PrCommand::View { command } => run_view(command, &sql).await,
@@ -741,7 +742,7 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             .await?;
             Output::new("pr.start-check", &true, "pull request can be started\n".to_owned())
         }
-        PrCommand::Start { remote_ref_name, expected_oid } => {
+        start @ PrCommand::Start { .. } => {
             let service = provider_service(&sql)?;
             service.restore().await?;
             let admission = local.admission()?;
@@ -750,12 +751,7 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
                 provider: &service,
                 canonical_git_dir: admission.common(),
             };
-            start_with_source(
-                &source,
-                branch_request(local, remote_ref_name, expected_oid)?,
-                open_browser_url,
-            )
-            .await
+            start_command_with_source(start, local.path(), &source, open_browser_url).await
         }
         PrCommand::Browse { .. } | PrCommand::Inbox { .. } | PrCommand::View { .. } => {
             Err(Error::Validation { reason: ACCOUNT_REQUIRED.to_owned() }.into())
@@ -768,11 +764,47 @@ fn open_browser_url(url: &str) -> Result<(), Failure> {
 }
 
 pub fn open_browser_url_with_launcher(url: &str, launcher: &str) -> Result<(), Failure> {
-    let result = std::process::Command::new(launcher).arg(url).output();
-    match result {
-        Ok(output) if output.status.success() => Ok(()),
-        _ => Err(Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() }.into()),
-    }
+    std::process::Command::new(launcher)
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() }.into())
+}
+
+pub async fn browse_command_with_source<S, F>(
+    command: PrCommand,
+    source: &S,
+    open: F,
+) -> Result<Output, Failure>
+where
+    S: gitvane_core::provider_commands::ProviderCommandSource,
+    F: FnOnce(&str) -> Result<(), Failure>,
+{
+    let PrCommand::Browse { connection_id, remote_id, number } = command else {
+        return Err(Error::Validation { reason: BROWSER_COMMAND_MISMATCH.to_owned() }.into());
+    };
+    browse_with_source(source, connection_id, remote_id, number, open).await
+}
+
+pub async fn start_command_with_source<S, F>(
+    command: PrCommand,
+    repo_path: &Path,
+    source: &S,
+    open: F,
+) -> Result<Output, Failure>
+where
+    S: gitvane_core::repository_provider_links::PullRequestStartSource<Error>
+        + gitvane_core::repository_provider_links::RemoteBranchReviewSource<Error>,
+    F: FnOnce(&str) -> Result<(), Failure>,
+{
+    let PrCommand::Start { remote_ref_name, expected_oid } = command else {
+        return Err(Error::Validation { reason: BROWSER_COMMAND_MISMATCH.to_owned() }.into());
+    };
+    start_with_source(source, branch_request_path(repo_path, remote_ref_name, expected_oid)?, open)
+        .await
 }
 
 pub async fn browse_with_source<S, F>(
@@ -821,8 +853,15 @@ fn branch_request(
     remote_ref_name: String,
     expected_oid: String,
 ) -> Result<shared_types::ResolveRemoteBranchReviewRequest, Failure> {
-    let repo_path = local
-        .path()
+    branch_request_path(local.path(), remote_ref_name, expected_oid)
+}
+
+fn branch_request_path(
+    repo_path: &Path,
+    remote_ref_name: String,
+    expected_oid: String,
+) -> Result<shared_types::ResolveRemoteBranchReviewRequest, Failure> {
+    let repo_path = repo_path
         .to_str()
         .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() })?;
     Ok(shared_types::ResolveRemoteBranchReviewRequest {

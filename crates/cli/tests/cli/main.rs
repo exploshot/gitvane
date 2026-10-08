@@ -100,6 +100,8 @@ mod stack_recovery;
 mod stage;
 #[path = "../stage_differential.rs"]
 mod stage_differential;
+#[path = "../stage_exact.rs"]
+mod stage_exact;
 #[path = "../stash.rs"]
 mod stash;
 #[path = "../status.rs"]

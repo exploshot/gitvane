@@ -2315,6 +2315,39 @@ fn empty_path_arrays_are_rejected_like_clap() {
 }
 
 #[test]
+fn mcp_exact_stage_and_unstage_use_literal_file_operations() {
+    let fixture = common::repository();
+    let literal = "mcp[1].txt";
+    let pattern_match = "mcp1.txt";
+    std::fs::write(fixture.path.join(literal), "literal\n").unwrap();
+    std::fs::write(fixture.path.join(pattern_match), "pattern\n").unwrap();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1710, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    for name in ["stage", "unstage"] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert_eq!(tool["inputSchema"]["properties"]["exact"]["type"], "boolean");
+        assert!(schema_accepts(&tool["inputSchema"], &json!({"exact": true, "paths": [literal]})));
+    }
+    let staged = call_tool(&mut server, 1711, "stage", json!({"exact": true, "paths": [literal]}));
+    assert_eq!(staged["result"]["isError"], false, "{staged}");
+    assert_eq!(staged["result"]["structuredContent"]["result"]["paths"], json!([literal]));
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(std::path::Path::new(literal), 0).is_some());
+    assert!(index.get_path(std::path::Path::new(pattern_match), 0).is_none());
+    drop(index);
+    let unstaged =
+        call_tool(&mut server, 1712, "unstage", json!({"exact": true, "paths": [literal]}));
+    assert_eq!(unstaged["result"]["isError"], false, "{unstaged}");
+    assert_eq!(unstaged["result"]["structuredContent"]["result"]["paths"], json!([literal]));
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(std::path::Path::new(literal), 0).is_none());
+}
+
+#[test]
 fn positional_array_limits_include_separator_and_other_options() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

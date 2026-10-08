@@ -3,6 +3,7 @@ use crate::reply::{Failure, Output};
 use crate::target::Target;
 use crate::views;
 use clap::Args;
+use shared_errors::Error;
 use shared_types::DiffTarget;
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -13,6 +14,8 @@ const UNSTAGE_COMMAND: &str = "unstage";
 const PATH_HELP: &str = "File path relative to the current directory";
 const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
 pub const FORCE_HELP: &str = "Stage the path even if ignored by .gitignore";
+pub const EXACT_HELP: &str = "Treat one path as a literal file name";
+const EXACT_PATH_REQUIRED: &str = "--exact requires exactly one path";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 #[group(required = true, multiple = false)]
@@ -28,10 +31,18 @@ struct StageOutcome {
     paths: Vec<String>,
 }
 
-pub async fn stage(args: PathsArgs, force: bool, target: &Target) -> Result<Output, Failure> {
+pub async fn stage(
+    args: PathsArgs,
+    exact: bool,
+    force: bool,
+    target: &Target,
+) -> Result<Output, Failure> {
     let PathsArgs { paths, hunk } = args;
     if let Some(id) = hunk {
         return apply_hunk(id, target, false).await;
+    }
+    if exact {
+        return apply_exact(&paths, target, false).await;
     }
     let pathspecs =
         paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
@@ -53,10 +64,13 @@ async fn stage_pathspecs(
     Ok(touched)
 }
 
-pub async fn unstage(args: PathsArgs, target: &Target) -> Result<Output, Failure> {
+pub async fn unstage(args: PathsArgs, exact: bool, target: &Target) -> Result<Output, Failure> {
     let PathsArgs { paths, hunk } = args;
     if let Some(id) = hunk {
         return apply_hunk(id, target, true).await;
+    }
+    if exact {
+        return apply_exact(&paths, target, true).await;
     }
     let paths =
         paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
@@ -66,6 +80,31 @@ pub async fn unstage(args: PathsArgs, target: &Target) -> Result<Output, Failure
     };
     let text = views::unstaged(&paths);
     Output::new(UNSTAGE_COMMAND, &StageOutcome { paths }, text)
+}
+
+async fn apply_exact(paths: &[String], target: &Target, unstage: bool) -> Result<Output, Failure> {
+    let [path] = paths else {
+        return Err(Error::Validation { reason: EXACT_PATH_REQUIRED.to_owned() }.into());
+    };
+    let path = target.path_argument(path)?;
+    let operation = if unstage {
+        MutationOperation::UnstageFile { path: path.clone() }
+    } else {
+        MutationOperation::StageFile { path: path.clone() }
+    };
+    let result = target.mutate(operation).await?;
+    let command = if unstage { UNSTAGE_COMMAND } else { STAGE_COMMAND };
+    let valid = if unstage {
+        matches!(result, MutationResult::UnstageFile(()))
+    } else {
+        matches!(result, MutationResult::StageFile(()))
+    };
+    if !valid {
+        return Err(crate::reply::result_mismatch(command));
+    }
+    let paths = vec![path];
+    let text = if unstage { views::unstaged(&paths) } else { views::staged(&paths) };
+    Output::new(command, &StageOutcome { paths }, text)
 }
 
 async fn apply_hunk(id: String, target: &Target, staged: bool) -> Result<Output, Failure> {

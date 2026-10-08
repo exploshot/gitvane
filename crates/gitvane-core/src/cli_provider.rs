@@ -351,6 +351,7 @@ impl ReviewDraftProvider for HeadlessConnection {
         &self,
         repository: ProviderRepository,
         submission: ReviewSubmission,
+        started_at: Option<i64>,
     ) -> ReviewProviderFuture<'_, ReviewPresence> {
         Box::pin(async move {
             provider_adapter::reconcile_review(
@@ -358,6 +359,7 @@ impl ReviewDraftProvider for HeadlessConnection {
                 self.can_review,
                 &repository,
                 submission,
+                started_at,
             )
             .await
         })

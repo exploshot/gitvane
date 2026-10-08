@@ -589,3 +589,54 @@ fn an_unconfirmed_draft_can_be_discarded_and_a_submitted_one_cannot() {
     let kept = store::find_review_draft(&mut connection, &landed.id).expect("draft lookup");
     assert_eq!(kept.map(|record| record.state), Some(ReviewDraftState::Submitted));
 }
+
+#[test]
+fn beginning_a_submission_records_its_start_and_a_later_attempt_replaces_it() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    store::save_review_draft(&mut connection, &draft, &[]).expect("draft written");
+    assert_eq!(
+        store::find_review_draft_submission_started_at(&mut connection, &draft.id)
+            .expect("start lookup before submission"),
+        None
+    );
+
+    store::begin_review_draft_submission(
+        &mut connection,
+        &draft.id,
+        &draft.pull_request_id,
+        DISCARDED_AT,
+    )
+    .expect("submission begun");
+    store::transition_review_draft_state(
+        &mut connection,
+        &draft.id,
+        ReviewDraftState::Submitting,
+        ReviewDraftState::Unconfirmed,
+        DISCARDED_AT + 1,
+    )
+    .expect("submitting to unconfirmed");
+    assert_eq!(
+        store::find_review_draft_submission_started_at(&mut connection, &draft.id)
+            .expect("start lookup after landing"),
+        Some(DISCARDED_AT)
+    );
+
+    store::reopen_unconfirmed_review_draft(&mut connection, &draft.id, DISCARDED_AT + 2)
+        .expect("reopened");
+    store::begin_review_draft_submission(
+        &mut connection,
+        &draft.id,
+        &draft.pull_request_id,
+        DISCARDED_AT + 3,
+    )
+    .expect("second submission begun");
+    assert_eq!(
+        store::find_review_draft_submission_started_at(&mut connection, &draft.id)
+            .expect("start lookup after second attempt"),
+        Some(DISCARDED_AT + 3)
+    );
+}

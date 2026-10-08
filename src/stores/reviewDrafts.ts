@@ -686,9 +686,13 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           record.submitError = null
           return true
         }
-        record.submitError = outcome.status === 'partial'
-          ? REVIEW_DRAFT_COPY.reconcilePartial(outcome.posted, outcome.expected)
-          : REVIEW_DRAFT_COPY.reconcileUndetermined
+        if (outcome.status === 'partial') {
+          record.submitError = REVIEW_DRAFT_COPY.reconcilePartial(outcome.posted, outcome.expected)
+        } else if (outcome.status === 'staged') {
+          record.submitError = REVIEW_DRAFT_COPY.reconcileStaged
+        } else {
+          record.submitError = REVIEW_DRAFT_COPY.reconcileUndetermined
+        }
         return false
       } catch (error) { record.submitError = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed); return false }
     },

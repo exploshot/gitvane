@@ -1100,9 +1100,17 @@ pub async fn reconcile_review_with_provider(
     state: &ProviderService,
     repository: ProviderRepository,
     submission: ReviewSubmission,
+    started_at: Option<i64>,
 ) -> Result<ReviewPresence, Error> {
     let connection = state.connection(&repository.connection_id).await?;
-    reconcile_review(&connection.adapter, connection.can_review(), &repository, submission).await
+    reconcile_review(
+        &connection.adapter,
+        connection.can_review(),
+        &repository,
+        submission,
+        started_at,
+    )
+    .await
 }
 
 impl ProviderCommandSource for ProviderService {

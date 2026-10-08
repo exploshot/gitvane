@@ -378,7 +378,7 @@ fn draft_lifecycle_refuses_a_missing_draft_without_mutation() {
 fn gv_reconcile_submission_rejects_an_invalid_payload_before_any_provider_call() {
     let fixture = common::repository();
     let cases: &[&str] = &["{}", "not-json", "[]"];
-    assert_eq!(cases.len(), 3);
+    let mut rejected = 0usize;
     for payload in cases {
         let output = invoke(
             &fixture,
@@ -394,7 +394,10 @@ fn gv_reconcile_submission_rejects_an_invalid_payload_before_any_provider_call()
         let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(reply["status"], "failure", "{payload}");
         assert!(reply.get("result").is_none(), "{payload}");
+        rejected += 1;
     }
+    assert_eq!(rejected, cases.len());
+    assert!(rejected > 1);
 }
 
 #[test]

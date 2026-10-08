@@ -46,6 +46,7 @@ pub trait ReviewDraftProvider {
         &self,
         repository: ProviderRepository,
         submission: ReviewSubmission,
+        started_at: Option<i64>,
     ) -> ReviewProviderFuture<'_, ReviewPresence>;
 }
 
@@ -85,6 +86,7 @@ const RECONCILE_SUBMITTED_DETAIL: &str = "the provider holds the whole review";
 const RECONCILE_RETURNED_DETAIL: &str = "the provider holds none of the review";
 const RECONCILE_PARTIAL_DETAIL: &str =
     "the provider holds only part of the review; resolve it there or discard the draft";
+const RECONCILE_STAGED_DETAIL: &str = "unpublished GitLab draft notes from this account remain on the change request; delete them there without publishing, then reconcile again";
 const RECONCILE_UNDETERMINED_DETAIL: &str =
     "the provider cannot confirm what it holds; check the change request or discard the draft";
 
@@ -381,16 +383,7 @@ pub async fn submit_review_draft_within(
         .await?;
 
     let verdict = provider_verdict(draft.verdict);
-    let mut comments = Vec::with_capacity(stored_comments.len());
-    for stored in stored_comments {
-        comments.push(providers::contract::dto::DraftComment {
-            path: stored.comment.path.as_str().to_string(),
-            side: provider_side(stored.comment.side),
-            line: u64::try_from(stored.comment.line_start)
-                .map_err(|_| invalid_line(UNREPRESENTABLE_PROVIDER_LINE))?,
-            body: stored.comment.body,
-        });
-    }
+    let comments = provider_comments(stored_comments)?;
 
     let submission = tokio::time::timeout(
         provider_timeout,
@@ -452,14 +445,31 @@ fn outcome(
     status: ReviewDraftReconciliationStatus,
     posted: usize,
     expected: usize,
-    detail: &str,
+    detail: String,
 ) -> Result<ReconcileReviewDraftSubmissionOutcome, Error> {
     Ok(ReconcileReviewDraftSubmissionOutcome {
         status,
         posted: presence_count(posted)?,
         expected: presence_count(expected)?,
-        detail: detail.to_owned(),
+        detail,
     })
+}
+
+fn provider_comments(
+    stored_comments: Vec<store::StoredDraftComment>,
+) -> Result<Vec<providers::contract::dto::DraftComment>, Error> {
+    stored_comments
+        .into_iter()
+        .map(|stored| -> Result<_, Error> {
+            Ok(providers::contract::dto::DraftComment {
+                path: stored.comment.path.as_str().to_string(),
+                side: provider_side(stored.comment.side),
+                line: u64::try_from(stored.comment.line_start)
+                    .map_err(|_| invalid_line(UNREPRESENTABLE_PROVIDER_LINE))?,
+                body: stored.comment.body,
+            })
+        })
+        .collect()
 }
 
 fn presence_count(count: usize) -> Result<u32, Error> {
@@ -486,17 +496,7 @@ pub async fn reconcile_review_draft_submission_impl(
     }
     ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
     let stored_comments = store.list_draft_comments(draft_id.clone()).await?;
-    let mut comments = Vec::with_capacity(stored_comments.len());
-    for stored in stored_comments {
-        comments.push(providers::contract::dto::DraftComment {
-            path: stored.comment.path.as_str().to_string(),
-            side: provider_side(stored.comment.side),
-            line: u64::try_from(stored.comment.line_start)
-                .map_err(|_| invalid_line(UNREPRESENTABLE_PROVIDER_LINE))?,
-            body: stored.comment.body,
-        });
-    }
-    let expected = comments.len();
+    let started_at = store.find_review_draft_submission_started_at(draft_id.clone()).await?;
     let presence = provider
         .reconcile_review(
             request.repository,
@@ -506,40 +506,47 @@ pub async fn reconcile_review_draft_submission_impl(
                 expected_base: Some(draft.base_oid.as_str().to_string()),
                 verdict: provider_verdict(draft.verdict),
                 body: draft.body,
-                comments,
+                comments: provider_comments(stored_comments)?,
             },
+            started_at,
         )
         .await?;
     match presence {
-        ReviewPresence::Posted => {
+        ReviewPresence::Posted { expected } => {
             store.confirm_review_draft_submission(draft_id, clock.unix_seconds()?).await?;
             outcome(
                 ReviewDraftReconciliationStatus::Submitted,
                 expected,
                 expected,
-                RECONCILE_SUBMITTED_DETAIL,
+                RECONCILE_SUBMITTED_DETAIL.to_owned(),
             )
         }
-        ReviewPresence::NotPosted => {
+        ReviewPresence::NotPosted { expected } => {
             store.reopen_unconfirmed_review_draft(draft_id, clock.unix_seconds()?).await?;
             outcome(
                 ReviewDraftReconciliationStatus::ReturnedToDraft,
                 0,
                 expected,
-                RECONCILE_RETURNED_DETAIL,
+                RECONCILE_RETURNED_DETAIL.to_owned(),
             )
         }
         ReviewPresence::Partial { posted, expected } => outcome(
             ReviewDraftReconciliationStatus::Partial,
             posted,
             expected,
-            RECONCILE_PARTIAL_DETAIL,
+            RECONCILE_PARTIAL_DETAIL.to_owned(),
         ),
-        ReviewPresence::Undetermined => outcome(
+        ReviewPresence::Staged { staged, expected } => outcome(
+            ReviewDraftReconciliationStatus::Staged,
+            0,
+            expected,
+            format!("{staged} {RECONCILE_STAGED_DETAIL}"),
+        ),
+        ReviewPresence::Undetermined { expected } => outcome(
             ReviewDraftReconciliationStatus::Undetermined,
             0,
             expected,
-            RECONCILE_UNDETERMINED_DETAIL,
+            RECONCILE_UNDETERMINED_DETAIL.to_owned(),
         ),
     }
 }

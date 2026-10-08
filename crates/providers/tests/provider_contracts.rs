@@ -501,6 +501,11 @@ fn gitlab_merge(instance: &ProviderInstance) -> Value {
         "author":{"username":"author"},"source_project_id":99,"target_project_id":42,"source_branch":"topic","target_branch":"main","sha":HEAD,
         "diff_refs":{"head_sha":HEAD,"base_sha":BASE,"start_sha":BASE},"web_url":format!("{}/group/project/-/merge_requests/7",instance.web_origin().canonical()),"created_at":CREATED,"updated_at":CREATED})
 }
+fn same_project_gitlab_merge(instance: &ProviderInstance) -> Value {
+    let mut merge = gitlab_merge(instance);
+    merge["source_project_id"] = json!(42);
+    merge
+}
 fn github_review() -> Value {
     json!({"id":25,"user":{"login":"reviewer"},"state":"APPROVED","body":"looks good","commit_id":HEAD,"submitted_at":CREATED})
 }
@@ -2058,7 +2063,7 @@ async fn gitlab_inline_draft_note_keeps_the_diff_version_and_renamed_paths_throu
     let transport = ScriptedTransport::new(vec![
         response(json!([])),
         response(json!({"id":5})),
-        response(gitlab_merge(scope.instance())),
+        response(same_project_gitlab_merge(scope.instance())),
         response(gitlab_branch(HEAD)),
         text_response(StatusCode::NO_CONTENT, ""),
     ]);
@@ -2077,8 +2082,52 @@ async fn gitlab_inline_draft_note_keeps_the_diff_version_and_renamed_paths_throu
     assert_eq!(payload["position"]["base_sha"], BASE);
     assert_eq!(payload["position"]["new_path"], "src/new.rs");
     assert_eq!(payload["position"]["old_path"], "src/old.rs");
-    assert!(requests[3].url().path().ends_with("/projects/99/repository/branches/topic"));
+    assert!(requests[3].url().path().ends_with("/projects/42/repository/branches/topic"));
     assert!(requests[4].url().path().ends_with("/merge_requests/7/draft_notes/bulk_publish"));
+}
+
+#[tokio::test]
+async fn gitlab_fork_review_head_comes_from_the_merge_request_not_the_unreadable_fork() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(json!([])),
+        response(json!({"id":5})),
+        response(gitlab_merge(scope.instance())),
+        text_response(StatusCode::NO_CONTENT, ""),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter
+        .publish_review_notes(&identity(&scope), 7, HEAD, vec![gitlab_renamed_inline_note()])
+        .await
+        .unwrap();
+    assert!(matches!(outcome, WriteOutcome::Confirmed(())));
+    transport.assert_exhausted(4);
+    let requests = transport.requests.lock().unwrap();
+    assert!(requests.len() >= 4);
+    assert!(requests.iter().all(|request| !request.url().path().contains("/repository/branches")));
+}
+
+#[tokio::test]
+async fn gitlab_fork_review_refuses_a_merge_request_head_that_moved() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let mut moved = gitlab_merge(scope.instance());
+    moved["sha"] = json!(BASE);
+    let transport = ScriptedTransport::new(vec![
+        response(json!([])),
+        response(json!({"id":5})),
+        response(moved),
+        response(json!([{"id":5}])),
+        text_response(StatusCode::NO_CONTENT, ""),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let refused = adapter
+        .publish_review_notes(&identity(&scope), 7, HEAD, vec![gitlab_renamed_inline_note()])
+        .await;
+    assert!(matches!(refused, Err(Error::Validation { .. })), "{refused:?}");
+    transport.assert_exhausted(5);
+    let requests = transport.requests.lock().unwrap();
+    assert!(requests.iter().all(|request| !request.url().path().ends_with("bulk_publish")));
+    assert!(requests.iter().all(|request| !request.url().path().contains("/repository/branches")));
 }
 
 #[tokio::test]
@@ -2087,7 +2136,7 @@ async fn gitlab_failed_stage_deletes_the_pending_drafts_through_204_responses() 
     let transport = ScriptedTransport::new(vec![
         response(json!([])),
         response(json!({"id":5})),
-        response(gitlab_merge(scope.instance())),
+        response(same_project_gitlab_merge(scope.instance())),
         response(gitlab_branch(BASE)),
         response(json!([{"id":5}])),
         text_response(StatusCode::NO_CONTENT, ""),

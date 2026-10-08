@@ -1027,6 +1027,13 @@ pub fn find_review_draft(
     ReviewDraftRepository::find(connection, id)
 }
 
+pub fn find_review_draft_submission_started_at(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+) -> Result<Option<i64>> {
+    ReviewDraftRepository::find_submission_started_at(connection, id)
+}
+
 pub fn list_review_drafts_for_pull_request(
     connection: &mut SqliteConnection,
     pull_request_id: &RecordId,
@@ -1103,6 +1110,7 @@ pub fn begin_review_draft_submission(
                 ReviewDraftState::Submitting,
                 updated_at,
             )?;
+            ReviewDraftRepository::mark_submission_started(connection, id, updated_at)?;
             let draft = ReviewDraftRepository::find(connection, id)?.ok_or_else(|| {
                 Error::RecordNotFound {
                     table: REVIEW_DRAFT_TABLE,

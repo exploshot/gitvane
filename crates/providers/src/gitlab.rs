@@ -53,7 +53,7 @@ const GITLAB_SORT_ASCENDING: &str = "asc";
 // see NGG-1643
 const MAX_GITLAB_REVIEW_NOTE_PAGES: usize = 100;
 const GITLAB_DIFF_REFS_PENDING: &str = "GitLab has not refreshed the merge request diff for the pushed head yet; retry the submission shortly";
-const GITLAB_DRAFT_NOTES_PENDING: &str = "the merge request has unpublished GitLab draft notes; publish or delete them before submitting a review";
+const GITLAB_DRAFT_NOTES_PENDING: &str = "the merge request has unpublished GitLab draft notes from this account; delete them on GitLab without publishing them, then submit again";
 const GITLAB_DRAFT_CLEANUP_FAILED: &str = "GitLab draft notes were staged but could not be discarded after the failure; nothing is published";
 const GITLAB_NO_DRAFT_NOTES: &str = "a GitLab review submission needs at least one note";
 
@@ -346,6 +346,7 @@ impl GitlabAdapter {
 
     // see NGG-1643: the source branch tip is authoritative; sha and diff_refs
     // refresh asynchronously after a push and only gate the diff positions.
+    // A fork source project may be unreadable, so a fork reads the MR's own sha.
     pub async fn verified_review_head(
         &self,
         repository: &RepositoryIdentity,
@@ -360,7 +361,11 @@ impl GitlabAdapter {
         if change.number != number {
             return Err(wire::rejected("merge request number"));
         }
-        let tip = self.source_branch_tip(&change).await?;
+        let tip = if change.from_fork {
+            change.head_oid.clone()
+        } else {
+            self.source_branch_tip(&change).await?
+        };
         if tip != expected_head {
             return Err(wire::rejected("review head changed"));
         }
@@ -420,7 +425,7 @@ impl GitlabAdapter {
         Err(wire::rejected("discussion page limit"))
     }
 
-    async fn pending_draft_note_ids(
+    pub async fn pending_draft_note_ids(
         &self,
         repository: &RepositoryIdentity,
         number: u64,

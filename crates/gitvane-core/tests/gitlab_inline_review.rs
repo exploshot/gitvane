@@ -235,7 +235,7 @@ fn certificate() -> (SslAcceptor, Vec<u8>) {
 
 fn merge_request() -> Value {
     json!({"id":900,"iid":NUMBER,"title":"Review","description":"body","state":"opened","draft":false,
-        "author":{"username":"author"},"source_project_id":99,"target_project_id":42,
+        "author":{"username":"author"},"source_project_id":42,"target_project_id":42,
         "source_branch":"topic","target_branch":"main","sha":HEAD,
         "diff_refs":{"head_sha":HEAD,"base_sha":BASE,"start_sha":START},
         "web_url":"https://gitlab.com/group/project/-/merge_requests/7",

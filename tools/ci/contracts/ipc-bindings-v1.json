@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "6a357b7e7cd95f2dde427770f6b5747464cc92aa",
-  "commandCount": 315,
+  "commandCount": 316,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -101,6 +101,7 @@
     "confirm_review_draft_submission",
     "reopen_unconfirmed_review_draft",
     "submit_review_draft",
+    "reconcile_review_draft_submission",
     "compute_anchor_context_hash",
     "reconcile_review_draft_anchors",
     "analyze_pull_request",

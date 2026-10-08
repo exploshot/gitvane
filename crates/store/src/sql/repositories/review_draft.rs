@@ -11,6 +11,8 @@ use crate::sql::types::{CommitOid, RecordId, ReviewDraftState};
 const SAVE_OPERATION: &str = "review_draft_save";
 const LIST_OPERATION: &str = "review_draft_list";
 const FIND_OPERATION: &str = "review_draft_find";
+const MARK_SUBMISSION_STARTED_OPERATION: &str = "review_draft_mark_submission_started";
+const FIND_SUBMISSION_STARTED_OPERATION: &str = "review_draft_find_submission_started";
 const SWEEP_OPERATION: &str = "review_draft_sweep_interrupted_submissions";
 const REBIND_OPERATION: &str = "review_draft_rebind_repository";
 const HEAD_CONFLICT: &str =
@@ -131,6 +133,39 @@ impl ReviewDraftRepository {
             return Err(Error::Validation { reason: format!("{STATE_CONFLICT}: {id}") });
         }
         Ok(())
+    }
+
+    pub(crate) fn mark_submission_started(
+        conn: &mut SqliteConnection,
+        id: &RecordId,
+        started_at: i64,
+    ) -> Result<()> {
+        use crate::sql::schema::review_draft::dsl as review_draft_dsl;
+
+        diesel::update(review_draft_dsl::review_draft.find(id))
+            .set(review_draft_dsl::submission_started_at.eq(Some(started_at)))
+            .execute(conn)
+            .map(|_| ())
+            .map_err(|error| {
+                map_backend_error(MARK_SUBMISSION_STARTED_OPERATION, REVIEW_DRAFT_TABLE, error)
+            })
+    }
+
+    pub(crate) fn find_submission_started_at(
+        conn: &mut SqliteConnection,
+        id: &RecordId,
+    ) -> Result<Option<i64>> {
+        use crate::sql::schema::review_draft::dsl as review_draft_dsl;
+
+        review_draft_dsl::review_draft
+            .find(id)
+            .select(review_draft_dsl::submission_started_at)
+            .first::<Option<i64>>(conn)
+            .optional()
+            .map(Option::flatten)
+            .map_err(|error| {
+                map_backend_error(FIND_SUBMISSION_STARTED_OPERATION, REVIEW_DRAFT_TABLE, error)
+            })
     }
 
     pub(crate) fn find_head(

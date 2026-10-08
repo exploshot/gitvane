@@ -106,8 +106,9 @@ impl ReviewDraftProvider for CapturingProvider {
         &self,
         _repository: ProviderRepository,
         _submission: ReviewSubmission,
+        _started_at: Option<i64>,
     ) -> ReviewProviderFuture<'_, ReviewPresence> {
-        Box::pin(async move { Ok(ReviewPresence::Undetermined) })
+        Box::pin(async move { Ok(ReviewPresence::Undetermined { expected: 0 }) })
     }
 }
 

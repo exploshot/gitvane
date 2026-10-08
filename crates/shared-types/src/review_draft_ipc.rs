@@ -110,6 +110,7 @@ pub enum ReviewDraftReconciliationStatus {
     Submitted,
     ReturnedToDraft,
     Partial,
+    Staged,
     Undetermined,
 }
 

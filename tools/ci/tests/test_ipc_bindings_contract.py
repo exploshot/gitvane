@@ -10,13 +10,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 315
-BASELINE_COMMAND_COUNT = 315
-PRIOR_COMMAND_COUNT = 313
-NEW_COMMANDS = (
-    "getPoolHistoryRetention",
-    "setPoolHistoryRetention",
-)
+COMMAND_COUNT = 316
+BASELINE_COMMAND_COUNT = 316
+PRIOR_COMMAND_COUNT = 315
+NEW_COMMANDS = ("reconcileReviewDraftSubmission",)
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"

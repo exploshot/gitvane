@@ -64,6 +64,9 @@ const GITLAB_REVIEW_PAGE_REPEATED: &str = "GitLab diff pagination repeated a pag
 const GITLAB_REVIEW_PAGE_LIMIT: &str = "GitLab diff exceeds the review page limit";
 const GITLAB_REVIEW_BASE_MISSING: &str = "GitLab inline review requires the saved diff base";
 const MAX_GITLAB_REVIEW_FILE_PAGES: usize = 100;
+const RECONCILE_CLOCK_SKEW_SECONDS: i64 = 120;
+const QUICK_ACTION_PREFIX: char = '/';
+const LINE_SEPARATOR: &str = "\n";
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
@@ -734,10 +737,51 @@ pub async fn submit_review(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewPresence {
-    Posted,
-    NotPosted,
+    Posted { expected: usize },
+    NotPosted { expected: usize },
     Partial { posted: usize, expected: usize },
-    Undetermined,
+    Staged { staged: usize, expected: usize },
+    Undetermined { expected: usize },
+}
+
+impl ReviewPresence {
+    pub fn expected(&self) -> usize {
+        match *self {
+            Self::Posted { expected }
+            | Self::NotPosted { expected }
+            | Self::Partial { expected, .. }
+            | Self::Staged { expected, .. }
+            | Self::Undetermined { expected } => expected,
+        }
+    }
+}
+
+impl ReviewSubmission {
+    pub fn expected_notes(&self, kind: identity::ProviderKind) -> usize {
+        let observable = |text: &str| match kind {
+            identity::ProviderKind::GitHub => !text.is_empty(),
+            identity::ProviderKind::GitLab => !normalized_note_body(text).is_empty(),
+        };
+        let inline = self.comments.iter().filter(|comment| observable(&comment.body)).count();
+        let summary = usize::from(observable(&self.body));
+        let approval = usize::from(self.verdict == domain::ReviewVerdict::Approved);
+        inline + summary + approval
+    }
+}
+
+fn normalized_note_body(text: &str) -> String {
+    text.lines()
+        .filter(|line| !is_quick_action_line(line))
+        .collect::<Vec<_>>()
+        .join(LINE_SEPARATOR)
+        .trim()
+        .to_owned()
+}
+
+fn is_quick_action_line(line: &str) -> bool {
+    let mut characters = line.trim_start().chars();
+    characters.next() == Some(QUICK_ACTION_PREFIX)
+        && characters.next().is_some_and(|character| character.is_ascii_alphabetic())
 }
 
 pub async fn reconcile_review(
@@ -745,67 +789,106 @@ pub async fn reconcile_review(
     can_review: bool,
     repository: &ProviderRepository,
     submission: ReviewSubmission,
+    started_at: Option<i64>,
 ) -> Result<ReviewPresence, Error> {
     if !can_review {
         return Err(invalid(READ_ONLY_OAUTH));
     }
     let repository = repository_identity(adapter.scope(), repository)?;
     match adapter {
-        Adapter::GitHub(_) => Ok(ReviewPresence::Undetermined),
-        Adapter::GitLab(adapter) => reconcile_gitlab_review(adapter, &repository, submission).await,
+        Adapter::GitHub(_) => Ok(ReviewPresence::Undetermined {
+            expected: submission.expected_notes(identity::ProviderKind::GitHub),
+        }),
+        Adapter::GitLab(adapter) => {
+            reconcile_gitlab_review(adapter, &repository, submission, started_at).await
+        }
     }
+}
+
+fn find_authored_note(
+    authored: &[domain::ReviewComment],
+    wanted: &str,
+    anchored_at: Option<(&domain::DraftComment, &str)>,
+) -> Option<usize> {
+    authored.iter().position(|candidate| {
+        normalized_note_body(&candidate.body) == wanted
+            && match (&candidate.anchor, anchored_at) {
+                (None, None) => true,
+                (Some(anchor), Some((comment, head))) => {
+                    anchor.path == comment.path
+                        && anchor.side == comment.side
+                        && anchor.line == Some(comment.line)
+                        && anchor.commit_oid.as_deref() == Some(head)
+                }
+                _ => false,
+            }
+    })
 }
 
 async fn reconcile_gitlab_review(
     adapter: &GitlabAdapter,
     repository: &identity::RepositoryIdentity,
     submission: ReviewSubmission,
+    started_at: Option<i64>,
 ) -> Result<ReviewPresence, Error> {
-    let ReviewSubmission { number, verdict, body, comments, .. } = submission;
-    let approving = verdict == domain::ReviewVerdict::Approved;
+    let expected = submission.expected_notes(identity::ProviderKind::GitLab);
+    let Some(started_at) = started_at else {
+        return Ok(ReviewPresence::Undetermined { expected });
+    };
+    if expected == 0 {
+        return Ok(ReviewPresence::Undetermined { expected });
+    }
+    let ReviewSubmission { number, expected_head, verdict, body, comments, .. } = submission;
+    let window_start = started_at.saturating_sub(RECONCILE_CLOCK_SKEW_SECONDS);
     let username = adapter.authenticated_username().await?;
-    let mut authored = adapter.authored_review_comments(repository, number, &username).await?;
+    let mut authored: Vec<domain::ReviewComment> = adapter
+        .authored_review_comments(repository, number, &username)
+        .await?
+        .into_iter()
+        .filter(|comment| comment.created_at.epoch_seconds() >= window_start)
+        .collect();
     let mut posted = 0usize;
-    let mut expected = comments.len();
     for comment in &comments {
-        let found = authored.iter().position(|candidate| {
-            candidate.body == comment.body
-                && candidate.anchor.as_ref().is_some_and(|anchor| {
-                    anchor.path == comment.path
-                        && anchor.side == comment.side
-                        && anchor.line == Some(comment.line)
-                })
-        });
-        if let Some(index) = found {
+        let wanted = normalized_note_body(&comment.body);
+        if wanted.is_empty() {
+            continue;
+        }
+        if let Some(index) =
+            find_authored_note(&authored, &wanted, Some((comment, expected_head.as_str())))
+        {
             authored.swap_remove(index);
             posted += 1;
         }
     }
-    if !body.is_empty() {
-        expected += 1;
-        let found = authored
-            .iter()
-            .position(|candidate| candidate.anchor.is_none() && candidate.body == body);
-        if let Some(index) = found {
-            authored.swap_remove(index);
-            posted += 1;
-        }
+    let wanted_body = normalized_note_body(&body);
+    if !wanted_body.is_empty()
+        && let Some(index) = find_authored_note(&authored, &wanted_body, None)
+    {
+        authored.swap_remove(index);
+        posted += 1;
     }
-    if approving {
-        expected += 1;
+    if verdict == domain::ReviewVerdict::Approved {
         match adapter.approvals(repository, number).await? {
             CapabilityOutcome::Available(state) => {
                 if state.approvers.iter().any(|approver| approver == &username) {
                     posted += 1;
                 }
             }
-            CapabilityOutcome::Unavailable { .. } => return Ok(ReviewPresence::Undetermined),
+            CapabilityOutcome::Unavailable { .. } => {
+                return Ok(ReviewPresence::Undetermined { expected });
+            }
         }
     }
-    Ok(match posted {
-        0 => ReviewPresence::NotPosted,
-        found if found == expected => ReviewPresence::Posted,
-        found => ReviewPresence::Partial { posted: found, expected },
+    if posted == expected {
+        return Ok(ReviewPresence::Posted { expected });
+    }
+    let staged = adapter.pending_draft_note_ids(repository, number).await?.len();
+    Ok(if staged > 0 {
+        ReviewPresence::Staged { staged, expected }
+    } else if posted == 0 {
+        ReviewPresence::NotPosted { expected }
+    } else {
+        ReviewPresence::Partial { posted, expected }
     })
 }
 

@@ -1064,7 +1064,7 @@ async fn a_hard_github_failure_reverts_the_draft_to_drafting() {
 fn gitlab_merge_request() -> Value {
     json!({"id":900,"iid":7,"title":"Review","description":"body",
         "state":"opened","draft":false,"author":{"username":"author"},
-        "source_project_id":99,"target_project_id":42,"source_branch":"topic",
+        "source_project_id":42,"target_project_id":42,"source_branch":"topic",
         "target_branch":"main","sha":HEAD,
         "diff_refs":{"head_sha":HEAD,"base_sha":BASE,"start_sha":BASE},
         "web_url":"https://gitlab.com/group/project/-/merge_requests/7",
@@ -1205,6 +1205,7 @@ async fn reconciling_a_review_with_the_approval_missing_stays_unconfirmed_as_par
         response(gitlab_user()),
         response(json!([gitlab_discussion()])),
         response(json!({"approved":false,"approved_by":[]})),
+        response(json!([])),
     ])
     .await;
     let outcome = fixture.reconcile().await;
@@ -1229,11 +1230,44 @@ async fn reconciling_a_review_the_provider_holds_entirely_marks_it_submitted() {
 }
 
 #[tokio::test]
+async fn reconciling_a_review_left_as_unpublished_gitlab_drafts_stays_unconfirmed_as_staged() {
+    let fixture = partially_submitted_gitlab_draft(vec![
+        response(gitlab_user()),
+        response(json!([])),
+        response(json!({"approved":false,"approved_by":[]})),
+        response(json!([{"id":31,"note":"note","author":{"id":12345}}])),
+    ])
+    .await;
+    let outcome = fixture.reconcile().await;
+    assert_eq!(outcome.status, ReviewDraftReconciliationStatus::Staged);
+    assert_eq!((outcome.posted, outcome.expected), (0, 2));
+    assert_eq!(fixture.state().await, store::ReviewDraftState::Unconfirmed);
+}
+
+#[tokio::test]
+async fn reconciling_a_review_ignores_notes_written_before_this_submission_began() {
+    let mut earlier = gitlab_discussion();
+    earlier["notes"][0]["created_at"] = json!("2020-01-01T00:00:00Z");
+    let fixture = partially_submitted_gitlab_draft(vec![
+        response(gitlab_user()),
+        response(json!([earlier])),
+        response(json!({"approved":false,"approved_by":[]})),
+        response(json!([])),
+    ])
+    .await;
+    let outcome = fixture.reconcile().await;
+    assert_eq!(outcome.status, ReviewDraftReconciliationStatus::ReturnedToDraft);
+    assert_eq!((outcome.posted, outcome.expected), (0, 2));
+    assert_eq!(fixture.state().await, store::ReviewDraftState::Drafting);
+}
+
+#[tokio::test]
 async fn reconciling_a_review_the_provider_does_not_hold_returns_it_to_drafting() {
     let fixture = partially_submitted_gitlab_draft(vec![
         response(gitlab_user()),
         response(json!([])),
         response(json!({"approved":false,"approved_by":[]})),
+        response(json!([])),
     ])
     .await;
     let outcome = fixture.reconcile().await;

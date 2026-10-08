@@ -46,8 +46,9 @@ impl ReviewDraftProvider for ProviderService {
         &self,
         repository: ProviderRepository,
         submission: ReviewSubmission,
+        started_at: Option<i64>,
     ) -> ReviewProviderFuture<'_, ReviewPresence> {
-        Box::pin(reconcile_review_with_provider(self, repository, submission))
+        Box::pin(reconcile_review_with_provider(self, repository, submission, started_at))
     }
 }
 

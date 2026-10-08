@@ -55,6 +55,7 @@
 .gc-settings-nav-group button[aria-current='page'] { background: var(--gc-acbg); color: var(--gc-ac2); font-weight: 600; }
 .gc-settings-detail { min-width: 0; min-height: 0; overflow-y: auto; padding: var(--gc-size-22) var(--gc-size-26) var(--gc-size-30); }
 .gc-settings-detail > * { max-width: var(--gc-content-max-width); }
+.agents-detail > * { max-width: var(--gc-content-max-width); }
 .gc-settings-preview { display: grid; gap: var(--gc-size-8); max-width: var(--gc-content-max-width); padding: var(--gc-settings-row-padding); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-panel); font-size: var(--gc-ui-font-size); }
 .gc-settings-preview strong { color: var(--gc-ac2); }
 .gc-settings-preview-action { justify-self: start; border-radius: var(--gc-size-6); padding: var(--gc-size-6) var(--gc-size-12); background: var(--gc-ac); color: var(--gc-on-accent); }

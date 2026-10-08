@@ -105,6 +105,18 @@ describe('appearance theme tokens', () => {
     }
   })
 
+  it('uses the accessible accent foreground on every solid accent action', () => {
+    const controls = [
+      'src/components/organisms/GcRemoteConnectDialog.vue',
+      'src/components/organisms/GcFeedbackButton.vue',
+      'src/components/molecules/GcStackSubmissionPreview.vue',
+    ].map(path => readFileSync(resolve(path), 'utf8'))
+    const solidAccentControls = controls.flatMap(source => source.match(/class="[^"]*"/g) ?? [])
+      .filter(control => control.slice(7, -1).split(/\s+/).includes('bg-ac'))
+    expect(solidAccentControls.length).toBeGreaterThanOrEqual(4)
+    expect(solidAccentControls.every(control => control.includes('text-on-accent'))).toBe(true)
+  })
+
   it('changes only padding tokens for compact and spacious density', () => {
     const files = ['src/styles/tokens.css', 'src/styles/settings.css']
     const overrides: string[] = []
@@ -119,12 +131,16 @@ describe('appearance theme tokens', () => {
     expect(overrides.every(name => name.includes('padding'))).toBe(true)
   })
 
-  it('applies the font and readable width tokens to Settings content', () => {
+  it('applies the font and readable width tokens to settings and agent reading surfaces', () => {
     const tokens = parseCss(readFileSync(resolve(TOKENS_PATH), 'utf8'))
     const settings = parseCss(readFileSync(resolve('src/styles/settings.css'), 'utf8'))
+    const agents = readFileSync(resolve('src/components/views/GcAgentsView.vue'), 'utf8')
     expect(declarations(tokens, 'body').get('font-size')).toBe('var(--gc-ui-font-size)')
     expect(declarations(settings, '.gc-settings-label').get('font-size')).toContain('--gc-ui-font-offset')
-    expect(declarations(settings, '.gc-settings-detail > *').get('max-width')).toBe('var(--gc-content-max-width)')
+    expect(declarations(settings, '.agents-detail > *').get('max-width')).toBe('var(--gc-content-max-width)')
+    const agentFontRules = [...agents.matchAll(/font-size: ([^;}]+)/g)].map(match => match[1] ?? '')
+    expect(agentFontRules.length).toBeGreaterThan(0)
+    expect(agentFontRules.every(value => value.includes('--gc-ui-font-offset'))).toBe(true)
     expect(declarations(tokens, ":root[data-gc-content-width='readable']").get('--gc-content-max-width')).toBe('42rem')
   })
 

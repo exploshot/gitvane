@@ -254,8 +254,10 @@ async fn typed_ipc_list_detects_a_plain_local_chain_without_unrelated_branches()
     let store = sql_store_fixture(store_directory.path()).await;
     let repo_path = path.to_str().unwrap().to_string();
 
-    let stacks =
-        ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+    let stacks = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
+        .await
+        .unwrap()
+        .stacks;
     assert_eq!(stacks.len(), 1);
     let stack = &stacks[0];
     assert_eq!(stack.nodes.len(), LOCAL_CHAIN_BRANCHES.len());
@@ -270,6 +272,143 @@ async fn typed_ipc_list_detects_a_plain_local_chain_without_unrelated_branches()
     assert!(stack.edges.iter().any(|edge| {
         edge.child_branch == BRANCH_B && edge.parent_branch == BRANCH_A && edge.primary
     }));
+}
+
+#[tokio::test]
+async fn listed_discovered_stack_is_saved_and_resolves_by_id() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    build_linear_two_node_stack(path);
+    enroll(path);
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    let repo_path = path.to_str().unwrap().to_string();
+
+    let listing = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
+        .await
+        .unwrap();
+    assert_eq!(listing.stacks.len(), 1);
+    assert!(listing.rejected.is_empty());
+    let listed = &listing.stacks[0];
+    let shown =
+        ngg::stack_commands::get_stack_impl(&store, repo_path, listed.id.as_str().to_string())
+            .await
+            .unwrap();
+    assert_eq!(shown, *listed);
+    let stored = store
+        .load_stack(listed.id.as_str().to_string(), listed.repository_identity.clone())
+        .await
+        .unwrap();
+    assert!(stored.is_some());
+}
+
+#[tokio::test]
+async fn listed_native_stack_grows_with_discovered_descendants() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let mut saved = build_linear_two_node_stack(path);
+    saved.id = StackId::new("saved-overlap".to_string());
+    saved.nodes.retain(|node| node.branch_name == BRANCH_A);
+    saved.edges.retain(|edge| edge.child_branch == BRANCH_A);
+    assert_eq!(saved.nodes.len(), 1);
+    enroll(path);
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    let repo_path = path.to_str().unwrap().to_string();
+    stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), saved.clone())
+        .await
+        .unwrap();
+    git(path, &["checkout", BRANCH_B]);
+    git(path, &["checkout", "-b", BRANCH_C]);
+    write_file(path, "c.txt", "c\n");
+    commit_all(path, "c commit");
+
+    let listing = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
+        .await
+        .unwrap();
+    assert_eq!(listing.stacks.len(), 1);
+    assert!(listing.rejected.is_empty());
+    let expanded = &listing.stacks[0];
+    assert_eq!(expanded.id, saved.id);
+    assert_eq!(expanded.nodes.len(), 3);
+    assert!(expanded.nodes.iter().any(|node| node.branch_name == BRANCH_B));
+    assert!(expanded.nodes.iter().any(|node| node.branch_name == BRANCH_C));
+    let shown =
+        ngg::stack_commands::get_stack_impl(&store, repo_path, saved.id.as_str().to_string())
+            .await
+            .unwrap();
+    assert_eq!(shown, *expanded);
+}
+
+#[tokio::test]
+async fn rejected_large_discovery_keeps_saved_stack_visible() {
+    const BULK_PREFIX: &str = "huge/";
+    const VALID_BOTTOM: &str = "valid/bottom";
+    const VALID_TOP: &str = "valid/top";
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let mut saved = build_linear_two_node_stack(path);
+    saved.id = StackId::new("saved-before-rejection".to_string());
+    enroll(path);
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    let repo_path = path.to_str().unwrap().to_string();
+    stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), saved.clone())
+        .await
+        .unwrap();
+    let repository = git2::Repository::open(path).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.invalid").unwrap();
+    let trunk = repository.refname_to_id("refs/heads/main").unwrap();
+    let trunk_commit = repository.find_commit(trunk).unwrap();
+    let trunk_tree = trunk_commit.tree().unwrap();
+    let valid_bottom = repository
+        .commit(
+            Some(&format!("refs/heads/{VALID_BOTTOM}")),
+            &signature,
+            &signature,
+            VALID_BOTTOM,
+            &trunk_tree,
+            &[&trunk_commit],
+        )
+        .unwrap();
+    let valid_parent = repository.find_commit(valid_bottom).unwrap();
+    repository
+        .commit(
+            Some(&format!("refs/heads/{VALID_TOP}")),
+            &signature,
+            &signature,
+            VALID_TOP,
+            &trunk_tree,
+            &[&valid_parent],
+        )
+        .unwrap();
+    let mut parent = trunk;
+    for index in 0..=git_engine::STACK_MAX_NODES {
+        let ancestor = repository.find_commit(parent).unwrap();
+        let tree = ancestor.tree().unwrap();
+        let name = format!("{BULK_PREFIX}{index:03}");
+        parent = repository
+            .commit(
+                Some(&format!("refs/heads/{name}")),
+                &signature,
+                &signature,
+                &name,
+                &tree,
+                &[&ancestor],
+            )
+            .unwrap();
+    }
+
+    let listing =
+        ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+    assert_eq!(listing.stacks.len(), 2);
+    assert!(listing.stacks.iter().any(|stack| stack.id == saved.id));
+    assert!(listing.stacks.iter().any(|stack| {
+        stack.nodes.len() == 2 && stack.nodes.iter().any(|node| node.branch_name == VALID_TOP)
+    }));
+    assert_eq!(listing.rejected.len(), 1);
+    assert_eq!(listing.rejected[0].branch_names.len(), git_engine::STACK_MAX_NODES + 1);
+    assert!(listing.rejected[0].reason.contains("more than"));
 }
 
 fn build_conflicting_two_node_stack(path: &Path) -> Stack {
@@ -1457,7 +1596,8 @@ async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_meta
         let unchanged =
             ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
                 .await
-                .unwrap();
+                .unwrap()
+                .stacks;
         assert_eq!(unchanged.len(), 1, "{}", tool_label(tool));
         assert_eq!(unchanged[0].id, existing.id, "{}", tool_label(tool));
 
@@ -1482,8 +1622,10 @@ async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_meta
         assert!(outcome.removed_stack_ids.is_empty());
         assert_eq!(branch_names(&outcome.imported_stacks[0]), vec![BRANCH_B.to_string()]);
 
-        let persisted =
-            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+        let persisted = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
+            .await
+            .unwrap()
+            .stacks;
         assert_eq!(persisted.len(), 2, "{}", tool_label(tool));
         let imported = persisted
             .iter()
@@ -1591,8 +1733,10 @@ async fn typed_ipc_import_refuses_unsupported_or_busy_graphite_and_gitbutler_met
             refusal.refusal,
             Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignSchemaUnsupported })
         ));
-        let listed =
-            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+        let listed = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
+            .await
+            .unwrap()
+            .stacks;
         assert_eq!(listed.len(), 1);
         assert!(matches!(&listed[0].provenance, StackProvenance::Native {}));
         assert_metadata_bytes_unchanged(&metadata_paths, &metadata_before);
@@ -1619,8 +1763,10 @@ async fn typed_ipc_import_refuses_unsupported_or_busy_graphite_and_gitbutler_met
             refusal.refusal,
             Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignToolBusy })
         ));
-        let listed =
-            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+        let listed = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
+            .await
+            .unwrap()
+            .stacks;
         assert_eq!(listed.len(), 1);
         assert!(matches!(&listed[0].provenance, StackProvenance::Native {}));
         assert_metadata_bytes_unchanged(&metadata_paths, &metadata_before);
@@ -3183,8 +3329,10 @@ async fn restore_stack_backup_persists_the_restored_tips_so_show_matches_live_re
         );
     }
 
-    let listed =
-        ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+    let listed = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
+        .await
+        .unwrap()
+        .stacks;
     let listed_stack = listed.iter().find(|listed| listed.id == stack.id).unwrap();
     let listed_a = listed_stack.nodes.iter().find(|node| node.branch_name == BRANCH_A).unwrap();
     let listed_b = listed_stack.nodes.iter().find(|node| node.branch_name == BRANCH_B).unwrap();
@@ -3541,8 +3689,10 @@ async fn abort_that_recovers_a_crash_interrupted_completion_persists_the_restack
         git(path, &["merge-base", BRANCH_A, BRANCH_B])
     );
 
-    let listed =
-        ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+    let listed = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
+        .await
+        .unwrap()
+        .stacks;
     let listed_stack = listed.iter().find(|listed| listed.id == stack.id).unwrap();
     assert_eq!(node_tip(listed_stack, BRANCH_A), live_a);
     assert_eq!(node_tip(listed_stack, BRANCH_B), live_b);

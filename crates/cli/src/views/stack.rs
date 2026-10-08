@@ -70,6 +70,19 @@ pub fn list(stacks: &[Stack]) -> String {
     render_table(LIST_TITLE, LIST_HEADERS, rows)
 }
 
+const LIST_REJECTIONS_TITLE: &str = "Rejected local stack candidates";
+const LIST_REJECTIONS_HEADERS: [&str; 2] = ["BRANCHES", "REASON"];
+
+pub fn list_rejections(rejected: &[shared_types::StackDiscoveryRejection]) -> String {
+    let rows = rejected
+        .iter()
+        .map(|candidate| {
+            [sanitize(&candidate.branch_names.join(", ")), sanitize(&candidate.reason)]
+        })
+        .collect();
+    render_table(LIST_REJECTIONS_TITLE, LIST_REJECTIONS_HEADERS, rows)
+}
+
 const SHOW_TITLE_PREFIX: &str = "Stack ";
 const SHOW_HEADERS: [&str; 2] = ["BRANCH", "TIP"];
 

@@ -110,6 +110,7 @@ enableAutoUnmount(afterEach)
 afterEach(() => { vi.unstubAllGlobals() })
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
+const listing = (stacks: unknown[]) => ok({ stacks, rejected: [] })
 const RAW_IPC_MESSAGE = 'restack preview generation 41 is stale'
 const REPARENT_REFUSAL_PREFIX = 'reparent'
 const staleRefusal = () => ({
@@ -275,7 +276,7 @@ it('recovers an uncertain submission by operation ID and displays the recorded o
     steps: [{ ordinal: 0, branchName: layer.branchName, action: { kind: 'leasePush', remoteName: 'origin', layer, leaseFence: { kind: 'absent' } }, state: 'uncertain', resolution: null }],
   })
   const recovered = { ...uncertain, steps: uncertain.steps.map((step) => ({ ...step, state: 'notApplied' as const })) }
-  mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+  mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
   mockCommands.listRecoverableStackOperations.mockResolvedValueOnce(ok([uncertain])).mockResolvedValue(ok([recovered]))
   mockCommands.recoverUncertainStackSubmission.mockResolvedValue(ok(recovered))
 
@@ -291,6 +292,21 @@ it('recovers an uncertain submission by operation ID and displays the recorded o
   expect(wrapper.text()).toContain('Not applied')
 })
 
+it('shows rejected local candidates alongside a valid saved stack', async () => {
+  const stack = diamondStackFixture()
+  mockCommands.listStacksForRepository.mockResolvedValue(ok({
+    stacks: [stack],
+    rejected: [{ branchNames: ['huge/a'], reason: 'stack exceeds the node limit' }],
+  }))
+
+  const { wrapper } = panel(liveTips([stack]))
+  await flushPromises()
+
+  expect(wrapper.find('[data-stack-discovery-rejected]').exists()).toBe(true)
+  expect(wrapper.get('[data-stack-discovery-rejected]').text()).toContain('huge/a')
+  expect(wrapper.text()).toContain(stack.id)
+})
+
 it('shows a mapped error toast when a repository lease holder blocks recovery', async () => {
   const stack = diamondStackFixture()
   const layer = { branchName: 'feature/a', tipOid: NODE_A_SHA, providerBinding: null }
@@ -301,7 +317,7 @@ it('shows a mapped error toast when a repository lease holder blocks recovery', 
       action: { kind: 'leasePush', remoteName: 'origin', layer, leaseFence: { kind: 'absent' } },
       state: 'uncertain', resolution: null }],
   })
-  mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+  mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
   mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([uncertain]))
   mockCommands.recoverUncertainStackSubmission.mockResolvedValue({
     status: 'error', error: { code: 'worktree_occupied_by_agent', message: 'worktree /private/path owned by agent agent-private for task task-private' },
@@ -402,7 +418,7 @@ function stackHistoryRows(wrapper: ReturnType<typeof panel>['wrapper']) {
 
 async function appliedRestack(operation: StackOperation = stackOperationFixture()) {
   const stack = diamondStackFixture()
-  mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+  mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
   mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
   mockCommands.applyStackRestack.mockResolvedValue(ok(operation))
 
@@ -420,7 +436,7 @@ async function appliedRestack(operation: StackOperation = stackOperationFixture(
 }
 
 async function importPreviewPanel(preview: StackImportPreview) {
-  mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+  mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
   mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: string) =>
     ok(tool === GRAPHITE_TOOL ? preview : null),
   )
@@ -439,7 +455,7 @@ async function importPreviewPanel(preview: StackImportPreview) {
 describe('GcStackPanel', () => {
   it('bounds cached and rendered stack operation history', async () => {
     const stack = diamondStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const operations = Array.from({ length: STACK_OPERATION_HISTORY_LIMIT + 4 }, (_, index) =>
       stackOperationFixture({
         id: `timeline-${index}`,
@@ -470,13 +486,13 @@ describe('GcStackPanel', () => {
     const nextRepoPath = '/qa/gitvane-next'
     const nextTips = branchTipsFixture({ 'next/branch': NODE_B_SHA })
     const oldLoadResolver: {
-      current: ((result: ReturnType<typeof ok<Stack[]>>) => void) | null
+      current: ((result: ReturnType<typeof listing>) => void) | null
     } = { current: null }
-    const oldLoad = new Promise<ReturnType<typeof ok<Stack[]>>>((resolve) => {
+    const oldLoad = new Promise<ReturnType<typeof listing>>((resolve) => {
       oldLoadResolver.current = resolve
     })
     mockCommands.listStacksForRepository.mockImplementation(async (path: string) =>
-      path === repoPath ? oldLoad : ok([]),
+      path === repoPath ? oldLoad : listing([]),
     )
     const pinia = createPinia()
     seedBranches(pinia, oldTips)
@@ -490,7 +506,7 @@ describe('GcStackPanel', () => {
     useRepositoryStore(pinia).$patch({ branches: [...nextTips].map(([name, targetSha]) => makeBranch(name, targetSha)) })
     await wrapper.setProps({ repoPath: nextRepoPath })
     await flushPromises()
-    oldLoadResolver.current?.(ok([oldStack]))
+    oldLoadResolver.current?.(listing([oldStack]))
     await flushPromises()
 
     expect(checkUpstreamMerges.mock.calls.length).toBeGreaterThan(0)
@@ -501,7 +517,7 @@ describe('GcStackPanel', () => {
 
   it('loads provider projection through the stacks store', async () => {
     const stack = diamondStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel()
 
     await flushPromises()
@@ -511,14 +527,14 @@ describe('GcStackPanel', () => {
   })
 
   it('labels the stack list for assistive technology', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([diamondStackFixture()]))
     const { wrapper } = panel()
     await flushPromises()
     expect(STACK_LIST_LABEL).toBe('Stacks')
     expect(wrapper.get('[data-ui="stacks.list"]').attributes('aria-label')).toBe(STACK_LIST_LABEL)
   })
   it('explains how to find a stack when no import offer is available', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
 
     const { wrapper } = panel()
     await flushPromises()
@@ -530,7 +546,7 @@ describe('GcStackPanel', () => {
   })
 
   it('points to the visible import offer when a local stack is detected', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: string) =>
       ok(tool === GRAPHITE_TOOL ? graphiteImportPreviewFixture() : null),
     )
@@ -545,7 +561,7 @@ describe('GcStackPanel', () => {
   it('shows frozen state beside the persisted branch', async () => {
     const frozenBranch = 'feature/a'
     const candidate = diamondStackFixture({ frozenBranches: [frozenBranch] })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([candidate]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([candidate]))
     const { wrapper } = panel()
     await flushPromises()
 
@@ -575,7 +591,7 @@ describe('GcStackPanel', () => {
         status: { kind: 'refused', reason: 'alreadyApplied' },
       },
     ]
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     mockCommands.listStackRestorePoints.mockResolvedValue(ok(points))
     const { wrapper } = panel()
     await flushPromises()
@@ -596,7 +612,7 @@ describe('GcStackPanel', () => {
       writtenAtUnixMs: operation.updatedAtUnixMs,
       status: { kind: 'restorable' },
     }
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     mockCommands.listStackRestorePoints.mockResolvedValue(ok([point]))
     mockCommands.restoreStackBackup.mockResolvedValue(ok(stackBackupRestoreFixture(operation.id, ['feature/b'])))
     const { wrapper } = panel()
@@ -617,7 +633,7 @@ describe('GcStackPanel', () => {
       writtenAtUnixMs: operation.updatedAtUnixMs,
       status: { kind: 'restorable' },
     }
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     mockCommands.listStackRestorePoints.mockResolvedValue(ok([point]))
     mockCommands.restoreStackBackup.mockResolvedValue(staleCheckoutRefusal())
     mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(stackCheckoutRefreshFixture(FOREIGN_OPERATION_ID, ['feature/b'])))
@@ -643,7 +659,7 @@ describe('GcStackPanel', () => {
         status: { kind: 'refused', reason: STACK_RESTORE_POINT_CHECKOUT_STALE_UNREFRESHABLE },
       },
     ]
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     mockCommands.listStackRestorePoints.mockResolvedValue(ok(points))
     const { wrapper } = panel()
     await flushPromises()
@@ -672,7 +688,7 @@ describe('GcStackPanel', () => {
         status: { kind: 'refused', reason: 'alreadyApplied' },
       },
     ]
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     mockCommands.listStackRestorePoints.mockResolvedValue(ok(points))
     mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(stackCheckoutRefreshFixture(FOREIGN_OPERATION_ID, ['feature/b'])))
     const { wrapper } = panel()
@@ -694,7 +710,7 @@ describe('GcStackPanel', () => {
 
   it('no push or provider write before confirm', async () => {
     const stack = diamondStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack)))
     mockCommands.confirmStackSubmission.mockResolvedValue(ok(submissionReceiptFixture()))
     const { wrapper } = panel()
@@ -715,7 +731,7 @@ describe('GcStackPanel', () => {
   it('confirm submits once and renders the receipt', async () => {
     const stack = diamondStackFixture()
     const receipt = submissionReceiptFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack)))
     mockCommands.confirmStackSubmission.mockResolvedValue(ok(receipt))
     const { wrapper } = panel()
@@ -732,7 +748,7 @@ describe('GcStackPanel', () => {
 
   it('cancel clears the submission preview through the store action', async () => {
     const stack = diamondStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack)))
     const { wrapper, store } = panel()
     await flushPromises()
@@ -748,7 +764,7 @@ describe('GcStackPanel', () => {
   })
 
   it('a completed restack does not open or submit the submission preview', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([diamondStackFixture()]))
     const { wrapper } = await appliedRestack()
 
     expect(mockCommands.previewStackSubmission).not.toHaveBeenCalled()
@@ -763,7 +779,7 @@ describe('GcStackPanel', () => {
     stack.edges.push(stackEdge('feature/side', 'main', TRUNK_SHA))
     const preview = diamondPreviewAllVerdicts()
     const declaredVerdicts = Object.keys(STACK_NODE_VERDICT_LABELS)
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
     mockCommands.applyStackRestack.mockResolvedValue(ok(stackOperationFixture()))
 
@@ -830,7 +846,7 @@ describe('GcStackPanel', () => {
       stackNodePreview('feature/d', 'unchanged'),
     ])
     preview.affectedRefs = preview.affectedRefs.filter((ref) => ref.refName !== 'refs/heads/feature/a')
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
     const tips = liveTips([stack], { 'feature/a': movedTip })
 
@@ -847,7 +863,7 @@ describe('GcStackPanel', () => {
   it('gives each node row the preview verdict for its own branch, not a shared one', async () => {
     const stack = diamondStackFixture()
     const preview = diamondPreviewAllVerdicts()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
 
     const { wrapper } = panel()
@@ -931,7 +947,7 @@ describe('GcStackPanel', () => {
   it('draws the before and after graphs from the preview edges, agreeing with the node verdicts', async () => {
     const stack = diamondStackFixture()
     const preview = diamondPreviewAllVerdicts()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
 
     const { wrapper } = panel()
@@ -984,7 +1000,7 @@ describe('GcStackPanel', () => {
     const stack = diamondStackFixture()
     const pause = stackPause('feature/c')
     const paused = pausedStackOperationFixture([pause])
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
     mockCommands.applyStackRestack.mockResolvedValue(ok(paused))
     mockCommands.continueStackRestack.mockResolvedValue(ok(stackOperationFixture()))
@@ -1028,7 +1044,7 @@ describe('GcStackPanel', () => {
     const pause = stackPause(collapsedBranch)
     const paused = stackOperationFixture({ state: { kind: 'paused', pauses: [pause] }, mergeBaseCollapses: journalled })
     const continued = stackOperationFixture({ mergeBaseCollapses: journalled })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
     mockCommands.applyStackRestack.mockResolvedValue(ok(paused))
     mockCommands.continueStackRestack.mockResolvedValue(ok(continued))
@@ -1090,7 +1106,7 @@ describe('GcStackPanel', () => {
         anchorVerdict,
       })],
     })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
     mockCommands.applyStackRestack.mockResolvedValue(ok(paused))
 
@@ -1129,7 +1145,7 @@ describe('GcStackPanel', () => {
   it('offers abort while running and retries a failed abort', async () => {
     const stack = diamondStackFixture()
     const running = stackOperationFixture({ state: { kind: 'running' } })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
     mockCommands.applyStackRestack.mockResolvedValue(ok(running))
     mockCommands.abortStackRestack
@@ -1168,7 +1184,7 @@ describe('GcStackPanel', () => {
   it('offers cleanup for an aborted operation discovered after reload', async () => {
     const stack = diamondStackFixture()
     const aborted = stackOperationFixture({ state: { kind: 'aborted' } })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.listRecoverableStackOperations
       .mockResolvedValueOnce(ok([aborted]))
       .mockResolvedValue(ok([]))
@@ -1204,7 +1220,7 @@ describe('GcStackPanel', () => {
   it('offers abort for a failed restack recovery', async () => {
     const stack = diamondStackFixture()
     const failed = stackOperationFixture({ state: { kind: 'failed', detail: 'replay failed' } })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
     mockCommands.applyStackRestack.mockResolvedValue(ok(failed))
     mockCommands.abortStackRestack.mockResolvedValue(ok(stackOperationFixture({ state: { kind: 'aborted' } })))
@@ -1226,7 +1242,7 @@ describe('GcStackPanel', () => {
   it('accepts completion from a failed restack recovery action', async () => {
     const stack = diamondStackFixture()
     const failed = stackOperationFixture({ state: { kind: 'failed', detail: 'completion write failed' } })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([failed]))
     mockCommands.abortStackRestack.mockResolvedValue(ok(stackOperationFixture({ state: { kind: 'completed' } })))
 
@@ -1246,7 +1262,7 @@ describe('GcStackPanel', () => {
 
   it('renders the refusal copy for a refused apply instead of the raw IPC message', async () => {
     const stack = diamondStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
     mockCommands.applyStackRestack.mockResolvedValue(staleRefusal())
 
@@ -1537,7 +1553,7 @@ describe('GcStackPanel', () => {
   it('raises the upstream-merge banner from its own load and opens a preview without mutating anything', async () => {
     const stack = diamondStackFixture()
     const tips = liveTips([stack])
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
     mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
 
@@ -1572,7 +1588,7 @@ describe('GcStackPanel', () => {
       edges: [stackEdge('alt/a', 'main', TRUNK_SHA), stackEdge('alt/b', 'alt/a', altParentSha)],
     })
     const tips = liveTips([stackOne, stackTwo])
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stackOne, stackTwo]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stackOne, stackTwo]))
     const preview = stackPreviewFixture(stackTwo.id, [
       stackNodePreview('alt/a', 'unchanged'), stackNodePreview('alt/b', 'clean'),
     ])
@@ -1623,7 +1639,7 @@ describe('GcStackPanel', () => {
     expect(detection.kind).toBe('partiallyMerged')
     const unmatched = detection.kind === 'partiallyMerged' ? detection.unmatchedBranchCommits.length : 0
     expect(unmatched).toBeGreaterThan(0)
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.detectStackMerge.mockResolvedValue(ok(detection))
 
     const probes = stackUpstreamMergeProbes(stack, tips)
@@ -1657,7 +1673,7 @@ describe('GcStackPanel', () => {
     const persisted = { ...stack, edges: stack.edges.map((edge) => edge === probe.edge ? reparented : edge) }
     expect(stackUpstreamMergeProbes(persisted, tips)).toHaveLength(0)
     mockCommands.listStacksForRepository.mockResolvedValueOnce(ok([stack]))
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([persisted]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([persisted]))
     mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
     mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(ok(persisted))
 
@@ -1687,7 +1703,7 @@ describe('GcStackPanel', () => {
     for (const reason of reasons) {
       const stack = deletedParentStack()
       const tips = deletedParentTips(stack)
-      mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+      mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
       mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
       mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(reparentRefusal(reason))
 
@@ -1716,7 +1732,7 @@ describe('GcStackPanel', () => {
     expect(probes.length).toBeGreaterThan(2)
     expect(bannerIndex).toBeGreaterThan(0)
     expect(bannerIndex).toBeLessThan(probes.length - 1)
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.detectStackMerge.mockImplementation(async (_repoPath: string, parentTipOid: string) =>
       ok(parentTipOid === NODE_B_SHA ? mergedDetectionFixture() : { kind: 'notMerged' }))
 
@@ -1739,7 +1755,7 @@ describe('GcStackPanel', () => {
     const tips = liveTips([stack])
     const probes = stackUpstreamMergeProbes(stack, tips)
     expect(probes.length).toBeGreaterThan(1)
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.detectStackMerge.mockResolvedValue({ status: 'error' as const, error: { code: 'ipc' as const, message: 'merge probe failed' } })
 
     const { wrapper } = panel(tips)
@@ -1760,7 +1776,7 @@ describe('GcStackPanel', () => {
     const tips = liveTips([stack])
     const probes = stackUpstreamMergeProbes(stack, tips)
     expect(probes.length).toBeGreaterThan(1)
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.detectStackMerge.mockResolvedValue(ok({ kind: 'notMerged' }))
 
     const { wrapper, store } = panel(tips)
@@ -1783,7 +1799,7 @@ describe('GcStackPanel', () => {
     const stack = diamondStackFixture()
     const incomplete = stackOperationFixture({ id: 'op-incomplete', state: { kind: 'running' } })
     const recoverable = stackOperationFixture({ id: 'op-recoverable', state: { kind: 'planned' } })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([incomplete]))
     mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([recoverable]))
     mockCommands.abortStackRestack.mockResolvedValue(ok(stackOperationFixture({ state: { kind: 'aborted' } })))
@@ -1818,7 +1834,7 @@ describe('GcStackPanel', () => {
     const imported = diamondStackFixture({
       provenance: { kind: 'imported', record: { snapshot: graphiteSnapshotFixture(), importedAtUnixMs: 1_788_512_400_000 } },
     })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([imported]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([imported]))
 
     const { wrapper } = panel()
     await flushPromises()
@@ -1853,7 +1869,7 @@ describe('GcStackPanel', () => {
       provenance: { kind: 'imported' as const, record: stackImportOutcomeFixture(preview).record },
     }))
     expect(imported.length).toBeGreaterThan(0)
-    mockCommands.listStacksForRepository.mockResolvedValue(ok(imported))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing(imported))
 
     const options = wrapper.findAll('[data-stack-import-membership-option]')
     expect(options).toHaveLength(preview.membershipChoices.length * STACK_MEMBERSHIP_KEEP_OPTIONS.length)
@@ -1884,7 +1900,7 @@ describe('GcStackPanel', () => {
     mockCommands.confirmStackImport.mockResolvedValue(ok(outcome))
 
     const { wrapper } = await importPreviewPanel(preview)
-    mockCommands.listStacksForRepository.mockResolvedValue(ok(preview.stacks.map((stack) => ({
+    mockCommands.listStacksForRepository.mockResolvedValue(listing(preview.stacks.map((stack) => ({
       ...stack, provenance: { kind: 'imported' as const, record: outcome.record },
     }))))
     await wrapper.get('[data-stack-confirm-import]').trigger('click')
@@ -1925,7 +1941,7 @@ describe('GcStackPanel', () => {
     const joinBranches = stackJoinBranchNames(stack)
     expect(joinBranches.length).toBeGreaterThan(0)
     expect(joinBranches.length).toBeLessThan(stack.nodes.length)
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.getStackNavigationView.mockResolvedValue(ok(navigationView(joinBranches[0], false)))
 
     const { wrapper } = panel(liveTips([stack]))
@@ -1944,7 +1960,7 @@ describe('GcStackPanel', () => {
     const stack = diamondStackFixture()
     const joinBranches = stackJoinBranchNames(stack)
     expect(joinBranches.length).toBeGreaterThan(0)
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.getStackNavigationView.mockResolvedValue(ok(navigationView(joinBranches[0], true)))
 
     const { wrapper } = panel(liveTips([stack]))
@@ -1958,7 +1974,7 @@ describe('GcStackPanel', () => {
 
   it('surfaces a refused join navigation read without dropping the node list', async () => {
     const stack = diamondStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.getStackNavigationView.mockResolvedValue(ipcFailure())
 
     const { wrapper } = panel(liveTips([stack]))
@@ -2043,7 +2059,7 @@ describe('stack QA regressions', () => {
     const { wrapper, store } = await appliedRestack(operation)
     const first = diamondStackFixture()
     const second = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([first, second]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([first, second]))
     await store.load(repoPath)
     expect(store.stateFor(repoPath).stacks).toHaveLength(2)
     const before = wrapper.findAll('[data-stack-skipped]').map((row) => row.attributes('data-stack-skipped'))
@@ -2116,7 +2132,7 @@ describe('stack QA regressions', () => {
 
   it('NGG-912 names saved branches even after the stack has disappeared', async () => {
     const operation = stackOperationFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
     mockCommands.listStackRestorePoints.mockResolvedValue(ok([{
       operationId: operation.id, stackId: operation.stackId,
       branches: [{ branchName: 'feature/b', targetOid: NODE_B_SHA }],
@@ -2162,7 +2178,7 @@ describe('stack QA regressions', () => {
       edges: [stackEdge('t/a', 'main', TRUNK_SHA), stackEdge('t/b1', 't/a', NODE_A_SHA),
         stackEdge('t/b2', 't/a', NODE_A_SHA), stackEdge('t/c', 't/b1', NODE_A_SHA)],
     })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper } = panel()
     await flushPromises()
     const rows = stackRows(wrapper)
@@ -2176,7 +2192,7 @@ describe('stack QA regressions', () => {
 
   it('NGG-907 keeps a diamond join and its descendants under the primary parent', async () => {
     const stack = diamondStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper } = panel()
     await flushPromises()
     const rows = stackRows(wrapper)
@@ -2197,7 +2213,7 @@ describe('stack QA regressions', () => {
       nodes: [stackNode(branchName, NODE_A_SHA)],
       edges: [stackEdge(branchName, 'main', TRUNK_SHA)],
     }))
-    mockCommands.listStacksForRepository.mockResolvedValue(ok(stacks))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing(stacks))
     const { wrapper } = panel()
     await flushPromises()
     const buttons = wrapper.findAll('[data-stack-id]')
@@ -2258,7 +2274,7 @@ describe('stack QA regressions', () => {
   )
   it('NGG-933 keeps six restore points collapsed beside the graph', async () => {
     const stack = diamondStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const points = Array.from({ length: 6 }, (_, index) => ({
       operationId: `restore-${index}`, stackId: stack.id,
       branches: [{ branchName: 'feature/a', targetOid: NODE_A_SHA }],
@@ -2279,7 +2295,7 @@ describe('stack QA regressions', () => {
   })
 
   it('NGG-1663 states that there are no restore points instead of an empty heading', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([diamondStackFixture()]))
     mockCommands.listStackRestorePoints.mockResolvedValue(ok([]))
     const { wrapper } = panel()
     await flushPromises()
@@ -2289,7 +2305,7 @@ describe('stack QA regressions', () => {
   })
 
   it('NGG-1663 tracks restore point loading as one background task and renders nothing inline', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([diamondStackFixture()]))
     let resolveRead!: (value: ReturnType<typeof ok>) => void
     mockCommands.listStackRestorePoints.mockImplementation(() => new Promise((resolve) => { resolveRead = resolve }))
     const { wrapper, store, tasks } = panel()
@@ -2306,7 +2322,7 @@ describe('stack QA regressions', () => {
   })
 
   it('NGG-1663 shows no restore point note while the load has not started', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([diamondStackFixture()]))
     mockCommands.listStackRestorePoints.mockResolvedValue(ok([]))
     const { wrapper, store, tasks } = panel()
     await flushPromises()
@@ -2319,7 +2335,7 @@ describe('stack QA regressions', () => {
   })
 
   it('NGG-933 walks branch details in primary parent order', async () => {
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([diamondStackFixture()]))
     const { wrapper } = panel()
     await flushPromises()
     expect(wrapper.get('[data-stack-selected-detail]').text()).toContain('feature/a')
@@ -2347,7 +2363,7 @@ describe('stack QA regressions', () => {
 
   it('NGG-933 switches preview modes without showing competing apply actions', async () => {
     const stack = diamondStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
     mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack)))
     const { wrapper } = panel()
@@ -2369,7 +2385,7 @@ describe('stack QA regressions', () => {
 
   it('shows branch commits, parent counts, change size, and cached PR facts in its row', async () => {
     const stack = linearStackFixture({ nodes: [stackNode('feature/a', NODE_A_SHA, { providerBinding: providerBinding(17, 'main') })] })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
       branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: TRUNK_SHA, tipOid: NODE_A_SHA,
       ahead: 2, behind: 1, filesChanged: 3, additions: 10, deletions: 4,
@@ -2392,7 +2408,7 @@ describe('stack QA regressions', () => {
 
   it('explains parent movement and previews restack from the affected branch', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.reconcileStack.mockResolvedValue(ok([{ branchName: 'feature/a', outcome: { kind: 'parentMoved', movedParents: ['main'] } }]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(stackPreviewFixture(stack.id, [stackNodePreview('feature/a', 'unchanged')])))
     const { wrapper } = panel(liveTips([stack]))
@@ -2404,7 +2420,7 @@ describe('stack QA regressions', () => {
 
   it('reviews an upstream merge from the affected branch', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.reconcileStack.mockResolvedValue(ok([{
       branchName: 'feature/a', outcome: { kind: 'parentMerged', mergedParents: [] },
     }]))
@@ -2418,7 +2434,7 @@ describe('stack QA regressions', () => {
 
   it('adopts only a fast-forwarded external tip through update_stack', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.reconcileStack.mockResolvedValue(ok([{ branchName: 'feature/a', outcome: { kind: 'tipMovedExternally' } }]))
     mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
       branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: TRUNK_SHA, tipOid: NODE_B_SHA,
@@ -2438,7 +2454,7 @@ describe('stack QA regressions', () => {
 
   it('guides rewritten tips without offering adoption', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.reconcileStack.mockResolvedValue(ok([{ branchName: 'feature/a', outcome: { kind: 'tipMovedExternally' } }]))
     const { wrapper } = panel(liveTips([stack], { 'feature/a': NODE_B_SHA }))
     await flushPromises()
@@ -2448,7 +2464,7 @@ describe('stack QA regressions', () => {
 
   it('keeps branch read failures and action failures in the affected row', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
       branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA, baseOid: null, tipOid: null,
       ahead: 0, behind: 0, filesChanged: 0, additions: 0, deletions: 0,
@@ -2470,7 +2486,7 @@ describe('stack QA regressions', () => {
 
   it('opens history and branch diff from its merge base', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
       branchName: 'feature/a', parentBranch: 'main', parentTipOid: NODE_B_SHA, baseOid: TRUNK_SHA,
       tipOid: NODE_A_SHA, ahead: 1, behind: 1, filesChanged: 1, additions: 1, deletions: 0,
@@ -2487,7 +2503,7 @@ describe('stack QA regressions', () => {
 
   it('routes checkout and copy actions from the selected row', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, repository } = panel(liveTips([stack]))
     await flushPromises()
     const checkout = vi.spyOn(repository, 'checkoutBranch').mockResolvedValue(true)
@@ -2505,7 +2521,7 @@ describe('stack QA regressions', () => {
 
   it('keeps checkout failure beside its branch controls', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, repository } = panel(liveTips([stack]))
     await flushPromises()
     vi.spyOn(repository, 'checkoutBranch').mockResolvedValue(false)
@@ -2516,7 +2532,7 @@ describe('stack QA regressions', () => {
 
   it('opens the conflict resolver from the conflicted branch row', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     const { wrapper, store } = panel(liveTips([stack]))
     await flushPromises()
     store.stateFor(repoPath).operation = stackOperationFixture({ stackId: stack.id, state: { kind: 'paused', pauses: [stackPause('feature/a')] } })
@@ -2528,7 +2544,7 @@ describe('stack QA regressions', () => {
 
   it('opens a bound pull request through its matching provider account', async () => {
     const stack = linearStackFixture({ nodes: [stackNode('feature/a', NODE_A_SHA, { providerBinding: providerBinding(17, 'main') })] })
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.openChangeRequestInBrowser.mockResolvedValue(ok(null))
     const { wrapper, providers } = panel(liveTips([stack]))
     providers.accounts = [{
@@ -2548,7 +2564,7 @@ describe('stack QA regressions', () => {
 
   it('tracks one branch detail task without inline loading and offers a retry on failure', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     let resolveRead!: (value: ReturnType<typeof ipcFailure>) => void
     mockCommands.readStackBranchSummaries.mockImplementation(() => new Promise((resolve) => { resolveRead = resolve }))
     const { wrapper, tasks } = panel(liveTips([stack]))
@@ -2572,7 +2588,7 @@ describe('stack QA regressions', () => {
 
   it('tracks one branch reconciliation without inline checking copy', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     let finish!: (value: ReturnType<typeof ok>) => void
     mockCommands.reconcileStack.mockReturnValue(new Promise(resolve => { finish = resolve }))
     const { wrapper, tasks } = panel(liveTips([stack]))
@@ -2591,7 +2607,7 @@ describe('stack QA regressions', () => {
 
   it('tracks a reconciliation retry from failure through its pending request', async () => {
     const stack = linearStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
     mockCommands.reconcileStack.mockResolvedValueOnce(ipcFailure())
     const { wrapper, store, tasks } = panel(liveTips([stack]))
     await flushPromises()

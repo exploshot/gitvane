@@ -50,7 +50,7 @@ beforeEach(() => {
     providerAccountId: 'account:1', login: 'user', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null }]
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { repoPath: '/repo', localRepositoryId: 'local' } })
   commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pr-1' })
-  commands.listStacksForRepository.mockResolvedValue({ status: 'ok', data: [stack()] })
+  commands.listStacksForRepository.mockResolvedValue({ status: 'ok', data: { stacks: [stack()], rejected: [] } })
   commands.getProviderReview.mockImplementation((_repository, number: number) => Promise.resolve({ status: 'ok', data: detail(number) }))
   commands.getStackNavigationView.mockImplementation((_path, _stack, branch: string) => Promise.resolve({ status: 'ok', data: navigation(branch) }))
 })
@@ -104,13 +104,13 @@ describe('stack review navigation', () => {
       { ...binding, provider: 'gitLab' as const }]) {
       const candidate = stack()
       candidate.nodes[0].providerBinding = changed
-      commands.listStacksForRepository.mockResolvedValueOnce({ status: 'ok', data: [candidate] })
+      commands.listStacksForRepository.mockResolvedValueOnce({ status: 'ok', data: { stacks: [candidate], rejected: [] } })
       await store.discover(id)
       expect(store.records[id].choices).toHaveLength(0)
     }
     const ambiguous = stack()
     ambiguous.nodes.push({ ...ambiguous.nodes[0] })
-    commands.listStacksForRepository.mockResolvedValueOnce({ status: 'ok', data: [ambiguous] })
+    commands.listStacksForRepository.mockResolvedValueOnce({ status: 'ok', data: { stacks: [ambiguous], rejected: [] } })
     await store.discover(id)
     expect(store.records[id].choices).toHaveLength(0)
     expect(commands.listStacksForRepository).toHaveBeenCalled()

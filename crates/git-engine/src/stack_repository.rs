@@ -32,6 +32,7 @@ const ORIGIN_HEAD_REF: &str = "refs/remotes/origin/HEAD";
 const ORIGIN_BRANCH_REF_PREFIX: &str = "refs/remotes/origin/";
 const HEAD_REF: &str = "HEAD";
 const COMMON_TRUNK_BRANCHES: [&str; 2] = ["main", "master"];
+const DEFAULT_BRANCH_CONFIG: &str = "init.defaultBranch";
 const STACK_ID_FIELD_SEPARATOR: [u8; 1] = [0];
 const OPERATION: &str = "stack_repository";
 const WALK_BOUND_REASON: &str = "stack ancestry walk bound is outside the supported range";
@@ -163,6 +164,13 @@ impl StackRepository {
         };
         if origin_head.is_some() {
             return Ok(origin_head);
+        }
+        let config = self.repository.config().map_err(|error| git_err(OPERATION, error))?;
+        match config.get_string(DEFAULT_BRANCH_CONFIG) {
+            Ok(branch) if local_tips.contains_key(&branch) => return Ok(Some(branch)),
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(OPERATION, error)),
         }
         for branch in COMMON_TRUNK_BRANCHES {
             if local_tips.contains_key(branch) {

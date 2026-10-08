@@ -445,7 +445,7 @@ pub enum StackCommand {
 #[derive(serde::Serialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase")]
 enum StackResult {
-    List(Vec<Stack>),
+    List { stacks: Vec<Stack>, rejected: Vec<shared_types::StackDiscoveryRejection> },
     Discover { stacks: Vec<Stack>, rejected: Vec<DiscoveryRejection> },
     Show(Stack),
     Create(Stack),
@@ -667,10 +667,13 @@ async fn open_store() -> Result<Arc<store::SqlStore>, Failure> {
 async fn list(local: &Local) -> Result<Output, Failure> {
     let identity = identity_path(local)?;
     let store = open_store().await?;
-    let stacks =
+    let listing =
         stack_commands::list_stacks_for_repository_impl(&STACK_SERVICES, &store, identity).await?;
-    let text = views::stack::list(&stacks);
-    let result = StackResult::List(stacks);
+    let mut text = views::stack::list(&listing.stacks);
+    if !listing.rejected.is_empty() {
+        text.push_str(&views::stack::list_rejections(&listing.rejected));
+    }
+    let result = StackResult::List { stacks: listing.stacks, rejected: listing.rejected };
     Output::new(LIST_COMMAND, &result, text)
 }
 

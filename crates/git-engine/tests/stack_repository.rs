@@ -212,6 +212,28 @@ fn automatic_local_discovery_orders_three_branches_and_excludes_a_sibling() {
 }
 
 #[test]
+fn automatic_local_discovery_uses_configured_develop_without_origin_head() {
+    const DEVELOP: &str = "develop";
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let root = commit_on(&repo, &[], "root");
+    set_branch(&repo, DEVELOP, root);
+    let first = branch_commit(&repo, BRANCH_A, &[root]);
+    branch_commit(&repo, BRANCH_B, &[first]);
+    repo.set_head(&format!("{REF_PREFIX}{BRANCH_B}")).unwrap();
+    repo.config().unwrap().set_str("init.defaultBranch", DEVELOP).unwrap();
+    assert!(repo.find_reference("refs/remotes/origin/HEAD").is_err());
+
+    let repository =
+        StackRepository::open(directory.path().to_str().unwrap(), STACK_ANCESTRY_MAX_COMMITS)
+            .unwrap();
+    let discovery = repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap();
+    let stack = only_stack(discovery);
+    assert_eq!(stack.stack().trunk_branch, DEVELOP);
+    assert_eq!(stack.stack().nodes.len(), 2);
+}
+
+#[test]
 fn fan_out_is_discovered_with_both_children_on_the_shared_parent() {
     let fixture = BareRemoteFixture::new("stack-fan-out");
     let repo = &fixture.local;

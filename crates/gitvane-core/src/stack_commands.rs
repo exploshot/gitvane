@@ -8,11 +8,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use shared_errors::Error;
 use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchPullRequest, StackBranchSummary,
-    StackCheckoutRefresh, StackEdge, StackId, StackImportOutcome, StackImportPreview,
-    StackMembershipChoice, StackMergeDetection, StackMergeProviderHint, StackNavigationView,
-    StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
-    StackPreview, StackProviderProjection, StackReconciliation, StackRestorePoint,
-    StackRestorePointRefusal, StackRestorePointStatus, StackStepAction, StackStepState,
+    StackCheckoutRefresh, StackDiscoveryRejection, StackEdge, StackId, StackImportOutcome,
+    StackImportPreview, StackListing, StackMembershipChoice, StackMergeDetection,
+    StackMergeProviderHint, StackNavigationView, StackOperation, StackOperationId,
+    StackOperationKind, StackOperationState, StackOperationStep, StackPreview,
+    StackProviderProjection, StackReconciliation, StackRestorePoint, StackRestorePointRefusal,
+    StackRestorePointStatus, StackStepAction, StackStepState,
 };
 
 pub async fn mark_dropped_entity_change_reviewed_impl(
@@ -172,6 +173,8 @@ const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored t
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LIST_STACKS_COMMAND: &str = "list_stacks_for_repository";
 const STACK_DISCOVERY_TASK_FAILED: &str = "local stack discovery did not complete";
+const STACK_DISCOVERY_OVERLAP: &str =
+    "discovered branches overlap stacks that cannot be extended automatically";
 const GET_STACK_COMMAND: &str = "get_stack";
 const PREVIEW_STACK_RESTACK_COMMAND: &str = "preview_stack_restack";
 const APPLY_STACK_RESTACK_COMMAND: &str = "apply_stack_restack";
@@ -1733,7 +1736,7 @@ pub async fn list_stacks_for_repository_impl(
     services: &StackServices,
     store: &store::SqlStore,
     identity_path: PathBuf,
-) -> shared_errors::Result<Vec<Stack>> {
+) -> shared_errors::Result<StackListing> {
     let repository_identity = path_to_utf8_owned(&identity_path)?;
     let records = store.list_stacks_for_repository(repository_identity.clone()).await?;
     let mut stacks = Vec::with_capacity(records.len());
@@ -1762,17 +1765,121 @@ pub async fn list_stacks_for_repository_impl(
     })
     .await
     .map_err(|error| Error::Ipc { detail: format!("{STACK_DISCOVERY_TASK_FAILED}: {error}") })??;
-    if let Some(rejected) = discovery.rejected.into_iter().next() {
-        return Err(Error::Stack { reason: rejected.reason });
-    }
-    let represented: BTreeSet<String> = stacks
-        .iter()
-        .flat_map(|stack| stack.nodes.iter().map(|node| node.branch_name.clone()))
+    let mut rejected: Vec<StackDiscoveryRejection> = discovery
+        .rejected
+        .into_iter()
+        .map(|candidate| StackDiscoveryRejection {
+            branch_names: candidate.branch_names,
+            reason: candidate.reason.to_string(),
+        })
         .collect();
-    stacks.extend(discovery.stacks.into_iter().map(|validated| validated.stack().clone()).filter(
-        |stack| stack.nodes.iter().all(|node| !represented.contains(node.branch_name.as_str())),
-    ));
-    Ok(stacks)
+    for validated in discovery.stacks {
+        let discovered = validated.stack();
+        let owners: Vec<usize> = stacks
+            .iter()
+            .enumerate()
+            .filter(|(_, saved)| {
+                saved.nodes.iter().any(|node| {
+                    discovered
+                        .nodes
+                        .iter()
+                        .any(|candidate| candidate.branch_name == node.branch_name)
+                })
+            })
+            .map(|(index, _)| index)
+            .collect();
+        match owners.as_slice() {
+            [] => {
+                let timestamp = now_unix_ms()?;
+                let record = stack_to_stored(services, discovered, timestamp, timestamp)?;
+                if store.create_stack(record, None).await? {
+                    stacks.push(discovered.clone());
+                } else {
+                    stacks.push(
+                        get_stack_impl(
+                            services,
+                            store,
+                            identity_path.clone(),
+                            discovered.id.as_str().to_string(),
+                        )
+                        .await?,
+                    );
+                }
+            }
+            [index]
+                if matches!(
+                    &stacks[*index].provenance,
+                    shared_types::StackProvenance::Native {}
+                ) && stacks[*index].trunk_branch == discovered.trunk_branch =>
+            {
+                let saved = &stacks[*index];
+                let represented: BTreeSet<&str> =
+                    saved.nodes.iter().map(|node| node.branch_name.as_str()).collect();
+                let mut expanded = saved.clone();
+                expanded.nodes.extend(
+                    discovered
+                        .nodes
+                        .iter()
+                        .filter(|node| !represented.contains(node.branch_name.as_str()))
+                        .cloned(),
+                );
+                expanded.edges.extend(
+                    discovered
+                        .edges
+                        .iter()
+                        .filter(|edge| !represented.contains(edge.child_branch.as_str()))
+                        .cloned(),
+                );
+                if expanded.nodes.len() == saved.nodes.len() {
+                    continue;
+                }
+                let repository = git_engine::StackRepository::open(
+                    &repository_identity,
+                    git_engine::STACK_ANCESTRY_MAX_COMMITS,
+                )?;
+                match git_engine::validate_stack(&expanded, &repository) {
+                    Ok(_) => {
+                        let existing = store
+                            .load_stack(saved.id.as_str().to_string(), repository_identity.clone())
+                            .await?
+                            .ok_or_else(|| Error::RecordNotFound {
+                                table: store::STACK_TABLE,
+                                detail: format!(
+                                    "{LIST_STACKS_COMMAND}: {STACK_RECORD_VANISHED}: {}",
+                                    saved.id.as_str()
+                                ),
+                            })?;
+                        let record = stack_to_stored(
+                            services,
+                            &expanded,
+                            existing.created_at_unix_ms,
+                            now_unix_ms()?,
+                        )?;
+                        store.write_stack(record).await?;
+                        stacks[*index] = expanded;
+                    }
+                    Err(Error::Stack { reason }) => rejected.push(StackDiscoveryRejection {
+                        branch_names: discovered
+                            .nodes
+                            .iter()
+                            .map(|node| node.branch_name.clone())
+                            .collect(),
+                        reason: reason.to_string(),
+                    }),
+                    Err(other) => return Err(other),
+                }
+            }
+            _ => rejected.push(StackDiscoveryRejection {
+                branch_names: discovered
+                    .nodes
+                    .iter()
+                    .map(|node| node.branch_name.clone())
+                    .collect(),
+                reason: STACK_DISCOVERY_OVERLAP.to_string(),
+            }),
+        }
+    }
+    Ok(StackListing { stacks, rejected })
 }
 
 pub async fn get_stack_impl(

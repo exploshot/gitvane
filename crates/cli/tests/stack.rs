@@ -242,7 +242,7 @@ fn list_on_a_fresh_repository_is_empty() {
     let (exit, reply) = json_data(data_dir.path(), &fixture.path, &["stack", "list"]);
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "stack.list", "list");
-    let stacks = reply["result"]["data"].as_array().unwrap();
+    let stacks = reply["result"]["data"]["stacks"].as_array().unwrap();
     assert_eq!(stacks.len(), 0, "expected 0 stacks on a fresh repository, found {}", stacks.len());
 }
 
@@ -280,13 +280,19 @@ fn list_and_explicit_discovery_agree_on_a_plain_local_chain() {
     let (list_exit, listing) = json_data(data_dir.path(), &fixture.path, &["stack", "list"]);
     assert_eq!(list_exit, 0, "{listing}");
     assert_success(&listing, "stack.list", "list");
-    let stacks = listing["result"]["data"].as_array().unwrap();
+    let stacks = listing["result"]["data"]["stacks"].as_array().unwrap();
     assert_eq!(stacks.len(), 1, "expected one local stack, found {}", stacks.len());
     let nodes = stacks[0]["nodes"].as_array().unwrap();
     assert_eq!(nodes.len(), LOCAL_CHAIN_BRANCHES.len());
     let names: Vec<&str> = nodes.iter().map(|node| node["branchName"].as_str().unwrap()).collect();
     assert_eq!(names, LOCAL_CHAIN_BRANCHES);
     assert!(nodes.iter().all(|node| node["branchName"] != UNRELATED_LOCAL_BRANCH));
+    let listed_id = stacks[0]["id"].as_str().unwrap();
+    let (show_exit, shown) =
+        json_data(data_dir.path(), &fixture.path, &["stack", "show", listed_id]);
+    assert_eq!(show_exit, 0, "{shown}");
+    assert_success(&shown, "stack.show", "show");
+    assert_eq!(shown["result"]["data"]["id"], listed_id);
 
     let (discover_exit, discovery) = json_data(
         data_dir.path(),
@@ -324,7 +330,7 @@ fn create_then_list_returns_exactly_one_stack() {
         json_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "stack.list", "list");
-    let stacks = reply["result"]["data"].as_array().unwrap();
+    let stacks = reply["result"]["data"]["stacks"].as_array().unwrap();
     assert_eq!(stacks.len(), 1, "expected exactly 1 stack after create, found {}", stacks.len());
     assert_eq!(stacks[0]["id"], stacked.stack_id);
     assert_eq!(stacks[0]["trunkBranch"], stacked.trunk_branch);
@@ -492,7 +498,7 @@ fn delete_removes_the_stack_from_subsequent_listings() {
     let (exit, list_reply) =
         json_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
     assert_eq!(exit, 0, "{list_reply}");
-    let stacks = list_reply["result"]["data"].as_array().unwrap();
+    let stacks = list_reply["result"]["data"]["stacks"].as_array().unwrap();
     assert_eq!(stacks.len(), 0, "expected 0 stacks after delete, found {}", stacks.len());
 }
 
@@ -786,7 +792,7 @@ async fn continue_resolved_conflict_updates_stack_show_and_list_to_the_git_ref()
         json_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
     assert_eq!(list_exit, 0, "{list_reply}");
     assert_success(&list_reply, "stack.list", "list");
-    let listed_stacks = list_reply["result"]["data"].as_array().unwrap();
+    let listed_stacks = list_reply["result"]["data"]["stacks"].as_array().unwrap();
     assert_eq!(listed_stacks.len(), 1, "expected one stack: {listed_stacks:?}");
     let listed_nodes = listed_stacks[0]["nodes"].as_array().unwrap();
     assert_eq!(listed_nodes.len(), 1, "expected one listed node: {listed_nodes:?}");
@@ -1366,7 +1372,7 @@ fn every_stack_mutation_is_refused_as_busy_under_a_held_lease() {
     let (exit, listed) =
         json_data(stacked.data_dir.path(), &stacked.fixture.path, &[STACK_SUBCOMMAND, "list"]);
     assert_eq!(exit, 0, "{listed}");
-    assert_eq!(listed["result"]["data"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["result"]["data"]["stacks"].as_array().unwrap().len(), 1);
     assert_success(&close_and_wait(held), "lease.release", "lease");
 
     let (exit, deleted) = json_data(

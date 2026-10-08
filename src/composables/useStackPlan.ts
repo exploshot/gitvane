@@ -108,6 +108,17 @@ export function isStackList(value: unknown): value is Stack[] {
   return Array.isArray(value) && value.every(isStack)
 }
 
+export interface StackListingPayload {
+  stacks: Stack[]
+  rejected: { branchNames: string[]; reason: string }[]
+}
+
+export function isStackListingPayload(value: unknown): value is StackListingPayload {
+  return record(value) && isStackList(value.stacks) && Array.isArray(value.rejected) &&
+    value.rejected.every((candidate) => record(candidate) && Array.isArray(candidate.branchNames) &&
+      candidate.branchNames.every((name) => typeof name === 'string') && typeof candidate.reason === 'string')
+}
+
 const STACK_NODE_PREVIEW_VERDICTS: readonly StackNodePreviewVerdict[] = [
   'unchanged', 'clean', 'autoResolved', 'needsResolution', 'joinTreeDiverged', 'blockedByUpstreamConflict',
 ]

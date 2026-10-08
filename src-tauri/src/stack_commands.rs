@@ -15,10 +15,10 @@ use shared_types::DroppedEntityChange;
 use shared_types::{
     ConfirmStackSubmissionRequest, ForeignStackTool, JobId, Stack, StackBackupRestore,
     StackBranchSummary, StackCheckoutRefresh, StackEdge, StackImportOutcome, StackImportPreview,
-    StackMembershipChoice, StackMergeDetection, StackMergeProviderHint, StackNavigationView,
-    StackOperation, StackPreview, StackProviderProjection, StackReconciliation, StackRestorePoint,
-    StackSubmissionPreview, StackSubmissionPreviewRequest, StackSubmissionReceipt,
-    WorktreeOverlapReport,
+    StackListing, StackMembershipChoice, StackMergeDetection, StackMergeProviderHint,
+    StackNavigationView, StackOperation, StackPreview, StackProviderProjection,
+    StackReconciliation, StackRestorePoint, StackSubmissionPreview, StackSubmissionPreviewRequest,
+    StackSubmissionReceipt, WorktreeOverlapReport,
 };
 use tauri::State;
 
@@ -107,7 +107,7 @@ fn stack_read_error(error: Error) -> IpcError {
 pub async fn list_stacks_for_repository_impl(
     store: &store::SqlStore,
     repo_path: String,
-) -> Result<Vec<Stack>, IpcError> {
+) -> Result<StackListing, IpcError> {
     list_stacks_with_identity(store, repo_path, GitOperationKind::Read)
         .await
         .map(|(_, stacks)| stacks)
@@ -117,7 +117,7 @@ async fn list_stacks_with_identity(
     store: &store::SqlStore,
     repo_path: String,
     kind: GitOperationKind,
-) -> Result<(PathBuf, Vec<Stack>), IpcError> {
+) -> Result<(PathBuf, StackListing), IpcError> {
     let identity_path = dispatch::run_repository_identity_operation(
         repo_path,
         kind,
@@ -712,7 +712,7 @@ pub async fn reparent_stack_onto_merged_upstream_impl(
 pub async fn list_stacks_for_repository(
     repo_path: String,
     store: State<'_, Arc<store::SqlStore>>,
-) -> Result<Vec<Stack>, IpcError> {
+) -> Result<StackListing, IpcError> {
     let identity = dispatch::run_repository_identity_operation(
         repo_path,
         GitOperationKind::Read,
@@ -735,7 +735,7 @@ pub async fn get_worktree_overlaps(
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<WorktreeOverlapReport, IpcError> {
     let pending = overlap_coordinator().begin(&repo_path).map_err(IpcError::from)?;
-    let (identity, stacks) = list_stacks_with_identity(
+    let (identity, listing) = list_stacks_with_identity(
         store.inner(),
         repo_path.clone(),
         GitOperationKind::BackgroundRead,
@@ -746,7 +746,7 @@ pub async fn get_worktree_overlaps(
     let path = repo_path.clone();
     dispatch::run_repository_operation(repo_path, GitOperationKind::BackgroundRead, move || {
         let worktrees = git_engine::list_worktrees(&path)?;
-        request.assess(&path, &worktrees, &stacks)
+        request.assess(&path, &worktrees, &listing.stacks)
     })
     .await
 }
@@ -756,7 +756,7 @@ pub async fn evaluate_worktree_overlaps(
     store: Arc<store::SqlStore>,
 ) -> Result<WorktreeOverlapReport, IpcError> {
     let pending = overlap_coordinator().begin(&repo_path).map_err(IpcError::from)?;
-    let (identity, stacks) = list_stacks_with_identity(
+    let (identity, listing) = list_stacks_with_identity(
         store.as_ref(),
         repo_path.clone(),
         GitOperationKind::BackgroundRead,
@@ -772,7 +772,7 @@ pub async fn evaluate_worktree_overlaps(
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: OVERLAP_PATH_NOT_UTF8.to_owned() })?;
             let worktrees = git_engine::list_worktrees(path)?;
-            request.assess(path, &worktrees, &stacks)
+            request.assess(path, &worktrees, &listing.stacks)
         },
     )
     .await

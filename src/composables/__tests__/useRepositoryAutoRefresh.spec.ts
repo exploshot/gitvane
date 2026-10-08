@@ -43,7 +43,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   getToken.mockReset().mockResolvedValue({ status: 'ok', data: TOKEN_A })
   stackRevision.mockReset().mockResolvedValue({ status: 'ok', data: 0 })
-  listStacks.mockReset().mockResolvedValue({ status: 'ok', data: [] })
+  listStacks.mockReset().mockResolvedValue({ status: 'ok', data: { stacks: [], rejected: [] } })
   reconcileStack.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   clearGraphSeedFilters()
   watchInstances.clear()
@@ -71,7 +71,7 @@ function watchFor(tabId: string): WatchInstance {
 describe('automatic repository refresh', () => {
   it('reloads the stack list and reconciliation after a repository watch invalidation', async () => {
     const stack = linearStackFixture()
-    listStacks.mockResolvedValue({ status: 'ok', data: [stack] })
+    listStacks.mockResolvedValue({ status: 'ok', data: { stacks: [stack], rejected: [] } })
     reconcileStack.mockResolvedValue({
       status: 'ok', data: stack.nodes.map(node => ({ branchName: node.branchName, outcome: { kind: 'inSync' } })),
     })
@@ -102,7 +102,7 @@ describe('automatic repository refresh', () => {
     await flushPromises()
     expect(listStacks).toHaveBeenCalledOnce()
     watchFor(tabId).invalidate()
-    release({ status: 'ok', data: [] })
+    release({ status: 'ok', data: { stacks: [], rejected: [] } })
     await flushPromises()
 
     expect(listStacks).toHaveBeenCalledOnce()

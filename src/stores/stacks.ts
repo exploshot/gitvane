@@ -13,7 +13,7 @@ import {
   isStackRestorePointList,
   isStackCheckoutRefresh,
   isStackImportPreview,
-  isStackList,
+  isStackListingPayload,
   isStackReconciliation,
   isStackMergeDetection,
   isStackNavigationView,
@@ -28,6 +28,7 @@ import {
 import type {
   ForeignStackDetection,
   ForeignStackProbeResult,
+  StackListingPayload,
   StackForeignStackSource,
   StackUpstreamMergeProbe,
 } from '@/composables/useStackPlan'
@@ -95,6 +96,7 @@ interface StackRepoState {
   overlapError: IpcError | null
   loadState: StackLoadState
   stacks: Stack[]
+  discoveryRejected: StackListingPayload['rejected']
   loadError: IpcError | null
   reconciliationByStack: Record<string, StackReconciliation[]>
   reconciliationErrors: Record<string, IpcError>
@@ -175,7 +177,7 @@ interface StackRepoState {
 function initialRepoState(): StackRepoState {
   return {
     overlapReport: null, overlapError: null,
-    loadState: 'idle', stacks: [], loadError: null, selectedStackId: null,
+    loadState: 'idle', stacks: [], discoveryRejected: [], loadError: null, selectedStackId: null,
     reconciliationByStack: {}, reconciliationErrors: {}, reconciliationPending: {},
     branchSummaryState: 'idle', branchSummaries: [], branchSummaryError: null,
     branchActionErrors: {}, branchActionBusy: null, lastRefreshedAt: null,
@@ -639,20 +641,31 @@ export const useStacksStore = defineStore('stacks', {
         if (result.status === 'error') {
           state.loadError = result.error
           state.loadState = 'error'
+          state.stacks = []
+          state.discoveryRejected = []
+          this.selectStack(repoPath, null)
           return
         }
-        if (!isStackList(result.data)) {
+        const listing: unknown = result.data
+        if (!isStackListingPayload(listing)) {
           state.loadError = malformedPayloadError()
           state.loadState = 'error'
+          state.stacks = []
+          state.discoveryRejected = []
+          this.selectStack(repoPath, null)
           return
         }
-        state.stacks = result.data
+        state.stacks = listing.stacks
+        state.discoveryRejected = listing.rejected
         state.loadState = 'ready'
-        if (!result.data.some((stack) => stack.id === state.selectedStackId)) this.selectStack(repoPath, result.data[0]?.id ?? null)
+        if (!listing.stacks.some((stack) => stack.id === state.selectedStackId)) this.selectStack(repoPath, listing.stacks[0]?.id ?? null)
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== generation) return
         state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.loadState = 'error'
+        state.stacks = []
+        state.discoveryRejected = []
+        this.selectStack(repoPath, null)
       }
     },
     async reload(repoPath: string, revision?: number): Promise<void> {

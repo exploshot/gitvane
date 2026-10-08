@@ -603,6 +603,12 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
           <p v-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
             {{ errorMessage(state.loadError) ?? STACK_COPY.loadFailed }}
           </p>
+          <div v-if="state.loadState === 'ready' && state.discoveryRejected.length > 0" role="status" data-stack-discovery-rejected>
+            <p>{{ STACK_COPY.discoveryRejected }}</p>
+            <ul><li v-for="(candidate, index) in state.discoveryRejected" :key="index">
+              {{ candidate.branchNames.join(', ') }}: {{ candidate.reason }}
+            </li></ul>
+          </div>
           <GcEmptyState
             v-else-if="state.loadState !== 'loading' && state.stacks.length === 0" icon="branch"
             :line="state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty"

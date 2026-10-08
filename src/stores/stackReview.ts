@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
-import { isStackList, isStackNavigationView } from '@/composables/useStackPlan'
+import { isStackListingPayload, isStackNavigationView } from '@/composables/useStackPlan'
 import { reportReviewRepositoryGrantRecoveries } from '@/composables/reportReviewRepositoryGrantRecoveries'
 import { STACK_REVIEW_COPY as copy } from '@/constants/stackReview'
 import { useProvidersStore } from '@/stores/providers'
@@ -68,9 +68,10 @@ export const useStackReviewStore = defineStore('stackReview', {
         const listing = await commands.listStacksForRepository(resolution.data.repoPath)
         if (!current()) return
         if (listing.status === 'error') throw new Error(listing.error.message)
-        if (!isStackList(listing.data)) throw new Error(copy.invalid)
+        const payload: unknown = listing.data
+        if (!isStackListingPayload(payload)) throw new Error(copy.invalid)
         state.repoPath = resolution.data.repoPath
-        state.choices = listing.data.filter(stack => currentNode(stack, id) !== null)
+        state.choices = payload.stacks.filter(stack => currentNode(stack, id) !== null)
       } catch (error) { if (current()) state.error = errorMessage(error, copy.failed) }
       finally { if (current()) state.busy = false }
     },

@@ -21,8 +21,9 @@ use gitvane_core::provider_adapter::Adapter;
 use gitvane_core::review_drafts::{
     AnchorReconciliationPlan, apply_review_draft_anchors, confirm_review_draft_submission_impl,
     delete_draft_comment_impl, discard_review_draft_impl, plan_review_draft_anchors,
-    reopen_unconfirmed_review_draft_impl, save_review_draft_impl, submit_review_draft_impl,
-    submit_review_draft_within, validate_review_draft_anchor_resolutions,
+    reconcile_review_draft_submission_impl, reopen_unconfirmed_review_draft_impl,
+    save_review_draft_impl, submit_review_draft_impl, submit_review_draft_within,
+    validate_review_draft_anchor_resolutions,
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
@@ -30,7 +31,8 @@ use providers::transport::diagnostics::ConnectionFailure;
 use providers::transport::{ApiClient, origin::InstanceOrigin};
 use providers::transport::{HttpResponse, ResponseFuture, TransportFault, TransportResult};
 use shared_types::review_draft_ipc::{
-    AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto, ReviewDraftVerdictDto,
+    AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
+    ReconcileReviewDraftSubmissionOutcome, ReviewDraftReconciliationStatus, ReviewDraftVerdictDto,
     SaveReviewDraftRequest, SubmitReviewDraftRequest,
 };
 use store::{RecordId, SqlStore};
@@ -41,6 +43,8 @@ const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const CREATED: &str = "2026-09-06T12:00:00Z";
 const TWO_COMMENTS: usize = 2;
+const PARTIAL_SUBMIT_REQUESTS: usize = 9;
+const RECONCILING_USERNAME: &str = "reviewer";
 const THREE_COMMENTS: usize = 3;
 const EXPECTED_FIRST_SUBMIT_PROVIDER_CALLS: usize = 4;
 const MISMATCHED_PULL_REQUEST_NUMBER: u64 = 999;
@@ -1057,52 +1061,86 @@ async fn a_hard_github_failure_reverts_the_draft_to_drafting() {
     assert_eq!(stored.state, store::ReviewDraftState::Drafting);
 }
 
-#[tokio::test]
-async fn partially_submitted_gitlab_review_stays_unconfirmed_and_blocks_retry() {
-    let (_directory, sql, ids) = seeded_gitlab_store().await;
-    let draft_id = fresh_id();
-    let sent = draft_dto(
-        &draft_id,
-        &ids,
-        HEAD,
-        ReviewDraftVerdictDto::Commented,
-        vec![
-            comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 7, HEAD),
-            comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::Old, 5, HEAD),
-        ],
-    );
-    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
-
-    let scope = gitlab_scope();
-    let merge_request = json!({"id":900,"iid":7,"title":"Review","description":"body",
+fn gitlab_merge_request() -> Value {
+    json!({"id":900,"iid":7,"title":"Review","description":"body",
         "state":"opened","draft":false,"author":{"username":"author"},
         "source_project_id":99,"target_project_id":42,"source_branch":"topic",
         "target_branch":"main","sha":HEAD,
         "diff_refs":{"head_sha":HEAD,"base_sha":BASE,"start_sha":BASE},
         "web_url":"https://gitlab.com/group/project/-/merge_requests/7",
-        "created_at":CREATED,"updated_at":CREATED});
-    let discussion = json!({"id":"discussion","notes":[{"id":1,
-        "author":{"username":"reviewer"},"body":"note","created_at":CREATED,
+        "created_at":CREATED,"updated_at":CREATED})
+}
+
+fn gitlab_source_branch() -> Value {
+    json!({"name":"topic","commit":{"id":HEAD}})
+}
+
+fn gitlab_discussion() -> Value {
+    json!({"id":"discussion","notes":[{"id":1,
+        "author":{"username":RECONCILING_USERNAME},"body":"note","created_at":CREATED,
         "resolvable":true,"resolved":false,
         "position":{"position_type":"text","head_sha":HEAD,"base_sha":BASE,
             "start_sha":BASE,"new_path":"src/main.rs","old_path":"src/main.rs",
-            "new_line":7}}]});
-    let transport = ScriptedTransport::new(vec![
-        response(merge_request.clone()),
+            "new_line":7}}]})
+}
+
+fn gitlab_user() -> Value {
+    json!({"id":12345,"username":RECONCILING_USERNAME})
+}
+
+fn bad_request() -> TransportResult {
+    Ok(HttpResponse {
+        status: StatusCode::BAD_REQUEST,
+        headers: HeaderMap::new(),
+        body: serde_json::to_vec(&json!({"message":"approval rejected"})).unwrap(),
+    })
+}
+
+fn no_content() -> TransportResult {
+    Ok(HttpResponse { status: StatusCode::NO_CONTENT, headers: HeaderMap::new(), body: Vec::new() })
+}
+
+struct PartialGitlabFixture {
+    _directory: tempfile::TempDir,
+    _provider_dir: tempfile::TempDir,
+    sql: Arc<SqlStore>,
+    service: ProviderService,
+    transport: Arc<ScriptedTransport>,
+    request: SubmitReviewDraftRequest,
+}
+
+async fn partially_submitted_gitlab_draft(
+    reconcile_replies: Vec<TransportResult>,
+) -> PartialGitlabFixture {
+    let (directory, sql, ids) = seeded_gitlab_store().await;
+    let draft_id = fresh_id();
+    let mut sent = draft_dto(
+        &draft_id,
+        &ids,
+        HEAD,
+        ReviewDraftVerdictDto::Approved,
+        vec![comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 7, HEAD)],
+    );
+    sent.body = String::new();
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+    let scope = gitlab_scope();
+    let mut replies = vec![
+        response(gitlab_merge_request()),
+        response(gitlab_source_branch()),
         response(json!([{"new_path":"src/main.rs","old_path":"src/main.rs",
             "renamed_file":false,"new_file":false,"deleted_file":false}])),
-        response(merge_request.clone()),
-        response(discussion),
-        response(merge_request),
-        Ok(HttpResponse {
-            status: StatusCode::BAD_REQUEST,
-            headers: HeaderMap::new(),
-            body: serde_json::to_vec(&json!({"message":"invalid position"})).unwrap(),
-        }),
-    ]);
+        response(json!([])),
+        response(json!({"id":11})),
+        response(gitlab_merge_request()),
+        response(gitlab_source_branch()),
+        no_content(),
+        bad_request(),
+    ];
+    replies.extend(reconcile_replies);
+    let transport = ScriptedTransport::new(replies);
     let adapter =
         Adapter::GitLab(GitlabAdapter::new(fixture_client(&scope, transport.clone())).unwrap());
-    let (_provider_dir, service) =
+    let (provider_dir, service) =
         service_with_connection(&scope, adapter, ProviderKind::GitLab, ProviderDeployment::Cloud)
             .await;
     let request = SubmitReviewDraftRequest {
@@ -1110,28 +1148,138 @@ async fn partially_submitted_gitlab_review_stays_unconfirmed_and_blocks_retry() 
         repository: provider_repository(scope.id()),
         number: 7,
     };
-    let receipt =
-        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
-            .await
-            .unwrap();
-    assert!(!receipt.confirmed);
-    assert!(receipt.detail.contains("partially submitted"));
-    assert_eq!(transport.requests.lock().unwrap().len(), 6);
+    let result =
+        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request.clone())
+            .await;
+    assert!(
+        matches!(&result, Err(shared_errors::Error::ReviewPartiallySubmitted { .. })),
+        "{result:?}"
+    );
+    assert_eq!(transport.requests.lock().unwrap().len(), PARTIAL_SUBMIT_REQUESTS);
+    PartialGitlabFixture {
+        _directory: directory,
+        _provider_dir: provider_dir,
+        sql,
+        service,
+        transport,
+        request,
+    }
+}
 
-    let stored =
-        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
-    assert_eq!(stored.state, store::ReviewDraftState::Unconfirmed);
-    let retry = SubmitReviewDraftRequest {
-        review_draft_id: returned.id.clone(),
+impl PartialGitlabFixture {
+    async fn state(&self) -> store::ReviewDraftState {
+        stored_state(&self.sql, &self.request.review_draft_id).await
+    }
+
+    async fn reconcile(&self) -> ReconcileReviewDraftSubmissionOutcome {
+        reconcile_review_draft_submission_impl(
+            &self.sql,
+            &self.service,
+            &TestClock::new(BASE_TIMESTAMP),
+            self.request.clone(),
+        )
+        .await
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn partially_submitted_gitlab_review_is_a_typed_error_and_stays_unconfirmed() {
+    let fixture = partially_submitted_gitlab_draft(Vec::new()).await;
+    assert_eq!(fixture.state().await, store::ReviewDraftState::Unconfirmed);
+    let retry = submit_review_draft_impl(
+        &fixture.sql,
+        &fixture.service,
+        &TestClock::new(BASE_TIMESTAMP),
+        fixture.request.clone(),
+    )
+    .await;
+    assert!(retry.is_err());
+    assert_eq!(fixture.transport.requests.lock().unwrap().len(), PARTIAL_SUBMIT_REQUESTS);
+    assert_eq!(fixture.state().await, store::ReviewDraftState::Unconfirmed);
+}
+
+#[tokio::test]
+async fn reconciling_a_review_with_the_approval_missing_stays_unconfirmed_as_partial() {
+    let fixture = partially_submitted_gitlab_draft(vec![
+        response(gitlab_user()),
+        response(json!([gitlab_discussion()])),
+        response(json!({"approved":false,"approved_by":[]})),
+    ])
+    .await;
+    let outcome = fixture.reconcile().await;
+    assert_eq!(outcome.status, ReviewDraftReconciliationStatus::Partial);
+    assert_eq!((outcome.posted, outcome.expected), (1, 2));
+    assert_eq!(fixture.state().await, store::ReviewDraftState::Unconfirmed);
+}
+
+#[tokio::test]
+async fn reconciling_a_review_the_provider_holds_entirely_marks_it_submitted() {
+    let fixture = partially_submitted_gitlab_draft(vec![
+        response(gitlab_user()),
+        response(json!([gitlab_discussion()])),
+        response(json!({"approved":true,"approved_by":[{"user":{"id":12345,
+            "username":RECONCILING_USERNAME}}]})),
+    ])
+    .await;
+    let outcome = fixture.reconcile().await;
+    assert_eq!(outcome.status, ReviewDraftReconciliationStatus::Submitted);
+    assert_eq!((outcome.posted, outcome.expected), (2, 2));
+    assert_eq!(fixture.state().await, store::ReviewDraftState::Submitted);
+}
+
+#[tokio::test]
+async fn reconciling_a_review_the_provider_does_not_hold_returns_it_to_drafting() {
+    let fixture = partially_submitted_gitlab_draft(vec![
+        response(gitlab_user()),
+        response(json!([])),
+        response(json!({"approved":false,"approved_by":[]})),
+    ])
+    .await;
+    let outcome = fixture.reconcile().await;
+    assert_eq!(outcome.status, ReviewDraftReconciliationStatus::ReturnedToDraft);
+    assert_eq!((outcome.posted, outcome.expected), (0, 2));
+    assert_eq!(fixture.state().await, store::ReviewDraftState::Drafting);
+}
+
+#[tokio::test]
+async fn an_unconfirmed_review_can_be_discarded_instead_of_reconciled() {
+    let fixture = partially_submitted_gitlab_draft(Vec::new()).await;
+    discard_review_draft_impl(&fixture.sql, fixture.request.review_draft_id.clone()).await.unwrap();
+    assert_eq!(fixture.state().await, store::ReviewDraftState::Discarded);
+}
+
+#[tokio::test]
+async fn reconciling_a_draft_that_is_not_unconfirmed_is_refused_without_a_provider_call() {
+    let (_directory, sql, ids) = seeded_gitlab_store().await;
+    let draft_id = fresh_id();
+    let returned = save_review_draft_impl(
+        &sql,
+        draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Commented, Vec::new()),
+    )
+    .await
+    .unwrap();
+    let scope = gitlab_scope();
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter =
+        Adapter::GitLab(GitlabAdapter::new(fixture_client(&scope, transport.clone())).unwrap());
+    let (_provider_dir, service) =
+        service_with_connection(&scope, adapter, ProviderKind::GitLab, ProviderDeployment::Cloud)
+            .await;
+    let request = SubmitReviewDraftRequest {
+        review_draft_id: returned.id,
         repository: provider_repository(scope.id()),
         number: 7,
     };
-    assert!(
-        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), retry)
-            .await
-            .is_err()
-    );
-    assert_eq!(transport.requests.lock().unwrap().len(), 6);
+    let refused = reconcile_review_draft_submission_impl(
+        &sql,
+        &service,
+        &TestClock::new(BASE_TIMESTAMP),
+        request,
+    )
+    .await;
+    assert!(refused.is_err());
+    assert!(transport.requests.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -112,68 +112,105 @@ fn submission(path: &str) -> ReviewSubmission {
     }
 }
 
-fn discussion(path: &str, old_path: &str) -> Value {
-    json!({"id": "discussion-1", "notes": [{
-        "id": 1, "author": {"username": "reviewer"}, "body": "inline",
-        "created_at": CREATED, "resolvable": true, "resolved": false,
-        "position": {"position_type": "text", "head_sha": HEAD,
-            "base_sha": BASE, "start_sha": BASE,
-            "new_path": path, "old_path": old_path,
-            "new_line": 7, "old_line": null}
-    }]})
+fn source_branch(tip: &str) -> Value {
+    json!({"name": "topic", "commit": {"id": tip}})
+}
+
+fn no_content() -> TransportResult {
+    Ok(HttpResponse { status: StatusCode::NO_CONTENT, headers: HeaderMap::new(), body: Vec::new() })
+}
+
+fn accepted_sequence(path: &str, previous: &str) -> Vec<TransportResult> {
+    vec![
+        response(merge_request()),
+        response(source_branch(HEAD)),
+        response(json!([changed_file(path, previous)])),
+        response(json!([])),
+        response(json!({"id": 5})),
+        response(merge_request()),
+        response(source_branch(HEAD)),
+        no_content(),
+    ]
+}
+
+fn assert_nothing_written(requests: &[Request]) {
+    assert!(!requests.is_empty());
+    assert!(requests.iter().all(|request| request.method() == reqwest::Method::GET));
 }
 
 #[tokio::test]
-async fn gitlab_submission_posts_saved_inline_comment_to_the_retained_diff() {
-    let (adapter, repository, transport) = fixture(vec![
-        response(merge_request()),
-        response(json!([changed_file("src/main.rs", "src/main.rs")])),
-        response(merge_request()),
-        response(discussion("src/main.rs", "src/main.rs")),
-    ]);
+async fn gitlab_submission_publishes_the_saved_inline_comment_as_a_draft_note() {
+    let (adapter, repository, transport) = fixture(accepted_sequence("src/main.rs", "src/main.rs"));
     let result =
         submit_review(&adapter, true, &repository, submission("src/main.rs")).await.unwrap();
     assert!(result.confirmed);
-    assert_eq!(result.receipt_id.as_deref(), Some("discussion-1"));
+    assert!(result.receipt_id.is_none());
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), 8);
     let submitted: Value =
-        serde_json::from_slice(requests[3].body().unwrap().as_bytes().unwrap()).unwrap();
+        serde_json::from_slice(requests[4].body().unwrap().as_bytes().unwrap()).unwrap();
     assert_eq!(submitted["position"]["head_sha"], HEAD);
     assert_eq!(submitted["position"]["base_sha"], BASE);
     assert_eq!(submitted["position"]["new_line"], 7);
+    assert!(requests[4].url().path().ends_with("/merge_requests/7/draft_notes"));
+    assert!(requests[7].url().path().ends_with("/merge_requests/7/draft_notes/bulk_publish"));
+    assert!(requests.iter().all(|request| !request.url().path().ends_with("/discussions")));
 }
 
 #[tokio::test]
 async fn gitlab_submission_rejects_a_changed_diff_base_before_posting() {
     let mut moved = merge_request();
     moved["diff_refs"]["base_sha"] = json!(MOVED_BASE);
-    let (adapter, repository, transport) = fixture(vec![response(moved)]);
+    let (adapter, repository, transport) =
+        fixture(vec![response(moved), response(source_branch(HEAD))]);
     let error = submit_review(&adapter, true, &repository, submission("src/main.rs"))
         .await
         .expect_err("changed saved base rejected");
     assert!(error.to_string().contains("review diff base changed"));
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].method(), reqwest::Method::GET);
+    assert_eq!(requests.len(), 2);
+    assert_nothing_written(&requests);
+}
+
+#[tokio::test]
+async fn gitlab_submission_refuses_a_stale_head_by_the_branch_tip_before_posting() {
+    let (adapter, repository, transport) =
+        fixture(vec![response(merge_request()), response(source_branch(MOVED_BASE))]);
+    let error = submit_review(&adapter, true, &repository, submission("src/main.rs"))
+        .await
+        .expect_err("stale head rejected");
+    assert!(error.to_string().contains("review head changed"));
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_nothing_written(&requests);
+}
+
+#[tokio::test]
+async fn gitlab_submission_waits_for_diff_refs_to_catch_up_with_the_pushed_tip() {
+    let mut lagging = merge_request();
+    lagging["diff_refs"]["head_sha"] = json!(MOVED_BASE);
+    let (adapter, repository, transport) =
+        fixture(vec![response(lagging), response(source_branch(HEAD))]);
+    let error = submit_review(&adapter, true, &repository, submission("src/main.rs"))
+        .await
+        .expect_err("lagging diff refs rejected");
+    assert!(error.to_string().contains("not refreshed"));
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_nothing_written(&requests);
 }
 
 #[tokio::test]
 async fn gitlab_submission_preserves_the_previous_path_of_a_renamed_file() {
-    let (adapter, repository, transport) = fixture(vec![
-        response(merge_request()),
-        response(json!([changed_file("src/new.rs", "src/old.rs")])),
-        response(merge_request()),
-        response(discussion("src/new.rs", "src/old.rs")),
-    ]);
+    let (adapter, repository, transport) = fixture(accepted_sequence("src/new.rs", "src/old.rs"));
     let result = submit_review(&adapter, true, &repository, submission("src/new.rs"))
         .await
         .expect("renamed inline review submitted");
     assert!(result.confirmed);
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), 8);
     let submitted: Value =
-        serde_json::from_slice(requests[3].body().unwrap().as_bytes().unwrap()).unwrap();
+        serde_json::from_slice(requests[4].body().unwrap().as_bytes().unwrap()).unwrap();
     assert_eq!(submitted["position"]["new_path"], "src/new.rs");
     assert_eq!(submitted["position"]["old_path"], "src/old.rs");
 }

@@ -77,6 +77,12 @@ export const REVIEW_DRAFT_COPY = {
     + 'through, or reopen the draft to edit and retry.',
   confirmSubmitted: 'It went through',
   reopenSubmission: 'Reopen draft',
+  reconcileSubmission: 'Check with provider',
+  reconcileSubmitted: 'The provider holds the whole review. The draft is submitted.',
+  reconcileReturned: 'The provider holds none of this review. The draft is open again.',
+  reconcilePartial: (posted: number, expected: number) => `The provider holds only ${posted} of ${expected} parts of this review. Resolve it there or discard the draft.`,
+  reconcileUndetermined: 'The provider cannot confirm what it holds. Check the change request or discard the draft.',
+  submitPartial: 'The provider accepted only part of this review. Check with the provider before retrying.',
   commentInsertMissing: 'The draft comment was not readable immediately after insertion.',
 } as const
 

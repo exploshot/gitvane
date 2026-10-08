@@ -68,6 +68,8 @@ const ADVANCE_HEAD_OPERATION: &str = "store_advance_pull_request_head";
 const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
 const APPEND_DRAFT_COMMENT_OPERATION: &str = "store_append_draft_comment";
 const TRANSITION_REVIEW_DRAFT_STATE_OPERATION: &str = "store_transition_review_draft_state";
+const DISCARD_REVIEW_DRAFT_OPERATION: &str = "store_discard_review_draft";
+const DISCARD_STATE_CONFLICT: &str = "only a drafting or unconfirmed review draft can be discarded";
 const BEGIN_REVIEW_DRAFT_SUBMISSION_OPERATION: &str = "store_begin_review_draft_submission";
 const SUBMISSION_PULL_REQUEST_CHANGED: &str = "review draft pull request changed during submission";
 const RECOVER_INTERRUPTED_REVIEW_DRAFT_SUBMISSIONS_OPERATION: &str =
@@ -1139,12 +1141,31 @@ pub fn discard_review_draft(
     id: &RecordId,
     discarded_at: i64,
 ) -> Result<()> {
-    transition_review_draft_state(
-        connection,
-        id,
-        ReviewDraftState::Drafting,
-        ReviewDraftState::Discarded,
-        discarded_at,
+    unwrap_transaction(
+        DISCARD_REVIEW_DRAFT_OPERATION,
+        REVIEW_DRAFT_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|connection| {
+            let draft = ReviewDraftRepository::find(connection, id)?.ok_or_else(|| {
+                Error::RecordNotFound {
+                    table: REVIEW_DRAFT_TABLE,
+                    detail: format!("review draft {id} not found"),
+                }
+            })?;
+            if !matches!(draft.state, ReviewDraftState::Drafting | ReviewDraftState::Unconfirmed) {
+                return Err(Error::Validation {
+                    reason: format!("{DISCARD_STATE_CONFLICT}: {id}"),
+                }
+                .into());
+            }
+            ReviewDraftRepository::transition_state(
+                connection,
+                id,
+                draft.state,
+                ReviewDraftState::Discarded,
+                discarded_at,
+            )?;
+            Ok(())
+        }),
     )
 }
 

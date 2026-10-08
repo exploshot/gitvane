@@ -614,7 +614,15 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           repository,
           number: record.context.number,
         })
-        if (result.status === 'error') { record.submitError = result.error.message; return false }
+        if (result.status === 'error') {
+          if (result.error.code === 'review_partially_submitted' && record.draft !== null) {
+            record.draft = { ...record.draft, state: 'unconfirmed' }
+            record.submitError = REVIEW_DRAFT_COPY.submitPartial
+          } else {
+            record.submitError = result.error.message
+          }
+          return false
+        }
         record.receipt = result.data
         if (result.data.confirmed) {
           record.draft = null
@@ -647,6 +655,42 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         record.submitError = null
         return true
       } catch (error) { record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed); return false }
+    },
+    async reconcileSubmission(id: string): Promise<boolean> {
+      const record = this.records[id]
+      const draft = record?.draft
+      if (record === undefined || draft === undefined || draft === null) return false
+      const repository = resolveProviderRepository(record.context)
+      if (repository === null) {
+        record.submitError = REVIEW_DRAFT_COPY.unavailable
+        return false
+      }
+      try {
+        const result = await commands.reconcileReviewDraftSubmission({
+          reviewDraftId: draft.id,
+          repository,
+          number: record.context.number,
+        })
+        if (result.status === 'error') { record.submitError = result.error.message; return false }
+        const outcome = result.data
+        if (outcome.status === 'submitted') {
+          record.draft = null
+          record.receipt = null
+          record.submitError = null
+          record.syncState = record.localRepositoryId === null ? 'unavailable' : 'unsynced'
+          return true
+        }
+        if (outcome.status === 'returnedToDraft') {
+          record.draft = { ...draft, state: 'drafting' }
+          record.receipt = null
+          record.submitError = null
+          return true
+        }
+        record.submitError = outcome.status === 'partial'
+          ? REVIEW_DRAFT_COPY.reconcilePartial(outcome.posted, outcome.expected)
+          : REVIEW_DRAFT_COPY.reconcileUndetermined
+        return false
+      } catch (error) { record.submitError = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed); return false }
     },
     async confirmSubmission(id: string): Promise<boolean> {
       const record = this.records[id]

@@ -548,3 +548,44 @@ fn appending_a_comment_to_a_submitting_draft_is_refused() {
         ZERO_ROWS
     );
 }
+
+#[test]
+fn an_unconfirmed_draft_can_be_discarded_and_a_submitted_one_cannot() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let stuck = review_draft(&head, ReviewDraftState::Drafting);
+    store::save_review_draft(&mut connection, &stuck, &[]).expect("draft written");
+    for (expected, next, at) in [
+        (ReviewDraftState::Drafting, ReviewDraftState::Submitting, DISCARDED_AT),
+        (ReviewDraftState::Submitting, ReviewDraftState::Unconfirmed, DISCARDED_AT + 1),
+    ] {
+        store::transition_review_draft_state(&mut connection, &stuck.id, expected, next, at)
+            .expect("transition");
+    }
+    store::discard_review_draft(&mut connection, &stuck.id, DISCARDED_AT + 2)
+        .expect("unconfirmed discarded");
+    let discarded = store::find_review_draft(&mut connection, &stuck.id).expect("draft lookup");
+    assert_eq!(discarded.map(|record| record.state), Some(ReviewDraftState::Discarded));
+
+    let mut landed = review_draft(&head, ReviewDraftState::Drafting);
+    landed.id = seeded_id(SECOND_DRAFT_SEED);
+    store::save_review_draft(&mut connection, &landed, &[]).expect("second draft written");
+    for (expected, next) in [
+        (ReviewDraftState::Drafting, ReviewDraftState::Submitting),
+        (ReviewDraftState::Submitting, ReviewDraftState::Submitted),
+    ] {
+        store::transition_review_draft_state(
+            &mut connection,
+            &landed.id,
+            expected,
+            next,
+            DISCARDED_AT + 3,
+        )
+        .expect("transition");
+    }
+    assert!(store::discard_review_draft(&mut connection, &landed.id, DISCARDED_AT + 4).is_err());
+    let kept = store::find_review_draft(&mut connection, &landed.id).expect("draft lookup");
+    assert_eq!(kept.map(|record| record.state), Some(ReviewDraftState::Submitted));
+}

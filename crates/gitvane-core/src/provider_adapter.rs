@@ -14,7 +14,7 @@ use providers::contract::{
     time::Clock,
 };
 use providers::github::GithubAdapter;
-use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize};
+use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
 use providers::oauth::session::{
@@ -722,67 +722,173 @@ pub async fn submit_review(
                 comments: comments.clone(),
             }
             .validated()?;
-            let has_comments = !comments.is_empty();
-            let discussion_receipt = submit_gitlab_discussions(
+            submit_gitlab_review(
                 adapter,
                 &repository,
-                number,
-                expected_base.as_deref(),
-                &expected_head,
-                comments,
+                GitlabReview { number, expected_base, expected_head, verdict, body, comments },
             )
-            .await?;
-            if !discussion_receipt.confirmed {
-                return Ok(discussion_receipt);
-            }
-            match verdict {
-                domain::ReviewVerdict::Commented if body.is_empty() => {
-                    if has_comments {
-                        Ok(discussion_receipt)
-                    } else {
-                        Err(invalid(GITLAB_EMPTY_REVIEW))
-                    }
-                }
-                domain::ReviewVerdict::Commented => {
-                    let comment = adapter
-                        .submit_comment(&repository, number, &expected_head, &body)
-                        .await
-                        .map_err(|source| partial_review_error(source, has_comments))?;
-                    Ok(receipt(comment, |comment| comment.id))
-                }
-                domain::ReviewVerdict::Approved => {
-                    let approval = adapter
-                        .approve(&repository, number, &expected_head)
-                        .await
-                        .map_err(|source| partial_review_error(source, has_comments))?;
-                    Ok(receipt(approval, |_| number.to_string()))
-                }
-                domain::ReviewVerdict::ChangesRequested
-                | domain::ReviewVerdict::Pending
-                | domain::ReviewVerdict::Dismissed => Err(invalid(GITLAB_VERDICT_UNSUPPORTED)),
-            }
+            .await
         }
     }
 }
 
-async fn submit_gitlab_discussions(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewPresence {
+    Posted,
+    NotPosted,
+    Partial { posted: usize, expected: usize },
+    Undetermined,
+}
+
+pub async fn reconcile_review(
+    adapter: &Adapter,
+    can_review: bool,
+    repository: &ProviderRepository,
+    submission: ReviewSubmission,
+) -> Result<ReviewPresence, Error> {
+    if !can_review {
+        return Err(invalid(READ_ONLY_OAUTH));
+    }
+    let repository = repository_identity(adapter.scope(), repository)?;
+    match adapter {
+        Adapter::GitHub(_) => Ok(ReviewPresence::Undetermined),
+        Adapter::GitLab(adapter) => reconcile_gitlab_review(adapter, &repository, submission).await,
+    }
+}
+
+async fn reconcile_gitlab_review(
+    adapter: &GitlabAdapter,
+    repository: &identity::RepositoryIdentity,
+    submission: ReviewSubmission,
+) -> Result<ReviewPresence, Error> {
+    let ReviewSubmission { number, verdict, body, comments, .. } = submission;
+    let approving = verdict == domain::ReviewVerdict::Approved;
+    let username = adapter.authenticated_username().await?;
+    let mut authored = adapter.authored_review_comments(repository, number, &username).await?;
+    let mut posted = 0usize;
+    let mut expected = comments.len();
+    for comment in &comments {
+        let found = authored.iter().position(|candidate| {
+            candidate.body == comment.body
+                && candidate.anchor.as_ref().is_some_and(|anchor| {
+                    anchor.path == comment.path
+                        && anchor.side == comment.side
+                        && anchor.line == Some(comment.line)
+                })
+        });
+        if let Some(index) = found {
+            authored.swap_remove(index);
+            posted += 1;
+        }
+    }
+    if !body.is_empty() {
+        expected += 1;
+        let found = authored
+            .iter()
+            .position(|candidate| candidate.anchor.is_none() && candidate.body == body);
+        if let Some(index) = found {
+            authored.swap_remove(index);
+            posted += 1;
+        }
+    }
+    if approving {
+        expected += 1;
+        match adapter.approvals(repository, number).await? {
+            CapabilityOutcome::Available(state) => {
+                if state.approvers.iter().any(|approver| approver == &username) {
+                    posted += 1;
+                }
+            }
+            CapabilityOutcome::Unavailable { .. } => return Ok(ReviewPresence::Undetermined),
+        }
+    }
+    Ok(match posted {
+        0 => ReviewPresence::NotPosted,
+        found if found == expected => ReviewPresence::Posted,
+        found => ReviewPresence::Partial { posted: found, expected },
+    })
+}
+
+struct GitlabReview {
+    number: u64,
+    expected_base: Option<String>,
+    expected_head: String,
+    verdict: domain::ReviewVerdict,
+    body: String,
+    comments: Vec<domain::DraftComment>,
+}
+
+async fn submit_gitlab_review(
+    adapter: &GitlabAdapter,
+    repository: &identity::RepositoryIdentity,
+    review: GitlabReview,
+) -> Result<ProviderReviewReceipt, Error> {
+    let GitlabReview { number, expected_base, expected_head, verdict, body, comments } = review;
+    let mut notes = if comments.is_empty() {
+        adapter.verified_review_head(repository, number, &expected_head).await?;
+        Vec::new()
+    } else {
+        gitlab_inline_notes(
+            adapter,
+            repository,
+            number,
+            expected_base.as_deref(),
+            &expected_head,
+            comments,
+        )
+        .await?
+    };
+    if !body.is_empty() {
+        notes.push(GitlabDraftNote::body(&body)?);
+    }
+    let approving = verdict == domain::ReviewVerdict::Approved;
+    if notes.is_empty() && !approving {
+        return Err(invalid(GITLAB_EMPTY_REVIEW));
+    }
+    let published = if notes.is_empty() {
+        None
+    } else {
+        Some(published_receipt(
+            adapter.publish_review_notes(repository, number, &expected_head, notes).await?,
+        ))
+    };
+    if let Some(published) = published.as_ref().filter(|receipt| !receipt.confirmed) {
+        return Ok(published.clone());
+    }
+    if approving {
+        let approval = adapter
+            .approve(repository, number, &expected_head)
+            .await
+            .map_err(|source| partial_review_error(source, published.is_some()))?;
+        return Ok(receipt(approval, |_| number.to_string()));
+    }
+    published.ok_or_else(|| invalid(GITLAB_EMPTY_REVIEW))
+}
+
+fn published_receipt(outcome: domain::WriteOutcome<()>) -> ProviderReviewReceipt {
+    match outcome {
+        domain::WriteOutcome::Confirmed(()) => ProviderReviewReceipt {
+            confirmed: true,
+            receipt_id: None,
+            detail: format!("{CONFIRMED_REVIEW_DETAIL}."),
+        },
+        domain::WriteOutcome::ConfirmedWithFault { fault, .. } => ProviderReviewReceipt {
+            confirmed: true,
+            receipt_id: None,
+            detail: format!("{CONFIRMED_REVIEW_DETAIL}; {fault}"),
+        },
+        domain::WriteOutcome::Uncertain { detail } => {
+            ProviderReviewReceipt { confirmed: false, receipt_id: None, detail }
+        }
+    }
+}
+
+async fn gitlab_changed_paths(
     adapter: &GitlabAdapter,
     repository: &identity::RepositoryIdentity,
     number: u64,
-    expected_base: Option<&str>,
-    expected_head: &str,
-    comments: Vec<domain::DraftComment>,
-) -> Result<ProviderReviewReceipt, Error> {
-    if comments.is_empty() {
-        return Ok(ProviderReviewReceipt {
-            confirmed: true,
-            receipt_id: None,
-            detail: CONFIRMED_REVIEW_DETAIL.to_owned(),
-        });
-    }
-    let expected_base = expected_base.ok_or_else(|| invalid(GITLAB_REVIEW_BASE_MISSING))?;
-    let version =
-        adapter.review_diff_version(repository, number, expected_head, expected_base).await?;
+    comments: &[domain::DraftComment],
+) -> Result<HashMap<String, Option<String>>, Error> {
     let wanted: HashSet<&str> = comments.iter().map(|comment| comment.path.as_str()).collect();
     let mut paths = HashMap::with_capacity(wanted.len());
     let mut cursor = PageCursor::First;
@@ -812,21 +918,29 @@ async fn submit_gitlab_discussions(
     if paths.len() != wanted.len() {
         return Err(invalid(GITLAB_REVIEW_PATH_MISSING));
     }
-    let mut last_receipt = None;
-    for comment in comments {
-        let previous_path =
-            paths.get(&comment.path).ok_or_else(|| invalid(GITLAB_REVIEW_PATH_MISSING))?;
-        let discussion = adapter
-            .submit_discussion(repository, number, &version, comment, previous_path.as_deref())
-            .await
-            .map_err(|source| partial_review_error(source, last_receipt.is_some()))?;
-        let discussion_receipt = receipt(discussion, |thread| thread.id);
-        if !discussion_receipt.confirmed {
-            return Ok(discussion_receipt);
-        }
-        last_receipt = Some(discussion_receipt);
-    }
-    last_receipt.ok_or_else(|| invalid(GITLAB_EMPTY_REVIEW))
+    Ok(paths)
+}
+
+async fn gitlab_inline_notes(
+    adapter: &GitlabAdapter,
+    repository: &identity::RepositoryIdentity,
+    number: u64,
+    expected_base: Option<&str>,
+    expected_head: &str,
+    comments: Vec<domain::DraftComment>,
+) -> Result<Vec<GitlabDraftNote>, Error> {
+    let expected_base = expected_base.ok_or_else(|| invalid(GITLAB_REVIEW_BASE_MISSING))?;
+    let version =
+        adapter.review_diff_version(repository, number, expected_head, expected_base).await?;
+    let paths = gitlab_changed_paths(adapter, repository, number, &comments).await?;
+    comments
+        .into_iter()
+        .map(|comment| {
+            let previous_path =
+                paths.get(&comment.path).ok_or_else(|| invalid(GITLAB_REVIEW_PATH_MISSING))?;
+            GitlabDraftNote::inline(&version, comment, previous_path.as_deref())
+        })
+        .collect()
 }
 
 fn partial_review_error(source: Error, prior_write_confirmed: bool) -> Error {

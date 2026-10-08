@@ -4,16 +4,16 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use crate::provider_adapter::ReviewSubmission;
+use crate::provider_adapter::{ReviewPresence, ReviewSubmission};
 use providers::contract::dto::ReviewVerdict;
 use providers::contract::time::Clock;
 use shared_errors::{Error, ReviewAnchorRejection};
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
-    ReconcileReviewDraftAnchorsResponse, ReviewDraftDto, ReviewDraftStateDto,
-    ReviewDraftVerdictDto, SaveReviewDraftRequest, SubmitReviewDraftReceipt,
-    SubmitReviewDraftRequest,
+    ReconcileReviewDraftAnchorsResponse, ReconcileReviewDraftSubmissionOutcome, ReviewDraftDto,
+    ReviewDraftReconciliationStatus, ReviewDraftStateDto, ReviewDraftVerdictDto,
+    SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
 use store::{
     DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE,
@@ -41,6 +41,12 @@ pub trait ReviewDraftProvider {
         repository: ProviderRepository,
         submission: ReviewSubmission,
     ) -> ReviewProviderFuture<'_, ProviderReviewReceipt>;
+
+    fn reconcile_review(
+        &self,
+        repository: ProviderRepository,
+        submission: ReviewSubmission,
+    ) -> ReviewProviderFuture<'_, ReviewPresence>;
 }
 
 fn missing_record(table: &'static str, detail: String) -> Error {
@@ -73,6 +79,14 @@ const SUBMISSION_TIMED_OUT: &str =
     "the provider did not answer the submission in time; check the change request before reopening";
 const TOO_MANY_DRAFT_COMMENTS: &str = "review draft comment count exceeds the store ceiling";
 const SUBMIT_REVIEW_PROVIDER_TIMEOUT: Duration = Duration::from_secs(120);
+const RECONCILE_REQUIRES_UNCONFIRMED: &str =
+    "only an unconfirmed review draft can be reconciled with the provider";
+const RECONCILE_SUBMITTED_DETAIL: &str = "the provider holds the whole review";
+const RECONCILE_RETURNED_DETAIL: &str = "the provider holds none of the review";
+const RECONCILE_PARTIAL_DETAIL: &str =
+    "the provider holds only part of the review; resolve it there or discard the draft";
+const RECONCILE_UNDETERMINED_DETAIL: &str =
+    "the provider cannot confirm what it holds; check the change request or discard the draft";
 
 fn anchor_revision_oid(request: &AnchorContextHashRequest) -> String {
     match request.side {
@@ -411,7 +425,8 @@ pub async fn submit_review_draft_within(
                     receipt_id: None,
                     detail: err.to_string(),
                 };
-                return land_provider_receipt(store, clock, draft_id, receipt).await;
+                land_provider_receipt(store, clock, draft_id, receipt).await?;
+                return Err(err);
             }
             match store
                 .transition_review_draft_state(
@@ -430,6 +445,102 @@ pub async fn submit_review_draft_within(
                 }),
             }
         }
+    }
+}
+
+fn outcome(
+    status: ReviewDraftReconciliationStatus,
+    posted: usize,
+    expected: usize,
+    detail: &str,
+) -> Result<ReconcileReviewDraftSubmissionOutcome, Error> {
+    Ok(ReconcileReviewDraftSubmissionOutcome {
+        status,
+        posted: presence_count(posted)?,
+        expected: presence_count(expected)?,
+        detail: detail.to_owned(),
+    })
+}
+
+fn presence_count(count: usize) -> Result<u32, Error> {
+    u32::try_from(count).map_err(|_| invalid_line(TOO_MANY_DRAFT_COMMENTS))
+}
+
+pub async fn reconcile_review_draft_submission_impl(
+    store: &store::SqlStore,
+    provider: &impl ReviewDraftProvider,
+    clock: &dyn Clock,
+    request: SubmitReviewDraftRequest,
+) -> Result<ReconcileReviewDraftSubmissionOutcome, Error> {
+    let draft_id = store::RecordId::parse(&request.review_draft_id)?;
+    let draft = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
+        missing_record(
+            REVIEW_DRAFT_TABLE,
+            format!("review draft {} not found", request.review_draft_id),
+        )
+    })?;
+    if draft.state != store::ReviewDraftState::Unconfirmed {
+        return Err(Error::Validation {
+            reason: format!("{RECONCILE_REQUIRES_UNCONFIRMED}: draft {}", draft.id),
+        });
+    }
+    ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
+    let stored_comments = store.list_draft_comments(draft_id.clone()).await?;
+    let mut comments = Vec::with_capacity(stored_comments.len());
+    for stored in stored_comments {
+        comments.push(providers::contract::dto::DraftComment {
+            path: stored.comment.path.as_str().to_string(),
+            side: provider_side(stored.comment.side),
+            line: u64::try_from(stored.comment.line_start)
+                .map_err(|_| invalid_line(UNREPRESENTABLE_PROVIDER_LINE))?,
+            body: stored.comment.body,
+        });
+    }
+    let expected = comments.len();
+    let presence = provider
+        .reconcile_review(
+            request.repository,
+            ReviewSubmission {
+                number: request.number,
+                expected_head: draft.head_oid.as_str().to_string(),
+                expected_base: Some(draft.base_oid.as_str().to_string()),
+                verdict: provider_verdict(draft.verdict),
+                body: draft.body,
+                comments,
+            },
+        )
+        .await?;
+    match presence {
+        ReviewPresence::Posted => {
+            store.confirm_review_draft_submission(draft_id, clock.unix_seconds()?).await?;
+            outcome(
+                ReviewDraftReconciliationStatus::Submitted,
+                expected,
+                expected,
+                RECONCILE_SUBMITTED_DETAIL,
+            )
+        }
+        ReviewPresence::NotPosted => {
+            store.reopen_unconfirmed_review_draft(draft_id, clock.unix_seconds()?).await?;
+            outcome(
+                ReviewDraftReconciliationStatus::ReturnedToDraft,
+                0,
+                expected,
+                RECONCILE_RETURNED_DETAIL,
+            )
+        }
+        ReviewPresence::Partial { posted, expected } => outcome(
+            ReviewDraftReconciliationStatus::Partial,
+            posted,
+            expected,
+            RECONCILE_PARTIAL_DETAIL,
+        ),
+        ReviewPresence::Undetermined => outcome(
+            ReviewDraftReconciliationStatus::Undetermined,
+            0,
+            expected,
+            RECONCILE_UNDETERMINED_DETAIL,
+        ),
     }
 }
 

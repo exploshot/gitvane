@@ -27,7 +27,7 @@ const CHANGE_COUNT = 3
 const ELAPSED_HOURS = 1
 const REPOSITORY_KEY = '/tmp/next-git-gui'
 const CONTEXT_KEY = 'context-key'
-const EXPECTED_DISABLED_IDS = ['pull', 'push', 'pull-request', 'explain']
+const EXPECTED_DISABLED_IDS = ['pull-request']
 
 beforeEach(() => {
   setActivePinia(createPinia())

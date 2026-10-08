@@ -112,7 +112,6 @@ const latestUpdateText = computed(() => {
 })
 const consoleLines = computed(() => {
   if (consoleTab.value === 'comments') return AGENT_WORKBENCH_COPY.commentsUnlinked
-  if (selectedRunId.value === null) return AGENT_WORKBENCH_COPY.logUnavailable
   if (selectedRunUnavailable.value) return AGENT_WORKBENCH_COPY.logUnavailable
   if (history.value.phase === 'unavailable' || history.value.phase === 'error') return AGENT_WORKBENCH_COPY.logUnavailable
   if (history.value.phase === 'loading') return AGENT_WORKBENCH_COPY.logLoading
@@ -799,6 +798,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 data-ui="agent-tooling.prompt"
               />
               <nav
+                v-if="selectedRunId !== null"
                 class="agents-detail-tabs"
                 :aria-label="AGENT_WORKBENCH_COPY.workspaceAgents"
               >
@@ -939,6 +939,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 </div>
               </template>
               <div
+                v-if="selectedRunId !== null"
                 v-show="detailTab === 'messages'"
                 data-ui="agent-workspace.messages"
               >
@@ -958,6 +959,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
               />
             </div>
             <section
+              v-if="selectedRunId !== null"
               class="agents-console"
               :aria-label="AGENT_WORKBENCH_COPY.source"
             >
@@ -1003,9 +1005,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   {{ AGENT_RUN_COPY.moreHistory }}
                 </GcButton>
               </div>
-              <pre data-ui="agent-workspace.console.lines">
-                {{ consoleLines }}
-              </pre>
+              <pre data-ui="agent-workspace.console.lines">{{ consoleLines }}</pre>
             </section>
           </GcIsland>
         </div>

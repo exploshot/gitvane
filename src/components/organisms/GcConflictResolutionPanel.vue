@@ -46,13 +46,20 @@ useBackgroundStatusTask({
 const readyToContinue = computed(() => loadState.value === 'ready' && conflicts.value.length === EMPTY_COUNT
   && (props.rebaseRequest !== null || props.mergeRequest !== null))
 
+const oursBranch = computed(() => {
+  const request = props.rebaseRequest ?? props.mergeRequest
+  return request === null ? props.ourLabel : integrationBranchName(request.targetRef)
+})
+const theirsBranch = computed(() => {
+  const request = props.rebaseRequest ?? props.mergeRequest
+  return request === null ? props.theirLabel : integrationBranchName(request.sourceRef)
+})
 const mergingLabel = computed(() => {
-  if (props.rebaseRequest !== null) return CONFLICT_COPY.rebasing(
-    integrationBranchName(props.rebaseRequest.sourceRef),
-    integrationBranchName(props.rebaseRequest.targetRef),
-  )
-  return props.ourLabel === null || props.theirLabel === null
-    ? null : CONFLICT_COPY.merging(props.theirLabel, props.ourLabel)
+  if (oursBranch.value === null) return null
+  if (theirsBranch.value === null) return CONFLICT_COPY.mergingInto(oursBranch.value)
+  return props.rebaseRequest === null
+    ? CONFLICT_COPY.merging(theirsBranch.value, oursBranch.value)
+    : CONFLICT_COPY.rebasing(theirsBranch.value, oursBranch.value)
 })
 const hunkTotal = computed(() => selectedRow.value === null ? EMPTY_COUNT : selectedRow.value.hunks.length)
 const hunkLabel = computed(() => hunkTotal.value === EMPTY_COUNT
@@ -142,7 +149,7 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
               :binary="selectedRow.binary" :action="null" :active="false"
             />
             <GcConflictSidePane
-              side="ours" :text="paneText.ours" :binary="selectedRow.binary"
+              side="ours" :branch="oursBranch" :text="paneText.ours" :binary="selectedRow.binary"
               :action="CONFLICT_COPY.choices.ours" :active="isChosen(selectedRow.conflict.path, 'ours')"
               @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'ours')"
             />
@@ -153,7 +160,7 @@ watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, prop
               @update="selectedRow !== null && store.updateMergedText(selectedRow.conflict.path, $event)"
             />
             <GcConflictSidePane
-              side="theirs" :text="paneText.theirs" :binary="selectedRow.binary"
+              side="theirs" :branch="theirsBranch" :text="paneText.theirs" :binary="selectedRow.binary"
               :action="CONFLICT_COPY.choices.theirs" :active="isChosen(selectedRow.conflict.path, 'theirs')"
               @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'theirs')"
             />

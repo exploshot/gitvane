@@ -10,12 +10,13 @@ export type NotLinkedReason =
 export const REPOSITORY_PULL_REQUESTS_PANEL_COPY = {
   heading: 'Pull requests',
   loading: 'Resolving this repository with a provider...',
+  loadingRows: [1, 2, 3],
   notLinkedHeading: 'Not linked to a pull request provider',
   notLinkedReason: {
     noRepository: 'Open a repository to see its pull requests.',
     unavailable: 'This repository is unavailable. Reopen it to see its pull requests.',
     noRemote: 'This checkout has no remotes to resolve a provider repository from.',
-    unrecognizedRemotes: 'None of this checkout remotes point at a recognized provider host.',
+    unrecognizedRemotes: 'None of this checkout’s remotes point to a recognized provider host.',
     unconnectedHost: 'Connect a provider account for this repository host to see its pull requests.',
     unconnectedAccount: 'No connected account in this session matches the linked provider host.',
     // see NGG-347: a single candidate with no cached provider-repository row

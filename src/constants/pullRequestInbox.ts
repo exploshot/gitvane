@@ -1,6 +1,7 @@
 import type { PrInboxBucket, PrInboxProviderFailure, PrInboxStaleReason } from '@/types/generated/bindings'
 import { PR_INBOX_CONSTANTS } from '@/types/generated/bindings'
 import { PROVIDER_POLL } from '@/constants/providerPoll'
+import { pluralize } from '@/utils/pluralize'
 
 export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
 export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
@@ -86,7 +87,7 @@ export const PR_INBOX_COPY = {
   unknownAuthor: 'Unknown author',
   ciStatus: (status: string) => `CI: ${status}`,
   changeSize: (additions: number, deletions: number) => `+${additions} −${deletions}`,
-  fileCount: (count: number) => `${count} files changed`,
+  fileCount: (count: number) => `${pluralize(count, 'file')} changed`,
   changeSizeTooLarge: 'Change size unavailable: too large to calculate',
   filterTitle: 'Title contains',
   filterRepository: 'Repository contains',

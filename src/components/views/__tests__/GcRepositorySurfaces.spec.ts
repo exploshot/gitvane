@@ -103,13 +103,17 @@ describe('repository tools', () => {
   it('reaches conflict resolution and renders the delivered organism with store context', async () => {
     const { wrapper, repository, shell } = mountView()
     repository.repoPath = '/repo'
+    repository.branches = [{
+      name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: 'a'.repeat(40),
+      isHead: true, upstream: null, ahead: 0, behind: 0,
+    }]
     shell.navigate({ view: 'repository', surface: 'conflicts' })
     await flushPromises()
     expect(wrapper.get('[data-repository-surface="conflicts"]').attributes('aria-selected')).toBe('true')
     const panel = wrapper.getComponent(GcConflictResolutionPanel)
     expect(panel.isVisible()).toBe(true)
     expect(panel.props()).toMatchObject({
-      repoPath: '/repo', ourLabel: CONFLICT_COPY.sides.ours, theirLabel: CONFLICT_COPY.sides.theirs,
+      repoPath: '/repo', ourLabel: 'main', theirLabel: null,
     })
     expect(panel.get('h1').text()).toBe(CONFLICT_COPY.heading)
     expect(panel.getComponent(GcIcon).props('name')).toBe('warning')

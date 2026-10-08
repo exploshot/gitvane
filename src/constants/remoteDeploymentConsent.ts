@@ -1,5 +1,6 @@
 import type { IpcError, RemoteDeploymentTarget } from '@/types/generated/bindings'
 import { remoteConnectFailureMessage } from '@/constants/remoteConnect'
+import { pluralize, pluralNoun } from '@/utils/pluralize'
 
 // see NGG-277: mirrors crates/shared-types/src/remote_consent.rs
 // REMOTE_CONSENT_SCHEMA_VERSION, a distinct wire schema from remote connect.
@@ -118,7 +119,7 @@ export const REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY = {
   empty: 'No hosts are approved for remote deployment yet.',
   loadErrorPrefix: 'Remote deployment approvals: ',
   retry: 'Retry',
-  unreadable: (count: number) => `${count} saved approval record${count === 1 ? '' : 's'} could not be read and are not shown here.`,
+  unreadable: (count: number) => `${pluralize(count, 'saved approval record')} could not be read and ${pluralNoun(count, 'is', 'are')} not shown here.`,
   granted: 'Approved',
   build: 'Build',
   revoke: 'Revoke',

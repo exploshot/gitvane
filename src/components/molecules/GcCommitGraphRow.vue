@@ -18,7 +18,7 @@ import { COMMIT_ACTION_IDS, isEmittedCommitAction } from '@/constants/commitActi
 import type { CommitActionRequest } from '@/constants/commitActions'
 import { ROOT_COMMIT_PARENT_COUNT } from '@/constants/historyActions'
 import { COMMIT_HOVER_KEYS, commitHovercardId } from '@/constants/commitHover'
-import { CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
+import { CONTEXT_MENU_COPY, conditionalItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ROW_SELECT_ATTRIBUTE, GRAPH_REF_MENU_ATTRIBUTE, GRAPH_REF_MENU_COPY, GRAPH_REF_MENU_GEOMETRY, GRAPH_REF_MENU_KEYS, GRAPH_REF_MENU_TRIGGER_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_IDS, GRAPH_REF_PREVIEW_LIMIT, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
@@ -209,8 +209,6 @@ function commitActions(): ContextMenuAction[] {
     menuItem(COMMIT_ACTION_IDS.select, menuLabels.selectCommit),
     menuItem(COMMIT_ACTION_IDS.copySha, menuLabels.copyCommitSha),
     menuSeparator('separator-branch'),
-    disabledItem('pull', menuLabels.pull, unavailable.pullFromBar),
-    disabledItem('push', menuLabels.push, unavailable.pushFromBar),
     menuItem(COMMIT_ACTION_IDS.createBranch, menuLabels.createBranchHere),
     menuItem(COMMIT_ACTION_IDS.checkoutCommit, menuLabels.checkoutCommit),
     menuItem(COMMIT_ACTION_IDS.createWorktree, menuLabels.createWorktreeFromCommit),
@@ -228,7 +226,6 @@ function commitActions(): ContextMenuAction[] {
     menuSeparator('separator-review'),
     conditionalItem(startPullRequest.reason.value === null, 'pull-request', menuLabels.startPullRequest,
       startPullRequest.reason.value ?? unavailable.remoteNotLinked),
-    disabledItem('explain', menuLabels.explainBranchChanges, unavailable.aiReview),
     menuSeparator('separator-view'),
     menuItem(COMMIT_ACTION_IDS.compare, menuLabels.compareWithWorkingDirectory),
     conditionalItem(primaryRef.value !== null, COMMIT_ACTION_IDS.pin,

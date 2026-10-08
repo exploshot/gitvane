@@ -98,7 +98,7 @@ export const AGENT_WORKBENCH_COPY = {
   flowExecutions: 'Flow executions',
   designer: 'Designer',
   execution: 'Execution',
-  definitionsUnavailable: 'Flow definitions are unavailable through the current IPC surface.',
+  definitionsUnavailable: 'Flow definitions are not available yet. Use the Execution tab to review recorded runs.',
   recordedPath: 'Recorded execution path',
   ticketUnavailable: 'Ticket unavailable',
 } as const

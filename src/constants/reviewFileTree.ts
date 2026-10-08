@@ -1,4 +1,5 @@
-import { REVIEW_ANALYSIS_COPY, reviewCountLabel } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
+import { pluralize } from '@/utils/pluralize'
 
 export interface ReviewStackScope {
   title: string
@@ -8,7 +9,7 @@ export interface ReviewStackScope {
 export const REVIEW_FILE_TREE_PATH_SEPARATOR = '/'
 
 function reviewFileCountLabel(count: number): string {
-  return reviewCountLabel(count, 'file', 'files')
+  return pluralize(count, 'file')
 }
 
 export const REVIEW_FILE_TREE_COPY = {

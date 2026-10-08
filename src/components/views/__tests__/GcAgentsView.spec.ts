@@ -539,6 +539,30 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.map"]').text()).toContain(AGENT_RUN_COPY.unavailable)
   })
 
+  it('renders raw log text without template indentation', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    const lines = wrapper.get('[data-ui="agent-workspace.console.lines"]').element.textContent ?? ''
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines).toBe(lines.trim())
+  })
+
+  it('shows one select-a-run empty state and no run chrome when no run exists', async () => {
+    mocks.listAgentRuns.mockResolvedValue({ rows: [], nextCursor: null })
+    const { wrapper } = mountView()
+    await flushPromises()
+    const prompts = wrapper.findAll('[data-ui="agent-tooling.prompt"]')
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]?.text()).toBe(AGENT_WORKBENCH_COPY.selectRun)
+    expect(wrapper.findAll('[data-ui^="agent-workspace.detail."]')).toHaveLength(0)
+    expect(wrapper.find('[data-ui="agent-workspace.console.lines"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="agent-workspace.messages"]').exists()).toBe(false)
+  })
+
+  it('words the unavailable flow definitions for users', () => {
+    expect(AGENT_WORKBENCH_COPY.definitionsUnavailable).not.toMatch(/IPC|surface/)
+  })
+
   it('reads recorded log artifacts into Output and filters Raw log lines', async () => {
     const log = 'booting\nexecution result\nfinished'
     const artifactId = 'a'.repeat(32)

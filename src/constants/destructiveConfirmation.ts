@@ -1,5 +1,6 @@
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
 import type { ConsequenceBlocker, DeleteRemoteBranchRequest, DestructiveOperation, IpcError, LocalMergeStrategy, OperationConsequence } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 export type RemoteDeleteOperation = Omit<DeleteRemoteBranchRequest, 'expectedRemoteOid'> & { kind: 'deleteRemoteBranch'; expectedRemoteOid: string }
 export type LocalMergeConfirmationOperation = {
@@ -42,10 +43,6 @@ export function shortOid(oid: string): string {
   return oid.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH)
 }
 
-function plural(count: number, singular: string, many: string): string {
-  return `${count} ${count === 1 ? singular : many}`
-}
-
 export const DESTRUCTIVE_CONFIRMATION_COPY = {
   titles: {
     resetHard: 'Reset branch and discard work',
@@ -69,11 +66,11 @@ export const DESTRUCTIVE_CONFIRMATION_COPY = {
     mergeCommitUnsupported: (commitOid: string) => `${shortOid(commitOid)} is a merge commit, which this operation does not support.`,
   },
   sections: {
-    discardedCommits: (count: number) => `${plural(count, 'commit', 'commits')} discarded`,
-    deletedRefs: (count: number) => `${plural(count, 'ref', 'refs')} deleted`,
-    discardedPaths: (count: number) => `${plural(count, 'path', 'paths')} with uncommitted changes discarded`,
-    changedPaths: (count: number) => `${plural(count, 'path', 'paths')} this operation will change`,
-    removedWorktreePaths: (count: number) => `${plural(count, 'worktree', 'worktrees')} removed`,
+    discardedCommits: (count: number) => `${pluralize(count, 'commit')} discarded`,
+    deletedRefs: (count: number) => `${pluralize(count, 'ref')} deleted`,
+    discardedPaths: (count: number) => `${pluralize(count, 'path')} with uncommitted changes discarded`,
+    changedPaths: (count: number) => `${pluralize(count, 'path')} this operation will change`,
+    removedWorktreePaths: (count: number) => `${pluralize(count, 'worktree')} removed`,
   },
   commitEntry: (oid: string, summary: string) => `${shortOid(oid)} ${summary}`,
   blockersHeading: 'This operation cannot proceed:',

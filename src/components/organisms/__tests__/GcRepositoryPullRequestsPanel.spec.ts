@@ -101,6 +101,12 @@ beforeEach(() => {
 })
 
 describe('GcRepositoryPullRequestsPanel', () => {
+  it('words the unrecognized remote reason grammatically', () => {
+    const copy = COPY.notLinkedReason.unrecognizedRemotes
+    expect(copy).not.toContain('checkout remotes')
+    expect(copy).toContain('remotes point to')
+  })
+
   it('tracks one repository provider mapping without inline loading copy', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
     let finish!: (value: Result<ProviderRepository, IpcError>) => void
@@ -114,6 +120,11 @@ describe('GcRepositoryPullRequestsPanel', () => {
     await vi.waitFor(() => expect(bindings.mapProviderRepository).toHaveBeenCalledTimes(1))
     expect(begin.mock.calls.filter(([start]) => start.subject === COPY.loading)).toHaveLength(1)
     expect(wrapper.text()).not.toContain(COPY.loading)
+    const busy = wrapper.get('[data-pr-panel-loading]')
+    expect(busy.attributes('aria-busy')).toBe('true')
+    expect(busy.attributes('aria-label')).toBe(COPY.loading)
+    expect(busy.findAll('span')).toHaveLength(COPY.loadingRows.length)
+    expect(COPY.loadingRows.length).toBeGreaterThan(0)
     const task = tasks.tasks.find(item => item.subject === COPY.loading)
     finish(ok(providerRepository))
     await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('resolved'))

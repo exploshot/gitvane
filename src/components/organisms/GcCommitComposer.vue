@@ -176,7 +176,7 @@ defineExpose({ focus })
 
 <template>
   <form class="commit-composer" :aria-label="copy.commit" @submit.prevent="commit">
-    <p>{{ stagedCount }} {{ copy.staged }}</p>
+    <p>{{ copy.stagedFiles(stagedCount) }}</p>
     <p v-if="stagedCount === 0 && !amend">{{ copy.noStaged }}</p>
     <p v-if="error" role="alert" class="command-error">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>

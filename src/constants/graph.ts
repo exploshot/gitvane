@@ -1,3 +1,5 @@
+import { pluralize } from '@/utils/pluralize'
+
 export const COMMIT_ROW_HEIGHT_PX = 28
 export const COMMIT_GRAPH_RAIL_WIDTH_PX = 48
 export const COMMIT_GRAPH_LANE_WIDTH_PX = 16
@@ -30,7 +32,7 @@ export const COMMIT_GRAPH_RENDERED_LANE_LIMIT = COMMIT_GRAPH_VISIBLE_LANE_LIMIT 
 export const COMMIT_GRAPH_MAX_RAIL_WIDTH_PX = COMMIT_GRAPH_RENDERED_LANE_LIMIT * COMMIT_GRAPH_LANE_WIDTH_PX
 export const COMMIT_GRAPH_OVERFLOW_DASH = [3, 3]
 export const COMMIT_GRAPH_OVERFLOW_COPY = {
-  count: (count: number) => `Overflow: ${count} ${count === 1 ? 'lane' : 'lanes'}`,
+  count: (count: number) => `Overflow: ${pluralize(count, 'lane')}`,
   explanation: 'Additional lanes share the diamond-marked overflow rail. Dashed connections are summarized; sharing this rail does not mean branches merged.',
   lane: (lane: number) => `Lane ${lane + 1} · shared overflow rail. The original lane identity is preserved.`,
 } as const

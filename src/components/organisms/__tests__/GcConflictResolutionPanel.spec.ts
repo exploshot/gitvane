@@ -161,6 +161,37 @@ describe('GcConflictResolutionPanel rendering', () => {
     expect(notice.text()).not.toContain(CONFLICT_COPY.absent.ancestor)
   })
 
+  it('names the branches on both side panes and in the header', async () => {
+    const { wrapper } = await mountPanel()
+    expect(wrapper.get('[data-side="ours"] header span').text()).toBe(CONFLICT_COPY.sideWithBranch(CONFLICT_COPY.sides.ours, 'main'))
+    expect(wrapper.get('[data-side="theirs"] header span').text())
+      .toBe(CONFLICT_COPY.sideWithBranch(CONFLICT_COPY.sides.theirs, 'agent/worktree-pool'))
+    expect(wrapper.get('[data-merging]').text()).not.toContain(CONFLICT_COPY.sides.ours)
+  })
+
+  it('names only the current branch when the merge source is not known', async () => {
+    const { wrapper } = await mountPanel()
+    await wrapper.setProps({ theirLabel: null })
+    expect(wrapper.get('[data-merging]').text()).toBe(CONFLICT_COPY.mergingInto('main'))
+    expect(wrapper.get('[data-side="theirs"] header span').text()).toBe(CONFLICT_COPY.sides.theirs)
+  })
+
+  it('omits the header when no branch is known', async () => {
+    const { wrapper } = await mountPanel()
+    await wrapper.setProps({ ourLabel: null, theirLabel: null })
+    expect(wrapper.find('[data-merging]').exists()).toBe(false)
+  })
+
+  it('prefers the merge request refs over the labels', async () => {
+    const { wrapper } = await mountPanel()
+    await wrapper.setProps({ mergeRequest: {
+      sourceRef: 'refs/heads/feature/conflict', targetRef: 'refs/heads/release',
+      expectedSourceOid: 'a'.repeat(40), expectedTargetOid: 'b'.repeat(40), operation: 'merge',
+    } })
+    expect(wrapper.get('[data-merging]').text()).toBe(CONFLICT_COPY.merging('feature/conflict', 'release'))
+    expect(wrapper.get('[data-side="ours"] header span').text()).toContain('release')
+  })
+
   it('describes a rebase with its source and target branches', async () => {
     const { wrapper } = await mountPanel()
     await wrapper.setProps({ rebaseRequest: {

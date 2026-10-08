@@ -1,3 +1,5 @@
+import { pluralize, pluralNoun } from '@/utils/pluralize'
+
 export const GITHUB_CHANGED_FILES_LIMIT = 3_000
 export const GITHUB_CHANGED_FILES_PAGE_SIZE = 100
 export const GITHUB_CHANGED_FILES_PAGE_LIMIT = Math.ceil(GITHUB_CHANGED_FILES_LIMIT / GITHUB_CHANGED_FILES_PAGE_SIZE)
@@ -8,7 +10,7 @@ export const REVIEW_TAB_COPY = {
   accounts: 'Manage accounts',
   refreshFailed: 'Could not refresh this pull request.',
   filesTruncated: (count: number, github: boolean) => github
-    ? `${count} files are not shown because GitHub lists at most ${GITHUB_CHANGED_FILES_LIMIT.toLocaleString()} files.`
-    : `${count} files are not shown because the provider and local repository inventories differ.`,
-  filesTruncatedMarker: (count: number) => `${count} files not shown`,
+    ? `${pluralize(count, 'file')} ${pluralNoun(count, 'is', 'are')} not shown because GitHub lists at most ${GITHUB_CHANGED_FILES_LIMIT.toLocaleString()} files.`
+    : `${pluralize(count, 'file')} ${pluralNoun(count, 'is', 'are')} not shown because the provider and local repository inventories differ.`,
+  filesTruncatedMarker: (count: number) => `${pluralize(count, 'file')} not shown`,
 }

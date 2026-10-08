@@ -524,9 +524,8 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(false)
-    expect(wrapper.get('[data-stack-empty]').text()).toBe(
-      'No stacks yet. Open a repository with a chain of pull requests or a supported local stack.',
-    )
+    expect(wrapper.get('[data-stack-empty]').text()).toBe(STACK_COPY.empty)
+    expect(STACK_COPY.empty).not.toMatch(/^Open a repository/)
   })
 
   it('points to the visible import offer when a local stack is detected', async () => {
@@ -2276,6 +2275,16 @@ describe('stack QA regressions', () => {
     }
     expect(wrapper.find('.sp-main [data-branch="main"]').exists()).toBe(true)
     expect(wrapper.find('.sp-inspector [data-stack-restore-points]').exists()).toBe(true)
+  })
+
+  it('NGG-1663 states that there are no restore points instead of an empty heading', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([]))
+    const { wrapper } = panel()
+    await flushPromises()
+    expect(wrapper.get('[data-stack-restore-points]').text()).toContain(STACK_COPY.restorePointsEmpty)
+    expect(STACK_COPY.restorePointsEmpty).toBe('No restore points yet.')
+    expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(0)
   })
 
   it('NGG-933 walks branch details in primary parent order', async () => {

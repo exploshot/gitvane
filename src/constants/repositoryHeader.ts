@@ -1,14 +1,11 @@
 import { REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
+import { pluralize } from '@/utils/pluralize'
 
 function surfaceTitle(id: RepositorySurface): string {
   const surface = REPOSITORY_SURFACES.find(entry => entry.id === id)
   if (surface === undefined) throw new Error(`Unknown repository surface ${id}`)
   return surface.label
-}
-
-function plural(count: number, singular: string, many: string): string {
-  return `${count} ${count === 1 ? singular : many}`
 }
 
 export interface RepositoryViewTab {
@@ -40,7 +37,7 @@ export const REPOSITORY_HEADER_COPY = {
   compareSelected: 'Compare',
   compareSelectedTitle: 'Compare the two selected commits',
   rebaseMode: 'Interactive rebase',
-  rebaseSummary: (count: number, upstream: string) => `${plural(count, 'commit', 'commits')} onto ${upstream}`,
+  rebaseSummary: (count: number, upstream: string) => `${pluralize(count, 'commit')} onto ${upstream}`,
   rebaseDraft: 'Prepare a plan to apply',
   apply: 'Apply',
   cancel: 'Cancel',
@@ -51,7 +48,7 @@ export const REPOSITORY_HEADER_COPY = {
   merging: (source: string, target: string) => `Merging ${source} into ${target}`,
   interactiveRebase: (head: string, upstream: string) => `Interactive rebase of ${head} onto ${upstream} stopped`,
   workingTree: 'Unmerged paths in the working tree',
-  conflictCount: (count: number) => plural(count, 'conflict', 'conflicts'),
+  conflictCount: (count: number) => pluralize(count, 'conflict'),
   conflictsPending: 'conflicts need resolution',
   resolve: 'Resolve',
   continue: 'Continue',

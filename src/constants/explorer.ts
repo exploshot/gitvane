@@ -1,4 +1,5 @@
 import type { RemoteHostSpecs } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 // see NGG-244: names the divisor so 1073741824 never appears as a bare
 // literal at a formatting call site.
@@ -39,21 +40,21 @@ export const EXPLORER_COPY = {
   inspectUnloaded: 'View changes',
   clean: 'Clean',
   noUpstream: 'No upstream configured',
-  tracking: (upstream: string, ahead: number, behind: number) => `Tracks ${upstream}. ${ahead} ${ahead === 1 ? 'commit' : 'commits'} ahead, ${behind} ${behind === 1 ? 'commit' : 'commits'} behind the last fetched upstream.`,
+  tracking: (upstream: string, ahead: number, behind: number) => `Tracks ${upstream}. ${pluralize(ahead, 'commit')} ahead, ${pluralize(behind, 'commit')} behind the last fetched upstream.`,
   branchDescription: (branch: string, tracking: string) => `${branch} · ${tracking}`,
-  trackedBy: (branch: string, ahead: number, behind: number) => `Tracked by ${branch}, ${ahead} ${ahead === 1 ? 'commit' : 'commits'} ahead, ${behind} ${behind === 1 ? 'commit' : 'commits'} behind.`,
+  trackedBy: (branch: string, ahead: number, behind: number) => `Tracked by ${branch}, ${pluralize(ahead, 'commit')} ahead, ${pluralize(behind, 'commit')} behind.`,
   inspect: (path: string) => `Inspect worktree: ${path}`,
-  changed: (count: number) => `${count} ${count === 1 ? 'change' : 'changes'}`,
+  changed: (count: number) => pluralize(count, 'change'),
   remoteHostHeading: 'Remote host',
   daemonVersion: (version: string) => `Daemon ${version}`,
-  activeRepositories: (count: number) => `${count} ${count === 1 ? 'repository' : 'repositories'} open`,
+  activeRepositories: (count: number) => `${pluralize(count, 'repository', 'repositories')} open`,
   // see NGG-244: distinct copy per explicit host-specs state - never a
   // shared fallback string standing in for loading/failed/unknown.
   hostSpecsUnknown: 'Host specs not requested yet.',
   hostSpecsLoading: 'Loading host specs…',
   hostSpecsFailed: (message: string) => `Host specs unavailable: ${message}`,
   hostSpecsSummary: (specs: RemoteHostSpecs) =>
-    `${specs.cpuCount} ${specs.cpuCount === 1 ? 'core' : 'cores'} · ${formatHostMemoryGibibytes(specs.totalMemoryBytes)} · ${specs.osKernel}`,
+    `${pluralize(specs.cpuCount, 'core')} · ${formatHostMemoryGibibytes(specs.totalMemoryBytes)} · ${specs.osKernel}`,
   switchToRepository: (label: string) => `Switch to ${label}`,
 } as const
 

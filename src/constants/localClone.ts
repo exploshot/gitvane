@@ -4,6 +4,7 @@ import type { CloneFailure } from '@/types/generated/bindings'
 // remote host - constants/remoteClone.ts copy that names "the remote host"
 // is wrong here and must not be reused for the Local tab.
 export const LOCAL_CLONE_COPY = {
+  destinationPlaceholder: '/path/to/repo',
   destinationInvalid: 'Enter an absolute destination path on this machine.',
   notificationsUnavailable: 'Local clone progress notifications unavailable.',
   jobInsertMissing: 'Local clone job was not readable immediately after insertion.',

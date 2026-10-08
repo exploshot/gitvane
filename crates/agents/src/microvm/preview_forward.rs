@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -18,6 +18,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const PROBE_DEADLINE: Duration = Duration::from_secs(15);
 const PROBE_INTERVAL: Duration = Duration::from_millis(150);
 const ACCEPT_INTERVAL: Duration = Duration::from_millis(20);
+const RESPONSE_READ_TIMEOUT: Duration = Duration::from_millis(100);
 const MAX_HEAD_BYTES: usize = 32 * 1024;
 const MAX_STATUS_LINE_BYTES: u64 = 128;
 const HTTP_STATUS_DIGITS: usize = 3;
@@ -128,6 +129,7 @@ impl PreviewForwarder {
                                             guest_port,
                                             address,
                                             &connection_capability,
+                                            &connection_stop,
                                         );
                                     }
                                     match active.lock() {
@@ -285,6 +287,50 @@ fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Option<Duration>) -> R
         )
     };
     if result == 0 { Ok(()) } else { Err(failure()) }
+}
+
+fn shutdown_guest_stream(stream: &dyn VmStream) -> Result<()> {
+    if let Some(socket) = stream.as_any().downcast_ref::<std::os::unix::net::UnixStream>() {
+        socket.shutdown(Shutdown::Both).map_err(|_| failure())
+    } else if let Some(socket) = stream.as_any().downcast_ref::<std::fs::File>() {
+        let result = unsafe { libc::shutdown(socket.as_raw_fd(), libc::SHUT_RDWR) };
+        if result == 0 { Ok(()) } else { Err(failure()) }
+    } else {
+        Err(failure())
+    }
+}
+
+fn client_is_connected(client: &TcpStream) -> Result<bool> {
+    let mut descriptor = libc::pollfd {
+        fd: client.as_raw_fd(),
+        events: (libc::POLLIN | libc::POLLHUP | libc::POLLERR) as libc::c_short,
+        revents: 0,
+    };
+    let ready = unsafe { libc::poll(&mut descriptor, 1, 0) };
+    if ready < 0 {
+        return if std::io::Error::last_os_error().kind() == ErrorKind::Interrupted {
+            Ok(true)
+        } else {
+            Err(failure())
+        };
+    }
+    if ready == 0 {
+        return Ok(true);
+    }
+    let mut byte = [0; 1];
+    match client.peek(&mut byte) {
+        Ok(0) => Ok(false),
+        Ok(_) => Ok(true),
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+            ) =>
+        {
+            Ok(true)
+        }
+        Err(_) => Err(failure()),
+    }
 }
 
 fn read_head<R: Read>(
@@ -448,12 +494,54 @@ fn transfer(mut source: impl Read, mut destination: impl Write) -> Result<()> {
     }
 }
 
+fn transfer_response(
+    source: &mut dyn VmStream,
+    client: &mut TcpStream,
+    stopping: &AtomicBool,
+) -> Result<()> {
+    let mut bytes = [0; TRANSFER_BUFFER_BYTES];
+    loop {
+        if stopping.load(Ordering::Acquire) {
+            shutdown_guest_stream(source)?;
+            return Ok(());
+        }
+        match source.read(&mut bytes) {
+            Ok(0) => {
+                shutdown_guest_stream(source)?;
+                return Ok(());
+            }
+            Ok(read) => {
+                if client.write_all(&bytes[..read]).is_err() {
+                    shutdown_guest_stream(source)?;
+                    return Err(failure());
+                }
+            }
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                if stopping.load(Ordering::Acquire) {
+                    shutdown_guest_stream(source)?;
+                    return Ok(());
+                }
+                if !client_is_connected(client)? {
+                    shutdown_guest_stream(source)?;
+                    return Ok(());
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => {
+                shutdown_guest_stream(source)?;
+                return Err(failure());
+            }
+        }
+    }
+}
+
 fn forward(
     mut client: TcpStream,
     backend: &BackendHandle,
     guest_port: u16,
     address: SocketAddrV4,
     capability: &Capability,
+    stopping: &AtomicBool,
 ) -> Result<()> {
     let request_head = match read_head(&mut client, |stream, remaining| {
         stream.set_read_timeout(Some(remaining)).map_err(|_| failure())
@@ -555,8 +643,8 @@ fn forward(
             break;
         }
     }
-    set_guest_read_timeout(&*guest_reader, None)?;
-    let result = transfer(guest_reader, &mut client);
+    set_guest_read_timeout(&*guest_reader, Some(RESPONSE_READ_TIMEOUT))?;
+    let result = transfer_response(&mut *guest_reader, &mut client, stopping);
     let shutdown = client.shutdown(Shutdown::Read).map_err(|_| failure());
     let request = match request_thread {
         Some(thread) => thread.join().map_err(|_| failure())?,

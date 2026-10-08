@@ -1,6 +1,6 @@
 use std::{
     io::{Cursor, Read, Write},
-    net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpStream},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -30,6 +30,9 @@ const SCRATCH_BYTES: &[u8] = b"scratch";
 const PREVIEW_TEST_SCRATCH_BYTES: u64 = 4096;
 const PREVIEW_TEST_TRANSFER_LIMIT: usize = 8 * 1024 * 1024;
 const PREVIEW_TEST_EXCESS_BYTES: usize = 1024;
+const PREVIEW_TEST_MAX_CONNECTIONS: usize = 16;
+const PREVIEW_TEST_RESPONSE_HEAD_BYTES: usize = 4096;
+const PREVIEW_TEST_STOP_TIMEOUT: Duration = Duration::from_secs(1);
 const PREVIEW_TEST_WRITE_CHUNK: usize = 16 * 1024;
 const PREVIEW_TEST_OVERSIZED_HEAD_STATUS: u16 = 431;
 const PREVIEW_TEST_OVERSIZED_HEAD_BYTES: usize = 64 * 1024;
@@ -569,6 +572,7 @@ struct PreviewProxyDriver {
     status: u16,
     response_bytes: usize,
     body_delay: Duration,
+    idle_response: bool,
 }
 
 impl BackendDriver for PreviewProxyDriver {
@@ -590,6 +594,7 @@ impl BackendDriver for PreviewProxyDriver {
         let status = self.status;
         let response_bytes = self.response_bytes;
         let body_delay = self.body_delay;
+        let idle_response = self.idle_response;
         std::thread::spawn(move || {
             let mut declared = [0; 2];
             guest.read_exact(&mut declared).expect("declared guest port");
@@ -623,6 +628,11 @@ impl BackendDriver for PreviewProxyDriver {
             }
             let final_status = if status == PREVIEW_TEST_INTERIM_STATUS { 200 } else { status };
             write!(guest, "HTTP/1.1 {final_status} Test\r\nContent-Security-Policy: default-src 'none'\r\nContent-Length: {response_bytes}\r\n\r\n").expect("response");
+            if idle_response {
+                let mut byte = [0; 1];
+                while guest.read(&mut byte).is_ok_and(|read| read > 0) {}
+                return;
+            }
             std::thread::sleep(body_delay);
             let chunk = [b'x'; PREVIEW_TEST_WRITE_CHUNK];
             let mut remaining = response_bytes;
@@ -642,7 +652,6 @@ fn preview_request(address: SocketAddr, route: &str, headers: &str) -> Vec<u8> {
     let mut client = TcpStream::connect(address).expect("connect preview");
     write!(client, "GET {route} HTTP/1.1\r\nHost: 127.0.0.1\r\n{headers}\r\n")
         .expect("write preview request");
-    client.shutdown(Shutdown::Write).expect("request end");
     let mut response = Vec::new();
     client.read_to_end(&mut response).expect("read preview response");
     response
@@ -660,6 +669,23 @@ fn preview_cookie(response: &[u8]) -> String {
     format!("Cookie: {cookie}\r\n")
 }
 
+fn preview_open_idle_response(address: SocketAddr, cookie: &str) -> (TcpStream, Vec<u8>) {
+    let mut client = TcpStream::connect(address).expect("connect idle preview");
+    client.set_read_timeout(Some(PREVIEW_TEST_STOP_TIMEOUT)).expect("idle response timeout");
+    write!(client, "GET /idle HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}\r\n")
+        .expect("write idle preview request");
+    let mut response = Vec::new();
+    loop {
+        let mut byte = [0; 1];
+        client.read_exact(&mut byte).expect("idle response head");
+        response.push(byte[0]);
+        assert!(response.len() <= PREVIEW_TEST_RESPONSE_HEAD_BYTES);
+        if response.ends_with(b"\r\n\r\n") {
+            return (client, response);
+        }
+    }
+}
+
 #[test]
 fn preview_forwarding_binds_loopback_routes_declared_port_and_tears_down() {
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -668,6 +694,7 @@ fn preview_forwarding_binds_loopback_routes_declared_port_and_tears_down() {
         status: 200,
         response_bytes: 0,
         body_delay: Duration::ZERO,
+        idle_response: false,
     })));
     let mut forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
     let endpoint = forwarder.endpoint();
@@ -727,6 +754,7 @@ fn preview_forwarding_rejects_invalid_port_and_guest_readiness_claim() {
         status: 503,
         response_bytes: 0,
         body_delay: Duration::ZERO,
+        idle_response: false,
     })));
     assert!(PreviewForwarder::start(Arc::clone(&backend), 0).is_err());
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
@@ -741,13 +769,14 @@ fn preview_forwarding_rejects_invalid_port_and_guest_readiness_claim() {
 }
 
 #[test]
-fn preview_forwarding_caps_response_bytes() {
+fn preview_forwarding_relays_responses_beyond_the_former_cap() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
         seen,
         status: 200,
         response_bytes: PREVIEW_TEST_TRANSFER_LIMIT + PREVIEW_TEST_EXCESS_BYTES,
         body_delay: Duration::ZERO,
+        idle_response: false,
     })));
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
     let address: SocketAddr =
@@ -764,6 +793,78 @@ fn preview_forwarding_caps_response_bytes() {
     );
 }
 
+#[test]
+fn preview_forwarding_releases_idle_stream_slots_and_stops_promptly() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
+        seen: Arc::clone(&seen),
+        status: 200,
+        response_bytes: 0,
+        body_delay: Duration::ZERO,
+        idle_response: true,
+    })));
+    let mut forwarder = PreviewForwarder::start(backend, 3000).expect("idle forwarder");
+    let address: SocketAddr =
+        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
+    let cookie = preview_cookie(&preview_request(
+        address,
+        forwarder
+            .bootstrap_url()
+            .expect("bootstrap URL")
+            .strip_prefix(&forwarder.endpoint())
+            .expect("bootstrap route"),
+        "",
+    ));
+    let mut clients = Vec::with_capacity(PREVIEW_TEST_MAX_CONNECTIONS);
+    for _ in 0..PREVIEW_TEST_MAX_CONNECTIONS {
+        let (client, response) = preview_open_idle_response(address, &cookie);
+        assert!(response.starts_with(b"HTTP/1.1 200"));
+        clients.push(client);
+    }
+    assert!(clients.len() >= PREVIEW_TEST_MAX_CONNECTIONS);
+    let (_, refused) = preview_open_idle_response(address, &cookie);
+    assert!(refused.starts_with(b"HTTP/1.1 502"));
+    clients.clear();
+    let deadline = std::time::Instant::now() + PREVIEW_TEST_STOP_TIMEOUT;
+    let mut served = false;
+    while !served && std::time::Instant::now() < deadline {
+        let (client, response) = preview_open_idle_response(address, &cookie);
+        if response.starts_with(b"HTTP/1.1 200") {
+            served = true;
+            drop(client);
+        } else {
+            assert!(response.starts_with(b"HTTP/1.1 502"));
+            drop(client);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    assert!(served);
+    forwarder.stop().expect("stop first forwarder");
+
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
+        seen,
+        status: 200,
+        response_bytes: 0,
+        body_delay: Duration::ZERO,
+        idle_response: true,
+    })));
+    let mut forwarder = PreviewForwarder::start(backend, 3000).expect("stop forwarder");
+    let address: SocketAddr =
+        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
+    let route = forwarder.bootstrap_url().expect("bootstrap URL");
+    let cookie = preview_cookie(&preview_request(
+        address,
+        route.strip_prefix(&forwarder.endpoint()).expect("bootstrap route"),
+        "",
+    ));
+    let (client, response) = preview_open_idle_response(address, &cookie);
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    let started = std::time::Instant::now();
+    forwarder.stop().expect("stop with idle response");
+    assert!(started.elapsed() < PREVIEW_TEST_STOP_TIMEOUT);
+    drop(client);
+}
+
 fn preview_forwarding_keeps_idle_response_open_after_head() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
@@ -771,6 +872,7 @@ fn preview_forwarding_keeps_idle_response_open_after_head() {
         status: 200,
         response_bytes: PREVIEW_TEST_EXCESS_BYTES,
         body_delay: Duration::from_secs(6),
+        idle_response: false,
     })));
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
     let address: SocketAddr =
@@ -795,6 +897,7 @@ fn preview_forwarding_handles_interim_heads() {
         status: PREVIEW_TEST_INTERIM_STATUS,
         response_bytes: 0,
         body_delay: Duration::ZERO,
+        idle_response: false,
     })));
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
     let address: SocketAddr =
@@ -816,6 +919,7 @@ fn assert_bad_gateway_response(status: u16) {
         status,
         response_bytes: 0,
         body_delay: Duration::ZERO,
+        idle_response: false,
     })));
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
     let address: SocketAddr =

@@ -664,31 +664,34 @@ impl PreviewService {
         {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest));
         }
-        let mut live = self.live.lock().map_err(|_| state_error())?;
-        if live.contains_key(&request.identity) {
-            return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
-        }
-        let session = match self
-            .store
-            .begin_preview_session_for_pull_request(request.identity.clone())
-        {
-            Ok(Some(session)) => session,
-            Ok(None) => return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Revision)),
-            Err(Error::Validation { .. }) => {
+        let session = {
+            let mut live = self.live.lock().map_err(|_| state_error())?;
+            if live.contains_key(&request.identity) {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
             }
-            Err(_) => return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage)),
+            let session = match self
+                .store
+                .begin_preview_session_for_pull_request(request.identity.clone())
+            {
+                Ok(Some(session)) => session,
+                Ok(None) => {
+                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Revision));
+                }
+                Err(Error::Validation { .. }) => {
+                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
+                }
+                Err(_) => return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage)),
+            };
+            Self::register_preparing(&mut live, &session)?;
+            let mut logs = self.logs.lock().map_err(|_| state_error())?;
+            logs.retain(|identity, _| live.contains_key(identity));
+            logs.insert(session.identity.clone(), PreviewLogs::new());
+            let capacity = PREVIEW_LOG_CAPACITY_BYTES / logs.len();
+            for buffer in logs.values_mut() {
+                buffer.trim_to(capacity)?;
+            }
+            session
         };
-        Self::register_preparing(&mut live, &session)?;
-        let mut logs = self.logs.lock().map_err(|_| state_error())?;
-        logs.retain(|identity, _| live.contains_key(identity));
-        logs.insert(session.identity.clone(), PreviewLogs::new());
-        let capacity = PREVIEW_LOG_CAPACITY_BYTES / logs.len();
-        for buffer in logs.values_mut() {
-            buffer.trim_to(capacity)?;
-        }
-        drop(logs);
-        drop(live);
         let repository_path = request.repository_path;
         let store = Arc::clone(&self.store);
         let snapshot_identity = session.identity.clone();
@@ -708,9 +711,8 @@ impl PreviewService {
                             snapshot_generation,
                             path.to_owned(),
                         )
-                        .map_err(|error| {
+                        .inspect_err(|_| {
                             record_failed = true;
-                            error
                         })
                 },
             );
@@ -750,25 +752,32 @@ impl PreviewService {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage));
             }
         }
-        let mut live = self.live.lock().map_err(|_| state_error())?;
-        if matches!(
-            live.get(&session.identity),
-            Some(PreviewWorkspace::Preparing { cancelled: true })
-        ) {
-            drop(live);
+        let cancelled = {
+            let mut live = self.live.lock().map_err(|_| state_error())?;
+            let cancelled = matches!(
+                live.get(&session.identity),
+                Some(PreviewWorkspace::Preparing { cancelled: true })
+            );
+            if !cancelled {
+                self.store.advance_preview_session(
+                    session.identity.clone(),
+                    session.generation,
+                    PreviewPhase::Starting,
+                    None,
+                    None,
+                    false,
+                )?;
+                live.insert(
+                    session.identity.clone(),
+                    PreviewWorkspace::Starting { cancelled: false },
+                );
+            }
+            cancelled
+        };
+        if cancelled {
             self.discard_preparation(session, workspace, PreviewStopReason::Cancelled)?;
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
         }
-        self.store.advance_preview_session(
-            session.identity.clone(),
-            session.generation,
-            PreviewPhase::Starting,
-            None,
-            None,
-            false,
-        )?;
-        live.insert(session.identity.clone(), PreviewWorkspace::Starting { cancelled: false });
-        drop(live);
         let directory = workspace.path().join(&launch_proposal.project_root);
         let launcher = Arc::clone(&self.launcher);
         let store = Arc::clone(&self.store);
@@ -808,10 +817,7 @@ impl PreviewService {
                             scratch_path.to_owned(),
                         )
                     };
-                    recorded.map_err(|error| {
-                        record_failed.set(true);
-                        error
-                    })
+                    recorded.inspect_err(|_| record_failed.set(true))
                 },
             );
             Ok((result, record_failed.get()))

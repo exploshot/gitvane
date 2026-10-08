@@ -417,7 +417,7 @@ pub enum PreviewStartOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum PreviewSettingsOutcome {
-    Settings(PreviewSettings),
+    Settings(Box<PreviewSettings>),
     Unavailable(PreviewUnavailable),
 }
 

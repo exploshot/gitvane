@@ -13,7 +13,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type {
   InvalidationKind, RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog,
-  RemoteDisconnectReason, RemoteHostSpecs, RemoteRepositoryEvent,
+  RemoteDisconnectReason, RemoteHostSpecs, RemoteLossCause, RemoteRepositoryEvent,
 } from '@/types/generated/bindings'
 
 export interface RemoteConnectDraft {
@@ -28,7 +28,7 @@ export type RemoteConnectionHealth =
   | { status: 'connected' }
   | { status: 'invalidated'; kind: InvalidationKind }
   | { status: 'reconnecting' }
-  | { status: 'disconnected'; reason: RemoteDisconnectReason }
+  | { status: 'disconnected'; reason: RemoteDisconnectReason; cause: RemoteLossCause | null }
 
 export interface RemoteConnectionRecord {
   endpoint: string
@@ -258,13 +258,13 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         const binding = event.event.catalog.repositories[0]
         if (event.event.catalog.repositories.length !== 1 || binding === undefined
           || binding.label !== record.label || this.connections[binding.endpoint] !== undefined) {
-          record.health = { status: 'disconnected', reason: 'transportLost' }
+          record.health = { status: 'disconnected', reason: 'transportLost', cause: null }
           return
         }
         const workspace = useWorkspaceStore()
         if (workspace.repositoryTabFor(event.endpoint) !== null
           && workspace.repositoryTabFor(binding.endpoint) !== null) {
-          record.health = { status: 'disconnected', reason: 'transportLost' }
+          record.health = { status: 'disconnected', reason: 'transportLost', cause: null }
           return
         }
         const tabs = workspace.rebindRemoteEndpoint(event.endpoint, binding.endpoint)
@@ -281,7 +281,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         return
       }
       if (event.event.type === 'disconnected') {
-        record.health = { status: 'disconnected', reason: event.event.reason }
+        record.health = { status: 'disconnected', reason: event.event.reason, cause: event.event.cause }
       } else if (record.health.status !== 'reconnecting') {
         record.health = { status: 'invalidated', kind: event.event.kind }
       }

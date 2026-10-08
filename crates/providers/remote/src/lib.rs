@@ -21,6 +21,9 @@ pub use events::{
     invalidation_channel, worker_frame_channel,
 };
 
+mod ssh_tail;
+pub use ssh_tail::SshStderrTail;
+
 mod ssh_tunnel;
 pub use ssh_tunnel::{SshTunnel, SshTunnelConfig, SshTunnelExit};
 

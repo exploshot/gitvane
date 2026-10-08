@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, Runtime, State};
-use workspace_runtime::agent_run_microvm::MicroVmBundle;
 
 use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::dispatch::{
@@ -98,7 +97,7 @@ impl Drop for CancelOnDrop {
 }
 
 fn local_check_backend<R: Runtime>(app: &AppHandle<R>) -> Option<BackendGuest> {
-    let bundle = app
+    let located = app
         .path()
         .resource_dir()
         .map_err(|error| Error::Ipc { detail: error.to_string() })
@@ -107,10 +106,10 @@ fn local_check_backend<R: Runtime>(app: &AppHandle<R>) -> Option<BackendGuest> {
                 .path()
                 .app_data_dir()
                 .map_err(|error| Error::Ipc { detail: error.to_string() })?;
-            MicroVmBundle::locate(&resources, &data)?.worker_backend()
+            gitvane_core::agent_run_setup::locate_installed_worker_backend(&resources, &data)
         });
-    match bundle {
-        Ok(backend) => Some(BackendGuest::new(backend)),
+    match located {
+        Ok(backend) => backend.map(BackendGuest::new),
         Err(error) => {
             eprintln!("{LOCAL_CHECK_VM_UNAVAILABLE}: {error}");
             None

@@ -25,10 +25,63 @@ class ResourceSizingWiringTests(unittest.TestCase):
             bodies[match.group(1)] = source[match.start():end]
         return bodies
 
+    RELEASE_PROFILE_LITERALS = ('--release', 'bench', 'release')
+
+    def release_profile_constants(self, source):
+        starts = list(re.finditer(
+            r'^(?:export\s+)?const\s+(\w+)(?:\s*:[^=\n]+)?\s*=',
+            source,
+            re.MULTILINE,
+        ))
+        declarations = {}
+        for index, match in enumerate(starts):
+            end = starts[index + 1].start() if index + 1 < len(starts) else len(source)
+            tokens = re.findall(r"'[^']*'|\"[^\"]*\"|`[^`]*`|\b[A-Za-z_$][\w$]*\b",
+                                source[match.end():end])
+            declarations[match.group(1)] = {
+                'literals': {token[1:-1] for token in tokens
+                             if token[:1] in "'\"`"},
+                'references': {token for token in tokens
+                               if token[:1] not in "'\"`"},
+            }
+        marked = {name for name, value in declarations.items()
+                  if value['literals'].intersection(self.RELEASE_PROFILE_LITERALS)}
+        changed = True
+        while changed:
+            referenced = {name for name, value in declarations.items()
+                          if value['references'].intersection(marked)}
+            expanded = marked | referenced
+            changed = expanded != marked
+            marked = expanded
+        return marked
+
+    def release_profile_marker(self, source):
+        alternatives = [f"'{value}'" for value in self.RELEASE_PROFILE_LITERALS]
+        alternatives += [rf'\b{name}\b' for name in sorted(self.release_profile_constants(source))]
+        return re.compile('|'.join(alternatives))
+
     def release_profile_functions(self, source):
-        marker = re.compile(r"'--release'|'bench'|'release'")
+        marker = self.release_profile_marker(source)
         return {name: body for name, body in self.func_bodies(source).items()
                 if marker.search(body)}
+
+    def test_release_marker_follows_constants_carrying_release_flags(self):
+        fixture = (
+            "const RELEASE_FLAG = '--release'\n"
+            "export const BENCH_VERB: string = 'bench'\n"
+            "const PACKAGE_FLAGS = [\n"
+            "  '-p',\n"
+            "  'release',\n"
+            "]\n"
+            "const BUILD_FLAGS = PACKAGE_FLAGS\n"
+            "const UNRELATED = 'debug'\n"
+        )
+        self.assertEqual(self.release_profile_constants(fixture),
+                         {'RELEASE_FLAG', 'BENCH_VERB', 'PACKAGE_FLAGS', 'BUILD_FLAGS'})
+        marker = self.release_profile_marker(fixture)
+        for body in ["['build', RELEASE_FLAG]", "[BENCH_VERB]", "BUILD_FLAGS", "['--release']"]:
+            self.assertIsNotNone(marker.search(body), body)
+        self.assertIsNone(marker.search("['build', UNRELATED]"))
 
     def test_all_cargo_container_paths_receive_probed_jobs(self):
         source = SOURCE.read_text()

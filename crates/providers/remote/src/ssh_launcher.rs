@@ -1,6 +1,7 @@
 use crate::Cancellation;
 use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_pinned_host, add_port};
 use crate::ssh_spawn::spawn_with_retry;
+use crate::ssh_tail::SshStderrTail;
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::DaemonBootstrapReceipt;
 use shared_types::remote_connect::{HOST_BYTES, USER_BYTES, ssh_label, valid_ssh_host};
@@ -51,6 +52,7 @@ enum State {
 pub struct SshDaemonLauncher {
     stop: Cancellation,
     state: watch::Receiver<State>,
+    stderr: watch::Receiver<SshStderrTail>,
     supervisor: Option<JoinHandle<Result<SshLauncherExit>>>,
     shutdown_limit: Duration,
 }
@@ -66,18 +68,34 @@ impl SshDaemonLauncher {
             .map_err(|error| io(Phase::Launch, "spawn_launcher", error))?;
         let stop = Cancellation::default();
         let (sender, state) = watch::channel(State::Running);
+        let (stderr_sender, stderr) = watch::channel(SshStderrTail::default());
         let worker_stop = stop.clone();
-        let supervisor =
-            runtime.spawn(supervise(child, worker_stop, sender, config.graceful_timeout));
+        let supervisor = runtime.spawn(supervise(
+            child,
+            worker_stop,
+            sender,
+            stderr_sender,
+            config.graceful_timeout,
+        ));
         Ok(Self {
             stop,
             state,
+            stderr,
             supervisor: Some(supervisor),
             shutdown_limit: config.graceful_timeout + REAP_LIMIT + PIPE_LIMIT,
         })
     }
     pub fn is_running(&self) -> bool {
         matches!(*self.state.borrow(), State::Running)
+    }
+    pub fn exit_code(&self) -> Option<i32> {
+        match *self.state.borrow() {
+            State::Exited(code) => code,
+            State::Running | State::Failed => None,
+        }
+    }
+    pub fn stderr_tail(&self) -> SshStderrTail {
+        self.stderr.borrow().clone()
     }
     pub async fn wait_for_exit(&mut self) -> Result<Option<i32>> {
         loop {
@@ -115,6 +133,7 @@ async fn supervise(
     mut child: tokio::process::Child,
     stop: Cancellation,
     state: watch::Sender<State>,
+    stderr_tail: watch::Sender<SshStderrTail>,
     grace: Duration,
 ) -> Result<SshLauncherExit> {
     let mut failure = None;
@@ -124,13 +143,14 @@ async fn supervise(
     let input = child.stdin.take();
     match child.stdout.take() {
         Some(pipe) => {
-            readers.spawn(async move { (Stream::Stdout, read_output(pipe).await) });
+            readers.spawn(async move { (Stream::Stdout, read_output(pipe, None).await) });
         }
         None => append(&mut failure, Error::SupervisorStopped),
     }
     match child.stderr.take() {
         Some(pipe) => {
-            readers.spawn(async move { (Stream::Stderr, read_output(pipe).await) });
+            readers
+                .spawn(async move { (Stream::Stderr, read_output(pipe, Some(stderr_tail)).await) });
         }
         None => append(&mut failure, Error::SupervisorStopped),
     }
@@ -238,9 +258,11 @@ fn collect(
     }
     Ok(())
 }
-async fn read_output(mut pipe: impl AsyncRead + Unpin) -> Result<SshLauncherOutput> {
-    let mut bytes = Vec::new();
-    let mut truncated = false;
+async fn read_output(
+    mut pipe: impl AsyncRead + Unpin,
+    live: Option<watch::Sender<SshStderrTail>>,
+) -> Result<SshLauncherOutput> {
+    let mut retained = SshStderrTail::default();
     let mut chunk = [0; READ_CHUNK];
     loop {
         let count = pipe
@@ -248,14 +270,12 @@ async fn read_output(mut pipe: impl AsyncRead + Unpin) -> Result<SshLauncherOutp
             .await
             .map_err(|error| io(Phase::Launch, "read_launcher_output", error))?;
         if count == 0 {
-            return Ok(SshLauncherOutput { bytes, truncated });
+            return Ok(SshLauncherOutput { bytes: retained.bytes, truncated: retained.truncated });
         }
-        let overflow = bytes.len().saturating_add(count).saturating_sub(OUTPUT_LIMIT);
-        if overflow > 0 {
-            bytes.drain(..overflow);
-            truncated = true;
+        retained.retain(&chunk[..count], OUTPUT_LIMIT);
+        if let Some(live) = &live {
+            live.send_replace(retained.clone());
         }
-        bytes.extend_from_slice(&chunk[..count]);
     }
 }
 fn append(failure: &mut Option<Error>, next: Error) {

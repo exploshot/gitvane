@@ -314,7 +314,7 @@ sidecars: gate-lock-acquire
 test-e2e-auto-fast-fixtures: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	test -x dist/e2e/e2e_fixtures || { echo 'Run make build-e2e-fixtures first' >&2; exit 1; }; \
-	$(DAGGER_RUN) e2e-auto-fast-fixtures --source=. --fixture-bin=dist/e2e/e2e_fixtures
+	$(DAGGER_RUN) e-2-e-auto-fast-fixtures --source=. --fixture-bin=dist/e2e/e2e_fixtures
 
 .PHONY: test-e2e-auto-fast
 test-e2e-auto-fast: export E2E_APP_BINARY
@@ -344,7 +344,7 @@ test-e2e-auto-scale-ui:
 test-e2e-auto-scale-fixture: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	test -n "$(INCUS_ENDPOINT)" && test -f "$(E2E_PUBLIC_KEY)" && test -f "$(INCUS_CA)" && test -f "$(INCUS_CERT)" && test -f "$(INCUS_KEY)" && test -n "$(E2E_INCUS_SOURCE)" && test -n "$(E2E_INCUS_FIXTURE_BINARY)" || { echo 'Set Incus credentials, E2E_INCUS_SOURCE and E2E_INCUS_FIXTURE_BINARY' >&2; exit 1; }; \
-	$(DAGGER_RUN) e2e-auto-scale-fixture --source=. --endpoint="$(INCUS_ENDPOINT)" --public-key="$(E2E_PUBLIC_KEY)" --ca="file:$(INCUS_CA)" --certificate="file:$(INCUS_CERT)" --key="file:$(INCUS_KEY)" --source-path="$(E2E_INCUS_SOURCE)" --fixture-binary="$(E2E_INCUS_FIXTURE_BINARY)"
+	$(DAGGER_RUN) e-2-e-auto-scale-fixture --source=. --endpoint="$(INCUS_ENDPOINT)" --public-key="$(E2E_PUBLIC_KEY)" --ca="file:$(INCUS_CA)" --certificate="file:$(INCUS_CERT)" --key="file:$(INCUS_KEY)" --source-path="$(E2E_INCUS_SOURCE)" --fixture-binary="$(E2E_INCUS_FIXTURE_BINARY)"
 
 .PHONY: test-e2e-auto-scale
 test-e2e-auto-scale:
@@ -353,12 +353,12 @@ test-e2e-auto-scale:
 .PHONY: test-e2e-driver-fast test-e2e-driver-incus
 test-e2e-driver-fast: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
-	$(DAGGER_RUN) e2e-docker-driver --source=.
+	$(DAGGER_RUN) e-2-e-docker-driver --source=.
 
 test-e2e-driver-incus: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	test -n "$(INCUS_ENDPOINT)" && test -f "$(E2E_PUBLIC_KEY)" && test -f "$(INCUS_CA)" && test -f "$(INCUS_CERT)" && test -f "$(INCUS_KEY)" || { echo 'Set INCUS_ENDPOINT, E2E_PUBLIC_KEY, INCUS_CA, INCUS_CERT and INCUS_KEY' >&2; exit 1; }; \
-	$(DAGGER_RUN) e2e-incus-driver --source=. --endpoint="$(INCUS_ENDPOINT)" --public-key="$(E2E_PUBLIC_KEY)" --ca="file:$(INCUS_CA)" --certificate="file:$(INCUS_CERT)" --key="file:$(INCUS_KEY)"
+	$(DAGGER_RUN) e-2-e-incus-driver --source=. --endpoint="$(INCUS_ENDPOINT)" --public-key="$(E2E_PUBLIC_KEY)" --ca="file:$(INCUS_CA)" --certificate="file:$(INCUS_CERT)" --key="file:$(INCUS_KEY)"
 
 typecheck:
 	$(DAGGER_RUN) typecheck --source=.
@@ -517,6 +517,7 @@ bench-history-index-range: gate-lock-acquire
 	$(DAGGER_RUN) history-index-range-benchmark --source=. --run-id="$$HISTORY_BENCH_RUN_ID" --revision-label="$$HISTORY_BENCH_REVISION"
 
 export REMOTE_LIVE_TEST
+TESTBIN_ARCH ?= native
 .PHONY: remote-live-testbin
 remote-live-testbin: gate-lock-acquire
 	@set -eu; \
@@ -528,7 +529,7 @@ remote-live-testbin: gate-lock-acquire
 		if [ "$$status" -ne 0 ]; then rm -f "$$target"; fi; \
 		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
-	$(DAGGER_RUN) remote-live-test-bin --source=. --test-name="$$test_name" export --path="$$temporary"; \
+	$(DAGGER_RUN) remote-live-test-bin --source=. --test-name="$$test_name" --arch="$(TESTBIN_ARCH)" export --path="$$temporary"; \
 	test -s "$$temporary"; \
 	chmod +x "$$temporary"; \
 	mv "$$temporary" "$$target"
@@ -543,7 +544,7 @@ microvm-measurement-testbin: gate-lock-acquire
 		if [ "$$status" -ne 0 ]; then rm -f "$$target"; fi; \
 		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
-	$(DAGGER_RUN) microvm-measurement-test-bin --source=. export --path="$$temporary"; \
+	$(DAGGER_RUN) microvm-measurement-test-bin --source=. --arch="$(TESTBIN_ARCH)" export --path="$$temporary"; \
 	test -s "$$temporary"; \
 	chmod +x "$$temporary"; \
 	mv "$$temporary" "$$target"
@@ -558,7 +559,7 @@ build-e2e-fixtures: gate-lock-acquire
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
 	mkdir -p dist/e2e; \
 	temporary=$$(mktemp dist/e2e/.fixture.XXXXXX); \
-	$(DAGGER_RUN) e2e-fixture-bin --source=. export --path="$$temporary"; \
+	$(DAGGER_RUN) e-2-e-fixture-bin --source=. --arch="$(TESTBIN_ARCH)" export --path="$$temporary"; \
 	test -s "$$temporary"; \
 	chmod +x "$$temporary"; \
 	mv "$$temporary" dist/e2e/e2e_fixtures

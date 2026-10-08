@@ -140,6 +140,13 @@ impl Cancellation {
     }
 }
 
+pub(crate) const HEARTBEAT_TIMED_OUT: &str = "heartbeat timed out";
+
+pub(crate) enum HeartbeatTick {
+    Alive,
+    PongTimedOut,
+}
+
 pub(crate) struct Heartbeat {
     next: Instant,
     awaiting: Option<(Vec<u8>, Instant)>,
@@ -151,11 +158,11 @@ impl Heartbeat {
         Self { next: Instant::now() + HEARTBEAT_INTERVAL, awaiting: None, sequence: 0 }
     }
 
-    pub(crate) async fn tick(&mut self, socket: &mut Socket) -> Result<()> {
+    pub(crate) async fn tick(&mut self, socket: &mut Socket) -> Result<HeartbeatTick> {
         let now = Instant::now();
         if self.awaiting.as_ref().is_some_and(|(_, sent)| now.duration_since(*sent) >= PONG_TIMEOUT)
         {
-            return Err(transport("heartbeat timed out"));
+            return Ok(HeartbeatTick::PongTimedOut);
         }
         if now >= self.next && self.awaiting.is_none() {
             self.sequence = self
@@ -167,7 +174,7 @@ impl Heartbeat {
             self.awaiting = Some((payload, now));
             self.next = now + HEARTBEAT_INTERVAL;
         }
-        Ok(())
+        Ok(HeartbeatTick::Alive)
     }
 
     pub(crate) fn pong(&mut self, payload: &[u8]) -> Result<()> {

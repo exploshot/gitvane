@@ -62,7 +62,7 @@ it('keeps a backend error banner intact with long technical details and a workin
   const wrapper = mount(GcToastHost, { global: { plugins: [pinia] } })
   const alerts = wrapper.findAll('[role="alert"]')
   expect(alerts).toHaveLength(1)
-  const detail = alerts[0]!.get('[data-toast-details]')
+  const detail = alerts[0]!.get('[data-technical-details]')
   expect(detail.text()).toBe(details.trim())
   expect(detail.classes()).toEqual(expect.arrayContaining(['overflow-auto', 'whitespace-pre-wrap']))
   const action = alerts[0]!.get('[data-toast-action]')

@@ -1,5 +1,7 @@
 import { isRecord as record } from '@/composables/validation'
-import { isRemoteProtocolText, isRemoteRepositoryPath } from '@/constants/remoteConnect'
+import {
+  isRemoteProtocolText, isRemoteRepositoryPath, REMOTE_LOSS_LIMIT_COPY, REMOTE_LOSS_SIDE_COPY,
+} from '@/constants/remoteConnect'
 import type { RemoteRepositoryEvent } from '@/types/generated/bindings'
 
 export const REMOTE_EVENT_NAME = 'remote-repository-event'
@@ -34,6 +36,17 @@ function catalog(value: unknown): boolean {
     || typeof binding.endpoint !== 'string') return false
   return binding.endpoint === `remote://${value.sessionId.length}-${value.sessionId}-${value.incarnation}/${binding.grantId}`
 }
+function lossTail(value: unknown): boolean {
+  return value === null || (record(value) && keys(value, ['text', 'truncated'])
+    && typeof value.text === 'string' && typeof value.truncated === 'boolean')
+}
+function lossCause(value: unknown): boolean {
+  return record(value) && keys(value, ['side', 'limit', 'exitCode', 'tunnelStderr', 'launcherStderr'])
+    && typeof value.side === 'string' && Object.hasOwn(REMOTE_LOSS_SIDE_COPY, value.side)
+    && (value.limit === null || (typeof value.limit === 'string' && Object.hasOwn(REMOTE_LOSS_LIMIT_COPY, value.limit)))
+    && (value.exitCode === null || Number.isInteger(value.exitCode))
+    && lossTail(value.tunnelStderr) && lossTail(value.launcherStderr)
+}
 export function isRemoteRepositoryEvent(value: unknown): value is RemoteRepositoryEvent {
   if (!record(value) || !keys(value, ['schemaVersion', 'endpoint', 'sessionId', 'incarnation', 'event'])
     || value.schemaVersion !== 1 || typeof value.endpoint !== 'string'
@@ -44,7 +57,8 @@ export function isRemoteRepositoryEvent(value: unknown): value is RemoteReposito
   const event = value.event
   if (!record(event)) return false
   if (event.type === 'disconnected') {
-    return keys(event, ['type', 'reason']) && (event.reason === 'requested' || event.reason === 'transportLost')
+    return keys(event, ['type', 'reason', 'cause']) && (event.reason === 'requested' || event.reason === 'transportLost')
+      && (event.cause === null || lossCause(event.cause))
   }
   if (event.type === 'reconnecting') return keys(event, ['type'])
   if (event.type === 'reconnected') return keys(event, ['type', 'catalog']) && catalog(event.catalog)

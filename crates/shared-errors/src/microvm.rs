@@ -94,30 +94,81 @@ pub enum MicroVmRefusal {
     DiskLimit,
     StaleFence,
     HarvestRefused,
+    GuestImageUnreadable(GuestImageProbeFailure),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GuestImageProbeFailure {
+    PermissionDenied,
+    NotADirectory,
+    InvalidInput,
+    Interrupted,
+    TimedOut,
+    Unsupported,
+    OutOfMemory,
+    Other,
+}
+
+impl From<std::io::ErrorKind> for GuestImageProbeFailure {
+    fn from(kind: std::io::ErrorKind) -> Self {
+        match kind {
+            std::io::ErrorKind::PermissionDenied => Self::PermissionDenied,
+            std::io::ErrorKind::NotADirectory => Self::NotADirectory,
+            std::io::ErrorKind::InvalidInput => Self::InvalidInput,
+            std::io::ErrorKind::Interrupted => Self::Interrupted,
+            std::io::ErrorKind::TimedOut => Self::TimedOut,
+            std::io::ErrorKind::Unsupported => Self::Unsupported,
+            std::io::ErrorKind::OutOfMemory => Self::OutOfMemory,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl fmt::Display for GuestImageProbeFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::PermissionDenied => "permission denied",
+            Self::NotADirectory => "not a directory",
+            Self::InvalidInput => "invalid input",
+            Self::Interrupted => "interrupted",
+            Self::TimedOut => "timed out",
+            Self::Unsupported => "unsupported",
+            Self::OutOfMemory => "out of memory",
+            Self::Other => "other",
+        })
+    }
 }
 
 impl fmt::Display for MicroVmRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::InvalidSessionId => "invalid session ID",
-            Self::InvalidGuestDigest => "invalid guest digest",
-            Self::WrongArchitecture => "wrong architecture",
-            Self::MissingKvm => "KVM unavailable",
-            Self::MissingEntitlement => "virtualization entitlement unavailable",
-            Self::MissingSidecar => "sidecar unavailable",
-            Self::SidecarDigestMismatch => "sidecar digest mismatch",
-            Self::UserNamespaceDenied => "user namespace denied",
-            Self::UnsafeWorktree => "unsafe worktree",
-            Self::ShareMountMismatch => "share mount does not match held worktree",
-            Self::InsufficientIsolation => "insufficient isolation",
-            Self::UnsupportedGuestCommand => "unsupported guest command",
-            Self::InvalidGuestProtocol => "invalid guest protocol",
-            Self::GuestTaskTimedOut => "guest task timed out",
-            Self::EgressDenied => "egress denied",
-            Self::DiskLimit => "disk limit exceeded",
-            Self::StaleFence => "stale fence",
-            Self::HarvestRefused => "harvest refused",
-        })
+        match self {
+            Self::InvalidSessionId => formatter.write_str("invalid session ID"),
+            Self::InvalidGuestDigest => formatter.write_str("invalid guest digest"),
+            Self::WrongArchitecture => formatter.write_str("wrong architecture"),
+            Self::MissingKvm => formatter.write_str("KVM unavailable"),
+            Self::MissingEntitlement => {
+                formatter.write_str("virtualization entitlement unavailable")
+            }
+            Self::MissingSidecar => formatter.write_str("sidecar unavailable"),
+            Self::SidecarDigestMismatch => formatter.write_str("sidecar digest mismatch"),
+            Self::UserNamespaceDenied => formatter.write_str("user namespace denied"),
+            Self::UnsafeWorktree => formatter.write_str("unsafe worktree"),
+            Self::ShareMountMismatch => {
+                formatter.write_str("share mount does not match held worktree")
+            }
+            Self::InsufficientIsolation => formatter.write_str("insufficient isolation"),
+            Self::UnsupportedGuestCommand => formatter.write_str("unsupported guest command"),
+            Self::InvalidGuestProtocol => formatter.write_str("invalid guest protocol"),
+            Self::GuestTaskTimedOut => formatter.write_str("guest task timed out"),
+            Self::EgressDenied => formatter.write_str("egress denied"),
+            Self::DiskLimit => formatter.write_str("disk limit exceeded"),
+            Self::StaleFence => formatter.write_str("stale fence"),
+            Self::HarvestRefused => formatter.write_str("harvest refused"),
+            Self::GuestImageUnreadable(failure) => {
+                write!(formatter, "guest image unreadable: {failure}")
+            }
+        }
     }
 }
 

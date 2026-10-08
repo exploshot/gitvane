@@ -1,7 +1,9 @@
 use crate::VerifiedResourceBundle;
 use crate::remote_consent::DeploymentConsentToken;
 use crate::ssh_staging::Input;
-use crate::{AuthSecret, Cancellation, SshDaemonLauncher, SshLauncherExit, StagedDaemon};
+use crate::{
+    AuthSecret, Cancellation, SshDaemonLauncher, SshLauncherExit, SshStderrTail, StagedDaemon,
+};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::{
     BOOTSTRAP_TOKEN_BYTES, BootstrapToken, DaemonBootstrapReceipt, DaemonBootstrapRequest,
@@ -33,6 +35,12 @@ impl OwnedRemoteDaemon {
     }
     pub fn is_running(&self) -> bool {
         self.launcher.is_running()
+    }
+    pub fn exit_code(&self) -> Option<i32> {
+        self.launcher.exit_code()
+    }
+    pub fn stderr_tail(&self) -> SshStderrTail {
+        self.launcher.stderr_tail()
     }
     pub async fn wait_for_exit(&mut self) -> Result<Option<i32>> {
         self.launcher.wait_for_exit().await

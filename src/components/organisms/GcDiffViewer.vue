@@ -12,7 +12,7 @@ import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffIns
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import { useDiffContext } from '@/composables/useDiffContext'
-import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
+import { DIFF_CONTEXT_COPY, expandedContextLines } from '@/constants/diffContext'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
@@ -33,7 +33,7 @@ const dependencyContext = computed<DependencyDiffContext | null>(() => {
   return {
     repoPath: repoPath.value, reviewTabId: null, headRevision: target.newSha,
     baseRevision: target.kind === 'treeToTree' ? target.oldSha : null,
-    path, hunks: file.hunks, surface: 'history',
+    path, hunks: file.hunks, expandedLines: expandedContextLines(gaps.value), surface: 'history',
   }
 })
 const context = useDiffContext(selectedFile, repoPath)

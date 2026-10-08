@@ -9,8 +9,8 @@ const CONNECTED: RemoteConnectionHealth = { status: 'connected' }
 const SYNCING: RemoteConnectionHealth = { status: 'invalidated', kind: 'changed' }
 const RESYNC: RemoteConnectionHealth = { status: 'invalidated', kind: 'resyncRequired' }
 const RECONNECTING: RemoteConnectionHealth = { status: 'reconnecting' }
-const DISCONNECTED_REQUESTED: RemoteConnectionHealth = { status: 'disconnected', reason: 'requested' }
-const DISCONNECTED_TRANSPORT_LOST: RemoteConnectionHealth = { status: 'disconnected', reason: 'transportLost' }
+const DISCONNECTED_REQUESTED: RemoteConnectionHealth = { status: 'disconnected', reason: 'requested', cause: null }
+const DISCONNECTED_TRANSPORT_LOST: RemoteConnectionHealth = { status: 'disconnected', reason: 'transportLost', cause: null }
 
 describe('remoteConnectionPresentationKey', () => {
   it('maps every health value the DTO can carry to its presentation key', () => {

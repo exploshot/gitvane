@@ -241,11 +241,18 @@ impl RemoteConnectionCatalog {
             },
         ))
     }
-    pub fn disconnected(&self, reason: RemoteDisconnectReason) -> Vec<RemoteRepositoryEvent> {
+    pub fn disconnected(
+        &self,
+        reason: RemoteDisconnectReason,
+        cause: Option<RemoteLossCause>,
+    ) -> Vec<RemoteRepositoryEvent> {
         self.repositories
             .iter()
             .map(|repository| {
-                self.event(repository, RemoteRepositoryEventKind::Disconnected { reason })
+                self.event(
+                    repository,
+                    RemoteRepositoryEventKind::Disconnected { reason, cause: cause.clone() },
+                )
             })
             .collect()
     }
@@ -270,6 +277,38 @@ pub enum RemoteDisconnectReason {
     Requested,
     TransportLost,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RemoteLossSide {
+    TunnelSsh,
+    LauncherSsh,
+    Daemon,
+    WebSocket,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RemoteLossLimit {
+    PongTimeout,
+    InvalidationSize,
+    FrameSize,
+    QueueOverflow,
+    PeerClosed,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteLossTail {
+    pub text: String,
+    pub truncated: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteLossCause {
+    pub side: RemoteLossSide,
+    pub limit: Option<RemoteLossLimit>,
+    pub exit_code: Option<i32>,
+    pub tunnel_stderr: Option<RemoteLossTail>,
+    pub launcher_stderr: Option<RemoteLossTail>,
+}
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum RemoteRepositoryEventKind {
@@ -288,6 +327,7 @@ pub enum RemoteRepositoryEventKind {
     },
     Disconnected {
         reason: RemoteDisconnectReason,
+        cause: Option<RemoteLossCause>,
     },
 }
 #[derive(Debug, Clone, Serialize, Type)]

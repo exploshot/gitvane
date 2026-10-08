@@ -1,4 +1,5 @@
 import type { IconName } from '@/constants/shell'
+import { pluralize } from '@/utils/pluralize'
 import { PR_AUTO_SYNC_COPY } from '@/constants/pullRequestAutoSync'
 
 export type SettingsSectionId =
@@ -142,7 +143,6 @@ export const SETTINGS_SECTION_ICONS = {
 } as const satisfies Record<SettingsSectionId, IconName>
 
 const SESSION_TAB_COUNT_NONE = 0
-const SESSION_TAB_COUNT_SINGULAR = 1
 
 export const SETTINGS_DETAIL_COPY = {
   search: 'Search settings', noResults: 'No matching sections.',
@@ -152,9 +152,9 @@ export const SETTINGS_DETAIL_COPY = {
   storeSnapshot: 'Store counts reflect the latest identity read.', refresh: 'Refresh store identity',
   session: 'Session restore', enabled: 'Enabled', disabled: 'Disabled',
   sessionEffectUnavailable: 'Saved session details are unavailable.',
-  sessionTabsEffect: (count: number) => count === SESSION_TAB_COUNT_SINGULAR
-    ? '1 tab will be restored on the next launch.'
-    : count === SESSION_TAB_COUNT_NONE ? 'No tabs will be restored on the next launch.' : `${count} tabs will be restored on the next launch.`,
+  sessionTabsEffect: (count: number) => count === SESSION_TAB_COUNT_NONE
+    ? 'No tabs will be restored on the next launch.'
+    : `${pluralize(count, 'tab')} will be restored on the next launch.`,
   sessionOffEffect: 'The next launch will start without reopening the saved workspace.',
   density: 'Current density', densityEffect: 'Applied to the shell, tabs, navigation and settings.',
   theme: 'Current theme', themeEffect: 'Applied across the entire interface.',

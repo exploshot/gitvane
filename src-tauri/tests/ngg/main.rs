@@ -8,8 +8,6 @@ mod agent_run_retention;
 mod agent_run_subscription;
 #[path = "../agent_tooling_ipc.rs"]
 mod agent_tooling_ipc;
-#[path = "../app_data_path_contract.rs"]
-mod app_data_path_contract;
 #[path = "../blocking_ipc.rs"]
 mod blocking_ipc;
 #[path = "../branch_upstream_contract.rs"]
@@ -141,6 +139,8 @@ mod repository_watch;
 mod review_repository;
 #[path = "../saved_pr_view_commands.rs"]
 mod saved_pr_view_commands;
+#[path = "../shared_app_data_wiring.rs"]
+mod shared_app_data_wiring;
 #[path = "../shutdown_decline.rs"]
 mod shutdown_decline;
 #[path = "../shutdown_drain.rs"]

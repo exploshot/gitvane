@@ -1,6 +1,6 @@
 use crate::agent_run_egress::ProviderSessionGateway;
-use agents::LeaseService;
 use agents::microvm::session::MicroVmRunner;
+use agents::{ContainedWorkerBackend, LeaseService};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::agent_runtime::{AgentRun, AgentRunRequest};
 use std::path::{Path, PathBuf};
@@ -15,6 +15,13 @@ use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
 
 const GUEST_MANIFEST_PATH: &str = "guest-image/manifest.json";
+const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
+const EXECUTABLE_LOCATION_FAILED: &str = "locate executable for packaged resources";
+const ISOLATION_UNAVAILABLE: &str = "agent run isolation unavailable";
+#[cfg(target_os = "macos")]
+const HOME_ENV: &str = "HOME";
+#[cfg(target_os = "linux")]
+const APPDIR_ENV: &str = "APPDIR";
 #[cfg(target_os = "macos")]
 const MACOS_EXECUTABLE_DIRECTORY: &str = "MacOS";
 #[cfg(target_os = "macos")]
@@ -28,9 +35,9 @@ pub fn guest_image_installed(directory: &Path) -> Result<bool> {
     match std::fs::symlink_metadata(directory.join(GUEST_MANIFEST_PATH)) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(_) => Err(Error::MicroVmRefused {
+        Err(error) => Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::InvalidGuestDigest,
+            reason: MicroVmRefusal::GuestImageUnreadable(error.kind().into()),
         }),
     }
 }
@@ -43,6 +50,45 @@ pub fn locate_installed_bundle(
         return Ok(None);
     }
     MicroVmBundle::locate(resource_dir, app_data_dir).map(Some)
+}
+
+pub fn locate_installed_worker_backend(
+    resource_dir: &Path,
+    app_data_dir: &Path,
+) -> Result<Option<Arc<dyn ContainedWorkerBackend>>> {
+    locate_installed_bundle(resource_dir, app_data_dir)?
+        .map(|bundle| bundle.worker_backend())
+        .transpose()
+}
+
+pub fn discover_packaged_resource_directory(
+    gui_resources: Option<&Path>,
+) -> Result<Option<PathBuf>> {
+    let override_directory = std::env::var_os(RESOURCE_DIRECTORY_ENV)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let executable = if override_directory.is_some() {
+        PathBuf::new()
+    } else {
+        std::env::current_exe().map_err(|error| Error::Ipc {
+            detail: format!("{EXECUTABLE_LOCATION_FAILED}: {error}"),
+        })?
+    };
+    #[cfg(target_os = "linux")]
+    let appdir = std::env::var_os(APPDIR_ENV).map(PathBuf::from);
+    #[cfg(not(target_os = "linux"))]
+    let appdir: Option<PathBuf> = None;
+    #[cfg(target_os = "macos")]
+    let home = std::env::var_os(HOME_ENV).map(PathBuf::from);
+    #[cfg(not(target_os = "macos"))]
+    let home: Option<PathBuf> = None;
+    packaged_cli_resource_directory(
+        &executable,
+        override_directory.as_deref(),
+        appdir.as_deref(),
+        home.as_deref(),
+        gui_resources,
+    )
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -122,7 +168,7 @@ pub fn packaged_cli_resource_directory(
 pub fn initialize_run_services(
     store: Arc<SqlStore>,
     app_data_dir: &Path,
-    resource_dir: Option<&Path>,
+    resource_dir: Result<Option<PathBuf>>,
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     leases: Arc<LeaseService>,
@@ -159,19 +205,23 @@ pub fn initialize_run_services(
         services = services.with_account_pool(pool).with_lane_dispatcher(dispatcher);
     }
 
+    let gateway = Arc::new(ProviderSessionGateway::configured(Arc::clone(&store)));
+    let isolated = resource_dir
+        .and_then(|directory| {
+            directory
+                .map(|directory| locate_installed_bundle(&directory, app_data_dir))
+                .transpose()
+                .map(Option::flatten)
+        })
+        .and_then(|bundle| bundle.map(|bundle| bundle.runner(store, gateway)).transpose());
     let mut local_check_vm = None;
-    if let Some(resource_dir) = resource_dir {
-        let gateway = Arc::new(ProviderSessionGateway::configured(Arc::clone(&store)));
-        match locate_installed_bundle(resource_dir, app_data_dir)
-            .and_then(|bundle| bundle.map(|bundle| bundle.runner(store, gateway)).transpose())
-        {
-            Ok(Some(runner)) => {
-                services = services.with_micro_vm_runner(Arc::clone(&runner));
-                local_check_vm = Some(runner);
-            }
-            Ok(None) => {}
-            Err(error) => eprintln!("agent run isolation unavailable: {error}"),
+    match isolated {
+        Ok(Some(runner)) => {
+            services = services.with_micro_vm_runner(Arc::clone(&runner));
+            local_check_vm = Some(runner);
         }
+        Ok(None) => {}
+        Err(error) => eprintln!("{ISOLATION_UNAVAILABLE}: {error}"),
     }
     Ok((Arc::new(services), local_check_vm))
 }

@@ -106,6 +106,9 @@ mod diff_tree_to_workdir;
 mod e2e_fixtures;
 #[path = "../first_parent_history.rs"]
 mod first_parent_history;
+#[allow(dead_code)]
+#[path = "../../src/git_directory_case.rs"]
+mod git_directory_case;
 #[path = "../git_subprocess_binding.rs"]
 mod git_subprocess_binding;
 #[path = "../gitmodules_safe_write.rs"]
@@ -293,9 +296,6 @@ mod subtrees;
 mod tags;
 #[path = "../transport_tls.rs"]
 mod transport_tls;
-#[allow(dead_code)]
-#[path = "../../src/git_directory_case.rs"]
-mod git_directory_case;
 #[allow(dead_code)]
 #[path = "../../src/validation.rs"]
 mod validation;

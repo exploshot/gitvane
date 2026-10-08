@@ -81,12 +81,11 @@ pub fn initialize(
     gitvane_core::agent_run_setup::initialize_run_services(
         store,
         app_data_dir,
-        resource_dir,
+        Ok(resource_dir.map(std::path::Path::to_path_buf)),
         scope,
         scheduler,
         leases,
-        mcp_host,
-        Some(bus),
+        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host, bus: Some(bus) },
     )
 }
 

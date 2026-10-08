@@ -1,4 +1,6 @@
-use shared_types::{AppSettings, BranchIntegrationDefault, BranchIntegrationSettings};
+use shared_types::{
+    AppSettings, AppearanceTheme, BranchIntegrationDefault, BranchIntegrationSettings,
+};
 
 #[test]
 fn existing_settings_decode_with_choice_menu_on() {
@@ -8,11 +10,18 @@ fn existing_settings_decode_with_choice_menu_on() {
     });
     let settings: AppSettings = serde_json::from_value(stored).expect("decode old settings");
     assert_eq!(settings.branch_integration, BranchIntegrationSettings::default());
+    assert_eq!(settings.appearance.theme, AppearanceTheme::System);
     assert_eq!(
         settings.branch_integration.default_operation,
         BranchIntegrationDefault::FastForwardOrMerge
     );
     assert!(settings.branch_integration.show_choice_menu);
+    let mut themed = settings;
+    themed.appearance.theme = AppearanceTheme::Light;
+    let encoded = serde_json::to_value(&themed).expect("encode themed settings");
+    assert_eq!(encoded["appearance"]["theme"], "light");
+    let decoded = serde_json::from_value::<AppSettings>(encoded).expect("decode themed settings");
+    assert_eq!(decoded.appearance.theme, AppearanceTheme::Light);
 }
 
 #[test]

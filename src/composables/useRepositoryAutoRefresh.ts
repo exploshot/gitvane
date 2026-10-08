@@ -315,7 +315,8 @@ function createTabController(
     if (listenerFailed()) notificationsUnavailable()
     seedAcceptedToken()
     clearTimer()
-    void poll('restart')
+    if (store.pendingRepositoryLoad(tabId) !== null) schedule()
+    else void poll('restart')
   }
   function wake(): void {
     if (visible()) {

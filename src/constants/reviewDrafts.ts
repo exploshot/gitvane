@@ -1,4 +1,5 @@
 import type { ReviewDraftVerdictDto } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 export const REVIEW_DRAFT_SAVE_DELAY_MS = 800
 export const MAX_REVIEW_COMPOSER_BODIES_PER_PR = 128
@@ -53,7 +54,7 @@ export const REVIEW_DRAFT_COPY = {
   summaryPlaceholder: 'Summarize your review (optional)…',
   summaryTooLong: `The review summary must be ${MAX_REVIEW_SUMMARY_BYTES.toLocaleString('en-US')} bytes or fewer.`,
   pendingCommentsHeading: 'Pending comments',
-  pendingComments: (count: number) => `${count} pending ${count === 1 ? 'comment' : 'comments'} will be submitted with this review.`,
+  pendingComments: (count: number) => `${pluralize(count, 'pending comment')} will be submitted with this review.`,
   noPendingComments: 'No pending comments. This will submit as a standalone review.',
   submit: 'Submit review',
   submitting: 'Submitting…',
@@ -72,7 +73,7 @@ export const REVIEW_DRAFT_COPY = {
   anchorUnavailable: 'This comment could not be anchored to a line and was not saved.',
   anchorCheckFailed: 'The anchor check failed. Check your connection and try again.',
   reanchorFailed: 'Draft comments could not be checked against the new head.',
-  orphanedAnchors: (count: number) => `${count} draft ${count === 1 ? 'comment' : 'comments'} could not be re-anchored. Review their locations before submitting.`,
+  orphanedAnchors: (count: number) => `${pluralize(count, 'draft comment')} could not be re-anchored. Review their locations before submitting.`,
   unconfirmedTitle: 'Submission not confirmed',
   localAnalysisTitle: 'Comments are unavailable while a local analysis anchor is selected.',
   resolvingTitle: 'Preparing the review draft. Comments unlock when it is ready.',

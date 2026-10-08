@@ -8,6 +8,7 @@ use shared_types::remote_catalog::{MAX_GRANT_CATALOG_BYTES, RepositoryGrants};
 use shared_types::remote_clone::{
     CloneProgressFrame, CloneProgressOrder, MAX_CLONE_PROGRESS_BYTES,
 };
+use shared_types::remote_connect::RemoteLossLimit;
 use shared_types::remote_events::{InvalidationOrder, MAX_INVALIDATION_BYTES, ServerMessage};
 use shared_types::remote_leases::LeaseControlOperation;
 use shared_types::remote_workers::{
@@ -16,7 +17,7 @@ use shared_types::remote_workers::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
 use std::time::Duration;
@@ -41,8 +42,8 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 
 use crate::connection::{
-    self, AuthSecret, CLIENT_URL, Cancellation, HANDSHAKE_TIMEOUT, Heartbeat,
-    REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
+    self, AuthSecret, CLIENT_URL, Cancellation, HANDSHAKE_TIMEOUT, HEARTBEAT_TIMED_OUT, Heartbeat,
+    HeartbeatTick, REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
 };
 
 const WIDEST_PROVISIONAL_REQUEST_ID: u64 = u64::MAX;
@@ -66,6 +67,7 @@ pub struct RemoteClient<P, R> {
     progress_disconnected: Cancellation,
     catalog: RepositoryGrants,
     driver: Mutex<Option<JoinHandle<Result<()>>>>,
+    loss_limit: Arc<OnceLock<RemoteLossLimit>>,
 }
 
 struct ClientStreams {
@@ -162,10 +164,21 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let event_welcome = welcome.clone();
         let granted = catalog.repositories.iter().map(|entry| entry.grant_id.clone()).collect();
         let streams = ClientStreams { invalidations: events, progress: frames, workers: outputs };
+        let loss_limit = Arc::new(OnceLock::new());
+        let driver_loss_limit = Arc::clone(&loss_limit);
         let driver = tokio::spawn(async move {
             let _disconnected = CancelOnDrop(disconnected);
             let _progress_disconnected = CancelOnDrop(progress_disconnected);
-            drive(socket, receiver, driver_binding, limits, streams, &event_welcome, granted).await
+            drive(
+                socket,
+                receiver,
+                driver_binding,
+                limits,
+                streams,
+                DriverSession { welcome: event_welcome, granted },
+                &driver_loss_limit,
+            )
+            .await
         });
         Ok(Self {
             sender,
@@ -182,6 +195,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             progress_disconnected: progress_disconnected_signal,
             catalog,
             driver: Mutex::new(Some(driver)),
+            loss_limit,
         })
     }
 
@@ -209,6 +223,10 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
     // race the driver's own queue-exhaustion detection without this wait.
     pub async fn clone_progress_disconnected(&self) {
         self.progress_disconnected.cancelled().await
+    }
+
+    pub fn loss_limit(&self) -> Option<RemoteLossLimit> {
+        self.loss_limit.get().copied()
     }
 
     pub fn welcome(&self) -> &ServerWelcome {
@@ -304,15 +322,21 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
     }
 }
 
+struct DriverSession {
+    welcome: ServerWelcome,
+    granted: BTreeSet<RemoteGrantId>,
+}
+
 async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'static>(
     mut socket: Socket,
     mut commands: mpsc::Receiver<Command<P, R>>,
     binding: ProtocolBinding,
     limits: TransportLimits,
     streams: ClientStreams,
-    welcome: &ServerWelcome,
-    granted: BTreeSet<RemoteGrantId>,
+    session: DriverSession,
+    loss_limit: &OnceLock<RemoteLossLimit>,
 ) -> Result<()> {
+    let DriverSession { welcome, granted } = session;
     let mut event_order = InvalidationOrder::default();
     let mut progress_order = CloneProgressOrder::default();
     let mut worker_order =
@@ -328,31 +352,31 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                 frame = socket.next() => {
                     match frame {
                         Some(Ok(Message::Text(text))) => {
-                            if text.len() > server_frame_limit(limits.response_bytes) { return Err(transport("server frame exceeds limit")); }
+                            if text.len() > server_frame_limit(limits.response_bytes) { return Err(limited(loss_limit, RemoteLossLimit::FrameSize, "server frame exceeds limit")); }
                             let message: ServerMessage<R> = serde_json::from_str(&text).map_err(|_| transport("invalid server envelope"))?;
                             let response = match message {
                                 ServerMessage::Invalidation(event) => {
-                                    if text.len() > MAX_INVALIDATION_BYTES { return Err(transport("invalidation frame exceeds limit")); }
+                                    if text.len() > MAX_INVALIDATION_BYTES { return Err(limited(loss_limit, RemoteLossLimit::InvalidationSize, "invalidation frame exceeds limit")); }
                                     if !granted.contains(&event.grant_id) { return Err(transport("invalidation references an ungranted repository")); }
                                     event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
                                     streams.invalidations.publish(event)?;
                                     continue;
                                 }
                                 ServerMessage::Progress(frame) => {
-                                    if text.len() > MAX_CLONE_PROGRESS_BYTES { return Err(transport(CLONE_PROGRESS_FRAME_EXCEEDS_LIMIT)); }
+                                    if text.len() > MAX_CLONE_PROGRESS_BYTES { return Err(limited(loss_limit, RemoteLossLimit::FrameSize, CLONE_PROGRESS_FRAME_EXCEEDS_LIMIT)); }
                                     progress_order.accept(&frame, &welcome.session_id, &welcome.incarnation)?;
-                                    streams.progress.try_send(frame).map_err(|_| transport(CLONE_PROGRESS_QUEUE_EXHAUSTED))?;
+                                    streams.progress.try_send(frame).map_err(|_| limited(loss_limit, RemoteLossLimit::QueueOverflow, CLONE_PROGRESS_QUEUE_EXHAUSTED))?;
                                     continue;
                                 }
                                 ServerMessage::WorkerOutput(frame) => {
-                                    if text.len() > MAX_WORKER_OUTPUT_FRAME_BYTES { return Err(transport(WORKER_OUTPUT_FRAME_EXCEEDS_LIMIT)); }
+                                    if text.len() > MAX_WORKER_OUTPUT_FRAME_BYTES { return Err(limited(loss_limit, RemoteLossLimit::FrameSize, WORKER_OUTPUT_FRAME_EXCEEDS_LIMIT)); }
                                     worker_order.accept(&frame)?;
-                                    streams.workers.try_send(frame).map_err(|_| transport(WORKER_OUTPUT_QUEUE_EXHAUSTED))?;
+                                    streams.workers.try_send(frame).map_err(|_| limited(loss_limit, RemoteLossLimit::QueueOverflow, WORKER_OUTPUT_QUEUE_EXHAUSTED))?;
                                     continue;
                                 }
                                 ServerMessage::Response(response) => response,
                             };
-                            if text.len() > limits.response_bytes { return Err(transport("response frame exceeds limit")); }
+                            if text.len() > limits.response_bytes { return Err(limited(loss_limit, RemoteLossLimit::FrameSize, "response frame exceeds limit")); }
                             let id = match &response { RpcResponse::Success(value) => value.id, RpcResponse::Failure(value) => value.id };
                             let mut entry = pending.remove(&id).ok_or_else(|| transport("response has no pending request"))?;
                             let response = binding.decode_response::<R, _>(text.as_bytes(), &entry.request)?;
@@ -362,7 +386,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                         }
                         Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; }
                         Some(Ok(Message::Pong(payload))) => heartbeat.pong(&payload)?,
-                        Some(Ok(Message::Close(_))) | None => return Err(transport(CONNECTION_CLOSED)),
+                        Some(Ok(Message::Close(_))) | None => return Err(limited(loss_limit, RemoteLossLimit::PeerClosed, CONNECTION_CLOSED)),
                         _ => return Err(transport("unsupported or failed WebSocket frame")),
                     }
                 }
@@ -425,7 +449,9 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             return Err(transport("remote read did not acknowledge cancellation"));
                         }
                     }
-                    heartbeat.tick(&mut socket).await?;
+                    if let HeartbeatTick::PongTimedOut = heartbeat.tick(&mut socket).await? {
+                        return Err(limited(loss_limit, RemoteLossLimit::PongTimeout, HEARTBEAT_TIMED_OUT));
+                    }
                 }
             }
         }
@@ -440,6 +466,15 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
         }
     }
     result
+}
+
+fn limited(
+    loss_limit: &OnceLock<RemoteLossLimit>,
+    limit: RemoteLossLimit,
+    reason: &'static str,
+) -> Error {
+    let _already_classified = loss_limit.set(limit);
+    transport(reason)
 }
 
 fn frame_reservation(limits: &TransportLimits) -> Result<u32> {

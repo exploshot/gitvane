@@ -15,6 +15,10 @@ export interface DiffContextGap {
   allowDown: boolean
 }
 
+export function expandedContextLines(gaps: readonly DiffContextGap[]): readonly DiffLine[] {
+  return gaps.flatMap(gap => [...gap.head, ...gap.tail])
+}
+
 export const DIFF_CONTEXT = {
   linesPerRequest: 20,
   maximumResponseBytes: 262_144,

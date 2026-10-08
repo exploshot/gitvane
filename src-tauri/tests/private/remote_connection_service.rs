@@ -1,5 +1,7 @@
 use super::*;
-use crate::remote_connections::tests::{service_connector, service_window, window};
+use crate::remote_connections::tests::{
+    isolated_arc_registry, service_connector, service_window, window,
+};
 use providers_remote::{DaemonDeploymentConsent, TransportLimits};
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_protocol::{ProtocolText, RpcResponse};
@@ -279,7 +281,7 @@ async fn wait_for_event(
 
 #[tokio::test]
 async fn dropped_cancelled_attempt_does_not_reject_the_next_connect() {
-    let registry = Arc::new(RemoteConnections::default());
+    let (_app_data, registry) = isolated_arc_registry();
     let fixture_entered = Arc::new(Notify::new());
     let fixture_release = Arc::new(Notify::new());
     let (fixture_connector, fixtures) =
@@ -343,7 +345,7 @@ async fn dropped_cancelled_attempt_does_not_reject_the_next_connect() {
 
 #[tokio::test]
 async fn reconnect_propagates_retired_observation_errors_after_disconnect_event() {
-    let registry = Arc::new(RemoteConnections::default());
+    let (_app_data, registry) = isolated_arc_registry();
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let (connector, fixtures) =
@@ -353,7 +355,8 @@ async fn reconnect_propagates_retired_observation_errors_after_disconnect_event(
     let registered = service.insert(service.scope("active".into(), owner)).await.unwrap();
     release.notify_one();
     let catalog = service.connect(&registered, intent()).await.unwrap();
-    let event = catalog.disconnected(RemoteDisconnectReason::TransportLost).into_iter().next();
+    let event =
+        catalog.disconnected(RemoteDisconnectReason::TransportLost, None).into_iter().next();
     let event = event.expect("catalog contains a repository disconnect event");
 
     let outcome = service.reconnect(Arc::clone(&registered.0), event, intent()).await;
@@ -372,7 +375,7 @@ async fn reconnect_propagates_retired_observation_errors_after_disconnect_event(
 
 #[tokio::test]
 async fn spontaneous_published_daemon_exit_reconnects_with_fresh_route() {
-    let registry = Arc::new(RemoteConnections::default());
+    let (_app_data, registry) = isolated_arc_registry();
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let (connector, fixtures) =
@@ -417,7 +420,7 @@ async fn spontaneous_published_daemon_exit_reconnects_with_fresh_route() {
 
 #[tokio::test]
 async fn failed_reconnects_discharge_retired_error_after_disconnected_event() {
-    let registry = Arc::new(RemoteConnections::default());
+    let (_app_data, registry) = isolated_arc_registry();
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let (connector, fixtures) =
@@ -491,7 +494,7 @@ async fn failed_reconnects_discharge_retired_error_after_disconnected_event() {
 
 #[tokio::test]
 async fn non_retryable_reconnect_failure_is_returned_after_disconnection_is_published() {
-    let registry = Arc::new(RemoteConnections::default());
+    let (_app_data, registry) = isolated_arc_registry();
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let (initial_connector, fixtures) =
@@ -532,8 +535,8 @@ async fn non_retryable_reconnect_failure_is_returned_after_disconnection_is_publ
     let killed = std::process::Command::new("kill").args(["-TERM", pid.trim()]).status().unwrap();
     assert!(killed.success());
     wait_for_event(&events, "disconnected").await;
-    let mut disconnected_events =
-        catalog.disconnected(shared_types::remote_connect::RemoteDisconnectReason::TransportLost);
+    let mut disconnected_events = catalog
+        .disconnected(shared_types::remote_connect::RemoteDisconnectReason::TransportLost, None);
     assert_eq!(disconnected_events.len(), 1);
     let event = disconnected_events.remove(0);
 
@@ -579,7 +582,7 @@ fn retry_requires_observed_launcher_exit_without_other_cleanup_failures() {
 
 #[tokio::test]
 async fn retained_window_authority_publishes_real_catalog_and_rejects_reused_label_authority() {
-    let registry = Arc::new(RemoteConnections::default());
+    let (_app_data, registry) = isolated_arc_registry();
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let (connector, fixtures) =
@@ -628,7 +631,7 @@ async fn retained_window_authority_publishes_real_catalog_and_rejects_reused_lab
 
 #[tokio::test]
 async fn cancelled_pending_attempt_stays_owned_until_window_close_joins_real_resources() {
-    let registry = Arc::new(RemoteConnections::default());
+    let (_app_data, registry) = isolated_arc_registry();
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let (connector, fixtures) =
@@ -677,7 +680,7 @@ async fn cancelled_pending_attempt_stays_owned_until_window_close_joins_real_res
 
 #[tokio::test]
 async fn cancelled_close_observer_preserves_real_cleanup_failure_for_app_shutdown() {
-    let registry = Arc::new(RemoteConnections::default());
+    let (_app_data, registry) = isolated_arc_registry();
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let (connector, fixtures) = service_connector(
@@ -748,11 +751,8 @@ async fn unpackaged_daemon_artifacts_refuse_connect_before_any_ssh_work() {
     let config = unpackaged_transport_config();
     assert!(config.artifacts.is_empty());
     assert!(config.resolve().is_err());
-    let service = RemoteConnectionService::new(
-        Handle::current(),
-        Arc::new(RemoteConnections::default()),
-        config,
-    );
+    let (_app_data, connections) = isolated_arc_registry();
+    let service = RemoteConnectionService::new(Handle::current(), connections, config);
     let window = service.insert(service.scope("main".into(), service_window())).await.unwrap();
     let error = service.connect(&window, intent()).await.unwrap_err();
     assert!(
@@ -770,9 +770,10 @@ async fn unpackaged_daemon_artifacts_refuse_connect_before_any_ssh_work() {
 
 #[tokio::test]
 async fn release_window_drops_the_registered_label_and_tolerates_an_absent_one() {
+    let (_app_data, connections) = isolated_arc_registry();
     let service = RemoteConnectionService::with_connector(
         Handle::current(),
-        Arc::new(RemoteConnections::default()),
+        connections,
         refusing_connector(),
     );
     let first = service.insert(service.scope("main".into(), service_window())).await.unwrap();
@@ -790,14 +791,16 @@ async fn release_window_drops_the_registered_label_and_tolerates_an_absent_one()
 
 #[tokio::test]
 async fn close_registered_window_removes_the_label_after_each_close_attempt() {
+    let (_app_data, connections) = isolated_arc_registry();
+    let (_foreign_app_data, foreign_connections) = isolated_arc_registry();
     let service = RemoteConnectionService::with_connector(
         Handle::current(),
-        Arc::new(RemoteConnections::default()),
+        connections,
         refusing_connector(),
     );
     let foreign = RemoteConnectionService::with_connector(
         Handle::current(),
-        Arc::new(RemoteConnections::default()),
+        foreign_connections,
         refusing_connector(),
     );
     let registry = crate::remote_connections::RemoteWindowRegistry::default();
@@ -821,7 +824,7 @@ async fn close_registered_window_removes_the_label_after_each_close_attempt() {
 
 #[tokio::test]
 async fn failed_cleanup_allows_the_same_window_label_to_register_again() {
-    let connections = Arc::new(RemoteConnections::default());
+    let (_app_data, connections) = isolated_arc_registry();
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let (connector, fixtures) = service_connector(
@@ -858,9 +861,10 @@ async fn failed_cleanup_allows_the_same_window_label_to_register_again() {
 
 #[tokio::test]
 async fn reload_release_retires_only_the_previous_window_identity() {
+    let (_app_data, connections) = isolated_arc_registry();
     let service = RemoteConnectionService::with_connector(
         Handle::current(),
-        Arc::new(RemoteConnections::default()),
+        connections,
         refusing_connector(),
     );
     let registry = crate::remote_connections::RemoteWindowRegistry::default();

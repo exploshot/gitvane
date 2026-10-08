@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
+import { READ_LANE } from '@/constants/repositoryRefresh'
 import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -68,7 +69,38 @@ describe('repository commands', () => {
     }, authorDate: null, committerDate: null, noVerify: false })
     resolve({ status: 'ok', data: { commitOid: sha } })
     expect(await pending).toBe(true)
-    expect(refresh).toHaveBeenCalledWith(null)
+    expect(refresh).toHaveBeenCalledWith(null, false, expect.objectContaining({ holdsCommandLock: true, lane: READ_LANE.interactive }))
+    expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
+  })
+  it('keeps the command lock until the refresh reports fresh status, then releases it before the graph settles', async () => {
+    const { actions, repository, refresh } = setup()
+    let applyStatus!: () => void
+    let finishRefresh!: (value: boolean) => void
+    refresh.mockImplementation((_tab, _skipGraph, options) => new Promise<boolean>(done => {
+      applyStatus = () => options?.onStatusApplied?.()
+      finishRefresh = done
+    }))
+    mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+    const pending = actions.commit('message', 'Reviewer', 'reviewer@example.test')
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    expect(refresh.mock.calls[0]?.[2]?.holdsCommandLock).toBe(true)
+    expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBe(true)
+    expect(await actions.createBranch('other', sha)).toBe(false)
+    applyStatus()
+    expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
+    finishRefresh(true)
+    expect(await pending).toBe(true)
+  })
+  it('releases the command lock when the refresh fails before applying status', async () => {
+    const { actions, repository, refresh } = setup()
+    let failRefresh!: (value: boolean) => void
+    refresh.mockImplementation(() => new Promise<boolean>(done => { failRefresh = done }))
+    mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+    const pending = actions.commit('message', 'Reviewer', 'reviewer@example.test')
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBe(true)
+    failRefresh(false)
+    await pending
     expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
   })
   it('refuses missing identity and unstaged commits without invoking IPC', async () => {
@@ -204,6 +236,8 @@ describe('repository commands', () => {
 
 it('does not release a newer command lock when an old refresh settles after returning to a tab', async () => {
   const { actions, repository, refresh } = setup()
+  repository.registerTab('original-tab')
+  repository.registerTab('temporary-tab')
   let finishRefresh!: (value: boolean) => void
   let finishBranch!: (value: unknown) => void
   refresh.mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve }))
@@ -211,10 +245,14 @@ it('does not release a newer command lock when an old refresh settles after retu
   const first = actions.commit('message', 'Reviewer', 'reviewer@example.test')
   await flushPromises()
   expect(refresh).toHaveBeenCalledTimes(1)
-  repository.activeTabId = 'temporary-tab'; await nextTick()
-  repository.activeTabId = null; await nextTick()
+  expect(repository.activateTab('temporary-tab')).toBe(true)
+  await nextTick()
+  expect(repository.tabStates['original-tab']?.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
+  expect(repository.activateTab('original-tab')).toBe(true)
+  await nextTick()
   mocks.createBranch.mockImplementationOnce(() => new Promise(resolve => { finishBranch = resolve }))
   const second = actions.createBranch('new-branch', sha)
+  expect(mocks.createBranch).toHaveBeenCalledWith('/repo', { branchName: 'new-branch', startPoint: sha })
   expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBe(true)
   finishRefresh(true)
   expect(await first).toBe(false)

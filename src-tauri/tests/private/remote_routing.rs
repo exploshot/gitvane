@@ -6,7 +6,9 @@ use super::routing::{
     reserve_local,
 };
 use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
-use super::tests::{Handler, ServiceFixture, service_connector_with, service_window};
+use super::tests::{
+    Handler, ServiceFixture, isolated_arc_registry, service_connector_with, service_window,
+};
 use super::*;
 use crate::ipc::dispatch::{
     run_repository_mutation, run_repository_read, run_repository_read_in_lane,
@@ -639,10 +641,11 @@ struct Harness {
     scripts: Vec<Scripted>,
     fixtures: Vec<ServiceFixture>,
     release: Arc<Notify>,
+    _app_data: tempfile::TempDir,
 }
 impl Harness {
     async fn new(sessions: usize) -> Self {
-        let registry = Arc::new(RemoteConnections::default());
+        let (app_data, registry) = isolated_arc_registry();
         let release = Arc::new(Notify::new());
         let scripts: Vec<Scripted> = (0..sessions).map(|_| Scripted::default()).collect();
         assert_eq!(scripts.len(), sessions);
@@ -663,7 +666,17 @@ impl Harness {
         let windows = RemoteWindowRegistry::default();
         let main = register(&service, &windows, MAIN).await;
         let endpoint = connect(&service, &main, &release).await;
-        Self { registry, service, windows, main, endpoint, scripts, fixtures, release }
+        Self {
+            registry,
+            service,
+            windows,
+            main,
+            endpoint,
+            scripts,
+            fixtures,
+            release,
+            _app_data: app_data,
+        }
     }
     fn route<'a>(&'a self, label: &'a str) -> Option<RemoteRoute<'a>> {
         Some(RemoteRoute::labelled(label, &self.service, &self.windows))

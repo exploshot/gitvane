@@ -464,17 +464,21 @@ fn apply_cached_resolution(
     Ok(CachedTreeApplication::Applied)
 }
 
-#[expect(clippy::too_many_arguments, reason = "resolution threads the pause reason and journal")]
+pub(super) struct PauseResolution<'a> {
+    pub(super) worktree_root: &'a Path,
+    pub(super) operation_id: &'a StackOperationId,
+    pub(super) lines: &'a [RestackLine],
+    pub(super) line: &'a RestackLine,
+    pub(super) reason: StackPauseReason,
+}
+
 pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
     repository: &Repository,
     anchors: &mut Anchors<'_>,
-    worktree_root: &Path,
-    operation_id: &StackOperationId,
-    lines: &[RestackLine],
-    line: &RestackLine,
-    reason: StackPauseReason,
+    resolution: PauseResolution<'_>,
     journal: &mut J,
 ) -> Result<Resolution, Error> {
+    let PauseResolution { worktree_root, operation_id, lines, line, reason } = resolution;
     let site = PauseSite::new(worktree_root, operation_id, &line.branch_name);
     let not_paused =
         || rejected(StackRejection::RestackNodeNotPaused { branch_name: line.branch_name.clone() });

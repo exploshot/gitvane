@@ -15,7 +15,6 @@ use shared_types::{
     MergeLocalPullRequestRequest, ReadLocalPullRequestDiffRequest, ResolveLocalReviewThreadRequest,
     RunLocalChecksRequest,
 };
-use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::agent_tooling::{
     AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
@@ -35,9 +34,6 @@ const INVALID_REQUEST: &str = "local review request is invalid";
 const REPOSITORY_MISMATCH: &str = "local review request targets a different repository";
 const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const LOCAL_CHECK_VM_UNAVAILABLE: &str = "local check microVM unavailable";
-const RESOURCE_DIR_ENV: &str = "GITVANE_RESOURCE_DIR";
-const GUEST_MANIFEST: &str = "guest-image/manifest.json";
-const MACOS_RESOURCES: &str = "../Resources";
 const HUMAN_OUTPUT_BYTES: usize = 32_768;
 const ADVANCE_COMMAND: &str = "review.local.advance";
 const MERGE_COMMAND: &str = "review.local.merge";
@@ -202,23 +198,11 @@ fn sql() -> Result<Arc<store::SqlStore>, Error> {
     Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))
 }
 
-fn resource_directory(explicit: Option<PathBuf>) -> Option<PathBuf> {
-    if explicit.is_some() {
-        return explicit;
+fn resource_directory(explicit: Option<PathBuf>) -> Result<Option<PathBuf>, Error> {
+    match explicit {
+        Some(directory) => Ok(Some(directory)),
+        None => gitvane_core::agent_run_setup::discover_packaged_resource_directory(None),
     }
-    if let Some(path) = std::env::var_os(RESOURCE_DIR_ENV).filter(|value| !value.is_empty()) {
-        return Some(PathBuf::from(path));
-    }
-    let executable = std::env::current_exe().ok()?;
-    let parent = executable.parent()?;
-    if parent.join(GUEST_MANIFEST).is_file() {
-        return Some(parent.to_path_buf());
-    }
-    let resources = parent.join(MACOS_RESOURCES);
-    if resources.join(GUEST_MANIFEST).is_file() {
-        return Some(resources);
-    }
-    None
 }
 
 fn services(
@@ -247,12 +231,11 @@ fn services(
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         store,
         &root,
-        resource_directory(resource_dir).as_deref(),
+        resource_directory(resource_dir),
         scope,
         scheduler,
         Arc::new(leases),
-        mcp_host,
-        None,
+        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host, bus: None },
     )?;
     Ok(Arc::new(services.as_ref().clone().with_owned_command_runs()))
 }
@@ -526,17 +509,21 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
             let sql = sql()?;
             let common = local.common_directory().to_path_buf();
             let data_dir = data_dir::app_data_dir()?;
-            let guest = match resource_directory(resource_dir) {
-                Some(resources) => match MicroVmBundle::locate(&resources, &data_dir)
-                    .and_then(|bundle| bundle.worker_backend())
-                {
-                    Ok(backend) => Some(BackendGuest::new(backend)),
-                    Err(error) => {
-                        eprintln!("{LOCAL_CHECK_VM_UNAVAILABLE}: {error}");
-                        None
-                    }
-                },
-                None => None,
+            let guest = match resource_directory(resource_dir).and_then(|directory| {
+                directory
+                    .map(|directory| {
+                        gitvane_core::agent_run_setup::locate_installed_worker_backend(
+                            &directory, &data_dir,
+                        )
+                    })
+                    .transpose()
+                    .map(Option::flatten)
+            }) {
+                Ok(backend) => backend.map(BackendGuest::new),
+                Err(error) => {
+                    eprintln!("{LOCAL_CHECK_VM_UNAVAILABLE}: {error}");
+                    None
+                }
             };
             let result = local
                 .stack_mutation(MutationInterruption::Unsupported, move |path, context| {

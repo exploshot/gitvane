@@ -64,10 +64,12 @@ impl GitScheduler {
             &self.0,
             services,
             path,
-            operation,
-            job,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            lane,
+            workspace_runtime::reads::LaneReadRequest {
+                operation,
+                job,
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                lane,
+            },
         )
         .await
         .map_err(IpcError::from)
@@ -106,12 +108,14 @@ impl GitScheduler {
         workspace_runtime::transport::execute_guarded_transport(
             scope,
             &self.0,
-            path,
-            operation,
             credentials,
-            job,
             gate,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            workspace_runtime::transport::TransportRequest {
+                path,
+                operation,
+                job,
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            },
         )
         .await
     }

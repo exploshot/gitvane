@@ -1,4 +1,5 @@
 import type { AgentRun } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 export const AGENT_RUN_PAGE_LIMIT = 100
 export const AGENT_RUN_ALREADY_ADMITTED_CODE = 'agent_run_already_admitted'
@@ -65,8 +66,8 @@ export const AGENT_WORKBENCH_COPY = {
   latestUpdate: 'Latest agent update',
   noUpdate: 'No step has been recorded yet.',
   noUpdateLoaded: 'No step in loaded history yet.',
-  partialSteps: (count: number) => `Showing first ${count} recorded steps; more history is available.`,
-  partialArtifacts: (count: number) => `Showing first ${count} recorded artifacts; more history is available.`,
+  partialSteps: (count: number) => `Showing first ${pluralize(count, 'recorded step')}; more history is available.`,
+  partialArtifacts: (count: number) => `Showing first ${pluralize(count, 'recorded artifact')}; more history is available.`,
   openWorktree: 'Open worktree',
   noWorktree: 'No available worktree',
   worktreeOpenFailed: 'The worktree could not be opened.',

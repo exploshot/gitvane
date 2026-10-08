@@ -1,5 +1,5 @@
 use gitvane_core::dependency_local::{
-    compare_pair, match_read_pair, require_online_with_host, scan_rows, select_insight,
+    ScanRows, compare_pair, match_read_pair, require_online_with_host, scan_rows, select_insight,
 };
 use providers::release::{ReleaseFuture, ReleaseRequest, ReleaseTransport};
 use shared_errors::Error;
@@ -105,8 +105,7 @@ async fn shared_scan_updates_only_visible_rows_and_rejects_ambiguous_selection()
     };
     let transport = RecordingTransport(Mutex::new(Vec::new()));
     let report = scan_rows(
-        scope.clone(),
-        rows.clone(),
+        ScanRows { scope: scope.clone(), head: rows.clone() },
         std::slice::from_ref(&selector),
         &settings,
         false,
@@ -141,8 +140,7 @@ async fn shared_scan_updates_only_visible_rows_and_rejects_ambiguous_selection()
     assert_eq!(*transport.0.lock().expect("lookup log"), vec!["visible"]);
 
     let duplicate = scan_rows(
-        scope,
-        rows,
+        ScanRows { scope: scope, head: rows },
         &[selector.clone(), selector],
         &settings,
         false,
@@ -166,8 +164,7 @@ async fn shared_scan_rechecks_network_permission_before_lookup() {
     let transport = RecordingTransport(Mutex::new(Vec::new()));
     let revoked = DependencyInsightSettings { offline_only: true, ..settings.clone() };
     let result = scan_rows(
-        scope,
-        rows,
+        ScanRows { scope: scope, head: rows },
         &[selector],
         &settings,
         false,

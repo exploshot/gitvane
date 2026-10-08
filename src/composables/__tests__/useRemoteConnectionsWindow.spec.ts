@@ -103,11 +103,11 @@ describe('useRemoteConnectionsWindow', () => {
     await store.connect({ host: 'box-96core', user: '', port: 22, path: '/home/ada/project', label: 'gitvane' })
     emit(REMOTE_EVENT_NAME, {
       schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION,
-      event: { type: 'disconnected', reason: 'transportLost' },
+      event: { type: 'disconnected', reason: 'transportLost', cause: null },
     })
     await flushPromises()
     const health = store.recordFor(ENDPOINT)?.health
-    expect(health).toEqual({ status: 'disconnected', reason: 'transportLost' })
+    expect(health).toEqual({ status: 'disconnected', reason: 'transportLost', cause: null })
   })
 
   it('subscribes to the clone-progress event and applies a valid frame while dropping an invalid one', async () => {

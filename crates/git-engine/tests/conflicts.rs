@@ -405,6 +405,70 @@ fn resolve_merge_conflicts_accepts_theirs() {
     assert_resolved(&fixture, THEIRS_CONTENT.as_bytes());
 }
 
+fn resolve_started_merge(name: &str, choice: ConflictResolutionChoice, expected_content: &[u8]) {
+    let fixture = build_fixture(name);
+    fixture
+        .repo
+        .config()
+        .expect("repository config must be readable")
+        .set_str("user.name", "Test Author")
+        .expect("merge author must be configured");
+    fixture
+        .repo
+        .config()
+        .expect("repository config must be readable")
+        .set_str("user.email", "author@example.test")
+        .expect("merge email must be configured");
+    git_engine::abort_merge(repo_path(&fixture), git_engine::GitEnvironmentPolicy::ScrubInherited)
+        .expect("fixture merge must be aborted");
+    let outcome = git_engine::start_merge(
+        repo_path(&fixture),
+        "theirs",
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("merge start must pause on the content conflict");
+    assert_eq!(outcome.status, git_engine::MergeStatus::Conflicted);
+
+    let conflicts = git_engine::get_merge_conflicts(repo_path(&fixture))
+        .expect("paused merge conflict must be listed");
+    let conflict_population = conflicts.len();
+    assert!(conflict_population >= 1, "expected a listed conflict, got {conflict_population}");
+    assert_eq!(conflict_population, EXPECTED_CONFLICT_COUNT);
+    let conflict = conflicts.into_iter().next().expect("listed conflict must exist");
+    let resolutions = vec![ConflictResolution { path: conflict.path, choice }];
+    git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
+        .expect("listed conflict must resolve");
+    assert_resolved(&fixture, expected_content);
+
+    let outcome = git_engine::continue_merge(
+        repo_path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("resolved merge must continue");
+    assert_eq!(outcome.status, git_engine::MergeStatus::Merged);
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+}
+
+#[test]
+fn resolve_started_merge_accepts_ours_and_continues() {
+    resolve_started_merge(
+        "started-merge-ours",
+        ConflictResolutionChoice::Ours,
+        OURS_CONTENT.as_bytes(),
+    );
+}
+
+#[test]
+fn resolve_started_merge_accepts_theirs_and_continues() {
+    resolve_started_merge(
+        "started-merge-theirs",
+        ConflictResolutionChoice::Theirs,
+        THEIRS_CONTENT.as_bytes(),
+    );
+}
+
 #[test]
 fn resolve_merge_conflicts_applies_worktree_filters() {
     let fixture = build_fixture("worktree-filters");

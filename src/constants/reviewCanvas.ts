@@ -1,5 +1,6 @@
 import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
 import type { ReviewDensity, ReviewRelationKind } from '@/types/generated/bindings'
+import { pluralize } from '@/utils/pluralize'
 
 export const REVIEW_CANVAS_FILE_WIDTH_PX = 264
 export const REVIEW_CANVAS_FILE_HEIGHT_PX = 60
@@ -106,7 +107,7 @@ export const REVIEW_CANVAS_CARD_COPY = {
   pathLine: (path: string, line: number | null) => line === null ? path : `${path}:${line}`,
   step: (step: number) => `Review step ${step}`,
   folded: (count: number) => `${count} folded`,
-  unfold: (count: number) => `Unfold ${count} sections`,
+  unfold: (count: number) => `Unfold ${pluralize(count, 'section')}`,
 } as const
 
 export const REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY: Readonly<Record<ReviewDensity, number>> = {

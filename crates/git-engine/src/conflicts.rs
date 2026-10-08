@@ -155,6 +155,7 @@ fn resolve_merge_conflicts_bound(
     let worktree_pin = Some(guard.workdir_pin());
     validate_resolution_paths(&repo, resolutions)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+    index.read(true).map_err(|err| git_err("index_read", err))?;
     let conflicts = index.conflicts().map_err(|err| git_err("index_conflicts", err))?;
     let mut conflicts_by_path = HashMap::new();
 
@@ -189,7 +190,7 @@ fn resolve_merge_conflicts_bound(
     }
 
     if prepared.iter().any(|resolution| resolution.content.is_some()) {
-        let root = guard.checkout_path();
+        let root = guard.checkout_path()?;
         guard.verify()?;
         let checkout_directory = tempfile::Builder::new()
             .prefix(CONFLICT_CHECKOUT_PREFIX)
@@ -201,6 +202,7 @@ fn resolve_merge_conflicts_bound(
             Mode::empty(),
         )
         .map_err(|err| conflict_io_err(repo_path, "open_conflict_checkout", err.into()))?;
+        guard.confirm_checkout_path(&root)?;
         for resolution in &prepared {
             if let Some((_, content)) = &resolution.content {
                 guard.verify()?;

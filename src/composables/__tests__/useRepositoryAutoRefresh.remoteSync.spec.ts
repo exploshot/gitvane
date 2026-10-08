@@ -39,7 +39,7 @@ function invalidatedEvent(sequence: string, sessionId = SESSION): RemoteReposito
 function disconnectedEvent(): RemoteRepositoryEvent {
   return {
     schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION,
-    event: { type: 'disconnected', reason: 'transportLost' },
+    event: { type: 'disconnected', reason: 'transportLost', cause: null },
   }
 }
 
@@ -190,11 +190,11 @@ describe('remote invalidation settles the connection pill', () => {
     remoteConnections.applyEvent(disconnectedEvent())
     callback({ payload: disconnectedEvent() })
     await flushPromises()
-    expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'disconnected', reason: 'transportLost' })
+    expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'disconnected', reason: 'transportLost', cause: null })
 
     resolveRefresh(true)
     await flushPromises()
-    expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'disconnected', reason: 'transportLost' })
+    expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'disconnected', reason: 'transportLost', cause: null })
   })
 
   it('releases disconnect state when the endpoint connection is forgotten', async () => {

@@ -71,7 +71,7 @@ describe('a terminal remote disconnect keeps already-rendered commit graph data'
 
     connections.applyEvent({
       schemaVersion: 1, endpoint: ENDPOINT, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
-      event: { type: 'disconnected', reason: 'transportLost' },
+      event: { type: 'disconnected', reason: 'transportLost', cause: null },
     })
     await wrapper.vm.$nextTick()
 

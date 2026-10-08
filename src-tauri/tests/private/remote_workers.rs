@@ -2,7 +2,9 @@ use super::routing::{
     RemoteRoute, break_remote_lease, launch_worker, list_leases, list_worker_profiles,
 };
 use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
-use super::tests::{Handler, ServiceFixture, service_connector_with, service_window};
+use super::tests::{
+    Handler, ServiceFixture, isolated_arc_registry, service_connector_with, service_window,
+};
 use super::workers::{
     Delivery, MAX_UNACKNOWLEDGED_WORKER_OUTPUTS, OutputOwner, RemoteWorkerLaunch,
     RemoteWorkerOrigin, RemoteWorkerOutcome, RemoteWorkerOutputEvent, RemoteWorkerOutputUpdate,
@@ -438,6 +440,7 @@ struct Harness {
     script: Arc<WorkerScript>,
     outputs: Outputs,
     fixtures: Vec<ServiceFixture>,
+    _app_data: tempfile::TempDir,
 }
 impl Harness {
     async fn new() -> Self {
@@ -447,7 +450,7 @@ impl Harness {
         harness
     }
     async fn unsubscribed() -> Self {
-        let registry = Arc::new(RemoteConnections::default());
+        let (app_data, registry) = isolated_arc_registry();
         let release = Arc::new(Notify::new());
         let worker = Worker::default();
         let script = Arc::clone(&worker.0);
@@ -474,7 +477,18 @@ impl Harness {
         assert_eq!(catalog.repositories().len(), 1);
         let endpoint = catalog.repositories()[0].endpoint().to_owned();
         let outputs = Outputs::default();
-        Self { registry, service, windows, main, owner, endpoint, script, outputs, fixtures }
+        Self {
+            registry,
+            service,
+            windows,
+            main,
+            owner,
+            endpoint,
+            script,
+            outputs,
+            fixtures,
+            _app_data: app_data,
+        }
     }
     fn subscribe(&self) -> RemoteWorkerSubscription {
         self.service.subscribe_worker_output(&self.main, capture(&self.outputs)).unwrap()

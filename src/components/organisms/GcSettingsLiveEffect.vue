@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
-import { DENSITY_OPTIONS, MODEL_PROVIDER_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY } from '@/constants/settings'
+import { DENSITY_OPTIONS, MODEL_PROVIDER_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_COPY, THEME_OPTIONS } from '@/constants/settings'
 import { repositoryBranchLabel } from '@/composables/repositoryBranchLabel'
 import { KEYBOARD_SHORTCUTS } from '@/constants/keyboardShortcuts'
 import { PROVIDER_COPY } from '@/constants/providers'
@@ -12,11 +12,12 @@ import { useSettingsStore } from '@/stores/settings'
 import { useModelProvidersStore } from '@/stores/modelProviders'
 
 defineProps<{ section: SettingsSection }>()
-const { density, restoreSessionOnLaunch, savedWorkspaceTabCount, store, application, loaded } = storeToRefs(useSettingsStore())
+const { density, theme, restoreSessionOnLaunch, savedWorkspaceTabCount, store, application, loaded } = storeToRefs(useSettingsStore())
 const repository = useRepositoryStore()
 const providers = useProvidersStore()
 const modelProviders = useModelProvidersStore()
 const densityLabel = computed(() => DENSITY_OPTIONS.find(option => option.value === density.value)?.label)
+const themeLabel = computed(() => THEME_OPTIONS.find(option => option.value === theme.value)?.label)
 const branchLabel = computed(() => repositoryBranchLabel(
   repository.loadState === 'error' || repository.branchLoadError !== null,
   repository.branchesLoaded,
@@ -47,6 +48,9 @@ const sessionEffect = computed(() => {
         <h3>{{ SETTINGS_DETAIL_COPY.density }}</h3>
         <p class="gc-settings-effect-value">{{ densityLabel }}</p>
         <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.densityEffect }}</p>
+        <h3>{{ SETTINGS_DETAIL_COPY.theme }}</h3>
+        <p class="gc-settings-effect-value">{{ themeLabel }}</p>
+        <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.themeEffect }}</p>
       </section>
       <section v-else-if="section.id === 'engine'" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_ENGINE_COPY.repositoryGroup }}</h3>

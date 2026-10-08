@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 const commands = vi.hoisted(() => ({
-  getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } } }),
+  getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system' } } }),
   saveAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
   getWorkspaceSession: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
   saveWorkspaceSession: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
@@ -57,7 +57,6 @@ it('does not hijack a dashboard return when a pending repository load finishes',
   expect(shell.activeView).toBe('home')
   wrapper.unmount()
 })
-
 it('switches views with the registered view shortcuts and refuses the repository view with no repository open', async () => {
   const pinia = createPinia()
   const shell = useShellStore(pinia)
@@ -76,4 +75,40 @@ it('switches views with the registered view shortcuts and refuses the repository
   await nextTick()
   expect(shell.activeView).toBe('home')
   wrapper.unmount()
+})
+
+it('applies the default appearance before persisted settings finish loading', async () => {
+  let resolveSettings: (result: unknown) => void = () => undefined
+  const previousMatchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia')
+  const previousTheme = document.documentElement.dataset.gcTheme
+  const previousThemePreference = document.documentElement.dataset.gcThemePreference
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn() }),
+  })
+  commands.getAppSettings.mockReturnValueOnce(new Promise(resolve => { resolveSettings = resolve }))
+  delete document.documentElement.dataset.gcTheme
+  delete document.documentElement.dataset.gcThemePreference
+
+  const pinia = createPinia()
+  const wrapper = shallowMount(App, { global: { plugins: [pinia] } })
+
+  try {
+    expect(document.documentElement.dataset.gcThemePreference).toBe('system')
+    expect(document.documentElement.dataset.gcTheme).toBe('dark')
+
+    resolveSettings({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'light' } } })
+    await flushPromises()
+
+    expect(document.documentElement.dataset.gcThemePreference).toBe('light')
+    expect(document.documentElement.dataset.gcTheme).toBe('light')
+  } finally {
+    wrapper.unmount()
+    if (previousMatchMedia === undefined) delete (window as Partial<Window>).matchMedia
+    else Object.defineProperty(window, 'matchMedia', previousMatchMedia)
+    if (previousTheme === undefined) delete document.documentElement.dataset.gcTheme
+    else document.documentElement.dataset.gcTheme = previousTheme
+    if (previousThemePreference === undefined) delete document.documentElement.dataset.gcThemePreference
+    else document.documentElement.dataset.gcThemePreference = previousThemePreference
+  }
 })

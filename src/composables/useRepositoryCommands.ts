@@ -3,12 +3,14 @@ import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 import { errorMessage } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MILLISECONDS_PER_SECOND, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
+import { READ_LANE } from '@/constants/repositoryRefresh'
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { pushWarningMessages } from '@/composables/pushWarnings'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskOutcome, BackgroundTaskStart } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
+import type { TabId } from '@/stores/workspace'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { commands } from '@/types/generated/bindings'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
@@ -41,6 +43,7 @@ export function useRepositoryCommands() {
   const pullQueryKey = `pull:${crypto.randomUUID()}`
   let epoch = 0
   let remoteRequest = 0
+  const commandLockOwners = new Map<TabId | null, symbol>()
   const busy = computed(() => pending.value || repository.loadState !== 'ready' || repository.repoPath === null
     || repository.branchCheckoutPending || repository.worktreeMutationPending || Object.values(repository.stagingPending).some(Boolean))
   const stagedCount = computed(() => repository.status?.entries.filter(entry => !['unmodified', 'ignored', 'untracked', 'conflicted'].includes(entry.indexStatus)).length ?? 0)
@@ -92,31 +95,54 @@ export function useRepositoryCommands() {
     const path = original.state.repoPath
     const generation = original.handles.loadGeneration
     const requestEpoch = epoch
+    const lockOwner = Symbol()
     let lockReleased = false
+    let stopRefreshWatch: (() => void) | null = null
     const current = () => {
       const slice = repository.resolveTab(scope)
       return slice !== null && slice.state.repoPath === path && slice.handles.loadGeneration === generation ? slice : null
     }
     repository.cancelRepositoryRefresh(scope)
+    commandLockOwners.set(scope, lockOwner)
     original.state.stagingPending[REPOSITORY_COMMAND_LOCK] = true
     pending.value = true; clearFeedback()
+    const releaseLock = (): void => {
+      if (lockReleased) return
+      const slice = current()
+      if (commandLockOwners.get(scope) === lockOwner) {
+        if (slice !== null) delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
+        commandLockOwners.delete(scope)
+      }
+      lockReleased = true
+    }
     try {
       const result = await action(path)
       const slice = current()
       if (slice === null) return false
-      delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
-      lockReleased = true
       if (result.status === 'error') {
+        releaseLock()
         if (epoch === requestEpoch) error.value = result.error.message
         return false
       }
       if (!validate(result.data)) {
+        releaseLock()
         if (epoch === requestEpoch) error.value = copy.invalid
         return false
       }
       if (epoch === requestEpoch) onValid?.(result.data)
+      let refreshAbandoned = false
+      stopRefreshWatch = watch(() => repository.activeTabId, () => {
+        if (refreshAbandoned || repository.activeTabId === scope) return
+        refreshAbandoned = true
+        repository.cancelRepositoryRefresh(scope)
+        if (commandLockOwners.get(scope) === lockOwner) {
+          const slice = current()
+          if (slice !== null) delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
+        }
+      })
       const revision = repository.refreshRevision
-      const refreshed = await repository.refreshRepository(scope)
+      const refreshed = await repository.refreshRepository(scope, false, { lane: READ_LANE.interactive, holdsCommandLock: true, onStatusApplied: releaseLock })
+      releaseLock()
       if (epoch !== requestEpoch || current() === null) return false
       if (!refreshed && repository.refreshRevision === revision) { error.value = copy.refreshFailed; return true }
       notice.value = copy.completed
@@ -125,8 +151,8 @@ export function useRepositoryCommands() {
       if (epoch === requestEpoch) error.value = errorMessage(reason, copy.error)
       return false
     } finally {
-      const slice = current()
-      if (slice !== null && !lockReleased) delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
+      stopRefreshWatch?.()
+      releaseLock()
       if (epoch === requestEpoch) pending.value = false
     }
   }

@@ -38,6 +38,8 @@ const OPEN_OPERATION: &str = "open";
 #[cfg(unix)]
 const FD_DIRECTORY_PREFIX: &str = "/dev/fd";
 const INDEX_FILE_NAME: &str = "index";
+#[cfg(unix)]
+const PINNED_PATH_NOT_UTF8: &str = "pinned directory path is not valid UTF-8";
 const OBJECTS_DIRECTORY_NAME: &str = "objects";
 #[cfg(unix)]
 const GIT_DIRECTORY_ENTRY: &str = ".git";
@@ -59,6 +61,10 @@ const LOCAL_CHECK_INFO: &str = "info";
 const LOCAL_CHECK_PACK: &str = "pack";
 #[cfg(unix)]
 const OBJECT_FANOUT_PREFIX_LENGTH: usize = 2;
+#[cfg(unix)]
+const OBJECT_TEMP_RANDOM_BYTES: usize = 16;
+#[cfg(unix)]
+const OBJECT_TEMP_PREFIX: &str = "tmp-";
 const EXTERNAL_INDEX_UNSUPPORTED: &str = "conflict resolution does not support an external index";
 const LOCAL_CHECK_CACHE_OPERATION: &str = "stage_local_check_git_revision";
 #[cfg(unix)]
@@ -82,9 +88,18 @@ pub(crate) struct LocalCheckCacheRepository {
 
 impl LocalCheckCacheRepository {
     pub(crate) fn write_pinned_object(&self, kind: ObjectType, data: &[u8]) -> Result<Oid, Error> {
+        self.write_pinned_object_after_pin(kind, data, || {})
+    }
+
+    fn write_pinned_object_after_pin(
+        &self,
+        kind: ObjectType,
+        data: &[u8],
+        after_pin: impl FnOnce(),
+    ) -> Result<Oid, Error> {
         #[cfg(unix)]
         {
-            use rustix::fs::{Mode, OFlags, mkdirat, openat};
+            use rustix::fs::{AtFlags, Mode, OFlags, mkdirat, openat, renameat, unlinkat};
 
             self.verify()?;
             if !kind.is_loose() {
@@ -107,22 +122,40 @@ impl LocalCheckCacheRepository {
                 )
                 .map_err(|error| self.cache_io(error))?,
             );
-            let fanout_path =
-                PathBuf::from(format!("{FD_DIRECTORY_PREFIX}/{}", fanout.as_raw_fd()));
-            let mut temporary = tempfile::NamedTempFile::new_in(&fanout_path)
-                .map_err(|error| self.cache_io(error))?;
-            {
+            after_pin();
+            let mut random = [0_u8; OBJECT_TEMP_RANDOM_BYTES];
+            getrandom::fill(&mut random).map_err(|error| self.cache_io(error))?;
+            let suffix_random = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            let temporary_name = format!("{OBJECT_TEMP_PREFIX}{suffix_random}");
+            let mut temporary = std::fs::File::from(
+                openat(
+                    &fanout,
+                    temporary_name.as_str(),
+                    OFlags::CREATE
+                        | OFlags::EXCL
+                        | OFlags::WRONLY
+                        | OFlags::NOFOLLOW
+                        | OFlags::CLOEXEC,
+                    LOCAL_CHECK_FILE_MODE,
+                )
+                .map_err(|error| self.cache_io(error))?,
+            );
+            let written = (|| {
                 let mut compressed = ZlibEncoder::new(&mut temporary, Compression::default());
                 compressed
                     .write_all(format!("{} {}\0", kind.str(), data.len()).as_bytes())
                     .map_err(|error| self.cache_io(error))?;
                 compressed.write_all(data).map_err(|error| self.cache_io(error))?;
                 compressed.finish().map_err(|error| self.cache_io(error))?;
+                temporary.sync_all().map_err(|error| self.cache_io(error))?;
+                renameat(&fanout, temporary_name.as_str(), &fanout, suffix)
+                    .map_err(|error| self.cache_io(error))
+            })();
+            if written.is_err() {
+                unlinkat(&fanout, temporary_name.as_str(), AtFlags::empty())
+                    .map_err(|error| self.cache_io(error))?;
             }
-            temporary.as_file().sync_all().map_err(|error| self.cache_io(error))?;
-            temporary
-                .persist(fanout_path.join(suffix))
-                .map_err(|error| self.cache_io(error.error))?;
+            written?;
             fanout.sync_all().map_err(|error| self.cache_io(error))?;
             let current = std::fs::File::from(
                 openat(
@@ -140,7 +173,10 @@ impl LocalCheckCacheRepository {
             Ok(oid)
         }
         #[cfg(not(unix))]
-        Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED))
+        {
+            let _ = after_pin;
+            Err(local_check_cache_error(&self.path, REPOSITORY_METADATA_CHANGED))
+        }
     }
 
     pub(crate) fn verify(&self) -> Result<(), Error> {
@@ -174,14 +210,18 @@ impl LocalCheckCacheRepository {
         #[cfg(unix)]
         {
             self.verify()?;
-            let path = format!("{FD_DIRECTORY_PREFIX}/{}", self.objects_pin.as_raw_fd());
+            let path = pinned_directory_path(&self.objects_pin)?;
+            let alternate = path
+                .to_str()
+                .ok_or_else(|| local_check_cache_error(&self.path, PINNED_PATH_NOT_UTF8))?;
             let odb = git2::Odb::new_ext(self.repository.object_format())
                 .map_err(|error| local_check_cache_error(&self.path, error.to_string()))?;
-            odb.add_disk_alternate(&path)
+            odb.add_disk_alternate(alternate)
                 .map_err(|error| local_check_cache_error(&self.path, error.to_string()))?;
             self.repository
                 .set_odb(&odb)
                 .map_err(|error| local_check_cache_error(&self.path, error.to_string()))?;
+            confirm_pinned_directory_path(&self.objects_pin, &path)?;
             self.verify()
         }
         #[cfg(not(unix))]
@@ -377,8 +417,12 @@ impl LinkedWorktreeWriteGuard {
         Ok(())
     }
 
-    pub(crate) fn checkout_path(&self) -> PathBuf {
-        PathBuf::from(format!("{FD_DIRECTORY_PREFIX}/{}", self.workdir_pin.as_raw_fd()))
+    pub(crate) fn checkout_path(&self) -> Result<PathBuf, Error> {
+        pinned_directory_path(&self.workdir_pin)
+    }
+
+    pub(crate) fn confirm_checkout_path(&self, path: &Path) -> Result<(), Error> {
+        confirm_pinned_directory_path(&self.workdir_pin, path)
     }
 
     pub(crate) fn workdir_pin(&self) -> &std::fs::File {
@@ -396,20 +440,21 @@ impl LinkedWorktreeWriteGuard {
         if selected.path() != Some(default_index.as_path()) {
             return Err(Error::Validation { reason: EXTERNAL_INDEX_UNSUPPORTED.to_owned() });
         }
-        let path =
-            format!("{FD_DIRECTORY_PREFIX}/{}/{INDEX_FILE_NAME}", self.gitdir_pin.as_raw_fd());
-        let mut index =
-            git2::Index::open(Path::new(&path)).map_err(|error| git_err(INDEX_OPERATION, error))?;
+        let path = pinned_directory_path(&self.gitdir_pin)?;
+        let mut index = git2::Index::open(&path.join(INDEX_FILE_NAME))
+            .map_err(|error| git_err(INDEX_OPERATION, error))?;
         repository.set_index(&mut index).map_err(|error| git_err(INDEX_OPERATION, error))?;
+        confirm_pinned_directory_path(&self.gitdir_pin, &path)?;
         self.verify()
     }
 
     pub(crate) fn attach_object_database(&self, repository: &Repository) -> Result<(), Error> {
         self.verify()?;
-        let path = format!("{FD_DIRECTORY_PREFIX}/{}", self.objects_pin.as_raw_fd());
-        let odb = git2::Odb::open_ext(Path::new(&path), repository.object_format())
+        let path = pinned_directory_path(&self.objects_pin)?;
+        let odb = git2::Odb::open_ext(&path, repository.object_format())
             .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
         repository.set_odb(&odb).map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+        confirm_pinned_directory_path(&self.objects_pin, &path)?;
         self.verify()
     }
 }
@@ -933,9 +978,13 @@ fn pinned_repository_config_after_pin<T>(
         git2::Config::find_system(),
         ConfigLevel::System,
     )?;
-    config
-        .add_file_with_repo(&pinned_file_path(&config_file), ConfigLevel::Local, true, &repository)
-        .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    add_pinned_config_file_with_repository(
+        &mut config,
+        &repository,
+        &config_file,
+        &expected.metadata.common().join(PINNED_CONFIG_FILE),
+        ConfigLevel::Local,
+    )?;
     let worktree_config = match config.get_bool(WORKTREE_CONFIG_KEY) {
         Ok(true) => match openat(&gitdir, PINNED_WORKTREE_CONFIG_FILE, flags, Mode::empty()) {
             Ok(file) => Some(std::fs::File::from(file)),
@@ -947,11 +996,56 @@ fn pinned_repository_config_after_pin<T>(
         Err(error) => return Err(git_err(REPOSITORY_METADATA_OPERATION, error)),
     };
     if let Some(file) = worktree_config.as_ref() {
-        config
-            .add_file_with_repo(&pinned_file_path(file), ConfigLevel::Worktree, true, &repository)
-            .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+        add_pinned_config_file_with_repository(
+            &mut config,
+            &repository,
+            file,
+            &expected.metadata.gitdir().join(PINNED_WORKTREE_CONFIG_FILE),
+            ConfigLevel::Worktree,
+        )?;
     }
     operation(&config)
+}
+
+#[cfg(target_os = "macos")]
+fn add_pinned_config_file_with_repository(
+    config: &mut git2::Config,
+    repository: &Repository,
+    file: &std::fs::File,
+    expected_path: &Path,
+    level: git2::ConfigLevel,
+) -> Result<(), Error> {
+    let path = pinned_config_file_path(file, expected_path)?;
+    config
+        .add_file_with_repo(&path, level, true, repository)
+        .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    confirm_pinned_config_file_path(file, &path)
+}
+
+#[cfg(target_os = "macos")]
+fn pinned_config_file_path(file: &std::fs::File, expected_path: &Path) -> Result<PathBuf, Error> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let resolved = rustix::fs::getpath(file)
+        .map_err(|error| repository_directory_error(expected_path, error.into()))?;
+    let path = PathBuf::from(OsStr::from_bytes(resolved.to_bytes()));
+    confirm_pinned_config_file_path(file, &path)?;
+    Ok(path)
+}
+
+#[cfg(target_os = "macos")]
+fn confirm_pinned_config_file_path(file: &std::fs::File, path: &Path) -> Result<(), Error> {
+    let pinned = file.metadata().map_err(repository_metadata_io)?;
+    let current =
+        std::fs::symlink_metadata(path).map_err(|error| repository_directory_error(path, error))?;
+    if !pinned.is_file()
+        || !current.is_file()
+        || pinned.dev() != current.dev()
+        || pinned.ino() != current.ino()
+    {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -1024,6 +1118,34 @@ fn pinned_gitdir(
         return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
     }
     Ok(gitdir)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn pinned_directory_path(pin: &std::fs::File) -> Result<PathBuf, Error> {
+    Ok(Path::new(FD_DIRECTORY_PREFIX).join(pin.as_raw_fd().to_string()))
+}
+
+#[cfg(target_os = "macos")]
+pub fn pinned_directory_path(pin: &std::fs::File) -> Result<PathBuf, Error> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let resolved = rustix::fs::getpath(pin).map_err(repository_metadata_io)?;
+    let path = PathBuf::from(OsStr::from_bytes(resolved.to_bytes()));
+    confirm_pinned_directory_path(pin, &path)?;
+    Ok(path)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn confirm_pinned_directory_path(_pin: &std::fs::File, _path: &Path) -> Result<(), Error> {
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn confirm_pinned_directory_path(pin: &std::fs::File, path: &Path) -> Result<(), Error> {
+    if directory_identity(path)? != file_identity(pin)? {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -1170,12 +1292,9 @@ fn open_local_check_cache_repository_with(
     if !repository.is_bare() || repository.workdir().is_some() {
         return Err(local_check_cache_error(path, REPOSITORY_METADATA_CHANGED));
     }
-    let objects_path = PathBuf::from(format!(
-        "{FD_DIRECTORY_PREFIX}/{}/{}",
-        pinned.as_raw_fd(),
-        OBJECTS_DIRECTORY_NAME
-    ));
-    let objects_pin = open_local_check_cache_directory(&objects_path)?;
+    let pinned_path = pinned_directory_path(&pinned)?;
+    let objects_pin = open_local_check_cache_directory(&pinned_path.join(OBJECTS_DIRECTORY_NAME))?;
+    confirm_pinned_directory_path(&pinned, &pinned_path)?;
     let guarded = LocalCheckCacheRepository {
         repository,
         path: path.to_path_buf(),

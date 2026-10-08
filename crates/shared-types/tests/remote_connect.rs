@@ -321,11 +321,11 @@ fn disconnected_state_notifies_only_the_bound_endpoint_without_retry_promises() 
         RemoteConnectionCatalog::from_authenticated(&welcome, &catalog, &text("0.1.0")).unwrap();
     let mut outcomes = Vec::new();
     for reason in [RemoteDisconnectReason::Requested, RemoteDisconnectReason::TransportLost] {
-        let events = connected.disconnected(reason);
+        let events = connected.disconnected(reason, None);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].endpoint(), connected.repositories()[0].endpoint());
         assert!(
-            matches!(events[0].event(), RemoteRepositoryEventKind::Disconnected { reason: actual } if *actual == reason)
+            matches!(events[0].event(), RemoteRepositoryEventKind::Disconnected { reason: actual, .. } if *actual == reason)
         );
         outcomes.extend(events);
     }
@@ -337,7 +337,7 @@ fn reconnect_events_keep_the_old_route_until_a_new_catalog_is_verified() {
     let (welcome, catalog) = catalog();
     let connected =
         RemoteConnectionCatalog::from_authenticated(&welcome, &catalog, &text("0.1.0")).unwrap();
-    let events = connected.disconnected(RemoteDisconnectReason::TransportLost);
+    let events = connected.disconnected(RemoteDisconnectReason::TransportLost, None);
     assert_eq!(events.len(), 1);
     let old = events[0].clone();
     let reconnecting = old.clone().reconnecting();

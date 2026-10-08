@@ -219,12 +219,14 @@ pub use remotes::{
     missing_review_commits, push_branch, push_branch_with_checkpoint, push_refspec_with_checkpoint,
     remote_credential_identity, remove_remote, rename_remote, show_remote, ssh_login_user,
 };
-#[cfg(unix)]
-pub use repository::repository_metadata_with_common_pin;
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,
     repository_identity, repository_metadata, status_relative_paths, with_repository_binding,
     worktree_metadata_directory,
+};
+#[cfg(unix)]
+pub use repository::{
+    confirm_pinned_directory_path, pinned_directory_path, repository_metadata_with_common_pin,
 };
 pub use repository_unavailable::repository_unavailable_reason;
 pub use reset::{reset_branch, reset_hard_consequence};

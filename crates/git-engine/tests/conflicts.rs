@@ -429,7 +429,7 @@ fn resolve_started_merge(name: &str, choice: ConflictResolutionChoice, expected_
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("merge start must pause on the content conflict");
-    assert_eq!(outcome.status, git_engine::MergeStatus::Conflicted);
+    assert!(matches!(outcome.status, git_engine::MergeStatus::Conflicted));
 
     let conflicts = git_engine::get_merge_conflicts(repo_path(&fixture))
         .expect("paused merge conflict must be listed");
@@ -447,7 +447,7 @@ fn resolve_started_merge(name: &str, choice: ConflictResolutionChoice, expected_
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("resolved merge must continue");
-    assert_eq!(outcome.status, git_engine::MergeStatus::Merged);
+    assert!(matches!(outcome.status, git_engine::MergeStatus::Merged));
     assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
 }
 

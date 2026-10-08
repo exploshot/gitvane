@@ -3,8 +3,9 @@ use std::{fs, path::PathBuf};
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, clamp_preview_bounds,
-    preview_adapter_navigation_payload, preview_focus_script, preview_navigation_allowed,
-    preview_session_is_live, preview_session_key, receive_preview_adapter_navigation,
+    preview_adapter_epoch_script, preview_adapter_navigation_payload, preview_focus_script,
+    preview_navigation_allowed, preview_session_is_live, preview_session_key,
+    receive_preview_adapter_navigation,
 };
 use shared_types::preview::{
     PREVIEW_ADAPTER_PROTOCOL_VERSION, PREVIEW_OID_BYTES, PreviewAdapterStatus, PreviewConnection,
@@ -185,6 +186,9 @@ fn preview_adapter_navigation_channel_accepts_only_bounded_messages() {
         .expect("adapter navigation boundary")
         .0;
     assert!(callback.contains("receive_preview_adapter_navigation("));
+    assert!(callback.contains("advance_document()"));
+    assert!(source.contains(".on_page_load(move |webview, payload|"));
+    assert!(source.contains("preview_adapter_epoch_script(state.document_epoch())"));
     let valid: tauri::Url =
         "gitvane-preview-adapter://message/?payload=%7B%22kind%22%3A%22handshake%22%7D"
             .parse()
@@ -217,7 +221,7 @@ fn preview_adapter_navigation_channel_accepts_only_bounded_messages() {
     let session_id = "preview-session";
     let revision = "a".repeat(PREVIEW_OID_BYTES);
     let message = |value: serde_json::Value| {
-        serde_json::json!({"sessionId": session_id, "revision": revision, "message": value})
+        serde_json::json!({"sessionId": session_id, "revision": revision, "documentEpoch": 0, "message": value})
             .to_string()
     };
     for rejected in [
@@ -251,8 +255,19 @@ fn preview_adapter_navigation_channel_accepts_only_bounded_messages() {
         receive_preview_adapter_navigation(&mut adapter, &rejected, session_id, &revision);
         assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Error);
         assert_eq!(adapter.snapshot().instances.len(), 0);
-        assert!(!adapter.can_focus("first"));
+        assert!(adapter.can_focus("first").is_err());
     }
+}
+
+#[test]
+fn preview_adapter_epoch_bridge_targets_the_loaded_document() {
+    let script = preview_adapter_epoch_script(7);
+    assert!(script.contains("gitvane-preview-epoch"));
+    assert!(script.contains("detail:7"));
+    let source = include_str!("../src/preview_commands.rs");
+    assert!(source.contains("documentEpoch:epoch"));
+    assert!(source.contains("PageLoadEvent::Started"));
+    assert!(source.contains("PageLoadEvent::Finished"));
 }
 
 #[test]

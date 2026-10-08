@@ -165,6 +165,7 @@ pub enum PreviewAdapterHostCommand {
 pub struct PreviewAdapterEnvelope {
     pub session_id: String,
     pub revision: String,
+    pub document_epoch: u64,
     pub message: PreviewAdapterMessage,
 }
 

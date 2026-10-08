@@ -13,7 +13,7 @@ use shared_types::preview::{
 };
 use shared_types::repository_configuration::ResolutionContext;
 use specta::Type;
-use tauri::webview::{NewWindowResponse, WebviewBuilder};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{Manager, State, WebviewUrl};
 use workspace_runtime::preview::PreviewService;
 use workspace_runtime::preview_adapter::PreviewAdapterState;
@@ -35,7 +35,9 @@ const PREVIEW_ADAPTER_SCHEME: &str = "gitvane-preview-adapter";
 const PREVIEW_ADAPTER_HOST: &str = "message";
 const PREVIEW_ADAPTER_QUERY: &str = "payload";
 const PREVIEW_ADAPTER_GLOBAL: &str = "gitvanePreviewAdapter";
+const PREVIEW_ADAPTER_EPOCH_EVENT: &str = "gitvane-preview-epoch";
 const PREVIEW_ADAPTER_FOCUS_EVENT: &str = "gitvane-preview-focus";
+const MAX_PREVIEW_ADAPTER_PENDING_MESSAGES: usize = 256;
 const PREVIEW_ADAPTER_URL_OVERHEAD_BYTES: usize = 128;
 const MAX_PREVIEW_ADAPTER_URL_BYTES: usize =
     MAX_PREVIEW_ADAPTER_MESSAGE_BYTES * 3 + PREVIEW_ADAPTER_URL_OVERHEAD_BYTES;
@@ -149,14 +151,22 @@ fn adapter_bridge_script(
     let origin = serde_json::to_string(endpoint.origin().ascii_serialization().as_str())
         .map_err(|_| failed())?;
     Ok(format!(
-        "if(window.location.origin==={origin}){{Object.defineProperty(window,{global:?},{{value:Object.freeze({{sessionId:{session},revision:{revision},protocolVersion:{version},hostCapabilities:{capabilities},send(message){{const payload=JSON.stringify({{sessionId:{session},revision:{revision},message}});if(payload.length<={limit})window.location.assign('{scheme}://{host}/?{query}='+encodeURIComponent(payload))}}}}),configurable:false}})}}",
+        "if(window.location.origin==={origin}){{let epoch=null;const pending=[];const send=(message)=>{{if(epoch===null){{if(pending.length<{pending_limit})pending.push(message);return}}const payload=JSON.stringify({{sessionId:{session},revision:{revision},documentEpoch:epoch,message}});if(payload.length<={limit})window.location.assign('{scheme}://{host}/?{query}='+encodeURIComponent(payload))}};window.addEventListener({epoch_event:?},event=>{{if(epoch!==null||!Number.isSafeInteger(event.detail))return;epoch=event.detail;for(const message of pending)send(message);pending.length=0}},{{once:true}});Object.defineProperty(window,{global:?},{{value:Object.freeze({{sessionId:{session},revision:{revision},protocolVersion:{version},hostCapabilities:{capabilities},send}}),configurable:false}})}}",
         global = PREVIEW_ADAPTER_GLOBAL,
+        epoch_event = PREVIEW_ADAPTER_EPOCH_EVENT,
         version = PREVIEW_ADAPTER_PROTOCOL_VERSION,
         limit = MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
+        pending_limit = MAX_PREVIEW_ADAPTER_PENDING_MESSAGES,
         scheme = PREVIEW_ADAPTER_SCHEME,
         host = PREVIEW_ADAPTER_HOST,
         query = PREVIEW_ADAPTER_QUERY,
     ))
+}
+
+pub fn preview_adapter_epoch_script(epoch: u64) -> String {
+    format!(
+        "window.dispatchEvent(new CustomEvent({PREVIEW_ADAPTER_EPOCH_EVENT:?},{{detail:{epoch}}}))"
+    )
 }
 
 impl Default for PreviewWebviews {
@@ -379,8 +389,11 @@ pub async fn open_preview_webview(
         .ok_or_else(refused)?;
     let adapter = Arc::new(Mutex::new(PreviewAdapterState::new(root)));
     let adapter_receiver = Arc::clone(&adapter);
+    let adapter_loader = Arc::clone(&adapter);
     let navigation_service = Arc::clone(&service);
+    let load_service = Arc::clone(&service);
     let navigation_key = key.clone();
+    let load_key = key.clone();
     let adapter_session_id = session_id.clone();
     let bridge = adapter_bridge_script(&session_id, &key.identity.revision, &endpoint)?;
     let label = label()?;
@@ -412,11 +425,32 @@ pub async fn open_preview_webview(
             }
             let allowed = preview_navigation_allowed(&navigation_origin, url);
             if allowed {
-                if let Ok(mut state) = adapter_receiver.lock() {
-                    state.reset();
-                }
+                return matches!(adapter_receiver.lock(), Ok(mut state) if state.advance_document().is_ok());
             }
             allowed
+        })
+        .on_page_load(move |webview, payload| {
+            if !preview_navigation_allowed(&endpoint, payload.url())
+                || !matches!(live_endpoint(&load_key, &load_service), Ok(current) if current == endpoint)
+            {
+                return;
+            }
+            if let Ok(mut state) = adapter_loader.lock() {
+                match payload.event() {
+                    PageLoadEvent::Started => {
+                        if state.advance_document().is_err() {
+                            state.invalidate();
+                        }
+                    }
+                    PageLoadEvent::Finished => {
+                        if matches!(webview.url(), Ok(current) if current == *payload.url()) {
+                            if webview.eval(preview_adapter_epoch_script(state.document_epoch())).is_err() {
+                                state.invalidate();
+                            }
+                        }
+                    }
+                }
+            }
         })
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false);
@@ -459,7 +493,12 @@ pub async fn navigate_preview(
         PreviewNavigation::Back => entry.webview.eval(PREVIEW_HISTORY_BACK),
         PreviewNavigation::Forward => entry.webview.eval(PREVIEW_HISTORY_FORWARD),
         PreviewNavigation::Reload => {
-            entry.adapter.lock().map_err(|_| failed())?.reset();
+            entry
+                .adapter
+                .lock()
+                .map_err(|_| failed())?
+                .advance_document()
+                .map_err(|_| refused())?;
             entry.webview.reload()
         }
     }
@@ -494,9 +533,7 @@ pub async fn focus_preview_instance(
     live_endpoint(&key, &service)?;
     let state = webviews.inner.lock().map_err(|_| failed())?;
     let entry = state.open.get(&key).ok_or_else(refused)?;
-    if !entry.adapter.lock().map_err(|_| failed())?.can_focus(&instance_id) {
-        return Err(refused());
-    }
+    entry.adapter.lock().map_err(|_| failed())?.can_focus(&instance_id).map_err(|_| refused())?;
     entry.webview.eval(preview_focus_script(instance_id)?).map_err(|_| failed())
 }
 

@@ -18,20 +18,20 @@ use providers::transport::{
     ApiClient, HttpTransport, ReqwestTransport, TransportConfig, origin::InstanceOrigin,
 };
 use shared_errors::{Error, Result};
-use shared_types::RemoteEntry;
 use shared_types::provider::{
     ProviderAccount, ProviderCompatibility, ProviderConnectRequest, ProviderIssue,
     ProviderIssuePage, ProviderIssueState, ProviderProfile, ProviderRepository, ProviderTokenKind,
 };
+use shared_types::{MappedProviderRepository, RemoteEntry};
 
 use crate::provider_adapter::{
     Adapter, AdapterCredential, ProviderTransportFactory, SessionDependencies,
     SystemProviderTransportFactory, VerifiedConnection, headless_token, oauth_refresh_limiter,
-    restore_adapter_with_transport,
+    restore_adapter_with_transport, scope_identity,
 };
 use crate::provider_commands::{
-    ProviderFuture, ProviderIssueBrowserSource, ProviderIssueListSource, mapped_repository,
-    page_cursor, profile_scope, provider_issue_page, repository_identity,
+    ProviderFuture, ProviderIssueBrowserSource, ProviderIssueListSource, map_linked_repository,
+    mapped_repository, page_cursor, profile_scope, provider_issue_page, repository_identity,
 };
 
 const ACCOUNT_TABLE: &str = "provider profiles";
@@ -479,6 +479,7 @@ pub fn list(store: &store::SqlStore) -> Result<SavedAccounts> {
 }
 
 pub struct Session {
+    store: Arc<store::SqlStore>,
     adapter: Adapter,
 }
 
@@ -525,13 +526,44 @@ impl Session {
             transport_factory.for_profile(&profile)?,
         )?;
         restored.adapter.verify_connection().await?;
-        Ok(Self { adapter: restored.adapter })
+        Ok(Self { store, adapter: restored.adapter })
     }
 
     pub async fn map(&self, full_path: &str) -> Result<ProviderRepository> {
         let locator = identity::RepositoryLocator::parse(full_path)?;
         let summary = self.adapter.repository(&locator).await?;
         mapped_repository(&self.adapter.scope().id(), &locator, summary)
+    }
+
+    pub async fn map_linked(&self, full_path: &str) -> Result<MappedProviderRepository> {
+        let locator = identity::RepositoryLocator::parse(full_path)?;
+        let account = scope_identity(self.adapter.scope())?;
+        let cached = match self
+            .store
+            .find_provider_account_by_natural_key(
+                account.provider_kind,
+                account.host,
+                account.origin.canonical(),
+                account.remote_account_id,
+            )
+            .await?
+        {
+            Some(record) => {
+                self.store
+                    .find_provider_repository_by_full_path(record.id, full_path.to_owned())
+                    .await?
+            }
+            None => None,
+        };
+        map_linked_repository(
+            &self.adapter.scope().id(),
+            self.adapter.scope().instance().kind(),
+            &locator,
+            cached.as_ref().map(|record| record.remote_repository_id.as_str()),
+            self.adapter.repository(&locator).await,
+            |remote_id| async move { self.adapter.repository_by_remote_id(&remote_id).await },
+        )
+        .await
     }
 
     pub async fn issue(

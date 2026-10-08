@@ -2939,17 +2939,57 @@ fn gitlab_account_compatibility_reports_the_verdict_and_the_unavailable_capabili
         assert_eq!(report.server_version.as_deref(), release);
         let unavailable: std::collections::BTreeSet<_> =
             report.unavailable_capabilities.iter().copied().collect();
-        assert_eq!(unavailable.len(), report.unavailable_capabilities.len());
-        assert!(unavailable.len() >= 4);
-        for capability in [
+        let expected: std::collections::BTreeSet<_> = [
             ProviderCapability::ReviewSummaries,
             ProviderCapability::CheckRuns,
             ProviderCapability::TeamMembership,
             ProviderCapability::NativeStacks,
-        ] {
-            assert!(unavailable.contains(&capability));
-        }
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(unavailable.len(), report.unavailable_capabilities.len());
+        assert_eq!(
+            report.unavailable_capabilities.len(),
+            gitlab::GITLAB_UNAVAILABLE_CAPABILITIES.len()
+        );
+        assert!(!unavailable.is_empty());
+        assert_eq!(unavailable, expected);
         checked += 1;
     }
     assert_eq!(checked, cases.len());
+}
+
+#[test]
+fn gitlab_assess_and_account_compatibility_agree_on_every_server_version() {
+    use providers::contract::capability::ServerVersion;
+    use shared_types::provider::{ProviderCompatibilityVerdict, ProviderDeployment};
+    let cases = [
+        (ServerVersion::Cloud, ProviderDeployment::Cloud, None),
+        (
+            ServerVersion::SelfHosted { release: "18.0.0-ee".to_owned() },
+            ProviderDeployment::SelfHosted,
+            Some("18.0.0-ee"),
+        ),
+        (ServerVersion::Undisclosed, ProviderDeployment::SelfHosted, None),
+    ];
+    let mut checked = 0;
+    for (version, deployment, release) in cases {
+        let expected = gitlab::account_compatibility(deployment, release).unwrap();
+        let assessed = gitlab::GitlabCompatibility::assess(version).unwrap();
+        assert_eq!(assessed.verdict, expected.verdict);
+        assert_eq!(assessed.report(), expected);
+        checked += 1;
+    }
+    assert_eq!(checked, cases.len());
+    let undisclosed = gitlab::GitlabCompatibility::assess(ServerVersion::Undisclosed).unwrap();
+    assert_eq!(undisclosed.verdict, ProviderCompatibilityVerdict::Unverified);
+}
+
+#[test]
+fn gitlab_assess_refuses_only_a_release_below_the_minimum() {
+    use providers::contract::capability::ServerVersion;
+    let below = gitlab::GitlabCompatibility::assess(ServerVersion::SelfHosted {
+        release: "17.11.2".to_owned(),
+    });
+    assert!(matches!(below, Err(Error::ProviderVersionBelowMinimum { .. })));
 }

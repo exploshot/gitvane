@@ -574,7 +574,6 @@ fn unavailable_link() -> Result<Output, Failure> {
         resolution: shared_types::ForwardRepositoryLinkResolution::Unavailable,
         unrecognized_remotes: Vec::new(),
         unconnected_hosts: Vec::new(),
-        stale_remote_url: None,
     };
     Output::new("pr.link.resolve", &result, crate::views::pr_link(&result))
 }

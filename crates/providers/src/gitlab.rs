@@ -37,7 +37,6 @@ pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
 ];
 
 const MINIMUM_VERSION_SEPARATOR: &str = ".";
-const UNDISCLOSED_RELEASE: &str = "undisclosed";
 
 const GITLAB_QUERY_STATE_KEY: &str = "state";
 pub(crate) const GITLAB_QUERY_STATE_OPENED: &str = "opened";
@@ -66,6 +65,7 @@ pub struct GitlabAdapter {
 
 pub struct GitlabCompatibility {
     pub version: ServerVersion,
+    pub verdict: ProviderCompatibilityVerdict,
     pub supported: CapabilitySet,
     pub unavailable: &'static [Capability],
 }
@@ -110,6 +110,16 @@ fn compatibility_report(
     }
 }
 
+fn verdict_for(version: &ServerVersion) -> Result<ProviderCompatibilityVerdict> {
+    match version {
+        ServerVersion::Undisclosed => Ok(ProviderCompatibilityVerdict::Unverified),
+        _ if version.at_least(&MINIMUM_GITLAB_VERSION)? => {
+            Ok(ProviderCompatibilityVerdict::Compatible)
+        }
+        _ => Ok(ProviderCompatibilityVerdict::BelowMinimum),
+    }
+}
+
 pub fn account_compatibility(
     deployment: ProviderDeployment,
     release: Option<&str>,
@@ -121,39 +131,33 @@ pub fn account_compatibility(
         }
         (ProviderDeployment::SelfHosted, None) => ServerVersion::Undisclosed,
     };
-    let verdict = match &version {
-        ServerVersion::Undisclosed => ProviderCompatibilityVerdict::Unverified,
-        _ if version.at_least(&MINIMUM_GITLAB_VERSION)? => ProviderCompatibilityVerdict::Compatible,
-        _ => ProviderCompatibilityVerdict::BelowMinimum,
-    };
+    let verdict = verdict_for(&version)?;
     Ok(compatibility_report(&version, verdict))
 }
 
 impl GitlabCompatibility {
     pub fn assess(version: ServerVersion) -> Result<Self> {
-        let release = match &version {
-            ServerVersion::Cloud => None,
-            ServerVersion::SelfHosted { release } => Some(release.clone()),
-            ServerVersion::Undisclosed => Some(UNDISCLOSED_RELEASE.to_owned()),
-        };
-        if let Some(release) = release
-            && !version.at_least(&MINIMUM_GITLAB_VERSION)?
-        {
+        let verdict = verdict_for(&version)?;
+        if verdict == ProviderCompatibilityVerdict::BelowMinimum {
             return Err(Error::ProviderVersionBelowMinimum {
                 provider: ProviderKind::GitLab.label().to_owned(),
-                release,
+                release: version
+                    .release()
+                    .map(str::to_owned)
+                    .ok_or_else(|| wire::rejected("server version"))?,
                 minimum: minimum_version_label(),
             });
         }
         Ok(Self {
             version,
+            verdict,
             supported: gitlab_capabilities(),
             unavailable: &GITLAB_UNAVAILABLE_CAPABILITIES,
         })
     }
 
     pub fn report(&self) -> ProviderCompatibility {
-        compatibility_report(&self.version, ProviderCompatibilityVerdict::Compatible)
+        compatibility_report(&self.version, self.verdict)
     }
 }
 
@@ -237,7 +241,9 @@ impl GitlabAdapter {
             self.scope().instance(),
         )?;
         if &summary.remote_id != remote_id {
-            return Err(wire::rejected("repository remote id"));
+            return Err(Error::ProviderResponseField {
+                field_path: "repository remote id".to_owned(),
+            });
         }
         Ok(summary)
     }

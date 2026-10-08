@@ -1440,6 +1440,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "provider_refused" => Ok(IpcErrorCode::Provider),
         "provider_version_below_minimum" => Ok(IpcErrorCode::Provider),
         "provider_response_field" => Ok(IpcErrorCode::Provider),
+        "provider_repository_identity_changed" => Ok(IpcErrorCode::Provider),
         "provider_repository_not_admitted" => Ok(IpcErrorCode::RepositoryNotInSession),
         "provider_account_in_use" => Ok(IpcErrorCode::AccountRegistry),
         "provider" => Ok(IpcErrorCode::Provider),

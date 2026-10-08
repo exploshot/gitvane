@@ -303,16 +303,29 @@ pub async fn map_provider_repository_impl(
     mapped_repository(&connection_id, &locator, summary)
 }
 
-const RENAMED_REPOSITORY_STATUS_CODES: [u16; 6] = [301, 302, 303, 307, 308, 404];
+pub const RENAMED_REPOSITORY_STATUS_CODES: [u16; 6] = [301, 302, 303, 307, 308, 404];
 
 pub struct IdentifiedRepository {
     pub summary: domain::RepositorySummary,
     pub stale_remote_url: Option<StaleRemoteUrl>,
 }
 
-// see NGG-1642: a path miss falls back to the stable remote id and never
-// follows the redirect Location.
+fn require_cached_identity(
+    cached_remote_id: Option<&str>,
+    summary: &domain::RepositorySummary,
+) -> Result<(), Error> {
+    match cached_remote_id {
+        Some(cached) if cached != summary.remote_id.as_str() => {
+            Err(Error::ProviderRepositoryIdentityChanged { full_path: summary.full_path.clone() })
+        }
+        _ => Ok(()),
+    }
+}
+
+// see NGG-1642: only a GitLab path miss with a redirect or not-found status,
+// whose stored id still names a project at another path, counts as a rename.
 pub async fn resolve_repository_by_path_or_remote_id<F, Fut>(
+    kind: identity::ProviderKind,
     path_lookup: Result<domain::RepositorySummary, Error>,
     locator: &identity::RepositoryLocator,
     cached_remote_id: Option<&str>,
@@ -323,22 +336,63 @@ where
     Fut: Future<Output = Result<domain::RepositorySummary, Error>>,
 {
     let error = match path_lookup {
-        Ok(summary) => return Ok(IdentifiedRepository { summary, stale_remote_url: None }),
+        Ok(summary) => {
+            require_cached_identity(cached_remote_id, &summary)?;
+            return Ok(IdentifiedRepository { summary, stale_remote_url: None });
+        }
         Err(error) => error,
     };
-    let renamed = matches!(
-        &error,
-        Error::ProviderResponse { status_code, .. }
-            if RENAMED_REPOSITORY_STATUS_CODES.contains(status_code)
-    );
+    let renamed = kind == identity::ProviderKind::GitLab
+        && matches!(
+            &error,
+            Error::ProviderResponse { status_code, .. }
+                if RENAMED_REPOSITORY_STATUS_CODES.contains(status_code)
+        );
     let Some(cached_remote_id) = cached_remote_id.filter(|_| renamed) else {
         return Err(error);
     };
     let summary = by_remote_id(identity::RemoteRepositoryId::new(cached_remote_id)?).await?;
+    require_cached_identity(Some(cached_remote_id), &summary)?;
     let remote_full_path = locator.full_path();
-    let stale_remote_url = (!summary.full_path.eq_ignore_ascii_case(&remote_full_path))
-        .then(|| StaleRemoteUrl { remote_full_path, current_full_path: summary.full_path.clone() });
-    Ok(IdentifiedRepository { summary, stale_remote_url })
+    if summary.full_path.eq_ignore_ascii_case(&remote_full_path) {
+        return Err(error);
+    }
+    let stale_remote_url =
+        StaleRemoteUrl { remote_full_path, current_full_path: summary.full_path.clone() };
+    Ok(IdentifiedRepository { summary, stale_remote_url: Some(stale_remote_url) })
+}
+
+pub async fn map_linked_repository<F, Fut>(
+    connection_id: &str,
+    kind: identity::ProviderKind,
+    locator: &identity::RepositoryLocator,
+    cached_remote_id: Option<&str>,
+    path_lookup: Result<domain::RepositorySummary, Error>,
+    by_remote_id: F,
+) -> Result<MappedProviderRepository, Error>
+where
+    F: FnOnce(identity::RemoteRepositoryId) -> Fut,
+    Fut: Future<Output = Result<domain::RepositorySummary, Error>>,
+{
+    let identified = resolve_repository_by_path_or_remote_id(
+        kind,
+        path_lookup,
+        locator,
+        cached_remote_id,
+        by_remote_id,
+    )
+    .await?;
+    match identified.stale_remote_url {
+        Some(stale) => {
+            let mut repository = repository_dto(connection_id, identified.summary);
+            repository.full_path = stale.remote_full_path.clone();
+            Ok(MappedProviderRepository { repository, stale_remote_url: Some(stale) })
+        }
+        None => Ok(MappedProviderRepository {
+            repository: mapped_repository(connection_id, locator, identified.summary)?,
+            stale_remote_url: None,
+        }),
+    }
 }
 
 pub async fn map_linked_provider_repository_impl(
@@ -348,27 +402,20 @@ pub async fn map_linked_provider_repository_impl(
     provider_account_id: String,
     full_path: String,
 ) -> Result<MappedProviderRepository, Error> {
+    let account_id = store::RecordId::parse(&provider_account_id)?;
+    source.require_registered_account(&connection_id, &account_id).await?;
     let connection = source.connection(&connection_id).await?;
     let locator = identity::RepositoryLocator::parse(&full_path)?;
-    let cached = sql
-        .find_provider_repository_by_full_path(
-            store::RecordId::parse(&provider_account_id)?,
-            full_path,
-        )
-        .await?;
-    let identified = resolve_repository_by_path_or_remote_id(
-        connection.repository(&locator).await,
+    let cached = sql.find_provider_repository_by_full_path(account_id, full_path).await?;
+    map_linked_repository(
+        &connection_id,
+        connection.scope().instance().kind(),
         &locator,
         cached.as_ref().map(|record| record.remote_repository_id.as_str()),
+        connection.repository(&locator).await,
         |remote_id| async move { connection.repository_by_remote_id(&remote_id).await },
     )
-    .await?;
-    let expected = match &identified.stale_remote_url {
-        Some(stale) => identity::RepositoryLocator::parse(&stale.current_full_path)?,
-        None => locator,
-    };
-    let repository = mapped_repository(&connection_id, &expected, identified.summary)?;
-    Ok(MappedProviderRepository { repository, stale_remote_url: identified.stale_remote_url })
+    .await
 }
 
 pub async fn list_provider_issues_impl(

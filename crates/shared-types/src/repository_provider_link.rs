@@ -63,9 +63,6 @@ pub struct ForwardRepositoryLinkOutcome {
     pub resolution: ForwardRepositoryLinkResolution,
     pub unrecognized_remotes: Vec<UnrecognizedRemote>,
     pub unconnected_hosts: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
-    pub stale_remote_url: Option<StaleRemoteUrl>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

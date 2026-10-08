@@ -251,30 +251,13 @@ fn compatibility_view_neutralizes_control_characters_in_the_server_release() {
 }
 
 #[test]
-fn link_view_prints_the_stale_remote_hint_only_when_the_remote_is_stale() {
-    let resolved = ForwardRepositoryLinkResolution::Resolved {
-        repository: LinkedProviderRepository {
-            provider_account_id: "account".to_owned(),
-            host: "gitlab.example".to_owned(),
-            full_path: NEW_PATH.to_owned(),
-        },
-    };
-    let stale = ForwardRepositoryLinkOutcome {
-        resolution: resolved.clone(),
-        unrecognized_remotes: Vec::new(),
-        unconnected_hosts: Vec::new(),
-        stale_remote_url: Some(StaleRemoteUrl {
-            remote_full_path: OLD_PATH.to_owned(),
-            current_full_path: NEW_PATH.to_owned(),
-        }),
-    };
-    let fresh = ForwardRepositoryLinkOutcome { stale_remote_url: None, ..stale.clone() };
-    let stale_output = views::pr_link(&stale);
-    let fresh_output = views::pr_link(&fresh);
-    assert!(stale_output.contains("remote URL is stale"));
-    assert!(stale_output.contains(OLD_PATH));
-    assert!(stale_output.contains(NEW_PATH));
-    assert!(!fresh_output.contains("remote URL is stale"));
-    assert!(stale_output.starts_with(&fresh_output));
-    assert!(stale_output.len() > fresh_output.len());
+fn stale_remote_view_names_both_paths_and_neutralizes_control_characters() {
+    let output = views::pr_stale_remote_url(&StaleRemoteUrl {
+        remote_full_path: format!("{OLD_PATH}\x1b[2J"),
+        current_full_path: NEW_PATH.to_owned(),
+    });
+    assert!(output.contains("remote URL is stale"));
+    assert!(output.contains(OLD_PATH));
+    assert!(output.contains(NEW_PATH));
+    assert!(!output.contains('\x1b'));
 }

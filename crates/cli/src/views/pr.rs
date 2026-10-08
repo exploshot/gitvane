@@ -165,11 +165,7 @@ pub fn link(outcome: &ForwardRepositoryLinkOutcome) -> String {
             format!("unverified: {}", sanitize(&repository.full_path))
         }
     };
-    let hint = match &outcome.stale_remote_url {
-        Some(stale) => stale_remote_url(stale),
-        None => String::new(),
-    };
-    format!("{verdict}\n{hint}")
+    format!("{verdict}\n")
 }
 
 pub fn stale_remote_url(stale: &StaleRemoteUrl) -> String {

@@ -19,9 +19,7 @@ use store::{
 };
 
 use crate::provider_adapter::{self, Adapter, AdapterCredential, ReviewSubmission};
-use crate::provider_commands::{
-    profile_scope, repository_dto, resolve_repository_by_path_or_remote_id,
-};
+use crate::provider_commands::{map_linked_repository, profile_scope};
 use crate::pull_requests::{get_pull_request_details_impl, list_cached_pull_requests_impl};
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::review_drafts::{
@@ -46,7 +44,6 @@ const DRAFT_REPOSITORY_MISMATCH: &str = "review draft belongs to another reposit
 const DRAFT_NOT_FOUND: &str = "review draft was not found";
 const DRAFT_COMMENT_NOT_FOUND: &str = "draft comment was not found in this review draft";
 const PULL_REQUEST_NOT_IN_REPOSITORY: &str = "pull request is not in this repository";
-const PROVIDER_REPOSITORY_MISMATCH: &str = "provider returned a different repository";
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
@@ -60,7 +57,6 @@ pub struct LinkedAccount {
     pub profile: ProviderProfile,
     pub account: ProviderAccountRecord,
     pub full_path: String,
-    pub stale_remote_url: Option<StaleRemoteUrl>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -77,9 +73,7 @@ pub async fn resolve_linked_account(
     discovery: RepositoryLinkDiscovery,
 ) -> Result<LinkedAccount> {
     let canonical_git_dir = discovery.canonical_git_dir.clone();
-    let outcome = resolve_forward_link(sql, discovery).await?;
-    let stale_remote_url = outcome.stale_remote_url;
-    let linked = match outcome.resolution {
+    let linked = match resolve_forward_link(sql, discovery).await?.resolution {
         ForwardRepositoryLinkResolution::Resolved { repository } => repository,
         ForwardRepositoryLinkResolution::Unavailable => {
             return Err(invalid(REPOSITORY_UNAVAILABLE));
@@ -118,7 +112,7 @@ pub async fn resolve_linked_account(
         1 => matching.remove(0),
         _ => return Err(invalid(AMBIGUOUS_PROFILE)),
     };
-    Ok(LinkedAccount { profile, account, full_path: linked.full_path, stale_remote_url })
+    Ok(LinkedAccount { profile, account, full_path: linked.full_path })
 }
 
 async fn resolve_existing_link(
@@ -209,31 +203,24 @@ impl LinkedAccount {
         connection.adapter.verify_connection().await?;
         let cached = self.cached_repository(sql).await?;
         let locator = identity::RepositoryLocator::parse(&self.full_path)?;
-        let identified = resolve_repository_by_path_or_remote_id(
-            connection.adapter.repository(&locator).await,
+        let mapped = map_linked_repository(
+            connection.adapter.scope().id().as_str(),
+            connection.adapter.scope().instance().kind(),
             &locator,
             Some(&cached.remote_repository_id),
+            connection.adapter.repository(&locator).await,
             |remote_id| async move { connection.adapter.repository_by_remote_id(&remote_id).await },
         )
         .await?;
-        let renamed_on_server = identified.stale_remote_url.is_some();
-        let stale_remote_url = identified.stale_remote_url.or(self.stale_remote_url.clone());
-        let repository =
-            repository_dto(connection.adapter.scope().id().as_str(), identified.summary);
-        if (!renamed_on_server && repository.full_path != self.full_path)
-            || repository.remote_id != cached.remote_repository_id
-        {
-            return Err(invalid(PROVIDER_REPOSITORY_MISMATCH));
-        }
         let summary = provider_adapter::sync_pull_requests_for_adapter(
             sql,
             &connection.adapter,
             &self.profile.account,
-            &repository,
+            &mapped.repository,
             &SystemClock,
         )
         .await?;
-        Ok(LinkedSyncReport { summary, stale_remote_url })
+        Ok(LinkedSyncReport { summary, stale_remote_url: mapped.stale_remote_url })
     }
 
     pub async fn submit_draft(

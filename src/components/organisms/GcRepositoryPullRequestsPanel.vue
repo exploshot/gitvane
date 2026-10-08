@@ -45,7 +45,7 @@ async function load(repoPath: string | null): Promise<void> {
     return
   }
   if (owner !== generation) return
-  state.value = result.status === 'error' ? { kind: 'error', message: result.error.message } : { kind: 'resolved', repository: result.data.repository, staleRemoteUrl: result.data.staleRemoteUrl ?? link.staleRemoteUrl }
+  state.value = result.status === 'error' ? { kind: 'error', message: result.error.message } : { kind: 'resolved', repository: result.data.repository, staleRemoteUrl: result.data.staleRemoteUrl }
 }
 
 watch(() => props.repoPath, path => { void load(path) }, { immediate: true })

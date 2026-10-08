@@ -348,11 +348,15 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
             let session =
                 gitvane_core::provider_accounts::Session::open(store, &connection_id, supplied)
                     .await?;
-            let mapped = session.map(&full_path).await?;
+            let mapped = session.map_linked(&full_path).await?;
+            let hint = match &mapped.stale_remote_url {
+                Some(stale) => crate::views::pr_stale_remote_url(stale),
+                None => String::new(),
+            };
             Output::new(
                 "account.provider.map",
                 &mapped,
-                format!("{}  {}\n", mapped.full_path, mapped.web_url),
+                format!("{}  {}\n{hint}", mapped.repository.full_path, mapped.repository.web_url),
             )
         }
     }

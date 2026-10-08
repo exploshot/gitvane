@@ -342,6 +342,9 @@ pub enum Error {
     #[error("provider '{provider}' version {release} is below the supported minimum {minimum}")]
     ProviderVersionBelowMinimum { provider: String, release: String, minimum: String },
 
+    #[error("the linked provider project no longer matches the origin remote '{full_path}'")]
+    ProviderRepositoryIdentityChanged { full_path: String },
+
     #[error("provider '{provider}' rate limit exceeded: {detail}")]
     RateLimited { provider: String, detail: String },
 

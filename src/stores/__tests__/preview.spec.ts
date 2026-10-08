@@ -1,0 +1,106 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { usePreviewStore } from '@/stores/preview'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { PreviewIdentity, PreviewSession, PreviewSettings } from '@/types/generated/bindings'
+
+const api = vi.hoisted(() => ({
+  resolvePreviewIdentity: vi.fn(),
+  getPreviewConfiguration: vi.fn(),
+  getPreviewSession: vi.fn(),
+  startPreview: vi.fn(),
+  stopPreview: vi.fn(),
+}))
+vi.mock('@/api/preview', () => api)
+
+const OID_LENGTH = 40
+const REVISION = 'a'.repeat(OID_LENGTH)
+const NEXT_REVISION = 'b'.repeat(OID_LENGTH)
+const REPOSITORY = '/review/repository'
+const PULL_REQUEST = 'pull_request:123'
+const TAB = 'review-tab'
+const identity: PreviewIdentity = {
+  repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider_repository:123',
+  pullRequestId: PULL_REQUEST, revision: REVISION,
+}
+const settings = { identity, proposal: { image: 'sha256:fixture' }, localAuthorization: { proposalSha256: 'digest' } } as PreviewSettings
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+function session(generation: number): PreviewSession {
+  return { identity, generation, phase: 'running', connection: 'connected', failure: null,
+    stopReason: null, cleanupError: false, logs: [], droppedLogBytes: 0, guestRunning: true, snapshotResidue: false }
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  api.resolvePreviewIdentity.mockResolvedValue({ kind: 'identity', value: identity })
+  api.getPreviewConfiguration.mockResolvedValue({ kind: 'settings', value: settings })
+  api.getPreviewSession.mockResolvedValue({ kind: 'unavailable', value: 'session' })
+  api.startPreview.mockResolvedValue({ kind: 'session', value: session(1) })
+  api.stopPreview.mockResolvedValue({ kind: 'session', value: { ...session(1), phase: 'stopped' } })
+})
+
+describe('preview store', () => {
+  it('loads configuration without executing until the reviewer starts preview', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    expect(store.records[TAB]?.settings?.identity).toEqual(identity)
+    expect(api.startPreview).not.toHaveBeenCalled()
+    await store.start(TAB, REPOSITORY)
+    expect(api.startPreview).toHaveBeenCalledWith({ repositoryPath: REPOSITORY, identity })
+    expect(store.records[TAB]?.session?.generation).toBe(1)
+  })
+
+  it('reports a missing repository as unavailable without an IPC request', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, null, PULL_REQUEST, REVISION)
+    expect(store.records[TAB]?.unavailable).toBe('repository')
+    expect(api.resolvePreviewIdentity).not.toHaveBeenCalled()
+  })
+
+  it('drops a late identity response after the review revision changes', async () => {
+    const first = deferred<{ kind: 'identity'; value: PreviewIdentity }>()
+    api.resolvePreviewIdentity.mockReturnValueOnce(first.promise)
+    api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'identity', value: { ...identity, revision: NEXT_REVISION } })
+    const store = usePreviewStore()
+    const pending = store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, NEXT_REVISION)
+    first.resolve({ kind: 'identity', value: identity })
+    await pending
+    expect(store.records[TAB]?.identity?.revision).toBe(NEXT_REVISION)
+    expect(api.getPreviewConfiguration).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops a late running response after the session stops', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    store.records[TAB]!.session = session(1)
+    const late = deferred<{ kind: 'session'; value: PreviewSession }>()
+    api.getPreviewSession.mockReturnValueOnce(late.promise)
+    const pending = store.refresh(TAB)
+    store.records[TAB]!.session = { ...session(1), phase: 'stopped' }
+    late.resolve({ kind: 'session', value: session(1) })
+    await pending
+    expect(store.records[TAB]?.session?.phase).toBe('stopped')
+    expect(store.records[TAB]?.session?.generation).toBe(1)
+  })
+
+  it('cancels a start after its session id becomes available', async () => {
+    const started = deferred<{ kind: 'session'; value: PreviewSession }>()
+    api.startPreview.mockReturnValueOnce(started.promise)
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const pending = store.start(TAB, REPOSITORY)
+    await store.stop(TAB)
+    started.resolve({ kind: 'session', value: session(1) })
+    await pending
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 1)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
+})

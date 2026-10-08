@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use git2::{Repository, Signature};
 use shared_types::preview::{
-    PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewIdentity, PreviewPhase,
-    PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSession, PreviewSessionOutcome,
-    PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
-    StartPreviewRequest,
+    PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
+    PreviewIdentity, PreviewIdentityOutcome, PreviewPhase, PreviewProposal, PreviewProposalLayer,
+    PreviewReadiness, PreviewSession, PreviewSessionOutcome, PreviewStartAuthorization,
+    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::repository_configuration::ConfigurationScope;
 use store::open_app_sql_store;
@@ -788,7 +788,7 @@ fn failed_preview_without_cleanup_error_keeps_its_failure_state() {
 }
 
 #[tokio::test]
-async fn another_worktree_cannot_start_with_the_first_worktrees_scoped_proposal() {
+async fn preview_identity_tracks_the_current_revision_and_scoped_proposal() {
     let directory = tempfile::tempdir().expect("directory");
     let repository = Repository::init(directory.path()).expect("repository");
     let revision = commit(&repository, directory.path(), FIRST_CONTENT);
@@ -866,6 +866,14 @@ async fn another_worktree_cannot_start_with_the_first_worktrees_scoped_proposal(
     };
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let service = PreviewService::new(Arc::clone(&store));
+    assert_eq!(
+        service.resolve_identity(&common, pull_id.as_str(), &revision.to_string()).await,
+        PreviewIdentityOutcome::Identity(identity.clone())
+    );
+    assert_eq!(
+        service.resolve_identity(&common, pull_id.as_str(), &"b".repeat(PREVIEW_OID_BYTES)).await,
+        PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision)
+    );
     let first_context = shared_types::repository_configuration::ResolutionContext {
         branch_name: Some(repository.head().expect("head").shorthand().expect("branch").to_owned()),
         worktree_identity: Some(

@@ -10,21 +10,17 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 322
-BASELINE_COMMAND_COUNT = 322
-PRIOR_COMMAND_COUNT = 313
+COMMAND_COUNT = 323
+BASELINE_COMMAND_COUNT = 316
 NEW_COMMANDS = (
-    "getPoolHistoryRetention",
-    "setPoolHistoryRetention",
-    "pickCloneDestination",
     "savePreviewProposal",
     "authorizePreviewConfiguration",
     "getPreviewConfiguration",
+    "resolvePreviewIdentity",
     "startPreview",
     "getPreviewSession",
     "stopPreview",
 )
-IN_FLIGHT_COMMANDS = ()
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
@@ -70,11 +66,9 @@ class IpcBindingsContractTests(unittest.TestCase):
             for command in contract["commands"]
             for parts in [command.split("_")]
         ]
-        expected.extend(IN_FLIGHT_COMMANDS)
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
-        self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)
-        self.assertEqual(COMMAND_COUNT, BASELINE_COMMAND_COUNT + len(IN_FLIGHT_COMMANDS))
+        self.assertEqual(len(NEW_COMMANDS), COMMAND_COUNT - BASELINE_COMMAND_COUNT)
         for name in NEW_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)

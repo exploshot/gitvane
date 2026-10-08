@@ -1,0 +1,152 @@
+<script setup lang="ts">
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import GcButton from '@/components/atoms/GcButton.vue'
+import {
+  PREVIEW_COPY as copy, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_MAX_VIEWPORT_FRACTION,
+  PREVIEW_PANEL_MIN_WIDTH_PX, PREVIEW_POLL_MS, PREVIEW_RESIZE_STEP_PX,
+} from '@/constants/preview'
+import { usePreviewStore } from '@/stores/preview'
+
+const props = defineProps<{
+  tabId: string
+  repositoryPath: string | null
+  pullRequestId: string | null
+  revision: string
+  width: number
+}>()
+const emit = defineEmits<{ close: []; resize: [width: number] }>()
+const store = usePreviewStore()
+const state = computed(() => store.records[props.tabId] ?? null)
+const closeButton = ref<InstanceType<typeof GcButton> | null>(null)
+const viewport = ref<'desktop' | 'tablet' | 'mobile'>('desktop')
+const logs = computed(() => {
+  const bytes = state.value?.session?.logs
+  if (bytes === undefined) return ''
+  return new TextDecoder().decode(new Uint8Array(bytes)).slice(-PREVIEW_LOG_CHAR_LIMIT)
+})
+const active = computed(() => state.value?.session?.phase === 'running' || state.value?.session?.phase === 'ready')
+const stale = computed(() => state.value !== null && state.value.staleRevision !== null && state.value.staleRevision !== props.revision)
+const status = computed(() => {
+  const current = state.value
+  if (current === null || current.loading) return ''
+  if (current.error !== null) return current.error
+  if (current.unavailable !== null) return copy.unavailableReason(current.unavailable)
+  if (current.session?.phase === 'failed') return copy.failure(current.session.failure ?? 'unknown')
+  if (current.session?.phase === 'stopped') return copy.stopped
+  if (active.value) return copy.running
+  if (current.settings === null) return copy.noConfiguration
+  if (current.settings.localAuthorization === null) return copy.authorization
+  if (!current.settings.proposal.capabilities.browser) return copy.unsupported
+  return copy.noSession
+})
+let poll: ReturnType<typeof setInterval> | undefined
+let dragX: number | null = null
+let dragWidth = 0
+
+function clampWidth(width: number): number {
+  return Math.max(PREVIEW_PANEL_MIN_WIDTH_PX, Math.min(window.innerWidth * PREVIEW_PANEL_MAX_VIEWPORT_FRACTION, width))
+}
+
+function beginResize(event: PointerEvent): void {
+  dragX = event.clientX
+  dragWidth = props.width
+  if (event.currentTarget instanceof HTMLElement) event.currentTarget.setPointerCapture(event.pointerId)
+}
+
+function moveResize(event: PointerEvent): void {
+  if (dragX !== null) emit('resize', clampWidth(dragWidth + dragX - event.clientX))
+}
+
+function endResize(): void { dragX = null }
+
+function keyResize(event: KeyboardEvent): void {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  emit('resize', clampWidth(props.width + (event.key === 'ArrowLeft' ? PREVIEW_RESIZE_STEP_PX : -PREVIEW_RESIZE_STEP_PX)))
+}
+
+watch(() => [props.tabId, props.repositoryPath, props.pullRequestId, props.revision] as const,
+  () => { void store.open(props.tabId, props.repositoryPath, props.pullRequestId, props.revision) }, { immediate: true })
+
+poll = setInterval(() => { void store.refresh(props.tabId) }, PREVIEW_POLL_MS)
+onUnmounted(() => { if (poll !== undefined) clearInterval(poll) })
+
+function retry(): void {
+  void store.open(props.tabId, props.repositoryPath, props.pullRequestId, props.revision, true)
+}
+
+function start(): void {
+  if (props.repositoryPath !== null) void store.start(props.tabId, props.repositoryPath)
+}
+
+defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus() } })
+</script>
+
+<template>
+  <aside class="preview-panel" :style="{ width: `${width}px` }" :aria-label="copy.title" data-ui="preview.panel">
+    <div class="preview-resize" role="separator" tabindex="0" aria-orientation="vertical" :aria-label="copy.resize"
+      :aria-valuenow="width" :aria-valuemin="PREVIEW_PANEL_MIN_WIDTH_PX"
+      @pointerdown="beginResize" @pointermove="moveResize" @pointerup="endResize" @lostpointercapture="endResize"
+      @keydown="keyResize" />
+    <header class="preview-header">
+      <h2>{{ copy.title }}</h2>
+      <GcButton ref="closeButton" :aria-label="copy.close" @click="emit('close')">{{ copy.close }}</GcButton>
+    </header>
+    <div class="preview-meta">
+      <p>{{ copy.revision }} <code>{{ revision }}</code></p>
+      <p v-if="state?.session || state?.staleRevision">{{ copy.sessionRevision }} <code>{{ state?.session?.identity.revision ?? state?.staleRevision }}</code></p>
+      <p v-if="stale">{{ copy.stale }}</p>
+      <p v-else-if="state?.identity">{{ copy.current }}</p>
+      <p v-if="state?.settings?.localAuthorization">{{ copy.configuration }} <code>{{ state.settings.localAuthorization.proposalSha256 }}</code></p>
+      <p v-if="state?.settings">{{ copy.image }} <code>{{ state.settings.proposal.image }}</code></p>
+      <p v-if="state?.settings">{{ copy.toolchain }} <code>{{ state.settings.proposal.toolchain }}</code></p>
+      <p v-if="state?.settings">{{ copy.projectRoot }} <code>{{ state.settings.proposal.projectRoot }}</code></p>
+      <p v-if="state?.identity">{{ copy.identity }} <code>{{ state.identity.repositoryIdentity }}</code></p>
+    </div>
+    <div class="preview-controls">
+      <GcButton v-if="!active" data-ui="preview.start" :disabled="state?.starting || state?.loading || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale"
+        @click="start">{{ copy.start }}</GcButton>
+      <GcButton v-if="active || state?.starting" :disabled="state?.stopping" @click="store.stop(tabId)">{{ copy.stop }}</GcButton>
+      <GcButton :disabled="state?.loading || state?.starting" @click="retry">{{ copy.retry }}</GcButton>
+    </div>
+    <div class="preview-browser-controls" role="group" :aria-label="copy.title">
+      <GcButton :disabled="true" :aria-label="copy.back">{{ copy.back }}</GcButton>
+      <GcButton :disabled="true" :aria-label="copy.forward">{{ copy.forward }}</GcButton>
+      <GcButton :disabled="true" :aria-label="copy.reload">{{ copy.reload }}</GcButton>
+      <input :aria-label="copy.address" :value="copy.browserUnavailable" readonly />
+      <label>{{ copy.viewport }}
+        <select v-model="viewport" :disabled="true">
+          <option value="desktop">{{ copy.desktop }}</option>
+          <option value="tablet">{{ copy.tablet }}</option>
+          <option value="mobile">{{ copy.mobile }}</option>
+        </select>
+      </label>
+    </div>
+    <div class="preview-surface" role="status" data-ui="preview.surface">
+      <p v-if="status">{{ status }}</p>
+      <p v-if="active">{{ copy.browserUnavailable }}</p>
+    </div>
+    <section class="preview-logs" :aria-label="copy.logs">
+      <h3>{{ copy.logs }}</h3>
+      <p v-if="state?.session?.droppedLogBytes">{{ copy.dropped(state.session.droppedLogBytes) }}</p>
+      <pre>{{ logs }}</pre>
+    </section>
+  </aside>
+</template>
+
+<style scoped>
+.preview-panel { position: absolute; z-index: 3; inset: 0 0 0 auto; display: flex; flex-direction: column; min-width: 0; max-width: 65%; border-left: 1px solid var(--gc-bd); background: var(--gc-elev); }
+.preview-resize { position: absolute; inset: 0 auto 0 -5px; width: 10px; cursor: col-resize; touch-action: none; }
+.preview-resize:focus-visible { outline: 2px solid var(--gc-ac); }
+.preview-header, .preview-controls, .preview-browser-controls { display: flex; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-8); border-bottom: 1px solid var(--gc-bd); }
+.preview-header h2 { flex: 1; font-weight: 650; }
+.preview-meta { padding: var(--gc-size-8); overflow-wrap: anywhere; border-bottom: 1px solid var(--gc-bd); }
+.preview-meta p { margin-bottom: var(--gc-size-4); }
+.preview-browser-controls { flex-wrap: wrap; }
+.preview-browser-controls input { min-width: 0; flex: 1; }
+.preview-surface { flex: 1; display: grid; place-content: center; padding: var(--gc-size-16); text-align: center; }
+.preview-logs { max-height: 30%; overflow: auto; border-top: 1px solid var(--gc-bd); padding: var(--gc-size-8); }
+.preview-logs h3 { font-weight: 650; }
+.preview-logs pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .preview-panel { inset: auto 0 0; width: 100% !important; max-width: none; height: 55%; border-left: 0; border-top: 1px solid var(--gc-bd); } .preview-resize { display: none; } }
+</style>

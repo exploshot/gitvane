@@ -15,10 +15,10 @@ use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
-    PreviewFailure, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
-    PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
-    StartPreviewRequest, resolve_preview_proposal,
+    PreviewFailure, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
+    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome,
+    PreviewSettings, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
+    PreviewUnavailable, StartPreviewRequest, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
@@ -437,6 +437,64 @@ impl PreviewService {
 
     pub fn settings(&self, identity: PreviewIdentity) -> Result<Option<PreviewSettings>> {
         self.store.get_preview_settings(identity)
+    }
+
+    pub async fn resolve_identity(
+        &self,
+        common: &Path,
+        pull_request_id: &str,
+        revision: &str,
+    ) -> PreviewIdentityOutcome {
+        let repository_identity = match RepositoryIdentity::from_directory(common) {
+            Ok(identity) => identity,
+            Err(_) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository),
+        };
+        let Some(common_path) = common.to_str() else {
+            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository);
+        };
+        let Ok(common_path) = LocalDirectoryPath::parse(common_path) else {
+            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository);
+        };
+        let repository = match self.store.find_repository_by_canonical_git_dir(common_path).await {
+            Ok(Some(repository)) => repository,
+            Ok(None) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository),
+            Err(_) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Storage),
+        };
+        let link = match self
+            .store
+            .find_repository_provider_link_by_local_repository(repository.id)
+            .await
+        {
+            Ok(Some(link)) => link,
+            Ok(None) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository),
+            Err(_) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Storage),
+        };
+        let Ok(id) = RecordId::parse(pull_request_id) else {
+            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest);
+        };
+        let pull_request = match self.store.find_pull_request(id).await {
+            Ok(Some(pull_request)) => pull_request,
+            Ok(None) => {
+                return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest);
+            }
+            Err(_) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Storage),
+        };
+        if pull_request.provider_repository_id != link.provider_repository_id {
+            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest);
+        }
+        if pull_request.head_oid.as_str() != revision {
+            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision);
+        }
+        let identity = PreviewIdentity {
+            repository_identity: repository_identity.as_str().to_owned(),
+            provider_repository_id: link.provider_repository_id.as_str().to_owned(),
+            pull_request_id: pull_request.id.as_str().to_owned(),
+            revision: revision.to_owned(),
+        };
+        if identity.validate().is_err() {
+            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision);
+        }
+        PreviewIdentityOutcome::Identity(identity)
     }
 
     pub fn session(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {

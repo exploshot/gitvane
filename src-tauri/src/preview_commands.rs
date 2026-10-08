@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use shared_types::preview::{
-    PreviewIdentity, PreviewLocalAuthorization, PreviewProposalLayer, PreviewSessionOutcome,
-    PreviewSettingsOutcome, PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
+    PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewProposalLayer,
+    PreviewSessionOutcome, PreviewSettingsOutcome, PreviewStartOutcome, PreviewUnavailable,
+    StartPreviewRequest,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use tauri::State;
@@ -42,6 +43,25 @@ pub async fn get_preview_configuration(
         Ok(Some(settings)) => Ok(PreviewSettingsOutcome::Settings(Box::new(settings))),
         Ok(None) => Ok(PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Configuration)),
         Err(_) => Ok(PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Storage)),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn resolve_preview_identity(
+    repository_path: String,
+    pull_request_id: String,
+    revision: String,
+    service: State<'_, Arc<PreviewService>>,
+) -> Result<PreviewIdentityOutcome, IpcError> {
+    let path = repository_path.clone();
+    let common = run_repository_operation(repository_path, GitOperationKind::Read, move || {
+        git_engine::repository_identity(&path)
+    })
+    .await;
+    match common {
+        Ok(common) => Ok(service.resolve_identity(&common, &pull_request_id, &revision).await),
+        Err(_) => Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository)),
     }
 }
 

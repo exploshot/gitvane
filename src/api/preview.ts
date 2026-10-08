@@ -2,11 +2,17 @@ import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { commands } from '@/types/generated/bindings'
 import type {
   PreviewIdentity, PreviewLocalAuthorization, PreviewProposalLayer, PreviewSession,
-  PreviewSessionOutcome,
+  PreviewIdentityOutcome, PreviewSessionOutcome,
   PreviewSettingsOutcome, PreviewStartOutcome, ResolutionContext, StartPreviewRequest,
 } from '@/types/generated/bindings'
 
 export class PreviewApiError extends IpcApiError {}
+
+export async function resolvePreviewIdentity(
+  repositoryPath: string, pullRequestId: string, revision: string,
+): Promise<PreviewIdentityOutcome> {
+  return unwrapIpc(await commands.resolvePreviewIdentity(repositoryPath, pullRequestId, revision), PreviewApiError)
+}
 
 export type PreviewSessionTelemetry = Pick<
   PreviewSession,

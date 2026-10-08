@@ -423,6 +423,13 @@ pub enum PreviewSettingsOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewIdentityOutcome {
+    Identity(PreviewIdentity),
+    Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum PreviewSessionOutcome {
     Session(PreviewSession),
     Unavailable(PreviewUnavailable),

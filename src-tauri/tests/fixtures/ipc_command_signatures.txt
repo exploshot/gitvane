@@ -129,6 +129,7 @@ async getLatestLocalCheckRun(request: GetLatestLocalCheckRunRequest) : Promise<R
 async savePreviewProposal(identity: PreviewIdentity, layers: PreviewProposalLayer[], context: ResolutionContext) : Promise<Result<null, IpcError>> {
 async authorizePreviewConfiguration(identity: PreviewIdentity, authorization: PreviewLocalAuthorization) : Promise<Result<null, IpcError>> {
 async getPreviewConfiguration(identity: PreviewIdentity) : Promise<Result<PreviewSettingsOutcome, IpcError>> {
+async resolvePreviewIdentity(repositoryPath: string, pullRequestId: string, revision: string) : Promise<Result<PreviewIdentityOutcome, IpcError>> {
 async startPreview(request: StartPreviewRequest) : Promise<Result<PreviewStartOutcome, IpcError>> {
 async getPreviewSession(identity: PreviewIdentity) : Promise<Result<PreviewSessionOutcome, IpcError>> {
 async stopPreview(identity: PreviewIdentity, generation: number) : Promise<Result<PreviewSessionOutcome, IpcError>> {

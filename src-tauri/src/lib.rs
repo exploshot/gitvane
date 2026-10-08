@@ -254,6 +254,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             preview_commands::save_preview_proposal,
             preview_commands::authorize_preview_configuration,
             preview_commands::get_preview_configuration,
+            preview_commands::resolve_preview_identity,
             preview_commands::start_preview,
             preview_commands::get_preview_session,
             preview_commands::stop_preview,

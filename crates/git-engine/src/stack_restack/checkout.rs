@@ -18,7 +18,7 @@ const STAGING_PREFIX: &str = ".gitvane-stack-checkout-";
 const CHECKOUT_PATH_INVALID: &str = "checkout contains an invalid path";
 const CHECKOUT_WORKDIR_REQUIRED: &str = "checkout refresh requires a working repository";
 const CHECKOUT_DIRECTORY_BLOCKED: &str = "checkout target directory contains untracked entries";
-const CHECKOUT_DIRECTORY_MODE: u32 = 0o777;
+const CHECKOUT_DIRECTORY_MODE: Mode = Mode::RWXU.union(Mode::RWXG).union(Mode::RWXO);
 const GITLINK_MODE: u32 = 0o160000;
 
 pub(super) fn checkout_head(
@@ -204,7 +204,7 @@ fn checkout_parent(
         parent = match openat(&parent, name, flags, Mode::empty()) {
             Ok(directory) => File::from(directory),
             Err(rustix::io::Errno::NOENT) if create => {
-                mkdirat(&parent, name, Mode::from_raw_mode(CHECKOUT_DIRECTORY_MODE))
+                mkdirat(&parent, name, CHECKOUT_DIRECTORY_MODE)
                     .map_err(|error| checkout_io(path, error))?;
                 File::from(
                     openat(&parent, name, flags, Mode::empty())
@@ -241,7 +241,7 @@ fn remove_empty_directory(root: &File, path: &Path) -> Result<(), Error> {
 fn create_directory(root: &File, path: &Path) -> Result<(), Error> {
     let (parent, name) = checkout_parent(root, path, true)?
         .ok_or_else(|| Error::Validation { reason: CHECKOUT_PATH_INVALID.to_owned() })?;
-    match mkdirat(&parent, &name, Mode::from_raw_mode(CHECKOUT_DIRECTORY_MODE)) {
+    match mkdirat(&parent, &name, CHECKOUT_DIRECTORY_MODE) {
         Ok(()) | Err(rustix::io::Errno::EXIST) => {}
         Err(error) => return Err(checkout_io(path, error)),
     }

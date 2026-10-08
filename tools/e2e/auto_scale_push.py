@@ -18,7 +18,6 @@ EVENT_TIMEOUT_SECONDS = 10
 STARTUP_TIMEOUT_SECONDS = 15
 SHUTDOWN_TIMEOUT_SECONDS = 10
 SOCKET_POLL_SECONDS = 0.01
-PROTOCOL_VERSION = 13
 MAX_FRAME_BYTES = 32768
 TOKEN_BYTES = 32
 WEBSOCKET_KEY_BYTES = 16
@@ -27,8 +26,10 @@ WEBSOCKET_MASK = 0x80
 WEBSOCKET_RESERVED = 0x70
 WEBSOCKET_OPCODE_MASK = 0x0f
 WEBSOCKET_TEXT = 0x1
+WEBSOCKET_CLOSE = 0x8
 WEBSOCKET_PING = 0x9
 WEBSOCKET_PONG = 0xA
+WEBSOCKET_NORMAL_CLOSURE = (1000).to_bytes(2, 'big')
 WEBSOCKET_SHORT_LIMIT = 126
 WEBSOCKET_LONG_MARKER = 127
 NANOSECONDS_PER_MILLISECOND = 1_000_000
@@ -92,7 +93,14 @@ def receive_json(connection):
         return json.loads(payload)
 
 
-def connect_daemon(runtime, token):
+def close_daemon(connection):
+    send_frame(connection, WEBSOCKET_CLOSE, WEBSOCKET_NORMAL_CLOSURE)
+    connection.settimeout(EVENT_TIMEOUT_SECONDS)
+    while connection.recv(MAX_FRAME_BYTES):
+        pass
+
+
+def connect_daemon(runtime, token, protocol_version):
     connection = socket.socket(socket.AF_UNIX)
     connection.settimeout(EVENT_TIMEOUT_SECONDS)
     connection.connect(str(runtime / 'gitvane.sock'))
@@ -112,16 +120,16 @@ def connect_daemon(runtime, token):
             line.lower() == f'sec-websocket-accept: {accept.decode("ascii")}'.lower()
             for line in lines[1:]):
         raise RuntimeError('daemon authentication or WebSocket upgrade failed')
-    hello = {'protocolVersion': PROTOCOL_VERSION,
+    hello = {'protocolVersion': protocol_version,
              'clientNonce': secrets.token_hex(WEBSOCKET_KEY_BYTES),
              'clientVersion': 'scale-probe'}
     send_frame(connection, WEBSOCKET_TEXT, json.dumps(hello).encode('utf8'))
     welcome = receive_json(connection)
     catalog = receive_json(connection)
-    if (welcome.get('protocolVersion') != PROTOCOL_VERSION
+    if (welcome.get('protocolVersion') != protocol_version
             or welcome.get('clientNonce') != hello['clientNonce']
             or catalog.get('method') != 'repository.grants'
-            or catalog.get('protocolVersion') != PROTOCOL_VERSION
+            or catalog.get('protocolVersion') != protocol_version
             or catalog.get('sessionId') != welcome.get('sessionId')
             or catalog.get('incarnation') != welcome.get('incarnation')
             or len(catalog.get('repositories', [])) != 1):
@@ -136,7 +144,7 @@ def wait_for_head(connection, welcome, grant, oid, sequence, expected_ref=None):
         event = receive_json(connection)
         received = time.monotonic_ns()
         if (event.get('method') != 'repository.invalidated'
-                or event.get('protocolVersion') != PROTOCOL_VERSION
+                or event.get('protocolVersion') != welcome['protocolVersion']
                 or event.get('sessionId') != welcome['sessionId']
                 or event.get('incarnation') != welcome['incarnation']
                 or event.get('grantId') != grant['grantId']):
@@ -182,12 +190,12 @@ def measure(repository, connection, welcome, grant, scratch):
     return samples
 
 
-def run(binary, repository, expected_digest):
+def run(binary, repository, expected_digest, protocol_version):
     if hashlib.sha256(binary.read_bytes()).hexdigest() != expected_digest:
         raise RuntimeError('guest daemon executable digest differs from release bundle')
     identity = json.loads(checked([str(binary), '--probe']))
     if (identity.get('product') != 'gitvane-daemon'
-            or identity.get('protocolVersion') != PROTOCOL_VERSION):
+            or identity.get('protocolVersion') != protocol_version):
         raise RuntimeError('guest executable is not the expected daemon protocol')
     with tempfile.TemporaryDirectory(prefix='gitvane-scale-', dir=str(Path.home())) as name:
         scratch = Path(name)
@@ -209,11 +217,12 @@ def run(binary, repository, expected_digest):
                 if daemon.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError('release daemon did not start')
                 time.sleep(SOCKET_POLL_SECONDS)
-            connection, welcome, grant = connect_daemon(runtime, token)
+            connection, welcome, grant = connect_daemon(runtime, token, protocol_version)
             with connection:
                 if grant.get('repositoryPath') != str(repository):
                     raise RuntimeError('daemon watched the wrong repository')
                 samples = measure(repository, connection, welcome, grant, scratch)
+                close_daemon(connection)
         finally:
             try:
                 os.killpg(daemon.pid, signal.SIGTERM)
@@ -235,5 +244,5 @@ def run(binary, repository, expected_digest):
 
 
 if __name__ == '__main__':
-    values = run(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    values = run(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]))
     print(json.dumps({'pushToEventMs': values}))

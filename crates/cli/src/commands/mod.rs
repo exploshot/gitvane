@@ -105,8 +105,8 @@ const STACK_ABOUT: &str = "Inspect and manage stacked branches";
 const MCP_ABOUT: &str = "Serve commands as MCP tools over stdio";
 const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository command";
 const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log selection";
-const GRAPH_INDEX_PAGING_ERROR: &str =
-    "graph paging options cannot be used with indexed subcommands";
+const GRAPH_SUBCOMMAND_OPTIONS_ERROR: &str =
+    "graph page options cannot be used with graph subcommands";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const ACCOUNT_ABOUT: &str = "Manage provider accounts and OAuth availability";
@@ -248,6 +248,12 @@ pub enum Command {
         limit: Option<u32>,
         #[arg(long, value_name = "SNAPSHOT:POSITION", help = GRAPH_CURSOR_HELP, value_parser = log::parse_cursor)]
         cursor: Option<GraphCursor>,
+        #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
+        solo_ref: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = "Hide history reachable from this ref")]
+        hidden_ref: Vec<String>,
+        #[arg(long, value_parser = crate::parse_text, help = "Commit SHA pinned by the graph snapshot")]
+        pinned: Option<String>,
     },
     #[command(about = HISTORY_ABOUT)]
     History {
@@ -599,16 +605,23 @@ async fn dispatch(
             .await
         }
         Command::Show { revision } => show::run(target, &revision).await,
-        Command::Graph { command: Some(command), limit, cursor } => {
-            if limit.is_some() || cursor.is_some() {
+        Command::Graph { command: Some(command), limit, cursor, solo_ref, hidden_ref, pinned } => {
+            if limit.is_some()
+                || cursor.is_some()
+                || solo_ref.is_some()
+                || !hidden_ref.is_empty()
+                || pinned.is_some()
+            {
                 return Err(shared_errors::Error::Validation {
-                    reason: GRAPH_INDEX_PAGING_ERROR.to_owned(),
+                    reason: GRAPH_SUBCOMMAND_OPTIONS_ERROR.to_owned(),
                 }
                 .into());
             }
-            graph::run_indexed(target, command).await
+            graph::run_subcommand(target, command).await
         }
-        Command::Graph { command: None, limit, cursor } => graph::run(target, limit, cursor).await,
+        Command::Graph { command: None, limit, cursor, solo_ref, hidden_ref, pinned } => {
+            graph::run(target, limit, cursor, solo_ref, hidden_ref, pinned).await
+        }
         Command::History { command } => history::run(command, target).await,
         Command::Diff { staged, commit, range, hunks: true, paths, literal_first_path, .. } => {
             diff::hunks(target, staged, commit, range, paths, literal_first_path).await

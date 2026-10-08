@@ -3,6 +3,7 @@ use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
+use shared_errors::Error;
 use shared_types::{
     CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPageRequest, GraphSeedFilter,
     GraphTruncation,
@@ -10,6 +11,9 @@ use shared_types::{
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "graph";
+const INITIAL_COMMAND: &str = "graph.initial";
+const INITIAL_ABOUT: &str = "Read the initial commit graph and pinned layout";
+const INVALID_SEED_FILTER: &str = "invalid graph seed filter";
 const NEXT_PREFIX: &str = "next ";
 const TRUNCATED_PREFIX: &str = "truncated: ";
 const INDEX_STATUS_COMMAND: &str = "graph.index-status";
@@ -24,6 +28,13 @@ const COMMIT_ABSENT: &str = "commit absent\n";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum GraphCommand {
+    #[command(about = INITIAL_ABOUT)]
+    Initial {
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON graph seed filter")]
+        seed_filter: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = "Commit SHA pinned by the graph layout")]
+        pinned: Option<String>,
+    },
     #[command(about = INDEX_STATUS_ABOUT)]
     IndexStatus {
         #[arg(long, help = "Retry failed graph indexing work")]
@@ -78,8 +89,30 @@ fn seed_filter(solo_ref: Option<String>, hidden_refs: Vec<String>) -> Option<Gra
     }
 }
 
-pub async fn run_indexed(target: &Target, command: GraphCommand) -> Result<Output, Failure> {
+pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Output, Failure> {
     match command {
+        GraphCommand::Initial { seed_filter, pinned } => {
+            workspace_runtime::graph_layout::validate_pinned_sha(pinned.as_deref())?;
+            let seed_filter = seed_filter
+                .map(|value| {
+                    serde_json::from_str::<GraphSeedFilter>(&value).map_err(|error| {
+                        Error::Validation { reason: format!("{INVALID_SEED_FILTER}: {error}") }
+                    })
+                })
+                .transpose()?;
+            let result = target.read(ReadOperation::CommitGraph { seed_filter }).await?;
+            let ReadResult::CommitGraph(nodes) = result else {
+                return Err(result_mismatch(INITIAL_COMMAND));
+            };
+            let graph = workspace_runtime::graph_layout::commit_graph(nodes, pinned.as_deref());
+            let refs = target.read(ReadOperation::Branches {}).await?;
+            let ReadResult::Branches(branches) = &refs else {
+                return Err(result_mismatch(INITIAL_COMMAND));
+            };
+            let refs_by_sha = views::graph_ref_index(branches);
+            let text = views::graph(&graph.nodes, &graph.layout, &refs_by_sha, &[])?;
+            Output::new(INITIAL_COMMAND, &graph, text)
+        }
         GraphCommand::IndexStatus { retry_failed, solo_ref, hidden_ref } => {
             let seed_filter = seed_filter(solo_ref, hidden_ref);
             let result = target
@@ -173,10 +206,13 @@ pub async fn run(
     target: &Target,
     limit: Option<u32>,
     cursor: Option<GraphCursor>,
+    solo_ref: Option<String>,
+    hidden_ref: Vec<String>,
+    pinned: Option<String>,
 ) -> Result<Output, Failure> {
     let request = GraphPageRequest {
-        seed_filter: None,
-        pinned_sha: None,
+        seed_filter: seed_filter(solo_ref, hidden_ref),
+        pinned_sha: pinned,
         cursor,
         limit: match limit {
             Some(value) => value,

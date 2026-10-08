@@ -26,6 +26,45 @@ const HOST_PING_TIMEOUT: Duration = Duration::from_secs(5);
 const REPEATED_PROGRESS_REQUESTS: usize = 2;
 const FIXTURE_COMMIT_COUNT: u64 = 1;
 const INDEX_FAILURE: &str = "index progress callback failed";
+const MERGE_GRAPH_COMMIT_COUNT: usize = 5;
+const SOLO_GRAPH_COMMIT_COUNT: usize = 3;
+
+fn merge_graph_repository() -> (common::Fixture, git2::Oid, git2::Oid, git2::Oid) {
+    let fixture = common::repository();
+    let root = fixture.repo.find_commit(fixture.head).unwrap();
+    let tree = root.tree().unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let main =
+        fixture.repo.commit(Some("HEAD"), &signature, &signature, "main", &tree, &[&root]).unwrap();
+    let side = fixture
+        .repo
+        .commit(Some("refs/heads/topic"), &signature, &signature, "side", &tree, &[&root])
+        .unwrap();
+    let side_commit = fixture.repo.find_commit(side).unwrap();
+    let topic = fixture
+        .repo
+        .commit(Some("refs/heads/topic"), &signature, &signature, "topic", &tree, &[&side_commit])
+        .unwrap();
+    let main_commit = fixture.repo.find_commit(main).unwrap();
+    let topic_commit = fixture.repo.find_commit(topic).unwrap();
+    fixture
+        .repo
+        .commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "merge",
+            &tree,
+            &[&main_commit, &topic_commit],
+        )
+        .unwrap();
+    drop(topic_commit);
+    drop(main_commit);
+    drop(side_commit);
+    drop(tree);
+    drop(root);
+    (fixture, main, side, topic)
+}
 
 fn index_progress_in_data_dir(
     repository: &Path,
@@ -143,7 +182,17 @@ fn graph_renders_merge_lanes_and_json_edges_from_a_repository() {
     assert!(!expected_nodes.is_empty());
 
     let parsed = Cli::try_parse_from(["gv", "graph"]).unwrap();
-    assert_eq!(parsed.command, Command::Graph { command: None, limit: None, cursor: None });
+    assert_eq!(
+        parsed.command,
+        Command::Graph {
+            command: None,
+            limit: None,
+            cursor: None,
+            solo_ref: None,
+            hidden_ref: Vec::new(),
+            pinned: None,
+        }
+    );
     let (exit, reply) = json_in(&fixture.path, ["graph"]);
     assert_eq!(exit, 0);
     assert_eq!(reply["status"], "success");
@@ -201,6 +250,102 @@ fn graph_refuses_an_unreadable_repository_with_a_typed_error() {
     assert_eq!(output.status.code(), Some(2));
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn graph_initial_returns_gui_nodes_and_pinned_layout() {
+    let (fixture, _, side, _) = merge_graph_repository();
+    let side = side.to_string();
+    let (plain_exit, plain) = json_in(&fixture.path, ["graph", "initial"]);
+    let (pinned_exit, pinned) = json_in(&fixture.path, ["graph", "initial", "--pinned", &side]);
+
+    assert_eq!(plain_exit, 0, "{plain}");
+    assert_eq!(pinned_exit, 0, "{pinned}");
+    assert_eq!(pinned["command"], "graph.initial");
+    let nodes = pinned["result"]["nodes"].as_array().unwrap();
+    let layout = pinned["result"]["layout"].as_array().unwrap();
+    assert_eq!(nodes.len(), MERGE_GRAPH_COMMIT_COUNT);
+    assert_eq!(layout.len(), MERGE_GRAPH_COMMIT_COUNT);
+    assert_ne!(plain["result"]["layout"], pinned["result"]["layout"]);
+    let commits: Vec<CommitNode> =
+        serde_json::from_value(pinned["result"]["nodes"].clone()).unwrap();
+    assert_eq!(
+        pinned["result"]["layout"],
+        serde_json::to_value(git_engine::layout_commits(&commits, Some(&side))).unwrap()
+    );
+
+    let human = gv_in(&fixture.path, ["graph", "initial", "--pinned", &side]);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    assert_eq!(
+        String::from_utf8(human.stdout).unwrap().lines().filter(|line| line.contains('*')).count(),
+        MERGE_GRAPH_COMMIT_COUNT
+    );
+}
+
+#[test]
+fn graph_initial_applies_json_seed_filter() {
+    let (fixture, main, side, topic) = merge_graph_repository();
+    let filter = serde_json::json!({
+        "hiddenRefs": [],
+        "soloRef": topic.to_string()
+    })
+    .to_string();
+    let (exit, reply) = json_in(&fixture.path, ["graph", "initial", "--seed-filter", &filter]);
+
+    assert_eq!(exit, 0, "{reply}");
+    let nodes = reply["result"]["nodes"].as_array().unwrap();
+    let actual: std::collections::BTreeSet<_> =
+        nodes.iter().map(|node| node["sha"].as_str().unwrap()).collect();
+    let expected = [topic.to_string(), side.to_string(), fixture.head.to_string()];
+    assert_eq!(actual.len(), SOLO_GRAPH_COMMIT_COUNT);
+    assert_eq!(expected.len(), SOLO_GRAPH_COMMIT_COUNT);
+    for sha in &expected {
+        assert!(actual.contains(sha.as_str()));
+    }
+    assert!(!actual.contains(main.to_string().as_str()));
+}
+
+#[test]
+fn graph_initial_refuses_bad_filter_pin_and_missing_repository() {
+    let fixture = common::repository();
+    let invalid = [
+        ["graph", "initial", "--seed-filter", "{"],
+        ["graph", "initial", "--seed-filter", "{\"hiddenRefs\":[],\"soloRef\":\"topic\"}"],
+        ["graph", "initial", "--pinned", "invalid"],
+    ];
+    for arguments in invalid {
+        let (exit, reply) = json_in(&fixture.path, arguments);
+        assert_eq!(exit, 2, "{reply}");
+        assert_failure(&reply, "validation", "invalid_input");
+    }
+
+    let missing = fixture.path.join("missing");
+    let output = common::gv(["--repo", missing.to_str().unwrap(), "--json", "graph", "initial"]);
+    assert_eq!(output.status.code(), Some(2));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn graph_initial_refuses_page_options() {
+    let fixture = common::repository();
+    let oid = fixture.head.to_string();
+    let options = [
+        ("--limit", "1"),
+        ("--solo-ref", oid.as_str()),
+        ("--hidden-ref", oid.as_str()),
+        ("--pinned", oid.as_str()),
+    ];
+    for (option, value) in options {
+        let (exit, reply) = json_in(&fixture.path, ["graph", option, value, "initial"]);
+        assert_eq!(exit, 2, "{reply}");
+        assert_failure(&reply, "validation", "invalid_input");
+    }
+    for &(option, value) in &options[1..] {
+        let (exit, reply) = json_in(&fixture.path, ["graph", option, value, "index-status"]);
+        assert_eq!(exit, 2, "{reply}");
+        assert_failure(&reply, "validation", "invalid_input");
+    }
 }
 
 #[test]
@@ -519,6 +664,102 @@ fn graph_pages_reconstruct_the_full_graph_across_processes() {
     }
     assert_eq!(actual.len(), expected.len());
     assert_eq!(actual.as_slice(), expected.as_slice());
+}
+
+#[test]
+fn graph_pages_keep_selected_seed_filter_and_pin_across_cursors() {
+    let (fixture, main, side, topic) = merge_graph_repository();
+    let topic = topic.to_string();
+    let side = side.to_string();
+    let (plain_exit, plain) =
+        json_in(&fixture.path, ["graph", "--limit", "1", "--solo-ref", &topic]);
+    let (first_exit, first) =
+        json_in(&fixture.path, ["graph", "--limit", "1", "--solo-ref", &topic, "--pinned", &side]);
+    assert_eq!(plain_exit, 0, "{plain}");
+    assert_eq!(first_exit, 0, "{first}");
+    assert_ne!(plain["result"]["nodes"][0]["lane"], first["result"]["nodes"][0]["lane"]);
+    assert_eq!(first["result"]["nodes"][0]["sha"], topic);
+    assert_eq!(first["result"]["hasMore"], true);
+
+    let cursor = first["result"]["nextCursor"].as_str().unwrap();
+    let (missing_pin_exit, missing_pin) =
+        json_in(&fixture.path, ["graph", "--limit", "1", "--cursor", cursor, "--solo-ref", &topic]);
+    assert_eq!(missing_pin_exit, 2, "{missing_pin}");
+    assert_failure(&missing_pin, "graph_cursor_rejected", "invalid_input");
+    let (missing_filter_exit, missing_filter) =
+        json_in(&fixture.path, ["graph", "--limit", "1", "--cursor", cursor, "--pinned", &side]);
+    assert_eq!(missing_filter_exit, 2, "{missing_filter}");
+    assert_failure(&missing_filter, "graph_cursor_rejected", "invalid_input");
+
+    let mut actual = vec![first["result"]["nodes"][0]["sha"].as_str().unwrap().to_owned()];
+    let mut cursor = cursor.to_owned();
+    loop {
+        let (exit, reply) = json_in(
+            &fixture.path,
+            ["graph", "--limit", "1", "--cursor", &cursor, "--solo-ref", &topic, "--pinned", &side],
+        );
+        assert_eq!(exit, 0, "{reply}");
+        let nodes = reply["result"]["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 1);
+        actual.push(nodes[0]["sha"].as_str().unwrap().to_owned());
+        if reply["result"]["hasMore"] == false {
+            break;
+        }
+        cursor = reply["result"]["nextCursor"].as_str().unwrap().to_owned();
+        assert!(actual.len() < SOLO_GRAPH_COMMIT_COUNT, "cursor did not advance: {reply}");
+    }
+    assert_eq!(actual, [topic, side, fixture.head.to_string()]);
+    assert!(!actual.contains(&main.to_string()));
+}
+
+#[test]
+fn graph_page_excludes_a_hidden_seed_reference() {
+    let fixture = common::repository();
+    let root = fixture.repo.find_commit(fixture.head).unwrap();
+    let tree = root.tree().unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let main =
+        fixture.repo.commit(Some("HEAD"), &signature, &signature, "main", &tree, &[&root]).unwrap();
+    let topic = fixture
+        .repo
+        .commit(Some("refs/heads/topic"), &signature, &signature, "topic", &tree, &[&root])
+        .unwrap();
+    let topic = topic.to_string();
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["graph", "--hidden-ref", &topic, "--hidden-ref", "refs/heads/topic"],
+    );
+
+    assert_eq!(exit, 0, "{reply}");
+    let nodes = reply["result"]["nodes"].as_array().unwrap();
+    let expected = [main.to_string(), fixture.head.to_string()];
+    assert_eq!(nodes.len(), expected.len());
+    for sha in expected {
+        assert!(nodes.iter().any(|node| node["sha"] == sha));
+    }
+    assert!(!nodes.iter().any(|node| node["sha"] == topic));
+
+    let filter = serde_json::json!({ "hiddenRefs": [topic.clone()], "soloRef": null }).to_string();
+    let (initial_exit, initial) =
+        json_in(&fixture.path, ["graph", "initial", "--seed-filter", &filter]);
+    assert_eq!(initial_exit, 0, "{initial}");
+    assert_eq!(initial["result"]["nodes"].as_array().unwrap().len(), nodes.len());
+    assert!(
+        !initial["result"]["nodes"].as_array().unwrap().iter().any(|node| node["sha"] == topic)
+    );
+}
+
+#[test]
+fn graph_page_refuses_invalid_pin_and_limit_above_the_bound() {
+    let fixture = common::repository();
+    let (pin_exit, pin) = json_in(&fixture.path, ["graph", "--pinned", "invalid"]);
+    assert_eq!(pin_exit, 2, "{pin}");
+    assert_failure(&pin, "validation", "invalid_input");
+
+    let above_bound = (git_engine::GraphPageLimits::default().max_page_nodes + 1).to_string();
+    let (limit_exit, limit) = json_in(&fixture.path, ["graph", "--limit", &above_bound]);
+    assert_eq!(limit_exit, 2, "{limit}");
+    assert_failure(&limit, "validation", "invalid_input");
 }
 
 #[test]

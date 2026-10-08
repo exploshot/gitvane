@@ -3161,6 +3161,124 @@ fn graph_parent_remains_an_mcp_tool_alongside_index_subcommands() {
 }
 
 #[test]
+fn mcp_initial_graph_pages_all_256_nodes_with_a_stable_digest() {
+    const EXPECTED_INITIAL_GRAPH_NODES: usize = 256;
+
+    let fixture = common::repository();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let expected_count = EXPECTED_INITIAL_GRAPH_NODES;
+    assert_eq!(git_engine::INITIAL_COMMIT_GRAPH_NODES, expected_count);
+    let mut parent = fixture.head;
+    for index in 1..expected_count {
+        let commit = fixture.repo.find_commit(parent).unwrap();
+        let tree = commit.tree().unwrap();
+        parent = fixture
+            .repo
+            .commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                &format!("graph initial {index}"),
+                &tree,
+                &[&commit],
+            )
+            .unwrap();
+    }
+    let (cli_exit, cli) = json_in(&fixture.path, ["graph", "initial"]);
+    assert_eq!(cli_exit, 0, "{cli}");
+    assert_eq!(cli["result"]["nodes"].as_array().unwrap().len(), expected_count);
+    assert!(serde_json::to_vec(&cli).unwrap().len() * 2 > MCP_OUTPUT_BUDGET_BYTES);
+
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 300, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let tool = tools.iter().find(|tool| tool["name"] == "graph.initial").unwrap();
+    let properties = &tool["inputSchema"]["properties"];
+    assert_eq!(properties["offset"]["type"], "integer");
+    assert_eq!(properties["limit"]["maximum"], READ_PAGE_BYTES);
+    assert_eq!(properties["contentDigest"]["minLength"], SHA256_HEX_BYTES);
+
+    let mut contents = String::new();
+    let mut offset = 0;
+    let mut digest = None::<String>;
+    let mut first_next = None;
+    let mut page_count = 0;
+    loop {
+        let mut arguments = json!({"offset": offset});
+        if let Some(value) = &digest {
+            arguments["contentDigest"] = json!(value);
+        }
+        let response = server.send(&json!({
+            "jsonrpc": "2.0", "id": 301, "method": "tools/call",
+            "params": {"name": "graph.initial", "arguments": arguments}
+        }));
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        assert!(serde_json::to_vec(&response).unwrap().len() <= MCP_OUTPUT_BUDGET_BYTES);
+        let page = &response["result"]["structuredContent"]["result"];
+        assert_eq!(page["offset"], offset);
+        let page_digest = page["contentDigest"].as_str().unwrap();
+        assert_eq!(page_digest.len(), SHA256_HEX_BYTES);
+        if let Some(previous) = &digest {
+            assert_eq!(page_digest, previous);
+        }
+        digest = Some(page_digest.to_owned());
+        let content = page["content"].as_str().unwrap();
+        assert!(!content.is_empty());
+        assert!(content.len() <= READ_PAGE_BYTES);
+        contents.push_str(content);
+        page_count += 1;
+        assert!(page_count <= expected_count);
+        match page["nextOffset"].as_u64() {
+            Some(next) => {
+                let next = usize::try_from(next).unwrap();
+                assert!(next > offset);
+                if first_next.is_none() {
+                    first_next = Some(next);
+                }
+                offset = next;
+            }
+            None => {
+                assert_eq!(page["totalBytes"], contents.len());
+                break;
+            }
+        }
+    }
+    assert!(page_count > 1);
+    assert_eq!(digest.unwrap(), format!("{:x}", Sha256::digest(contents.as_bytes())));
+    assert_eq!(serde_json::from_str::<Value>(&contents).unwrap(), cli["result"]);
+
+    let next = first_next.unwrap();
+    let missing_digest = server.send(&json!({
+        "jsonrpc": "2.0", "id": 302, "method": "tools/call",
+        "params": {"name": "graph.initial", "arguments": {"offset": next}}
+    }));
+    assert_eq!(missing_digest["error"]["code"], -32602);
+
+    let commit = fixture.repo.find_commit(parent).unwrap();
+    let tree = commit.tree().unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "changed graph", &tree, &[&commit])
+        .unwrap();
+    let stale_digest = server.send(&json!({
+        "jsonrpc": "2.0", "id": 303, "method": "tools/call",
+        "params": {"name": "graph.initial", "arguments": {
+            "offset": next,
+            "contentDigest": format!("{:x}", Sha256::digest(contents.as_bytes()))
+        }}
+    }));
+    assert_eq!(stale_digest["result"]["isError"], true, "{stale_digest}");
+    assert_failure(&stale_digest["result"]["structuredContent"], "validation", "invalid_input");
+    assert!(
+        stale_digest["result"]["structuredContent"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("changed between pages")
+    );
+}
+
+#[test]
 fn explicit_null_id_is_rejected_and_missing_id_remains_a_notification() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

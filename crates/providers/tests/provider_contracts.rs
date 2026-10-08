@@ -3211,6 +3211,7 @@ fn gitlab_assess_and_account_compatibility_agree_on_every_server_version() {
         ),
         (ServerVersion::Undisclosed, ProviderDeployment::SelfHosted, None),
     ];
+    let case_count = cases.len();
     let mut checked = 0;
     for (version, deployment, release) in cases {
         let expected = gitlab::account_compatibility(deployment, release).unwrap();
@@ -3219,7 +3220,8 @@ fn gitlab_assess_and_account_compatibility_agree_on_every_server_version() {
         assert_eq!(assessed.report(), expected);
         checked += 1;
     }
-    assert_eq!(checked, cases.len());
+    assert!(checked > 0);
+    assert_eq!(checked, case_count);
     let undisclosed = gitlab::GitlabCompatibility::assess(ServerVersion::Undisclosed).unwrap();
     assert_eq!(undisclosed.verdict, ProviderCompatibilityVerdict::Unverified);
 }

@@ -36,6 +36,63 @@ it.each(['repository_not_in_session', 'repository_not_found', 'repository_path_u
   expect(store.error).toEqual(refused)
 })
 
+it.each([
+  ['status', 'repository_path_unavailable'],
+  ['status', 'repository_not_in_session'],
+  ['branches', 'repository_path_unavailable'],
+  ['branches', 'repository_not_in_session'],
+  ['graph', 'repository_path_unavailable'],
+  ['graph', 'repository_not_in_session'],
+] as const)('marks the repository unavailable when the startup %s IPC rejects with %s', async (source, code) => {
+  setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
+  const refused = { code, message: 'Repository is unavailable.' }
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  if (source === 'status') commands.getRepositoryStatus.mockRejectedValueOnce(refused)
+  if (source === 'branches') commands.listBranches.mockRejectedValueOnce(refused)
+  if (source === 'graph') commands.getCommitGraph.mockRejectedValueOnce(refused)
+  const store = useRepositoryStore()
+
+  await store.loadRepository('/unavailable')
+  await flushPromises()
+
+  expect(store.loadState).toBe('error')
+  expect(store.error).toEqual(refused)
+  if (source === 'status') expect(store.stagingError).toEqual(refused)
+  if (source === 'branches') expect(store.branchLoadError).toEqual(refused)
+  if (source === 'graph') expect(store.graphLoadError).toEqual(refused)
+})
+
+it('keeps pending startup branches and change token when the sidebar loads worktrees', async () => {
+  setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
+  let finishBranches!: (value: unknown) => void
+  let finishToken!: (value: unknown) => void
+  commands.listBranches.mockReturnValueOnce(new Promise(resolve => { finishBranches = resolve }))
+  commands.getRepositoryChangeToken.mockReturnValueOnce(new Promise(resolve => { finishToken = resolve }))
+  commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: graphData([childCommit]) })
+  commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  commands.listWorktrees.mockResolvedValueOnce({ status: 'ok', data: [] })
+  const store = useRepositoryStore()
+  const load = store.loadRepository('/repo')
+  await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+  await store.loadWorktrees(TEST_TAB_ID, true)
+  const branches = [makeBranch('main', childCommit.sha)]
+  finishBranches({ status: 'ok', data: branches })
+  finishToken({ status: 'ok', data: 'seed' })
+  await load
+  await flushPromises()
+
+  expect(commands.listWorktrees).toHaveBeenCalledOnce()
+  expect(store.branches.length).toBeGreaterThan(0)
+  expect(store.branches).toEqual(branches)
+  expect(store.branchesLoaded).toBe(true)
+  expect(store.loadChangeToken).toBe('seed')
+})
+
 it('keeps a branch unavailable error when the graph IPC rejects afterward', async () => {
   setActivePinia(createPinia())
   useRepositoryStore().registerTab(TEST_TAB_ID)

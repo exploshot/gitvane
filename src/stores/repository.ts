@@ -82,6 +82,14 @@ export type RepositoryLoadResult =
   | { status: 'ready' }
   | { status: 'unavailable'; error: IpcError | null }
 
+function repositoryIpcError(reason: unknown, fallback: string): IpcError {
+  if (isRecord(reason) && typeof reason.code === 'string'
+    && isIpcErrorCode(reason.code) && typeof reason.message === 'string') {
+    return { code: reason.code, message: reason.message }
+  }
+  return toIpcError(reason, fallback)
+}
+
 function pinnedShaFor(path: string, branches: readonly BranchRef[]): string | null {
   const pinnedRef = graphPinFor(path)
   return branches.find(branch => branch.fullName === pinnedRef)?.targetSha ?? null
@@ -1001,8 +1009,12 @@ export const useRepositoryStore = defineStore('repository', {
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.statusGeneration
           || repositoryGeneration !== live.handles.loadGeneration) { tasks.abandon(task); return }
-        const error = toIpcError(reason, SHELL_COPY.ipcFailed)
+        const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
         live.state.stagingError = error
+        if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
+          live.state.error = error
+          live.state.loadState = 'error'
+        }
         tasks.fail(task, error.message, null)
       } finally {
         const entries = statusTaskEntries(toRaw(this))
@@ -1218,7 +1230,6 @@ export const useRepositoryStore = defineStore('repository', {
     async performWorktreeLoad(scope: TabId | null, lazy: boolean, listing: Promise<Result<Worktree[], IpcError>>): Promise<void> {
       const tab = this.resolveTab(scope)
       if (tab === null) return
-      this.cancelRepositoryRefresh(scope)
       const repoPath = tab.state.repoPath
       const generation = ++tab.handles.worktreeGeneration
       const confirmation = tab.state.worktreeConfirmation?.kind === 'remove'
@@ -1998,10 +2009,7 @@ export const useRepositoryStore = defineStore('repository', {
       }).catch((reason: unknown) => {
         const live = current()
         if (live === null || startupRefreshGeneration !== live.handles.refreshGeneration) return
-        const error = isRecord(reason) && typeof reason.code === 'string'
-          && isIpcErrorCode(reason.code) && typeof reason.message === 'string'
-          ? { code: reason.code, message: reason.message }
-          : toIpcError(reason, SHELL_COPY.ipcFailed)
+        const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
         if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
           live.state.error = error
           live.state.loadState = 'error'
@@ -2039,8 +2047,12 @@ export const useRepositoryStore = defineStore('repository', {
       }).catch((reason: unknown) => {
         const live = current()
         if (live !== null && startupStatusGeneration === live.handles.statusGeneration) {
-          const error = toIpcError(reason, SHELL_COPY.ipcFailed)
+          const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
           live.state.stagingError = error
+          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
+            live.state.error = error
+            live.state.loadState = 'error'
+          }
           statusTasks.fail(statusTask, error.message, null)
         } else {
           statusTasks.abandon(statusTask)
@@ -2053,7 +2065,7 @@ export const useRepositoryStore = defineStore('repository', {
         ? Promise.resolve().then(() => fetchCommitGraph(repoPath, null)) : null
       const branchRead: Promise<Result<BranchRef[], IpcError>> = Promise.resolve()
         .then(() => fetchBranches(repoPath))
-        .catch((reason: unknown) => ({ status: 'error' as const, error: toIpcError(reason, SHELL_COPY.ipcFailed) }))
+        .catch((reason: unknown) => ({ status: 'error' as const, error: repositoryIpcError(reason, SHELL_COPY.ipcFailed) }))
       const graphRead: Promise<Result<CommitGraph, IpcError> | null> = unpinnedGraphRead ?? branchRead.then(async branches => {
         if (branches.status === 'error' || !isRefreshBranches(branches.data)) return null
         return fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data))
@@ -2083,9 +2095,12 @@ export const useRepositoryStore = defineStore('repository', {
       }).catch((reason: unknown) => {
         const live = current()
         if (live === null) return
-        const error = toIpcError(reason, SHELL_COPY.ipcFailed)
+        const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
         live.state.graphLoadError = error
-        if (live.state.error === null) live.state.loadState = 'ready'
+        if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
+          live.state.error = error
+          live.state.loadState = 'error'
+        } else if (live.state.error === null) live.state.loadState = 'ready'
       })
       const branchesPromise = branchRead.then(result => {
         const live = current()

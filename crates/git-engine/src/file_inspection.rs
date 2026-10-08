@@ -15,6 +15,7 @@ const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_HISTORY_COMMITS: usize = 10_000;
 const MAX_BLAME_LINES: usize = 10_000;
 const MAX_REVISION_BYTES: usize = 4096;
+const DEFAULT_REVISION: &str = "HEAD";
 const LARGE_FILE: &str = "file exceeds the inspection size limit";
 const BINARY_FILE: &str = "binary file cannot be inspected";
 const MISSING_FILE: &str = "path is absent at this revision";
@@ -69,10 +70,7 @@ fn revision_commit<'repo>(
     repo: &'repo Repository,
     revision: Option<&str>,
 ) -> Result<git2::Commit<'repo>, Error> {
-    let selected = match revision {
-        Some(value) => value,
-        None => "HEAD",
-    };
+    let selected = revision.map_or(DEFAULT_REVISION, |value| value);
     if selected.is_empty()
         || selected.len() > MAX_REVISION_BYTES
         || selected.chars().any(char::is_control)

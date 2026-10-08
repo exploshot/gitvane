@@ -103,7 +103,7 @@ async fn opening_a_peer_keeps_an_existing_wal_reader_lock() {
     let rendered = path.to_str().expect("database path is utf-8");
     let mut reader = SqliteConnection::establish(rendered).expect("WAL reader");
     reader.batch_execute("BEGIN").expect("read transaction");
-    let rows: WalReaderRows = diesel::sql_query("SELECT COUNT(*) AS count FROM repositories")
+    let rows: WalReaderRows = diesel::sql_query("SELECT COUNT(*) AS count FROM repository")
         .get_result(&mut reader)
         .expect("repository snapshot");
     assert_eq!(rows.count, WAL_READER_ROWS);

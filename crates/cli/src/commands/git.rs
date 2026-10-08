@@ -550,7 +550,7 @@ async fn file(
                 workspace_runtime::workdir_files::open_workdir_file(repository, &path, |target| {
                     #[cfg(debug_assertions)]
                     if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
-                        return Err(std::io::Error::other(TEST_OPENER_FAILURE).into());
+                        return Err(std::io::Error::other(TEST_OPENER_FAILURE));
                     }
                     open_workdir_path(target)
                 })
@@ -566,7 +566,7 @@ async fn file(
                 workspace_runtime::workdir_files::reveal_workdir_file(repository, &path, |target| {
                     #[cfg(debug_assertions)]
                     if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
-                        return Err(std::io::Error::other(TEST_OPENER_FAILURE).into());
+                        return Err(std::io::Error::other(TEST_OPENER_FAILURE));
                     }
                     reveal_workdir_path(target)
                 })

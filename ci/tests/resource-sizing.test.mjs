@@ -105,7 +105,7 @@ test('release LTO sizing fits fat-LTO link memory and fails closed', () => {
     { capacity: { cpu_count: 2, memory_bytes: 128 * GIB }, expected: 1 },
   ]
   const results = cases.map(({ capacity }) => sizeReleaseBuild(capacity))
-  assert.ok(results.length > 0)
+  assert.equal(results.length, cases.length)
   assert.deepEqual(results, cases.map(({ expected }) => expected))
   assert.ok(results.every(Number.isSafeInteger))
   assert.ok(sizeReleaseBuild(measured) < sizeGate(measured).cargoJobs)
@@ -128,12 +128,19 @@ test('release LTO sizing rejects impossible capacity', () => {
   assert.equal(rejected, invalid.length)
 })
 
-test('optimized test jobs halve the gate jobs, floor at one and reject invalid input', () => {
-  const cases = [[1, 1], [2, 1], [3, 1], [4, 2], [7, 3], [14, 7], [31, 15]]
+test('optimized test jobs halve the gate jobs, fail closed below two and reject invalid input', () => {
+  const cases = [[2, 1], [3, 1], [4, 2], [7, 3], [14, 7], [31, 15]]
   const results = cases.map(([jobs]) => sizeOptimizedTestJobs(jobs))
-  assert.ok(results.length > 0)
+  assert.equal(results.length, cases.length)
   assert.deepEqual(results, cases.map(([, expected]) => expected))
-  for (const jobs of [0, -1, 1.5, Number.NaN]) assert.throws(() => sizeOptimizedTestJobs(jobs))
+  assert.throws(() => sizeOptimizedTestJobs(1), /cannot fit one optimized test job/)
+  const invalid = [0, -1, 1.5, Number.NaN]
+  let rejected = 0
+  for (const jobs of invalid) {
+    assert.throws(() => sizeOptimizedTestJobs(jobs))
+    rejected += 1
+  }
+  assert.equal(rejected, invalid.length)
   const measured = { cpu_count: 10, memory_bytes: 12528381952 }
   assert.ok(sizeOptimizedTestJobs(sizeGate(measured).cargoJobs) < sizeGate(measured).cargoJobs)
 })

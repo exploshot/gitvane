@@ -1586,7 +1586,7 @@ fn overlapping_untracked_file_is_refused() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("untracked overlap must refuse");
-    assert_eq!(dirty_target_paths(error), vec![ADDED.to_owned()]);
+    assert_eq!(dirty_target_paths(error), (vec![ADDED.to_owned()], 0));
     assert_eq!(fs::read_to_string(fixture.path.join(ADDED)).expect("kept"), "local\n");
 }
 
@@ -1615,7 +1615,7 @@ fn untracked_directory_containing_an_incoming_file_is_refused() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("nested overlap must refuse");
-    assert_eq!(dirty_target_paths(error), vec![NESTED_FILE.to_owned()]);
+    assert_eq!(dirty_target_paths(error), (vec![NESTED_FILE.to_owned()], 0));
 }
 
 #[test]
@@ -1640,7 +1640,7 @@ fn staged_unrelated_file_blocks_a_conflicting_merge_but_unstaged_does_not() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("staged unrelated file must refuse a conflicting merge");
-    assert_eq!(dirty_target_paths(error), vec![SCRATCH.to_owned()]);
+    assert_eq!(dirty_target_paths(error), (vec![SCRATCH.to_owned()], 0));
     assert!(!fixture.repository.path().join("MERGE_HEAD").exists());
     index.remove_path(Path::new(SCRATCH)).expect("unstage scratch");
     index.write().expect("write index");

@@ -1,11 +1,15 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use git2::{Repository, Signature};
 use shared_types::preview::{
-    PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewIdentity, PreviewProposal,
-    PreviewReadiness, PreviewStartAuthorization,
+    PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewIdentity, PreviewPhase,
+    PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSessionOutcome,
+    PreviewStartAuthorization, PreviewStopReason, PreviewUnavailable,
 };
-use workspace_runtime::preview::prepare_preview_workspace;
+use shared_types::repository_configuration::ConfigurationScope;
+use store::open_app_sql_store;
+use workspace_runtime::preview::{PreviewService, prepare_preview_workspace};
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const FIRST_CONTENT: &str = "first revision\n";
@@ -44,6 +48,18 @@ fn proposal() -> PreviewProposal {
         capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: false },
         requirements: Vec::new(),
     }
+}
+
+fn put_proposal(
+    store: &store::SqlStore,
+    identity: PreviewIdentity,
+    proposal: PreviewProposal,
+) -> shared_errors::Result<()> {
+    let layers = vec![PreviewProposalLayer {
+        scope: ConfigurationScope::Repository,
+        proposal: proposal.clone(),
+    }];
+    store.put_preview_layers(identity, layers, proposal)
 }
 
 #[test]
@@ -104,4 +120,328 @@ fn preview_workspace_rejects_missing_project_root_and_cleans_up() {
         .is_err()
     );
     assert_eq!(repository.head().expect("head").target(), Some(reviewed));
+}
+
+#[test]
+fn stop_during_preparation_cancels_and_removes_the_managed_worktree() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = Repository::init(directory.path()).expect("repository");
+    let revision = commit(&repository, directory.path(), FIRST_CONTENT);
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: revision.to_string(),
+    };
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let proposal = proposal();
+    put_proposal(&store, identity.clone(), proposal.clone()).expect("proposal");
+    store
+        .set_preview_authorization(
+            identity.clone(),
+            shared_types::preview::PreviewLocalAuthorization {
+                proposal_sha256: proposal.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorize");
+    let service = PreviewService::new(Arc::clone(&store));
+    let session = store.begin_preview_session(identity.clone()).expect("begin");
+    service.register_preparing_for_test(&session).expect("register preparation");
+    let stopped = service.stop(identity.clone(), session.generation).expect("stop");
+    assert!(
+        matches!(stopped, PreviewSessionOutcome::Session(ref current) if current.phase == PreviewPhase::Stopping)
+    );
+    let authorization =
+        PreviewStartAuthorization::reviewer_action(identity.clone()).expect("action");
+    let workspace = prepare_preview_workspace(
+        &authorization,
+        directory.path().to_str().expect("path"),
+        &proposal,
+    )
+    .expect("workspace");
+    let workspace_path = workspace.path().to_path_buf();
+    service.finish_preparing_for_test(session, workspace).expect("cancelled cleanup");
+    assert!(!workspace_path.exists());
+    let final_session = store.get_preview_session(identity).expect("load").expect("session");
+    assert_eq!(final_session.phase, PreviewPhase::Stopped);
+    assert_eq!(final_session.stop_reason, Some(PreviewStopReason::Cancelled));
+    assert_eq!(repository.worktrees().expect("registrations").len(), 0);
+}
+
+#[test]
+fn missing_recovery_repository_is_a_typed_unavailable_session() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+    };
+    let proposal = proposal();
+    put_proposal(&store, identity.clone(), proposal.clone()).expect("proposal");
+    store
+        .set_preview_authorization(
+            identity.clone(),
+            shared_types::preview::PreviewLocalAuthorization {
+                proposal_sha256: proposal.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorize");
+    let session = store.begin_preview_session(identity.clone()).expect("begin");
+    store
+        .record_preview_workspace(
+            identity.clone(),
+            session.generation,
+            "/missing/gitvane/repository/.git".to_owned(),
+            "check-0123456789abcdef0123456789abcdef".to_owned(),
+            std::env::temp_dir()
+                .join(git_engine::LOCAL_CHECK_WORKTREE_ROOT_PREFIX)
+                .join("check-0123456789abcdef0123456789abcdef")
+                .to_str()
+                .expect("managed path")
+                .to_owned(),
+        )
+        .expect("record");
+    let service = PreviewService::new(Arc::clone(&store));
+    assert_eq!(
+        service.session(identity.clone()).expect("outcome"),
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace)
+    );
+    assert_eq!(
+        store.get_preview_session(identity).expect("load").expect("session").phase,
+        PreviewPhase::Preparing
+    );
+}
+
+#[test]
+fn startup_recovers_the_registered_preview_worktree() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = Repository::init(directory.path()).expect("repository");
+    let revision = commit(&repository, directory.path(), FIRST_CONTENT);
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: revision.to_string(),
+    };
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let proposal = proposal();
+    put_proposal(&store, identity.clone(), proposal.clone()).expect("proposal");
+    store
+        .set_preview_authorization(
+            identity.clone(),
+            shared_types::preview::PreviewLocalAuthorization {
+                proposal_sha256: proposal.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorize");
+    let session = store.begin_preview_session(identity.clone()).expect("begin");
+    let authorization =
+        PreviewStartAuthorization::reviewer_action(identity.clone()).expect("action");
+    let workspace = prepare_preview_workspace(
+        &authorization,
+        directory.path().to_str().expect("path"),
+        &proposal,
+    )
+    .expect("workspace");
+    let path = workspace.path().to_path_buf();
+    store
+        .record_preview_workspace(
+            identity.clone(),
+            session.generation,
+            workspace.common_repository_path().to_str().expect("common").to_owned(),
+            workspace.name().to_owned(),
+            path.to_str().expect("path").to_owned(),
+        )
+        .expect("record");
+    std::mem::forget(workspace);
+    assert_eq!(repository.worktrees().expect("registrations").len(), 1);
+    let service = PreviewService::new(Arc::clone(&store));
+    assert!(!path.exists());
+    assert_eq!(repository.worktrees().expect("registrations").len(), 0);
+    assert!(store.list_preview_recovery_workspaces().expect("pending").is_empty());
+    assert_eq!(
+        service.session(identity).expect("outcome"),
+        PreviewSessionOutcome::Session(shared_types::preview::PreviewSession {
+            phase: PreviewPhase::Stopped,
+            stop_reason: Some(PreviewStopReason::Restarted),
+            cleanup_error: false,
+            connection: shared_types::preview::PreviewConnection::Disconnected,
+            ..session
+        })
+    );
+}
+
+#[test]
+fn failed_preview_without_cleanup_error_keeps_its_failure_state() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+    };
+    let proposal = proposal();
+    put_proposal(&store, identity.clone(), proposal.clone()).expect("proposal");
+    store
+        .set_preview_authorization(
+            identity.clone(),
+            shared_types::preview::PreviewLocalAuthorization {
+                proposal_sha256: proposal.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorize");
+    let service = PreviewService::new(Arc::clone(&store));
+    let session = store.begin_preview_session(identity.clone()).expect("begin");
+    let failed = store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Failed,
+            Some(shared_types::preview::PreviewFailure::Workspace),
+            None,
+            false,
+        )
+        .expect("fail");
+    assert_eq!(service.session(identity).expect("outcome"), PreviewSessionOutcome::Session(failed));
+}
+
+#[tokio::test]
+async fn another_worktree_cannot_start_with_the_first_worktrees_scoped_proposal() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = Repository::init(directory.path()).expect("repository");
+    let revision = commit(&repository, directory.path(), FIRST_CONTENT);
+    let worktree_root = tempfile::tempdir().expect("worktree root");
+    let second_path = worktree_root.path().join("second");
+    repository.worktree("second", &second_path, None).expect("second worktree");
+    let common = git_engine::repository_identity(directory.path().to_str().expect("path"))
+        .expect("common repository");
+    let repository_identity =
+        shared_types::RepositoryIdentity::from_directory(&common).expect("repository identity");
+    let repository_id = store::RecordId::parse(&"11".repeat(store::RECORD_ID_LENGTH / "11".len()))
+        .expect("repository id");
+    let account_id = store::RecordId::parse(&"22".repeat(store::RECORD_ID_LENGTH / "22".len()))
+        .expect("account id");
+    let provider_id = store::RecordId::parse(&"33".repeat(store::RECORD_ID_LENGTH / "33".len()))
+        .expect("provider id");
+    let pull_id = store::RecordId::parse(&"44".repeat(store::RECORD_ID_LENGTH / "44".len()))
+        .expect("pull request id");
+    let local = store::RepositoryRecord {
+        id: repository_id,
+        canonical_git_dir: store::LocalDirectoryPath::parse(common.to_str().expect("common path"))
+            .expect("local path"),
+        display_name: "preview fixture".to_owned(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    };
+    let account = store::ProviderAccountRecord {
+        id: account_id.clone(),
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse("github.com").expect("host"),
+        origin: "https://github.com:443".to_owned(),
+        remote_account_id: "fixture-account".to_owned(),
+        credential_reference: store::CredentialReference::parse("keychain:github.com/ngg")
+            .expect("credential reference"),
+        login: Some("fixture".to_owned()),
+    };
+    let provider = store::ProviderRepositoryRecord {
+        id: provider_id.clone(),
+        provider_account_id: account_id,
+        remote_repository_id: "fixture-repository".to_owned(),
+        display_name: "fixture/repository".to_owned(),
+        full_path: "fixture/repository".to_owned(),
+    };
+    let pull_request = store::PullRequestRecord {
+        id: pull_id.clone(),
+        provider_repository_id: provider_id.clone(),
+        remote_pull_request_id: "fixture-pr".to_owned(),
+        number: 1,
+        title: "preview fixture".to_owned(),
+        state: store::PullRequestState::Open,
+        head_oid: store::CommitOid::parse(&revision.to_string()).expect("head oid"),
+        fetched_at: 1,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: Default::default(),
+    };
+    let data = tempfile::tempdir().expect("app data");
+    let mut connection =
+        store::open_migrated(&store::sql_database_path(data.path())).expect("database");
+    store::upsert_repository(&mut connection, &local).expect("repository row");
+    store::upsert_provider_account(&mut connection, &account).expect("account row");
+    store::upsert_provider_repository(&mut connection, &provider).expect("provider row");
+    store::upsert_pull_request(&mut connection, &pull_request).expect("pull request row");
+    store::persist_repository_provider_link(&mut connection, &local, &provider, 1).expect("link");
+    drop(connection);
+    let identity = PreviewIdentity {
+        repository_identity: repository_identity.as_str().to_owned(),
+        provider_repository_id: provider_id.as_str().to_owned(),
+        pull_request_id: pull_id.as_str().to_owned(),
+        revision: revision.to_string(),
+    };
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let service = PreviewService::new(Arc::clone(&store));
+    let first_context = shared_types::repository_configuration::ResolutionContext {
+        branch_name: repository.head().expect("head").shorthand().map(str::to_owned),
+        worktree_identity: Some(
+            shared_types::RepositoryIdentity::from_directory(directory.path())
+                .expect("first worktree identity")
+                .as_str()
+                .to_owned(),
+        ),
+    };
+    let proposal = proposal();
+    service
+        .save_proposals(
+            identity.clone(),
+            vec![PreviewProposalLayer {
+                scope: ConfigurationScope::Worktree {
+                    worktree_identity: first_context
+                        .worktree_identity
+                        .clone()
+                        .expect("first identity"),
+                },
+                proposal: proposal.clone(),
+            }],
+            first_context,
+        )
+        .expect("scoped proposal");
+    service
+        .authorize(
+            identity.clone(),
+            shared_types::preview::PreviewLocalAuthorization {
+                proposal_sha256: proposal.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorization");
+    let outcome = service
+        .start(shared_types::preview::StartPreviewRequest {
+            repository_path: second_path.to_str().expect("second path").to_owned(),
+            identity,
+        })
+        .await
+        .expect("start outcome");
+    assert_eq!(
+        outcome,
+        shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Configuration)
+    );
+    assert_eq!(repository.worktrees().expect("registered worktrees").len(), 1);
 }

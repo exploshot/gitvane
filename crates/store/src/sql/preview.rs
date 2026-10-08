@@ -3,9 +3,10 @@ use diesel::sql_types::{BigInt, Integer, Nullable, Text};
 use shared_errors::{Error, Result};
 use shared_types::preview::{
     PREVIEW_SCHEMA_VERSION, PreviewConnection, PreviewFailure, PreviewIdentity,
-    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewSession, PreviewSettings,
-    PreviewStopReason,
+    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession,
+    PreviewSettings, PreviewStopReason, resolve_preview_proposal,
 };
+use shared_types::repository_configuration::{MAX_CONFIGURATION_LAYERS, ResolutionContext};
 
 use crate::sql::error::write_transaction;
 use crate::sql::worker::SqlStore;
@@ -19,6 +20,8 @@ const INVALID_INPUT: &str = "invalid preview input";
 const SESSION_MISSING: &str = "preview session is unavailable";
 const EXPECTED_ROWS: usize = 1;
 const MAX_PREVIEW_JSON_BYTES: usize = 64 * 1024;
+const MAX_PREVIEW_LAYERS_JSON_BYTES: usize =
+    MAX_PREVIEW_JSON_BYTES * (MAX_CONFIGURATION_LAYERS + 1);
 const INITIAL_GENERATION: u64 = 1;
 const BOOLEAN_FALSE: i32 = 0;
 const BOOLEAN_TRUE: i32 = 1;
@@ -31,6 +34,36 @@ struct SettingsRow {
     proposal_json: String,
     #[diesel(sql_type = Nullable<Text>)]
     local_authorization_json: Option<String>,
+    #[diesel(sql_type = Text)]
+    proposal_layers_json: String,
+}
+
+#[derive(QueryableByName)]
+struct RecoveryRow {
+    #[diesel(sql_type = Text)]
+    repository_identity: String,
+    #[diesel(sql_type = Text)]
+    provider_repository_id: String,
+    #[diesel(sql_type = Text)]
+    pull_request_id: String,
+    #[diesel(sql_type = Text)]
+    revision: String,
+    #[diesel(sql_type = BigInt)]
+    generation: i64,
+    #[diesel(sql_type = Text)]
+    worktree_common_path: String,
+    #[diesel(sql_type = Text)]
+    worktree_name: String,
+    #[diesel(sql_type = Text)]
+    worktree_path: String,
+}
+
+pub struct PreviewRecoveryWorkspace {
+    pub identity: PreviewIdentity,
+    pub generation: u64,
+    pub common_path: String,
+    pub name: String,
+    pub path: String,
 }
 
 #[derive(QueryableByName)]
@@ -83,6 +116,21 @@ fn encode<T: serde::Serialize>(value: &T) -> Result<String> {
     Ok(encoded)
 }
 
+fn encode_layers(layers: &[PreviewProposalLayer]) -> Result<String> {
+    let encoded = serde_json::to_string(layers).map_err(|_| invalid_input())?;
+    if encoded.len() > MAX_PREVIEW_LAYERS_JSON_BYTES {
+        return Err(invalid_input());
+    }
+    Ok(encoded)
+}
+
+fn decode_layers(value: &str) -> Result<Vec<PreviewProposalLayer>> {
+    if value.len() > MAX_PREVIEW_LAYERS_JSON_BYTES {
+        return Err(corrupt(SETTINGS_TABLE));
+    }
+    serde_json::from_str(value).map_err(|_| corrupt(SETTINGS_TABLE))
+}
+
 fn decode<T: serde::de::DeserializeOwned>(value: &str, table: &str) -> Result<T> {
     if value.len() > MAX_PREVIEW_JSON_BYTES {
         return Err(corrupt(table));
@@ -109,7 +157,7 @@ fn load_settings(
 ) -> Result<Option<PreviewSettings>> {
     valid_identity(identity)?;
     let row: Option<SettingsRow> = diesel::sql_query(
-        "SELECT schema_version, proposal_json, local_authorization_json FROM preview_settings WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
+        "SELECT schema_version, proposal_json, local_authorization_json, proposal_layers_json FROM preview_settings WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
     )
     .bind::<Text, _>(&identity.repository_identity)
     .bind::<Text, _>(&identity.provider_repository_id)
@@ -198,10 +246,14 @@ fn write_session(connection: &mut SqliteConnection, session: &PreviewSession) ->
     Ok(())
 }
 
-fn write_settings(connection: &mut SqliteConnection, settings: &PreviewSettings) -> Result<()> {
+fn write_settings(
+    connection: &mut SqliteConnection,
+    settings: &PreviewSettings,
+    layers: &[PreviewProposalLayer],
+) -> Result<()> {
     settings.validate().map_err(|_| invalid_input())?;
     let changed = diesel::sql_query(
-        "INSERT INTO preview_settings (repository_identity, provider_repository_id, pull_request_id, revision, schema_version, proposal_json, local_authorization_json) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(repository_identity, provider_repository_id, pull_request_id, revision) DO UPDATE SET schema_version = excluded.schema_version, proposal_json = excluded.proposal_json, local_authorization_json = excluded.local_authorization_json",
+        "INSERT INTO preview_settings (repository_identity, provider_repository_id, pull_request_id, revision, schema_version, proposal_json, local_authorization_json, proposal_layers_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(repository_identity, provider_repository_id, pull_request_id, revision) DO UPDATE SET schema_version = excluded.schema_version, proposal_json = excluded.proposal_json, local_authorization_json = excluded.local_authorization_json, proposal_layers_json = excluded.proposal_layers_json",
     )
     .bind::<Text, _>(&settings.identity.repository_identity)
     .bind::<Text, _>(&settings.identity.provider_repository_id)
@@ -210,6 +262,7 @@ fn write_settings(connection: &mut SqliteConnection, settings: &PreviewSettings)
     .bind::<Integer, _>(i32::from(PREVIEW_SCHEMA_VERSION))
     .bind::<Text, _>(encode(&settings.proposal)?)
     .bind::<Nullable<Text>, _>(settings.local_authorization.as_ref().map(encode).transpose()?)
+    .bind::<Text, _>(encode_layers(layers)?)
     .execute(connection)
     .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
     if changed != EXPECTED_ROWS {
@@ -219,13 +272,19 @@ fn write_settings(connection: &mut SqliteConnection, settings: &PreviewSettings)
 }
 
 impl SqlStore {
-    pub fn put_preview_proposal(
+    pub fn put_preview_layers(
         &self,
         identity: PreviewIdentity,
+        layers: Vec<PreviewProposalLayer>,
         proposal: PreviewProposal,
     ) -> Result<()> {
         identity.validate().map_err(|_| invalid_input())?;
         proposal.validate().map_err(|_| invalid_input())?;
+        resolve_preview_proposal(&layers, &ResolutionContext::default())
+            .map_err(|_| invalid_input())?;
+        if !layers.iter().any(|layer| layer.proposal == proposal) {
+            return Err(invalid_input());
+        }
         self.call_blocking(move |connection| {
             write_transaction(connection, SETTINGS_OPERATION, SETTINGS_TABLE, |connection| {
                 let current = load_settings(connection, &identity)?;
@@ -244,6 +303,7 @@ impl SqlStore {
                 write_settings(
                     connection,
                     &PreviewSettings { identity, proposal, local_authorization },
+                    &layers,
                 )
             })
         })
@@ -284,6 +344,27 @@ impl SqlStore {
         identity: PreviewIdentity,
     ) -> Result<Option<PreviewSettings>> {
         self.call_blocking(move |connection| load_settings(connection, &identity))
+    }
+
+    pub fn get_preview_layers(
+        &self,
+        identity: PreviewIdentity,
+    ) -> Result<Option<Vec<PreviewProposalLayer>>> {
+        self.call_blocking(move |connection| {
+            valid_identity(&identity)?;
+            let row: Option<SettingsRow> = diesel::sql_query(
+                "SELECT schema_version, proposal_json, local_authorization_json, proposal_layers_json FROM preview_settings WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
+            )
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .get_result(connection)
+            .optional()
+            .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
+            row.map(|row| decode_layers(&row.proposal_layers_json))
+                .transpose()
+        })
     }
 
     pub fn get_preview_session(&self, identity: PreviewIdentity) -> Result<Option<PreviewSession>> {
@@ -373,10 +454,119 @@ impl SqlStore {
         })
     }
 
+    pub fn record_preview_workspace(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+        common_path: String,
+        name: String,
+        path: String,
+    ) -> Result<()> {
+        valid_identity(&identity)?;
+        self.call_blocking(move |connection| {
+            let changed = diesel::sql_query(
+                "UPDATE preview_sessions SET worktree_common_path = ?, worktree_name = ?, worktree_path = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND phase IN (?, ?)",
+            )
+            .bind::<Text, _>(&common_path)
+            .bind::<Text, _>(&name)
+            .bind::<Text, _>(&path)
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .bind::<Text, _>(enum_text(&PreviewPhase::Preparing)?)
+            .bind::<Text, _>(enum_text(&PreviewPhase::Stopping)?)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            if changed != EXPECTED_ROWS {
+                return Err(invalid_input());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn list_preview_recovery_workspaces(&self) -> Result<Vec<PreviewRecoveryWorkspace>> {
+        self.call_blocking(|connection| {
+            let rows: Vec<RecoveryRow> = diesel::sql_query(
+                "SELECT repository_identity, provider_repository_id, pull_request_id, revision, generation, worktree_common_path, worktree_name, worktree_path FROM preview_sessions WHERE worktree_name IS NOT NULL",
+            )
+            .load(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            rows.into_iter().map(|row| {
+                let identity = PreviewIdentity {
+                    repository_identity: row.repository_identity,
+                    provider_repository_id: row.provider_repository_id,
+                    pull_request_id: row.pull_request_id,
+                    revision: row.revision,
+                };
+                valid_identity(&identity)?;
+                Ok(PreviewRecoveryWorkspace {
+                    identity,
+                    generation: u64::try_from(row.generation).map_err(|_| corrupt(SESSIONS_TABLE))?,
+                    common_path: row.worktree_common_path,
+                    name: row.worktree_name,
+                    path: row.worktree_path,
+                })
+            }).collect()
+        })
+    }
+
+    pub fn clear_preview_workspace(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+    ) -> Result<()> {
+        valid_identity(&identity)?;
+        self.call_blocking(move |connection| {
+            let changed = diesel::sql_query(
+                "UPDATE preview_sessions SET worktree_common_path = NULL, worktree_name = NULL, worktree_path = NULL WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+            )
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            if changed != EXPECTED_ROWS {
+                return Err(invalid_input());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn complete_preview_recovery(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+    ) -> Result<()> {
+        valid_identity(&identity)?;
+        self.call_blocking(move |connection| {
+            let changed = diesel::sql_query(
+                "UPDATE preview_sessions SET phase = ?, connection = ?, stop_reason = ?, cleanup_error = 0, worktree_common_path = NULL, worktree_name = NULL, worktree_path = NULL WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND worktree_name IS NOT NULL",
+            )
+            .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
+            .bind::<Text, _>(enum_text(&PreviewConnection::Disconnected)?)
+            .bind::<Text, _>(enum_text(&PreviewStopReason::Restarted)?)
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            if changed != EXPECTED_ROWS {
+                return Err(invalid_input());
+            }
+            Ok(())
+        })
+    }
+
     pub fn recover_preview_sessions(&self) -> Result<usize> {
         self.call_blocking(|connection| {
             diesel::sql_query(
-                "UPDATE preview_sessions SET phase = ?, connection = ?, stop_reason = ?, cleanup_error = 1 WHERE phase <> ?",
+                "UPDATE preview_sessions SET phase = ?, connection = ?, stop_reason = ?, cleanup_error = 1 WHERE phase <> ? AND worktree_name IS NULL",
             )
             .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
             .bind::<Text, _>(enum_text(&PreviewConnection::Disconnected)?)

@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
-use git_engine::create_local_check_worktree;
+use git_engine::{
+    create_local_check_worktree, preview_source_context, recover_local_check_worktree,
+};
 use git2::{Repository, Signature};
 
 const AUTHOR: &str = "GitVane";
@@ -43,4 +45,35 @@ fn local_check_worktree_detaches_at_requested_head_and_removes_temporary_branch(
     assert!(!worktree_path.exists(), "worktree directory remains");
     let common_repository = Repository::open(common_repository_path).expect("common repository");
     assert_eq!(common_repository.worktrees().expect("list worktrees").len(), 0);
+}
+
+#[test]
+fn interrupted_local_check_worktree_is_recovered_without_touching_active_checkout() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let repository = Repository::init(directory.path()).expect("fixture repository");
+    let tree_oid = repository.treebuilder(None).expect("tree builder").write().expect("tree");
+    let tree = repository.find_tree(tree_oid).expect("tree");
+    let signature = Signature::now(AUTHOR, EMAIL).expect("signature");
+    let head_oid = repository
+        .commit(Some("HEAD"), &signature, &signature, MESSAGE, &tree, &[])
+        .expect("fixture commit");
+    let active_path = directory.path().to_str().expect("active path");
+    let workspace =
+        create_local_check_worktree(active_path, &head_oid.to_string()).expect("managed workspace");
+    let (active_context, _) = preview_source_context(active_path).expect("active context");
+    let (managed_context, _) =
+        preview_source_context(workspace.path().to_str().expect("managed path"))
+            .expect("managed context");
+    assert_ne!(active_context, managed_context);
+    let common = workspace.common_repository_path().to_path_buf();
+    let name = workspace.name().to_owned();
+    let path = workspace.path().to_path_buf();
+    std::mem::forget(workspace);
+    assert_eq!(repository.worktrees().expect("registered worktrees").len(), 1);
+
+    recover_local_check_worktree(&common, &name, &path).expect("recovered workspace");
+    assert!(!path.exists());
+    assert_eq!(repository.worktrees().expect("registered worktrees").len(), 0);
+    assert_eq!(repository.head().expect("active head").target(), Some(head_oid));
+    recover_local_check_worktree(&common, &name, &path).expect("idempotent recovery");
 }

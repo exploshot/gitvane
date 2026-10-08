@@ -132,7 +132,11 @@ pub fn preview_source_context(repo_path: &str) -> Result<(PathBuf, Option<String
         detail: error.to_string(),
     })?;
     let head = repository.head().map_err(|error| git_err(CREATE_OPERATION, error))?;
-    let branch = if head.is_branch() { head.shorthand().map(str::to_owned) } else { None };
+    let branch = if head.is_branch() {
+        Some(head.shorthand().map_err(|error| git_err(CREATE_OPERATION, error))?.to_owned())
+    } else {
+        None
+    };
     Ok((canonical, branch))
 }
 

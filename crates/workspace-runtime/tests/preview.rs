@@ -871,7 +871,7 @@ async fn another_worktree_cannot_start_with_the_first_worktrees_scoped_proposal(
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let service = PreviewService::new(Arc::clone(&store));
     let first_context = shared_types::repository_configuration::ResolutionContext {
-        branch_name: repository.head().expect("head").shorthand().map(str::to_owned),
+        branch_name: Some(repository.head().expect("head").shorthand().expect("branch").to_owned()),
         worktree_identity: Some(
             shared_types::RepositoryIdentity::from_directory(directory.path())
                 .expect("first worktree identity")
@@ -1179,7 +1179,9 @@ fn launch_fixture_with_proposal(
                 proposal: configured.clone(),
             }],
             shared_types::repository_configuration::ResolutionContext {
-                branch_name: repository.head().expect("head").shorthand().map(str::to_owned),
+                branch_name: Some(
+                    repository.head().expect("head").shorthand().expect("branch").to_owned(),
+                ),
                 worktree_identity: Some(
                     shared_types::RepositoryIdentity::from_directory(directory.path())
                         .expect("worktree identity")
@@ -1393,7 +1395,9 @@ async fn completed_preview_logs_are_evicted_and_active_logs_share_budget() {
                 proposal: configured.clone(),
             }],
             shared_types::repository_configuration::ResolutionContext {
-                branch_name: repository.head().expect("head").shorthand().map(str::to_owned),
+                branch_name: Some(
+                    repository.head().expect("head").shorthand().expect("branch").to_owned(),
+                ),
                 worktree_identity: Some(
                     shared_types::RepositoryIdentity::from_directory(fixture._repository.path())
                         .expect("worktree identity")

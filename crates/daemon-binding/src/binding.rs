@@ -2292,10 +2292,12 @@ impl ReadHandler for DaemonReadBinding {
                         ReadAuthority::new(scope, admission, owner),
                         &self.scheduler,
                         self.services.clone(),
-                        operation,
-                        Some(job.clone()),
-                        git_engine::GitEnvironmentPolicy::ScrubInherited,
-                        lane,
+                        workspace_runtime::reads::LaneReadRequest {
+                            operation,
+                            job: Some(job.clone()),
+                            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                            lane,
+                        },
                         checkpoint,
                     )
                     .await
@@ -2305,11 +2307,13 @@ impl ReadHandler for DaemonReadBinding {
                     scope,
                     &self.scheduler,
                     admission,
-                    operation,
-                    Some(job.clone()),
                     gate,
-                    git_engine::GitEnvironmentPolicy::ScrubInherited,
-                    submodule_source,
+                    workspace_runtime::mutations::AdmittedMutationRequest {
+                        operation,
+                        job: Some(job.clone()),
+                        environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                        submodule_source,
+                    },
                     checkpoint,
                 )
                 .await

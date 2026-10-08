@@ -2,8 +2,8 @@ import { defineStore } from 'pinia'
 
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import { defaultReviewOrderRules } from '@/constants/reviewOrder'
-import { DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
-import type { AppSettings, ApplicationIdentity, BranchIntegrationDefault, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
+import { DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, SETTINGS_COPY, SETTINGS_TOAST_KEYS, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE } from '@/constants/settings'
+import type { AppSettings, ApplicationIdentity, AppearanceTheme, BranchIntegrationDefault, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
 import { commands } from '@/types/generated/bindings'
 import { useToastStore } from '@/stores/toasts'
 
@@ -26,11 +26,12 @@ interface SettingsStoreState {
 
 let persistChain: Promise<unknown> = Promise.resolve()
 const settingsLoads = new WeakMap<object, Promise<boolean>>()
+let systemThemeQuery: MediaQueryList | null = null
 
 function defaultSettings(): AppSettings {
   return {
     general: { restoreSessionOnLaunch: false },
-    appearance: { density: 'comfortable' },
+    appearance: { density: 'comfortable', theme: 'system' },
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
     branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },
@@ -40,6 +41,23 @@ function defaultSettings(): AppSettings {
 function applyDensity(density: SurfaceDensity): void {
   if (typeof document === 'undefined') return
   document.documentElement.dataset[DENSITY_DOCUMENT_ATTRIBUTE] = density
+}
+
+function applyTheme(theme: AppearanceTheme): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  root.dataset[THEME_PREFERENCE_DOCUMENT_ATTRIBUTE] = theme
+  if (systemThemeQuery === null && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    systemThemeQuery = window.matchMedia('(prefers-color-scheme: light)')
+    systemThemeQuery.addEventListener('change', () => {
+      if (root.dataset[THEME_PREFERENCE_DOCUMENT_ATTRIBUTE] === 'system') {
+        root.dataset[THEME_DOCUMENT_ATTRIBUTE] = systemThemeQuery?.matches ? 'light' : 'dark'
+      }
+    })
+  }
+  root.dataset[THEME_DOCUMENT_ATTRIBUTE] = theme === 'system'
+    ? systemThemeQuery?.matches ? 'light' : 'dark'
+    : theme
 }
 
 export const useSettingsStore = defineStore('settings', {
@@ -63,6 +81,9 @@ export const useSettingsStore = defineStore('settings', {
     density(state): SurfaceDensity {
       return state.settings.appearance.density
     },
+    theme(state): AppearanceTheme {
+      return state.settings.appearance.theme
+    },
     restoreSessionOnLaunch(state): boolean {
       return state.settings.general.restoreSessionOnLaunch
     },
@@ -71,6 +92,10 @@ export const useSettingsStore = defineStore('settings', {
     },
   },
   actions: {
+    initializeAppearance(): void {
+      applyDensity(this.density)
+      applyTheme(this.theme)
+    },
     load(): Promise<boolean> {
       const inFlight = settingsLoads.get(this)
       if (inFlight !== undefined) return inFlight
@@ -89,6 +114,7 @@ export const useSettingsStore = defineStore('settings', {
           this.error = null
           toasts.remove(SETTINGS_TOAST_KEYS.load)
           applyDensity(this.density)
+          applyTheme(this.theme)
           return true
         } catch {
           this.error = SETTINGS_COPY.loadFailed
@@ -148,6 +174,7 @@ export const useSettingsStore = defineStore('settings', {
       const generation = ++this.persistGeneration
       this.settings = next
       applyDensity(next.appearance.density)
+      applyTheme(next.appearance.theme)
       this.saving = true
       const toasts = useToastStore()
       try {
@@ -173,6 +200,7 @@ export const useSettingsStore = defineStore('settings', {
       if (generation !== this.persistGeneration) return
       this.settings = previous
       applyDensity(previous.appearance.density)
+      applyTheme(previous.appearance.theme)
     },
     persist(mutate: (current: AppSettings) => AppSettings): Promise<boolean> {
       const queued = persistChain.then(() => this.writeSettings(mutate(this.settings)))
@@ -190,6 +218,9 @@ export const useSettingsStore = defineStore('settings', {
     },
     setDensity(density: SurfaceDensity): Promise<boolean> {
       return this.persist((current) => ({ ...current, appearance: { ...current.appearance, density } }))
+    },
+    setTheme(theme: AppearanceTheme): Promise<boolean> {
+      return this.persist((current) => ({ ...current, appearance: { ...current.appearance, theme } }))
     },
     setRestoreSessionOnLaunch(restoreSessionOnLaunch: boolean): Promise<boolean> {
       return this.persist((current) => ({ ...current, general: { ...current.general, restoreSessionOnLaunch } }))

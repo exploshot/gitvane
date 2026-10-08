@@ -11,6 +11,7 @@ defineProps<{ icon: IconName; line: string; detail?: string }>()
     <div>
       <p class="text-gc-13">{{ line }}</p>
       <p v-if="detail" class="mt-gc-4 text-gc-11_5 text-tx3">{{ detail }}</p>
+      <slot />
     </div>
   </div>
 </template>

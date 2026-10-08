@@ -9,7 +9,7 @@ import { SUBMODULE_CANCELLATION_REASON } from '@/constants/submodules'
 export async function fetchCommitGraph(repoPath: string, pinnedSha: string | null, lane: ReadLane = READ_LANE.interactive): Promise<Result<CommitGraph, IpcError>> {
   let filter = graphSeedFilterFor(repoPath)
   for (let attempt = 0; attempt < GRAPH_SEED_FILTER.maxFetchAttempts; attempt += 1) {
-    const result = await commands.getCommitGraph(repoPath, filter, pinnedSha, lane)
+    const result = await commands.getCommitGraph(repoPath, { seedFilter: filter, pinnedSha, lane })
     const current = graphSeedFilterFor(repoPath)
     if (JSON.stringify(filter) === JSON.stringify(current)) return result
     filter = current

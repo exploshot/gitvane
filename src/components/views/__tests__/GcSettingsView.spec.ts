@@ -28,7 +28,7 @@ enableAutoUnmount(afterEach)
 const identity = { fileName: 'workspace-test.redb', schemaVersion: 7, commitGraphCacheRows: 23, worktreeViewStateRows: 4, appSettingsRows: 1, workspaceSessionRows: 2 }
 const head = 'a'.repeat(40)
 const remote = { name: 'origin', sanitizedUrl: 'https://forge.example/repo.git' }
-const appearance = { density: 'comfortable' }
+const appearance = { density: 'comfortable', theme: 'system' }
 const defaults = { general: { restoreSessionOnLaunch: false }, appearance, dependencyInsights: defaultDependencyInsightSettings(), branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true } }
 
 beforeEach(() => {
@@ -322,18 +322,33 @@ describe('GcSettingsView', () => {
   it('applies density globally and restores both controls and live effect when persistence fails', async () => {
     const { wrapper } = await panel()
     await wrapper.get('[data-settings-section="appearance"]').trigger('click')
-    const options = wrapper.findAll('.gc-settings-segmented button')
+    const densityGroup = wrapper.get(`[aria-label="${SETTINGS_COPY.densityLabel}"]`)
+    const options = densityGroup.findAll('button')
+    expect(options.length).toBeGreaterThan(0)
     expect(options).toHaveLength(2)
     commands.saveAppSettings.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Disk is full' } })
     await options[1].trigger('click')
     await flushPromises()
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...defaults, appearance: { density: 'compact' } })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...defaults, appearance: { density: 'compact', theme: 'system' } })
     expect(document.documentElement.dataset.gcDensity).toBe('comfortable')
     expect(options[0].attributes('aria-pressed')).toBe('true')
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain('Comfortable')
     expect(useToastStore().items.map(toast => toast.message)).toContain(SETTINGS_COPY.saveFailed)
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
     expect(wrapper.text()).not.toContain('Disk is full')
+  })
+
+  it('exposes System, Light and Dark theme choices and persists the selection', async () => {
+    const { wrapper } = await panel()
+    await wrapper.get('[data-settings-section="appearance"]').trigger('click')
+    const themeGroup = wrapper.find('[aria-label="Color theme"]')
+    expect(themeGroup.exists()).toBe(true)
+    const options = themeGroup.findAll('button')
+    expect(options.map(option => option.text())).toEqual(['System', 'Light', 'Dark'])
+    await options[1].trigger('click')
+    await flushPromises()
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...defaults, appearance: { density: 'comfortable', theme: 'light' } })
+    expect(document.documentElement.dataset.gcTheme).toBe('light')
   })
 
   it('shows repeated save and session failures after their toasts are dismissed', async () => {

@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { focusableWithin, trapTab } from '@/composables/useFocusTrap'
 import { CONTEXT_MENU_COPY, CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS, withoutEmptySeparatorGroups } from '@/constants/contextMenu'
 import type { ContextMenuAction, ContextMenuCommand } from '@/constants/contextMenu'
 
-const props = withDefaults(defineProps<{ actions: readonly ContextMenuAction[]; as?: string }>(), { as: 'div' })
+const props = withDefaults(defineProps<{ actions: readonly ContextMenuAction[]; as?: string; label?: string | null }>(), { as: 'div', label: null })
+const menuLabel = computed(() => props.label === null ? CONTEXT_MENU_COPY.label : CONTEXT_MENU_COPY.labelFor(props.label))
+const reasonIdPrefix = `context-menu-reason-${useId()}`
 const visibleActions = computed(() => withoutEmptySeparatorGroups(props.actions))
 const emit = defineEmits<{ select: [id: string]; open: []; close: [] }>()
 
@@ -115,14 +117,14 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 function onMouseDown(event: MouseEvent): void {
-  if (props.actions.length === 0) return
+  if (visibleActions.value.length === 0) return
   if (event.button !== 2) return
   event.preventDefault()
   window.getSelection()?.removeAllRanges()
 }
 
 function onContextMenu(event: MouseEvent): void {
-  if (props.actions.length === 0) return
+  if (visibleActions.value.length === 0) return
   event.preventDefault()
   const invoker = event.target instanceof HTMLElement ? event.target.closest('button,a[href]') : null
   trigger.value = invoker instanceof HTMLElement
@@ -157,7 +159,7 @@ onBeforeUnmount(() => close())
     <slot />
     <Teleport to="body">
       <div
-        v-if="open" ref="panel" role="menu" tabindex="-1" :aria-label="CONTEXT_MENU_COPY.label"
+        v-if="open" ref="panel" role="menu" tabindex="-1" :aria-label="menuLabel"
         data-ui="context-menu"
         class="fixed overflow-y-auto rounded-gc-6 border border-bd bg-panel p-gc-4 text-tx shadow-lg"
         :style="{
@@ -172,14 +174,15 @@ onBeforeUnmount(() => close())
         <template v-for="action in visibleActions" :key="action.id">
           <div v-if="action.kind === 'separator'" role="separator" class="my-gc-4 border-t border-bd" />
           <GcTooltip
-            v-else-if="action.kind === 'disabled'" v-slot="{ describedBy }"
+            v-else-if="action.kind === 'disabled'"
             trigger-class="block w-full" :text="action.reason"
           >
             <button
-              type="button" role="menuitem" disabled :aria-describedby="describedBy"
+              type="button" role="menuitem" aria-disabled="true" :aria-describedby="`${reasonIdPrefix}-${action.id}`"
               class="block w-full cursor-not-allowed rounded-gc-4 px-gc-8 py-gc-6 text-left text-gc-12 opacity-dimmed"
               :class="action.destructive ? 'text-red' : 'text-tx'"
             >{{ action.label }}</button>
+            <span :id="`${reasonIdPrefix}-${action.id}`" class="sr-only">{{ action.reason }}</span>
           </GcTooltip>
           <button
             v-else

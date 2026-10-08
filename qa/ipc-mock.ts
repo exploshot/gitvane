@@ -1210,7 +1210,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_worktree_view_state: (): WorktreeViewRead => ({ state: null, recovery: null }),
   patch_worktree_view_state: (): null => null,
   get_app_settings: (): AppSettings => ({
-    general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' },
+    general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system' },
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
     branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },

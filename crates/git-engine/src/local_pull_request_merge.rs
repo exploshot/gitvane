@@ -42,6 +42,21 @@ enum RefTransactionOutcome {
     Rejected(String),
 }
 
+struct RefUpdate<'a> {
+    reference: &'a str,
+    next: Oid,
+    expected: Oid,
+}
+
+struct MergeCommit<'a> {
+    base_oid: Oid,
+    head_oid: Oid,
+    tree_oid: Oid,
+    strategy: LocalMergeStrategy,
+    message: &'a str,
+    target_worktree: Option<&'a Path>,
+}
+
 const GIT: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_EDITOR: &str = "GIT_EDITOR";
@@ -218,12 +233,14 @@ where
     let message = merge_message(request, &pull_request.title)?;
     let merge_oid = commit_local_merge(
         &repository,
-        expected_base,
-        expected_head,
-        tree.id(),
-        request.strategy,
-        &message,
-        target_worktree.as_deref(),
+        MergeCommit {
+            base_oid: expected_base,
+            head_oid: expected_head,
+            tree_oid: tree.id(),
+            strategy: request.strategy,
+            message: &message,
+            target_worktree: target_worktree.as_deref(),
+        },
         environment,
     )?;
     let metadata_oid =
@@ -245,12 +262,8 @@ where
     let expected_metadata = canonical_oid(&pull_request.revision_oid, "local PR revision oid")?;
     if let RefTransactionOutcome::Rejected(detail) = update_merge_refs(
         &repository,
-        &request.target_branch,
-        merge_oid,
-        expected_base,
-        &metadata_ref,
-        metadata_oid,
-        expected_metadata,
+        RefUpdate { reference: &request.target_branch, next: merge_oid, expected: expected_base },
+        RefUpdate { reference: &metadata_ref, next: metadata_oid, expected: expected_metadata },
         environment,
     )? {
         let observed_metadata =
@@ -285,15 +298,10 @@ where
     })
 }
 
-#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 fn update_merge_refs(
     repository: &Repository,
-    target_ref: &str,
-    merge_oid: Oid,
-    expected_base: Oid,
-    metadata_ref: &str,
-    metadata_oid: Oid,
-    expected_metadata: Oid,
+    target: RefUpdate<'_>,
+    metadata: RefUpdate<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<RefTransactionOutcome, Error> {
     let mut command = Command::new(GIT_PROGRAM);
@@ -315,7 +323,13 @@ fn update_merge_refs(
             detail: error.to_string(),
         })?;
     let script = format!(
-        "start\nupdate {target_ref} {merge_oid} {expected_base}\nupdate {metadata_ref} {metadata_oid} {expected_metadata}\nprepare\ncommit\n"
+        "start\nupdate {} {} {}\nupdate {} {} {}\nprepare\ncommit\n",
+        target.reference,
+        target.next,
+        target.expected,
+        metadata.reference,
+        metadata.next,
+        metadata.expected,
     );
     let mut input = child.stdin.take().ok_or_else(|| Error::Git {
         operation: "write_local_merge_ref_transaction",
@@ -339,17 +353,12 @@ fn update_merge_refs(
     Ok(RefTransactionOutcome::Rejected(detail))
 }
 
-#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 fn commit_local_merge(
     repository: &git2::Repository,
-    base_oid: Oid,
-    head_oid: Oid,
-    tree_oid: Oid,
-    strategy: LocalMergeStrategy,
-    message: &str,
-    target_worktree: Option<&Path>,
+    merge: MergeCommit<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<Oid, Error> {
+    let MergeCommit { base_oid, head_oid, tree_oid, strategy, message, target_worktree } = merge;
     let config = match target_worktree {
         Some(path) => target_worktree_commit_config(path, environment)?,
         None => Vec::new(),

@@ -101,8 +101,7 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
         repository: store::RepositoryRecord,
         provider_repository: store::ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
-        host: String,
-        port: u16,
+        endpoint: gitvane_core::repository_provider_links::ProviderEndpoint,
         updated_at: i64,
     ) -> gitvane_core::repository_provider_links::ReviewFuture<
         'a,
@@ -131,8 +130,7 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
                         repository,
                         provider_repository,
                         expected_link,
-                        &host,
-                        port,
+                        &endpoint,
                         updated_at,
                     ),
                 )?;

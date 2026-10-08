@@ -1,17 +1,9 @@
 from pathlib import Path
-import re
 import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-REDUNDANT_FIELD = re.compile(
-    r'^\s*(?P<line_name>[A-Za-z_][A-Za-z_0-9]*)\s*:\s*'
-    r'(?P=line_name)\s*,\s*$'
-    r'|\{[^\n{}]*?\b(?P<inline_name>[A-Za-z_][A-Za-z_0-9]*)\s*:\s*'
-    r'(?P=inline_name)\s*(?=[,}])',
-    re.MULTILINE,
-)
 
 
 def production_sources(root: Path) -> list[Path]:
@@ -112,6 +104,28 @@ def suppression_lines(source: str) -> list[int]:
     return lines
 
 
+def redundant_field_lines(source: str) -> list[int]:
+    tokens = rust_tokens(source)
+    lines = []
+    delimiters = []
+    for index, (token, line) in enumerate(tokens):
+        if token in ('(', '[', '{'):
+            previous = tokens[index - 1][0] if index else ''
+            in_macro = (delimiters and delimiters[-1][2]) or previous == '!'
+            initializer = token == '{' and (previous.isidentifier() or previous == '>')
+            delimiters.append((token, initializer, in_macro))
+        elif token in (')', ']', '}'):
+            if delimiters:
+                delimiters.pop()
+        elif (delimiters and delimiters[-1][0] == '{'
+              and delimiters[-1][1] and not delimiters[-1][2]
+              and token.isidentifier()):
+            field = [value for value, _ in tokens[index:index + 4]]
+            if len(field) == 4 and field[1:3] == [':', token] and field[3] in (',', '}'):
+                lines.append(line)
+    return lines
+
+
 def suppressions(root: Path) -> tuple[int, list[str]]:
     sources = production_sources(root)
     offenders = [
@@ -125,10 +139,9 @@ def suppressions(root: Path) -> tuple[int, list[str]]:
 def redundant_fields(root: Path) -> tuple[int, list[str]]:
     sources = production_sources(root)
     offenders = [
-        f'{path.relative_to(root)}:{text.count(chr(10), 0, match.start()) + 1}'
+        f'{path.relative_to(root)}:{line}'
         for path in sources
-        for text in [path.read_text()]
-        for match in REDUNDANT_FIELD.finditer(text)
+        for line in redundant_field_lines(path.read_text())
     ]
     return len(sources), offenders
 
@@ -150,6 +163,7 @@ class ClippySuppressions(unittest.TestCase):
                 '#[cfg_attr(target_os = "linux", expect(clippy::useless_conversion))]\n'
                 '#[allow(dead_code)]\n'
                 '#[expect(unused_variables)]\n'
+                '#![allow(unused_imports)]\n'
             )
             population, offenders = suppressions(root)
         self.assertEqual(population, 1)
@@ -159,6 +173,7 @@ class ClippySuppressions(unittest.TestCase):
             'crates/sample/src/lib.rs:6',
             'crates/sample/src/lib.rs:7',
             'crates/sample/src/lib.rs:8',
+            'crates/sample/src/lib.rs:9',
         ])
 
     def test_inner_attribute_is_rejected(self):
@@ -193,6 +208,7 @@ class ClippySuppressions(unittest.TestCase):
             'const TEXT: &str = r##"#[expect(dead_code)]"##;\n'
             '/* #[allow(dead_code)] */\n'
         )
+        self.assertGreater(len(rust_tokens(source)), 0)
         self.assertEqual(suppression_lines(source), [])
 
     def test_guard_rejects_empty_source_population(self):
@@ -215,6 +231,48 @@ class ClippySuppressions(unittest.TestCase):
             population, offenders = redundant_fields(root)
         self.assertEqual(population, 1)
         self.assertEqual(offenders, ['crates/sample/src/lib.rs:1'])
+
+    def test_guard_catches_inline_redundant_field_names(self):
+        source = 'let record = Record { value: value };'
+        self.assertGreater(len(rust_tokens(source)), 0)
+        self.assertEqual(redundant_field_lines(source), [1])
+
+    def test_nested_field_before_redundant_field_is_rejected(self):
+        source = 'let record = Record { first: Nested {}, value: value };\n'
+        self.assertGreater(len(rust_tokens(source)), 0)
+        self.assertEqual(redundant_field_lines(source), [1])
+
+    def test_redundant_fields_in_strings_and_comments_are_ignored(self):
+        source = (
+            'let text = "Record { value: value }";\n'
+            'let raw = r#"Record { value: value }"#;\n'
+            '// Record { value: value }\n'
+            '/* Record { value: value } */\n'
+            'let record = Record { value: value };\n'
+        )
+        self.assertGreater(len(rust_tokens(source)), 0)
+        self.assertEqual(redundant_field_lines(source), [5])
+
+    def test_multiple_redundant_fields_have_exact_lines(self):
+        source = (
+            'let record = Record {\n'
+            '    first: first,\n'
+            '    nested: Nested { value: value },\n'
+            '};\n'
+        )
+        self.assertGreater(len(rust_tokens(source)), 0)
+        self.assertEqual(redundant_field_lines(source), [2, 3])
+
+    def test_macro_tokens_are_not_struct_initializers(self):
+        source = (
+            'impl ReadResult {\n'
+            '    result_accessors!(into_range => Range: Range);\n'
+            '    make_record!(Record { value: value });\n'
+            '}\n'
+            'let record = Record { value: value };\n'
+        )
+        self.assertGreater(len(rust_tokens(source)), 0)
+        self.assertEqual(redundant_field_lines(source), [5])
 
     def test_redundant_field_population_deduplicates_tauri_sources(self):
         with tempfile.TemporaryDirectory() as directory:

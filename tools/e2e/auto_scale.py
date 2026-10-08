@@ -37,7 +37,7 @@ PROC_ROOT = Path('/proc')
 PORT_RESERVATION_ATTEMPTS = 32
 PORT_OWNER_BYTES = 16
 BUNDLE_SCHEMA_VERSION = 1
-VM_SSH_HOST = '127.0.0.1'
+DEFAULT_VM_SSH_HOST = '127.0.0.1'
 VM_SSH_USER = 'gitvane'
 GUEST_SCALE_REPOSITORY = f'/home/{VM_SSH_USER}/scale.git'
 GUEST_DAEMON = f'/home/{VM_SSH_USER}/gitvane-daemon'
@@ -53,7 +53,7 @@ EXPECTED_DAEMON_TARGETS = {
 GUEST_AUDIT_COMMAND = "python3 - <<'PY'\n" + auto_scale_incus.GUEST_AUDIT + "\nPY\n"
 
 
-def release_daemon_digest(bundle):
+def release_daemon_identity(bundle):
     target = EXPECTED_DAEMON_TARGETS.get((platform.system(), platform.machine()))
     if target is None:
         raise RuntimeError('unsupported headless QEMU host')
@@ -68,9 +68,10 @@ def release_daemon_digest(bundle):
             or manifest.get('product') != 'gitvane-daemon'
             or manifest.get('target') != target
             or manifest.get('byteLength') != len(binary)
+            or type(manifest.get('protocolVersion')) is not int
             or manifest.get('sha256') != digest or not os.access(binary_path, os.X_OK)):
         raise RuntimeError('release daemon bundle manifest does not match its executable')
-    return digest
+    return digest, manifest['protocolVersion']
 
 
 def assert_release_push(result):
@@ -89,12 +90,19 @@ def refs_digest(output):
     return hashlib.sha256('\n'.join(sorted(output.splitlines())).encode()).hexdigest()
 
 
-def reserve_port(state_dir, owner):
+def configured_ssh_endpoint(args):
+    host = getattr(args, 'ssh_host', None) or DEFAULT_VM_SSH_HOST
+    port = getattr(args, 'ssh_port', None)
+    return host, port
+
+
+def reserve_port(state_dir, owner, requested_port=None, bind_host=DEFAULT_VM_SSH_HOST):
     reservations = state_dir / 'port-reservations'
     reservations.mkdir(parents=True, exist_ok=True)
-    for _ in range(PORT_RESERVATION_ATTEMPTS):
+    attempts = 1 if requested_port is not None else PORT_RESERVATION_ATTEMPTS
+    for _ in range(attempts):
         with socket.socket() as listener:
-            listener.bind((VM_SSH_HOST, 0))
+            listener.bind((bind_host, requested_port or 0))
             port = listener.getsockname()[1]
             reservation = reservations / str(port)
             try:
@@ -258,9 +266,11 @@ class ScaleRunner:
         self.args = args
         self.state_dir = Path(os.environ.get('GITVANE_REMOTE_VM_STATE_DIR',
                                              Path.home() / '.local/state/gitvane-remote-vm')).resolve()
-        self.digest = release_daemon_digest(args.daemon_bundle)
+        self.digest, self.protocol_version = release_daemon_identity(args.daemon_bundle)
         self.owner = secrets.token_hex(PORT_OWNER_BYTES)
-        self.port, self.reservation = reserve_port(self.state_dir, self.owner)
+        self.ssh_host, requested_port = configured_ssh_endpoint(args)
+        self.port, self.reservation = reserve_port(
+            self.state_dir, self.owner, requested_port, self.ssh_host)
         self.run_dir = self.state_dir / 'run' / str(self.port)
         self.environment = dict(os.environ, GITVANE_REMOTE_VM_STATE_DIR=str(self.state_dir),
                                 GITVANE_REMOTE_VM_PORT_OWNER=self.owner)
@@ -304,9 +314,11 @@ class ScaleRunner:
             raise RuntimeError(f'{argv[0]} exited {returncode}: {stderr.strip()}')
         return stdout.strip()
 
-    def vm(self, action, timeout=VM_TIMEOUT_SECONDS, input_text=None):
-        return self.command([sys.executable, str(VM), action, '--port', str(self.port)],
-                            timeout, input_text, self.environment)
+    def vm(self, action, timeout=VM_TIMEOUT_SECONDS, input_text=None, bind=None):
+        argv = [sys.executable, str(VM), action, '--port', str(self.port)]
+        if bind is not None:
+            argv.extend(['--bind', bind])
+        return self.command(argv, timeout, input_text, self.environment)
 
     def fixture(self):
         self.fixture_identity = self.repository_identity()
@@ -349,14 +361,14 @@ class ScaleRunner:
         if self.run_dir.exists():
             raise RuntimeError('QEMU run directory already exists')
         self.boot_attempted = True
-        self.vm('up')
+        self.vm('up', bind=self.ssh_host)
 
     def metadata(self):
         value = json.loads((self.run_dir / 'meta.json').read_text())
         if (not isinstance(value, dict) or value.get('port') != self.port
                 or value.get('owner_token') != self.owner
                 or value.get('qemu_identity') != str(self.run_dir / 'overlay.qcow2')
-                or value.get('host') != VM_SSH_HOST or value.get('user') != VM_SSH_USER
+                or value.get('host') != self.ssh_host or value.get('user') != VM_SSH_USER
                 or type(value.get('pid')) is not int or value['pid'] <= 0):
             raise RuntimeError('headless QEMU returned invalid run metadata')
         for name in ('ssh_key', 'known_hosts', 'repo_path'):
@@ -377,7 +389,7 @@ class ScaleRunner:
             '-o', f'UserKnownHostsFile={metadata["known_hosts"]}',
             '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes',
             '-o', 'ConnectTimeout=5', str(source),
-            f'{VM_SSH_USER}@{VM_SSH_HOST}:{GUEST_SCALE_REPOSITORY}',
+            f'{VM_SSH_USER}@{self.ssh_host}:{GUEST_SCALE_REPOSITORY}',
         ], FIXTURE_TRANSFER_TIMEOUT_SECONDS, track_process_group=True)
         actual = int(self.command([
             sys.executable, str(VM), 'ssh', '--port', str(self.port),
@@ -407,11 +419,12 @@ class ScaleRunner:
             '-o', f'UserKnownHostsFile={metadata["known_hosts"]}',
             '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes',
             '-o', 'ConnectTimeout=5', str(self.args.daemon_bundle / 'gitvane-daemon'),
-            f'{VM_SSH_USER}@{VM_SSH_HOST}:{GUEST_DAEMON}',
+            f'{VM_SSH_USER}@{self.ssh_host}:{GUEST_DAEMON}',
         ], FIXTURE_TRANSFER_TIMEOUT_SECONDS, track_process_group=True)
         output = self.command([
             sys.executable, str(VM), 'ssh', '--port', str(self.port),
             'python3', '-', GUEST_DAEMON, self.guest_repository, self.digest,
+            str(self.protocol_version),
         ], PUSH_TIMEOUT_SECONDS, input_text=PUSH_PROBE.read_text(),
             environment=self.environment, track_process_group=True)
         return json.loads(output)
@@ -424,7 +437,7 @@ class ScaleRunner:
     def consented_stage_lifecycle(self):
         metadata = self.metadata()
         environment = dict(self.environment,
-                           GITVANE_LIVE_SSH_HOST=metadata['host'],
+                           GITVANE_LIVE_SSH_HOST=self.ssh_host,
                            GITVANE_LIVE_SSH_PORT=str(self.port),
                            GITVANE_LIVE_SSH_USER=metadata['user'],
                            GITVANE_LIVE_SSH_KEY=metadata['ssh_key'],
@@ -556,11 +569,16 @@ def main():
     parser.add_argument('--repository', type=Path, default=os.environ.get('E2E_SCALE_REPOSITORY'))
     parser.add_argument('--app-binary', type=Path, default=os.environ.get('E2E_APP_BINARY'))
     parser.add_argument('--daemon-bundle', type=Path, default=os.environ.get('E2E_DAEMON_BUNDLE'))
+    parser.add_argument('--ssh-host', default=os.environ.get(
+        'GITVANE_E2E_SSH_HOST', DEFAULT_VM_SSH_HOST))
+    parser.add_argument('--ssh-port', type=int, default=os.environ.get('GITVANE_E2E_SSH_PORT'))
     parser.add_argument('--live-test-binary', type=Path,
                         default=os.environ.get('E2E_LIVE_TEST_BINARY', DEFAULT_LIVE_TEST_BINARY))
     args = parser.parse_args()
-    for name, value in vars(args).items():
-        if value is None:
+    for name in ('incus_endpoint', 'incus_ca', 'incus_cert', 'incus_key',
+                 'public_key', 'source', 'fixture_binary', 'repository',
+                 'app_binary', 'daemon_bundle'):
+        if getattr(args, name) is None:
             parser.error(f'{name.replace("_", "-")} is required')
     for path in (args.public_key, args.incus_ca, args.incus_cert, args.incus_key,
                  args.app_binary, args.live_test_binary):

@@ -6,7 +6,7 @@ export type BackgroundTaskKind =
   | 'pr-load' | 'pr-files' | 'pr-comments' | 'pr-checks' | 'pr-approvals'
   | 'review-analysis' | 'review-analysis-page'
   | 'workspace-restore' | 'component-progress'
-  | 'repository-load'
+  | 'repository-load' | 'repository-status'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
 export const BACKGROUND_TASK_ANNOUNCE_MS = 2_000
@@ -39,6 +39,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'review-analysis-page': return 'Loading review stack'
     case 'workspace-restore': return 'Restoring workspace view'
     case 'repository-load': return 'Loading repository'
+    case 'repository-status': return 'Scanning repository status'
     case 'component-progress': return subject ?? 'Working'
   }
 }
@@ -61,6 +62,7 @@ export const BACKGROUND_TASK_COPY = {
   dismiss: 'Dismiss',
   unknownFailure: 'The background task failed.',
   cancelTask: (label: string) => `Cancel ${label}`,
+  inRepository: (label: string, repository: string) => `${label} in ${repository}`,
   retryTask: (label: string) => `Retry ${label}`,
   dismissTask: (label: string) => `Dismiss ${label}`,
   progress: (label: string) => `${label} progress`,

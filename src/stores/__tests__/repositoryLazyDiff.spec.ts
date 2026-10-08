@@ -5,8 +5,9 @@ import { flushPromises } from '@vue/test-utils'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { childCommit, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { summaries } from '@/stores/__tests__/lazyDiffFixtures'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
-import type { DiffFile, DiffFileSummary, IpcError, Result } from '@/types/generated/bindings'
+import type { DiffFile, DiffFileSummary, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageHunk: vi.fn(),
@@ -41,6 +42,34 @@ beforeEach(() => {
 })
 
 describe('NGG-135 selected-file diff loading', () => {
+  it('completes a hunk mutation before its full status and diff scans settle', async () => {
+    const file = body('first')
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([file]) })
+    const store = openStore()
+    await store.loadDiff()
+    const status = deferred<Result<RepositoryStatus, IpcError>>()
+    const listing = deferred<Result<DiffFileSummary[], IpcError>>()
+    commands.getRepositoryStatus.mockReturnValueOnce(status.promise)
+    commands.listDiffFiles.mockReturnValueOnce(listing.promise)
+    commands.stageHunk.mockResolvedValue({ status: 'ok', data: null })
+
+    await store.mutateHunk('selection:first', 'stage')
+
+    expect(commands.stageHunk).toHaveBeenCalledOnce()
+    expect(store.status).toBeNull()
+    expect(store.diffLoadState).toBe('loading')
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.tasks.length).toBeGreaterThanOrEqual(2)
+    expect(tasks.tasks.map(task => task.kind)).toContain('refresh')
+    expect(tasks.tasks.map(task => task.kind)).toContain('diff')
+    status.resolve({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+    listing.resolve({ status: 'ok', data: summaries([file]) })
+    await flushPromises()
+    expect(store.diffLoadState).toBe('ready')
+    expect(store.status).not.toBeNull()
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
   it.each(['working', 'history'] as const)('keeps a large %s summary collection separate from one hydrated body', async kind => {
     const entries: DiffFileSummary[] = Array.from({ length: 5_000 }, (_, index) => ({ oldPath: `file-${index}.txt`, newPath: `file-${index}.txt`, status: 'modified' }))
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: entries })

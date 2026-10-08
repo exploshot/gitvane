@@ -141,7 +141,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const requestedIndexCount = indexedCount.value
     busy = true
     try {
-      const result = await commands.getCommitRange(repo, token, first, count, pinnedSha.value)
+      const result = await commands.getCommitRange(repo, { snapshot: token, start: first, count, pinnedSha: pinnedSha.value })
       if (disposed || owned !== generation || token !== snapshot.value) return
       if (result.status === 'error') { layoutPending.value = false; rangeError.value = errorMessage(result.error, INDEX_COPY.rangeUnavailable); return }
       const range = result.data

@@ -147,31 +147,29 @@ pub trait ReviewTabRepositoryAdmission {
         self.discover(repo_path, git_dir)
     }
 
-    #[expect(clippy::too_many_arguments, reason = "a link write carries its expected record")]
     fn persist<'a>(
         &'a self,
         store: &'a store::SqlStore,
         repository: store::RepositoryRecord,
         provider_repository: store::ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
-        host: String,
-        port: u16,
+        endpoint: ProviderEndpoint,
         updated_at: i64,
     ) -> ReviewFuture<'a, store::RepositoryProviderLinkOutcome, Error>;
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "link persistence validates separate repository and provider identities"
-)]
+pub struct ProviderEndpoint {
+    pub host: String,
+    pub port: u16,
+}
+
 pub async fn persist_review_tab_link(
     store: &store::SqlStore,
     admission: &impl ReviewTabRepositoryAdmission,
     repository: store::RepositoryRecord,
     provider_repository: store::ProviderRepositoryRecord,
     expected_link: Option<store::RepositoryProviderLinkRecord>,
-    host: &str,
-    port: u16,
+    endpoint: &ProviderEndpoint,
     updated_at: i64,
 ) -> Result<store::RepositoryProviderLinkOutcome, Error> {
     let _guard = store.lock_provider_repository(provider_repository.id.clone()).await?;
@@ -193,8 +191,8 @@ pub async fn persist_review_tab_link(
                 store,
                 admission,
                 &link,
-                host,
-                port,
+                &endpoint.host,
+                endpoint.port,
                 &provider_repository.full_path,
                 LinkInspection::Mutation,
             )
@@ -1356,8 +1354,7 @@ pub async fn resolve_review_tab_repository_impl(
                     repository.clone(),
                     provider_repository,
                     ungranted_link,
-                    account.host.as_str().to_string(),
-                    origin_port,
+                    ProviderEndpoint { host: account.host.as_str().to_string(), port: origin_port },
                     now_unix_seconds()?,
                 )
                 .await?;

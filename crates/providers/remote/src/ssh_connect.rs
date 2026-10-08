@@ -350,11 +350,14 @@ async fn cleanup_without_client(
     daemon: OwnedRemoteDaemon,
     primary: Error,
 ) -> Error {
-    let primary = match tunnel.shutdown().await {
+    let primary = match daemon.shutdown().await {
+        Ok(_) => primary,
+        Err(cleanup) => combine(primary, cleanup),
+    };
+    match tunnel.shutdown().await {
         Ok(_) => primary,
         Err(cleanup) => combine(primary, cleanup.into()),
-    };
-    stop_daemon(daemon, primary).await
+    }
 }
 async fn cleanup<P, R>(parts: RemoteConnectionParts<P, R>, mut outcome: Result<()>) -> Result<()>
 where
@@ -371,8 +374,8 @@ where
             Err(_) => Err(Error::Timeout { phase: Phase::Shutdown }),
         },
     );
-    outcome = merge(outcome, tunnel.shutdown().await.map(|_| ()).map_err(Error::Tunnel));
     outcome = merge(outcome, daemon.shutdown().await.map(|_| ()));
+    outcome = merge(outcome, tunnel.shutdown().await.map(|_| ()).map_err(Error::Tunnel));
     if retry {
         outcome = merge(outcome, bounded_shutdown_retry(client.shutdown(), CLIENT_GRACE).await);
     }

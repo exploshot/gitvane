@@ -138,10 +138,10 @@ PROFILES = {
         key=PROFILE_DARWIN_ARM64,
         qemu_binary='qemu-system-aarch64',
         daemon_target='aarch64-unknown-linux-musl',
-        image_url='https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-arm64.img',
+        image_url='https://cloud-images.ubuntu.com/noble/20260826/noble-server-cloudimg-arm64.img',
         image_filename='noble-server-cloudimg-arm64.img',
-        image_sha256='7b682958a67ff5de068e36de6af8b75fa645d296af5a70d6500527f6a33781db',
-        image_size_bytes=619621888,
+        image_sha256='afa139bac6f2629c1e1f2f8f34215f3a9ad9779801bcb945521ba1a45016743f',
+        image_size_bytes=619036160,
     ),
 }
 

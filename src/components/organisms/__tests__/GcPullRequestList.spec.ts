@@ -101,7 +101,7 @@ describe('GcPullRequestList', () => {
     ['noOpenPrs', { repository, items: [], loadState: 'ready', freshness: { kind: 'fresh' as const, fetchedAt: 1_700_000_000 } }, PR_DASHBOARD_COPY.noOpenPrs],
     ['filteredOut', { repository, items: [pr()], loadState: 'ready', searchQuery: 'no-match' }, PR_DASHBOARD_COPY.filteredOut],
     ['offline', { repository, items: [], loadState: 'ready', freshness: { kind: 'offline' as const } }, PR_DASHBOARD_COPY.offline],
-    ['syncError', { repository, items: [], loadState: 'ready', syncState: 'error' as const, syncError: 'boom' }, PR_DASHBOARD_COPY.syncError],
+    ['syncError', { repository, items: [], loadState: 'ready', syncState: 'error' as const, syncError: 'boom' }, PR_DASHBOARD_COPY.syncErrorFor(repository.fullPath)],
     ['listError', { repository, items: [], loadState: 'error' as const, listError: 'boom' }, PR_DASHBOARD_COPY.listError],
     ['syncUnsupported', { repository, items: [], loadState: 'ready', lastSyncSummary: { kind: 'unsupported' as const } }, PR_DASHBOARD_COPY.syncUnsupported],
   ]
@@ -113,6 +113,20 @@ describe('GcPullRequestList', () => {
 
     expect(store.emptyState).toBe(kind)
     expect(wrapper.text()).toContain(expectedText)
+  })
+
+  it('NGG-1671 names the repository in the sync failure and offers Retry', async () => {
+    const { wrapper, store } = mountList()
+    store.$patch({ repository, items: [], loadState: 'ready', syncState: 'error' as const, syncError: PR_DASHBOARD_COPY.syncError })
+    const refresh = vi.spyOn(store, 'refresh').mockResolvedValue()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncErrorFor(repository.fullPath))
+    const retry = wrapper.find('[data-ui="pull-request-list.retry-sync"]')
+    expect(retry.exists()).toBe(true)
+    expect(retry.text()).toBe(PR_DASHBOARD_COPY.retrySync)
+    await retry.trigger('click')
+    expect(refresh).toHaveBeenCalledOnce()
   })
 
   it('keeps loaded rows when a later page fails without exposing a raw error', async () => {

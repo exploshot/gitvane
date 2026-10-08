@@ -1,8 +1,8 @@
 use gitvane_core::repository_provider_links::{
-    REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_LOCAL_LINK, REVIEW_TAB_NO_MATCHING_REMOTE,
-    REVIEW_TAB_SELECTED_REMOTE_MISMATCH, RepositoryLinkDiscovery, ReviewFuture,
-    ReviewTabRepositoryAdmission, link_review_tab_repository_impl, persist_review_tab_link,
-    repository_link_discovery,
+    ProviderEndpoint, REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_LOCAL_LINK,
+    REVIEW_TAB_NO_MATCHING_REMOTE, REVIEW_TAB_SELECTED_REMOTE_MISMATCH, RepositoryLinkDiscovery,
+    ReviewFuture, ReviewTabRepositoryAdmission, link_review_tab_repository_impl,
+    persist_review_tab_link, repository_link_discovery,
     resolve_review_tab_repository_impl as resolve_review_tab_repository_core,
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
@@ -69,8 +69,7 @@ impl ReviewTabRepositoryAdmission for ObservedReviewTabAdmission {
         repository: RepositoryRecord,
         provider_repository: ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
-        host: String,
-        port: u16,
+        endpoint: ProviderEndpoint,
         updated_at: i64,
     ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
         Box::pin(async move {
@@ -80,8 +79,7 @@ impl ReviewTabRepositoryAdmission for ObservedReviewTabAdmission {
                 repository,
                 provider_repository,
                 expected_link,
-                &host,
-                port,
+                &endpoint,
                 updated_at,
             )
             .await
@@ -128,8 +126,7 @@ impl ReviewTabRepositoryAdmission for UnavailableRelinkAdmission {
         repository: RepositoryRecord,
         provider_repository: ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
-        host: String,
-        port: u16,
+        endpoint: ProviderEndpoint,
         updated_at: i64,
     ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
         Box::pin(async move {
@@ -139,8 +136,7 @@ impl ReviewTabRepositoryAdmission for UnavailableRelinkAdmission {
                 repository,
                 provider_repository,
                 expected_link,
-                &host,
-                port,
+                &endpoint,
                 updated_at,
             )
             .await
@@ -177,8 +173,7 @@ impl ReviewTabRepositoryAdmission for RestoringGrantAdmission {
         repository: RepositoryRecord,
         provider_repository: ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
-        host: String,
-        port: u16,
+        endpoint: ProviderEndpoint,
         updated_at: i64,
     ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
         Box::pin(async move {
@@ -189,8 +184,7 @@ impl ReviewTabRepositoryAdmission for RestoringGrantAdmission {
                 repository,
                 provider_repository,
                 expected_link,
-                &host,
-                port,
+                &endpoint,
                 updated_at,
             )
             .await
@@ -227,8 +221,7 @@ impl ReviewTabRepositoryAdmission for FailingDiscoveryAdmission {
         repository: RepositoryRecord,
         provider_repository: ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
-        host: String,
-        port: u16,
+        endpoint: ProviderEndpoint,
         updated_at: i64,
     ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
         Box::pin(async move {
@@ -238,8 +231,7 @@ impl ReviewTabRepositoryAdmission for FailingDiscoveryAdmission {
                 repository,
                 provider_repository,
                 expected_link,
-                &host,
-                port,
+                &endpoint,
                 updated_at,
             )
             .await
@@ -276,8 +268,7 @@ where
         repository: RepositoryRecord,
         provider_repository: ProviderRepositoryRecord,
         expected_link: Option<store::RepositoryProviderLinkRecord>,
-        host: String,
-        port: u16,
+        endpoint: ProviderEndpoint,
         updated_at: i64,
     ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
         Box::pin(async move {
@@ -287,8 +278,7 @@ where
                 repository,
                 provider_repository,
                 expected_link,
-                &host,
-                port,
+                &endpoint,
                 updated_at,
             )
             .await
@@ -1094,8 +1084,7 @@ async fn relink_recheck_treats_lost_admission_as_unavailable() {
         replacement,
         provider_repository,
         Some(original_link),
-        HOST,
-        DEFAULT_HTTPS_PORT,
+        &ProviderEndpoint { host: HOST.to_owned(), port: DEFAULT_HTTPS_PORT },
         RELINK_TIMESTAMP,
     )
     .await

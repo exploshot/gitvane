@@ -22,7 +22,7 @@ const EXPECTED_MOUNTED_ROWS = Math.ceil(VIEWPORT_HEIGHT / INDEX_ROW_HEIGHT) + IN
 
 it('seeks into million-commit history with bounded IPC ranges and mounted rows', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'scale', indexedCount: COMMIT_COUNT, totalCount: COMMIT_COUNT, isComplete: true } })
-  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+  commands.getCommitRange.mockImplementation(async (_path, { snapshot, start, count }) => ({ status: 'ok', data: {
     snapshot, start, layoutPending: false, indexedCount: COMMIT_COUNT, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => ({ ...childCommit, sha: (start + offset).toString(16).padStart(40, '0'), parents: [], summary: `Commit ${start + offset}` })),
     layout: Array.from({ length: count }, (_, offset) => ({ sha: (start + offset).toString(16).padStart(40, '0'), row: offset, lane: 0, edges: [] })),
@@ -69,7 +69,7 @@ it('seeks into million-commit history with bounded IPC ranges and mounted rows',
   expect(wrapper.get(`[data-index-row="${DEEP_ROW}"]`).attributes('data-commit-sha')).toBe(DEEP_ROW.toString(16).padStart(40, '0'))
   const ranges = commands.getCommitRange.mock.calls
   expect(ranges.length).toBeGreaterThan(0)
-  expect(ranges.some(([, , start, count]) => start <= DEEP_ROW && start + count > DEEP_ROW)).toBe(true)
-  expect(ranges.every(([, , , count]) => count > 0 && count <= INDEX_RANGE_LIMIT)).toBe(true)
-  expect(ranges.reduce((total, [, , , count]) => total + count, 0)).toBeLessThanOrEqual(INDEX_CACHE_LIMIT)
+  expect(ranges.some(([, { start, count }]) => start <= DEEP_ROW && start + count > DEEP_ROW)).toBe(true)
+  expect(ranges.every(([, { count }]) => count > 0 && count <= INDEX_RANGE_LIMIT)).toBe(true)
+  expect(ranges.reduce((total, [, { count }]) => total + count, 0)).toBeLessThanOrEqual(INDEX_CACHE_LIMIT)
 })

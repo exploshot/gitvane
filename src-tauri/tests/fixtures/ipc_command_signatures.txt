@@ -207,6 +207,7 @@ async discardHunk(repoPath: string, selection: HunkSelection) : Promise<Result<n
 async applyPatch(repoPath: string, request: PatchApplyRequest) : Promise<Result<PatchApplyOutcome, IpcError>> {
 async createPatchFromCommit(repoPath: string, commitOid: string) : Promise<Result<string, IpcError>> {
 async buildRebasePlan(repoPath: string, upstreamOid: string, headOid: string) : Promise<Result<RebasePlan, IpcError>> {
+async getRebaseAvailability(repoPath: string, upstreamOid: string, headOid: string) : Promise<Result<RebaseAvailability, IpcError>> {
 async parseRebasePlan(repoPath: string, plan: RebasePlan) : Promise<Result<RebasePlan, IpcError>> {
 async executeRebasePlan(repoPath: string, plan: RebasePlan) : Promise<Result<RebaseExecution, IpcError>> {
 async continueRebasePlan(repoPath: string, pause: RebasePause) : Promise<Result<RebaseExecution, IpcError>> {

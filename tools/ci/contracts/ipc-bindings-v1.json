@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "6a357b7e7cd95f2dde427770f6b5747464cc92aa",
-  "commandCount": 315,
+  "commandCount": 316,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -212,6 +212,7 @@
     "apply_patch",
     "create_patch_from_commit",
     "build_rebase_plan",
+    "get_rebase_availability",
     "parse_rebase_plan",
     "execute_rebase_plan",
     "continue_rebase_plan",

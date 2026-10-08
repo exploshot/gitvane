@@ -626,6 +626,13 @@ pub struct RebasePlan {
     pub steps: Vec<RebaseStep>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum RebaseAvailability {
+    Available,
+    BlockedByMergeCommit { merge_oid: String },
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RebaseExecution {

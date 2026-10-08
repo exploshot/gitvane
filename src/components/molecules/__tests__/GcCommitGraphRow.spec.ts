@@ -2,7 +2,9 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const commands = vi.hoisted(() => ({ checkStartPullRequest: vi.fn(), startPullRequestInBrowser: vi.fn() }))
+const commands = vi.hoisted(() => ({
+  checkStartPullRequest: vi.fn(), startPullRequestInBrowser: vi.fn(), getRebaseAvailability: vi.fn(),
+}))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
@@ -28,12 +30,15 @@ const CHANGE_COUNT = 3
 const ELAPSED_HOURS = 1
 const REPOSITORY_KEY = '/tmp/next-git-gui'
 const CONTEXT_KEY = 'context-key'
+const HEAD_SHA = 'f'.repeat(40)
+const MERGE_SHA = 'e'.repeat(40)
 const EXPECTED_DISABLED_IDS = ['pull-request']
 
 beforeEach(() => {
   setActivePinia(createPinia())
   commands.checkStartPullRequest.mockReset().mockResolvedValue({ status: 'ok', data: null })
   commands.startPullRequestInBrowser.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  commands.getRebaseAvailability.mockReset().mockResolvedValue({ status: 'ok', data: { kind: 'available' } })
 })
 
 function mountRow(refs = [] as ReturnType<typeof makeBranch>[], selected = false) {
@@ -370,8 +375,50 @@ describe('GcCommitGraphRow context menu', () => {
     expect(wrapper.get('[data-ui="start-pr.error"]').text()).toBe('Default branch disappeared')
   })
 
-  it('enables every backend-backed entry and leaves only the unimplemented ones disabled', () => {
-    const wrapper = mountCommitRow({ refs: [makeBranch('main', childCommit.sha)] })
+  async function openedHeadRow(overrides: Record<string, unknown> = {}) {
+    const repository = useRepositoryStore()
+    repository.repoPath = REPOSITORY_KEY
+    repository.branches = [{ ...makeBranch('main', HEAD_SHA), isHead: true }]
+    const wrapper = mountCommitRow(overrides)
+    await wrapper.trigger('contextmenu', { clientX: 20, clientY: 20 })
+    await flushPromises()
+    return wrapper
+  }
+
+  it('offers interactive rebase when the backend reports the range as available', async () => {
+    const wrapper = await openedHeadRow()
+    expect(commands.getRebaseAvailability).toHaveBeenCalledWith(REPOSITORY_KEY, childCommit.sha, HEAD_SHA)
+    expect(commandIds(commitMenuActions(wrapper))).toContain(COMMIT_ACTION_IDS.rebaseInteractive)
+  })
+
+  it('disables interactive rebase below a merge commit and names the merge', async () => {
+    commands.getRebaseAvailability.mockResolvedValue({
+      status: 'ok', data: { kind: 'blockedByMergeCommit', mergeOid: MERGE_SHA },
+    })
+    const actions = commitMenuActions(await openedHeadRow())
+    expect(commandIds(actions)).not.toContain(COMMIT_ACTION_IDS.rebaseInteractive)
+    expect(disabledIds(actions)).toContain(COMMIT_ACTION_IDS.rebaseInteractive)
+    expect(disabledReason(actions, COMMIT_ACTION_IDS.rebaseInteractive)).toBe(
+      CONTEXT_MENU_COPY.unavailable.rebaseRangeContainsMerge(MERGE_SHA.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH)),
+    )
+  })
+
+  it('keeps interactive rebase disabled with the backend message when the check fails', async () => {
+    commands.getRebaseAvailability.mockResolvedValue({
+      status: 'error', error: { code: 'revision_not_found', message: 'revision not found' },
+    })
+    const actions = commitMenuActions(await openedHeadRow())
+    expect(disabledReason(actions, COMMIT_ACTION_IDS.rebaseInteractive)).toBe('revision not found')
+  })
+
+  it('keeps interactive rebase disabled while the check is pending', async () => {
+    commands.getRebaseAvailability.mockReturnValue(new Promise(() => {}))
+    const actions = commitMenuActions(await openedHeadRow())
+    expect(disabledReason(actions, COMMIT_ACTION_IDS.rebaseInteractive)).toBe(CONTEXT_MENU_COPY.unavailable.rebaseChecking)
+  })
+
+  it('enables every backend-backed entry and leaves only the unimplemented ones disabled', async () => {
+    const wrapper = await openedHeadRow({ refs: [makeBranch('main', childCommit.sha)] })
     const actions = commitMenuActions(wrapper)
     const enabled = commandIds(actions)
     const disabled = disabledIds(actions)

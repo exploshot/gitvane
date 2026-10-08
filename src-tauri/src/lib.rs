@@ -331,6 +331,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::apply_patch,
             ipc::create_patch_from_commit,
             ipc::build_rebase_plan,
+            ipc::get_rebase_availability,
             ipc::parse_rebase_plan,
             ipc::execute_rebase_plan,
             ipc::continue_rebase_plan,

@@ -283,6 +283,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   applyPatch: notFixtured('applyPatch'),
   createPatchFromCommit: notFixtured('createPatchFromCommit'),
   buildRebasePlan: notFixtured('buildRebasePlan'),
+  getRebaseAvailability: notFixtured('getRebaseAvailability'),
   parseRebasePlan: notFixtured('parseRebasePlan'),
   executeRebasePlan: notFixtured('executeRebasePlan'),
   continueRebasePlan: notFixtured('continueRebasePlan'),

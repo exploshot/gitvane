@@ -1692,6 +1692,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("rebase_plan_duplicate_commit", IpcErrorCode::RebasePlanDuplicateCommit),
         ("rebase_plan_missing_commit", IpcErrorCode::RebasePlanMissingCommit),
         ("rebase_plan_illegal_reorder", IpcErrorCode::RebasePlanIllegalReorder),
+        ("rebase_range_contains_merge", IpcErrorCode::RebaseRangeContainsMerge),
         ("rebase_conflict", IpcErrorCode::RebaseConflict),
         ("merge_conflict", IpcErrorCode::Conflict),
         ("stack_restack_conflict", IpcErrorCode::Conflict),

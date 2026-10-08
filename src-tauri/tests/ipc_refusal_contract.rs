@@ -129,11 +129,11 @@ fn branch_integration_rejections_preserve_typed_refusals() {
             "checkedOutElsewhere",
         ),
         (
-            BranchIntegrationRejection::DirtyTarget { path: "/private/worktree".into() },
+            BranchIntegrationRejection::DirtyTarget { paths: vec!["src/lib.rs".into()] },
             "dirtyTarget",
         ),
         (
-            BranchIntegrationRejection::DirtySource { path: "/private/worktree".into() },
+            BranchIntegrationRejection::DirtySource { paths: vec!["src/lib.rs".into()] },
             "dirtySource",
         ),
         (BranchIntegrationRejection::Locked { branch_ref: "main".into() }, "locked"),

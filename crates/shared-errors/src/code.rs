@@ -296,6 +296,7 @@ define_error_codes! {
     Error::RebasePlanDuplicateCommit { .. } => "rebase_plan_duplicate_commit", InvalidInput,
     Error::RebasePlanMissingCommit { .. } => "rebase_plan_missing_commit", InvalidInput,
     Error::RebasePlanIllegalReorder { .. } => "rebase_plan_illegal_reorder", InvalidInput,
+    Error::RebaseRangeContainsMerge { .. } => "rebase_range_contains_merge", InvalidInput,
     Error::RebaseConflict { .. } => "rebase_conflict", Conflict,
     Error::MergeConflict { .. } => "merge_conflict", Conflict,
     Error::StackRestackConflict { .. } => "stack_restack_conflict", Conflict,

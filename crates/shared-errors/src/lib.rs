@@ -277,6 +277,9 @@ pub enum Error {
     #[error("rebase plan illegally reorders commits around merge: {merge_oid}")]
     RebasePlanIllegalReorder { merge_oid: String },
 
+    #[error("rebase range contains merge commit {merge_oid}, which cannot be replayed")]
+    RebaseRangeContainsMerge { merge_oid: String },
+
     #[error("rebase conflict while applying {commit_oid} in {sequencer_path:?}: {paths:?}")]
     RebaseConflict { commit_oid: String, paths: Vec<String>, sequencer_path: PathBuf },
 

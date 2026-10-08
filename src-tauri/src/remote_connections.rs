@@ -1504,6 +1504,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "rebase_plan_duplicate_commit" => Ok(IpcErrorCode::RebasePlanDuplicateCommit),
         "rebase_plan_missing_commit" => Ok(IpcErrorCode::RebasePlanMissingCommit),
         "rebase_plan_illegal_reorder" => Ok(IpcErrorCode::RebasePlanIllegalReorder),
+        "rebase_range_contains_merge" => Ok(IpcErrorCode::RebaseRangeContainsMerge),
         "rebase_conflict" => Ok(IpcErrorCode::RebaseConflict),
         "merge_conflict" => Ok(IpcErrorCode::Conflict),
         "stack_restack_conflict" => Ok(IpcErrorCode::Conflict),

@@ -53,8 +53,8 @@ pub use pr::{
 };
 pub use pr::{pull_request_list, pull_request_show};
 pub use rebase::{
-    abort as rebase_abort, execution as rebase_execution, plan as rebase_plan,
-    recoveries as rebase_recoveries,
+    abort as rebase_abort, availability as rebase_availability, execution as rebase_execution,
+    plan as rebase_plan, recoveries as rebase_recoveries,
 };
 pub use remote::render as remotes;
 pub use reset::render as reset;

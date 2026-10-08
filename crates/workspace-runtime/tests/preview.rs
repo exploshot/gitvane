@@ -110,7 +110,7 @@ fn peer_preview_reads_do_not_recover_or_stop_an_owned_session() {
     );
     assert_eq!(
         peer.session_logs(identity.clone()).expect("peer logs"),
-        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest)
+        PreviewSessionOutcome::Session(session.clone())
     );
     assert_eq!(
         peer.stop(identity.clone(), session.generation).expect("peer stop"),
@@ -119,6 +119,45 @@ fn peer_preview_reads_do_not_recover_or_stop_an_owned_session() {
     let persisted = store.get_preview_session(identity).expect("stored session").expect("session");
     assert_eq!(persisted.phase, PreviewPhase::Preparing);
     assert_eq!(persisted.generation, session.generation);
+}
+
+#[test]
+fn preview_service_does_not_recover_a_live_process_owned_session() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "provider".to_owned(),
+        pull_request_id: "request".to_owned(),
+        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+    };
+    let session = begin_authorized_session(&store, identity.clone());
+    let owner = agents::current_process_identity_json().expect("owner");
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), session.generation, None, owner)
+            .expect("claim")
+    );
+    let service = PreviewService::new(Arc::clone(&store));
+    assert_eq!(
+        service.session(identity.clone()).expect("status"),
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest)
+    );
+    assert_eq!(
+        store.get_preview_session(identity).expect("durable").expect("session").phase,
+        PreviewPhase::Preparing
+    );
+}
+
+#[tokio::test]
+async fn missing_preview_bundle_returns_typed_guest_unavailable() {
+    let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
+    let store = Arc::new(store::open_peer_sql_store(fixture._data.path()).expect("peer store"));
+    let service = PreviewService::from_resources(store, fixture._data.path(), None);
+    assert_eq!(
+        service.start(fixture.request).await.expect("start outcome"),
+        PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
+    );
 }
 
 #[tokio::test]
@@ -1372,12 +1411,18 @@ async fn explicit_preview_stop_drains_queued_guest_logs() {
     let final_output = b"final preview output".to_vec();
     launcher.guest.state.lock().expect("guest").logs.push(final_output.clone());
     let PreviewSessionOutcome::Session(stopped) =
-        fixture.service.stop(fixture.identity, generation).expect("stop")
+        fixture.service.stop(fixture.identity.clone(), generation).expect("stop")
     else {
         panic!("stop unavailable");
     };
     assert_eq!(stopped.phase, PreviewPhase::Stopped);
     assert_eq!(stopped.logs, final_output);
+    let stored = store::open_peer_sql_store(fixture._data.path())
+        .expect("reopened store")
+        .get_preview_session(fixture.identity.clone())
+        .expect("stored preview")
+        .expect("session");
+    assert_eq!(stored.logs, final_output);
     assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
 }
 
@@ -1487,7 +1532,7 @@ async fn completed_preview_logs_are_evicted_and_active_logs_share_budget() {
     else {
         panic!("previous unavailable");
     };
-    assert_eq!(previous.logs.len(), 0);
+    assert_eq!(previous.logs.len(), PREVIEW_LOG_CAPACITY_BYTES);
     launcher.guest.state.lock().expect("guest").logs.push(vec![b'b'; PREVIEW_LOG_CAPACITY_BYTES]);
     let PreviewSessionOutcome::Session(full) =
         fixture.service.session(second_identity.clone()).expect("full log")
@@ -1644,7 +1689,7 @@ fn failed_vm_recovery_keeps_ownership_without_blocking_healthy_session() {
         PreviewSessionOutcome::Session(PreviewSession {
             phase: PreviewPhase::Stopped,
             stop_reason: Some(PreviewStopReason::Restarted),
-            cleanup_error: true,
+            cleanup_error: false,
             ..healthy_session
         })
     );

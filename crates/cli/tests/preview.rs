@@ -4,15 +4,18 @@ use serde_json::{Value, json};
 use shared_types::RepositoryIdentity;
 use shared_types::preview::{
     PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewIdentity,
-    PreviewLocalAuthorization, PreviewProposal, PreviewProposalLayer, PreviewReadiness,
+    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer,
+    PreviewReadiness,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PORT: u16 = 3000;
+const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 
 fn identity(repository: &Path, revision: &str) -> PreviewIdentity {
     let common = git_engine::repository_identity(repository.to_str().expect("repository path"))
@@ -61,6 +64,232 @@ fn run(data: &Path, repository: &Path, args: &[&str]) -> (i32, Value) {
 
 fn encoded(value: &impl serde::Serialize) -> String {
     serde_json::to_string(value).expect("JSON argument")
+}
+
+fn recorded_vm(
+    data: &Path,
+    repository: &Path,
+    revision: &str,
+) -> (store::SqlStore, PreviewIdentity, std::path::PathBuf, u64) {
+    let store = store::open_app_sql_store(data).expect("store");
+    let identity = identity(repository, revision);
+    let proposal = proposal();
+    store
+        .put_preview_layers(
+            identity.clone(),
+            vec![PreviewProposalLayer {
+                scope: ConfigurationScope::Repository,
+                proposal: proposal.clone(),
+            }],
+            proposal.clone(),
+        )
+        .expect("proposal");
+    store
+        .set_preview_authorization(
+            identity.clone(),
+            PreviewLocalAuthorization {
+                proposal_sha256: proposal.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorization");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    let scratch_root = data.join("preview-scratch");
+    std::fs::create_dir(&scratch_root).expect("scratch root");
+    std::fs::set_permissions(&scratch_root, std::fs::Permissions::from_mode(0o700))
+        .expect("scratch permissions");
+    let share = scratch_root.join(format!("gitvane-preview-{VM_SESSION_ID}"));
+    std::fs::create_dir(&share).expect("share");
+    std::fs::set_permissions(&share, std::fs::Permissions::from_mode(0o700))
+        .expect("share permissions");
+    std::fs::write(share.join("index.html"), b"owned preview").expect("share file");
+    store
+        .record_preview_vm(
+            identity.clone(),
+            session.generation,
+            VM_SESSION_ID.to_owned(),
+            share.to_str().expect("share path").to_owned(),
+            scratch_root
+                .join(VM_SESSION_ID)
+                .join("scratch.raw")
+                .to_str()
+                .expect("scratch path")
+                .to_owned(),
+        )
+        .expect("VM record");
+    (store, identity, share, session.generation)
+}
+
+#[test]
+fn preview_stop_recovers_durable_vm_record_from_another_process() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    let before = store.list_preview_recovery_vms().expect("ownership before");
+    assert_eq!(before.len(), 1);
+    let (code, stopped) = run(data.path(), &fixture.path, &["stop", VM_SESSION_ID]);
+    assert_eq!(code, 0, "{stopped}");
+    assert_eq!(stopped["result"]["value"]["phase"], "stopped");
+    assert!(!share.exists());
+    let after = store.list_preview_recovery_vms().expect("ownership after");
+    assert_eq!(after.len(), 0);
+    let durable = store.get_preview_session(identity).expect("session").expect("record");
+    assert_eq!(durable.generation, generation);
+    assert_eq!(durable.phase, PreviewPhase::Stopped);
+}
+
+#[test]
+fn preview_stop_reclaims_stale_process_owner() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    store.clear_preview_vm(identity.clone(), generation).expect("clear VM record");
+    std::fs::remove_dir_all(share).expect("remove share");
+    let current = agents::current_process_identity_json().expect("identity");
+    let mut stale: Value = serde_json::from_str(&current).expect("identity JSON");
+    stale["boot_id"] = json!("previous-boot");
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), generation, None, encoded(&stale))
+            .expect("claim stale owner")
+    );
+    let (code, stopped) = run(data.path(), &fixture.path, &["stop", VM_SESSION_ID]);
+    assert_eq!(code, 0, "{stopped}");
+    assert_eq!(stopped["result"]["value"]["phase"], "stopped");
+    let durable =
+        store.get_durable_preview_session(identity).expect("durable session").expect("record");
+    assert!(durable.owner_process_identity.is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn preview_stop_recovers_stale_macos_vm_after_owner_exit() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    let current = agents::current_process_identity_json().expect("identity");
+    let mut stale: Value = serde_json::from_str(&current).expect("identity JSON");
+    stale["boot_id"] = json!("previous-boot");
+    assert!(
+        store
+            .claim_preview_session_owner(identity, generation, None, encoded(&stale))
+            .expect("claim stale owner")
+    );
+    let (code, stopped) = run(data.path(), &fixture.path, &["stop", VM_SESSION_ID]);
+    assert_eq!(code, 0, "{stopped}");
+    assert_eq!(stopped["result"]["value"]["phase"], "stopped");
+    assert!(!share.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn preview_stop_refuses_stale_linux_vm_without_process_proof() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    let current = agents::current_process_identity_json().expect("identity");
+    let mut stale: Value = serde_json::from_str(&current).expect("identity JSON");
+    stale["boot_id"] = json!("previous-boot");
+    assert!(
+        store
+            .claim_preview_session_owner(identity, generation, None, encoded(&stale))
+            .expect("claim stale owner")
+    );
+    let (code, stopped) = run(data.path(), &fixture.path, &["stop", VM_SESSION_ID]);
+    assert_ne!(code, 0);
+    assert_eq!(stopped["result"], json!({"kind":"unavailable","value":"workspace"}));
+    assert!(share.exists());
+}
+
+#[test]
+fn preview_stop_refuses_a_live_process_without_its_lease() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    let owner = agents::current_process_identity_json().expect("identity");
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), generation, None, owner)
+            .expect("claim owner")
+    );
+    let (code, stopped) = run(data.path(), &fixture.path, &["stop", VM_SESSION_ID]);
+    assert_ne!(code, 0);
+    assert_eq!(stopped["result"], json!({"kind":"unavailable","value":"guest"}));
+    assert!(share.exists());
+    let records = store.list_preview_recovery_vms().expect("ownership");
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        store.get_preview_session(identity).expect("session").expect("record").phase,
+        PreviewPhase::Starting
+    );
+}
+
+#[test]
+fn preview_status_reads_live_owner_state_from_durable_store() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, _share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    let owner = agents::current_process_identity_json().expect("identity");
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), generation, None, owner)
+            .expect("claim owner")
+    );
+    let (code, status) = run(data.path(), &fixture.path, &["status", &encoded(&identity)]);
+    assert_eq!(code, 0, "{status}");
+    assert_eq!(status["result"]["value"]["phase"], "starting");
+    assert!(status["result"]["value"]["guestRunning"].is_null());
+}
+
+#[test]
+fn preview_logs_reads_persisted_tail_from_another_process() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, _share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    store
+        .put_preview_logs(identity, generation, b"recent output".to_vec(), 17)
+        .expect("persist logs");
+    let (code, logs) = run(data.path(), &fixture.path, &["logs", VM_SESSION_ID]);
+    assert_eq!(code, 0, "{logs}");
+    assert_eq!(logs["result"]["value"]["logs"], json!(b"recent output"));
+    assert_eq!(logs["result"]["value"]["droppedLogBytes"], 17);
+}
+
+#[test]
+fn preview_log_events_skip_seen_bytes_after_tail_eviction() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, _share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    store.put_preview_logs(identity.clone(), generation, b"latest".to_vec(), 10).expect("logs");
+    let session = store.get_preview_session(identity).expect("session").expect("record");
+    assert!(session.logs.len() > 0);
+    let (new_bytes, next) =
+        gitvane_cli::commands::preview::new_preview_log_bytes(&session, 12).expect("log delta");
+    assert_eq!(new_bytes, b"test");
+    assert_eq!(next, 16);
+    let (new_bytes, next) = gitvane_cli::commands::preview::new_preview_log_bytes(&session, next)
+        .expect("no duplicate logs");
+    assert!(new_bytes.is_empty());
+    assert_eq!(next, 16);
 }
 
 #[test]
@@ -112,7 +341,7 @@ fn preview_config_show_propose_and_authorize_use_ipc_outcomes() {
 }
 
 #[test]
-fn preview_start_status_stop_and_logs_refuse_unowned_sessions_with_typed_outcomes() {
+fn preview_start_status_stop_and_logs_refuse_missing_sessions_with_typed_outcomes() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
     let identity_json = encoded(&identity(&fixture.path, &fixture.head.to_string()));
@@ -122,10 +351,10 @@ fn preview_start_status_stop_and_logs_refuse_unowned_sessions_with_typed_outcome
     let (code, status) = run(data.path(), &fixture.path, &["status", &identity_json]);
     assert_ne!(code, 0);
     assert_eq!(status["result"], json!({"kind":"unavailable","value":"session"}));
-    let (code, stop) = run(data.path(), &fixture.path, &["stop", &identity_json, "1"]);
+    let (code, stop) = run(data.path(), &fixture.path, &["stop", VM_SESSION_ID]);
     assert_ne!(code, 0);
-    assert_eq!(stop["result"], json!({"kind":"unavailable","value":"workspace"}));
-    let (code, logs) = run(data.path(), &fixture.path, &["logs", &identity_json]);
+    assert_eq!(stop["result"], json!({"kind":"unavailable","value":"session"}));
+    let (code, logs) = run(data.path(), &fixture.path, &["logs", VM_SESSION_ID]);
     assert_ne!(code, 0);
     assert_eq!(logs["result"], json!({"kind":"unavailable","value":"session"}));
 }
@@ -152,8 +381,8 @@ fn missing_repository_refuses_every_preview_verb_without_creating_store() {
         &["config", "authorize", &identity_json, &authorization],
         &["start", &identity_json],
         &["status", &identity_json],
-        &["stop", &identity_json, "1"],
-        &["logs", &identity_json],
+        &["stop", VM_SESSION_ID],
+        &["logs", VM_SESSION_ID],
     ];
     assert!(commands.len() > 0);
     for command in commands {

@@ -1,12 +1,16 @@
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use clap::Subcommand;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::RepositoryIdentity;
 use shared_types::preview::{
-    PreviewIdentity, PreviewLocalAuthorization, PreviewProposalLayer, PreviewSessionOutcome,
-    PreviewSettingsOutcome, PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
+    PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposalLayer, PreviewSession,
+    PreviewSessionOutcome, PreviewSettingsOutcome, PreviewStartOutcome, PreviewUnavailable,
+    StartPreviewRequest,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use workspace_runtime::preview::PreviewService;
@@ -27,6 +31,198 @@ const INVALID_CONTEXT: &str = "context must be a ResolutionContext JSON object";
 const INVALID_AUTHORIZATION: &str = "authorization must be a PreviewLocalAuthorization JSON object";
 const SAVED: &str = "preview proposal saved\n";
 const AUTHORIZED: &str = "preview configuration authorized\n";
+const PREVIEW_RESOURCE_DIR_ENV: &str = "GITVANE_PREVIEW_RESOURCE_DIR";
+const GUEST_MANIFEST_PATH: &str = "guest-image/manifest.json";
+const MACOS_BUNDLE_RESOURCES: &str = "../Resources";
+const LINUX_BUNDLE_RESOURCES: &str = "../share/gitvane";
+const RUNNING_EVENT: &str = "running";
+const LOG_EVENT: &str = "log";
+const SESSION_ID_MISSING: &str = "preview VM session id is unavailable";
+const LOG_POSITION_UNAVAILABLE: &str = "preview log position is unavailable";
+const SIGNAL_UNAVAILABLE: &str = "preview signal handler is unavailable";
+const ENDPOINT_UNAVAILABLE: &str = "endpoint unavailable";
+const PREVIEW_STREAM_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RunningEvent {
+    event: &'static str,
+    session_id: String,
+    endpoint: Option<String>,
+    session: PreviewSession,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LogEvent<'a> {
+    event: &'static str,
+    session_id: &'a str,
+    bytes: &'a [u8],
+    dropped_log_bytes: u64,
+}
+
+pub fn new_preview_log_bytes(session: &PreviewSession, seen: u64) -> Result<(&[u8], u64), Error> {
+    let start = usize::try_from(seen.saturating_sub(session.dropped_log_bytes))
+        .map_err(|_| Error::Ipc { detail: LOG_POSITION_UNAVAILABLE.to_owned() })?
+        .min(session.logs.len());
+    let next = session
+        .dropped_log_bytes
+        .checked_add(
+            u64::try_from(session.logs.len())
+                .map_err(|_| Error::Ipc { detail: LOG_POSITION_UNAVAILABLE.to_owned() })?,
+        )
+        .ok_or_else(|| Error::Ipc { detail: LOG_POSITION_UNAVAILABLE.to_owned() })?;
+    Ok((&session.logs[start..], next))
+}
+
+fn resource_dir() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os(PREVIEW_RESOURCE_DIR_ENV) {
+        return Some(PathBuf::from(path));
+    }
+    let executable = std::env::current_exe().ok()?;
+    let directory = executable.parent()?;
+    [
+        directory.to_path_buf(),
+        directory.join(MACOS_BUNDLE_RESOURCES),
+        directory.join(LINUX_BUNDLE_RESOURCES),
+    ]
+    .into_iter()
+    .find(|path| path.join(GUEST_MANIFEST_PATH).is_file())
+}
+
+pub async fn run_foreground_start(
+    identity_text: &str,
+    global: &GlobalArgs,
+    mut emit: impl FnMut(Output) -> Result<(), Failure>,
+) -> Result<u8, Failure> {
+    let identity: PreviewIdentity = parse(identity_text, INVALID_IDENTITY)?;
+    let Some(repository_path) = selected_repository(global, &identity) else {
+        let output = unavailable_for(START, PreviewUnavailable::Repository)?;
+        let code = output.exit_code();
+        emit(output)?;
+        return Ok(code);
+    };
+    let directory = match crate::data_dir::app_data_dir() {
+        Ok(directory) => directory,
+        Err(_) => {
+            let output = unavailable_for(START, PreviewUnavailable::Storage)?;
+            let code = output.exit_code();
+            emit(output)?;
+            return Ok(code);
+        }
+    };
+    let store = match store::open_peer_sql_store(&directory) {
+        Ok(store) => Arc::new(store),
+        Err(_) => {
+            let output = unavailable_for(START, PreviewUnavailable::Storage)?;
+            let code = output.exit_code();
+            emit(output)?;
+            return Ok(code);
+        }
+    };
+    if let PreviewStartOutcome::Unavailable(reason) = PreviewService::peer(Arc::clone(&store))
+        .start(StartPreviewRequest {
+            repository_path: repository_path.clone(),
+            identity: identity.clone(),
+        })
+        .await?
+        && reason != PreviewUnavailable::Guest
+    {
+        let output = unavailable_for(START, reason)?;
+        let code = output.exit_code();
+        emit(output)?;
+        return Ok(code);
+    }
+    let Some(resource_dir) = resource_dir() else {
+        let output = unavailable_for(START, PreviewUnavailable::Guest)?;
+        let code = output.exit_code();
+        emit(output)?;
+        return Ok(code);
+    };
+    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+        .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
+    let service =
+        PreviewService::from_resources(Arc::clone(&store), &directory, Some(&resource_dir));
+    let outcome =
+        service.start(StartPreviewRequest { repository_path, identity: identity.clone() }).await?;
+    let session = match outcome {
+        PreviewStartOutcome::Session(session) => session,
+        PreviewStartOutcome::Unavailable(reason) => {
+            let output = unavailable(START, &PreviewStartOutcome::Unavailable(reason), reason)?;
+            let code = output.exit_code();
+            emit(output)?;
+            return Ok(code);
+        }
+    };
+    let record = store.get_durable_preview_session(identity.clone())?;
+    let session_id = match record.and_then(|record| record.session_id) {
+        Some(session_id) => session_id,
+        None => {
+            service.stop(identity, session.generation)?;
+            return Err(Error::Ipc { detail: SESSION_ID_MISSING.to_owned() }.into());
+        }
+    };
+    let generation = session.generation;
+    emit(Output::new(
+        START,
+        &RunningEvent {
+            event: RUNNING_EVENT,
+            session_id: session_id.clone(),
+            endpoint: None,
+            session,
+        },
+        format!("{session_id}\n{ENDPOINT_UNAVAILABLE}\n"),
+    )?)?;
+    let mut seen = 0_u64;
+    let mut interval = tokio::time::interval(PREVIEW_STREAM_INTERVAL);
+    loop {
+        let mut stopping = false;
+        let outcome = tokio::select! {
+            _ = interval.tick() => service.session(identity.clone())?,
+            _ = interrupt.recv() => {
+                stopping = true;
+                service.stop(identity.clone(), generation)?
+            }
+            _ = terminate.recv() => {
+                stopping = true;
+                service.stop(identity.clone(), generation)?
+            }
+        };
+        let current = match outcome {
+            PreviewSessionOutcome::Session(current) => current,
+            PreviewSessionOutcome::Unavailable(reason) => {
+                let output =
+                    unavailable(START, &PreviewSessionOutcome::Unavailable(reason), reason)?;
+                let code = output.exit_code();
+                emit(output)?;
+                return Ok(code);
+            }
+        };
+        let (bytes, next) = new_preview_log_bytes(&current, seen)?;
+        if !bytes.is_empty() {
+            emit(Output::new(
+                START,
+                &LogEvent {
+                    event: LOG_EVENT,
+                    session_id: &session_id,
+                    bytes,
+                    dropped_log_bytes: current.dropped_log_bytes,
+                },
+                String::from_utf8_lossy(bytes).into_owned(),
+            )?)?;
+        }
+        seen = next;
+        if stopping || matches!(current.phase, PreviewPhase::Stopped | PreviewPhase::Failed) {
+            return Ok(if current.phase == PreviewPhase::Failed {
+                crate::reply::EXIT_UNAVAILABLE
+            } else {
+                crate::reply::EXIT_SUCCESS
+            });
+        }
+    }
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum PreviewCommand {
@@ -48,14 +244,12 @@ pub enum PreviewCommand {
     #[command(about = "Stop a preview session")]
     Stop {
         #[arg(value_parser = crate::parse_text)]
-        identity: String,
-        #[arg(value_parser = clap::value_parser!(u64))]
-        generation: u64,
+        session_id: String,
     },
     #[command(about = "Show preview session logs")]
     Logs {
         #[arg(value_parser = crate::parse_text)]
-        identity: String,
+        session_id: String,
     },
 }
 
@@ -150,6 +344,12 @@ fn session_output(
 }
 
 pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    if let PreviewCommand::Stop { session_id } = &command {
+        return run_session_command(STOP, session_id, global);
+    }
+    if let PreviewCommand::Logs { session_id } = &command {
+        return run_session_command(LOGS, session_id, global);
+    }
     let (name, identity_text) = match &command {
         PreviewCommand::Config { command } => match command {
             PreviewConfigCommand::Show { identity } => (CONFIG_SHOW, identity),
@@ -158,8 +358,9 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         },
         PreviewCommand::Start { identity } => (START, identity),
         PreviewCommand::Status { identity } => (STATUS, identity),
-        PreviewCommand::Stop { identity, .. } => (STOP, identity),
-        PreviewCommand::Logs { identity } => (LOGS, identity),
+        PreviewCommand::Stop { .. } | PreviewCommand::Logs { .. } => {
+            return unavailable_for(STATUS, PreviewUnavailable::Session);
+        }
     };
     let identity: PreviewIdentity = parse(identity_text, INVALID_IDENTITY)?;
     let Some(repository_path) = selected_repository(global, &identity) else {
@@ -215,10 +416,46 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             }
         }
         PreviewCommand::Status { .. } => session_output(name, service.session(identity)?, false),
-        PreviewCommand::Stop { generation, .. } => {
-            session_output(name, service.stop(identity, generation)?, false)
+        PreviewCommand::Stop { .. } | PreviewCommand::Logs { .. } => {
+            unavailable_for(name, PreviewUnavailable::Session)
         }
-        PreviewCommand::Logs { .. } => session_output(name, service.session_logs(identity)?, true),
+    }
+}
+
+fn run_session_command(
+    name: &'static str,
+    session_id: &str,
+    global: &GlobalArgs,
+) -> Result<Output, Failure> {
+    if global.remote.is_some()
+        || match &global.repo {
+            Some(path) => path.canonicalize().is_err(),
+            None => std::env::current_dir().is_err(),
+        }
+    {
+        return unavailable_for(name, PreviewUnavailable::Repository);
+    }
+    let directory = match crate::data_dir::app_data_dir() {
+        Ok(directory) => directory,
+        Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
+    };
+    let store = match store::open_peer_sql_store(&directory) {
+        Ok(store) => Arc::new(store),
+        Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
+    };
+    let record = match store.get_durable_preview_session_by_id(session_id.to_owned()) {
+        Ok(Some(record)) => record,
+        Ok(None) => return unavailable_for(name, PreviewUnavailable::Session),
+        Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
+    };
+    if selected_repository(global, &record.session.identity).is_none() {
+        return unavailable_for(name, PreviewUnavailable::Repository);
+    }
+    let service = PreviewService::peer(store);
+    if name == STOP {
+        session_output(name, service.stop_by_session_id(session_id)?, false)
+    } else {
+        session_output(name, service.session_logs(record.session.identity)?, true)
     }
 }
 

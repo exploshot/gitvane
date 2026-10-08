@@ -21,6 +21,21 @@ const KERNEL_BYTES: &[u8] = b"kernel image";
 const BASE_BYTES: &[u8] = b"base";
 const SCRATCH_BYTES: &[u8] = b"scratch";
 const PREVIEW_TEST_SCRATCH_BYTES: u64 = 4096;
+const OVERSIZED_PROCESS_IDENTITY_BYTES: usize = 1024;
+
+#[test]
+fn preview_owner_identity_proves_live_process_and_rejects_stale_boot() {
+    let current = agents::current_process_identity_json().expect("current identity");
+    assert!(agents::process_identity_live_json(&current).expect("live owner"));
+    let mut stale: serde_json::Value = serde_json::from_str(&current).expect("identity JSON");
+    stale["boot_id"] = serde_json::json!("previous-boot");
+    let stale = serde_json::to_string(&stale).expect("stale identity");
+    assert!(!agents::process_identity_live_json(&stale).expect("stale owner"));
+    assert!(agents::process_identity_live_json("invalid").is_err());
+    assert!(
+        agents::process_identity_live_json(&"x".repeat(OVERSIZED_PROCESS_IDENTITY_BYTES)).is_err()
+    );
+}
 
 fn arch() -> GuestArchitecture {
     #[cfg(target_arch = "aarch64")]

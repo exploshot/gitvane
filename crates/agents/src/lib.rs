@@ -32,8 +32,8 @@ pub use process::{
     WORKER_PROCESS_DRAIN_OPERATION, WORKER_PROCESS_INPUT_OPERATION,
     WORKER_PROCESS_OUTPUT_OPERATION, WORKER_PROCESS_RUNTIME_OPERATION,
     WORKER_PROCESS_SIGNAL_OPERATION, WORKER_PROCESS_WAIT_OPERATION, WorkerOutputReceiver,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, start_owned_contained_worker,
-    start_owned_process,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, current_process_identity_json,
+    process_identity_live_json, start_owned_contained_worker, start_owned_process,
 };
 mod vendor_auth_probe;
 pub use vendor_auth_probe::vendor_auth_probe;

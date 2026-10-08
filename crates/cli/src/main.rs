@@ -50,6 +50,34 @@ async fn run() -> Result<ExitCode, Error> {
     cli.global.interactive_credentials =
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     let json = cli.global.json;
+    if let commands::Command::Preview {
+        command: commands::preview::PreviewCommand::Start { identity },
+    } = &cli.command
+    {
+        let result = commands::preview::run_foreground_start(identity, &cli.global, |output| {
+            if json {
+                write_output(std::io::stdout().lock(), &json_line(&Reply::from_output(&output))?)?;
+            } else {
+                write_output(
+                    std::io::stdout().lock(),
+                    gitvane_cli::output::terminal_safe(&output.text),
+                )?;
+            }
+            Ok(())
+        })
+        .await;
+        return match result {
+            Ok(code) => Ok(ExitCode::from(code)),
+            Err(failure) => {
+                if json {
+                    write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
+                } else {
+                    write_error(std::io::stderr().lock(), views::error(&failure.message()))?;
+                }
+                Ok(ExitCode::from(failure.exit_code()))
+            }
+        };
+    }
     if matches!(&cli.command, commands::Command::Log { limit: None, cursor: None, .. }) {
         let result = if json {
             commands::stream_log_json(cli.command, &cli.global, |output| {

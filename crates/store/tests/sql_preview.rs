@@ -131,6 +131,83 @@ fn preview_vm_ownership_is_durable_until_reconciled() {
 }
 
 #[test]
+fn preview_session_owner_id_and_bounded_logs_survive_reopen() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    let owner = "process owner".to_owned();
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), session.generation, None, owner.clone())
+            .expect("claim")
+    );
+    assert!(
+        !store
+            .claim_preview_session_owner(
+                identity.clone(),
+                session.generation,
+                None,
+                "other".to_owned()
+            )
+            .expect("fenced")
+    );
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    store
+        .record_preview_vm(
+            identity.clone(),
+            session.generation,
+            VM_SESSION_ID.to_owned(),
+            directory.path().join("share").to_str().expect("share").to_owned(),
+            directory.path().join("scratch").to_str().expect("scratch").to_owned(),
+        )
+        .expect("record VM");
+    store
+        .put_preview_logs(identity.clone(), session.generation, b"tail".to_vec(), 13)
+        .expect("logs");
+    store
+        .put_preview_logs(identity.clone(), session.generation, b"old".to_vec(), 0)
+        .expect("stale log update");
+    assert!(
+        store
+            .put_preview_logs(
+                identity.clone(),
+                session.generation,
+                vec![b'x'; store::PREVIEW_LOG_CAPACITY_BYTES + 1],
+                0,
+            )
+            .is_err()
+    );
+    drop(store);
+    let reopened = open_app_sql_store(directory.path()).expect("reopen");
+    let durable = reopened
+        .get_durable_preview_session_by_id(VM_SESSION_ID.to_owned())
+        .expect("durable")
+        .expect("session");
+    assert_eq!(durable.session.identity, identity);
+    assert_eq!(durable.session.logs, b"tail");
+    assert_eq!(durable.session.dropped_log_bytes, 13);
+    assert_eq!(durable.owner_process_identity.as_deref(), Some(owner.as_str()));
+    let vms = reopened.list_preview_recovery_vms().expect("VM ownership");
+    assert_eq!(vms.len(), 1);
+    assert_eq!(vms[0].owner_process_identity.as_deref(), Some(owner.as_str()));
+}
+
+#[test]
 fn scoped_proposals_remain_distinct_for_each_worktree_context() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");

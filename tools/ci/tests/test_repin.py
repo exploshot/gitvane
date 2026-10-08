@@ -66,6 +66,19 @@ async fn nested() {}
             self.assertEqual(repin.source_tests(source, set()), [])
             self.assertEqual(repin.source_tests(source, {'extra'}), ['conditional', 'nested'])
 
+    def test_debug_assertions_tests_count_in_the_debug_test_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'tests.rs'
+            source.write_text('''
+#[cfg(debug_assertions)]
+#[test]
+fn debug_only() {}
+#[cfg(not(debug_assertions))]
+#[test]
+fn release_only() {}
+''')
+            self.assertEqual(repin.source_tests(source, set()), ['debug_only'])
+
     def test_test_function_visibility_is_parsed_before_fn(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'tests.rs'

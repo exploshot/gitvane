@@ -118,6 +118,8 @@ def cfg_value(items, feature):
         return True
     if items == ['unix']:
         return True
+    if items == ['debug_assertions']:
+        return True
     if items == ['windows']:
         return False
     if items[:2] == ['target_os', '='] and len(items) == 3:

@@ -11,8 +11,12 @@ const MIN_FIXTURE_DTOS = 1
 const PERSON = '(?:author|contributor|person)'
 const METRIC = '(?:rank|score|productivity|activity|stat|contribution|count|churn|commit|leaderboard|metric|chart|aggregate|summary|total)'
 const PERSON_METRIC = new RegExp(`${PERSON}.*${METRIC}|${METRIC}.*${PERSON}`, 'i')
+const METRIC_FIELD = new RegExp(METRIC, 'i')
 const PERSON_FIELD = new RegExp(PERSON, 'i')
 const PERSON_FILTER = new RegExp(`^(?=.*${PERSON}).*filters?$`, 'i')
+const AUTHOR_SELECTION_FIELD = /(?:^|\.)(?:(?:selected_)?(?:authors?|contributors?|persons?)|(?:author|contributor|person)(?:_activity)?_filter)$/i
+const AUTHOR_IDENTITY_TYPES = new Set(['String', 'str', 'Signature', 'AuthorIdentity', 'ContributorIdentity', 'PersonIdentity', 'AuthorId', 'ContributorId', 'PersonId'])
+const AUTHOR_SELECTION_WRAPPERS = new Set(['Option', 'Vec', 'BTreeSet', 'HashSet'])
 const COLLECTION_TYPES = new Set(['Vec', 'BTreeMap', 'HashMap', 'IndexMap', 'BTreeSet', 'HashSet'])
 const SYNTAX_CASES: Array<[string, string, string[]]> = [
   ['private named fields', 'pub struct Report { scores: Vec<AuthorScore> }', ['Report.scores']],
@@ -167,9 +171,13 @@ function authorRankedAggregates(dtos: Dto[]): string[] {
       const typeTokens = flattenTokens(field.type)
       const collection = typeTokens.some(token => COLLECTION_TYPES.has(token))
       const type = typeTokens.join('')
-      const filter = filterDto || PERSON_FILTER.test(field.name)
-      if (PERSON_METRIC.test(type) || (!filter && (PERSON_METRIC.test(`${name}.${field.name}`)
-        || (collection && (PERSON_FIELD.test(field.name) || PERSON_FIELD.test(type)))))) {
+      const selection = AUTHOR_SELECTION_FIELD.test(field.name)
+        && typeTokens.some(token => AUTHOR_IDENTITY_TYPES.has(token))
+        && typeTokens.every(token => AUTHOR_IDENTITY_TYPES.has(token) || AUTHOR_SELECTION_WRAPPERS.has(token))
+      if (PERSON_METRIC.test(type)
+        || (!selection && (PERSON_METRIC.test(field.name)
+          || (PERSON_FIELD.test(name) && METRIC_FIELD.test(field.name))
+          || (collection && (PERSON_FIELD.test(field.name) || PERSON_FIELD.test(type)))))) {
         rejected.push(`${name}.${field.name}`)
       }
     }
@@ -249,6 +257,20 @@ pub enum RepositoryInsights {
     const rejected = authorRankedAggregates(dtos)
     expect(rejected.length).toBeGreaterThan(0)
     expect(rejected).toEqual(['RepositoryInsightsQuery.author_filter'])
+  })
+
+  it('allows commit insight author signatures', () => {
+    const dtos = publicDtos('pub struct CommitInsight { pub author: Signature }')
+    expect(dtos.length).toBeGreaterThanOrEqual(MIN_FIXTURE_DTOS)
+    expect(authorRankedAggregates(dtos)).toEqual([])
+  })
+
+  it('rejects per-author counts in filter DTOs', () => {
+    const dtos = publicDtos('pub struct AuthorFilter { pub by_author: BTreeMap<String, u64>, pub authors: BTreeMap<String, u64> }')
+    expect(dtos.length).toBeGreaterThanOrEqual(MIN_FIXTURE_DTOS)
+    const rejected = authorRankedAggregates(dtos)
+    expect(rejected.length).toBeGreaterThan(0)
+    expect(rejected).toEqual(['AuthorFilter.by_author', 'AuthorFilter.authors'])
   })
 
   it.each(SYNTAX_CASES)('scans %s', (_, source, expected) => {

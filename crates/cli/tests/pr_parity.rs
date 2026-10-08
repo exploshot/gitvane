@@ -1,11 +1,10 @@
 use crate::common;
 
 use clap::{Parser, ValueEnum};
+use gitvane_cli::Cli;
 use gitvane_cli::commands::pr::{
-    PrCommand, PrStateArg, browse_command_with_source, browse_with_source,
-    open_browser_url_with_launcher, start_command_with_source, start_with_source,
+    PrCommand, PrStateArg, browse_with_source, open_browser_url_with_launcher, start_with_source,
 };
-use gitvane_cli::{Cli, Command, Reply};
 use gitvane_core::provider_commands::{
     ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
 };
@@ -13,6 +12,15 @@ use gitvane_core::repository_provider_links::{
     PullRequestStartSource, RemoteBranchReviewProviderTarget, RemoteBranchReviewSnapshot,
     RemoteBranchReviewSnapshotOutcome, RemoteBranchReviewSource, ReviewFuture,
 };
+use openssl::asn1::Asn1Time;
+use openssl::bn::BigNum;
+use openssl::ec::{EcGroup, EcKey};
+use openssl::hash::MessageDigest;
+use openssl::nid::Nid;
+use openssl::pkey::PKey;
+use openssl::ssl::{SslAcceptor, SslMethod};
+use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
+use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::dto::{BranchAnchor, ChangeRequest, ChangeRequestState};
 use providers::contract::identity::{
@@ -35,10 +43,13 @@ use shared_types::{
     ResolveRemoteBranchReviewResolution,
 };
 use std::future::Future;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use store::{PullRequestObservation, PullRequestPage, PullRequestState, PullRequestSyncScope};
 
@@ -54,6 +65,17 @@ const LAUNCHER_WAIT: Duration = Duration::from_secs(5);
 const LAUNCHER_POLL: Duration = Duration::from_millis(10);
 const LONG_LAUNCHER_RUN: u64 = 5;
 const MAX_LAUNCH_TIME: Duration = Duration::from_secs(2);
+const FIXTURE_TOKEN_ENV: &str = "GV_PR_FIXTURE_TOKEN";
+const FIXTURE_TOKEN: &str = "fixture-token";
+const FIXTURE_SERVER_WAIT: Duration = Duration::from_secs(10);
+const FIXTURE_SERVER_POLL: Duration = Duration::from_millis(10);
+const FIXTURE_REQUEST_BYTES: usize = 16_384;
+const FIXTURE_CERTIFICATE_SERIAL: u32 = 1622;
+const FIXTURE_NO_PROXY: &str = "localhost,127.0.0.1";
+const EXPECTED_BROWSE_REQUESTS: usize = 3;
+const EXPECTED_START_REQUESTS: usize = 2;
+const FIXTURE_CERTIFICATE_VERSION: i32 = 2;
+const FIXTURE_CERTIFICATE_VALID_DAYS: u32 = 1;
 
 fn unused<'a, T>() -> ProviderFuture<'a, T> {
     Box::pin(async { Err(Error::Validation { reason: "unused operation".to_owned() }) })
@@ -373,6 +395,217 @@ fn browser_launcher(directory: &Path) -> (std::path::PathBuf, std::path::PathBuf
     (launcher, capture)
 }
 
+fn provider_certificate() -> (SslAcceptor, String) {
+    let key = PKey::from_ec_key(
+        EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).expect("curve"))
+            .expect("key"),
+    )
+    .expect("private key");
+    let mut name = X509NameBuilder::new().expect("certificate name");
+    name.append_entry_by_text("CN", "localhost").expect("common name");
+    let name = name.build();
+    let mut certificate = X509::builder().expect("certificate");
+    certificate.set_version(FIXTURE_CERTIFICATE_VERSION).expect("certificate version");
+    certificate
+        .set_serial_number(
+            &BigNum::from_u32(FIXTURE_CERTIFICATE_SERIAL)
+                .expect("serial")
+                .to_asn1_integer()
+                .expect("ASN.1 serial"),
+        )
+        .expect("certificate serial");
+    certificate.set_subject_name(&name).expect("subject");
+    certificate.set_issuer_name(&name).expect("issuer");
+    certificate.set_pubkey(&key).expect("public key");
+    certificate
+        .set_not_before(&Asn1Time::days_from_now(0).expect("valid from"))
+        .expect("certificate start");
+    certificate
+        .set_not_after(&Asn1Time::days_from_now(FIXTURE_CERTIFICATE_VALID_DAYS).expect("valid to"))
+        .expect("certificate expiry");
+    certificate
+        .append_extension(BasicConstraints::new().critical().ca().build().expect("CA"))
+        .expect("CA extension");
+    certificate
+        .append_extension(
+            SubjectAlternativeName::new()
+                .dns("localhost")
+                .build(&certificate.x509v3_context(None, None))
+                .expect("subject alternative name"),
+        )
+        .expect("subject alternative name extension");
+    certificate.sign(&key, MessageDigest::sha256()).expect("signature");
+    let certificate = certificate.build();
+    let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls_server()).expect("TLS");
+    acceptor.set_certificate(&certificate).expect("TLS certificate");
+    acceptor.set_private_key(&key).expect("TLS key");
+    acceptor.check_private_key().expect("matching TLS key");
+    (acceptor.build(), String::from_utf8(certificate.to_pem().expect("PEM")).expect("PEM UTF-8"))
+}
+
+fn provider_response(path: &str) -> Value {
+    match path {
+        "/user" => serde_json::json!({ "id": 1 }),
+        "/repos/owner/repo" => serde_json::json!({
+            "id": 42,
+            "full_name": "owner/repo",
+            "default_branch": "main",
+            "fork": false,
+            "html_url": "https://github.com/owner/repo"
+        }),
+        "/repositories/42/pulls/17" => serde_json::json!({
+            "id": 17,
+            "number": 17,
+            "title": "fixture pull request",
+            "body": "",
+            "state": "open",
+            "head": { "ref": "topic", "sha": START_OID, "repo": { "id": 42, "full_name": "owner/repo" } },
+            "base": { "ref": "main", "sha": START_OID, "repo": { "id": 42, "full_name": "owner/repo" } },
+            "user": { "login": "tester" },
+            "html_url": "https://github.com/owner/repo/pull/17",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z"
+        }),
+        other => panic!("unexpected provider request: {other}"),
+    }
+}
+
+struct ProviderFixture {
+    origin: String,
+    trusted_root: String,
+    stop: mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<Vec<String>>,
+}
+
+impl ProviderFixture {
+    fn start() -> Self {
+        let (acceptor, trusted_root) = provider_certificate();
+        let listener = TcpListener::bind("127.0.0.1:0").expect("provider listener");
+        listener.set_nonblocking(true).expect("nonblocking listener");
+        let origin =
+            format!("https://localhost:{}", listener.local_addr().expect("address").port());
+        let (stop, stopped) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let deadline = Instant::now() + FIXTURE_SERVER_WAIT;
+            let mut requests = Vec::new();
+            while matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let mut stream = acceptor.accept(stream).expect("provider TLS");
+                        let mut header = Vec::new();
+                        while !header.ends_with(b"\r\n\r\n") {
+                            assert!(header.len() < FIXTURE_REQUEST_BYTES);
+                            let mut byte = [0_u8];
+                            stream.read_exact(&mut byte).expect("provider request");
+                            header.push(byte[0]);
+                        }
+                        let request = String::from_utf8(header).expect("request UTF-8");
+                        assert!(request.contains(&format!("Bearer {FIXTURE_TOKEN}")));
+                        let path = request
+                            .lines()
+                            .next()
+                            .expect("request line")
+                            .split_whitespace()
+                            .nth(1)
+                            .expect("request path")
+                            .to_owned();
+                        let body = provider_response(&path).to_string();
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        stream.write_all(response.as_bytes()).expect("provider response");
+                        requests.push(path);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "provider fixture timed out");
+                        std::thread::sleep(FIXTURE_SERVER_POLL);
+                    }
+                    Err(error) => panic!("provider listener failed: {error}"),
+                }
+            }
+            requests
+        });
+        Self { origin, trusted_root, stop, thread }
+    }
+
+    fn finish(self) -> Vec<String> {
+        self.stop.send(()).expect("stop provider fixture");
+        self.thread.join().expect("provider fixture")
+    }
+}
+
+fn register_provider_fixture(sql: &store::SqlStore, fixture: &ProviderFixture) -> String {
+    let connection_id = format!("github|{}|1", fixture.origin);
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: connection_id.clone(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "tester".to_owned(),
+            api_origin: fixture.origin.clone(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: Some(fixture.trusted_root.clone()),
+        oauth: None,
+    };
+    store::put_provider_profile(sql, &profile).expect("provider profile");
+    let scope = gitvane_core::provider_commands::profile_scope(&profile).expect("provider scope");
+    let reference = providers::contract::credential_owner::CredentialOwner::for_api(&scope)
+        .reference()
+        .expect("credential reference");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let registered = runtime
+        .block_on(sql.register_pull_request_cache(store::PullRequestCacheRegistration {
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").expect("host"),
+            origin: "https://github.com:443".to_owned(),
+            remote_account_id: "1".to_owned(),
+            credential_reference:
+                store::CredentialReference::parse(&reference).expect("credential reference"),
+            login: Some("tester".to_owned()),
+            remote_repository_id: "42".to_owned(),
+            display_name: "owner/repo".to_owned(),
+            full_path: "owner/repo".to_owned(),
+        }))
+        .expect("cached provider repository");
+    assert_eq!(registered.repository.remote_repository_id, "42");
+    connection_id
+}
+
+fn executable_browser_launcher(directory: &Path) -> std::path::PathBuf {
+    let (launcher, capture) = browser_launcher(directory);
+    let system_name = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::os::unix::fs::symlink(launcher, directory.join(system_name)).expect("system launcher");
+    capture
+}
+
+fn controlled_json_command(data_dir: &Path, args: &[&str], launcher_dir: &Path) -> (i32, Value) {
+    let mut paths = vec![launcher_dir.to_path_buf()];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").expect("PATH")));
+    let path = std::env::join_paths(paths).expect("launcher PATH");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(args)
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", data_dir)
+        .env(FIXTURE_TOKEN_ENV, FIXTURE_TOKEN)
+        .env("PATH", path)
+        .env("NO_PROXY", FIXTURE_NO_PROXY)
+        .env("no_proxy", FIXTURE_NO_PROXY)
+        .output()
+        .expect("gv output");
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (
+        output.status.code().expect("gv exit code"),
+        serde_json::from_slice(&output.stdout).expect("gv JSON reply"),
+    )
+}
+
 fn profile() -> ProviderProfile {
     ProviderProfile {
         account: ProviderAccount {
@@ -577,61 +810,90 @@ fn browser_launcher_receives_core_generated_url_and_reports_spawn_failure() {
     assert_eq!(failure.code(), "ipc");
 }
 
-#[tokio::test]
-async fn pr_browse_cli_success_dispatches_to_provider_and_browser() {
-    let cli = Cli::try_parse_from(["gv", "pr", "browse", CONNECTION_ID, "42", "17", "--json"])
-        .expect("browse command parses");
-    let Command::Pr { command } = cli.command else {
-        panic!("expected PR command");
-    };
-    assert!(command.detached());
+#[test]
+fn gv_pr_browse_success_dispatches_to_provider_and_browser() {
+    let provider = ProviderFixture::start();
     let directory = tempfile::tempdir().expect("directory");
-    let (launcher, capture) = browser_launcher(directory.path());
-    let source = browse_source(BROWSE_NUMBER, true);
-    let output = browse_command_with_source(command, &source, |url| {
-        open_browser_url_with_launcher(url, launcher.to_str().expect("launcher path"))
-    })
-    .await
-    .expect("browse succeeds");
-    let reply: Value =
-        serde_json::from_str(&Reply::from_output(&output).to_json().expect("JSON")).expect("reply");
+    let data_dir = directory.path().join("app-data");
+    let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
+    let connection_id = register_provider_fixture(&sql, &provider);
+    drop(sql);
+    let capture = executable_browser_launcher(directory.path());
+    let (exit, reply) = controlled_json_command(
+        &data_dir,
+        &["pr", "browse", &connection_id, "42", "17", "--token-env", FIXTURE_TOKEN_ENV],
+        directory.path(),
+    );
+    let requests = provider.finish();
+    assert_eq!(exit, 0, "{reply}");
     assert_eq!(reply["command"], "pr.browse");
     assert_eq!(reply["result"], true);
     assert_captured_url(&capture, "https://github.com/owner/repo/pull/17");
+    assert_eq!(requests.len(), EXPECTED_BROWSE_REQUESTS);
+    assert_eq!(
+        requests,
+        vec![
+            "/user".to_owned(),
+            "/repos/owner/repo".to_owned(),
+            "/repositories/42/pulls/17".to_owned()
+        ]
+    );
 }
 
-#[tokio::test]
-async fn pr_start_cli_success_dispatches_to_provider_and_browser() {
-    let cli = Cli::try_parse_from([
-        "gv",
-        "pr",
-        "start",
-        "--remote-ref-name",
-        REMOTE_REF,
-        "--expected-oid",
-        START_OID,
-        "--json",
-    ])
-    .expect("start command parses");
-    let Command::Pr { command } = cli.command else {
-        panic!("expected PR command");
-    };
-    assert!(!command.detached());
-    let directory = tempfile::tempdir().expect("directory");
-    let (launcher, capture) = browser_launcher(directory.path());
-    let source = StartSource { snapshots: AtomicUsize::new(0), connected: true };
-    let output =
-        start_command_with_source(command, Path::new("/repositories/project"), &source, |url| {
-            open_browser_url_with_launcher(url, launcher.to_str().expect("launcher path"))
-        })
-        .await
-        .expect("start succeeds");
-    let reply: Value =
-        serde_json::from_str(&Reply::from_output(&output).to_json().expect("JSON")).expect("reply");
+#[test]
+fn gv_pr_start_success_dispatches_to_provider_and_browser() {
+    let provider = ProviderFixture::start();
+    let repository = common::repository();
+    repository.repo.remote("origin", REMOTE_URL).expect("origin remote");
+    repository
+        .repo
+        .reference(REMOTE_REF, repository.head, true, "fixture")
+        .expect("remote tracking ref");
+    let data_dir = repository.temp.path().join("app-data");
+    let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
+    register_provider_fixture(&sql, &provider);
+    drop(sql);
+    let capture = executable_browser_launcher(repository.temp.path());
+    let oid = repository.head.to_string();
+    let repo_path = repository.path.to_str().expect("repository path");
+    let (exit, reply) = controlled_json_command(
+        &data_dir,
+        &[
+            "pr",
+            "start",
+            "--remote-ref-name",
+            REMOTE_REF,
+            "--expected-oid",
+            &oid,
+            "--token-env",
+            FIXTURE_TOKEN_ENV,
+            "--repo",
+            repo_path,
+        ],
+        repository.temp.path(),
+    );
+    let requests = provider.finish();
+    assert_eq!(exit, 0, "{reply}");
     assert_eq!(reply["command"], "pr.start");
     assert_eq!(reply["result"], true);
-    assert_eq!(source.snapshots.load(Ordering::SeqCst), 2);
-    assert_captured_url(&capture, START_URL);
+    assert_captured_url(&capture, &format!("{START_URL}?expand=1"));
+    assert_eq!(requests.len(), EXPECTED_START_REQUESTS);
+    assert_eq!(requests, vec!["/user".to_owned(), "/repos/owner/repo".to_owned()]);
+}
+
+#[test]
+fn browser_launcher_reports_immediate_nonzero_exit() {
+    let directory = tempfile::tempdir().expect("directory");
+    let launcher = directory.path().join("browser");
+    std::fs::write(&launcher, "#!/bin/sh\nexit 37\n").expect("launcher");
+    use std::os::unix::fs::PermissionsExt;
+    let mut permissions = std::fs::metadata(&launcher).expect("launcher metadata").permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&launcher, permissions).expect("launcher executable");
+    let failure =
+        open_browser_url_with_launcher(START_URL, launcher.to_str().expect("launcher path"))
+            .expect_err("failed browser handler");
+    assert_eq!(failure.code(), "ipc");
 }
 
 #[test]

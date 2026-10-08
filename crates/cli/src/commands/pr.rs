@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use clap::Subcommand;
 use gitvane_core::cli_provider::{LinkedAccount, resolve_linked_account};
@@ -12,6 +13,11 @@ use gitvane_core::saved_pr_views::{
     preview_saved_pr_view_matches_impl, reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
 use providers::contract::time::SystemClock;
+use providers::contract::{
+    auth::{ApiCredentialStore, ApiToken, OsApiCredentialStore},
+    identity::AccountScope,
+};
+use providers::oauth::secret::OsOAuthCredentialStore;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::pr_query::{PrQuery, PrQueryState};
@@ -51,6 +57,8 @@ const BROWSER_OPEN_FAILED: &str = "could not open the pull request in your brows
 const BROWSE_COMPLETE: &str = "pull request opened in browser\n";
 const START_COMPLETE: &str = "pull request start page opened in browser\n";
 const BROWSER_COMMAND_MISMATCH: &str = "pull request browser command did not match its handler";
+const BROWSER_STARTUP_WINDOW: Duration = Duration::from_millis(500);
+const BROWSER_STARTUP_POLL: Duration = Duration::from_millis(10);
 #[cfg(target_os = "macos")]
 const BROWSER_LAUNCHER: &str = "open";
 #[cfg(not(target_os = "macos"))]
@@ -92,6 +100,8 @@ pub enum PrCommand {
         remote_id: String,
         #[arg(help = "Pull request number")]
         number: u64,
+        #[command(flatten)]
+        token: TokenArgs,
     },
     #[command(about = SYNC_ABOUT)]
     Sync {
@@ -126,6 +136,8 @@ pub enum PrCommand {
         remote_ref_name: String,
         #[arg(long, value_parser = crate::parse_text, help = "Commit expected at the remote ref")]
         expected_oid: String,
+        #[command(flatten)]
+        token: TokenArgs,
     },
 }
 
@@ -376,6 +388,64 @@ fn provider_service(
     Ok(gitvane_core::provider_service::ProviderService::new(Arc::clone(sql), Arc::clone(sql))?)
 }
 
+struct ScopedCredentialStore {
+    scope_id: String,
+    profile: shared_types::provider::ProviderProfile,
+    token: TokenArgs,
+}
+
+impl ApiCredentialStore for ScopedCredentialStore {
+    fn load(&self, scope: &AccountScope) -> Result<ApiToken, Error> {
+        if scope.id() != self.scope_id {
+            return OsApiCredentialStore.load(scope);
+        }
+        match self.token.provider_token(&self.profile) {
+            Ok(Some(token)) => Ok(token),
+            Ok(None) => Err(Error::MissingCredential {
+                host: scope.instance().web_origin().host().to_owned(),
+                username: None,
+            }),
+            Err(Failure::Local(error)) => Err(error),
+            Err(failure) => Err(Error::Ipc { detail: failure.message() }),
+        }
+    }
+
+    fn save(&self, scope: &AccountScope, token: &ApiToken) -> Result<(), Error> {
+        OsApiCredentialStore.save(scope, token)
+    }
+
+    fn disconnect(&self, scope: &AccountScope) -> Result<(), Error> {
+        OsApiCredentialStore.disconnect(scope)
+    }
+}
+
+fn provider_service_with_token(
+    sql: &Arc<store::SqlStore>,
+    token: &TokenArgs,
+    connection_id: &str,
+) -> Result<gitvane_core::provider_service::ProviderService, Failure> {
+    if !token.selected() {
+        return provider_service(sql);
+    }
+    let profile = store::list_provider_profiles(sql)?
+        .profiles
+        .into_iter()
+        .find(|profile| profile.account.connection_id == connection_id)
+        .ok_or_else(|| Error::Validation {
+            reason: gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned(),
+        })?;
+    Ok(gitvane_core::provider_service::ProviderService::with_stores(
+        Arc::clone(sql),
+        Arc::clone(sql),
+        Arc::new(ScopedCredentialStore {
+            scope_id: connection_id.to_owned(),
+            profile,
+            token: token.clone(),
+        }),
+        Arc::new(OsOAuthCredentialStore),
+    )?)
+}
+
 struct SelectedRepository {
     path: PathBuf,
     common: PathBuf,
@@ -476,7 +546,12 @@ pub async fn run_global(
     let sql = sql_store()?;
     match command {
         browse @ PrCommand::Browse { .. } => {
-            let service = provider_service(&sql)?;
+            let PrCommand::Browse { connection_id, token, .. } = &browse else {
+                return Err(
+                    Error::Validation { reason: BROWSER_COMMAND_MISMATCH.to_owned() }.into()
+                );
+            };
+            let service = provider_service_with_token(&sql, token, connection_id)?;
             service.restore().await?;
             browse_command_with_source(browse, &service, open_browser_url).await
         }
@@ -743,7 +818,17 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             Output::new("pr.start-check", &true, "pull request can be started\n".to_owned())
         }
         start @ PrCommand::Start { .. } => {
-            let service = provider_service(&sql)?;
+            let PrCommand::Start { token, .. } = &start else {
+                return Err(
+                    Error::Validation { reason: BROWSER_COMMAND_MISMATCH.to_owned() }.into()
+                );
+            };
+            let service = if token.selected() {
+                let linked = linked_account(&sql, local).await?;
+                provider_service_with_token(&sql, token, &linked.profile.account.connection_id)?
+            } else {
+                provider_service(&sql)?
+            };
             service.restore().await?;
             let admission = local.admission()?;
             let source = gitvane_core::repository_provider_links::LocalRemoteBranchReviewSource {
@@ -764,14 +849,28 @@ fn open_browser_url(url: &str) -> Result<(), Failure> {
 }
 
 pub fn open_browser_url_with_launcher(url: &str, launcher: &str) -> Result<(), Failure> {
-    std::process::Command::new(launcher)
+    let mut child = std::process::Command::new(launcher)
         .arg(url)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map(|_| ())
-        .map_err(|_| Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() }.into())
+        .map_err(|_| Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() })?;
+    let deadline = Instant::now() + BROWSER_STARTUP_WINDOW;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) | Err(_) => {
+                return Err(Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() }.into());
+            }
+            Ok(None) => {
+                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    return Ok(());
+                };
+                std::thread::sleep(remaining.min(BROWSER_STARTUP_POLL));
+            }
+        }
+    }
 }
 
 pub async fn browse_command_with_source<S, F>(
@@ -783,7 +882,7 @@ where
     S: gitvane_core::provider_commands::ProviderCommandSource,
     F: FnOnce(&str) -> Result<(), Failure>,
 {
-    let PrCommand::Browse { connection_id, remote_id, number } = command else {
+    let PrCommand::Browse { connection_id, remote_id, number, .. } = command else {
         return Err(Error::Validation { reason: BROWSER_COMMAND_MISMATCH.to_owned() }.into());
     };
     browse_with_source(source, connection_id, remote_id, number, open).await
@@ -800,7 +899,7 @@ where
         + gitvane_core::repository_provider_links::RemoteBranchReviewSource<Error>,
     F: FnOnce(&str) -> Result<(), Failure>,
 {
-    let PrCommand::Start { remote_ref_name, expected_oid } = command else {
+    let PrCommand::Start { remote_ref_name, expected_oid, .. } = command else {
         return Err(Error::Validation { reason: BROWSER_COMMAND_MISMATCH.to_owned() }.into());
     };
     start_with_source(source, branch_request_path(repo_path, remote_ref_name, expected_oid)?, open)

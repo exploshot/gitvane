@@ -41,6 +41,7 @@ daemon-binding = { path = "../daemon-binding", features = ["test-support"] }
 diesel = { workspace = true }
 flate2 = { workspace = true }
 git2 = { workspace = true }
+openssl = { workspace = true }
 reqwest = { workspace = true }
 rustix = { workspace = true, features = ["fs"] }
 sha2 = { workspace = true }

@@ -62,6 +62,8 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertEqual(set(derived), set(release_only) | set(profile_split_names))
         for name, body in derived.items():
             self.assertIn('this.probedReleaseCargoJobs(source)', body, name)
+            self.assertNotIn('DAEMON_TEST_PROFILE', body, name)
+            self.assertNotIn('release-test', body, name)
             remainder = body.replace(profile_split, '') if name in profile_split_names else body
             self.assertNotIn('probedCargoJobs', remainder, name)
         for name in profile_split_names:
@@ -91,8 +93,8 @@ class ResourceSizingWiringTests(unittest.TestCase):
             self.assertIn('this.probedReleaseCargoJobs(source)', body, name)
         self.assertGreaterEqual(population, len(build_functions))
         self.assertNotIn('daemonBundle', source)
-        self.assertNotIn('release-test', source)
-        self.assertNotIn('release-test', (ROOT / 'Cargo.toml').read_text())
+        self.assertEqual(source.count('DAEMON_TEST_PROFILE'), 3)
+        self.assertIn('[profile.release-test]', (ROOT / 'Cargo.toml').read_text())
 
     def test_cargo_containers_install_the_pinned_toolchain_before_the_source_mount(self):
         source = SOURCE.read_text()

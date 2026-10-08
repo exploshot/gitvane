@@ -2,7 +2,7 @@ import { Container, Directory, File, Secret, type Platform, argument, dag, func,
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { guestImage } from './guest_image.js'
 import { sidecarBundle } from './sidecar_bundle.js'
-import { AUTO_SIZING, sizeGate, sizeReleaseBuild, type EngineCapacity } from './resource-sizing.js'
+import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, type EngineCapacity } from './resource-sizing.js'
 import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { verifyLanes } from './verify-lanes.js'
 
@@ -161,6 +161,7 @@ const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_CACHE = 'rust-1.98-release'
 const DAEMON_LINT_CACHE = 'rust-1.98-clippy'
 const DAEMON_TEST_CACHE = 'rust-1.98-test'
+const DAEMON_TEST_PROFILE = 'release-test'
 const REMOTE_LIVE_PACKAGE = 'providers-remote'
 const MICROVM_MEASUREMENT_PACKAGE = 'agents'
 const MICROVM_MEASUREMENT_TEST = 'agents_integration'
@@ -378,15 +379,15 @@ export class Ci {
   }
 
   private daemonArtifactTestArguments(name: string, target: string): string[] {
-    return [...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', name, '--target', target, '--test', DAEMON_ARTIFACT_TEST, '--no-fail-fast']
+    return [...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--profile', DAEMON_TEST_PROFILE, '-p', name, '--target', target, '--test', DAEMON_ARTIFACT_TEST, '--no-fail-fast']
   }
 
   @func()
   async muslDaemonTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
     const target = await this.nativeMuslTarget()
-    const jobs = await this.probedCargoJobs(source, cargoJobs)
+    const jobs = sizeOptimizedTestJobs(await this.probedCargoJobs(source, cargoJobs))
     return this.withLaneRunId(this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`, jobs), runId)
-      .withExec([...LANE_POPULATION, LANE_POPULATION_PLATFORM, target, MUSL_POPULATION_SOURCES.join(POPULATION_SOURCE_SEPARATOR), '--locked', '-p', DAEMON_PACKAGE, '--target', target, ...MUSL_DAEMON_TESTS.flatMap(name => ['--test', name]), '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_PLATFORM, target, MUSL_POPULATION_SOURCES.join(POPULATION_SOURCE_SEPARATOR), '--locked', '--profile', DAEMON_TEST_PROFILE, '-p', DAEMON_PACKAGE, '--target', target, ...MUSL_DAEMON_TESTS.flatMap(name => ['--test', name]), '--no-fail-fast'])
       .withExec(this.daemonArtifactTestArguments(DAEMON_ARTIFACT_SHARED_TYPES, target))
       .withExec(this.daemonArtifactTestArguments(DAEMON_ARTIFACT_REMOTE, target))
       .stdout()

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { sizeGate, sizeReleaseBuild } from '../src/resource-sizing.ts'
+import { sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild } from '../src/resource-sizing.ts'
 import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
 
 const GIB = 1024 ** 3
@@ -131,4 +131,14 @@ test('release LTO sizing rejects impossible capacity and invalid overrides', () 
   }
   assert.ok(rejected > 0)
   assert.equal(rejected, invalid.length)
+})
+
+test('optimized test jobs halve the gate jobs, floor at one and reject invalid input', () => {
+  const cases = [[1, 1], [2, 1], [3, 1], [4, 2], [7, 3], [14, 7], [31, 15]]
+  const results = cases.map(([jobs]) => sizeOptimizedTestJobs(jobs))
+  assert.ok(results.length > 0)
+  assert.deepEqual(results, cases.map(([, expected]) => expected))
+  for (const jobs of [0, -1, 1.5, Number.NaN]) assert.throws(() => sizeOptimizedTestJobs(jobs))
+  const measured = { cpu_count: 10, memory_bytes: 12528381952 }
+  assert.ok(sizeOptimizedTestJobs(sizeGate(measured).cargoJobs) < sizeGate(measured).cargoJobs)
 })

@@ -110,11 +110,15 @@ export function isStackList(value: unknown): value is Stack[] {
 
 export interface StackListingPayload {
   stacks: Stack[]
+  candidates: { stack: Stack; overlappingStackIds: string[] }[]
   rejected: { branchNames: string[]; reason: string }[]
 }
 
 export function isStackListingPayload(value: unknown): value is StackListingPayload {
-  return record(value) && isStackList(value.stacks) && Array.isArray(value.rejected) &&
+  return record(value) && isStackList(value.stacks) && Array.isArray(value.candidates) &&
+    value.candidates.every((candidate) => record(candidate) && isStack(candidate.stack) &&
+      Array.isArray(candidate.overlappingStackIds) && candidate.overlappingStackIds.every((id) => typeof id === 'string')) &&
+    Array.isArray(value.rejected) &&
     value.rejected.every((candidate) => record(candidate) && Array.isArray(candidate.branchNames) &&
       candidate.branchNames.every((name) => typeof name === 'string') && typeof candidate.reason === 'string')
 }

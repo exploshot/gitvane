@@ -78,6 +78,7 @@ const mockCommands = vi.hoisted(() => ({
   updateStack: vi.fn(),
   openChangeRequestInBrowser: vi.fn(),
   listStacksForRepository: vi.fn(),
+  adoptStackCandidate: vi.fn(),
   stackRevision: vi.fn(),
   previewStackRestack: vi.fn(),
   applyStackRestack: vi.fn(),
@@ -110,7 +111,7 @@ enableAutoUnmount(afterEach)
 afterEach(() => { vi.unstubAllGlobals() })
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
-const listing = (stacks: unknown[]) => ok({ stacks, rejected: [] })
+const listing = (stacks: unknown[]) => ok({ stacks, candidates: [], rejected: [] })
 const RAW_IPC_MESSAGE = 'restack preview generation 41 is stale'
 const REPARENT_REFUSAL_PREFIX = 'reparent'
 const staleRefusal = () => ({
@@ -296,6 +297,7 @@ it('shows rejected local candidates alongside a valid saved stack', async () => 
   const stack = diamondStackFixture()
   mockCommands.listStacksForRepository.mockResolvedValue(ok({
     stacks: [stack],
+    candidates: [],
     rejected: [{ branchNames: ['huge/a'], reason: 'stack exceeds the node limit' }],
   }))
 
@@ -305,6 +307,49 @@ it('shows rejected local candidates alongside a valid saved stack', async () => 
   expect(wrapper.find('[data-stack-discovery-rejected]').exists()).toBe(true)
   expect(wrapper.get('[data-stack-discovery-rejected]').text()).toContain('huge/a')
   expect(wrapper.text()).toContain(stack.id)
+})
+
+it('shows a candidate and adopts it through the stack store', async () => {
+  const stack = diamondStackFixture()
+  mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({
+    stacks: [], candidates: [{ stack, overlappingStackIds: [] }], rejected: [],
+  })).mockResolvedValueOnce(listing([stack]))
+  mockCommands.adoptStackCandidate.mockResolvedValue(ok(stack))
+  const { wrapper } = panel(liveTips([stack]))
+  await flushPromises()
+
+  expect(wrapper.find('[data-stack-candidates]').exists()).toBe(true)
+  expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
+  await wrapper.get(`[data-stack-adopt-candidate="${stack.id}"]`).trigger('click')
+  await flushPromises()
+  expect(mockCommands.adoptStackCandidate).toHaveBeenCalledWith(repoPath, stack.id, null)
+  expect(wrapper.find('[data-stack-candidates]').exists()).toBe(false)
+})
+
+it('names a saved stack overlap and adopts the candidate into it', async () => {
+  const saved = diamondStackFixture({ id: 'saved-stack' })
+  const candidate = diamondStackFixture({ id: 'discovered-stack' })
+  mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({
+    stacks: [saved], candidates: [{ stack: candidate, overlappingStackIds: [saved.id] }], rejected: [],
+  })).mockResolvedValueOnce(listing([saved]))
+  mockCommands.adoptStackCandidate.mockResolvedValue(ok(saved))
+  const { wrapper } = panel(liveTips([saved]))
+  await flushPromises()
+
+  expect(wrapper.get(`[data-stack-candidate="${candidate.id}"]`).text()).toContain(saved.id)
+  await wrapper.get(`[data-stack-adopt-candidate="${candidate.id}"]`).trigger('click')
+  await flushPromises()
+  expect(mockCommands.adoptStackCandidate).toHaveBeenCalledWith(repoPath, candidate.id, saved.id)
+})
+
+it('shows only the typed load error when the repository becomes unavailable', async () => {
+  mockCommands.listStacksForRepository.mockResolvedValue(err('repository unavailable'))
+  const { wrapper } = panel()
+  await flushPromises()
+
+  expect(wrapper.get('[data-stack-load-error]').text()).toContain('repository unavailable')
+  expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
+  expect(wrapper.find('[data-stack-candidates]').exists()).toBe(false)
 })
 
 it('shows a mapped error toast when a repository lease holder blocks recovery', async () => {

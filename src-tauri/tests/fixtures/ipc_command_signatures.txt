@@ -262,7 +262,8 @@ async prepareRemoteDeploymentConsent(target: RemoteDeploymentTarget) : Promise<R
 async grantRemoteDeploymentConsent(approvedRequest: RemoteDeploymentConsentRequest) : Promise<Result<RemoteDeploymentConsentGrant, IpcError>> {
 async revokeRemoteDeploymentConsent(target: RemoteDeploymentTarget) : Promise<Result<boolean, IpcError>> {
 async listRemoteDeploymentConsent() : Promise<Result<RemoteDeploymentConsentList, IpcError>> {
-async listStacksForRepository(repoPath: string) : Promise<Result<Stack[], IpcError>> {
+async listStacksForRepository(repoPath: string) : Promise<Result<StackListing, IpcError>> {
+async adoptStackCandidate(repoPath: string, candidateId: string, intoStackId: string | null) : Promise<Result<Stack, IpcError>> {
 async getWorktreeOverlaps(repoPath: string) : Promise<Result<WorktreeOverlapReport, IpcError>> {
 async stackRevision(repoPath: string) : Promise<Result<number, IpcError>> {
 async listDroppedEntityChanges(repoPath: string, stackId: string) : Promise<Result<DroppedEntityChange[], IpcError>> {

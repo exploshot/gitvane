@@ -10,8 +10,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 315
+COMMAND_COUNT = 316
 BASELINE_COMMAND_COUNT = 315
+CURRENT_NEW_COMMAND = "adoptStackCandidate"
 PRIOR_COMMAND_COUNT = 313
 NEW_COMMANDS = (
     "getPoolHistoryRetention",
@@ -62,10 +63,12 @@ class IpcBindingsContractTests(unittest.TestCase):
             for command in contract["commands"]
             for parts in [command.split("_")]
         ]
+        expected.insert(expected.index("listStacksForRepository") + 1, CURRENT_NEW_COMMAND)
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
         self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)
-        self.assertEqual(COMMAND_COUNT, BASELINE_COMMAND_COUNT)
+        self.assertEqual(COMMAND_COUNT, BASELINE_COMMAND_COUNT + 1)
+        self.assertEqual(names.count(CURRENT_NEW_COMMAND), 1)
         for name in NEW_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)

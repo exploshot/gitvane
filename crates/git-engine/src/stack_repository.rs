@@ -30,7 +30,6 @@ const LOCAL_DISCOVERY_SOURCE: &str = "local";
 const PROVIDER_DISCOVERY_SOURCE: &str = "provider";
 const ORIGIN_HEAD_REF: &str = "refs/remotes/origin/HEAD";
 const ORIGIN_BRANCH_REF_PREFIX: &str = "refs/remotes/origin/";
-const HEAD_REF: &str = "HEAD";
 const COMMON_TRUNK_BRANCHES: [&str; 2] = ["main", "master"];
 const DEFAULT_BRANCH_CONFIG: &str = "init.defaultBranch";
 const STACK_ID_FIELD_SEPARATOR: [u8; 1] = [0];
@@ -177,16 +176,23 @@ impl StackRepository {
                 return Ok(Some(branch.to_string()));
             }
         }
-        let head = match self.repository.find_reference(HEAD_REF) {
-            Ok(reference) => reference
-                .symbolic_target()
-                .and_then(|target| target.strip_prefix(LOCAL_BRANCH_REF_PREFIX))
-                .filter(|branch| local_tips.contains_key(*branch))
-                .map(str::to_string),
-            Err(error) if error.code() == ErrorCode::NotFound => None,
-            Err(error) => return Err(git_err(OPERATION, error)),
-        };
-        Ok(head)
+        let mut roots = Vec::new();
+        for (branch, tip) in &local_tips {
+            let mut common_ancestor = true;
+            for other_tip in local_tips.values() {
+                if !self.is_ancestor(&tip.to_string(), &other_tip.to_string())? {
+                    common_ancestor = false;
+                    break;
+                }
+            }
+            if common_ancestor {
+                roots.push(branch.clone());
+            }
+        }
+        match roots.as_slice() {
+            [branch] => Ok(Some(branch.clone())),
+            _ => Ok(None),
+        }
     }
 
     pub fn land_containment(&self, stack: &Stack, remote: &str) -> Result<String, Error> {

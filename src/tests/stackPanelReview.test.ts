@@ -65,7 +65,7 @@ describe('stack panel review regressions', () => {
     const uncertain = stackOperationFixture({ id: 'uncertain', kind: 'submit', state: { kind: 'failed', detail: 'Delivery unknown' }, updatedAtUnixMs: 300 })
     uncertain.steps[0]!.state = 'uncertain'
     const point = { operationId: completed.id, stackId: completed.stackId, branches: [{ branchName: 'feature/b', targetOid: 'a'.repeat(40) }], writtenAtUnixMs: 100, status: { kind: 'restorable' } }
-    mocks.listStacksForRepository.mockResolvedValue({ status: 'ok', data: { stacks: [diamondStackFixture()], rejected: [] } })
+    mocks.listStacksForRepository.mockResolvedValue({ status: 'ok', data: { stacks: [diamondStackFixture()], candidates: [], rejected: [] } })
     mocks.listIncompleteStackOperations.mockResolvedValue({ status: 'ok', data: [running, uncertain] })
     mocks.listRecoverableStackOperations.mockResolvedValue({ status: 'ok', data: [uncertain, running] })
     mocks.listStackRestorePoints.mockResolvedValue({ status: 'ok', data: [point] })

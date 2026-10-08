@@ -113,6 +113,27 @@ pub async fn list_stacks_for_repository_impl(
         .map(|(_, stacks)| stacks)
 }
 
+pub async fn adopt_stack_candidate_impl(
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    candidate_id: String,
+    into_stack_id: Option<String>,
+) -> Result<Stack, IpcError> {
+    let target = repo_path.clone();
+    dispatch::run_repository_stack_mutation(None, repo_path, None, move |canonical, context| {
+        gitvane_core::stack_commands::adopt_stack_candidate_impl(
+            &STACK_SERVICES,
+            store,
+            target,
+            candidate_id,
+            into_stack_id,
+            canonical,
+            &context,
+        )
+    })
+    .await
+}
+
 async fn list_stacks_with_identity(
     store: &store::SqlStore,
     repo_path: String,
@@ -726,6 +747,18 @@ pub async fn list_stacks_for_repository(
     )
     .await
     .map_err(stack_read_error)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn adopt_stack_candidate(
+    repo_path: String,
+    candidate_id: String,
+    into_stack_id: Option<String>,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<Stack, IpcError> {
+    adopt_stack_candidate_impl(Arc::clone(store.inner()), repo_path, candidate_id, into_stack_id)
+        .await
 }
 
 #[tauri::command]

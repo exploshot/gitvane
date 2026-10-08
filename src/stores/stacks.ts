@@ -96,6 +96,9 @@ interface StackRepoState {
   overlapError: IpcError | null
   loadState: StackLoadState
   stacks: Stack[]
+  discoveryCandidates: StackListingPayload['candidates']
+  adoptionBusy: boolean
+  adoptionError: IpcError | null
   discoveryRejected: StackListingPayload['rejected']
   loadError: IpcError | null
   reconciliationByStack: Record<string, StackReconciliation[]>
@@ -177,7 +180,8 @@ interface StackRepoState {
 function initialRepoState(): StackRepoState {
   return {
     overlapReport: null, overlapError: null,
-    loadState: 'idle', stacks: [], discoveryRejected: [], loadError: null, selectedStackId: null,
+    loadState: 'idle', stacks: [], discoveryCandidates: [], discoveryRejected: [],
+    adoptionBusy: false, adoptionError: null, loadError: null, selectedStackId: null,
     reconciliationByStack: {}, reconciliationErrors: {}, reconciliationPending: {},
     branchSummaryState: 'idle', branchSummaries: [], branchSummaryError: null,
     branchActionErrors: {}, branchActionBusy: null, lastRefreshedAt: null,
@@ -627,6 +631,31 @@ export const useStacksStore = defineStore('stacks', {
         ? candidate.state.pauses[0]?.branchName ?? null
         : null
     },
+    async adoptCandidate(repoPath: string, candidateId: string, intoStackId: string | null): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      if (state.adoptionBusy || !state.discoveryCandidates.some((candidate) =>
+        candidate.stack.id === candidateId && (intoStackId === null
+          ? candidate.overlappingStackIds.length === 0
+          : candidate.overlappingStackIds.length === 1 && candidate.overlappingStackIds[0] === intoStackId))) return false
+      state.adoptionBusy = true
+      state.adoptionError = null
+      try {
+        const result = await commands.adoptStackCandidate(repoPath, candidateId, intoStackId)
+        if (result.status === 'error') {
+          state.adoptionError = result.error
+          return false
+        }
+        await this.load(repoPath)
+        if (state.loadState !== 'ready') return false
+        this.selectStack(repoPath, result.data.id)
+        return true
+      } catch (reason: unknown) {
+        state.adoptionError = toIpcError(reason, STACK_COPY.ipcFailed)
+        return false
+      } finally {
+        state.adoptionBusy = false
+      }
+    },
     async load(repoPath: string): Promise<void> {
       const state = this.repoState(repoPath)
       this.ensureOverlapListener()
@@ -642,6 +671,7 @@ export const useStacksStore = defineStore('stacks', {
           state.loadError = result.error
           state.loadState = 'error'
           state.stacks = []
+          state.discoveryCandidates = []
           state.discoveryRejected = []
           this.selectStack(repoPath, null)
           return
@@ -651,11 +681,13 @@ export const useStacksStore = defineStore('stacks', {
           state.loadError = malformedPayloadError()
           state.loadState = 'error'
           state.stacks = []
+          state.discoveryCandidates = []
           state.discoveryRejected = []
           this.selectStack(repoPath, null)
           return
         }
         state.stacks = listing.stacks
+        state.discoveryCandidates = listing.candidates
         state.discoveryRejected = listing.rejected
         state.loadState = 'ready'
         if (!listing.stacks.some((stack) => stack.id === state.selectedStackId)) this.selectStack(repoPath, listing.stacks[0]?.id ?? null)
@@ -664,6 +696,7 @@ export const useStacksStore = defineStore('stacks', {
         state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.loadState = 'error'
         state.stacks = []
+        state.discoveryCandidates = []
         state.discoveryRejected = []
         this.selectStack(repoPath, null)
       }

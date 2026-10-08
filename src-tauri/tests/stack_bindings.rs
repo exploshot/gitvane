@@ -1,5 +1,8 @@
-const STACK_CONTRACT_TYPES: [&str; 45] = [
+const STACK_CONTRACT_TYPES: [&str; 48] = [
     "Stack",
+    "StackListing",
+    "StackDiscoveryCandidate",
+    "StackDiscoveryRejection",
     "IpcStackRefusal",
     "StackId",
     "StackForeignSnapshot",

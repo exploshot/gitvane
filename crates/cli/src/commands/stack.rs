@@ -23,6 +23,7 @@ use std::sync::Arc;
 use workspace_runtime::jobs::MutationInterruption;
 
 const LIST_ABOUT: &str = "List stacks in the repository";
+const ADOPT_ABOUT: &str = "Adopt a discovered local stack candidate";
 const DISCOVER_LOCAL_ABOUT: &str = "Discover stacks from local branches";
 const DISCOVER_PROVIDER_ABOUT: &str = "Discover stacks from provider branch links";
 const SHOW_ABOUT: &str = "Show a stack and its branches";
@@ -62,6 +63,7 @@ const TRUNK_BRANCH_HELP: &str = "Trunk branch the discovered stacks are based on
 const PROVIDER_LINKS_HELP: &str = "Provider branch base links as a JSON-encoded array";
 
 const LIST_COMMAND: &str = "stack.list";
+const ADOPT_COMMAND: &str = "stack.adopt";
 const DISCOVER_LOCAL_COMMAND: &str = "stack.discover-local";
 const DISCOVER_PROVIDER_COMMAND: &str = "stack.discover-provider";
 const SHOW_COMMAND: &str = "stack.show";
@@ -195,6 +197,13 @@ impl SubmissionProvider for CliSubmissionProvider {
 pub enum StackCommand {
     #[command(about = LIST_ABOUT)]
     List,
+    #[command(about = ADOPT_ABOUT)]
+    Adopt {
+        #[arg(help = "Discovered candidate to adopt", value_parser = crate::parse_text)]
+        candidate_id: String,
+        #[arg(long, help = "Saved stack to extend", value_parser = crate::parse_text)]
+        into_stack: Option<String>,
+    },
     #[command(about = DISCOVER_LOCAL_ABOUT)]
     DiscoverLocal {
         #[arg(long, help = TRUNK_BRANCH_HELP, value_parser = crate::parse_text)]
@@ -445,8 +454,16 @@ pub enum StackCommand {
 #[derive(serde::Serialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase")]
 enum StackResult {
-    List { stacks: Vec<Stack>, rejected: Vec<shared_types::StackDiscoveryRejection> },
-    Discover { stacks: Vec<Stack>, rejected: Vec<DiscoveryRejection> },
+    List {
+        stacks: Vec<Stack>,
+        candidates: Vec<shared_types::StackDiscoveryCandidate>,
+        rejected: Vec<shared_types::StackDiscoveryRejection>,
+    },
+    Adopt(Stack),
+    Discover {
+        stacks: Vec<Stack>,
+        rejected: Vec<DiscoveryRejection>,
+    },
     Show(Stack),
     Create(Stack),
     Update(Stack),
@@ -459,14 +476,32 @@ enum StackResult {
     Skip(StackOperation),
     Abort(StackOperation),
     RestorePoints(Vec<StackRestorePoint>),
-    SubmitPreview { preview: StackSubmissionPreview, confirmation_token: String },
+    SubmitPreview {
+        preview: StackSubmissionPreview,
+        confirmation_token: String,
+    },
     Submit(StackSubmissionReceipt),
-    SubmitRecover { operation: StackOperation, outcome: StackStepState },
-    BindProviderPreview { preview: StackProviderBindPreview, confirmation_token: String },
+    SubmitRecover {
+        operation: StackOperation,
+        outcome: StackStepState,
+    },
+    BindProviderPreview {
+        preview: StackProviderBindPreview,
+        confirmation_token: String,
+    },
     BindProvider(Stack),
-    LandPreview { preview: StackLandPreview, confirmation_token: String },
-    Land { receipt: StackLandReceipt, recovery_token: Option<String> },
-    LandRecover { receipt: StackLandReceipt, recovery_token: Option<String> },
+    LandPreview {
+        preview: StackLandPreview,
+        confirmation_token: String,
+    },
+    Land {
+        receipt: StackLandReceipt,
+        recovery_token: Option<String>,
+    },
+    LandRecover {
+        receipt: StackLandReceipt,
+        recovery_token: Option<String>,
+    },
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -500,6 +535,9 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
     let local = target.local()?;
     match command {
         StackCommand::List => list(local).await,
+        StackCommand::Adopt { candidate_id, into_stack } => {
+            adopt(local, candidate_id, into_stack).await
+        }
         StackCommand::DiscoverLocal { trunk_branch } => {
             discover(local, trunk_branch, None, DISCOVER_LOCAL_COMMAND).await
         }
@@ -670,11 +708,42 @@ async fn list(local: &Local) -> Result<Output, Failure> {
     let listing =
         stack_commands::list_stacks_for_repository_impl(&STACK_SERVICES, &store, identity).await?;
     let mut text = views::stack::list(&listing.stacks);
+    if !listing.candidates.is_empty() {
+        text.push_str(&views::stack::list_candidates(&listing.candidates));
+    }
     if !listing.rejected.is_empty() {
         text.push_str(&views::stack::list_rejections(&listing.rejected));
     }
-    let result = StackResult::List { stacks: listing.stacks, rejected: listing.rejected };
+    let result = StackResult::List {
+        stacks: listing.stacks,
+        candidates: listing.candidates,
+        rejected: listing.rejected,
+    };
     Output::new(LIST_COMMAND, &result, text)
+}
+
+async fn adopt(
+    local: &Local,
+    candidate_id: String,
+    into_stack: Option<String>,
+) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let store = open_store().await?;
+    let adopted = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
+            stack_commands::adopt_stack_candidate_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                candidate_id,
+                into_stack,
+                canonical,
+                &job_context,
+            )
+        })
+        .await?;
+    let text = views::stack::create(&adopted);
+    Output::new(ADOPT_COMMAND, &StackResult::Adopt(adopted), text)
 }
 
 async fn show(local: &Local, stack_id: String) -> Result<Output, Failure> {

@@ -212,16 +212,25 @@ fn automatic_local_discovery_orders_three_branches_and_excludes_a_sibling() {
 }
 
 #[test]
-fn automatic_local_discovery_uses_configured_develop_without_origin_head() {
+fn automatic_local_discovery_finds_init_develop_without_config_or_origin_head() {
     const DEVELOP: &str = "develop";
     let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let mut options = git2::RepositoryInitOptions::new();
+    options.initial_head(DEVELOP);
+    let repo = Repository::init_opts(directory.path(), &options).unwrap();
     let root = commit_on(&repo, &[], "root");
     set_branch(&repo, DEVELOP, root);
     let first = branch_commit(&repo, BRANCH_A, &[root]);
     branch_commit(&repo, BRANCH_B, &[first]);
     repo.set_head(&format!("{REF_PREFIX}{BRANCH_B}")).unwrap();
-    repo.config().unwrap().set_str("init.defaultBranch", DEVELOP).unwrap();
+    assert!(
+        repo.config()
+            .unwrap()
+            .open_level(git2::ConfigLevel::Local)
+            .unwrap()
+            .get_string("init.defaultBranch")
+            .is_err()
+    );
     assert!(repo.find_reference("refs/remotes/origin/HEAD").is_err());
 
     let repository =
@@ -229,6 +238,27 @@ fn automatic_local_discovery_uses_configured_develop_without_origin_head() {
             .unwrap();
     let discovery = repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap();
     let stack = only_stack(discovery);
+    assert_eq!(stack.stack().trunk_branch, DEVELOP);
+    assert_eq!(stack.stack().nodes.len(), 2);
+}
+
+#[test]
+fn automatic_local_discovery_ignores_an_unavailable_default_and_checked_out_tip() {
+    const DEVELOP: &str = "develop";
+    const MISSING: &str = "missing";
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let root = commit_on(&repo, &[], "root");
+    set_branch(&repo, DEVELOP, root);
+    let first = branch_commit(&repo, BRANCH_A, &[root]);
+    branch_commit(&repo, BRANCH_B, &[first]);
+    repo.set_head(&format!("{REF_PREFIX}{BRANCH_B}")).unwrap();
+    repo.config().unwrap().set_str("init.defaultBranch", MISSING).unwrap();
+
+    let repository =
+        StackRepository::open(directory.path().to_str().unwrap(), STACK_ANCESTRY_MAX_COMMITS)
+            .unwrap();
+    let stack = only_stack(repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap());
     assert_eq!(stack.stack().trunk_branch, DEVELOP);
     assert_eq!(stack.stack().nodes.len(), 2);
 }

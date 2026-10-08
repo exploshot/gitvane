@@ -63,6 +63,9 @@ watch(() => [props.repoPath, stack.value?.id ?? null,
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.loadState === 'loading',
   repoPath: () => props.repoPath, subject: () => STACK_COPY.loading,
   failure: () => state.value.loadError?.message ?? null })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.adoptionBusy,
+  repoPath: () => props.repoPath, subject: () => STACK_COPY.discoveryAdopt,
+  failure: () => state.value.adoptionError?.message ?? null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.branchSummaryState === 'loading',
   repoPath: () => props.repoPath, subject: () => STACK_ROW_COPY.branchDetailsLoading,
   identityKey: () => stack.value?.id ?? null, failure: () => state.value.branchSummaryError?.message ?? null })
@@ -136,6 +139,11 @@ async function checkoutStackBranch(branchName: string): Promise<void> {
 async function adoptTip(branchName: string): Promise<void> {
   if (props.repoPath === null || stack.value === null || mutationBusy.value) return
   await stacks.adoptBranchTip(props.repoPath, stack.value, branchName)
+}
+
+async function adoptCandidate(candidateId: string, intoStackId: string | null): Promise<void> {
+  if (props.repoPath === null) return
+  await stacks.adoptCandidate(props.repoPath, candidateId, intoStackId)
 }
 
 async function resolveRowConflict(branchName: string): Promise<void> {
@@ -345,7 +353,7 @@ const skippedRows = computed(() => operation.value?.stackId === stack.value?.id
 const canUndo = computed(() => operation.value?.kind === 'restack'
   && STACK_UNDOABLE_OPERATION_STATES.includes(operation.value.state.kind)
   && restoredOperationId.value !== operation.value.id)
-const mutationBusy = computed(() => state.value.applyBusy || state.value.operationBusy || state.value.restoreBusy || state.value.checkoutRefreshBusy || state.value.submissionBusy || state.value.branchActionBusy !== null)
+const mutationBusy = computed(() => state.value.adoptionBusy || state.value.applyBusy || state.value.operationBusy || state.value.restoreBusy || state.value.checkoutRefreshBusy || state.value.submissionBusy || state.value.branchActionBusy !== null)
 const restoredNotice = computed(() => {
   const restore = state.value.restore
   if (restore === null) return null
@@ -609,8 +617,21 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               {{ candidate.branchNames.join(', ') }}: {{ candidate.reason }}
             </li></ul>
           </div>
+          <section v-if="state.loadState === 'ready' && state.discoveryCandidates.length > 0" data-stack-candidates>
+            <h3>{{ STACK_COPY.discoveryCandidates }}</h3>
+            <div v-for="candidate in state.discoveryCandidates" :key="candidate.stack.id" :data-stack-candidate="candidate.stack.id">
+              <span>{{ candidate.stack.nodes.map((node) => node.branchName).join(', ') }}</span>
+              <span v-if="candidate.overlappingStackIds.length > 0">{{ STACK_COPY.discoveryOverlap(candidate.overlappingStackIds.join(', ')) }}</span>
+              <GcButton
+                v-if="candidate.overlappingStackIds.length <= 1"
+                :data-stack-adopt-candidate="candidate.stack.id"
+                :disabled="mutationBusy"
+                @click="adoptCandidate(candidate.stack.id, candidate.overlappingStackIds[0] ?? null)"
+              >{{ candidate.overlappingStackIds.length === 0 ? STACK_COPY.discoveryAdopt : STACK_COPY.discoveryAdoptInto }}</GcButton>
+            </div>
+          </section>
           <GcEmptyState
-            v-else-if="state.loadState !== 'loading' && state.stacks.length === 0" icon="branch"
+            v-else-if="state.loadState === 'ready' && state.stacks.length === 0 && state.discoveryCandidates.length === 0" icon="branch"
             :line="state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty"
             data-stack-empty
           />

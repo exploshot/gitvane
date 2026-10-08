@@ -387,6 +387,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             remote_consent::revoke_remote_deployment_consent,
             remote_consent::list_remote_deployment_consent,
             stack_commands::list_stacks_for_repository,
+            stack_commands::adopt_stack_candidate,
             stack_commands::get_worktree_overlaps,
             stack_commands::stack_revision,
             stack_commands::list_dropped_entity_changes,

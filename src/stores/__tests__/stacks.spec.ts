@@ -90,6 +90,7 @@ function rejectedSubmissionReceiptFixture(): StackSubmissionReceipt {
 
 const mockCommands = vi.hoisted(() => ({
   listStacksForRepository: vi.fn(),
+  adoptStackCandidate: vi.fn(),
   getWorktreeOverlaps: vi.fn(),
   readStackBranchSummaries: vi.fn(),
   updateStack: vi.fn(),
@@ -123,7 +124,7 @@ vi.mock('@/types/generated/bindings', async () => {
 })
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
-const listing = (stacks: unknown[]) => ok({ stacks, rejected: [] })
+const listing = (stacks: unknown[]) => ok({ stacks, candidates: [], rejected: [] })
 const err = (message: string) => ({ status: 'error' as const, error: { code: 'ipc' as const, message } })
 const refused = (
   reason:
@@ -402,6 +403,7 @@ describe('useStacksStore', () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok({
       stacks: [stack],
+      candidates: [],
       rejected: [{ branchNames: ['huge/a', 'huge/b'], reason: 'stack exceeds the node limit' }],
     }))
     const store = useStacksStore()
@@ -413,6 +415,23 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).discoveryRejected).toEqual([
       { branchNames: ['huge/a', 'huge/b'], reason: 'stack exceeds the node limit' },
     ])
+  })
+
+  it('adopts a discovered candidate only through the explicit IPC action', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({
+      stacks: [], candidates: [{ stack, overlappingStackIds: [] }], rejected: [],
+    })).mockResolvedValueOnce(listing([stack]))
+    mockCommands.adoptStackCandidate.mockResolvedValue(ok(stack))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    expect(store.stateFor(repoPath).stacks).toEqual([])
+    expect(store.stateFor(repoPath).discoveryCandidates).toHaveLength(1)
+    expect(await store.adoptCandidate(repoPath, stack.id, null)).toBe(true)
+    expect(mockCommands.adoptStackCandidate).toHaveBeenCalledWith(repoPath, stack.id, null)
+    expect(store.selectedStack(repoPath)?.id).toBe(stack.id)
+    expect(store.stateFor(repoPath).discoveryCandidates).toEqual([])
   })
 
   it('surfaces a typed load error without mutating state', async () => {

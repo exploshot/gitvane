@@ -281,13 +281,24 @@ fn list_and_explicit_discovery_agree_on_a_plain_local_chain() {
     assert_eq!(list_exit, 0, "{listing}");
     assert_success(&listing, "stack.list", "list");
     let stacks = listing["result"]["data"]["stacks"].as_array().unwrap();
-    assert_eq!(stacks.len(), 1, "expected one local stack, found {}", stacks.len());
-    let nodes = stacks[0]["nodes"].as_array().unwrap();
+    assert!(stacks.is_empty());
+    let candidates = listing["result"]["data"]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 1);
+    let candidate = &candidates[0]["stack"];
+    let nodes = candidate["nodes"].as_array().unwrap();
     assert_eq!(nodes.len(), LOCAL_CHAIN_BRANCHES.len());
     let names: Vec<&str> = nodes.iter().map(|node| node["branchName"].as_str().unwrap()).collect();
     assert_eq!(names, LOCAL_CHAIN_BRANCHES);
     assert!(nodes.iter().all(|node| node["branchName"] != UNRELATED_LOCAL_BRANCH));
-    let listed_id = stacks[0]["id"].as_str().unwrap();
+    let listed_id = candidate["id"].as_str().unwrap();
+    let (missing_exit, missing) =
+        json_data(data_dir.path(), &fixture.path, &["stack", "show", listed_id]);
+    assert_ne!(missing_exit, 0, "{missing}");
+    let (adopt_exit, adopted) =
+        json_data(data_dir.path(), &fixture.path, &["stack", "adopt", listed_id]);
+    assert_eq!(adopt_exit, 0, "{adopted}");
+    assert_success(&adopted, "stack.adopt", "adopt");
+    assert_eq!(adopted["result"]["data"]["id"], listed_id);
     let (show_exit, shown) =
         json_data(data_dir.path(), &fixture.path, &["stack", "show", listed_id]);
     assert_eq!(show_exit, 0, "{shown}");
@@ -303,7 +314,7 @@ fn list_and_explicit_discovery_agree_on_a_plain_local_chain() {
     assert_success(&discovery, "stack.discover-local", "discover");
     let discovered = discovery["result"]["data"]["stacks"].as_array().unwrap();
     assert_eq!(discovered.len(), 1);
-    assert_eq!(stacks[0], discovered[0]);
+    assert_eq!(*candidate, discovered[0]);
 }
 
 #[test]
@@ -880,6 +891,25 @@ fn clap_parses_every_stack_subcommand_shape() {
     let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "list"]).unwrap();
     assert_eq!(cli.command, Command::Stack { command: StackCommand::List });
 
+    let cli = gitvane_cli::Cli::try_parse_from([
+        "gv",
+        "stack",
+        "adopt",
+        "candidate",
+        "--into-stack",
+        "saved",
+    ])
+    .unwrap();
+    assert_eq!(
+        cli.command,
+        Command::Stack {
+            command: StackCommand::Adopt {
+                candidate_id: "candidate".to_owned(),
+                into_stack: Some("saved".to_owned()),
+            }
+        }
+    );
+
     let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "show", "s1"]).unwrap();
     assert_eq!(
         cli.command,
@@ -1334,6 +1364,7 @@ fn every_stack_mutation_is_refused_as_busy_under_a_held_lease() {
         vec!["create", "--payload", stacked.payload.as_str()],
         vec!["update", stack_id, "--payload", stacked.payload.as_str()],
         vec!["delete", stack_id],
+        vec!["adopt", UNKNOWN_OPERATION],
         vec!["sync", stack_id],
         vec!["restack", stack_id],
         vec!["continue", UNKNOWN_OPERATION, node],

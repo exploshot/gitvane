@@ -68,6 +68,27 @@ mod stack_test_ops {
         .await
     }
 
+    pub async fn adopt_stack_candidate_impl(
+        store: Arc<store::SqlStore>,
+        repo_path: String,
+        candidate_id: String,
+        into_stack_id: Option<String>,
+    ) -> Result<Stack, IpcError> {
+        let target = repo_path.clone();
+        dispatch::run_repository_stack_mutation(None, repo_path, None, move |canonical, context| {
+            gitvane_core::stack_commands::adopt_stack_candidate_impl(
+                &STACK_SERVICES,
+                store,
+                target,
+                candidate_id,
+                into_stack_id,
+                canonical,
+                &context,
+            )
+        })
+        .await
+    }
+
     pub async fn delete_stack_impl(
         store: Arc<store::SqlStore>,
         repo_path: String,
@@ -235,7 +256,7 @@ fn build_linear_two_node_stack(path: &Path) -> Stack {
 }
 
 #[tokio::test]
-async fn typed_ipc_list_detects_a_plain_local_chain_without_unrelated_branches() {
+async fn typed_ipc_list_returns_local_chain_as_candidate_without_persisting() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
     init_repo_with_trunk_file(path);
@@ -254,28 +275,26 @@ async fn typed_ipc_list_detects_a_plain_local_chain_without_unrelated_branches()
     let store = sql_store_fixture(store_directory.path()).await;
     let repo_path = path.to_str().unwrap().to_string();
 
-    let stacks = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
+    let listing = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
         .await
-        .unwrap()
-        .stacks;
-    assert_eq!(stacks.len(), 1);
-    let stack = &stacks[0];
+        .unwrap();
+    assert!(listing.stacks.is_empty());
+    assert_eq!(listing.candidates.len(), 1);
+    let stack = &listing.candidates[0].stack;
     assert_eq!(stack.nodes.len(), LOCAL_CHAIN_BRANCHES.len());
     let names: Vec<&str> = stack.nodes.iter().map(|node| node.branch_name.as_str()).collect();
     assert_eq!(names, LOCAL_CHAIN_BRANCHES);
     assert_eq!(stack.trunk_branch, TRUNK_BRANCH);
-    assert!(matches!(&stack.provenance, StackProvenance::Native {}));
     assert!(!stack.nodes.iter().any(|node| node.branch_name == UNRELATED_LOCAL_BRANCH));
-    assert!(stack.edges.iter().any(|edge| {
-        edge.child_branch == BRANCH_A && edge.parent_branch == BRANCH_C && edge.primary
-    }));
-    assert!(stack.edges.iter().any(|edge| {
-        edge.child_branch == BRANCH_B && edge.parent_branch == BRANCH_A && edge.primary
-    }));
+    let missing =
+        ngg::stack_commands::get_stack_impl(&store, repo_path, stack.id.as_str().to_string())
+            .await
+            .unwrap_err();
+    assert!(matches!(missing.code, IpcErrorCode::NotFound));
 }
 
 #[tokio::test]
-async fn listed_discovered_stack_is_saved_and_resolves_by_id() {
+async fn adopting_then_deleting_a_candidate_returns_it_to_discovery() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
     build_linear_two_node_stack(path);
@@ -283,34 +302,55 @@ async fn listed_discovered_stack_is_saved_and_resolves_by_id() {
     let store_directory = tempfile::tempdir().unwrap();
     let store = sql_store_fixture(store_directory.path()).await;
     let repo_path = path.to_str().unwrap().to_string();
-
+    let listing = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
+        .await
+        .unwrap();
+    assert!(listing.stacks.is_empty());
+    assert_eq!(listing.candidates.len(), 1);
+    let candidate_id = listing.candidates[0].stack.id.as_str().to_string();
+    let adopted = stack_test_ops::adopt_stack_candidate_impl(
+        store.clone(),
+        repo_path.clone(),
+        candidate_id.clone(),
+        None,
+    )
+    .await
+    .unwrap();
     let listing = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
         .await
         .unwrap();
     assert_eq!(listing.stacks.len(), 1);
-    assert!(listing.rejected.is_empty());
-    let listed = &listing.stacks[0];
-    let shown =
-        ngg::stack_commands::get_stack_impl(&store, repo_path, listed.id.as_str().to_string())
-            .await
-            .unwrap();
-    assert_eq!(shown, *listed);
-    let stored = store
-        .load_stack(listed.id.as_str().to_string(), listed.repository_identity.clone())
+    assert!(listing.candidates.is_empty());
+    assert_eq!(listing.stacks[0], adopted);
+    stack_test_ops::delete_stack_impl(store.clone(), repo_path.clone(), candidate_id)
         .await
         .unwrap();
-    assert!(stored.is_some());
+    let listing =
+        ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+    assert!(listing.stacks.is_empty());
+    assert_eq!(listing.candidates.len(), 1);
 }
 
 #[tokio::test]
-async fn listed_native_stack_grows_with_discovered_descendants() {
+async fn adopting_overlap_replaces_edges_for_saved_nodes() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
-    let mut saved = build_linear_two_node_stack(path);
+    build_linear_two_node_stack(path);
+    git(path, &["checkout", BRANCH_B]);
+    git(path, &["checkout", "-b", BRANCH_C]);
+    write_file(path, "c.txt", "c\n");
+    commit_all(path, "c commit");
+    git(path, &["checkout", TRUNK_BRANCH]);
+    git(path, &["branch", "-D", BRANCH_B]);
+    let mut saved = discover_stack(path);
     saved.id = StackId::new("saved-overlap".to_string());
-    saved.nodes.retain(|node| node.branch_name == BRANCH_A);
-    saved.edges.retain(|edge| edge.child_branch == BRANCH_A);
-    assert_eq!(saved.nodes.len(), 1);
+    assert_eq!(saved.nodes.len(), 2);
+    assert!(
+        saved
+            .edges
+            .iter()
+            .any(|edge| { edge.child_branch == BRANCH_C && edge.parent_branch == BRANCH_A })
+    );
     enroll(path);
     let store_directory = tempfile::tempdir().unwrap();
     let store = sql_store_fixture(store_directory.path()).await;
@@ -318,26 +358,42 @@ async fn listed_native_stack_grows_with_discovered_descendants() {
     stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), saved.clone())
         .await
         .unwrap();
-    git(path, &["checkout", BRANCH_B]);
-    git(path, &["checkout", "-b", BRANCH_C]);
-    write_file(path, "c.txt", "c\n");
-    commit_all(path, "c commit");
+    git(path, &["branch", BRANCH_B, &format!("{BRANCH_C}~1")]);
 
     let listing = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
         .await
         .unwrap();
     assert_eq!(listing.stacks.len(), 1);
-    assert!(listing.rejected.is_empty());
-    let expanded = &listing.stacks[0];
-    assert_eq!(expanded.id, saved.id);
-    assert_eq!(expanded.nodes.len(), 3);
-    assert!(expanded.nodes.iter().any(|node| node.branch_name == BRANCH_B));
-    assert!(expanded.nodes.iter().any(|node| node.branch_name == BRANCH_C));
+    assert_eq!(listing.stacks[0], saved);
+    assert_eq!(listing.candidates.len(), 1);
+    assert_eq!(listing.candidates[0].overlapping_stack_ids, vec![saved.id.clone()]);
+    let adopted = stack_test_ops::adopt_stack_candidate_impl(
+        store.clone(),
+        repo_path.clone(),
+        listing.candidates[0].stack.id.as_str().to_string(),
+        Some(saved.id.as_str().to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(adopted.nodes.len(), 3);
+    assert_eq!(adopted.edges.len(), adopted.nodes.len());
+    assert!(
+        adopted
+            .edges
+            .iter()
+            .any(|edge| { edge.child_branch == BRANCH_C && edge.parent_branch == BRANCH_B })
+    );
+    assert!(
+        !adopted
+            .edges
+            .iter()
+            .any(|edge| { edge.child_branch == BRANCH_C && edge.parent_branch == BRANCH_A })
+    );
     let shown =
         ngg::stack_commands::get_stack_impl(&store, repo_path, saved.id.as_str().to_string())
             .await
             .unwrap();
-    assert_eq!(shown, *expanded);
+    assert_eq!(shown, adopted);
 }
 
 #[tokio::test]
@@ -401,11 +457,10 @@ async fn rejected_large_discovery_keeps_saved_stack_visible() {
 
     let listing =
         ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
-    assert_eq!(listing.stacks.len(), 2);
-    assert!(listing.stacks.iter().any(|stack| stack.id == saved.id));
-    assert!(listing.stacks.iter().any(|stack| {
-        stack.nodes.len() == 2 && stack.nodes.iter().any(|node| node.branch_name == VALID_TOP)
-    }));
+    assert_eq!(listing.stacks.len(), 1);
+    assert_eq!(listing.stacks[0].id, saved.id);
+    assert_eq!(listing.candidates.len(), 1);
+    assert!(listing.candidates[0].stack.nodes.iter().any(|node| node.branch_name == VALID_TOP));
     assert_eq!(listing.rejected.len(), 1);
     assert_eq!(listing.rejected[0].branch_names.len(), git_engine::STACK_MAX_NODES + 1);
     assert!(listing.rejected[0].reason.contains("more than"));

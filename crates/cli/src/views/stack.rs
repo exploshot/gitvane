@@ -70,6 +70,29 @@ pub fn list(stacks: &[Stack]) -> String {
     render_table(LIST_TITLE, LIST_HEADERS, rows)
 }
 
+const CANDIDATE_TITLE: &str = "Discovered candidates";
+const CANDIDATE_HEADERS: [&str; 4] = ["ID", "TRUNK", "NODES", "OVERLAPS"];
+
+pub fn list_candidates(candidates: &[shared_types::StackDiscoveryCandidate]) -> String {
+    let rows = candidates
+        .iter()
+        .map(|candidate| {
+            [
+                sanitize(candidate.stack.id.as_str()),
+                sanitize(&candidate.stack.trunk_branch),
+                candidate.stack.nodes.len().to_string(),
+                candidate
+                    .overlapping_stack_ids
+                    .iter()
+                    .map(|id| sanitize(id.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ]
+        })
+        .collect();
+    render_table(CANDIDATE_TITLE, CANDIDATE_HEADERS, rows)
+}
+
 const LIST_REJECTIONS_TITLE: &str = "Rejected local stack candidates";
 const LIST_REJECTIONS_HEADERS: [&str; 2] = ["BRANCHES", "REASON"];
 

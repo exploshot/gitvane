@@ -200,7 +200,15 @@ pub struct StackDiscoveryRejection {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackListing {
     pub stacks: Vec<Stack>,
+    pub candidates: Vec<StackDiscoveryCandidate>,
     pub rejected: Vec<StackDiscoveryRejection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackDiscoveryCandidate {
+    pub stack: Stack,
+    pub overlapping_stack_ids: Vec<StackId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

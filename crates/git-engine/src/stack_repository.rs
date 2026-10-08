@@ -30,7 +30,7 @@ const LOCAL_DISCOVERY_SOURCE: &str = "local";
 const PROVIDER_DISCOVERY_SOURCE: &str = "provider";
 const ORIGIN_HEAD_REF: &str = "refs/remotes/origin/HEAD";
 const ORIGIN_BRANCH_REF_PREFIX: &str = "refs/remotes/origin/";
-const COMMON_TRUNK_BRANCHES: [&str; 2] = ["main", "master"];
+const COMMON_TRUNK_BRANCHES: [&str; 4] = ["main", "master", "trunk", "develop"];
 const DEFAULT_BRANCH_CONFIG: &str = "init.defaultBranch";
 const STACK_ID_FIELD_SEPARATOR: [u8; 1] = [0];
 const OPERATION: &str = "stack_repository";
@@ -166,33 +166,41 @@ impl StackRepository {
         }
         let config = self.repository.config().map_err(|error| git_err(OPERATION, error))?;
         match config.get_string(DEFAULT_BRANCH_CONFIG) {
-            Ok(branch) if local_tips.contains_key(&branch) => return Ok(Some(branch)),
+            Ok(branch)
+                if local_tips.contains_key(&branch)
+                    && self.is_ancestor_of_local_tips(&branch, &local_tips)? =>
+            {
+                return Ok(Some(branch));
+            }
             Ok(_) => {}
             Err(error) if error.code() == ErrorCode::NotFound => {}
             Err(error) => return Err(git_err(OPERATION, error)),
         }
         for branch in COMMON_TRUNK_BRANCHES {
-            if local_tips.contains_key(branch) {
+            if local_tips.contains_key(branch)
+                && self.is_ancestor_of_local_tips(branch, &local_tips)?
+            {
                 return Ok(Some(branch.to_string()));
             }
         }
-        let mut roots = Vec::new();
-        for (branch, tip) in &local_tips {
-            let mut common_ancestor = true;
-            for other_tip in local_tips.values() {
-                if !self.is_ancestor(&tip.to_string(), &other_tip.to_string())? {
-                    common_ancestor = false;
-                    break;
-                }
-            }
-            if common_ancestor {
-                roots.push(branch.clone());
+        Ok(None)
+    }
+
+    fn is_ancestor_of_local_tips(
+        &self,
+        branch: &str,
+        local_tips: &BTreeMap<String, Oid>,
+    ) -> Result<bool, Error> {
+        let Some(tip) = local_tips.get(branch) else {
+            return Ok(false);
+        };
+        let tip = tip.to_string();
+        for other_tip in local_tips.values() {
+            if !self.is_ancestor(&tip, &other_tip.to_string())? {
+                return Ok(false);
             }
         }
-        match roots.as_slice() {
-            [branch] => Ok(Some(branch.clone())),
-            _ => Ok(None),
-        }
+        Ok(true)
     }
 
     pub fn land_containment(&self, stack: &Stack, remote: &str) -> Result<String, Error> {
@@ -568,7 +576,14 @@ impl StackRepository {
                 continue;
             }
             let candidate = Stack {
-                id: discovered_stack_id(repository_identity, trunk_branch, source, &component),
+                id: discovered_stack_id(
+                    repository_identity,
+                    trunk_branch,
+                    source,
+                    &component,
+                    &nodes,
+                    &edges,
+                ),
                 repository_identity: repository_identity.to_string(),
                 trunk_branch: trunk_branch.to_string(),
                 schema_version: STACK_SCHEMA_VERSION,
@@ -831,12 +846,36 @@ fn discovered_stack_id(
     trunk_branch: &str,
     source: &str,
     component: &BTreeSet<&str>,
+    nodes: &BTreeMap<String, StackNode>,
+    edges: &[StackEdge],
 ) -> StackId {
     let mut hasher = Sha256::new();
-    for field in
-        [source, repository_identity, trunk_branch].into_iter().chain(component.iter().copied())
-    {
+    for field in [source, repository_identity, trunk_branch] {
         hasher.update(field.as_bytes());
+        hasher.update(STACK_ID_FIELD_SEPARATOR);
+    }
+    for node in nodes.values().filter(|node| component.contains(node.branch_name.as_str())) {
+        hasher.update(node.branch_name.as_bytes());
+        hasher.update(STACK_ID_FIELD_SEPARATOR);
+        hasher.update(node.tip_oid.as_bytes());
+        hasher.update(STACK_ID_FIELD_SEPARATOR);
+    }
+    let mut component_edges: Vec<&StackEdge> =
+        edges.iter().filter(|edge| component.contains(edge.child_branch.as_str())).collect();
+    component_edges.sort_by(|left, right| {
+        (&left.child_branch, &left.parent_branch, &left.fork_oid, left.primary).cmp(&(
+            &right.child_branch,
+            &right.parent_branch,
+            &right.fork_oid,
+            right.primary,
+        ))
+    });
+    for edge in component_edges {
+        for field in [&edge.child_branch, &edge.parent_branch, &edge.fork_oid] {
+            hasher.update(field.as_bytes());
+            hasher.update(STACK_ID_FIELD_SEPARATOR);
+        }
+        hasher.update([u8::from(edge.primary)]);
         hasher.update(STACK_ID_FIELD_SEPARATOR);
     }
     let digest: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();

@@ -325,6 +325,27 @@ async fn adopting_then_deleting_a_candidate_returns_it_to_discovery() {
     stack_test_ops::delete_stack_impl(store.clone(), repo_path.clone(), candidate_id)
         .await
         .unwrap();
+    let listing = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
+        .await
+        .unwrap();
+    assert!(listing.stacks.is_empty());
+    assert_eq!(listing.candidates.len(), 1);
+    let listed_id = listing.candidates[0].stack.id.as_str().to_string();
+
+    git(path, &["checkout", BRANCH_B]);
+    write_file(path, "rebased.txt", "new tip\n");
+    commit_all(path, "branch moved after listing");
+    git(path, &["checkout", TRUNK_BRANCH]);
+
+    let error = stack_test_ops::adopt_stack_candidate_impl(
+        store.clone(),
+        repo_path.clone(),
+        listed_id,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::Validation);
     let listing =
         ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
     assert!(listing.stacks.is_empty());
@@ -345,6 +366,18 @@ async fn adopting_overlap_replaces_edges_for_saved_nodes() {
     let mut saved = discover_stack(path);
     saved.id = StackId::new("saved-overlap".to_string());
     assert_eq!(saved.nodes.len(), 2);
+    let binding = StackProviderBinding {
+        provider: ProviderKind::GitHub,
+        account_id: "account-1".to_string(),
+        remote_repository_id: "remote-1".to_string(),
+        source_repository_id: None,
+        change_request_number: IMPORT_HINT_REQUEST_NUMBER,
+        last_seen_head_oid: saved.nodes[0].tip_oid.clone(),
+        target_branch: TRUNK_BRANCH.to_string(),
+        state: ProviderRequestState::Open,
+    };
+    let bound_branch = saved.nodes[0].branch_name.clone();
+    saved.nodes[0].provider_binding = Some(binding.clone());
     assert!(
         saved
             .edges
@@ -376,6 +409,15 @@ async fn adopting_overlap_replaces_edges_for_saved_nodes() {
     .await
     .unwrap();
     assert_eq!(adopted.nodes.len(), 3);
+    assert_eq!(
+        adopted
+            .nodes
+            .iter()
+            .find(|node| node.branch_name == bound_branch)
+            .unwrap()
+            .provider_binding,
+        Some(binding)
+    );
     assert_eq!(adopted.edges.len(), adopted.nodes.len());
     assert!(
         adopted

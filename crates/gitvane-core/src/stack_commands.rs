@@ -1842,11 +1842,19 @@ pub fn adopt_stack_candidate_impl(
                     reason: STACK_ADOPTION_TARGET_INVALID.to_string(),
                 });
             }
-            let discovered_names: BTreeSet<String> =
-                candidate.stack.nodes.iter().map(|node| node.branch_name.clone()).collect();
             let mut updated = existing;
+            let mut discovered_nodes = candidate.stack.nodes;
+            for node in &mut discovered_nodes {
+                if let Some(saved) =
+                    updated.nodes.iter().find(|saved| saved.branch_name == node.branch_name)
+                {
+                    node.provider_binding = saved.provider_binding.clone();
+                }
+            }
+            let discovered_names: BTreeSet<String> =
+                discovered_nodes.iter().map(|node| node.branch_name.clone()).collect();
             updated.nodes.retain(|node| !discovered_names.contains(node.branch_name.as_str()));
-            updated.nodes.extend(candidate.stack.nodes);
+            updated.nodes.extend(discovered_nodes);
             updated.edges.retain(|edge| !discovered_names.contains(edge.child_branch.as_str()));
             updated.edges.extend(candidate.stack.edges);
             update_stack_impl(services, store, repo_path, updated, canonical, job_context)

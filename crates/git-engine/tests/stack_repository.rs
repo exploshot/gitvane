@@ -209,6 +209,14 @@ fn automatic_local_discovery_orders_three_branches_and_excludes_a_sibling() {
     assert_eq!(edge_of(&validated, BRANCH_A, BRANCH_C).parent_branch, BRANCH_C);
     assert_eq!(edge_of(&validated, BRANCH_B, BRANCH_A).parent_branch, BRANCH_A);
     assert_eq!(validated.stack().trunk_branch, MAIN_BRANCH);
+
+    let listed_id = validated.stack().id.clone();
+    let previous = repo.refname_to_id(&format!("{REF_PREFIX}{}", AUTOMATIC_BRANCHES[2])).unwrap();
+    branch_commit(repo, AUTOMATIC_BRANCHES[2], &[previous]);
+    let changed =
+        only_stack(open(&fixture).discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap());
+    assert_eq!(changed.stack().nodes.len(), AUTOMATIC_BRANCHES.len());
+    assert_ne!(changed.stack().id, listed_id);
 }
 
 #[test]
@@ -246,10 +254,12 @@ fn automatic_local_discovery_finds_init_develop_without_config_or_origin_head() 
 fn automatic_local_discovery_ignores_an_unavailable_default_and_checked_out_tip() {
     const DEVELOP: &str = "develop";
     const MISSING: &str = "missing";
+    const FEATURE_ROOT: &str = "feature/base";
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(directory.path()).unwrap();
     let root = commit_on(&repo, &[], "root");
     set_branch(&repo, DEVELOP, root);
+    branch_commit(&repo, MAIN_BRANCH, &[root]);
     let first = branch_commit(&repo, BRANCH_A, &[root]);
     branch_commit(&repo, BRANCH_B, &[first]);
     repo.set_head(&format!("{REF_PREFIX}{BRANCH_B}")).unwrap();
@@ -261,6 +271,26 @@ fn automatic_local_discovery_ignores_an_unavailable_default_and_checked_out_tip(
     let stack = only_stack(repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap());
     assert_eq!(stack.stack().trunk_branch, DEVELOP);
     assert_eq!(stack.stack().nodes.len(), 2);
+    repo.config().unwrap().set_str("init.defaultBranch", MAIN_BRANCH).unwrap();
+    let stack = only_stack(repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap());
+    assert_eq!(stack.stack().trunk_branch, DEVELOP);
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut options = git2::RepositoryInitOptions::new();
+    options.initial_head(FEATURE_ROOT);
+    let repo = Repository::init_opts(directory.path(), &options).unwrap();
+    let root = commit_on(&repo, &[], "root");
+    set_branch(&repo, FEATURE_ROOT, root);
+    let first = branch_commit(&repo, BRANCH_A, &[root]);
+    branch_commit(&repo, BRANCH_B, &[first]);
+    repo.config().unwrap().set_str("init.defaultBranch", MISSING).unwrap();
+    assert_eq!(repo.branches(Some(git2::BranchType::Local)).unwrap().count(), 3);
+
+    let repository =
+        StackRepository::open(directory.path().to_str().unwrap(), STACK_ANCESTRY_MAX_COMMITS)
+            .unwrap();
+    let discovery = repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap();
+    assert!(discovery.stacks.is_empty());
 }
 
 #[test]
@@ -599,7 +629,7 @@ fn provider_base_chain_is_discovered_from_open_local_change_requests() {
     let trunk = main_tip(repo);
     branch_commit(repo, SOLO_BRANCH, &[trunk]);
     let stacks = open(&fixture);
-    let links = vec![
+    let mut links = vec![
         link(BRANCH_A, MAIN_BRANCH, FIRST_CHANGE_REQUEST, ProviderRequestState::Open),
         link(BRANCH_B, BRANCH_A, FIRST_CHANGE_REQUEST + 1, ProviderRequestState::Open),
         link(BRANCH_C, BRANCH_B, FIRST_CHANGE_REQUEST + 2, ProviderRequestState::Open),
@@ -622,6 +652,21 @@ fn provider_base_chain_is_discovered_from_open_local_change_requests() {
 
     let local = only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
     assert_ne!(local.stack().id, validated.stack().id);
+
+    links.iter_mut().find(|link| link.head_branch == BRANCH_C).unwrap().binding.target_branch =
+        BRANCH_A.to_string();
+    let changed = only_stack(
+        stacks.discover_provider_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH, &links).unwrap(),
+    );
+    assert_eq!(changed.stack().nodes.len(), validated.stack().nodes.len());
+    assert_eq!(changed.stack().edges.len(), validated.stack().edges.len());
+    let listed_tips: Vec<&str> =
+        validated.stack().nodes.iter().map(|node| node.tip_oid.as_str()).collect();
+    let changed_tips: Vec<&str> =
+        changed.stack().nodes.iter().map(|node| node.tip_oid.as_str()).collect();
+    assert_eq!(listed_tips, changed_tips);
+    assert_ne!(changed.stack().edges, validated.stack().edges);
+    assert_ne!(changed.stack().id, validated.stack().id);
 }
 
 #[test]

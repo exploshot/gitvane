@@ -200,7 +200,6 @@ export const DEPENDENCY_INTEGRATION_COPY = {
   historyTag: 'History',
   onlineOn: 'Online',
   onlineOff: 'Offline',
-  incomplete: 'Partial',
   onlineEnabled: 'Online release lookup is enabled for public registry dependencies only.',
   onlineDisabled: 'Online scan and release lookup are off. Advisory matching stays local.',
   onlineToggle: 'Allow online scan and release lookup',

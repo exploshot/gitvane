@@ -509,7 +509,7 @@ describe('dependency integration', () => {
     const tokens = wrapper.findAll('[data-dependency-token]')
     expect(tokens).toHaveLength(1)
     expect(tokens[0]?.text()).toBe(token)
-    expect(wrapper.text()).not.toContain(COPY.spanUnavailable)
+    expect(wrapper.find('[data-dependency-incomplete]').exists()).toBe(false)
     await tokens[0]?.trigger('click')
     await flushPromises()
     expect(wrapper.getComponent(GcDependencyPopover).props('insight')?.declared.raw).toBe('1.0')
@@ -542,7 +542,7 @@ describe('dependency integration', () => {
     }, attachTo: document.body })
     await flushPromises()
     expect(wrapper.findAll('[data-dependency-token]')).toHaveLength(0)
-    expect(wrapper.text()).toContain(COPY.spanUnavailable)
+    expect(wrapper.get('[data-dependency-incomplete]').attributes('aria-label')).toBe(COPY.spanUnavailable)
   })
   it('pr and history views use the same analysis contract', async () => {
     const pr = mount(GcPrDiffViewer, {

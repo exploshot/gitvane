@@ -46,6 +46,13 @@ const OCCUPIED_STATES: [RunState; 5] = [
     RunState::Cancelling,
     RunState::RecoveryBlocked,
 ];
+
+struct TransitionOutputPolicy {
+    capacity: Option<usize>,
+    retain_unread: bool,
+    requeue_output: bool,
+    admission_capacity: Option<usize>,
+}
 const PENDING_INBOX_WAKE: &str = "SELECT d.id AS delivery_id FROM bus_deliveries d JOIN bus_principals p ON p.id = d.recipient_id JOIN agent_runs r ON r.run_id = p.run_id LEFT JOIN agent_run_inbox_wakes w ON w.run_id = ? AND w.delivery_id = d.id WHERE p.run_id = ? AND p.retired_at_ms IS NULL AND ((p.kind = 'agent_run' AND p.id = r.run_id) OR (p.kind = 'agent_session' AND p.session_id = r.resume_session_id)) AND d.state = 'pending' AND (w.delivery_id IS NULL OR w.wake_revision = ?) ORDER BY d.message_seq DESC LIMIT 1";
 const RECORD_INBOX_WAKE: &str = "INSERT INTO agent_run_inbox_wakes (run_id, delivery_id, wake_revision) VALUES (?, ?, ?) ON CONFLICT (run_id, delivery_id) DO UPDATE SET wake_revision = excluded.wake_revision";
 const ACTIVE_INBOX_WAKE: &str = "SELECT EXISTS(SELECT 1 FROM agent_run_steps idle JOIN agent_run_steps resumed ON resumed.run_id = idle.run_id AND resumed.revision = idle.revision + 1 AND resumed.run_state = 'queued' WHERE idle.run_id = ? AND idle.run_state = 'idle' AND idle.revision = (SELECT MAX(revision) FROM agent_run_steps WHERE run_id = ? AND run_state = 'idle')) AS active";
@@ -833,7 +840,17 @@ impl AgentRunRepository {
         step: &AgentRunStep,
     ) -> Result<AgentRun> {
         Self::transition_with_output_capacity(
-            connection, run_id, revision, next, step, None, false, false, None,
+            connection,
+            run_id,
+            revision,
+            next,
+            step,
+            TransitionOutputPolicy {
+                capacity: None,
+                retain_unread: false,
+                requeue_output: false,
+                admission_capacity: None,
+            },
         )
     }
 
@@ -852,10 +869,12 @@ impl AgentRunRepository {
             revision,
             next,
             step,
-            Some(output_capacity),
-            false,
-            false,
-            Some(capacity),
+            TransitionOutputPolicy {
+                capacity: Some(output_capacity),
+                retain_unread: false,
+                requeue_output: false,
+                admission_capacity: Some(capacity),
+            },
         )
     }
 
@@ -873,28 +892,25 @@ impl AgentRunRepository {
             revision,
             next,
             step,
-            None,
-            retain_unread,
-            true,
-            None,
+            TransitionOutputPolicy {
+                capacity: None,
+                retain_unread,
+                requeue_output: true,
+                admission_capacity: None,
+            },
         )
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the transition states its output and admission capacity"
-    )]
     fn transition_with_output_capacity(
         connection: &mut SqliteConnection,
         run_id: AgentRunId,
         revision: u64,
         next: &AgentRunRecord,
         step: &AgentRunStep,
-        capacity: Option<usize>,
-        retain_unread: bool,
-        requeue_output: bool,
-        admission_capacity: Option<usize>,
+        output: TransitionOutputPolicy,
     ) -> Result<AgentRun> {
+        let TransitionOutputPolicy { capacity, retain_unread, requeue_output, admission_capacity } =
+            output;
         let row = DbAgentRun::from_record(next)?;
         if next.run.run_id != run_id
             || step.run_id != run_id

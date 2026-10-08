@@ -144,12 +144,14 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
             execute_guarded_transport(
                 fixture.scope.clone(),
                 &fixture.scheduler,
-                fixture.path.clone(),
-                operation,
                 fixture.credentials.clone(),
-                None,
                 fixture.gate.clone(),
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                workspace_runtime::transport::TransportRequest {
+                    path: fixture.path.clone(),
+                    operation,
+                    job: None,
+                    environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                },
             )
             .await
             .unwrap_err(),
@@ -163,12 +165,14 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
             execute_guarded_transport(
                 fixture.scope.clone(),
                 &fixture.scheduler,
-                fixture.path.clone(),
-                operation,
                 fixture.credentials.clone(),
-                None,
                 fixture.gate.clone(),
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                workspace_runtime::transport::TransportRequest {
+                    path: fixture.path.clone(),
+                    operation,
+                    job: None,
+                    environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                },
             )
             .await
             .unwrap_err(),
@@ -185,12 +189,14 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
     let fetched = execute_guarded_transport(
         fixture.scope.clone(),
         &fixture.scheduler,
-        fixture.path.clone(),
-        Fixture::fetch(),
         fixture.credentials.clone(),
-        None,
         fixture.gate.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::transport::TransportRequest {
+            path: fixture.path.clone(),
+            operation: Fixture::fetch(),
+            job: None,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+        },
     )
     .await
     .unwrap()
@@ -201,12 +207,14 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
     let pulled = execute_guarded_transport(
         fixture.scope.clone(),
         &fixture.scheduler,
-        fixture.path.clone(),
-        Fixture::pull(),
         fixture.credentials.clone(),
-        None,
         fixture.gate.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::transport::TransportRequest {
+            path: fixture.path.clone(),
+            operation: Fixture::pull(),
+            job: None,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+        },
     )
     .await
     .unwrap()
@@ -219,12 +227,14 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
     execute_guarded_transport(
         fixture.scope.clone(),
         &fixture.scheduler,
-        fixture.path.clone(),
-        Fixture::push(),
         fixture.credentials.clone(),
-        None,
         fixture.gate.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::transport::TransportRequest {
+            path: fixture.path.clone(),
+            operation: Fixture::push(),
+            job: None,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+        },
     )
     .await
     .unwrap();
@@ -347,12 +357,14 @@ fn start_held(fixture: &Fixture, action: Action) -> HeldPull {
         execute_guarded_transport(
             scope,
             &scheduler,
-            path,
-            Fixture::pull(),
             credentials,
-            Some(requested_job),
             gate,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            workspace_runtime::transport::TransportRequest {
+                path,
+                operation: Fixture::pull(),
+                job: Some(requested_job),
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            },
         )
         .await
     });

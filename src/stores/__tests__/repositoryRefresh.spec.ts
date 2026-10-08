@@ -76,7 +76,7 @@ describe('repository refresh reconciliation', () => {
   it('submits automatic graph and bulk worktree reads in the background lane', async () => {
     const store = ready()
     expect(await store.refreshRepository()).toBe(true)
-    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, null, READ_LANE.background)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, { seedFilter: null, pinnedSha: null, lane: READ_LANE.background })
     expect(commands.getWorktreeStates).toHaveBeenCalledWith(repoPath, [linked.path], READ_LANE.background)
     await store.loadWorktrees()
     expect(commands.getWorktreeStates).toHaveBeenLastCalledWith(repoPath, [current.path, linked.path], READ_LANE.interactive)
@@ -176,7 +176,7 @@ describe('repository refresh reconciliation', () => {
     seedGraphPin(repoPath, branch.fullName)
     commands.listBranches.mockResolvedValue({ status: 'ok', data: [branch] })
     expect(await store.refreshRepository()).toBe(true)
-    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, rootCommit.sha, READ_LANE.background)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, { seedFilter: null, pinnedSha: rootCommit.sha, lane: READ_LANE.background })
   })
 
   it('coalesces refreshes, retains the view during reads, and adopts externally committed clean state', async () => {

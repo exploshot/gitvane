@@ -292,8 +292,7 @@ pub async fn scan_prepared(
         providers::release::ReqwestReleaseHttp::new()?,
     );
     scan_rows(
-        scope,
-        head,
+        ScanRows { scope, head },
         visible,
         settings,
         host_network_allowed,
@@ -304,10 +303,13 @@ pub async fn scan_prepared(
     .await
 }
 
-#[expect(clippy::too_many_arguments, reason = "a scan carries its scope, rows and callbacks")]
+pub struct ScanRows {
+    pub scope: DependencyAnalysisScope,
+    pub head: Vec<DependencyInsight>,
+}
+
 pub async fn scan_rows<F, Fut, C, E>(
-    scope: DependencyAnalysisScope,
-    mut head: Vec<DependencyInsight>,
+    rows: ScanRows,
     visible: &[DependencyInsightSelector],
     settings: &DependencyInsightSettings,
     host_network_allowed: bool,
@@ -321,6 +323,7 @@ where
     C: Fn() -> std::result::Result<(), E>,
     E: From<Error>,
 {
+    let ScanRows { scope, mut head } = rows;
     require_online_with_host(settings, host_network_allowed)?;
     checkpoint()?;
     let selected = visible_online_rows(&head, visible)?;

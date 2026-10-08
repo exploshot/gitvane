@@ -1863,9 +1863,11 @@ fn streamed_log_limits_retained_nodes_before_materializing_the_window() {
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 12 },
-            &[tip.to_string()],
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &[tip.to_string()],
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -1886,9 +1888,11 @@ fn streamed_log_oversized_first_commit_returns_an_empty_truncated_page() {
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
-            &[tip.to_string()],
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &[tip.to_string()],
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -1910,9 +1914,11 @@ fn streamed_log_layout_continues_rows_and_edges_across_pages() {
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
-            &[tip.to_string()],
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &[tip.to_string()],
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -1931,9 +1937,11 @@ fn streamed_log_layout_continues_rows_and_edges_across_pages() {
                 cursor: first.next_cursor,
                 limit: 1,
             },
-            &[tip.to_string()],
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &[tip.to_string()],
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -2024,9 +2032,7 @@ fn page_log(
                 .streamed_log_page(
                     fixture.path(),
                     &request,
-                    &case.positive,
-                    &case.filter,
-                    graph,
+                    LogPageSelection { positive_refs: &case.positive, filter: &case.filter, graph },
                     git_engine::GitEnvironmentPolicy::ScrubInherited,
                     || Ok(()),
                 )
@@ -2244,9 +2250,11 @@ fn streamed_log_cursor_rejects_a_tampered_position() {
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
-            &positive,
-            &LogFilter::default(),
-            true,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: true,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -2262,9 +2270,11 @@ fn streamed_log_cursor_rejects_a_tampered_position() {
                 cursor: Some(cursor),
                 limit: 1,
             },
-            &positive,
-            &LogFilter::default(),
-            true,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: true,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -2282,9 +2292,11 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
-            &positive,
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -2315,9 +2327,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
     let result = store.streamed_log_page(
         fixture.path(),
         &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: Some(cursor), limit: 1 },
-        &positive,
-        &LogFilter::default(),
-        false,
+        LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: false },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     );
@@ -2365,9 +2375,7 @@ fn streamed_page(
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit },
-            positive,
-            filter,
-            graph,
+            LogPageSelection { positive_refs: positive, filter, graph },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -2726,9 +2734,11 @@ fn wide_dated_frontier_does_not_rescan_an_unrelated_deep_chain() {
                     cursor,
                     limit: ROOT_BOUND_PAGE,
                 },
-                &positive,
-                &LogFilter::default(),
-                false,
+                LogPageSelection {
+                    positive_refs: &positive,
+                    filter: &LogFilter::default(),
+                    graph: false,
+                },
                 git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || {
                     walk_steps += 1;
@@ -2787,9 +2797,11 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
                     cursor,
                     limit: PAGE_LENGTH,
                 },
-                &positive,
-                &LogFilter::default(),
-                false,
+                LogPageSelection {
+                    positive_refs: &positive,
+                    filter: &LogFilter::default(),
+                    graph: false,
+                },
                 git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || {
                     walk_steps += 1;
@@ -2816,9 +2828,11 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit: PAGE_LENGTH },
-            &positive,
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
@@ -2895,9 +2909,11 @@ fn root_walk_over_the_commit_budget_uses_replay() {
                 cursor: None,
                 limit: PAGE_LENGTH,
             },
-            &positive,
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
@@ -2951,9 +2967,11 @@ fn root_walk_shares_a_deep_ancestor_across_frontier_tips() {
                 cursor: None,
                 limit: PAGE_LENGTH,
             },
-            &positive,
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
@@ -3028,9 +3046,11 @@ fn rooted_walk_replays_before_its_encoded_cursor_exceeds_the_input_bound() {
                 cursor: None,
                 limit: PAGE_LENGTH,
             },
-            &positive,
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
@@ -3615,9 +3635,7 @@ fn case_page(
     store.streamed_log_page(
         fixture.path(),
         &GraphPageRequest { pinned_sha: None, seed_filter: case.seed_filter(), cursor, limit },
-        &case.positive,
-        &case.filter,
-        graph,
+        LogPageSelection { positive_refs: &case.positive, filter: &case.filter, graph },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
@@ -4363,9 +4381,7 @@ fn counted_filtered_graph_page_worker() {
                 cursor: None,
                 limit: BATCHED_GRAPH_PAGE_LIMIT,
             },
-            &positive,
-            &filter,
-            true,
+            LogPageSelection { positive_refs: &positive, filter: &filter, graph: true },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )

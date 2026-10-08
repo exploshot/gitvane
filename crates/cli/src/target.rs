@@ -484,11 +484,13 @@ impl Target {
             local.scope(),
             &local.scheduler,
             local.admission()?,
-            operation,
-            None,
             Arc::clone(&local.gate),
-            git_engine::GitEnvironmentPolicy::HonourCaller,
-            Some(bound_source),
+            workspace_runtime::mutations::AdmittedMutationRequest {
+                operation,
+                job: None,
+                environment: git_engine::GitEnvironmentPolicy::HonourCaller,
+                submodule_source: Some(bound_source),
+            },
             move || source_scope.validate_repository_admission(&source_admission),
         )
         .await?)
@@ -942,12 +944,14 @@ impl Local {
         execute_guarded_transport(
             self.scope(),
             &self.scheduler,
-            self.path.clone(),
-            operation,
             credentials,
-            None,
             Arc::clone(&self.gate),
-            git_engine::GitEnvironmentPolicy::HonourCaller,
+            workspace_runtime::transport::TransportRequest {
+                path: self.path.clone(),
+                operation,
+                job: None,
+                environment: git_engine::GitEnvironmentPolicy::HonourCaller,
+            },
         )
         .await
     }

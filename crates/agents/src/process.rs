@@ -94,6 +94,16 @@ pub(crate) type ProcessIdentityRecorder =
     Arc<dyn Fn(ProcessIdentity) -> WorkerResult<()> + Send + Sync>;
 pub(crate) type ProcessExitRecorder = Arc<dyn Fn() -> WorkerResult<()> + Send + Sync>;
 
+pub(crate) struct ProcessRecorders {
+    pub(crate) identity: Option<ProcessIdentityRecorder>,
+    pub(crate) exit: Option<ProcessExitRecorder>,
+}
+
+struct ProcessRecording {
+    raw: bool,
+    recorders: ProcessRecorders,
+}
+
 fn process_boot_id() -> WorkerResult<String> {
     #[cfg(target_os = "linux")]
     {
@@ -913,15 +923,17 @@ pub fn start_owned_process(
     launch: WorkerProcessLaunch,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
     let (process, output, _) = start_owned_process_inner(
-        service, worktree, owner, task, timing, launch, false, None, None,
+        service,
+        worktree,
+        owner,
+        task,
+        timing,
+        launch,
+        ProcessRecording { raw: false, recorders: ProcessRecorders { identity: None, exit: None } },
     )?;
     Ok((process, output))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the caller supplies process ownership and both identity recorders"
-)]
 pub(crate) fn start_owned_process_raw_recorded(
     service: Arc<LeaseService>,
     worktree: WorktreeHandle,
@@ -929,8 +941,7 @@ pub(crate) fn start_owned_process_raw_recorded(
     task: &str,
     timing: WorkerTiming,
     launch: WorkerProcessLaunch,
-    recorder: ProcessIdentityRecorder,
-    exit_recorder: ProcessExitRecorder,
+    recorders: ProcessRecorders,
 ) -> WorkerResult<(OwnedProcess, RawOutputReceiver)> {
     let (process, _, raw) = start_owned_process_inner(
         service,
@@ -939,9 +950,7 @@ pub(crate) fn start_owned_process_raw_recorded(
         task,
         timing,
         launch,
-        true,
-        Some(recorder),
-        Some(exit_recorder),
+        ProcessRecording { raw: true, recorders },
     )?;
     Ok((process, raw.ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))?))
 }
@@ -964,17 +973,14 @@ pub fn start_owned_process_with_recorder_for_test(
         task,
         timing,
         launch,
-        false,
-        Some(record),
-        None,
+        ProcessRecording {
+            raw: false,
+            recorders: ProcessRecorders { identity: Some(record), exit: None },
+        },
     )?;
     Ok((process, output))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "process launch keeps ownership and recording inputs explicit"
-)]
 fn start_owned_process_inner(
     service: Arc<LeaseService>,
     worktree: WorktreeHandle,
@@ -982,9 +988,7 @@ fn start_owned_process_inner(
     task: &str,
     timing: WorkerTiming,
     launch: WorkerProcessLaunch,
-    raw: bool,
-    recorder: Option<ProcessIdentityRecorder>,
-    exit_recorder: Option<ProcessExitRecorder>,
+    recording: ProcessRecording,
 ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver, Option<RawOutputReceiver>)> {
     if !cfg!(feature = "test-support") {
         return Err(WorkerError::Operation(Error::MicroVmRefused {
@@ -995,7 +999,7 @@ fn start_owned_process_inner(
     launch.limits.validate()?;
     let (sender, receiver) = mpsc::channel(launch.limits.output_updates);
     let terminal = reserve(&sender)?;
-    let (raw_sink, raw_terminal, raw_receiver) = if raw {
+    let (raw_sink, raw_terminal, raw_receiver) = if recording.raw {
         let (raw_sender, raw_receiver) = mpsc::channel(launch.limits.output_updates);
         let raw_terminal = reserve_raw(&raw_sender)?;
         let raw_sink = RawOutputSink {
@@ -1025,7 +1029,7 @@ fn start_owned_process_inner(
         Supervision { timing, shutdown: ShutdownPolicy::ProcessDrain },
         move |context| {
             admitted.store(true, Ordering::Release);
-            run(context, launch, pinned, sink, recorded, ready_sender, recorder, exit_recorder)
+            run(context, launch, pinned, sink, recorded, ready_sender, recording.recorders)
         },
         move || {
             if let Some(outcome) = final_outcome(&finished, &entered) {
@@ -1049,7 +1053,6 @@ fn start_owned_process_inner(
     ))
 }
 
-#[expect(clippy::too_many_arguments, reason = "the monitor needs each owned process resource")]
 fn run(
     context: WorkerContext,
     launch: WorkerProcessLaunch,
@@ -1057,23 +1060,13 @@ fn run(
     sink: OutputSink,
     outcome: Arc<OnceLock<WorkerOutcome>>,
     readiness: watch::Sender<LaunchStatus>,
-    recorder: Option<ProcessIdentityRecorder>,
-    exit_recorder: Option<ProcessExitRecorder>,
+    recorders: ProcessRecorders,
 ) -> WorkerResult<()> {
     let (report, reported) = sync_channel(1);
     let recorded = Arc::clone(&outcome);
     let spawned = thread::Builder::new().name(MONITOR_NAME.to_owned()).spawn(move || {
         let result = match catch_unwind(AssertUnwindSafe(|| {
-            monitor_inner(
-                context,
-                &launch,
-                &pinned,
-                sink,
-                &recorded,
-                &readiness,
-                recorder.as_ref(),
-                exit_recorder.as_ref(),
-            )
+            monitor_inner(context, &launch, &pinned, sink, &recorded, &readiness, &recorders)
         })) {
             Ok(result) => result,
             Err(_) => {
@@ -1089,7 +1082,6 @@ fn run(
     reported.recv().map_err(|_| WorkerError::JoinFailed)?
 }
 
-#[expect(clippy::too_many_arguments, reason = "the monitor needs each owned process resource")]
 fn monitor_inner(
     context: WorkerContext,
     launch: &WorkerProcessLaunch,
@@ -1097,8 +1089,7 @@ fn monitor_inner(
     sink: OutputSink,
     outcome: &OnceLock<WorkerOutcome>,
     readiness: &watch::Sender<LaunchStatus>,
-    recorder: Option<&ProcessIdentityRecorder>,
-    exit_recorder: Option<&ProcessExitRecorder>,
+    recorders: &ProcessRecorders,
 ) -> WorkerResult<()> {
     let started = context.begin_mutation().and_then(|permit| {
         let validated_directory = permit.validated_directory()?;
@@ -1119,7 +1110,7 @@ fn monitor_inner(
     match started {
         Ok((permit, (child, input_pipe))) => {
             let mut child = ProcessGuard::new(child);
-            if let Some(recorder) = recorder {
+            if let Some(recorder) = recorders.identity.as_ref() {
                 let recorded = process_identity(child.child_mut()?.id())
                     .and_then(|identity| recorder(identity));
                 if let Err(error) = recorded {
@@ -1131,7 +1122,7 @@ fn monitor_inner(
                         Ok(())
                     });
                     let observation = match &cleanup {
-                        Ok(()) => match exit_recorder {
+                        Ok(()) => match recorders.exit.as_ref() {
                             Some(exit_recorder) => exit_recorder(),
                             None => Ok(()),
                         },

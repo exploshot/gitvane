@@ -322,7 +322,9 @@ describe('GcSettingsView', () => {
   it('applies density globally and restores both controls and live effect when persistence fails', async () => {
     const { wrapper } = await panel()
     await wrapper.get('[data-settings-section="appearance"]').trigger('click')
-    const options = wrapper.findAll('.gc-settings-segmented button')
+    const densityGroup = wrapper.get(`[aria-label="${SETTINGS_COPY.densityLabel}"]`)
+    const options = densityGroup.findAll('button')
+    expect(options.length).toBeGreaterThan(0)
     expect(options).toHaveLength(2)
     commands.saveAppSettings.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Disk is full' } })
     await options[1].trigger('click')

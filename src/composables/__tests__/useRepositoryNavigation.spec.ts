@@ -975,7 +975,7 @@ describe('useRepositoryNavigation', () => {
     await vi.waitFor(() => expect(selectCommit).toHaveBeenCalledWith(childCommit.sha, tabId))
     expect(load).toHaveBeenCalledTimes(2)
     expect(range).toHaveBeenCalledTimes(2)
-    expect(range).toHaveBeenCalledWith(SLOW_REPO, INDEX_SNAPSHOT, 0, 1, null)
+    expect(range).toHaveBeenCalledWith(SLOW_REPO, { snapshot: INDEX_SNAPSHOT, start: 0, count: 1, pinnedSha: null })
     expect(repository.selectedSha).toBe(childCommit.sha)
     expect(repository.commitIndexError).toBeNull()
   })

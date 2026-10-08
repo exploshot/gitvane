@@ -12,7 +12,7 @@ const REQUIRED_THEME_TOKENS = ['--gc-bg', '--gc-panel', '--gc-tx', '--gc-diff-su
 function declarations(root: Root, selector: string): Map<string, string> {
   const values = new Map<string, string>()
   root.walkRules(selector, rule => {
-    rule.walkDecls(declaration => values.set(declaration.prop, declaration.value))
+    rule.walkDecls(declaration => { values.set(declaration.prop, declaration.value) })
   })
   if (values.size === 0) throw new Error(`Missing declarations for ${selector}`)
   return values
@@ -24,6 +24,7 @@ describe('appearance theme tokens', () => {
     const dark = declarations(tokens, ROOT_SELECTOR)
     const light = declarations(tokens, LIGHT_SELECTOR)
     const themedTokens = [...light.keys()].filter(token => REQUIRED_THEME_TOKENS.includes(token))
+    expect(themedTokens.length).toBeGreaterThan(0)
     expect(themedTokens.length).toBeGreaterThanOrEqual(REQUIRED_THEME_TOKENS.length)
     for (const token of REQUIRED_THEME_TOKENS) {
       expect(light.get(token)).toBeDefined()

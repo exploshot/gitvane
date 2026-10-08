@@ -101,7 +101,7 @@ describe('GcPullRequestList', () => {
     ['noOpenPrs', { repository, items: [], loadState: 'ready', freshness: { kind: 'fresh' as const, fetchedAt: 1_700_000_000 } }, PR_DASHBOARD_COPY.noOpenPrs],
     ['filteredOut', { repository, items: [pr()], loadState: 'ready', searchQuery: 'no-match' }, PR_DASHBOARD_COPY.filteredOut],
     ['offline', { repository, items: [], loadState: 'ready', freshness: { kind: 'offline' as const } }, PR_DASHBOARD_COPY.offline],
-    ['syncError', { repository, items: [], loadState: 'ready', syncState: 'error' as const, syncError: 'boom' }, PR_DASHBOARD_COPY.syncError],
+    ['syncError', { repository, items: [], loadState: 'ready', syncState: 'error' as const, syncError: 'boom' }, PR_DASHBOARD_COPY.syncErrorFor(repository.fullPath)],
     ['listError', { repository, items: [], loadState: 'error' as const, listError: 'boom' }, PR_DASHBOARD_COPY.listError],
     ['syncUnsupported', { repository, items: [], loadState: 'ready', lastSyncSummary: { kind: 'unsupported' as const } }, PR_DASHBOARD_COPY.syncUnsupported],
   ]

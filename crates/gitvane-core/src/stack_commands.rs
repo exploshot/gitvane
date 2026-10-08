@@ -172,7 +172,6 @@ const CLOCK_OPERATION: &str = "stack_restack_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LIST_STACKS_COMMAND: &str = "list_stacks_for_repository";
-const ADOPT_STACK_COMMAND: &str = "adopt_stack_candidate";
 const STACK_CANDIDATE_STALE: &str = "stack candidate changed; refresh discovery before adopting";
 const STACK_ADOPTION_TARGET_INVALID: &str = "stack candidate overlaps another saved stack";
 const STACK_DISCOVERY_TASK_FAILED: &str = "local stack discovery did not complete";

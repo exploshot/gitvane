@@ -33,6 +33,22 @@ class AutoScaleIncusTests(unittest.TestCase):
         self.assertEqual(auto_scale.configured_ssh_endpoint(Mock(ssh_host=None, ssh_port=None)),
                          (auto_scale.DEFAULT_VM_SSH_HOST, None))
 
+    def test_boot_binds_qemu_ssh_forward_to_configured_host(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = object.__new__(auto_scale.ScaleRunner)
+            runner.port = 2222
+            runner.ssh_host = '192.0.2.10'
+            runner.run_dir = Path(directory) / 'run'
+            runner.environment = {}
+            runner.command = Mock()
+
+            runner.boot()
+
+            self.assertEqual(runner.command.call_args.args[0], [
+                sys.executable, str(auto_scale.VM), 'up', '--port', '2222',
+                '--bind', '192.0.2.10',
+            ])
+
     def test_auto_scale_target_runs_combined_runner(self):
         makefile = SCALE_SOURCE.parents[2] / 'Makefile'
         self.assertIn('test-e2e-auto-scale:\n\tpython3 tools/e2e/auto_scale.py',
@@ -319,6 +335,7 @@ class AutoScaleIncusTests(unittest.TestCase):
             runner = object.__new__(auto_scale.ScaleRunner)
             runner.port = 2222
             runner.owner = 'this-run'
+            runner.ssh_host = auto_scale.DEFAULT_VM_SSH_HOST
             runner.run_dir = Path(directory)
             runner.boot_attempted = True
             runner.vm = Mock()
@@ -334,6 +351,7 @@ class AutoScaleIncusTests(unittest.TestCase):
             runner = object.__new__(auto_scale.ScaleRunner)
             runner.port = 2222
             runner.owner = 'this-run'
+            runner.ssh_host = auto_scale.DEFAULT_VM_SSH_HOST
             runner.run_dir = Path(directory)
             runner.vm = Mock()
             metadata = {
@@ -350,7 +368,11 @@ class AutoScaleIncusTests(unittest.TestCase):
             (runner.run_dir / 'meta.json').write_text(auto_scale.json.dumps(metadata))
             self.assertEqual(runner.metadata(), metadata)
             runner.vm.assert_called_once_with('status')
-            metadata['host'] = 'remote.example'
+            runner.ssh_host = '192.0.2.10'
+            metadata['host'] = runner.ssh_host
+            (runner.run_dir / 'meta.json').write_text(auto_scale.json.dumps(metadata))
+            self.assertEqual(runner.metadata(), metadata)
+            metadata['host'] = auto_scale.DEFAULT_VM_SSH_HOST
             (runner.run_dir / 'meta.json').write_text(auto_scale.json.dumps(metadata))
             with self.assertRaisesRegex(RuntimeError, 'invalid run metadata'):
                 runner.metadata()

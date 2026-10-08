@@ -313,9 +313,11 @@ class ScaleRunner:
             raise RuntimeError(f'{argv[0]} exited {returncode}: {stderr.strip()}')
         return stdout.strip()
 
-    def vm(self, action, timeout=VM_TIMEOUT_SECONDS, input_text=None):
-        return self.command([sys.executable, str(VM), action, '--port', str(self.port)],
-                            timeout, input_text, self.environment)
+    def vm(self, action, timeout=VM_TIMEOUT_SECONDS, input_text=None, bind=None):
+        argv = [sys.executable, str(VM), action, '--port', str(self.port)]
+        if bind is not None:
+            argv.extend(['--bind', bind])
+        return self.command(argv, timeout, input_text, self.environment)
 
     def fixture(self):
         self.fixture_identity = self.repository_identity()
@@ -358,14 +360,14 @@ class ScaleRunner:
         if self.run_dir.exists():
             raise RuntimeError('QEMU run directory already exists')
         self.boot_attempted = True
-        self.vm('up')
+        self.vm('up', bind=self.ssh_host)
 
     def metadata(self):
         value = json.loads((self.run_dir / 'meta.json').read_text())
         if (not isinstance(value, dict) or value.get('port') != self.port
                 or value.get('owner_token') != self.owner
                 or value.get('qemu_identity') != str(self.run_dir / 'overlay.qcow2')
-                or value.get('host') != DEFAULT_VM_SSH_HOST or value.get('user') != VM_SSH_USER
+                or value.get('host') != self.ssh_host or value.get('user') != VM_SSH_USER
                 or type(value.get('pid')) is not int or value['pid'] <= 0):
             raise RuntimeError('headless QEMU returned invalid run metadata')
         for name in ('ssh_key', 'known_hosts', 'repo_path'):

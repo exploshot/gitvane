@@ -332,13 +332,17 @@ pub enum Command {
     Stage {
         #[command(flatten)]
         args: stage::PathsArgs,
-        #[arg(short = 'f', long, help = stage::FORCE_HELP, conflicts_with = "hunk")]
+        #[arg(long, help = stage::EXACT_HELP, requires = "paths", conflicts_with = "hunk")]
+        exact: bool,
+        #[arg(short = 'f', long, help = stage::FORCE_HELP, conflicts_with_all = ["hunk", "exact"])]
         force: bool,
     },
     #[command(about = UNSTAGE_ABOUT)]
     Unstage {
         #[command(flatten)]
         args: stage::PathsArgs,
+        #[arg(long, help = stage::EXACT_HELP, requires = "paths", conflicts_with = "hunk")]
+        exact: bool,
     },
     #[command(about = COMMIT_ABOUT)]
     Commit {
@@ -660,8 +664,8 @@ async fn dispatch(
         Command::Checkout { args } => checkout::run(target, args).await,
         Command::Tag { command } => tag::run(command, target).await,
         Command::Stash { command } => stash::run(command, target).await,
-        Command::Stage { args, force } => stage::stage(args, force, target).await,
-        Command::Unstage { args } => stage::unstage(args, target).await,
+        Command::Stage { args, exact, force } => stage::stage(args, exact, force, target).await,
+        Command::Unstage { args, exact } => stage::unstage(args, exact, target).await,
         Command::Commit { args } => commit::run(args, target).await,
         Command::Reset { args } => reset::reset(args, target).await,
         Command::Revert { args } => reset::revert(args, target).await,

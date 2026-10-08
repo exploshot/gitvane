@@ -32,6 +32,7 @@ const INTEGRATION_RECEIPTS_PER_CANDIDATE: usize = 3;
 const LATE_PREVIEW_TARGET: &str = "refs/heads/zz-late-target";
 const PREVIEW_TARGET_LIMIT: usize = 1024;
 const HOST_FAILURE_CODE: &str = "runtime_host_unavailable";
+const COLLIDING_PATH: &str = "git-raw-path:747261636b65642e747874";
 
 #[test]
 fn mcp_advertises_revert_abort_on_conflict() {
@@ -2351,6 +2352,98 @@ fn empty_path_arrays_are_rejected_like_clap() {
         let choices = tool["inputSchema"]["oneOf"].as_array().unwrap();
         assert!(choices.iter().any(|choice| choice["properties"]["paths"]["minItems"] == 1));
         assert!(!schema_accepts(&tool["inputSchema"], &arguments));
+    }
+}
+
+#[test]
+fn mcp_exact_stage_and_unstage_use_literal_file_operations() {
+    let fixture = common::repository();
+    let literal = "mcp[1].txt";
+    let pattern_match = "mcp1.txt";
+    std::fs::write(fixture.path.join(literal), "literal\n").unwrap();
+    std::fs::write(fixture.path.join(pattern_match), "pattern\n").unwrap();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1710, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    for name in ["stage", "unstage"] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert_eq!(tool["inputSchema"]["properties"]["exact"]["type"], "boolean");
+        assert!(schema_accepts(&tool["inputSchema"], &json!({"exact": true, "paths": [literal]})));
+    }
+    let staged = call_tool(&mut server, 1711, "stage", json!({"exact": true, "paths": [literal]}));
+    assert_eq!(staged["result"]["isError"], false, "{staged}");
+    assert_eq!(staged["result"]["structuredContent"]["result"]["paths"], json!([literal]));
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(std::path::Path::new(literal), 0).is_some());
+    assert!(index.get_path(std::path::Path::new(pattern_match), 0).is_none());
+    drop(index);
+    let unstaged =
+        call_tool(&mut server, 1712, "unstage", json!({"exact": true, "paths": [literal]}));
+    assert_eq!(unstaged["result"]["isError"], false, "{unstaged}");
+    assert_eq!(unstaged["result"]["structuredContent"]["result"]["paths"], json!([literal]));
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(std::path::Path::new(literal), 0).is_none());
+}
+
+#[test]
+fn mcp_exact_stage_and_unstage_distinguish_a_literal_raw_path_prefix() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(COLLIDING_PATH), "literal\n").unwrap();
+    std::fs::write(fixture.path.join(common::TRACKED), "neighbor change\n").unwrap();
+    let original_neighbor = fixture
+        .repo
+        .index()
+        .unwrap()
+        .get_path(std::path::Path::new(common::TRACKED), 0)
+        .unwrap()
+        .id;
+    let mut server = Server::start(&fixture.path);
+
+    let staged =
+        call_tool(&mut server, 1713, "stage", json!({"exact": true, "paths": [COLLIDING_PATH]}));
+    assert_eq!(staged["result"]["isError"], false, "{staged}");
+    assert_eq!(staged["result"]["structuredContent"]["result"]["paths"], json!([COLLIDING_PATH]));
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(std::path::Path::new(COLLIDING_PATH), 0).is_some());
+    assert_eq!(
+        index.get_path(std::path::Path::new(common::TRACKED), 0).unwrap().id,
+        original_neighbor
+    );
+    index.add_path(std::path::Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let staged_neighbor = index.get_path(std::path::Path::new(common::TRACKED), 0).unwrap().id;
+    drop(index);
+
+    let unstaged =
+        call_tool(&mut server, 1714, "unstage", json!({"exact": true, "paths": [COLLIDING_PATH]}));
+    assert_eq!(unstaged["result"]["isError"], false, "{unstaged}");
+    assert_eq!(unstaged["result"]["structuredContent"]["result"]["paths"], json!([COLLIDING_PATH]));
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(std::path::Path::new(COLLIDING_PATH), 0).is_none());
+    assert_eq!(
+        index.get_path(std::path::Path::new(common::TRACKED), 0).unwrap().id,
+        staged_neighbor
+    );
+}
+
+#[test]
+fn mcp_exact_missing_literal_raw_path_prefix_reports_the_requested_path() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let expected = format!("pathspec '{COLLIDING_PATH}' did not match any files");
+
+    for (id, command) in [(1715, "stage"), (1716, "unstage")] {
+        let reply =
+            call_tool(&mut server, id, command, json!({"exact": true, "paths": [COLLIDING_PATH]}));
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        let failure = &reply["result"]["structuredContent"];
+        assert_failure(failure, "stage_pathspec_unmatched", "invalid_input");
+        assert_eq!(failure["message"], expected);
     }
 }
 

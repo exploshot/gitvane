@@ -100,6 +100,7 @@ const {
   commentActionsDisabled,
   lineKey,
   commentLineLabel,
+  commentAffordanceLabel,
   commentActionTitle,
   commentsFor,
   publishedThreadFor,
@@ -132,6 +133,7 @@ function setLineComposerRef(instance: Element | ComponentPublicInstance | null):
   lineComposer.value = instance as unknown as { focus: () => void } | null
 }
 function onAffordanceClick(line: DiffLine, event: MouseEvent): void {
+  if (commentActionsDisabled.value) return
   lineComments.openComposer(
     props.path,
     line,
@@ -199,11 +201,11 @@ function publishedResolved(line: DiffLine): boolean {
           #line-affordance="{ line }"
         >
           <button
-            v-if="commentLineLabel(line)"
+            v-if="commentAffordanceLabel(path, line)"
             type="button"
             class="line-comment-affordance"
-            :disabled="commentActionsDisabled"
-            :aria-label="commentLineLabel(line)"
+            :aria-disabled="commentActionsDisabled ? 'true' : undefined"
+            :aria-label="commentAffordanceLabel(path, line)"
             :title="commentActionTitle()"
             @click="onAffordanceClick(line, $event)"
           >

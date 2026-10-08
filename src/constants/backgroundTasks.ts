@@ -61,6 +61,7 @@ export const BACKGROUND_TASK_COPY = {
   dismiss: 'Dismiss',
   unknownFailure: 'The background task failed.',
   cancelTask: (label: string) => `Cancel ${label}`,
+  inRepository: (label: string, repository: string) => `${label} in ${repository}`,
   retryTask: (label: string) => `Retry ${label}`,
   dismissTask: (label: string) => `Dismiss ${label}`,
   progress: (label: string) => `${label} progress`,

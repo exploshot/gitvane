@@ -36,7 +36,7 @@ import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { INDEX_COPY } from '@/constants/indexedHistory'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
-import { REPOSITORY_COPY } from '@/constants/copy'
+import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import * as worktreeLoadCache from '@/utils/worktreeLoadCache'
 import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
@@ -195,7 +195,10 @@ describe('GcRepositoryView', () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/ungranted', loadState: 'error', error: { code: 'repository_not_in_session', message: 'Repository is not open in this session.' } })
     await flushPromises()
-    expect(wrapper.get('[data-ui="repo.session-grant"]').text()).toContain('not open in this session')
+    const grant = wrapper.get('[data-ui="repo.session-grant"]').text()
+    expect(grant).toContain(REPOSITORY_COPY.unavailableHeading)
+    expect(grant).toContain(REPOSITORY_UNAVAILABLE_COPY.repository_not_in_session)
+    expect(grant).not.toContain('not open in this session')
     expect(wrapper.findComponent(GcConflictResolutionPanel).exists()).toBe(false)
     expect(commands.listBranchIntegrationSessions).not.toHaveBeenCalledWith('/ungranted')
     commands.openRepository.mockResolvedValue({ status: 'ok', data: null })
@@ -249,7 +252,13 @@ describe('GcRepositoryView', () => {
       refreshError: { code: 'repository_path_unavailable', message: 'Repository path is unavailable.' } })
     await nextTick()
     expect(wrapper.get('[data-ui="repo.unavailable"]').text()).toContain(REPOSITORY_COPY.unavailableHeading)
+    expect(wrapper.get('[data-ui="repo.unavailable"]').text()).toContain(REPOSITORY_UNAVAILABLE_COPY.repository_path_unavailable)
+    expect(wrapper.get('[data-ui="repo.unavailable"]').text()).not.toContain('Repository path is unavailable.')
     expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(false)
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: null })
+    await wrapper.get('[data-ui="repo.reopen"]').trigger('click')
+    expect(commands.openRepository).toHaveBeenCalledOnce()
+    commands.openRepository.mockReset()
     commands.openRepository.mockResolvedValue({ status: 'ok', data: null })
     await wrapper.get('[data-ui="repo.locate"]').trigger('click')
     expect(commands.openRepository).toHaveBeenCalledOnce()

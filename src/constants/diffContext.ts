@@ -31,4 +31,10 @@ export const DIFF_CONTEXT_COPY = {
   invalid: 'The context response does not match the requested source lines.',
   invalidSnapshot: 'The context snapshot does not match the displayed hunks.',
   failed: 'Could not load context. Try again.',
+  hiddenLines: (first: number, last: number) => `hidden lines ${first}-${last}`,
+  control: (action: string, filePath: string, range: string) => (filePath === '' ? `${action}, ${range}` : `${action}, ${filePath}, ${range}`),
 } as const
+
+export function contextControlLabel(action: string, filePath: string, gap: Pick<DiffContextGap, 'newStart' | 'count'>): string {
+  return DIFF_CONTEXT_COPY.control(action, filePath, DIFF_CONTEXT_COPY.hiddenLines(gap.newStart, gap.newStart + Math.max(gap.count, 1) - 1))
+}

@@ -16,6 +16,7 @@ export const REVIEW_DRAFT_COPY = {
   cancel: 'Cancel',
   addComment: 'Add comment',
   addCommentAt: (side: 'old' | 'new', line: number) => `Add comment on ${side} line ${line}`,
+  addCommentInFile: (side: 'old' | 'new', line: number, path: string) => `Add comment on ${side} line ${line} in ${path}`,
   escapeKey: 'Esc',
   escapeHint: 'to discard',
   saveDraft: 'Save draft',
@@ -73,6 +74,8 @@ export const REVIEW_DRAFT_COPY = {
   reanchorFailed: 'Draft comments could not be checked against the new head.',
   orphanedAnchors: (count: number) => `${count} draft ${count === 1 ? 'comment' : 'comments'} could not be re-anchored. Review their locations before submitting.`,
   unconfirmedTitle: 'Submission not confirmed',
+  localAnalysisTitle: 'Comments are unavailable while a local analysis anchor is selected.',
+  resolvingTitle: 'Preparing the review draft. Comments unlock when it is ready.',
   unconfirmedBody: 'The provider did not confirm this review was submitted. Confirm it went '
     + 'through, or reopen the draft to edit and retry.',
   confirmSubmitted: 'It went through',

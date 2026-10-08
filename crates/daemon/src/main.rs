@@ -409,7 +409,9 @@ async fn initialize_agent_runs(
     if let (Some(pool), Some(dispatcher)) = (pool, dispatcher) {
         services = services.with_account_pool(pool).with_lane_dispatcher(dispatcher);
     }
-    if let Some(resource_dir) = packaged_resource_directory()? {
+    let installed_resources = packaged_resource_directory()?
+        .filter(|directory| gitvane_core::agent_run_setup::guest_image_installed(directory));
+    if let Some(resource_dir) = installed_resources {
         match workspace_runtime::agent_run_microvm::MicroVmBundle::locate(
             &resource_dir,
             &app_data_dir,

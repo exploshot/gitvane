@@ -24,6 +24,10 @@ const MACOS_APP_RESOURCE_DIRECTORY: &str = "Applications/GitVane.app/Contents/Re
 #[cfg(target_os = "linux")]
 const LINUX_RESOURCE_DIRECTORY: &str = "GitVane";
 
+pub fn guest_image_installed(directory: &Path) -> bool {
+    directory.join(GUEST_MANIFEST_PATH).is_file()
+}
+
 pub fn packaged_cli_resource_directory(
     executable: &Path,
     override_directory: Option<&Path>,
@@ -56,7 +60,7 @@ pub fn packaged_cli_resource_directory(
         ]
         .into_iter()
         .flatten()
-        .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file())
+        .find(|directory| guest_image_installed(directory))
     }
     #[cfg(target_os = "linux")]
     {
@@ -74,7 +78,7 @@ pub fn packaged_cli_resource_directory(
         ]
         .into_iter()
         .flatten()
-        .find(|directory| directory.join(GUEST_MANIFEST_PATH).is_file())
+        .find(|directory| guest_image_installed(directory))
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {

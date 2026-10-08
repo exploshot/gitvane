@@ -41,6 +41,6 @@ if [ -n "$forward" ] && [ -f "$root/shim-forward-helper" ]; then
 fi
 
 if [ -f "$root/shim-home" ]; then
-	HOME="$(cat "$root/shim-home")" exec /bin/sh -c "$remote"
+	GITVANE_DATA_DIR="$root/app-data" HOME="$(cat "$root/shim-home")" exec /bin/sh -c "$remote"
 fi
 exec /bin/sh -c "$remote"

@@ -45,6 +45,12 @@ function defaultOperation(choice: Choice, setting: BranchIntegrationDefault): Br
   return choice.candidate.fastForward ? 'fastForward' : 'merge'
 }
 
+function refreshAfterOperation(): void {
+  const repository = useRepositoryStore()
+  repository.cancelRepositoryRefresh()
+  void repository.refreshRepository()
+}
+
 export const useBranchIntegrationStore = defineStore('branchIntegration', {
   state: (): BranchIntegrationState => ({
     dragging: null, preview: null, choice: null, showMenu: false, outcome: null,
@@ -259,7 +265,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
           this.rebaseRequest = result.data.kind === 'conflicted' && operation === 'rebase' ? request : null
           this.rebaseSourceWorktreePath = result.data.kind === 'conflicted' && operation === 'rebase' ? result.data.sourceWorktreePath : null
           this.rebasePause = result.data.kind === 'conflicted' && operation === 'rebase' ? result.data.pause : null
-          await repository.refreshRepository()
+          refreshAfterOperation()
         }
       } catch (reason: unknown) {
         this.error = `${BRANCH_INTEGRATION_COPY.operationFailed} ${errorMessage(reason, String(reason))}`
@@ -311,7 +317,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         this.mergeRequest = null
         this.mergeWorktreePath = null
         this.sessions = this.sessions.filter(session => session.worktreePath !== worktreePath)
-        await useRepositoryStore().refreshRepository()
+        refreshAfterOperation()
         return true
       } catch (reason: unknown) {
         this.error = `${BRANCH_INTEGRATION_COPY.continueFailed} ${errorMessage(reason, String(reason))}`
@@ -353,7 +359,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
             this.movedCommitCount = result.data.movedCommits
           }
         }
-        await useRepositoryStore().refreshRepository()
+        refreshAfterOperation()
         return result.data
       } catch (reason: unknown) {
         this.error = `${BRANCH_INTEGRATION_COPY.continueRebaseFailed} ${errorMessage(reason, String(reason))}`
@@ -382,7 +388,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         this.rebasePause = null
         this.sessions = this.sessions.filter(session => session.sourceWorktreePath !== sourcePath)
         this.outcome = null
-        await useRepositoryStore().refreshRepository()
+        refreshAfterOperation()
         return true
       } catch (reason: unknown) {
         this.error = `${BRANCH_INTEGRATION_COPY.abortRebaseFailed} ${errorMessage(reason, String(reason))}`
@@ -408,7 +414,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         this.mergeWorktreePath = null
         this.sessions = this.sessions.filter(session => session.worktreePath !== worktreePath)
         this.outcome = null
-        await useRepositoryStore().refreshRepository()
+        refreshAfterOperation()
         return true
       } catch (reason: unknown) {
         this.error = `${BRANCH_INTEGRATION_COPY.abortFailed} ${errorMessage(reason, String(reason))}`
@@ -429,7 +435,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         else {
           this.outcome = result.data
           this.movedRequest = null
-          await useRepositoryStore().refreshRepository()
+          refreshAfterOperation()
         }
       } catch (reason: unknown) {
         this.error = `${BRANCH_INTEGRATION_COPY.undoFailed} ${errorMessage(reason, String(reason))}`

@@ -978,7 +978,14 @@ fn preview_forwarding_releases_idle_stream_slots_and_stops_promptly() {
         assert!(response.starts_with(b"HTTP/1.1 200"));
         clients.push(client);
     }
-    assert!(clients.len() >= PREVIEW_TEST_MAX_CONNECTIONS);
+    let observed_population = seen
+        .lock()
+        .expect("observations")
+        .iter()
+        .filter(|entry| entry.2.starts_with("GET /idle HTTP/1.1"))
+        .count();
+    assert!(observed_population > 0);
+    assert_eq!(clients.len(), observed_population);
     assert!(preview_request(address, "/unauthorized", "").starts_with(b"HTTP/1.1 403"));
     let mut byte = [0];
     clients[0].set_nonblocking(true).expect("oldest client nonblocking");

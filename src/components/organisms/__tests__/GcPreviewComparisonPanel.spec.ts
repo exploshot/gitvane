@@ -178,6 +178,28 @@ describe('GcPreviewComparisonPanel', () => {
     expect(wrapper.find('[data-ui="preview.copy-configuration"]').exists()).toBe(false)
   })
 
+  it('confirms copying different authorization when proposals match', async () => {
+    const identity = { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: props.pullRequestId, revision: BASE }
+    const proposal = { image: 'sha256:same', toolchain: 'same', requirements: [] }
+    const oldAuthorization = { proposalSha256: 'digest', secretRefs: [], allowedRequirements: ['old'] }
+    const localAuthorization = { proposalSha256: 'digest', secretRefs: [], allowedRequirements: ['new'] }
+    store.records[baseId] = { identity, settings: { proposal, localAuthorization: oldAuthorization } }
+    store.records[headId] = { settings: { proposal, localAuthorization } }
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    expect(wrapper.get('[data-ui="preview.configuration-comparison"]').text()).toBe(PREVIEW_COPY.configurationMatch)
+    await wrapper.get('[data-ui="preview.copy-configuration"]').trigger('click')
+    expect(wrapper.get('[data-ui="preview.confirm-overwrite"]').text()).toBe(PREVIEW_COPY.confirmOverwrite)
+    expect(api.savePreviewProposal).not.toHaveBeenCalled()
+    expect(api.authorizePreviewConfiguration).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="preview.confirm-overwrite"]').trigger('click')
+    await flushPromises()
+    expect(api.savePreviewProposal).toHaveBeenCalledWith(identity,
+      [{ scope: { kind: 'repository' }, proposal }], { branchName: null, worktreeIdentity: null })
+    expect(api.authorizePreviewConfiguration).toHaveBeenCalledWith(identity, localAuthorization)
+    expect(store.open).toHaveBeenCalledWith(baseId, props.repositoryPath, props.pullRequestId, BASE, true)
+  })
+
   it('probes the same route independently and reports advisory not found and available sides', async () => {
     const wrapper = mount(GcPreviewComparisonPanel, { props })
     await wrapper.get(`input[aria-label="${PREVIEW_COPY.routeToSync}"]`).setValue('/new-component')

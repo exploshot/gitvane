@@ -69,6 +69,9 @@ const configurationMatch = computed(() => {
   if (before === undefined || after === undefined) return null
   return JSON.stringify(before) === JSON.stringify(after)
 })
+const copySettingsMatch = computed(() => configurationMatch.value === true
+  && JSON.stringify(baseState.value?.settings?.localAuthorization)
+    === JSON.stringify(headState.value?.settings?.localAuthorization))
 const seedData = computed(() => [baseState.value?.settings?.proposal, headState.value?.settings?.proposal]
   .some(proposal => proposal?.requirements.some(requirement => requirement.seedData)))
 
@@ -102,7 +105,7 @@ async function refreshPair(): Promise<void> {
 function requestCopyConfiguration(): void {
   const before = baseState.value
   if (stale.value || copying.value || !before?.identity || !headState.value?.settings
-    || configurationMatch.value === true) return
+    || copySettingsMatch.value) return
   if (before.settings !== null) {
     confirmingOverwrite.value = true
     return
@@ -114,7 +117,7 @@ async function copyConfiguration(): Promise<void> {
   const identity = baseState.value?.identity
   const source = headState.value?.settings
   if (identity === undefined || identity === null || source === undefined || source === null
-    || stale.value || copying.value || configurationMatch.value === true) return
+    || stale.value || copying.value || copySettingsMatch.value) return
   confirmingOverwrite.value = false
   copying.value = true
   configurationError.value = null
@@ -183,7 +186,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
             :revision="pair.baseRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
             :side-label="copy.before" :comparison-stale="stale" :start-allowed="canStart('base')"
             :comparison-viewport="viewport" :browser-visible="view !== 'after'" @viewport-change="viewport = $event" @close="closeComparison" />
-          <GcButton v-if="baseState?.identity && headState?.settings && configurationMatch !== true && !stale"
+          <GcButton v-if="baseState?.identity && headState?.settings && !copySettingsMatch && !stale"
             :disabled="copying" data-ui="preview.copy-configuration" @click="requestCopyConfiguration">
             {{ copy.copyConfiguration }}
           </GcButton>

@@ -15,6 +15,21 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertGreater(end, match.end(), name)
         return source[match.start():end]
 
+    def func_bodies(self, source):
+        starts = list(re.finditer(r'^  @func\(\)\n  (?:async )?(\w+)\(', source, re.MULTILINE))
+        self.assertGreater(len(starts), 0)
+        bodies = {}
+        for match in starts:
+            end = source.find('\n  }\n', match.end())
+            self.assertGreater(end, match.end(), match.group(1))
+            bodies[match.group(1)] = source[match.start():end]
+        return bodies
+
+    def release_profile_functions(self, source):
+        marker = re.compile(r"'--release'|'bench'|'release'")
+        return {name: body for name, body in self.func_bodies(source).items()
+                if marker.search(body)}
+
     def test_all_cargo_container_paths_receive_probed_jobs(self):
         source = SOURCE.read_text()
         for constructor in ['rustToolchainContainer', 'muslContainer']:
@@ -36,21 +51,28 @@ class ResourceSizingWiringTests(unittest.TestCase):
     def test_release_lto_paths_use_the_release_job_sizing(self):
         source = SOURCE.read_text()
         release_helper = self.method(source, 'probedReleaseCargoJobs')
-        self.assertIn('sizeReleaseBuild(await this.engineCapacity(source), override)', release_helper)
+        self.assertIn('sizeReleaseBuild(await this.engineCapacity(source))', release_helper)
         release_only = ['daemonBundle', 'daemonMacosBuild', 'tauriLinuxBundle',
                         'restackRenameMeasurement', 'restackRepresentativeMeasurement',
                         'historyIndexRangeBenchmark']
-        for name in release_only:
-            body = self.method(source, name)
-            self.assertIn('await this.probedReleaseCargoJobs(source)', body, name)
-            self.assertNotIn('probedCargoJobs', body, name)
         profile_split = 'await (qaMcp ? this.probedCargoJobs(source) : this.probedReleaseCargoJobs(source))'
         profile_split_names = ['tauriBuild', 'tauriMacosExperimentalBuild']
+        derived = self.release_profile_functions(source)
+        self.assertGreater(len(derived), 0)
+        self.assertEqual(set(derived), set(release_only) | set(profile_split_names))
+        for name, body in derived.items():
+            self.assertIn('this.probedReleaseCargoJobs(source)', body, name)
+            remainder = body.replace(profile_split, '') if name in profile_split_names else body
+            self.assertNotIn('probedCargoJobs', remainder, name)
         for name in profile_split_names:
-            self.assertIn(profile_split, self.method(source, name), name)
+            self.assertIn(profile_split, derived[name], name)
+        debug_cargo = {name: body for name, body in self.func_bodies(source).items()
+                       if name not in derived and 'probedCargoJobs' in body}
+        self.assertGreater(len(debug_cargo), 0)
         for name in ['cliBuild', 'cliBuildLinux', 'tauriWdio']:
-            self.assertNotIn('probedReleaseCargoJobs', self.method(source, name), name)
-        self.assertEqual(len(release_only) + len(profile_split_names), 8)
+            self.assertIn(name, debug_cargo)
+        for name, body in debug_cargo.items():
+            self.assertNotIn('probedReleaseCargoJobs', body, name)
         sizing = (ROOT / 'ci/src/resource-sizing.ts').read_text()
         self.assertIn('const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB', sizing)
         self.assertEqual(sizing.count('RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES'), 2)

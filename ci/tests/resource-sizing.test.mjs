@@ -105,13 +105,10 @@ test('release LTO sizing fits fat-LTO link memory and fails closed', () => {
     { capacity: { cpu_count: 64, memory_bytes: 128 * GIB }, override: -1, expected: 31 },
     { capacity: { cpu_count: 2, memory_bytes: 128 * GIB }, override: -1, expected: 1 },
   ]
-  let checked = 0
-  for (const { capacity, override, expected } of cases) {
-    assert.equal(sizeReleaseBuild(capacity, override), expected)
-    checked += 1
-  }
-  assert.ok(checked > 0)
-  assert.equal(checked, cases.length)
+  const results = cases.map(({ capacity, override }) => sizeReleaseBuild(capacity, override))
+  assert.ok(results.length > 0)
+  assert.deepEqual(results, cases.map(({ expected }) => expected))
+  assert.ok(results.every(Number.isSafeInteger))
   assert.ok(sizeReleaseBuild(measured) < sizeGate(measured).cargoJobs)
 })
 

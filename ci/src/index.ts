@@ -294,8 +294,8 @@ export class Ci {
     return sizeGate(await this.engineCapacity(source), override).cargoJobs
   }
 
-  private async probedReleaseCargoJobs(source: Directory, override: number = AUTO_SIZING): Promise<number> {
-    return sizeReleaseBuild(await this.engineCapacity(source), override)
+  private async probedReleaseCargoJobs(source: Directory): Promise<number> {
+    return sizeReleaseBuild(await this.engineCapacity(source))
   }
 
   private muslPlatform(target: string): Platform {

@@ -736,8 +736,12 @@ async fn handle_connection<R: Runtime>(
         match msg {
             Ok(Message::Text(text)) => {
                 if let Ok(command) = serde_json::from_str::<Value>(&text) {
-                    let response = dispatch_command(&app, &command).await;
-                    let _ = response_tx.send(response.to_string());
+                    let command_app = app.clone();
+                    let command_response_tx = response_tx.clone();
+                    tokio::spawn(async move {
+                        let response = dispatch_command(&command_app, &command).await;
+                        let _ = command_response_tx.send(response.to_string());
+                    });
                 } else {
                     eprintln!("Failed to parse command: {text}");
                 }

@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use tauri_plugin_mcp_bridge::authentication::AuthPolicy;
+use tauri_plugin_mcp_bridge::screenshot::ScreenshotError;
 use tokio_tungstenite::tungstenite::handshake::server::Request;
 use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, HOST, ORIGIN};
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
@@ -16,6 +17,12 @@ fn peer() -> SocketAddr {
 
 fn policy() -> AuthPolicy {
     AuthPolicy::new(address(), TOKEN).expect("valid fixture policy")
+}
+
+#[test]
+fn screenshot_timeout_names_the_display() {
+    let error = ScreenshotError::DisplayTimeout("MacBook Pro von Andreas".to_string());
+    assert_eq!(error.to_string(), "Snapshot timed out on display: MacBook Pro von Andreas");
 }
 
 fn request() -> Request {

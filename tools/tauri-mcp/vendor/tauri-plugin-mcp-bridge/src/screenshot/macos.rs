@@ -4,12 +4,16 @@ use tauri::{Runtime, WebviewWindow};
 #[cfg(target_os = "macos")]
 const LOG_SCOPE: &str = "SCREENSHOT_MACOS";
 
+#[cfg(target_os = "macos")]
+const SNAPSHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// macOS-specific screenshot implementation using WKWebView's takeSnapshot
 ///
 /// This implementation captures only the visible viewport, not the full document.
 /// It uses the native WKWebView takeSnapshot API to get a high-quality screenshot.
-pub fn capture_viewport<R: Runtime>(
+pub async fn capture_viewport<R: Runtime>(
     window: &WebviewWindow<R>,
+    display_name: String,
 ) -> Result<Screenshot, ScreenshotError> {
     #[cfg(target_os = "macos")]
     {
@@ -17,10 +21,10 @@ pub fn capture_viewport<R: Runtime>(
         use objc2_app_kit::NSImage;
         use objc2_foundation::NSError;
         use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
-        use std::sync::mpsc;
         use std::sync::{Arc, Mutex};
+        use tokio::sync::oneshot;
 
-        let (tx, rx) = mpsc::channel::<Result<Screenshot, ScreenshotError>>();
+        let (tx, rx) = oneshot::channel::<Result<Screenshot, ScreenshotError>>();
         let tx = Arc::new(Mutex::new(Some(tx)));
 
         if let Err(e) = crate::utils::prepare_window_for_screenshot(window) {
@@ -40,7 +44,11 @@ pub fn capture_viewport<R: Runtime>(
                     // Create completion handler block
                     let tx_clone = tx.clone();
                     let handler = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
-                        if let Some(tx) = tx_clone.lock().unwrap().take() {
+                        let sender = match tx_clone.lock() {
+                            Ok(mut sender) => sender.take(),
+                            Err(poisoned) => poisoned.into_inner().take(),
+                        };
+                        if let Some(tx) = sender {
                             if !error.is_null() {
                                 let err = &*error;
                                 let desc = err.localizedDescription();
@@ -91,20 +99,24 @@ pub fn capture_viewport<R: Runtime>(
             })?;
 
         // Wait for result
-        match rx.recv_timeout(std::time::Duration::from_secs(10)) {
-            Ok(result) => result,
+        match tokio::time::timeout(SNAPSHOT_TIMEOUT, rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(ScreenshotError::CaptureFailed(
+                "takeSnapshot completion handler was canceled".to_string(),
+            )),
             Err(_) => {
                 crate::logging::mcp_log_error(
                     LOG_SCOPE,
-                    "Timed out waiting 10s for takeSnapshot completion handler",
+                    "Timed out waiting for takeSnapshot completion handler",
                 );
-                Err(ScreenshotError::Timeout)
+                Err(ScreenshotError::DisplayTimeout(display_name))
             }
         }
     }
 
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = display_name;
         Err(ScreenshotError::PlatformUnsupported)
     }
 }

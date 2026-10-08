@@ -90,8 +90,11 @@ fn verified_workdir_file_at(
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: repo_path.to_path_buf() })?;
     let repo = open_repository(repository_path)?;
     platform::confirm_directory_unchanged(directory, repo_path, path)?;
-    reject_git_directory_path(&repo, path, &target)?;
     let handle = platform::open_verified_at(directory, &relative, path)?;
+    let resolved_target =
+        target.canonicalize().map_err(|_| Error::WorkdirFileReplaced { path: path.to_string() })?;
+    platform::confirm_unchanged(&handle, &resolved_target, path)?;
+    reject_git_directory_path(&repo, path, &resolved_target)?;
     let verified = VerifiedWorkdirFile {
         requested: path.to_string(),
         path: target,

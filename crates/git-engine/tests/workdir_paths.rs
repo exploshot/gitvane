@@ -15,6 +15,7 @@ const EXECUTABLE_MODE: u32 = 0o755;
 const REGULAR_MODE: u32 = 0o644;
 const EXECUTE_MASK: u32 = 0o111;
 const GIT_CONFIG_PATH: &str = ".git/config";
+const CASE_VARIANT_GIT_CONFIG_PATH: &str = ".GIT/config";
 const GIT_DIRECTORY_ENTRY: &str = ".git";
 const BARE_REPOSITORY_DIRECTORY: &str = "bare.git";
 const BARE_CONFIG_PATH: &str = "config";
@@ -38,7 +39,10 @@ impl Drop for Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Self {
-        let root = scratch_repo_path(name);
+        Self::at_root(scratch_repo_path(name))
+    }
+
+    fn at_root(root: PathBuf) -> Self {
         let repo_dir = root.join("repo");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&repo_dir).unwrap();
@@ -113,6 +117,31 @@ fn a_path_inside_the_git_directory_is_refused() {
         .expect_err("a path inside .git must be refused");
 
     assert!(matches!(error, Error::GitDirectoryAccessRefused { .. }), "unexpected error: {error}");
+}
+
+#[test]
+fn bound_resolution_refuses_case_variant_git_metadata_on_case_insensitive_filesystems() {
+    let volume = tempfile::tempdir().unwrap();
+    let fixture = Fixture::at_root(volume.path().join("case-variant-git-dir"));
+    let requested = fixture.repo_dir.join(CASE_VARIANT_GIT_CONFIG_PATH);
+    if !requested.exists() {
+        return;
+    }
+    let actual = std::fs::metadata(&requested).unwrap();
+    let git_config = std::fs::metadata(fixture.canonical(GIT_CONFIG_PATH)).unwrap();
+    assert_eq!((actual.dev(), actual.ino()), (git_config.dev(), git_config.ino()));
+
+    assert_bound_git_metadata_refused(&fixture.repo_dir, CASE_VARIANT_GIT_CONFIG_PATH);
+    let reveal_error =
+        git_engine::resolve_workdir_file(fixture.repo_path(), CASE_VARIANT_GIT_CONFIG_PATH)
+            .expect_err("unbound reveal must refuse Git metadata");
+    assert!(matches!(reveal_error, Error::GitDirectoryAccessRefused { .. }), "{reveal_error}");
+    let open_error = git_engine::resolve_workdir_file_for_open(
+        fixture.repo_path(),
+        CASE_VARIANT_GIT_CONFIG_PATH,
+    )
+    .expect_err("unbound open must refuse Git metadata");
+    assert!(matches!(open_error, Error::GitDirectoryAccessRefused { .. }), "{open_error}");
 }
 
 #[test]

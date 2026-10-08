@@ -1,4 +1,5 @@
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{Branch, Oid, Repository, RepositoryState};
@@ -226,12 +227,12 @@ pub(crate) fn reject_git_directory_path(
 ) -> Result<(), Error> {
     let common = canonicalize_git_directory(repo.commondir())?;
     for git_dir in canonical_git_directories(repo)? {
-        if canonical_target.starts_with(&git_dir) {
+        if path_is_within_directory(canonical_target, &git_dir, path)? {
             if repo.is_worktree() && git_dir == common {
                 let workdir = canonical_repository_workdir(repo)?;
                 let restack_root = common.join(STACK_RESTACK_WORKTREE_DIR_NAME);
                 if workdir.parent() == Some(restack_root.as_path())
-                    && canonical_target.starts_with(&workdir)
+                    && path_is_within_directory(canonical_target, &workdir, path)?
                 {
                     continue;
                 }
@@ -240,6 +241,44 @@ pub(crate) fn reject_git_directory_path(
         }
     }
     Ok(())
+}
+
+fn path_is_within_directory(
+    target: &Path,
+    directory: &Path,
+    requested: &str,
+) -> Result<bool, Error> {
+    if target.starts_with(directory) {
+        return Ok(true);
+    }
+    let directory_metadata = std::fs::metadata(directory).map_err(|error| Error::Validation {
+        reason: format!("directory '{}' metadata cannot be read: {error}", directory.display()),
+    })?;
+    for ancestor in target.ancestors() {
+        let metadata = match std::fs::metadata(ancestor) {
+            Ok(metadata) => metadata,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => {
+                return Err(Error::Validation {
+                    reason: format!("path '{requested}' metadata cannot be read: {error}"),
+                });
+            }
+        };
+        if metadata.is_dir()
+            && metadata.dev() == directory_metadata.dev()
+            && metadata.ino() == directory_metadata.ino()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn canonical_git_directories(repo: &Repository) -> Result<Vec<PathBuf>, Error> {

@@ -236,6 +236,8 @@ describe('repository commands', () => {
 
 it('does not release a newer command lock when an old refresh settles after returning to a tab', async () => {
   const { actions, repository, refresh } = setup()
+  repository.registerTab('original-tab')
+  repository.registerTab('temporary-tab')
   let finishRefresh!: (value: boolean) => void
   let finishBranch!: (value: unknown) => void
   refresh.mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve }))
@@ -243,10 +245,14 @@ it('does not release a newer command lock when an old refresh settles after retu
   const first = actions.commit('message', 'Reviewer', 'reviewer@example.test')
   await flushPromises()
   expect(refresh).toHaveBeenCalledTimes(1)
-  repository.activeTabId = 'temporary-tab'; await nextTick()
-  repository.activeTabId = null; await nextTick()
+  expect(repository.activateTab('temporary-tab')).toBe(true)
+  await nextTick()
+  expect(repository.tabStates['original-tab']?.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
+  expect(repository.activateTab('original-tab')).toBe(true)
+  await nextTick()
   mocks.createBranch.mockImplementationOnce(() => new Promise(resolve => { finishBranch = resolve }))
   const second = actions.createBranch('new-branch', sha)
+  expect(mocks.createBranch).toHaveBeenCalledWith('/repo', { branchName: 'new-branch', startPoint: sha })
   expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBe(true)
   finishRefresh(true)
   expect(await first).toBe(false)

@@ -97,6 +97,7 @@ export function useRepositoryCommands() {
     const requestEpoch = epoch
     const lockOwner = Symbol()
     let lockReleased = false
+    let stopRefreshWatch: (() => void) | null = null
     const current = () => {
       const slice = repository.resolveTab(scope)
       return slice !== null && slice.state.repoPath === path && slice.handles.loadGeneration === generation ? slice : null
@@ -129,6 +130,16 @@ export function useRepositoryCommands() {
         return false
       }
       if (epoch === requestEpoch) onValid?.(result.data)
+      let refreshAbandoned = false
+      stopRefreshWatch = watch(() => repository.activeTabId, () => {
+        if (refreshAbandoned || repository.activeTabId === scope) return
+        refreshAbandoned = true
+        repository.cancelRepositoryRefresh(scope)
+        if (commandLockOwners.get(scope) === lockOwner) {
+          const slice = current()
+          if (slice !== null) delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
+        }
+      })
       const revision = repository.refreshRevision
       const refreshed = await repository.refreshRepository(scope, false, { lane: READ_LANE.interactive, holdsCommandLock: true, onStatusApplied: releaseLock })
       releaseLock()
@@ -140,6 +151,7 @@ export function useRepositoryCommands() {
       if (epoch === requestEpoch) error.value = errorMessage(reason, copy.error)
       return false
     } finally {
+      stopRefreshWatch?.()
       releaseLock()
       if (epoch === requestEpoch) pending.value = false
     }

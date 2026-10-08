@@ -162,9 +162,12 @@ impl ReviewDraftRepository {
             .select(review_draft_dsl::submission_started_at)
             .first::<Option<i64>>(conn)
             .optional()
-            .map(Option::flatten)
             .map_err(|error| {
                 map_backend_error(FIND_SUBMISSION_STARTED_OPERATION, REVIEW_DRAFT_TABLE, error)
+            })?
+            .ok_or_else(|| Error::RecordNotFound {
+                table: REVIEW_DRAFT_TABLE,
+                detail: format!("review draft {id} not found"),
             })
     }
 

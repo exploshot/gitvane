@@ -7,19 +7,38 @@ use providers::contract::dto::{DiffSide, DraftComment, ReviewVerdict};
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
 };
+use providers::contract::time::{Clock, SleepFuture, Sleeper};
+use providers::transport::jitter::Jitter;
 use providers::transport::origin::InstanceOrigin;
+use providers::transport::rate_limit::RateLimitLedger;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
 };
-use reqwest::{Request, StatusCode, header::HeaderMap};
+use reqwest::header::{DATE, HeaderMap, HeaderValue};
+use reqwest::{Method, Request, StatusCode};
 use serde_json::{Value, json};
+use shared_errors::Result;
 use shared_types::provider::ProviderRepository;
+use std::time::Duration;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER_HEAD: &str = "dddddddddddddddddddddddddddddddddddddddd";
+const DISPLACED_HEAD: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const CREATED: &str = "2026-09-06T12:00:00Z";
 const CREATED_EPOCH_SECONDS: i64 = 1_788_696_000;
+const SERVER_CLOCK_LEAD_SECONDS: i64 = 30;
+const SERVER_DATE: &str = "Sun, 06 Sep 2026 12:00:30 GMT";
+const LOCAL_CLOCK_SKEW_SECONDS: i64 = 3600;
+const USER_PATH: &str = "/api/v4/user";
+const DISCUSSIONS_PATH: &str = "/api/v4/projects/42/merge_requests/7/discussions";
+const MERGE_REQUEST_PATH: &str = "/api/v4/projects/42/merge_requests/7";
+const BRANCH_PATH: &str = "/api/v4/projects/42/repository/branches/topic";
+const APPROVALS_PATH: &str = "/api/v4/projects/42/merge_requests/7/approvals";
+const DRAFT_NOTES_PATH: &str = "/api/v4/projects/42/merge_requests/7/draft_notes";
+const SOURCE_BRANCH: &str = "topic";
+const FORK_PROJECT_ID: u64 = 43;
+const TARGET_PROJECT_ID: u64 = 42;
 const BEFORE_RECONCILE_WINDOW: &str = "2026-09-06T11:00:00Z";
 const ACCOUNT: &str = "1";
 const USERNAME: &str = "reviewer";
@@ -42,11 +61,49 @@ impl HttpTransport for ScriptedTransport {
     }
 }
 
+struct FixedClock(i64);
+
+impl Clock for FixedClock {
+    fn unix_seconds(&self) -> Result<i64> {
+        Ok(self.0)
+    }
+}
+
+struct StillSleeper;
+
+impl Sleeper for StillSleeper {
+    fn sleep(&self, _duration: Duration) -> SleepFuture<'_> {
+        Box::pin(async {})
+    }
+}
+
+struct ZeroJitter;
+
+impl Jitter for ZeroJitter {
+    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
+        Ok(0)
+    }
+}
+
 fn response(value: Value) -> TransportResult {
     Ok(HttpResponse {
         status: StatusCode::OK,
         headers: HeaderMap::new(),
         body: serde_json::to_vec(&value).unwrap(),
+    })
+}
+
+fn response_dated(value: Value, date: &'static str) -> TransportResult {
+    let mut headers = HeaderMap::new();
+    headers.insert(DATE, HeaderValue::from_static(date));
+    Ok(HttpResponse { status: StatusCode::OK, headers, body: serde_json::to_vec(&value).unwrap() })
+}
+
+fn not_found() -> TransportResult {
+    Ok(HttpResponse {
+        status: StatusCode::NOT_FOUND,
+        headers: HeaderMap::new(),
+        body: serde_json::to_vec(&json!({})).unwrap(),
     })
 }
 
@@ -57,6 +114,14 @@ struct Fixture {
 }
 
 fn fixture(kind: ProviderKind, replies: Vec<TransportResult>) -> Fixture {
+    fixture_with_local_clock(kind, replies, CREATED_EPOCH_SECONDS + SERVER_CLOCK_LEAD_SECONDS)
+}
+
+fn fixture_with_local_clock(
+    kind: ProviderKind,
+    replies: Vec<TransportResult>,
+    local_clock_seconds: i64,
+) -> Fixture {
     let transport = Arc::new(ScriptedTransport {
         replies: Mutex::new(VecDeque::from(replies)),
         requests: Mutex::new(Vec::new()),
@@ -79,11 +144,16 @@ fn fixture(kind: ProviderKind, replies: Vec<TransportResult>) -> Fixture {
         ApiToken::new("fixture-token").unwrap(),
     )
     .unwrap();
-    let adapter =
-        Adapter::for_kind(kind, ApiClient::new(credential, transport.clone()).unwrap()).unwrap();
+    let client = ApiClient::new(credential, transport.clone()).unwrap().with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        Arc::new(FixedClock(local_clock_seconds)),
+        Arc::new(StillSleeper),
+        Arc::new(ZeroJitter),
+    );
+    let adapter = Adapter::for_kind(kind, client).unwrap();
     let repository = ProviderRepository {
         connection_id: scope.id().to_string(),
-        remote_id: "42".into(),
+        remote_id: TARGET_PROJECT_ID.to_string(),
         full_path: "group/project".into(),
         web_url: format!("{web}/group/project"),
         can_write: true,
@@ -92,49 +162,43 @@ fn fixture(kind: ProviderKind, replies: Vec<TransportResult>) -> Fixture {
 }
 
 fn user() -> TransportResult {
-    response(json!({"id": 1, "username": USERNAME}))
+    response_dated(json!({"id": 1, "username": USERNAME}), SERVER_DATE)
 }
 
-fn inline_note(author: &str, body: &str, created_at: &str, head: &str) -> Value {
-    json!({"id": "inline-discussion", "notes": [{"id": 1,
-        "author": {"username": author}, "body": body, "created_at": created_at,
-        "resolvable": true, "resolved": false,
-        "position": {"position_type": "text", "head_sha": head, "base_sha": BASE,
-            "start_sha": BASE, "new_path": "src/main.rs", "old_path": "src/main.rs",
-            "new_line": 7}}]})
+fn merge_request(head: &str, source_project_id: u64) -> TransportResult {
+    response(json!({"id": 900, "iid": 7, "title": "Review", "description": "body",
+        "state": "opened", "draft": false, "author": {"username": "author"},
+        "source_project_id": source_project_id, "target_project_id": TARGET_PROJECT_ID,
+        "source_branch": SOURCE_BRANCH, "target_branch": "main", "sha": head,
+        "diff_refs": {"head_sha": head, "base_sha": BASE, "start_sha": BASE},
+        "web_url": "https://gitlab.com/group/project/-/merge_requests/7",
+        "created_at": CREATED, "updated_at": CREATED}))
 }
 
-fn summary_note(author: &str, body: &str) -> Value {
-    json!({"id": "summary-discussion", "notes": [{"id": 2,
-        "author": {"username": author}, "body": body, "created_at": CREATED,
-        "resolvable": false, "resolved": false}]})
+fn source_branch(head: &str) -> TransportResult {
+    response(json!({"name": SOURCE_BRANCH, "commit": {"id": head}}))
 }
 
-fn approvals(approved: bool) -> TransportResult {
-    let approved_by =
-        if approved { json!([{"user": {"id": 1, "username": USERNAME}}]) } else { json!([]) };
-    response(json!({"approved": approved, "approved_by": approved_by}))
+fn after_discussions(head: &str) -> Vec<TransportResult> {
+    vec![merge_request(head, TARGET_PROJECT_ID), source_branch(head)]
 }
 
-fn pending_drafts(count: usize) -> TransportResult {
-    let notes: Vec<Value> = (0..count).map(|index| json!({"id": 30 + index})).collect();
-    response(Value::Array(notes))
+fn scripted(notes: Vec<Value>, head: &str, tail: Vec<TransportResult>) -> Vec<TransportResult> {
+    let mut replies = vec![user(), response(Value::Array(notes))];
+    replies.extend(after_discussions(head));
+    replies.extend(tail);
+    replies
 }
 
-fn submission(verdict: ReviewVerdict, body: &str, comment_body: &str) -> ReviewSubmission {
-    ReviewSubmission {
-        number: 7,
-        expected_head: HEAD.into(),
-        expected_base: Some(BASE.into()),
-        verdict,
-        body: body.into(),
-        comments: vec![DraftComment {
-            path: "src/main.rs".into(),
-            side: DiffSide::Modified,
-            line: 7,
-            body: comment_body.into(),
-        }],
-    }
+fn requested_paths(fixture: &Fixture) -> Vec<String> {
+    let requests = fixture.transport.requests.lock().unwrap();
+    assert!(requests.iter().all(|request| request.method() == Method::GET));
+    requests.iter().map(|request| request.url().path().to_owned()).collect()
+}
+
+fn assert_requested(fixture: &Fixture, expected: &[&str]) {
+    assert!(!expected.is_empty());
+    assert_eq!(requested_paths(fixture), expected);
 }
 
 async fn reconcile(
@@ -147,10 +211,6 @@ async fn reconcile(
         .unwrap()
 }
 
-fn request_count(fixture: &Fixture) -> usize {
-    fixture.transport.requests.lock().unwrap().len()
-}
-
 fn remaining_replies(fixture: &Fixture) -> usize {
     fixture.transport.replies.lock().unwrap().len()
 }
@@ -159,13 +219,14 @@ fn remaining_replies(fixture: &Fixture) -> usize {
 async fn every_note_found_after_the_start_is_posted_and_never_lists_drafts() {
     let fixture = fixture(
         ProviderKind::GitLab,
-        vec![
-            user(),
-            response(json!([
+        scripted(
+            vec![
                 inline_note(USERNAME, INLINE_BODY, CREATED, HEAD),
                 summary_note(USERNAME, SUMMARY_BODY),
-            ])),
-        ],
+            ],
+            HEAD,
+            Vec::new(),
+        ),
     );
     let presence = reconcile(
         &fixture,
@@ -175,18 +236,18 @@ async fn every_note_found_after_the_start_is_posted_and_never_lists_drafts() {
     .await;
     assert_eq!(presence, ReviewPresence::Posted { expected: 2 });
     assert_eq!(remaining_replies(&fixture), 0);
-    assert_eq!(request_count(&fixture), 2);
+    assert_requested(&fixture, &[USER_PATH, DISCUSSIONS_PATH, MERGE_REQUEST_PATH, BRANCH_PATH]);
 }
 
 #[tokio::test]
 async fn an_approval_by_this_account_counts_toward_the_expected_total() {
     let fixture = fixture(
         ProviderKind::GitLab,
-        vec![
-            user(),
-            response(json!([inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)])),
-            approvals(true),
-        ],
+        scripted(
+            vec![inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)],
+            HEAD,
+            vec![approvals(true)],
+        ),
     );
     let presence = reconcile(
         &fixture,
@@ -196,12 +257,16 @@ async fn an_approval_by_this_account_counts_toward_the_expected_total() {
     .await;
     assert_eq!(presence, ReviewPresence::Posted { expected: 2 });
     assert_eq!(remaining_replies(&fixture), 0);
+    assert_requested(
+        &fixture,
+        &[USER_PATH, DISCUSSIONS_PATH, MERGE_REQUEST_PATH, BRANCH_PATH, APPROVALS_PATH],
+    );
 }
 
 #[tokio::test]
 async fn nothing_found_and_no_pending_drafts_is_not_posted() {
     let fixture =
-        fixture(ProviderKind::GitLab, vec![user(), response(json!([])), pending_drafts(0)]);
+        fixture(ProviderKind::GitLab, scripted(Vec::new(), HEAD, vec![pending_drafts(0)]));
     let presence = reconcile(
         &fixture,
         submission(ReviewVerdict::Commented, SUMMARY_BODY, INLINE_BODY),
@@ -210,17 +275,21 @@ async fn nothing_found_and_no_pending_drafts_is_not_posted() {
     .await;
     assert_eq!(presence, ReviewPresence::NotPosted { expected: 2 });
     assert_eq!(remaining_replies(&fixture), 0);
+    assert_requested(
+        &fixture,
+        &[USER_PATH, DISCUSSIONS_PATH, MERGE_REQUEST_PATH, BRANCH_PATH, DRAFT_NOTES_PATH],
+    );
 }
 
 #[tokio::test]
 async fn some_notes_found_and_no_pending_drafts_is_partial() {
     let fixture = fixture(
         ProviderKind::GitLab,
-        vec![
-            user(),
-            response(json!([inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)])),
-            pending_drafts(0),
-        ],
+        scripted(
+            vec![inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)],
+            HEAD,
+            vec![pending_drafts(0)],
+        ),
     );
     let presence = reconcile(
         &fixture,
@@ -239,11 +308,11 @@ async fn unpublished_draft_notes_are_staged_even_when_some_notes_are_posted() {
     for staged in staged_counts {
         let fixture = fixture(
             ProviderKind::GitLab,
-            vec![
-                user(),
-                response(json!([inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)])),
-                pending_drafts(staged),
-            ],
+            scripted(
+                vec![inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)],
+                HEAD,
+                vec![pending_drafts(staged)],
+            ),
         );
         let presence = reconcile(
             &fixture,
@@ -252,6 +321,10 @@ async fn unpublished_draft_notes_are_staged_even_when_some_notes_are_posted() {
         )
         .await;
         assert_eq!(presence, ReviewPresence::Staged { staged, expected: 2 });
+        assert_requested(
+            &fixture,
+            &[USER_PATH, DISCUSSIONS_PATH, MERGE_REQUEST_PATH, BRANCH_PATH, DRAFT_NOTES_PATH],
+        );
         observed += 1;
     }
     assert_eq!(observed, staged_counts.len());
@@ -263,7 +336,7 @@ async fn an_unknown_submission_start_is_undetermined_without_any_request() {
     let presence =
         reconcile(&fixture, submission(ReviewVerdict::Commented, "", INLINE_BODY), None).await;
     assert_eq!(presence, ReviewPresence::Undetermined { expected: 1 });
-    assert_eq!(request_count(&fixture), 0);
+    assert!(requested_paths(&fixture).is_empty());
 }
 
 #[tokio::test]
@@ -276,7 +349,7 @@ async fn github_cannot_be_reconciled_and_makes_no_request() {
     )
     .await;
     assert_eq!(presence, ReviewPresence::Undetermined { expected: 3 });
-    assert_eq!(request_count(&fixture), 0);
+    assert!(requested_paths(&fixture).is_empty());
 }
 
 #[tokio::test]
@@ -291,7 +364,7 @@ async fn a_read_only_connection_is_refused_before_any_request() {
     )
     .await;
     assert!(refused.is_err(), "{refused:?}");
-    assert_eq!(request_count(&fixture), 0);
+    assert!(requested_paths(&fixture).is_empty());
 }
 
 #[tokio::test]
@@ -304,10 +377,8 @@ async fn notes_from_other_authors_earlier_submissions_or_other_heads_never_match
     ];
     let mut checked = 0usize;
     for impostor in impostors {
-        let fixture = fixture(
-            ProviderKind::GitLab,
-            vec![user(), response(json!([impostor])), pending_drafts(0)],
-        );
+        let fixture =
+            fixture(ProviderKind::GitLab, scripted(vec![impostor], HEAD, vec![pending_drafts(0)]));
         let presence = reconcile(
             &fixture,
             submission(ReviewVerdict::Commented, "", INLINE_BODY),
@@ -324,7 +395,7 @@ async fn notes_from_other_authors_earlier_submissions_or_other_heads_never_match
 async fn a_summary_note_never_satisfies_an_inline_comment_with_the_same_text() {
     let fixture = fixture(
         ProviderKind::GitLab,
-        vec![user(), response(json!([summary_note(USERNAME, INLINE_BODY)])), pending_drafts(0)],
+        scripted(vec![summary_note(USERNAME, INLINE_BODY)], HEAD, vec![pending_drafts(0)]),
     );
     let presence = reconcile(
         &fixture,
@@ -340,7 +411,7 @@ async fn quick_action_lines_stripped_by_gitlab_still_match_the_submitted_body() 
     let submitted = format!("{INLINE_BODY}\n{QUICK_ACTION_LINE}");
     let fixture = fixture(
         ProviderKind::GitLab,
-        vec![user(), response(json!([inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)]))],
+        scripted(vec![inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)], HEAD, Vec::new()),
     );
     let presence = reconcile(
         &fixture,
@@ -359,5 +430,137 @@ async fn a_quick_action_only_body_is_not_expected_because_gitlab_creates_no_note
     assert_eq!(only_action.expected_notes(ProviderKind::GitHub), 2);
     let presence = reconcile(&fixture, only_action, Some(CREATED_EPOCH_SECONDS)).await;
     assert_eq!(presence, ReviewPresence::Undetermined { expected: 0 });
-    assert_eq!(request_count(&fixture), 0);
+    assert!(requested_paths(&fixture).is_empty());
+}
+
+#[tokio::test]
+async fn a_push_after_a_partial_submit_leaves_the_rewritten_note_matched_not_duplicated() {
+    let fixture = fixture(
+        ProviderKind::GitLab,
+        scripted(
+            vec![inline_note(USERNAME, INLINE_BODY, CREATED, OTHER_HEAD)],
+            OTHER_HEAD,
+            Vec::new(),
+        ),
+    );
+    let presence = reconcile(
+        &fixture,
+        submission(ReviewVerdict::Commented, "", INLINE_BODY),
+        Some(CREATED_EPOCH_SECONDS),
+    )
+    .await;
+    assert_eq!(presence, ReviewPresence::Posted { expected: 1 });
+    assert_requested(&fixture, &[USER_PATH, DISCUSSIONS_PATH, MERGE_REQUEST_PATH, BRANCH_PATH]);
+}
+
+#[tokio::test]
+async fn an_unmatched_note_after_a_push_is_undetermined_never_not_posted() {
+    let mut observed = 0usize;
+    for notes in [Vec::new(), vec![inline_note(USERNAME, INLINE_BODY, CREATED, DISPLACED_HEAD)]] {
+        let fixture =
+            fixture(ProviderKind::GitLab, scripted(notes, OTHER_HEAD, vec![pending_drafts(0)]));
+        let presence = reconcile(
+            &fixture,
+            submission(ReviewVerdict::Commented, "", INLINE_BODY),
+            Some(CREATED_EPOCH_SECONDS),
+        )
+        .await;
+        assert_eq!(presence, ReviewPresence::Undetermined { expected: 1 });
+        assert_requested(
+            &fixture,
+            &[USER_PATH, DISCUSSIONS_PATH, MERGE_REQUEST_PATH, BRANCH_PATH, DRAFT_NOTES_PATH],
+        );
+        observed += 1;
+    }
+    assert_eq!(observed, 2);
+}
+
+#[tokio::test]
+async fn a_fork_merge_request_reads_its_own_sha_instead_of_a_source_branch() {
+    let fixture = fixture(
+        ProviderKind::GitLab,
+        vec![
+            user(),
+            response(json!([inline_note(USERNAME, INLINE_BODY, CREATED, OTHER_HEAD)])),
+            merge_request(OTHER_HEAD, FORK_PROJECT_ID),
+        ],
+    );
+    let presence = reconcile(
+        &fixture,
+        submission(ReviewVerdict::Commented, "", INLINE_BODY),
+        Some(CREATED_EPOCH_SECONDS),
+    )
+    .await;
+    assert_eq!(presence, ReviewPresence::Posted { expected: 1 });
+    assert_requested(&fixture, &[USER_PATH, DISCUSSIONS_PATH, MERGE_REQUEST_PATH]);
+}
+
+#[tokio::test]
+async fn a_local_clock_ahead_of_the_provider_still_finds_the_posted_note() {
+    let server_now = CREATED_EPOCH_SECONDS + SERVER_CLOCK_LEAD_SECONDS;
+    let fixture = fixture_with_local_clock(
+        ProviderKind::GitLab,
+        scripted(vec![inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)], HEAD, Vec::new()),
+        server_now + LOCAL_CLOCK_SKEW_SECONDS,
+    );
+    let presence = reconcile(
+        &fixture,
+        submission(ReviewVerdict::Commented, "", INLINE_BODY),
+        Some(CREATED_EPOCH_SECONDS + LOCAL_CLOCK_SKEW_SECONDS),
+    )
+    .await;
+    assert_eq!(presence, ReviewPresence::Posted { expected: 1 });
+}
+
+#[tokio::test]
+async fn a_provider_without_a_date_header_is_undetermined_after_reading_only_the_user() {
+    let fixture =
+        fixture(ProviderKind::GitLab, vec![response(json!({"id": 1, "username": USERNAME}))]);
+    let presence = reconcile(
+        &fixture,
+        submission(ReviewVerdict::Commented, "", INLINE_BODY),
+        Some(CREATED_EPOCH_SECONDS),
+    )
+    .await;
+    assert_eq!(presence, ReviewPresence::Undetermined { expected: 1 });
+    assert_requested(&fixture, &[USER_PATH]);
+}
+
+#[tokio::test]
+async fn unavailable_approvals_keep_staged_drafts_visible_and_otherwise_stay_undetermined() {
+    let cases = [
+        (2usize, ReviewPresence::Staged { staged: 2, expected: 2 }),
+        (0, ReviewPresence::Undetermined { expected: 2 }),
+    ];
+    let mut observed = 0usize;
+    for (staged, wanted) in cases {
+        let fixture = fixture(
+            ProviderKind::GitLab,
+            scripted(
+                vec![inline_note(USERNAME, INLINE_BODY, CREATED, HEAD)],
+                HEAD,
+                vec![not_found(), pending_drafts(staged)],
+            ),
+        );
+        let presence = reconcile(
+            &fixture,
+            submission(ReviewVerdict::Approved, "", INLINE_BODY),
+            Some(CREATED_EPOCH_SECONDS),
+        )
+        .await;
+        assert_eq!(presence, wanted);
+        assert_requested(
+            &fixture,
+            &[
+                USER_PATH,
+                DISCUSSIONS_PATH,
+                MERGE_REQUEST_PATH,
+                BRANCH_PATH,
+                APPROVALS_PATH,
+                DRAFT_NOTES_PATH,
+            ],
+        );
+        observed += 1;
+    }
+    assert_eq!(observed, cases.len());
 }

@@ -64,7 +64,7 @@ const GITLAB_REVIEW_PAGE_REPEATED: &str = "GitLab diff pagination repeated a pag
 const GITLAB_REVIEW_PAGE_LIMIT: &str = "GitLab diff exceeds the review page limit";
 const GITLAB_REVIEW_BASE_MISSING: &str = "GitLab inline review requires the saved diff base";
 const MAX_GITLAB_REVIEW_FILE_PAGES: usize = 100;
-const RECONCILE_CLOCK_SKEW_SECONDS: i64 = 120;
+const RECONCILE_WINDOW_MARGIN_SECONDS: i64 = 10;
 const QUICK_ACTION_PREFIX: char = '/';
 const LINE_SEPARATOR: &str = "\n";
 
@@ -744,18 +744,6 @@ pub enum ReviewPresence {
     Undetermined { expected: usize },
 }
 
-impl ReviewPresence {
-    pub fn expected(&self) -> usize {
-        match *self {
-            Self::Posted { expected }
-            | Self::NotPosted { expected }
-            | Self::Partial { expected, .. }
-            | Self::Staged { expected, .. }
-            | Self::Undetermined { expected } => expected,
-        }
-    }
-}
-
 impl ReviewSubmission {
     pub fn expected_notes(&self, kind: identity::ProviderKind) -> usize {
         let observable = |text: &str| match kind {
@@ -808,17 +796,20 @@ pub async fn reconcile_review(
 fn find_authored_note(
     authored: &[domain::ReviewComment],
     wanted: &str,
-    anchored_at: Option<(&domain::DraftComment, &str)>,
+    anchored_at: Option<(&domain::DraftComment, &[&str])>,
 ) -> Option<usize> {
     authored.iter().position(|candidate| {
         normalized_note_body(&candidate.body) == wanted
             && match (&candidate.anchor, anchored_at) {
                 (None, None) => true,
-                (Some(anchor), Some((comment, head))) => {
+                (Some(anchor), Some((comment, heads))) => {
                     anchor.path == comment.path
                         && anchor.side == comment.side
                         && anchor.line == Some(comment.line)
-                        && anchor.commit_oid.as_deref() == Some(head)
+                        && anchor
+                            .commit_oid
+                            .as_deref()
+                            .is_some_and(|commit| heads.contains(&commit))
                 }
                 _ => false,
             }
@@ -839,22 +830,28 @@ async fn reconcile_gitlab_review(
         return Ok(ReviewPresence::Undetermined { expected });
     }
     let ReviewSubmission { number, expected_head, verdict, body, comments, .. } = submission;
-    let window_start = started_at.saturating_sub(RECONCILE_CLOCK_SKEW_SECONDS);
-    let username = adapter.authenticated_username().await?;
+    let user = adapter.authenticated_user().await?;
+    let Some(server_clock_offset) = user.server_clock_offset_seconds else {
+        return Ok(ReviewPresence::Undetermined { expected });
+    };
+    let window_start = started_at
+        .saturating_add(server_clock_offset)
+        .saturating_sub(RECONCILE_WINDOW_MARGIN_SECONDS);
     let mut authored: Vec<domain::ReviewComment> = adapter
-        .authored_review_comments(repository, number, &username)
+        .authored_review_comments(repository, number, &user.username)
         .await?
         .into_iter()
         .filter(|comment| comment.created_at.epoch_seconds() >= window_start)
         .collect();
+    let current_head = adapter.review_head_tip(repository, number).await?;
+    let anchor_heads = [expected_head.as_str(), current_head.as_str()];
     let mut posted = 0usize;
     for comment in &comments {
         let wanted = normalized_note_body(&comment.body);
         if wanted.is_empty() {
             continue;
         }
-        if let Some(index) =
-            find_authored_note(&authored, &wanted, Some((comment, expected_head.as_str())))
+        if let Some(index) = find_authored_note(&authored, &wanted, Some((comment, &anchor_heads)))
         {
             authored.swap_remove(index);
             posted += 1;
@@ -867,24 +864,25 @@ async fn reconcile_gitlab_review(
         authored.swap_remove(index);
         posted += 1;
     }
+    let mut approvals_known = true;
     if verdict == domain::ReviewVerdict::Approved {
         match adapter.approvals(repository, number).await? {
             CapabilityOutcome::Available(state) => {
-                if state.approvers.iter().any(|approver| approver == &username) {
+                if state.approvers.iter().any(|approver| approver == &user.username) {
                     posted += 1;
                 }
             }
-            CapabilityOutcome::Unavailable { .. } => {
-                return Ok(ReviewPresence::Undetermined { expected });
-            }
+            CapabilityOutcome::Unavailable { .. } => approvals_known = false,
         }
     }
-    if posted == expected {
+    if approvals_known && posted == expected {
         return Ok(ReviewPresence::Posted { expected });
     }
     let staged = adapter.pending_draft_note_ids(repository, number).await?.len();
     Ok(if staged > 0 {
         ReviewPresence::Staged { staged, expected }
+    } else if !approvals_known || current_head != expected_head {
+        ReviewPresence::Undetermined { expected }
     } else if posted == 0 {
         ReviewPresence::NotPosted { expected }
     } else {

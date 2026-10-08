@@ -87,8 +87,7 @@ const RECONCILE_RETURNED_DETAIL: &str = "the provider holds none of the review";
 const RECONCILE_PARTIAL_DETAIL: &str =
     "the provider holds only part of the review; resolve it there or discard the draft";
 const RECONCILE_STAGED_DETAIL: &str = "unpublished GitLab draft notes from this account remain on the change request; delete them there without publishing, then reconcile again";
-const RECONCILE_UNDETERMINED_DETAIL: &str =
-    "the provider cannot confirm what it holds; check the change request or discard the draft";
+const RECONCILE_UNDETERMINED_DETAIL: &str = "the provider cannot confirm what it holds, for example because the submission predates start-time tracking, the review head moved after submitting, or the provider clock or approvals were unreadable; check the change request, then confirm or discard the draft";
 
 fn anchor_revision_oid(request: &AnchorContextHashRequest) -> String {
     match request.side {

@@ -9,6 +9,8 @@ use crate::contract::time::Timestamp;
 pub const MAX_HEADER_DIGITS: usize = 18;
 const MAX_RETRY_AFTER_DATE_BYTES: usize = 128;
 const MALFORMED_RETRY_AFTER_DATE: &str = "provider retry-after date is malformed";
+const MALFORMED_SERVER_DATE: &str = "provider date header is malformed";
+pub const DATE_HEADER: &str = "date";
 pub const RATE_LIMIT_LIMIT_HEADERS: [&str; 2] = ["x-ratelimit-limit", "ratelimit-limit"];
 pub const RATE_LIMIT_REMAINING_HEADERS: [&str; 2] =
     ["x-ratelimit-remaining", "ratelimit-remaining"];
@@ -117,6 +119,21 @@ pub fn retry_after_date_seconds(raw: &[u8], now: &Timestamp) -> Result<u64> {
         .map_err(|_| Error::Validation { reason: MALFORMED_RETRY_AFTER_DATE.to_owned() })?
         .as_secs();
     Ok(seconds.saturating_sub(now.seconds_since_epoch()))
+}
+
+pub fn server_clock_offset_seconds(headers: &HeaderMap, local_seconds: i64) -> Result<Option<i64>> {
+    let Some(value) = headers.get(DATE_HEADER) else {
+        return Ok(None);
+    };
+    let malformed = || Error::Validation { reason: MALFORMED_SERVER_DATE.to_owned() };
+    if value.len() > MAX_RETRY_AFTER_DATE_BYTES {
+        return Err(malformed());
+    }
+    let text = value.to_str().map_err(|_| malformed())?;
+    let date = httpdate::parse_http_date(text).map_err(|_| malformed())?;
+    let server_seconds = date.duration_since(UNIX_EPOCH).map_err(|_| malformed())?.as_secs();
+    let server_seconds = i64::try_from(server_seconds).map_err(|_| malformed())?;
+    Ok(Some(server_seconds.saturating_sub(local_seconds)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

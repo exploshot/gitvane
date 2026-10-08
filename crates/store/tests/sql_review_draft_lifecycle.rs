@@ -640,3 +640,23 @@ fn beginning_a_submission_records_its_start_and_a_later_attempt_replaces_it() {
         Some(DISCARDED_AT + 3)
     );
 }
+
+#[test]
+fn a_missing_draft_row_is_not_found_while_a_null_start_is_none() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    store::save_review_draft(&mut connection, &draft, &[]).expect("draft written");
+    assert_eq!(
+        store::find_review_draft_submission_started_at(&mut connection, &draft.id)
+            .expect("null start is a present row"),
+        None
+    );
+    let missing = seeded_id(SECOND_DRAFT_SEED);
+    assert_ne!(missing, draft.id);
+    let error = store::find_review_draft_submission_started_at(&mut connection, &missing)
+        .expect_err("a missing row is not a null start");
+    assert!(matches!(error, shared_errors::Error::RecordNotFound { .. }), "{error:?}");
+}

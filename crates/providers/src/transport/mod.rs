@@ -802,6 +802,18 @@ impl ApiClient {
         decode_response(&response)
     }
 
+    pub async fn get_with_server_clock_offset(
+        &self,
+        segments: &[&str],
+    ) -> Result<(Value, Option<i64>)> {
+        let url = self.credential.origin().resolve(segments, &[])?;
+        let response = self.request(Method::GET, url, None).await?;
+        self.check_status(&response)?;
+        let offset =
+            headers::server_clock_offset_seconds(&response.headers, self.clock.unix_seconds()?)?;
+        Ok((decode_response(&response)?, offset))
+    }
+
     pub(crate) async fn get_once(&self, segments: &[&str]) -> Result<Value> {
         let url = self.credential.origin().resolve(segments, &[])?;
         let now = self.clock.now()?;

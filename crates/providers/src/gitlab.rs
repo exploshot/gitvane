@@ -66,6 +66,11 @@ pub struct GitlabAdapter {
     client: ApiClient,
 }
 
+pub struct AuthenticatedUser {
+    pub username: String,
+    pub server_clock_offset_seconds: Option<i64>,
+}
+
 pub struct GitlabDraftNote {
     payload: Value,
 }
@@ -346,7 +351,7 @@ impl GitlabAdapter {
 
     // see NGG-1643: the source branch tip is authoritative; sha and diff_refs
     // refresh asynchronously after a push and only gate the diff positions.
-    // A fork source project may be unreadable, so a fork reads the MR's own sha.
+    // A fork source may be unreadable, so a fork reads the MR's own sha.
     pub async fn verified_review_head(
         &self,
         repository: &RepositoryIdentity,
@@ -354,6 +359,31 @@ impl GitlabAdapter {
         expected_head: &str,
     ) -> Result<Value> {
         let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        let (value, tip) = self.merge_request_with_tip(repository, number).await?;
+        if tip != expected_head {
+            return Err(wire::rejected("review head changed"));
+        }
+        let refs = wire::object(&value, "diff_refs")?;
+        let refs_head = wire::commit_oid(&wire::text(refs, "head_sha")?, "head_sha")?;
+        if refs_head != expected_head {
+            return Err(Error::Validation { reason: GITLAB_DIFF_REFS_PENDING.to_owned() });
+        }
+        Ok(value)
+    }
+
+    pub async fn review_head_tip(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<String> {
+        Ok(self.merge_request_with_tip(repository, number).await?.1)
+    }
+
+    async fn merge_request_with_tip(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<(Value, String)> {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?]);
         let value = self.client.get(&borrow_path(&path)).await?;
@@ -366,15 +396,7 @@ impl GitlabAdapter {
         } else {
             self.source_branch_tip(&change).await?
         };
-        if tip != expected_head {
-            return Err(wire::rejected("review head changed"));
-        }
-        let refs = wire::object(&value, "diff_refs")?;
-        let refs_head = wire::commit_oid(&wire::text(refs, "head_sha")?, "head_sha")?;
-        if refs_head != expected_head {
-            return Err(Error::Validation { reason: GITLAB_DIFF_REFS_PENDING.to_owned() });
-        }
-        Ok(value)
+        Ok((value, tip))
     }
 
     async fn source_branch_tip(&self, change: &ChangeRequest) -> Result<String> {
@@ -391,13 +413,17 @@ impl GitlabAdapter {
         wire::commit_oid_field(wire::object(&value, "commit")?, "id")
     }
 
-    pub async fn authenticated_username(&self) -> Result<String> {
-        let value = self.client.get(&["user"]).await?;
+    pub async fn authenticated_user(&self) -> Result<AuthenticatedUser> {
+        let (value, server_clock_offset_seconds) =
+            self.client.get_with_server_clock_offset(&["user"]).await?;
         let account = AccountId::new(&wire::count(&value, "id")?.to_string())?;
         if &account != self.scope().account() {
             return Err(wire::rejected("authenticated account"));
         }
-        wire::text(&value, "username")
+        Ok(AuthenticatedUser {
+            username: wire::text(&value, "username")?,
+            server_clock_offset_seconds,
+        })
     }
 
     pub async fn authored_review_comments(

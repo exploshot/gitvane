@@ -510,7 +510,11 @@ async fn patch(
 async fn diff(command: DiffCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         DiffCommand::File { path, staged } => {
-            let path = target.path_argument(&path)?;
+            let path = if git_engine::is_raw_path_identity(&path)? {
+                path
+            } else {
+                target.path_argument(&path)?
+            };
             let diff_target =
                 if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
             let result = target.read(ReadOperation::DiffFile { target: diff_target, path }).await?;

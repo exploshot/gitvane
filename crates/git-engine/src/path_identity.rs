@@ -5,6 +5,14 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 const LOW_NIBBLE_MASK: u8 = 0x0f;
 const HEX_ALPHA_OFFSET: u8 = 10;
 
+pub fn is_raw_path_identity(path: &str) -> Result<bool, Error> {
+    if !path.starts_with(RAW_PATH_PREFIX) {
+        return Ok(false);
+    }
+    crate::validation::validated_diff_path(path)?;
+    Ok(true)
+}
+
 pub(crate) fn encode(bytes: &[u8]) -> String {
     if let Ok(path) = std::str::from_utf8(bytes)
         && !path.starts_with(RAW_PATH_PREFIX)

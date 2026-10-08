@@ -19,6 +19,7 @@ const HUNKS_OPERATION: &str = "diffHunks";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 const INCLUDE_UNTRACKED_REQUIRES_LISTING: &str =
     "--include-untracked requires --name-only or --stat";
+const INCLUDE_UNTRACKED_REQUIRES_WORKDIR: &str = "--include-untracked requires a working tree diff";
 
 #[derive(Serialize)]
 struct HunkListing {
@@ -66,6 +67,11 @@ pub async fn run(
     let mut paths = paths;
     let range =
         positional_range(staged, commit.as_ref(), range, &mut paths, literal_first_path, false)?;
+    if include_untracked && range.is_some() {
+        return Err(
+            Error::Validation { reason: INCLUDE_UNTRACKED_REQUIRES_WORKDIR.to_owned() }.into()
+        );
+    }
     let normalized =
         paths.iter().map(|path| diff_path_argument(target, path)).collect::<Result<Vec<_>, _>>()?;
     let root_filter = normalized.iter().any(String::is_empty);

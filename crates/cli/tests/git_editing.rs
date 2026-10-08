@@ -3,8 +3,10 @@ use clap::Parser;
 use gitvane_cli::{Cli, Command};
 use serde_json::{Value, json};
 use shared_types::{RebaseAction, RebasePlan};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command as ProcessCommand, Stdio};
 
@@ -304,6 +306,48 @@ fn diff_file_returns_exact_untracked_and_binary_file_results() {
     let human = gv_in(&fixture.path, ["git", "diff", "file", BINARY]);
     assert!(human.status.success());
     assert!(String::from_utf8(human.stdout).unwrap().contains("Binary files differ"));
+}
+
+#[test]
+fn diff_file_accepts_listed_non_utf8_identity_from_nested_directory() {
+    const RAW_FILE: &[u8] = b"nested/non-utf8-\xff.txt";
+
+    let fixture = common::repository();
+    let nested = fixture.path.join("nested");
+    fs::create_dir(&nested).unwrap();
+    let relative = Path::new(OsStr::from_bytes(RAW_FILE));
+    fs::write(fixture.path.join(relative), "before\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(relative).unwrap();
+    index.write().unwrap();
+    fs::write(fixture.path.join(relative), "after\n").unwrap();
+
+    let (list_exit, listing) = json_from_directory(&nested, &["diff", "--name-only"]);
+    assert_eq!(list_exit, 0, "{listing}");
+    common::assert_success(&listing, "diff", "diffFiles");
+    let files = listing["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    let identity = files[0]["newPath"].as_str().unwrap();
+    assert!(identity.starts_with("git-raw-path:"));
+
+    let (exit, reply) = json_from_directory(&nested, &["git", "diff", "file", identity]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["command"], "git.diff.file");
+    assert_eq!(reply["result"]["newPath"], identity);
+    assert_eq!(reply["result"]["hunks"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn diff_file_refuses_invalid_raw_path_identities() {
+    let fixture = common::repository();
+    let nested = fixture.path.join("nested");
+    fs::create_dir(&nested).unwrap();
+    for identity in ["git-raw-path:xyz", "git-raw-path:2e2e2f657363617065"] {
+        let (exit, reply) = json_from_directory(&nested, &["git", "diff", "file", identity]);
+        assert_eq!(exit, 2, "{identity}: {reply}");
+        common::assert_failure(&reply, "validation", "invalid_input");
+    }
 }
 
 #[test]

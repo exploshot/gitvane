@@ -289,6 +289,21 @@ fn include_untracked_refuses_patch_hunks_and_outside_paths() {
 }
 
 #[test]
+fn include_untracked_refuses_positional_revision_ranges() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join("new.txt"), "new\n").unwrap();
+    for arguments in [
+        ["diff", "--name-only", "--include-untracked", "HEAD..HEAD"],
+        ["diff", "--stat", "--include-untracked", "HEAD..HEAD"],
+    ] {
+        let (exit, reply) = json_in(&fixture.path, arguments);
+        assert_eq!(exit, 2, "{arguments:?}: {reply}");
+        assert_failure(&reply, "validation", "invalid_input");
+        assert!(reply["message"].as_str().unwrap().contains("--include-untracked"));
+    }
+}
+
+#[test]
 fn staged_and_commit_selectors_conflict() {
     let fixture = common::repository();
     let sha = fixture.head.to_string();

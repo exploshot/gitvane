@@ -10,7 +10,7 @@ import { useDiffContext } from '@/composables/useDiffContext'
 import { useWorkingFileEditor } from '@/composables/useWorkingFileEditor'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { applyTextareaEdit } from '@/composables/sourceEditText'
-import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
+import { DIFF_CONTEXT_COPY, expandedContextLines } from '@/constants/diffContext'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import { DIFF_COPY } from '@/constants/diff'
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
@@ -26,7 +26,8 @@ const dependencyContext = computed<DependencyDiffContext | null>(() => {
   return {
     repoPath: props.repoPath ?? null, reviewTabId: null, headRevision: target.newSha,
     baseRevision: target.kind === 'treeToTree' ? target.oldSha : null,
-    path: props.path, hunks: props.file?.hunks ?? [], surface: 'history',
+    path: props.path, hunks: props.file?.hunks ?? [], expandedLines: expandedContextLines(gaps.value),
+    surface: 'history',
   }
 })
 const diffContextKey = computed(() => JSON.stringify([props.contextKey ?? props.comparison, props.path]))

@@ -323,7 +323,9 @@ async fn a_gitlab_origin_without_the_api_suffix_is_refused_before_any_request() 
     let scope = scope_for(ORIGIN_WITHOUT_API_SUFFIX, WEB_ORIGIN);
     let transport = ScriptedTransport::new(Vec::new());
 
-    let error = client(&scope, transport.clone()).authenticate().await.unwrap_err();
+    let Err(error) = client(&scope, transport.clone()).authenticate().await else {
+        panic!("expected a validation error");
+    };
 
     assert!(matches!(error, Error::Validation { .. }), "{error:?}");
     assert_eq!(transport.request_paths().len(), 0);
@@ -341,7 +343,9 @@ async fn the_rejected_credential_message_names_where_the_credential_came_from() 
         let transport = ScriptedTransport::new(vec![status_only(StatusCode::UNAUTHORIZED)]);
         let client = client(&scope(), transport).with_credential_source(source);
 
-        let error = client.authenticate().await.unwrap_err();
+        let Err(error) = client.authenticate().await else {
+            panic!("expected a provider response error");
+        };
 
         let Error::ProviderResponse { detail, .. } = &error else {
             panic!("expected a provider response error, got {error:?}");

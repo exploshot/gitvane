@@ -1,6 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { toRaw } from 'vue'
 
 import { DEFAULT_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
@@ -72,7 +71,7 @@ describe('settings store', () => {
     expect(document.documentElement.dataset.gcContentWidth).toBe('readable')
     expect(document.documentElement.style.getPropertyValue('--gc-ui-font-size')).toBe('18px')
 
-    commands.getAppSettings.mockResolvedValueOnce({ status: 'ok', data: structuredClone(toRaw(settings.settings)) })
+    commands.getAppSettings.mockResolvedValueOnce({ status: 'ok', data: JSON.parse(JSON.stringify(settings.settings)) })
     const fresh = useSettingsStore(createPinia())
     expect(await fresh.load()).toBe(true)
     expect(fresh.accent).toBe('teal')

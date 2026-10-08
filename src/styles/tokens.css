@@ -349,7 +349,7 @@
 :root[data-gc-content-width='readable'] { --gc-content-max-width: 42rem; }
 
 [data-gc-density='compact'] {
-  --gc-shell-topbar-padding-x: var(--gc-size-8);
+  --gc-shell-topbar-padding-x: var(--gc-size-16);
   --gc-shell-statusbar-padding-x: var(--gc-size-7);
   --gc-shell-rail-item-padding-y: var(--gc-size-4);
   --gc-shell-rail-bottom-padding: var(--gc-size-4);

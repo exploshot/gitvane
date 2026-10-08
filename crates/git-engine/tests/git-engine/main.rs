@@ -166,6 +166,8 @@ mod patch_apply;
 mod path_identity;
 #[path = "../persisted_history_layout.rs"]
 mod persisted_history_layout;
+#[path = "../pinned_directory_resolution.rs"]
+mod pinned_directory_resolution;
 #[path = "../pre_push_hook.rs"]
 mod pre_push_hook;
 #[path = "../pull.rs"]

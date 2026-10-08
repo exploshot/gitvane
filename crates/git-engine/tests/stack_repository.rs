@@ -393,6 +393,44 @@ fn automatic_local_discovery_preserves_an_oversized_chain_rejection() {
 }
 
 #[test]
+fn automatic_local_discovery_excludes_an_oversized_old_chain_that_merged_current_trunk() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut options = git2::RepositoryInitOptions::new();
+    options.initial_head(MAIN_BRANCH);
+    let repo = Repository::init_opts(directory.path(), &options).unwrap();
+    let original_trunk = commit_on(&repo, &[], "main-root");
+    set_branch(&repo, MAIN_BRANCH, original_trunk);
+    let mut old_top = original_trunk;
+    for index in 0..=STACK_MAX_NODES {
+        old_top = branch_commit(&repo, &format!("{BULK_BRANCH_PREFIX}{index}"), &[old_top]);
+    }
+    let current_trunk = commit_on(&repo, &[original_trunk], "main-advanced");
+    set_branch(&repo, MAIN_BRANCH, current_trunk);
+    let merged_top = commit_on(&repo, &[old_top, current_trunk], "merge-current-trunk");
+    set_branch(&repo, &format!("{BULK_BRANCH_PREFIX}{STACK_MAX_NODES}"), merged_top);
+    repo.reference(TRACKING_REF, current_trunk, true, REF_LOG).unwrap();
+    repo.reference_symbolic(ORIGIN_HEAD_REF, TRACKING_REF, true, REF_LOG).unwrap();
+
+    let local_branch_count = repo.branches(Some(git2::BranchType::Local)).unwrap().count();
+    assert!(local_branch_count > STACK_MAX_NODES);
+    assert_eq!(repo.merge_base(merged_top, current_trunk).unwrap(), current_trunk);
+    let repository =
+        StackRepository::open(directory.path().to_str().unwrap(), STACK_ANCESTRY_MAX_COMMITS)
+            .unwrap();
+    let explicit = repository.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap();
+    assert_eq!(explicit.rejected.len(), 1);
+    assert!(explicit.rejected[0].branch_names.len() > STACK_MAX_NODES);
+    assert_eq!(
+        explicit.rejected[0].reason,
+        StackRejection::TooManyNodes { count: STACK_MAX_NODES + 1, max: STACK_MAX_NODES }
+    );
+
+    let automatic = repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap();
+    assert!(automatic.stacks.is_empty());
+    assert!(automatic.rejected.is_empty());
+}
+
+#[test]
 fn automatic_local_discovery_ignores_an_unavailable_default_and_checked_out_tip() {
     const DEVELOP: &str = "develop";
     const MISSING: &str = "missing";

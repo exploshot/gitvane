@@ -51,6 +51,7 @@ pub struct ProviderBaseLink {
 pub struct RejectedStackCandidate {
     pub branch_names: Vec<String>,
     pub reason: StackRejection,
+    trunk_fork_oids: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -222,15 +223,7 @@ impl StackRepository {
         });
         let mut rejected = Vec::new();
         for candidate in discovery.rejected {
-            let mut forks_at_current_tip = false;
-            for branch_name in &candidate.branch_names {
-                let branch_tip = self.branch_tip_oid(branch_name)?;
-                if self.fork_point(branch_tip, tip)? == Some(tip) {
-                    forks_at_current_tip = true;
-                    break;
-                }
-            }
-            if forks_at_current_tip {
+            if candidate.trunk_fork_oids.contains(&current_tip) {
                 rejected.push(candidate);
             }
         }
@@ -642,6 +635,12 @@ impl StackRepository {
                     discovery.rejected.push(RejectedStackCandidate {
                         branch_names: component.iter().map(|name| name.to_string()).collect(),
                         reason,
+                        trunk_fork_oids: candidate
+                            .edges
+                            .iter()
+                            .filter(|edge| edge.parent_branch == trunk_branch)
+                            .map(|edge| edge.fork_oid.clone())
+                            .collect(),
                     });
                 }
                 Err(other) => return Err(other),

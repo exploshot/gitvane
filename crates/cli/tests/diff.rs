@@ -205,6 +205,90 @@ fn name_only_reports_the_changed_path_without_a_patch() {
 }
 
 #[test]
+fn include_untracked_lists_tracked_and_untracked_paths_with_filters() {
+    const UNTRACKED: &str = "new.txt";
+
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
+    std::fs::write(fixture.path.join(UNTRACKED), "new\n").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--name-only", "--include-untracked"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "diff", "diffFiles");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().any(|file| file["newPath"] == TRACKED));
+    assert!(files.iter().any(|file| file["newPath"] == UNTRACKED && file["status"] == "added"));
+
+    let (filtered_exit, filtered) =
+        json_in(&fixture.path, ["diff", "--name-only", "--include-untracked", UNTRACKED]);
+    assert_eq!(filtered_exit, 0, "{filtered}");
+    assert_success(&filtered, "diff", "diffFiles");
+    let selected = filtered["result"]["data"].as_array().unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0]["newPath"], UNTRACKED);
+
+    let human = gv_in(&fixture.path, ["diff", "--name-only", "--include-untracked"]);
+    assert!(human.status.success());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains(TRACKED));
+    assert!(text.contains(UNTRACKED));
+}
+
+#[test]
+fn include_untracked_stats_cover_whole_diff_and_selected_path() {
+    const UNTRACKED: &str = "new.txt";
+
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
+    std::fs::write(fixture.path.join(UNTRACKED), "new\nnext\n").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--stat", "--include-untracked"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "diff", "diffStats");
+    let stats = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(stats.len(), 2);
+    assert!(stats.iter().any(|entry| entry["path"] == TRACKED));
+    assert!(stats.iter().any(|entry| {
+        entry["path"] == UNTRACKED
+            && entry["kind"] == "ready"
+            && entry["additions"] == 2
+            && entry["deletions"] == 0
+    }));
+
+    let (filtered_exit, filtered) =
+        json_in(&fixture.path, ["diff", "--stat", "--include-untracked", UNTRACKED]);
+    assert_eq!(filtered_exit, 0, "{filtered}");
+    assert_success(&filtered, "diff", "diffStats");
+    let selected = filtered["result"]["data"].as_array().unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0]["path"], UNTRACKED);
+    assert_eq!(selected[0]["kind"], "ready");
+    assert_eq!(selected[0]["additions"], 2);
+
+    let human = gv_in(&fixture.path, ["diff", "--stat", "--include-untracked", UNTRACKED]);
+    assert!(human.status.success());
+    assert!(String::from_utf8(human.stdout).unwrap().contains("new.txt | 2 ++"));
+}
+
+#[test]
+fn include_untracked_refuses_patch_hunks_and_outside_paths() {
+    let fixture = common::repository();
+    for arguments in [
+        vec!["diff", "--include-untracked"],
+        vec!["diff", "--hunks", "--include-untracked"],
+        vec!["diff", "--staged", "--name-only", "--include-untracked"],
+        vec!["diff", "--commit", "HEAD", "--stat", "--include-untracked"],
+        vec!["diff", "--range", "HEAD..HEAD", "--stat", "--include-untracked"],
+        vec!["diff", "--stat", "--include-untracked", "../escape"],
+    ] {
+        let (exit, reply) = json_in(&fixture.path, &arguments);
+        assert_eq!(exit, 2, "{arguments:?}: {reply}");
+        assert_failure(&reply, "validation", "invalid_input");
+    }
+}
+
+#[test]
 fn staged_and_commit_selectors_conflict() {
     let fixture = common::repository();
     let sha = fixture.head.to_string();

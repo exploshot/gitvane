@@ -28,6 +28,7 @@ const FILE_IGNORE: &str = "git.file.ignore";
 const PATCH_APPLY: &str = "git.patch.apply";
 const PATCH_FROM_COMMIT: &str = "git.patch.from-commit";
 const DIFF_CONTEXT: &str = "git.diff.context";
+const DIFF_FILE: &str = "git.diff.file";
 const DIFF_WIP: &str = "git.diff.wip";
 const DIFF_MERGE_BASE: &str = "git.diff.merge-base";
 const HUNK_DISCARD: &str = "git.hunk.discard";
@@ -50,6 +51,8 @@ const FILE_IGNORE_ABOUT: &str = "Add a working file to Git ignore rules";
 const PATCH_APPLY_ABOUT: &str = "Apply a Git patch to the working tree";
 const PATCH_FROM_COMMIT_ABOUT: &str = "Create an email patch from a commit";
 const DIFF_CONTEXT_ABOUT: &str = "Read unchanged lines around a diff hunk";
+const DIFF_FILE_ABOUT: &str = "Inspect one changed file";
+const DIFF_FILE_STAGED_HELP: &str = "Inspect an index change against HEAD";
 const DIFF_WIP_ABOUT: &str = "Diff a worktree against a target revision";
 const DIFF_MERGE_BASE_ABOUT: &str = "Find the merge base of two commits";
 const HUNK_DISCARD_ABOUT: &str = "Discard a digest checked hunk";
@@ -165,6 +168,13 @@ pub enum PatchCommand {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum DiffCommand {
+    #[command(about = DIFF_FILE_ABOUT)]
+    File {
+        #[arg(help = PATH_HELP, value_parser = parse_text)]
+        path: String,
+        #[arg(long, help = DIFF_FILE_STAGED_HELP)]
+        staged: bool,
+    },
     #[command(about = DIFF_CONTEXT_ABOUT)]
     Context {
         #[arg(help = JSON_HELP, value_parser = parse_text)]
@@ -499,6 +509,17 @@ async fn patch(
 
 async fn diff(command: DiffCommand, target: &Target) -> Result<Output, Failure> {
     match command {
+        DiffCommand::File { path, staged } => {
+            let path = target.path_argument(&path)?;
+            let diff_target =
+                if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
+            let result = target.read(ReadOperation::DiffFile { target: diff_target, path }).await?;
+            let ReadResult::DiffFile(file) = result else {
+                return Err(result_mismatch(DIFF_FILE));
+            };
+            let text = views::diff_patch(std::slice::from_ref(&file));
+            Output::new(DIFF_FILE, &file, text)
+        }
         DiffCommand::Context { request } => {
             let request: DiffContextRequest = json_request(&request)?;
             let result = target.read(ReadOperation::DiffContext { request }).await?;

@@ -17,6 +17,8 @@ const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
 const MULTIPLE_PATHS_UNSUPPORTED: &str = "--hunks accepts at most one explicit path filter";
 const HUNKS_OPERATION: &str = "diffHunks";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
+const INCLUDE_UNTRACKED_REQUIRES_LISTING: &str =
+    "--include-untracked requires --name-only or --stat";
 
 #[derive(Serialize)]
 struct HunkListing {
@@ -52,9 +54,15 @@ pub async fn run(
     range: Option<DiffRange>,
     stat: bool,
     name_only: bool,
+    include_untracked: bool,
     paths: Vec<String>,
     literal_first_path: bool,
 ) -> Result<Output, Failure> {
+    if include_untracked && !stat && !name_only {
+        return Err(
+            Error::Validation { reason: INCLUDE_UNTRACKED_REQUIRES_LISTING.to_owned() }.into()
+        );
+    }
     let mut paths = paths;
     let range =
         positional_range(staged, commit.as_ref(), range, &mut paths, literal_first_path, false)?;
@@ -64,10 +72,10 @@ pub async fn run(
     let paths = normalized.into_iter().filter(|path| !path.is_empty()).collect::<Vec<_>>();
     let diff_target = target_selector(target, staged, commit, range).await?;
     if stat {
-        return stats(target, diff_target, paths).await;
+        return stats(target, diff_target, paths, include_untracked).await;
     }
     if name_only {
-        return files(target, diff_target, paths).await;
+        return files(target, diff_target, paths, include_untracked).await;
     }
     if root_filter {
         return full(target, diff_target, false).await;
@@ -275,9 +283,11 @@ async fn files(
     target: &Target,
     diff_target: DiffTarget,
     paths: Vec<String>,
+    include_untracked: bool,
 ) -> Result<Output, Failure> {
-    let result =
-        target.read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true }).await?;
+    let result = target
+        .read(ReadOperation::DiffFiles { target: diff_target, tracked_only: !include_untracked })
+        .await?;
     let ReadResult::DiffFiles(files) = result else {
         return Err(result_mismatch(COMMAND));
     };
@@ -298,14 +308,18 @@ async fn stats(
     target: &Target,
     diff_target: DiffTarget,
     paths: Vec<String>,
+    include_untracked: bool,
 ) -> Result<Output, Failure> {
     if paths.is_empty() {
-        let stats = stat_entries(target, diff_target, Vec::new()).await?;
+        let stats = stat_entries(target, diff_target, Vec::new(), include_untracked).await?;
         let text = views::diff_stats(&stats);
         return Output::new(COMMAND, &ReadResult::DiffStats(stats), text);
     }
     let listed = target
-        .read(ReadOperation::DiffFiles { target: diff_target.clone(), tracked_only: true })
+        .read(ReadOperation::DiffFiles {
+            target: diff_target.clone(),
+            tracked_only: !include_untracked,
+        })
         .await?;
     let ReadResult::DiffFiles(files) = listed else {
         return Err(result_mismatch(COMMAND));
@@ -326,7 +340,9 @@ async fn stats(
     }
     let mut stats = Vec::new();
     for batch in selected.chunks(MAX_STATS_PATHS) {
-        stats.extend(stat_entries(target, diff_target.clone(), batch.to_vec()).await?);
+        stats.extend(
+            stat_entries(target, diff_target.clone(), batch.to_vec(), include_untracked).await?,
+        );
     }
     let text = views::diff_stats(&stats);
     Output::new(COMMAND, &ReadResult::DiffStats(stats), text)
@@ -365,9 +381,14 @@ async fn stat_entries(
     target: &Target,
     diff_target: DiffTarget,
     paths: Vec<String>,
+    include_untracked: bool,
 ) -> Result<Vec<DiffFileStats>, Failure> {
     let result = target
-        .read(ReadOperation::DiffStats { target: diff_target, paths, tracked_only: true })
+        .read(ReadOperation::DiffStats {
+            target: diff_target,
+            paths,
+            tracked_only: !include_untracked,
+        })
         .await?;
     let ReadResult::DiffStats(stats) = result else {
         return Err(result_mismatch(COMMAND));

@@ -11,7 +11,7 @@ use std::process::{Command as ProcessCommand, Stdio};
 const TRACKED: &str = common::TRACKED;
 const CHANGED: &str = "two\n";
 const RESOLVED: &str = "resolved\n";
-const EXPECTED_IPC_COMMANDS: usize = 17;
+const EXPECTED_IPC_COMMANDS: usize = 18;
 const LARGE_INPUT_BYTES: usize = 300 * 1024;
 const LARGE_REBASE_PLAN_BYTES: usize = 512 * 1024;
 const OVERSIZED_REBASE_PLAN_BYTES: u64 = (6 * git_engine::MAX_EDIT_BYTES + 1024 * 1024 + 1) as u64;
@@ -61,6 +61,7 @@ fn editing_tree_exposes_every_requested_ipc_command() {
         &["git", "patch", "apply", "patch", "--yes"],
         &["git", "patch", "from-commit", "HEAD"],
         &["git", "diff", "context", "{}"],
+        &["git", "diff", "file", TRACKED],
         &["git", "diff", "wip", "HEAD"],
         &["git", "diff", "merge-base", "HEAD", "HEAD"],
         &["git", "hunk", "discard", "id", "--yes"],
@@ -272,6 +273,71 @@ fn diff_history_preview_and_merge_base_return_ipc_shapes() {
     assert_eq!(preview["result"]["operation"]["kind"], "dropCommit");
     let (context_exit, context) = json_in(&fixture.path, ["git", "diff", "context", "{}"]);
     assert_eq!(context_exit, 2, "{context}");
+}
+
+#[test]
+fn diff_file_returns_exact_untracked_and_binary_file_results() {
+    const UNTRACKED: &str = "new.txt";
+    const BINARY: &str = "binary.dat";
+
+    let fixture = common::repository();
+    fs::write(fixture.path.join(UNTRACKED), "new\n").unwrap();
+    fs::write(fixture.path.join(BINARY), b"\0binary").unwrap();
+
+    let (text_exit, text) = json_in(&fixture.path, ["git", "diff", "file", UNTRACKED]);
+    assert_eq!(text_exit, 0, "{text}");
+    assert_eq!(text["status"], "success");
+    assert_eq!(text["command"], "git.diff.file");
+    assert_eq!(text["result"]["newPath"], UNTRACKED);
+    assert_eq!(text["result"]["status"], "added");
+    assert_eq!(text["result"]["binary"], false);
+    assert_eq!(text["result"]["hunks"].as_array().unwrap().len(), 1);
+
+    let (binary_exit, binary) = json_in(&fixture.path, ["git", "diff", "file", BINARY]);
+    assert_eq!(binary_exit, 0, "{binary}");
+    assert_eq!(binary["status"], "success");
+    assert_eq!(binary["command"], "git.diff.file");
+    assert_eq!(binary["result"]["newPath"], BINARY);
+    assert_eq!(binary["result"]["binary"], true);
+    assert!(binary["result"]["hunks"].as_array().unwrap().is_empty());
+
+    let human = gv_in(&fixture.path, ["git", "diff", "file", BINARY]);
+    assert!(human.status.success());
+    assert!(String::from_utf8(human.stdout).unwrap().contains("Binary files differ"));
+}
+
+#[test]
+fn diff_file_preserves_rename_from_either_exact_path() {
+    const RENAMED: &str = "renamed.txt";
+
+    let fixture = common::repository();
+    fs::rename(fixture.path.join(TRACKED), fixture.path.join(RENAMED)).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.remove_path(Path::new(TRACKED)).unwrap();
+    index.add_path(Path::new(RENAMED)).unwrap();
+    index.write().unwrap();
+    for path in [TRACKED, RENAMED] {
+        let (exit, reply) = json_in(&fixture.path, ["git", "diff", "file", path, "--staged"]);
+        assert_eq!(exit, 0, "{path}: {reply}");
+        assert_eq!(reply["status"], "success");
+        assert_eq!(reply["command"], "git.diff.file");
+        assert_eq!(reply["result"]["oldPath"], TRACKED);
+        assert_eq!(reply["result"]["newPath"], RENAMED);
+        assert_eq!(reply["result"]["status"], "renamed");
+    }
+}
+
+#[test]
+fn diff_file_refuses_outside_path_and_reports_unavailable_change() {
+    let fixture = common::repository();
+    let (outside_exit, outside) = json_in(&fixture.path, ["git", "diff", "file", "../escape"]);
+    assert_eq!(outside_exit, 2, "{outside}");
+    common::assert_failure(&outside, "validation", "invalid_input");
+
+    let (missing_exit, missing) = json_in(&fixture.path, ["git", "diff", "file", TRACKED]);
+    assert_eq!(missing_exit, 1, "{missing}");
+    common::assert_failure(&missing, "diff", "internal");
+    assert!(missing["message"].as_str().unwrap().contains("no longer available"));
 }
 
 #[test]

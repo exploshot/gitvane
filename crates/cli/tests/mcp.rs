@@ -3673,6 +3673,7 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
         "git.patch.apply",
         "git.patch.from-commit",
         "git.diff.context",
+        "git.diff.file",
         "git.diff.wip",
         "git.diff.merge-base",
         "git.hunk.discard",

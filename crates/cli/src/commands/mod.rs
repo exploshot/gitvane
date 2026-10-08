@@ -78,6 +78,7 @@ const DIFF_COMMIT_HELP: &str = "Diff the working tree against this commit";
 const DIFF_RANGE_HELP: &str = "Diff OLD..NEW commits";
 const DIFF_STAT_HELP: &str = "Show line counts for the selected changes or paths";
 const DIFF_NAME_ONLY_HELP: &str = "Show only the changed paths";
+const DIFF_INCLUDE_UNTRACKED_HELP: &str = "Include untracked files in names or stats";
 const DIFF_PATH_HELP: &str = "Limit the diff to this path relative to the current directory";
 const DIFF_HUNKS_HELP: &str = "List addressable hunks and their ids";
 const REMOTE_ABOUT: &str = "Inspect configured remotes";
@@ -279,6 +280,8 @@ pub enum Command {
         stat: bool,
         #[arg(long = "name-only", help = DIFF_NAME_ONLY_HELP)]
         name_only: bool,
+        #[arg(long, help = DIFF_INCLUDE_UNTRACKED_HELP, conflicts_with_all = ["hunks", "staged", "commit", "range"])]
+        include_untracked: bool,
         #[arg(long, help = DIFF_HUNKS_HELP, conflicts_with_all = ["stat", "name_only"])]
         hunks: bool,
         #[arg(value_name = "PATH", help = DIFF_PATH_HELP)]
@@ -619,12 +622,23 @@ async fn dispatch(
             range,
             stat,
             name_only,
+            include_untracked,
             hunks: false,
             paths,
             literal_first_path,
         } => {
-            diff::run(target, staged, commit, range, stat, name_only, paths, literal_first_path)
-                .await
+            diff::run(
+                target,
+                staged,
+                commit,
+                range,
+                stat,
+                name_only,
+                include_untracked,
+                paths,
+                literal_first_path,
+            )
+            .await
         }
         Command::Remote { command } => remote::run(command, target).await,
         Command::RemoteHost { command } => remote_host::run(command, global).await,

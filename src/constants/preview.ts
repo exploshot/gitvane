@@ -52,7 +52,7 @@ export const PREVIEW_COPY = {
   address: 'Preview address',
   route: 'Route',
   openRoute: 'Open route',
-  routeAbsent: (route: string) => `Route ${route} is absent in this revision.`,
+  routeNotFoundByProbe: (route: string) => `An unauthenticated check did not find ${route}. Navigation was attempted.`,
   routeUnknown: 'Route availability is unknown. Navigation was attempted.',
   routeUnavailable: 'Route availability could not be checked on this side.',
   viewport: 'Viewport',

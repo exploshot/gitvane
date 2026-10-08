@@ -242,7 +242,7 @@ fn label() -> Result<String, IpcError> {
 #[specta::specta]
 pub async fn set_preview_viewport(
     session_id: String,
-    bounds: PreviewBounds,
+    bounds: Option<PreviewBounds>,
     app: tauri::AppHandle,
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
@@ -252,18 +252,28 @@ pub async fn set_preview_viewport(
         close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key)?;
         return Err(error);
     }
-    let bounds = window_bounds(&app, bounds)?;
+    let bounds = bounds.map(|bounds| window_bounds(&app, bounds)).transpose()?;
     let mut state = webviews.inner.lock().map_err(|_| failed())?;
-    if let Some(entry) = state.open.get(&key) {
-        entry
-            .webview
-            .set_bounds(tauri::Rect {
-                position: tauri::Position::Logical(tauri::LogicalPosition::new(bounds.x, bounds.y)),
-                size: tauri::Size::Logical(tauri::LogicalSize::new(bounds.width, bounds.height)),
-            })
-            .map_err(|_| failed())?;
+    if let Some(bounds) = bounds {
+        if let Some(entry) = state.open.get(&key) {
+            entry
+                .webview
+                .set_bounds(tauri::Rect {
+                    position: tauri::Position::Logical(tauri::LogicalPosition::new(
+                        bounds.x, bounds.y,
+                    )),
+                    size: tauri::Size::Logical(tauri::LogicalSize::new(
+                        bounds.width,
+                        bounds.height,
+                    )),
+                })
+                .map_err(|_| failed())?;
+            entry.webview.show().map_err(|_| failed())?;
+        }
+        state.pending.insert(key, bounds);
+    } else if let Some(entry) = state.open.get(&key) {
+        entry.webview.hide().map_err(|_| failed())?;
     }
-    state.pending.insert(key, bounds);
     Ok(())
 }
 
@@ -346,15 +356,11 @@ pub async fn navigate_preview(
     };
     if let PreviewNavigation::Route { path } = &direction {
         let requested = preview_route_url(&endpoint, path)?;
-        let status =
-            service.probe_route(&key.identity, key.generation, path).map_err(|_| refused())?;
-        let availability = match status {
-            Some(status) => providers::preview_route::preview_route_status(status),
-            None => PreviewRouteAvailability::Unavailable,
+        let availability = match service.probe_route(&key.identity, key.generation, path) {
+            Ok(Some(status)) => providers::preview_route::preview_route_status(status),
+            Ok(None) => return Err(refused()),
+            Err(_) => PreviewRouteAvailability::Unavailable,
         };
-        if !providers::preview_route::preview_route_navigable(availability) {
-            return Ok(availability);
-        }
         if live_endpoint(&key, &service)? != endpoint {
             return Err(refused());
         }

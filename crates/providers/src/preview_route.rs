@@ -9,12 +9,8 @@ pub fn preview_route_status(status: u16) -> PreviewRouteAvailability {
     if (HTTP_SUCCESS_START..HTTP_CLIENT_ERROR_START).contains(&status) {
         PreviewRouteAvailability::Available
     } else if status == HTTP_NOT_FOUND || status == HTTP_GONE {
-        PreviewRouteAvailability::Absent
+        PreviewRouteAvailability::NotFoundByProbe
     } else {
         PreviewRouteAvailability::Unknown
     }
-}
-
-pub fn preview_route_navigable(availability: PreviewRouteAvailability) -> bool {
-    matches!(availability, PreviewRouteAvailability::Available | PreviewRouteAvailability::Unknown)
 }

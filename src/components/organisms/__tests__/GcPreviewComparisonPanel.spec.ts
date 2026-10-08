@@ -14,7 +14,7 @@ vi.mock('@/components/organisms/GcPreviewPanel.vue', async () => {
   const { defineComponent, h } = await import('vue')
   return { default: defineComponent({
     name: 'GcPreviewPanel',
-    props: ['tabId', 'revision', 'sideLabel', 'comparisonStale', 'startAllowed', 'comparisonViewport'],
+    props: ['tabId', 'revision', 'sideLabel', 'comparisonStale', 'startAllowed', 'comparisonViewport', 'browserVisible'],
     setup(props, { expose }) {
       expose({ openRoute: (path: string) => props.sideLabel === PREVIEW_COPY.before
         ? routes.before(path) : routes.after(path) })
@@ -39,7 +39,7 @@ beforeEach(() => {
   store.open.mockResolvedValue(undefined)
   api.savePreviewProposal.mockResolvedValue(undefined)
   api.authorizePreviewConfiguration.mockResolvedValue(undefined)
-  routes.before.mockResolvedValue('absent')
+  routes.before.mockResolvedValue('notFoundByProbe')
   routes.after.mockResolvedValue('available')
 })
 
@@ -87,7 +87,7 @@ describe('GcPreviewComparisonPanel', () => {
     expect(wrapper.findAllComponents(GcPreviewPanel)).toHaveLength(1)
   })
 
-  it('switches sides without stopping sessions and shares the selected viewport', async () => {
+  it('keeps both panels mounted while switching sides and shares the selected viewport', async () => {
     const wrapper = mount(GcPreviewComparisonPanel, { props })
     const sides = wrapper.findAllComponents(GcPreviewPanel)
     expect(sides).toHaveLength(2)
@@ -99,8 +99,15 @@ describe('GcPreviewComparisonPanel', () => {
     const afterButton = wrapper.findAll('button').find(button => button.text() === PREVIEW_COPY.afterOnly)
     expect(afterButton).toBeDefined()
     await afterButton?.trigger('click')
-    expect(wrapper.find('[data-ui="preview.before"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="preview.before"]').isVisible()).toBe(false)
     expect(wrapper.find('[data-ui="preview.after"]').exists()).toBe(true)
+    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.vm).toBe(sides[0]?.vm)
+    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.props('browserVisible')).toBe(false)
+    const beforeButton = wrapper.findAll('button').find(button => button.text() === PREVIEW_COPY.beforeOnly)
+    await beforeButton?.trigger('click')
+    expect(wrapper.get('[data-ui="preview.before"]').isVisible()).toBe(true)
+    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.vm).toBe(sides[0]?.vm)
+    expect(wrapper.findAllComponents(GcPreviewPanel)[0]?.props('browserVisible')).toBe(true)
     expect(store.stop).not.toHaveBeenCalled()
   })
 
@@ -132,7 +139,7 @@ describe('GcPreviewComparisonPanel', () => {
     expect(wrapper.get('[data-ui="preview.configuration-source"]').text()).toContain(HEAD)
   })
 
-  it('probes the same route independently and reports absent and available sides', async () => {
+  it('probes the same route independently and reports advisory not found and available sides', async () => {
     const wrapper = mount(GcPreviewComparisonPanel, { props })
     await wrapper.get(`input[aria-label="${PREVIEW_COPY.routeToSync}"]`).setValue('/new-component')
     const syncButton = wrapper.findAll('button').find(button => button.text() === PREVIEW_COPY.syncRoute)
@@ -141,7 +148,7 @@ describe('GcPreviewComparisonPanel', () => {
     await flushPromises()
     expect(routes.before).toHaveBeenCalledWith('/new-component')
     expect(routes.after).toHaveBeenCalledWith('/new-component')
-    await expect(routes.before.mock.results[0]?.value).resolves.toBe('absent')
+    await expect(routes.before.mock.results[0]?.value).resolves.toBe('notFoundByProbe')
     await expect(routes.after.mock.results[0]?.value).resolves.toBe('available')
   })
 

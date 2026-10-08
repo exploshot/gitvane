@@ -20,6 +20,7 @@ const props = defineProps<{
   comparisonStale?: boolean
   startAllowed?: boolean
   comparisonViewport?: 'desktop' | 'tablet' | 'mobile'
+  browserVisible?: boolean
 }>()
 const emit = defineEmits<{ close: []; resize: [width: number]; viewportChange: [viewport: 'desktop' | 'tablet' | 'mobile'] }>()
 const store = usePreviewStore()
@@ -31,7 +32,7 @@ const surface = ref<HTMLElement | null>(null)
 const browserReady = ref(false)
 const browserUnavailable = ref(false)
 const route = ref('/')
-type RouteAvailability = 'available' | 'absent' | 'unknown' | 'unavailable'
+type RouteAvailability = 'available' | 'notFoundByProbe' | 'unknown' | 'unavailable'
 const routeResult = ref<{ route: string; sessionId: string | null; revision: string; availability: RouteAvailability } | null>(null)
 const logs = computed(() => {
   const bytes = state.value?.session?.logs
@@ -96,11 +97,16 @@ function surfaceBounds(): PreviewBounds | null {
 }
 
 async function updateViewport(id: string): Promise<boolean> {
+  if (props.browserVisible === false) return false
   const bounds = surfaceBounds()
   if (bounds === null) { waitingForBounds = true; browserUnavailable.value = true; return false }
   waitingForBounds = false
   try {
     await setPreviewViewport(id, bounds)
+    if (props.browserVisible === false) {
+      await setPreviewViewport(id, null)
+      return false
+    }
     return true
   } catch {
     if (sessionId.value === id) {
@@ -127,6 +133,7 @@ async function attachBrowser(id: string, epoch: number): Promise<void> {
       return
     }
     attachedSessionId = id
+    if (props.browserVisible === false) await setPreviewViewport(id, null)
     browserReady.value = true
     browserUnavailable.value = false
   } catch {
@@ -142,6 +149,7 @@ function scheduleViewport(): void {
   viewportTimer = setTimeout(() => {
     viewportTimer = undefined
     const id = attachedSessionId
+    if (props.browserVisible === false) return
     if (id !== null && sessionId.value === id) void updateViewport(id)
     else if (waitingForBounds && sessionId.value !== null) void attachBrowser(sessionId.value, browserEpoch)
   }, PREVIEW_VIEWPORT_THROTTLE_MS)
@@ -160,10 +168,24 @@ watch(sessionId, (id) => {
   if (previous !== null) void closePreviewWebview(previous).catch(() => {
     if (sessionId.value === previous) browserUnavailable.value = true
   })
-  if (id !== null) void attachBrowser(id, browserEpoch)
+  if (id !== null && props.browserVisible !== false) void attachBrowser(id, browserEpoch)
 }, { immediate: true })
 
 watch(viewport, scheduleViewport)
+watch(() => props.browserVisible, async visible => {
+  const id = sessionId.value
+  if (id === null) return
+  if (visible === false) {
+    if (attachedSessionId === id) {
+      try { await setPreviewViewport(id, null) } catch { browserUnavailable.value = true }
+    }
+    return
+  }
+  await nextTick()
+  if (sessionId.value !== id) return
+  if (attachedSessionId === id) void updateViewport(id)
+  else void attachBrowser(id, browserEpoch)
+})
 watch(route, () => { ++routeEpoch; routeResult.value = null }, { flush: 'sync' })
 watch(viewport, value => emit('viewportChange', value))
 watch(() => props.comparisonViewport, value => {
@@ -321,7 +343,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       </label>
       <GcButton :disabled="!browserReady" :aria-label="copy.openRoute" @click="navigateRoute">{{ copy.openRoute }}</GcButton>
     </div>
-    <p v-if="visibleRouteResult?.availability === 'absent'" role="status" data-ui="preview.route-absent">{{ copy.routeAbsent(visibleRouteResult.route) }}</p>
+    <p v-if="visibleRouteResult?.availability === 'notFoundByProbe'" role="status" data-ui="preview.route-not-found-by-probe">{{ copy.routeNotFoundByProbe(visibleRouteResult.route) }}</p>
     <p v-else-if="visibleRouteResult?.availability === 'unknown'" role="status" data-ui="preview.route-unknown">{{ copy.routeUnknown }}</p>
     <p v-else-if="visibleRouteResult?.availability === 'unavailable'" role="status" data-ui="preview.route-unavailable">{{ copy.routeUnavailable }}</p>
     <div ref="surface" class="preview-surface" role="status" data-ui="preview.surface">

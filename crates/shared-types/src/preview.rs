@@ -419,7 +419,7 @@ pub enum PreviewUnavailable {
 #[serde(rename_all = "camelCase")]
 pub enum PreviewRouteAvailability {
     Available,
-    Absent,
+    NotFoundByProbe,
     Unknown,
     Unavailable,
 }

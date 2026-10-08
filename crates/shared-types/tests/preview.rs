@@ -1,9 +1,10 @@
 use shared_types::preview::{
     MAX_PREVIEW_COMMAND_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
     PreviewConnection, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewReadiness, PreviewRejection, PreviewRequirement, PreviewSession,
-    PreviewSettings, PreviewStartAuthorization, PreviewStopReason, StartPreviewRequest,
-    preview_revision_is_current, resolve_preview_proposal, validate_preview_route,
+    PreviewProposalLayer, PreviewReadiness, PreviewRejection, PreviewRequirement,
+    PreviewRouteAvailability, PreviewSession, PreviewSettings, PreviewStartAuthorization,
+    PreviewStopReason, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
+    validate_preview_route,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 
@@ -81,6 +82,13 @@ fn preview_route_rejects_cross_origin_and_ambiguous_paths() {
     assert_eq!(validate_preview_route("//external.invalid"), Err(PreviewRejection::InvalidRoute));
     assert_eq!(validate_preview_route("/../private"), Err(PreviewRejection::InvalidRoute));
     assert_eq!(validate_preview_route("/page?token=secret"), Err(PreviewRejection::InvalidRoute));
+}
+
+#[test]
+fn preview_route_probe_not_found_has_an_advisory_wire_variant() {
+    let value = serde_json::to_value(PreviewRouteAvailability::NotFoundByProbe)
+        .expect("serialize route availability");
+    assert_eq!(value, serde_json::json!("notFoundByProbe"));
 }
 
 #[test]

@@ -160,26 +160,26 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
     <p v-if="copiedFrom !== null" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
     <p v-if="configurationError !== null" role="status">{{ configurationError }}</p>
     <div class="comparison-sides" :class="{ 'comparison-sides--single': identicalRevisions || view !== 'sideBySide' }">
-      <section v-if="!identicalRevisions && view !== 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
+      <section v-if="!identicalRevisions" v-show="view !== 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
         <p v-if="pair.baseRevision === null" role="status">{{ copy.baseAbsent }}</p>
         <template v-else>
           <GcPreviewPanel ref="basePane" :key="baseId" :tab-id="baseId"
             :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
             :revision="pair.baseRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
             :side-label="copy.before" :comparison-stale="stale" :start-allowed="canStart('base')"
-            :comparison-viewport="viewport" @viewport-change="viewport = $event" @close="closeComparison" />
+            :comparison-viewport="viewport" :browser-visible="view !== 'after'" @viewport-change="viewport = $event" @close="closeComparison" />
           <GcButton v-if="baseState?.identity && headState?.settings && !baseState?.settings && !stale"
             :disabled="copying" data-ui="preview.copy-configuration" @click="copyConfiguration">
             {{ copy.copyConfiguration }}
           </GcButton>
         </template>
       </section>
-      <section v-if="identicalRevisions || view !== 'before'" class="comparison-side" :aria-label="identicalRevisions ? copy.identicalRevisions : copy.after" data-ui="preview.after">
+      <section v-show="identicalRevisions || view !== 'before'" class="comparison-side" :aria-label="identicalRevisions ? copy.identicalRevisions : copy.after" data-ui="preview.after">
         <GcPreviewPanel ref="headPane" :key="headId" :tab-id="headId"
           :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
           :revision="pair.headRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
           :side-label="identicalRevisions ? copy.identicalRevisions : copy.after" :comparison-stale="stale" :start-allowed="canStart('head')"
-          :comparison-viewport="viewport" @viewport-change="viewport = $event" @close="closeComparison" />
+          :comparison-viewport="viewport" :browser-visible="identicalRevisions || view !== 'before'" @viewport-change="viewport = $event" @close="closeComparison" />
       </section>
     </div>
   </aside>

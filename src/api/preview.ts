@@ -48,7 +48,7 @@ export async function stopPreview(identity: PreviewIdentity, generation: number)
   return unwrapIpc(await commands.stopPreview(identity, generation), PreviewApiError)
 }
 
-export async function setPreviewViewport(sessionId: string, bounds: PreviewBounds): Promise<void> {
+export async function setPreviewViewport(sessionId: string, bounds: PreviewBounds | null): Promise<void> {
   await unwrapIpc(await commands.setPreviewViewport(sessionId, bounds), PreviewApiError)
 }
 

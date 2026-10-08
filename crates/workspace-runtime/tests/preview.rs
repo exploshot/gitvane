@@ -1,6 +1,6 @@
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,8 @@ const LOG_OVERFLOW_BYTES: usize = 17;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const STOP_QUEUED_OUTPUT: &[u8] = b"queued preview output";
 const STOP_FINAL_OUTPUT: &[u8] = b"final preview output";
+const HTTP_PROBE_OK: u16 = 200;
+const HTTP_PROBE_NOT_FOUND: u16 = 404;
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");
@@ -942,12 +944,14 @@ struct FakeGuestState {
 struct FakeGuest {
     state: Mutex<FakeGuestState>,
     endpoint_available: AtomicBool,
+    probe_status: AtomicU16,
 }
 
 impl FakeGuest {
     fn new() -> Self {
         Self {
             endpoint_available: AtomicBool::new(true),
+            probe_status: AtomicU16::new(HTTP_PROBE_OK),
             state: Mutex::new(FakeGuestState {
                 stopped: 0,
                 refuse_stop: false,
@@ -970,7 +974,7 @@ impl PreviewGuest for FakeGuest {
     }
 
     fn probe_route(&self, _route: &str) -> shared_errors::Result<u16> {
-        Ok(200)
+        Ok(self.probe_status.load(Ordering::SeqCst))
     }
 
     fn stop(&self) -> PreviewGuestStop {
@@ -1275,7 +1279,7 @@ async fn preview_route_probe_uses_only_the_live_session_generation() {
     let (fixture, generation) = running_fixture(launcher, Arc::new(FakeClock::new())).await;
     assert_eq!(
         fixture.service.probe_route(&fixture.identity, generation, "/private").expect("probe"),
-        Some(200)
+        Some(HTTP_PROBE_OK)
     );
     assert_eq!(
         fixture
@@ -1291,6 +1295,18 @@ async fn preview_route_probe_uses_only_the_live_session_generation() {
             .probe_route(&fixture.identity, generation, "/private")
             .expect("stopped probe"),
         None
+    );
+}
+
+#[tokio::test]
+async fn preview_route_probe_preserves_unauthenticated_404_for_advisory_navigation() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let guest = Arc::clone(&launcher.guest);
+    let (fixture, generation) = running_fixture(launcher, Arc::new(FakeClock::new())).await;
+    guest.probe_status.store(HTTP_PROBE_NOT_FOUND, Ordering::SeqCst);
+    assert_eq!(
+        fixture.service.probe_route(&fixture.identity, generation, "/signed-in").expect("probe"),
+        Some(HTTP_PROBE_NOT_FOUND)
     );
 }
 

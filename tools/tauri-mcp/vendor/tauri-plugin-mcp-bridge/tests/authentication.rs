@@ -84,10 +84,9 @@ async fn bounded_command_dispatch_runs_independent_commands_concurrently() {
         }
         drop(command_tx);
     };
-    tokio::time::timeout(
-        std::time::Duration::from_secs(1),
-        tokio::join!(run_bounded_commands(command_rx, response_tx, dispatch), producer),
-    )
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        tokio::join!(run_bounded_commands(command_rx, response_tx, dispatch), producer)
+    })
     .await
     .expect("bounded command dispatch completed");
     assert_eq!(maximum_active.load(Ordering::SeqCst), MAX_CONCURRENT_COMMANDS);

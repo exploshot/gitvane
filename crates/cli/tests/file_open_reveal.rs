@@ -12,11 +12,13 @@ use std::thread;
 #[cfg(debug_assertions)]
 use std::time::{Duration, Instant};
 use workspace_runtime::workdir_files::{
-    WorkdirFileAction, handoff_verified_workdir_file, open_workdir_file, reveal_workdir_file,
+    WorkdirFileAction, handoff_verified_workdir_file, open_bound_workdir_file, open_workdir_file,
+    reveal_bound_workdir_file, reveal_workdir_file,
 };
 
 const ACTIONS: [&str; 2] = ["open", "reveal"];
 const OUTSIDE_FILE: &str = "outside.txt";
+const FILE_ALIAS: &str = "alias.txt";
 const EXECUTABLE_FILE: &str = "script.command";
 const OPENER_FAILURE: &str = "platform opener failed";
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -35,6 +37,8 @@ const OPENER_PROGRAM: &str = "xdg-open";
 const TEST_FILE_ACTION_GATE: &str = "GITVANE_TEST_FILE_ACTION_GATE";
 #[cfg(debug_assertions)]
 const TEST_FILE_HANDOFF_GATE: &str = "GITVANE_TEST_FILE_HANDOFF_GATE";
+#[cfg(debug_assertions)]
+const TEST_FILE_BOUND_GATE: &str = "GITVANE_TEST_FILE_BOUND_GATE";
 #[cfg(debug_assertions)]
 const TEST_FILE_OPENER_FAILURE: &str = "GITVANE_TEST_FILE_OPENER_FAILURE";
 #[cfg(debug_assertions)]
@@ -103,6 +107,27 @@ fn file_open_and_reveal_handoff_only_the_verified_canonical_file() {
     })
     .unwrap();
     reveal_workdir_file(repository, common::TRACKED, |path| {
+        assert_eq!(path, expected);
+        handed_off += 1;
+        Ok::<(), io::Error>(())
+    })
+    .unwrap();
+    assert_eq!(handed_off, ACTIONS.len());
+}
+
+#[test]
+fn file_open_and_reveal_bound_handoff_uses_the_admitted_directory() {
+    let fixture = common::repository();
+    let directory = fs::File::open(&fixture.path).unwrap();
+    let expected = fixture.path.join(common::TRACKED).canonicalize().unwrap();
+    let mut handed_off = 0;
+    open_bound_workdir_file(&directory, &fixture.path, common::TRACKED, |path| {
+        assert_eq!(path, expected);
+        handed_off += 1;
+        Ok::<(), io::Error>(())
+    })
+    .unwrap();
+    reveal_bound_workdir_file(&directory, &fixture.path, common::TRACKED, |path| {
         assert_eq!(path, expected);
         handed_off += 1;
         Ok::<(), io::Error>(())
@@ -229,6 +254,49 @@ fn file_open_and_reveal_cli_refuse_a_replaced_repository_grant_as_json() {
     assert_eq!(checked, ACTIONS.len());
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn file_open_and_reveal_cli_refuse_a_repository_swap_during_bound_resolution() {
+    let mut checked = 0;
+    for action in ACTIONS {
+        let fixture = common::repository();
+        let replacement = common::repository();
+        let moved = fixture.temp.path().join("moved-repository");
+        let (exit, reply) =
+            json_at_file_action_gate(&fixture.path, action, TEST_FILE_BOUND_GATE, || {
+                fs::rename(&fixture.path, &moved).unwrap();
+                fs::rename(&replacement.path, &fixture.path).unwrap();
+            });
+        assert_eq!(exit, 4, "{reply}");
+        assert_failure(&reply, "workdir_file_replaced", "refused");
+        checked += 1;
+    }
+    assert_eq!(checked, ACTIONS.len());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn file_open_and_reveal_cli_refuse_a_repository_swap_after_bound_resolution() {
+    let mut checked = 0;
+    for action in ACTIONS {
+        let fixture = common::repository();
+        let replacement = common::repository();
+        let replacement_file = replacement.path.join(common::TRACKED);
+        fs::remove_file(&replacement_file).unwrap();
+        fs::hard_link(fixture.path.join(common::TRACKED), &replacement_file).unwrap();
+        let moved = fixture.temp.path().join("moved-repository");
+        let (exit, reply) =
+            json_at_file_action_gate(&fixture.path, action, TEST_FILE_HANDOFF_GATE, || {
+                fs::rename(&fixture.path, &moved).unwrap();
+                fs::rename(&replacement.path, &fixture.path).unwrap();
+            });
+        assert_eq!(exit, 3, "{reply}");
+        assert_failure(&reply, "repository_path_unavailable", "not_found");
+        checked += 1;
+    }
+    assert_eq!(checked, ACTIONS.len());
+}
+
 #[test]
 fn file_open_and_reveal_return_platform_opener_failures() {
     let fixture = common::repository();
@@ -332,6 +400,30 @@ fn file_open_and_reveal_cli_return_platform_opener_failures_as_json() {
         assert_eq!(output.status.code(), Some(1), "{reply}");
         assert_failure(&reply, "ipc", "internal");
         assert!(reply["message"].as_str().unwrap().contains(OPENER_FAILURE), "{reply}");
+        checked += 1;
+    }
+    assert_eq!(checked, ACTIONS.len());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn file_open_and_reveal_cli_resolve_internal_file_symlinks() {
+    let fixture = common::repository();
+    std::os::unix::fs::symlink(common::TRACKED, fixture.path.join(FILE_ALIAS)).unwrap();
+    let mut checked = 0;
+    for action in ACTIONS {
+        let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(&fixture.path)
+            .arg("--json")
+            .args(["git", "file", action, FILE_ALIAS])
+            .env(TEST_FILE_OPENER_FAILURE, TEST_FAILURE_ENABLED)
+            .output()
+            .unwrap();
+        assert!(output.stderr.is_empty());
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{reply}");
+        assert_failure(&reply, "ipc", "internal");
         checked += 1;
     }
     assert_eq!(checked, ACTIONS.len());

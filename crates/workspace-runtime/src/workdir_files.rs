@@ -1,5 +1,7 @@
 use std::fmt::Display;
 use std::path::Path;
+#[cfg(unix)]
+use std::{fs::File, os::unix::fs::MetadataExt};
 #[cfg(all(debug_assertions, unix))]
 use std::{io::Read, os::unix::net::UnixStream, path::PathBuf, time::Duration};
 
@@ -12,6 +14,8 @@ const REVEAL_WORKDIR_FILE_FAILED: &str =
     "the file could not be revealed in the system file manager";
 #[cfg(all(debug_assertions, unix))]
 const TEST_FILE_HANDOFF_GATE: &str = "GITVANE_TEST_FILE_HANDOFF_GATE";
+#[cfg(all(debug_assertions, unix))]
+const TEST_FILE_BOUND_GATE: &str = "GITVANE_TEST_FILE_BOUND_GATE";
 #[cfg(all(debug_assertions, unix))]
 const TEST_FILE_GATE_OPERATION: &str = "test_workdir_file_gate";
 #[cfg(all(debug_assertions, unix))]
@@ -75,6 +79,59 @@ pub fn reveal_workdir_file<E: Display>(
     handoff_verified_workdir_file(&verified, WorkdirFileAction::Reveal, handoff)
 }
 
+#[cfg(unix)]
+pub fn open_bound_workdir_file<E: Display>(
+    directory: &File,
+    repo_path: &Path,
+    path: &str,
+    handoff: impl FnOnce(&Path) -> Result<(), E>,
+) -> Result<(), Error> {
+    bound_workdir_file(directory, repo_path, path, WorkdirFileAction::Open, handoff)
+}
+
+#[cfg(unix)]
+pub fn reveal_bound_workdir_file<E: Display>(
+    directory: &File,
+    repo_path: &Path,
+    path: &str,
+    handoff: impl FnOnce(&Path) -> Result<(), E>,
+) -> Result<(), Error> {
+    bound_workdir_file(directory, repo_path, path, WorkdirFileAction::Reveal, handoff)
+}
+
+#[cfg(unix)]
+fn bound_workdir_file<E: Display>(
+    directory: &File,
+    repo_path: &Path,
+    path: &str,
+    action: WorkdirFileAction,
+    handoff: impl FnOnce(&Path) -> Result<(), E>,
+) -> Result<(), Error> {
+    #[cfg(debug_assertions)]
+    wait_for_test_gate(TEST_FILE_BOUND_GATE)?;
+    let verified = match action {
+        WorkdirFileAction::Open => {
+            git_engine::resolve_workdir_file_for_open_at(directory, repo_path, path)?
+        }
+        WorkdirFileAction::Reveal => {
+            git_engine::resolve_workdir_file_at(directory, repo_path, path)?
+        }
+    };
+    #[cfg(debug_assertions)]
+    wait_for_test_gate(TEST_FILE_HANDOFF_GATE)?;
+    let target = verified.reverified_path()?;
+    let held = directory
+        .metadata()
+        .map_err(|_| Error::RepositoryPathUnavailable { path: repo_path.to_path_buf() })?;
+    let named = repo_path
+        .symlink_metadata()
+        .map_err(|_| Error::RepositoryPathUnavailable { path: repo_path.to_path_buf() })?;
+    if held.dev() != named.dev() || held.ino() != named.ino() {
+        return Err(Error::RepositoryPathUnavailable { path: repo_path.to_path_buf() });
+    }
+    handoff_path(target, action, handoff)
+}
+
 pub fn handoff_verified_workdir_file<E: Display>(
     verified: &VerifiedWorkdirFile,
     action: WorkdirFileAction,
@@ -82,6 +139,22 @@ pub fn handoff_verified_workdir_file<E: Display>(
 ) -> Result<(), Error> {
     #[cfg(all(debug_assertions, unix))]
     wait_for_test_gate(TEST_FILE_HANDOFF_GATE)?;
-    handoff(verified.reverified_path()?)
+    handoff_after_gate(verified, action, handoff)
+}
+
+fn handoff_after_gate<E: Display>(
+    verified: &VerifiedWorkdirFile,
+    action: WorkdirFileAction,
+    handoff: impl FnOnce(&Path) -> Result<(), E>,
+) -> Result<(), Error> {
+    handoff_path(verified.reverified_path()?, action, handoff)
+}
+
+fn handoff_path<E: Display>(
+    target: &Path,
+    action: WorkdirFileAction,
+    handoff: impl FnOnce(&Path) -> Result<(), E>,
+) -> Result<(), Error> {
+    handoff(target)
         .map_err(|error| Error::Ipc { detail: format!("{}: {error}", action.failure_message()) })
 }

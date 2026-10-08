@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 use git2::{Repository, Signature};
 use shared_types::preview::{
     PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewIdentity, PreviewPhase,
-    PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSessionOutcome,
-    PreviewStartAuthorization, PreviewStopReason, PreviewUnavailable,
+    PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSession, PreviewSessionOutcome,
+    PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
+    StartPreviewRequest,
 };
 use shared_types::repository_configuration::ConfigurationScope;
 use store::open_app_sql_store;
@@ -72,6 +73,22 @@ fn put_proposal(
         proposal: proposal.clone(),
     }];
     store.put_preview_layers(identity, layers, proposal)
+}
+
+fn begin_authorized_session(store: &store::SqlStore, identity: PreviewIdentity) -> PreviewSession {
+    let proposal = proposal();
+    put_proposal(store, identity.clone(), proposal.clone()).expect("proposal");
+    store
+        .set_preview_authorization(
+            identity.clone(),
+            shared_types::preview::PreviewLocalAuthorization {
+                proposal_sha256: proposal.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorize");
+    store.begin_preview_session(identity).expect("begin")
 }
 
 #[test]
@@ -470,6 +487,98 @@ fn missing_recovery_repository_is_a_typed_unavailable_session() {
     assert_eq!(
         store.get_preview_session(identity).expect("load").expect("session").phase,
         PreviewPhase::Preparing
+    );
+}
+
+#[tokio::test]
+async fn missing_recovery_repository_does_not_block_other_preview_sessions_or_starts() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = Repository::init(directory.path()).expect("repository");
+    let revision = commit(&repository, directory.path(), FIRST_CONTENT);
+    let missing_identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "11111111111111111111111111111111".to_owned(),
+        revision: revision.to_string(),
+    };
+    let healthy_identity = PreviewIdentity {
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        ..missing_identity.clone()
+    };
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let missing_session = begin_authorized_session(&store, missing_identity.clone());
+    let healthy_session = begin_authorized_session(&store, healthy_identity.clone());
+    let missing_name = "check-0123456789abcdef0123456789abcdef";
+    let missing_path =
+        std::env::temp_dir().join(git_engine::LOCAL_CHECK_WORKTREE_ROOT_PREFIX).join(missing_name);
+    store
+        .record_preview_workspace(
+            missing_identity.clone(),
+            missing_session.generation,
+            data.path().join("removed-repository").to_str().expect("missing path").to_owned(),
+            missing_name.to_owned(),
+            missing_path.to_str().expect("managed path").to_owned(),
+        )
+        .expect("record missing workspace");
+    let authorization =
+        PreviewStartAuthorization::reviewer_action(healthy_identity.clone()).expect("action");
+    let workspace = prepare_preview_workspace(
+        &authorization,
+        directory.path().to_str().expect("repository path"),
+        &proposal(),
+    )
+    .expect("workspace");
+    let healthy_path = workspace.path().to_path_buf();
+    store
+        .record_preview_workspace(
+            healthy_identity.clone(),
+            healthy_session.generation,
+            workspace.common_repository_path().to_str().expect("common path").to_owned(),
+            workspace.name().to_owned(),
+            healthy_path.to_str().expect("workspace path").to_owned(),
+        )
+        .expect("record healthy workspace");
+    std::mem::forget(workspace);
+    assert_eq!(repository.worktrees().expect("registered worktrees").len(), 1);
+
+    let service = PreviewService::new(Arc::clone(&store));
+    assert_eq!(
+        service.session(missing_identity.clone()).expect("missing outcome"),
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace)
+    );
+    assert_eq!(
+        service.session(healthy_identity.clone()).expect("healthy outcome"),
+        PreviewSessionOutcome::Session(PreviewSession {
+            phase: PreviewPhase::Stopped,
+            stop_reason: Some(PreviewStopReason::Restarted),
+            ..healthy_session
+        })
+    );
+    assert!(!healthy_path.exists());
+    assert_eq!(repository.worktrees().expect("registrations").len(), 0);
+    let pending = store.list_preview_recovery_workspaces().expect("pending recovery");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].identity, missing_identity);
+    assert_eq!(
+        service
+            .start(StartPreviewRequest {
+                repository_path: directory.path().to_str().expect("repository path").to_owned(),
+                identity: missing_identity.clone(),
+            })
+            .await
+            .expect("missing start outcome"),
+        PreviewStartOutcome::Unavailable(PreviewUnavailable::Workspace)
+    );
+    assert_eq!(
+        service
+            .start(StartPreviewRequest {
+                repository_path: directory.path().to_str().expect("repository path").to_owned(),
+                identity: healthy_identity,
+            })
+            .await
+            .expect("start outcome"),
+        PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository)
     );
 }
 

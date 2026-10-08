@@ -63,10 +63,15 @@ pub fn recover_local_check_worktree(
     path: &Path,
 ) -> Result<(), Error> {
     let root = std::env::temp_dir().join(LOCAL_CHECK_WORKTREE_ROOT_PREFIX);
+    let managed_path = path
+        .file_name()
+        .and_then(|part| part.to_str())
+        .and_then(|part| part.strip_prefix(WORKTREE_PREFIX))
+        .is_some_and(|suffix| !suffix.is_empty());
     if !name.starts_with(WORKTREE_PREFIX)
         || name.len() != WORKTREE_PREFIX.len() + RANDOM_BYTES * HEX_DIGITS_PER_BYTE
         || !name[WORKTREE_PREFIX.len()..].bytes().all(|byte| byte.is_ascii_hexdigit())
-        || path.file_name().and_then(|part| part.to_str()) != Some(name)
+        || !managed_path
         || path.parent() != Some(root.as_path())
     {
         return Err(Error::Validation { reason: UNSAFE_MANAGED_ROOT.to_owned() });

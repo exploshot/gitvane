@@ -33,7 +33,7 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 800),
     'shared-errors': ('shared_errors_integration', 23),
     'shared-types': ('shared_types_integration', 402),
-    'workspace-runtime': ('workspace_runtime_integration', 767),
+    'workspace-runtime': ('workspace_runtime_integration', 768),
     'gitvane-cli': ('gitvane_cli_integration', 1026),
 }
 ADDITIONAL_TESTS = (
@@ -66,10 +66,10 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 786)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 787)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
-    'git-engine': '93445e7a3b6340ac9ef7fc98526bba3b6c15d164ea19dceb57ae7a1c849c0f02',
+    'git-engine': '709ec00b3b0db793b9f9efe38792168f5b73f3093586d4e6e2c18aae39120e7f',
     'agents': '2272570f1d87b0df586488d9cb6f62ae84426ef37572fe3b18c9bcc70a932eed',
     'ngg': '8d6b8bd8075da2352216f9df09c28fcef78ebd866004b599f5e9063df331ec12',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
@@ -86,8 +86,8 @@ EXPECTED_NAME_DIGESTS = {
     'providers': '2ae34cfc33e93e5060d940d25f11a961e8ba0a232fec7107c9f684ebf0211db1',
     'shared-errors': '71df006517c2b5c342aa2ff1f30cf5b6be6c0ebdd2a51356e85d1e859d3210fd',
     'shared-types': 'de321d0438b2638b1ee2bfbaf48f8aaa3af4a72d232a0df6cfa59e64d4134292',
-    'workspace-runtime': '1933af93832b6f2d1a561ae8e4236c32e0aead7b9e7442f8be416229235cb3bc',
-    'workspace-runtime+lease-test-support': '3d14b199b2a294fabba83e8c8a6c1bb84a03685bec69e4fecc84acf2bffac374',
+    'workspace-runtime': 'ab872e816a868789a390a2808e126203ae8943b95fb39f4c5ea3b725563fabd7',
+    'workspace-runtime+lease-test-support': '8143e7ca6fd2b4db6a8a50d0f09258a4aee67d8e31505b7de7a4effa14b750fe',
     'gitvane-cli': '63c45a1d1c4b9fd0951b567d876bfb1bba0c1cf99f136635b41212f57492381a',
 }
 FILTERED_TESTS = {

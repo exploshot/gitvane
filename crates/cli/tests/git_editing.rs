@@ -13,7 +13,7 @@ use std::process::{Command as ProcessCommand, Stdio};
 const TRACKED: &str = common::TRACKED;
 const CHANGED: &str = "two\n";
 const RESOLVED: &str = "resolved\n";
-const EXPECTED_IPC_COMMANDS: usize = 18;
+const EXPECTED_IPC_COMMANDS: usize = 20;
 const LARGE_INPUT_BYTES: usize = 300 * 1024;
 const LARGE_REBASE_PLAN_BYTES: usize = 512 * 1024;
 const OVERSIZED_REBASE_PLAN_BYTES: u64 = (6 * git_engine::MAX_EDIT_BYTES + 1024 * 1024 + 1) as u64;
@@ -60,6 +60,8 @@ fn editing_tree_exposes_every_requested_ipc_command() {
         &["git", "file", "read", TRACKED],
         &["git", "file", "save", "{}"],
         &["git", "file", "ignore", TRACKED],
+        &["git", "file", "open", TRACKED],
+        &["git", "file", "reveal", TRACKED],
         &["git", "patch", "apply", "patch", "--yes"],
         &["git", "patch", "from-commit", "HEAD"],
         &["git", "diff", "context", "{}"],

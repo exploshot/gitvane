@@ -119,6 +119,7 @@ const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.assigned",
     "issue.tracker.open",
 ];
+const LOCAL_WORKDIR_FILE_TOOLS: [&str; 2] = ["git.file.open", "git.file.reveal"];
 const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 7] = [
     "agent.bus.mode",
     "agent.bus.release",
@@ -528,6 +529,7 @@ fn tool_available(
         && !OPERATOR_ONLY_TOOLS.contains(&name)
         && (!name.starts_with(REVIEW_TOOL_PREFIX) || global.remote.is_none())
         && (!LOCAL_TRACKER_TOOLS.contains(&name) || global.remote.is_none())
+        && (!LOCAL_WORKDIR_FILE_TOOLS.contains(&name) || global.remote.is_none())
         && (!REMOTE_PR_HIDDEN_TOOLS.contains(&name) || global.remote.is_none())
         && (!GRANTED_PROVIDER_TOOLS.contains(&name)
             || (global.remote.is_some() && global.grant.is_some()))

@@ -25,6 +25,8 @@ const STRUCTURED_TEXT_OPERATION: &str = "cli_structured_text";
 const FILE_READ: &str = "git.file.read";
 const FILE_SAVE: &str = "git.file.save";
 const FILE_IGNORE: &str = "git.file.ignore";
+const FILE_OPEN: &str = "git.file.open";
+const FILE_REVEAL: &str = "git.file.reveal";
 const PATCH_APPLY: &str = "git.patch.apply";
 const PATCH_FROM_COMMIT: &str = "git.patch.from-commit";
 const DIFF_CONTEXT: &str = "git.diff.context";
@@ -38,7 +40,7 @@ const REBASE_PARSE: &str = "git.rebase.parse";
 const REBASE_EXECUTE: &str = "git.rebase.execute";
 const REBASE_CONTINUE: &str = "git.rebase.continue-plan";
 const CONFLICTS_RESOLVE: &str = "git.conflicts.resolve-plan";
-const FILE_ABOUT: &str = "Read, save or ignore working files";
+const FILE_ABOUT: &str = "Read, save, ignore, open or reveal working files";
 const PATCH_ABOUT: &str = "Apply a patch or create one from a commit";
 const DIFF_ABOUT: &str = "Inspect diff context and worktree comparisons";
 const HUNK_ABOUT: &str = "Discard a selected working tree hunk";
@@ -48,6 +50,8 @@ const CONFLICTS_ABOUT: &str = "Resolve a plan of merge conflicts";
 const FILE_READ_ABOUT: &str = "Read a working file and its version";
 const FILE_SAVE_ABOUT: &str = "Save a version checked working file";
 const FILE_IGNORE_ABOUT: &str = "Add a working file to Git ignore rules";
+const FILE_OPEN_ABOUT: &str = "Open a working file with the system default application";
+const FILE_REVEAL_ABOUT: &str = "Reveal a working file in the system file manager";
 const PATCH_APPLY_ABOUT: &str = "Apply a Git patch to the working tree";
 const PATCH_FROM_COMMIT_ABOUT: &str = "Create an email patch from a commit";
 const DIFF_CONTEXT_ABOUT: &str = "Read unchanged lines around a diff hunk";
@@ -87,6 +91,12 @@ const REBASE_PLAN_INPUT_BYTES: usize =
 const CONFLICT_INPUT_BYTES: usize =
     JSON_BYTE_ARRAY_MULTIPLIER * git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES + JSON_OVERHEAD_BYTES;
 const STDIN_PATH: &str = "-";
+#[cfg(debug_assertions)]
+const TEST_FILE_ACTION_GATE: &str = "GITVANE_TEST_FILE_ACTION_GATE";
+#[cfg(debug_assertions)]
+const TEST_FILE_OPENER_FAILURE: &str = "GITVANE_TEST_FILE_OPENER_FAILURE";
+#[cfg(debug_assertions)]
+const TEST_OPENER_FAILURE: &str = "platform opener failed";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum GitCommand {
@@ -143,6 +153,16 @@ pub enum FileCommand {
     },
     #[command(about = FILE_IGNORE_ABOUT)]
     Ignore {
+        #[arg(help = PATH_HELP, value_parser = parse_text)]
+        path: String,
+    },
+    #[command(about = FILE_OPEN_ABOUT)]
+    Open {
+        #[arg(help = PATH_HELP, value_parser = parse_text)]
+        path: String,
+    },
+    #[command(about = FILE_REVEAL_ABOUT)]
+    Reveal {
         #[arg(help = PATH_HELP, value_parser = parse_text)]
         path: String,
     },
@@ -467,6 +487,38 @@ async fn file(
                 return Err(result_mismatch(FILE_IGNORE));
             };
             Output::new(FILE_IGNORE, &(), format!("Ignored {}\n", views::sanitize(&path)))
+        }
+        FileCommand::Open { path } => {
+            let local = target.local()?;
+            let path = target.path_argument(&path)?;
+            #[cfg(debug_assertions)]
+            workspace_runtime::workdir_files::wait_for_test_gate(TEST_FILE_ACTION_GATE)?;
+            local.with_bound_workdir(|repository| {
+                workspace_runtime::workdir_files::open_workdir_file(repository, &path, |target| {
+                    #[cfg(debug_assertions)]
+                    if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
+                        return Err(std::io::Error::other(TEST_OPENER_FAILURE).into());
+                    }
+                    tauri_plugin_opener::open_path(target, None::<&str>)
+                })
+            })?;
+            Output::new(FILE_OPEN, &(), format!("Opened {}\n", views::sanitize(&path)))
+        }
+        FileCommand::Reveal { path } => {
+            let local = target.local()?;
+            let path = target.path_argument(&path)?;
+            #[cfg(debug_assertions)]
+            workspace_runtime::workdir_files::wait_for_test_gate(TEST_FILE_ACTION_GATE)?;
+            local.with_bound_workdir(|repository| {
+                workspace_runtime::workdir_files::reveal_workdir_file(repository, &path, |target| {
+                    #[cfg(debug_assertions)]
+                    if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
+                        return Err(std::io::Error::other(TEST_OPENER_FAILURE).into());
+                    }
+                    tauri_plugin_opener::reveal_item_in_dir(target)
+                })
+            })?;
+            Output::new(FILE_REVEAL, &(), format!("Revealed {}\n", views::sanitize(&path)))
         }
     }
 }

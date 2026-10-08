@@ -978,9 +978,13 @@ fn pinned_repository_config_after_pin<T>(
         git2::Config::find_system(),
         ConfigLevel::System,
     )?;
-    config
-        .add_file_with_repo(&pinned_file_path(&config_file), ConfigLevel::Local, true, &repository)
-        .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    add_pinned_config_file_with_repository(
+        &mut config,
+        &repository,
+        &config_file,
+        &expected.metadata.common().join(PINNED_CONFIG_FILE),
+        ConfigLevel::Local,
+    )?;
     let worktree_config = match config.get_bool(WORKTREE_CONFIG_KEY) {
         Ok(true) => match openat(&gitdir, PINNED_WORKTREE_CONFIG_FILE, flags, Mode::empty()) {
             Ok(file) => Some(std::fs::File::from(file)),
@@ -992,11 +996,56 @@ fn pinned_repository_config_after_pin<T>(
         Err(error) => return Err(git_err(REPOSITORY_METADATA_OPERATION, error)),
     };
     if let Some(file) = worktree_config.as_ref() {
-        config
-            .add_file_with_repo(&pinned_file_path(file), ConfigLevel::Worktree, true, &repository)
-            .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+        add_pinned_config_file_with_repository(
+            &mut config,
+            &repository,
+            file,
+            &expected.metadata.gitdir().join(PINNED_WORKTREE_CONFIG_FILE),
+            ConfigLevel::Worktree,
+        )?;
     }
     operation(&config)
+}
+
+#[cfg(target_os = "macos")]
+fn add_pinned_config_file_with_repository(
+    config: &mut git2::Config,
+    repository: &Repository,
+    file: &std::fs::File,
+    expected_path: &Path,
+    level: git2::ConfigLevel,
+) -> Result<(), Error> {
+    let path = pinned_config_file_path(file, expected_path)?;
+    config
+        .add_file_with_repo(&path, level, true, repository)
+        .map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    confirm_pinned_config_file_path(file, &path)
+}
+
+#[cfg(target_os = "macos")]
+fn pinned_config_file_path(file: &std::fs::File, expected_path: &Path) -> Result<PathBuf, Error> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let resolved = rustix::fs::getpath(file)
+        .map_err(|error| repository_directory_error(expected_path, error.into()))?;
+    let path = PathBuf::from(OsStr::from_bytes(resolved.to_bytes()));
+    confirm_pinned_config_file_path(file, &path)?;
+    Ok(path)
+}
+
+#[cfg(target_os = "macos")]
+fn confirm_pinned_config_file_path(file: &std::fs::File, path: &Path) -> Result<(), Error> {
+    let pinned = file.metadata().map_err(repository_metadata_io)?;
+    let current =
+        std::fs::symlink_metadata(path).map_err(|error| repository_directory_error(path, error))?;
+    if !pinned.is_file()
+        || !current.is_file()
+        || pinned.dev() != current.dev()
+        || pinned.ino() != current.ino()
+    {
+        return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

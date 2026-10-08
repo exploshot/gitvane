@@ -63,6 +63,24 @@ def rust_tokens(source: str) -> list[tuple[str, int]]:
                     break
                 else:
                     index += 1
+        elif source[index] == "'" or source.startswith("b'", index):
+            quote = index + (2 if source[index] == 'b' else 1)
+            if quote < len(source) and source[quote] == '\\':
+                quote += 1
+                if source[quote:quote + 1] == 'u' and source[quote + 1:quote + 2] == '{':
+                    end = source.find('}', quote + 2)
+                    quote = len(source) if end < 0 else end + 1
+                elif source[quote:quote + 1] == 'x':
+                    quote += 3
+                else:
+                    quote += 1
+            elif quote < len(source):
+                quote += 1
+            if source[quote:quote + 1] == "'":
+                index = quote + 1
+            else:
+                tokens.append((source[index], line))
+                index += 1
         elif source[index].isalpha() or source[index] == '_':
             index += 1
             while index < len(source) and (source[index].isalnum() or source[index] == '_'):
@@ -231,6 +249,11 @@ class ClippySuppressions(unittest.TestCase):
             population, offenders = redundant_fields(root)
         self.assertEqual(population, 1)
         self.assertEqual(offenders, ['crates/sample/src/lib.rs:1'])
+
+    def test_brace_character_literal_does_not_close_struct_initializer(self):
+        source = "let record = Foo { brace: '}', value: value };"
+        self.assertGreater(len(rust_tokens(source)), 0)
+        self.assertEqual(redundant_field_lines(source), [1])
 
     def test_guard_catches_inline_redundant_field_names(self):
         source = 'let record = Record { value: value };'

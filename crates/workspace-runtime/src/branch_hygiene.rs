@@ -193,17 +193,28 @@ pub fn classify_with_cache(
         None => None,
     };
     let divergences = match cached {
-        Some(divergences) if divergences.len() == tip_oids.len() => divergences,
+        Some(divergences) if divergences.len() == tip_oids.len() => {
+            divergences.into_iter().map(Some).collect()
+        }
         _ => {
             let divergences = match indexed_nodes
                 .filter(|_| tip_oids.len() <= MAX_INDEXED_HEALTH_BRANCHES)
                 .and_then(|nodes| indexed_divergences(nodes, &report.base_tip_oid, &tip_oids))
             {
-                Some(counts) => counts,
-                None => git_engine::branch_divergences(repo_path, &report.base_tip_oid, &tip_oids)?,
+                Some(counts) => counts.into_iter().map(Some).collect(),
+                None => branch_divergences_best_effort(&tip_oids, |tip_oid| {
+                    git_engine::branch_divergences(
+                        repo_path,
+                        &report.base_tip_oid,
+                        &[tip_oid.to_owned()],
+                    )
+                    .map(|counts| counts.into_iter().next())
+                }),
             };
-            if let Some(database) = cache {
-                store::put_branch_health_cache(database, repo_path, &signature, &divergences)?;
+            if let (Some(database), Some(complete)) =
+                (cache, divergences.iter().copied().collect::<Option<Vec<_>>>())
+            {
+                store::put_branch_health_cache(database, repo_path, &signature, &complete)?;
             }
             divergences
         }
@@ -234,6 +245,13 @@ pub fn indexed_divergences(
         .collect()
 }
 
+pub fn branch_divergences_best_effort<E>(
+    tip_oids: &[String],
+    mut resolve: impl FnMut(&str) -> std::result::Result<Option<(usize, usize)>, E>,
+) -> Vec<Option<(usize, usize)>> {
+    tip_oids.iter().map(|tip_oid| resolve(tip_oid).ok().flatten()).collect()
+}
+
 fn reachable_indexed_commits<'a>(
     parents: &HashMap<&'a str, &'a [String]>,
     tip: &'a str,
@@ -254,14 +272,14 @@ pub fn health_report(
     report: &BranchHygieneReport,
     stale_after_days: u32,
     now_unix_seconds: u64,
-    divergences: &[(usize, usize)],
+    divergences: &[Option<(usize, usize)>],
 ) -> BranchHealthReport {
     let mut known = divergences.iter();
     let mut rows: Vec<_> = report
         .entries
         .iter()
         .map(|entry| {
-            let divergence = entry.tip_oid.as_ref().and_then(|_| known.next().copied());
+            let divergence = entry.tip_oid.as_ref().and_then(|_| known.next().copied().flatten());
             let age_days = entry
                 .last_activity_unix_seconds
                 .and_then(|seconds| u64::try_from(seconds).ok())

@@ -119,7 +119,7 @@ fn health_report_ranks_debt_marks_stale_and_protects_worktree_branches() {
         &report,
         30,
         40 * 86_400,
-        &[(3, 4), (1, 0)],
+        &[Some((3, 4)), Some((1, 0))],
     );
     assert_eq!(health.rows.len(), report.entries.len());
     assert_eq!(health.rows[0].branch_name, "merged");
@@ -134,10 +134,46 @@ fn health_report_ranks_debt_marks_stale_and_protects_worktree_branches() {
         &report,
         31,
         40 * 86_400,
-        &[(3, 4), (1, 0)],
+        &[Some((3, 4)), Some((1, 0))],
     );
     assert_eq!(later_threshold.rows.len(), report.entries.len());
     assert!(!later_threshold.rows[0].stale);
+}
+
+#[test]
+fn unavailable_branch_divergence_keeps_other_health_rows_aligned() {
+    let tips = vec!["unreadable".to_owned(), "readable".to_owned()];
+    let divergences =
+        workspace_runtime::branch_hygiene::branch_divergences_best_effort(&tips, |tip| match tip {
+            "unreadable" => Err("tip cannot be read"),
+            "readable" => Ok(Some((2, 1))),
+            _ => Ok(None),
+        });
+    assert_eq!(divergences.len(), tips.len());
+    assert_eq!(divergences, vec![None, Some((2, 1))]);
+    let report = BranchHygieneReport {
+        base_ref: "main".to_owned(),
+        base_ref_name: "refs/heads/main".to_owned(),
+        base_tip_oid: "base-tip".to_owned(),
+        entries: vec![entry("unreadable", false, None), entry("readable", false, None)],
+        health: None,
+    };
+    assert!(report.entries.len() >= 2);
+    let health =
+        workspace_runtime::branch_hygiene::health_report(&report, 30, 40 * 86_400, &divergences);
+    assert_eq!(health.rows.len(), report.entries.len());
+    let unreadable = health.rows.iter().find(|row| row.branch_name == "unreadable");
+    let readable = health.rows.iter().find(|row| row.branch_name == "readable");
+    assert!(unreadable.is_some());
+    assert!(readable.is_some());
+    assert_eq!(
+        (unreadable.map(|row| row.ahead), unreadable.map(|row| row.behind)),
+        (Some(None), Some(None))
+    );
+    assert_eq!(
+        (readable.map(|row| row.ahead), readable.map(|row| row.behind)),
+        (Some(Some(2)), Some(Some(1)))
+    );
 }
 
 #[test]

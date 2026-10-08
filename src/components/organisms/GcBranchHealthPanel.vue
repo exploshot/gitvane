@@ -33,10 +33,13 @@ const selectedEntries = computed(() => rows.value.flatMap(row => {
 }))
 
 function canDelete(entry: BranchHygieneEntry, baseRefName = report.value?.baseRefName): boolean {
+  const safeVerdict = entry.verdict.kind === 'landed' || entry.verdict.kind === 'superseded'
+    || (entry.verdict.kind === 'gone' && entry.verdict.content.kind === 'landed'
+      && entry.verdict.uniqueContent === null)
   return entry.tipOid !== null && !entry.isHead && entry.worktrees.length === 0
     && entry.worktree === null && entry.worktreePaths.length === 0
     && `${BRANCH_HEALTH_LOCAL_REF_PREFIX}${entry.branchName}` !== baseRefName
-    && (entry.verdict.kind === 'landed' || entry.verdict.kind === 'superseded')
+    && safeVerdict
 }
 
 function toggle(name: string): void {

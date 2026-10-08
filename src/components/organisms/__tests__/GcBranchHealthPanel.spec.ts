@@ -96,6 +96,43 @@ it('requires confirmation before bulk deletion through the hygiene mutation', as
   expect(commands.removeBranchAndWorktree).toHaveBeenCalledTimes(2)
 })
 
+it('allows selecting a gone branch whose content landed without unique commits', async () => {
+  const data = report()
+  const goneTip = 'e'.repeat(40)
+  const goneVerdict = {
+    kind: 'gone', upstreamRef: 'refs/remotes/origin/gone',
+    content: verdict, uniqueContent: null,
+  }
+  data.entries.push({ branchName: 'gone', tipOid: goneTip, isHead: false, verdict: goneVerdict,
+    worktree: null, worktrees: [], worktreePaths: [] })
+  const uniqueTip = 'f'.repeat(40)
+  data.entries.push({ branchName: 'gone-unique', tipOid: uniqueTip, isHead: false,
+    verdict: { ...goneVerdict, uniqueContent: { unreachableCommitOid: uniqueTip } },
+    worktree: null, worktrees: [], worktreePaths: [] })
+  data.health.rows.push({ branchName: 'gone', tipOid: goneTip, ageDays: 4, ahead: 0, behind: 0,
+    stale: false, merged: true, debt: 4, reason: 'merged', protected: false })
+  data.health.rows.push({ branchName: 'gone-unique', tipOid: uniqueTip, ageDays: 4, ahead: 1, behind: 0,
+    stale: false, merged: false, debt: 5, reason: 'current', protected: false })
+  commands.classifyBranchHygiene.mockResolvedValue({ status: 'ok', data })
+  const wrapper = mountPanel()
+  await flushPromises()
+  const selectors = wrapper.findAll('input[type="checkbox"]')
+  expect(selectors.length).toBeGreaterThan(0)
+  const selector = wrapper.find(`[aria-label="${BRANCH_HEALTH_COPY.select('gone')}"]`)
+  expect(selector.exists()).toBe(true)
+  expect(selector.attributes('disabled')).toBeUndefined()
+  const uniqueSelector = wrapper.find(`[aria-label="${BRANCH_HEALTH_COPY.select('gone-unique')}"]`)
+  expect(uniqueSelector.exists()).toBe(true)
+  expect(uniqueSelector.attributes('disabled')).toBeDefined()
+  await selector.setValue(true)
+  await wrapper.get('[data-ui="branch-health.delete-selected"]').trigger('click')
+  await wrapper.get('[data-ui="branch-health.confirm-delete"]').trigger('click')
+  await flushPromises()
+  expect(commands.removeBranchAndWorktree).toHaveBeenCalledWith('/repo', 'refs/heads/main', {
+    branchName: 'gone', observedTipOid: goneTip, observedVerdict: goneVerdict,
+  })
+})
+
 it('renders an unavailable state for missing and failed repositories', async () => {
   const missing = mountPanel(null)
   await flushPromises()

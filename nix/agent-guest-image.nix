@@ -7,6 +7,10 @@ let
   git = pkgs.gitMinimal;
   nodejs = pkgs.nodejs_22;
   python3 = pkgs.python3;
+  previewUid = 1000;
+  previewGid = 1000;
+  previewScratchMode = "0700";
+  temporaryMode = "1777";
   claudeCode = pkgsUnstable.claude-code;
   codex = pkgsUnstable.codex;
   commandPackages = {
@@ -26,7 +30,7 @@ let
   commandHeader = pkgs.writeText "gitvane-guest-commands.h" (
     "static const char *const commands[] = { 0, "
     + lib.concatMapStringsSep ", " (command: builtins.toJSON command.path) guestCommands
-    + " };\n#define INBOX_DOORBELL_PROGRAM ${builtins.toJSON doorbellCommand.path}\n#define INBOX_DOORBELL_COMMAND ${builtins.toJSON doorbellCommand.doorbell_prefix}\n"
+    + " };\n#define INBOX_DOORBELL_PROGRAM ${builtins.toJSON doorbellCommand.path}\n#define INBOX_DOORBELL_COMMAND ${builtins.toJSON doorbellCommand.doorbell_prefix}\n#define PREVIEW_UID ${toString previewUid}\n#define PREVIEW_GID ${toString previewGid}\n#define PREVIEW_OWNER \"${toString previewUid}:${toString previewGid}\"\n"
   );
   mcpRelay = pkgs.pkgsStatic.stdenv.mkDerivation {
     pname = "gitvane-mcp-relay";
@@ -127,8 +131,11 @@ let
     ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
     ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb
     ${busybox}/bin/mount -t ext4 /dev/vdb /scratch
+    ${busybox}/bin/chown ${toString previewUid}:${toString previewGid} /scratch
+    ${busybox}/bin/chmod ${previewScratchMode} /scratch
     ${busybox}/bin/mount -t tmpfs tmpfs /run
     ${busybox}/bin/mount -t tmpfs tmpfs /tmp
+    ${busybox}/bin/chmod ${temporaryMode} /tmp
     ${busybox}/bin/mkdir -p /run/gitvane
     ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree
     export HOME=/run/gitvane
@@ -169,6 +176,7 @@ PY
       printf '::once:/bin/python3 /etc/gitvane/egress.py service\n::once:/bin/gitvane-task-service\n' > root/etc/inittab
       ln -s /init root/sbin/init
       ln -s ${busybox}/bin/busybox root/bin/true
+      ln -s ${busybox}/bin/chown root/bin/chown
       ${lib.concatMapStringsSep "\n      " (command:
         "ln -s ${commandPackages.${command.package}}/${command.target} root${command.path}"
       ) guestCommands}

@@ -1,5 +1,4 @@
 #define _GNU_SOURCE
-#include <dirent.h>
 #include <errno.h>
 #include <stddef.h>
 #include <poll.h>
@@ -10,10 +9,12 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/resource.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <grp.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -62,6 +63,7 @@
 #define PREVIEW_ROOT "/scratch"
 #define PREVIEW_MARKER "/run/gitvane/preview-initialized"
 #define PREVIEW_COPY_PROGRAM "/bin/cp"
+#define PREVIEW_CHOWN_PROGRAM "/bin/chown"
 #define TASK_CGROUP_PREFIX "/sys/fs/cgroup/gitvane-task-"
 #define TASK_CGROUP_PATH_BYTES 128
 #define PROCESS_CAP_EXIT_CODE 125
@@ -343,31 +345,18 @@ static void free_task(struct task *task)
     }
 }
 
-static int residue(pid_t leader)
+static int residue(const char *cgroup)
 {
-    DIR *directory = opendir("/proc");
-    if (directory == NULL) {
-        return 1;
-    }
-    int found = 0;
-    struct dirent *entry;
-    errno = 0;
-    while ((entry = readdir(directory)) != NULL) {
-        char *end;
-        errno = 0;
-        long value = strtol(entry->d_name, &end, 10);
-        if (errno == 0 && *end == '\0' && value > 1
-            && value != (long)getpid() && value != (long)getppid()
-            && value != (long)leader) {
-            found = 1;
-            break;
-        }
-    }
-    if (errno != 0) {
-        found = 1;
-    }
-    closedir(directory);
-    return found;
+    char path[TASK_CGROUP_PATH_BYTES];
+    int length = snprintf(path, sizeof(path), "%s/cgroup.procs", cgroup);
+    if (length < 0 || (size_t)length >= sizeof(path)) { return 1; }
+    FILE *file = fopen(path, "r");
+    if (file == NULL) { return 1; }
+    long process;
+    int found = fscanf(file, "%ld", &process) == 1;
+    int failed = ferror(file);
+    fclose(file);
+    return found || failed;
 }
 
 static int output(int channel, uint8_t kind, int fd, uint32_t *sent,
@@ -436,6 +425,15 @@ static int prepare_preview_workspace(void)
     pid_t reaped;
     do { reaped = waitpid(copy, &status, 0); } while (reaped < 0 && errno == EINTR);
     if (reaped != copy || !WIFEXITED(status) || WEXITSTATUS(status) != 0) { return -1; }
+    pid_t owner = fork();
+    if (owner == 0) {
+        execl(PREVIEW_CHOWN_PROGRAM, "chown", "-R", PREVIEW_OWNER,
+            PREVIEW_ROOT, (char *)NULL);
+        _exit(127);
+    }
+    if (owner < 0) { return -1; }
+    do { reaped = waitpid(owner, &status, 0); } while (reaped < 0 && errno == EINTR);
+    if (reaped != owner || !WIFEXITED(status) || WEXITSTATUS(status) != 0) { return -1; }
     int marker = open(PREVIEW_MARKER, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (marker < 0) { return -1; }
     return close(marker);
@@ -511,6 +509,10 @@ static int execute(int channel, const struct task *task)
         if (member >= 0) { close(member); }
         if (!joined || setsid() < 0 || setrlimit(RLIMIT_NPROC, &process_limit) != 0
             || (task->preview && prepare_preview_workspace() != 0)
+            || (task->preview && (setgroups(0, NULL) != 0
+                || setresgid(PREVIEW_GID, PREVIEW_GID, PREVIEW_GID) != 0
+                || setresuid(PREVIEW_UID, PREVIEW_UID, PREVIEW_UID) != 0
+                || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0))
             || chdir(task->preview ? PREVIEW_ROOT : TASK_ROOT) != 0
             || dup2(input[0], STDIN_FILENO) < 0
             || dup2(standard[1], STDOUT_FILENO) < 0
@@ -518,7 +520,7 @@ static int execute(int channel, const struct task *task)
             _exit(126);
         }
         close(input[0]); close(standard[1]); close(error[1]);
-        if (clearenv() != 0 || setenv("HOME", "/run/gitvane", 1) != 0
+        if (clearenv() != 0 || setenv("HOME", task->preview ? PREVIEW_ROOT : "/run/gitvane", 1) != 0
             || setenv("PATH", "/bin", 1) != 0) {
             _exit(126);
         }
@@ -581,7 +583,7 @@ static int execute(int channel, const struct task *task)
         if (exited && input_open) {
             close(input[1]); input_open = 0;
         }
-        if (exited && residue(child)) {
+        if (exited && residue(cgroup)) {
             if (standard_open) { close(standard[0]); standard_open = 0; }
             if (error_open) { close(error[0]); error_open = 0; }
             break;
@@ -647,7 +649,7 @@ static int execute(int channel, const struct task *task)
         }
     }
     uint8_t terminal[EXIT_FRAME_BYTES] = { EXIT_FRAME_KIND, 0, 0, 0, 0,
-        (uint8_t)residue(child) };
+        (uint8_t)residue(cgroup) };
     int code = WIFEXITED(status) ? WEXITSTATUS(status)
         : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     if (process_cap_exceeded(cgroup) != 0) { code = PROCESS_CAP_EXIT_CODE; }

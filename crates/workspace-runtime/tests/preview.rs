@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -25,6 +25,7 @@ const SECOND_CONTENT: &str = "active revision\n";
 const REGISTRATION_REFUSED: &str = "registration refused";
 const MONITOR_TEST_DEADLINE: Duration = Duration::from_secs(3);
 const LOG_OVERFLOW_BYTES: usize = 17;
+const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");
@@ -822,6 +823,7 @@ struct FakeLauncher {
     launches:
         Mutex<Vec<(PathBuf, String, String, PreviewCommand, PreviewCommand, PreviewGuestLimits)>>,
     refused: AtomicBool,
+    double_record: AtomicBool,
     gate: Option<Arc<LaunchGate>>,
 }
 
@@ -831,6 +833,7 @@ impl FakeLauncher {
             guest: Arc::new(FakeGuest::new()),
             launches: Mutex::new(Vec::new()),
             refused: AtomicBool::new(false),
+            double_record: AtomicBool::new(false),
             gate: None,
         }
     }
@@ -846,7 +849,21 @@ impl PreviewGuestLauncher for FakeLauncher {
         install: &PreviewCommand,
         start: &PreviewCommand,
         limits: PreviewGuestLimits,
+        record: &dyn Fn(agents::microvm::preview::PreviewVmOwnership) -> shared_errors::Result<()>,
     ) -> shared_errors::Result<Arc<dyn PreviewGuest>> {
+        if self.double_record.load(Ordering::SeqCst) {
+            let root = snapshot_path.parent().expect("snapshot root");
+            let ownership = agents::microvm::preview::PreviewVmOwnership {
+                session_id: shared_errors::MicroVmSessionId::try_from(VM_SESSION_ID.to_owned())
+                    .expect("session id"),
+                share_path: root.join(format!("gitvane-preview-{VM_SESSION_ID}")),
+                scratch_path: root.join(VM_SESSION_ID).join("scratch.raw"),
+                process_identity: None,
+                launched: false,
+            };
+            record(ownership.clone())?;
+            record(ownership)?;
+        }
         self.launches.lock().expect("launches").push((
             snapshot_path.to_path_buf(),
             image.to_owned(),
@@ -1061,6 +1078,22 @@ async fn preview_launch_receives_authorized_image_toolchain_commands_and_limits(
 }
 
 #[tokio::test]
+async fn preview_ownership_record_failure_returns_storage_unavailable() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.double_record.store(true, Ordering::SeqCst);
+    let fixture = launch_fixture(launcher, Arc::new(FakeClock::new()));
+    let outcome = fixture.service.start(fixture.request).await.expect("start outcome");
+    assert_eq!(
+        outcome,
+        shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage)
+    );
+    let store = open_app_sql_store(fixture._data.path()).expect("store");
+    let session =
+        store.get_preview_session(fixture.identity).expect("stored session").expect("session");
+    assert_eq!(session.phase, PreviewPhase::Failed);
+}
+
+#[tokio::test]
 async fn preview_logs_drop_oldest_bytes_and_report_dropped_count() {
     let launcher = Arc::new(FakeLauncher::new());
     let (fixture, generation) =
@@ -1101,6 +1134,186 @@ async fn explicit_preview_stop_stops_guest_before_snapshot_removal() {
     assert_eq!(stopped.snapshot_residue, Some(false));
     assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
     assert!(!snapshot.exists());
+}
+
+#[tokio::test]
+async fn explicit_preview_stop_drains_queued_guest_logs() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (fixture, generation) =
+        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    let final_output = b"final preview output".to_vec();
+    launcher.guest.state.lock().expect("guest").logs.push(final_output.clone());
+    let PreviewSessionOutcome::Session(stopped) =
+        fixture.service.stop(fixture.identity, generation).expect("stop")
+    else {
+        panic!("stop unavailable");
+    };
+    assert_eq!(stopped.phase, PreviewPhase::Stopped);
+    assert_eq!(stopped.logs, final_output);
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
+}
+
+#[tokio::test]
+async fn completed_preview_logs_are_evicted_and_active_logs_share_budget() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let (fixture, generation) =
+        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    launcher.guest.state.lock().expect("guest").logs.push(vec![b'a'; PREVIEW_LOG_CAPACITY_BYTES]);
+    let PreviewSessionOutcome::Session(stopped) =
+        fixture.service.stop(fixture.identity.clone(), generation).expect("first stop")
+    else {
+        panic!("stop unavailable");
+    };
+    assert_eq!(stopped.logs.len(), PREVIEW_LOG_CAPACITY_BYTES);
+    let second_identity = PreviewIdentity {
+        pull_request_id: "55".repeat(store::RECORD_ID_LENGTH / 2),
+        ..fixture.identity.clone()
+    };
+    let second_pull_request = store::PullRequestRecord {
+        id: store::RecordId::parse(&second_identity.pull_request_id).expect("second id"),
+        provider_repository_id: store::RecordId::parse(&second_identity.provider_repository_id)
+            .expect("provider id"),
+        remote_pull_request_id: "fixture-pr-2".to_owned(),
+        number: 2,
+        title: "second preview".to_owned(),
+        state: store::PullRequestState::Open,
+        head_oid: store::CommitOid::parse(&second_identity.revision).expect("head oid"),
+        fetched_at: 1,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: Default::default(),
+    };
+    let mut connection =
+        store::open_migrated(&store::sql_database_path(fixture._data.path())).expect("database");
+    store::upsert_pull_request(&mut connection, &second_pull_request).expect("second pull request");
+    drop(connection);
+    let configured = proposal();
+    let repository = Repository::open(fixture._repository.path()).expect("repository");
+    fixture
+        .service
+        .save_proposals(
+            second_identity.clone(),
+            vec![PreviewProposalLayer {
+                scope: ConfigurationScope::Repository,
+                proposal: configured.clone(),
+            }],
+            shared_types::repository_configuration::ResolutionContext {
+                branch_name: repository.head().expect("head").shorthand().map(str::to_owned),
+                worktree_identity: Some(
+                    shared_types::RepositoryIdentity::from_directory(fixture._repository.path())
+                        .expect("worktree identity")
+                        .as_str()
+                        .to_owned(),
+                ),
+            },
+        )
+        .expect("second proposal");
+    fixture
+        .service
+        .authorize(
+            second_identity.clone(),
+            shared_types::preview::PreviewLocalAuthorization {
+                proposal_sha256: configured.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("second authorization");
+    let request = shared_types::preview::StartPreviewRequest {
+        repository_path: fixture._repository.path().to_str().expect("path").to_owned(),
+        identity: second_identity.clone(),
+    };
+    let shared_types::preview::PreviewStartOutcome::Session(next) =
+        fixture.service.start(request).await.expect("second start")
+    else {
+        panic!("second preview unavailable");
+    };
+    assert_eq!(next.logs.len(), 0);
+    let PreviewSessionOutcome::Session(previous) =
+        fixture.service.session(fixture.identity.clone()).expect("previous")
+    else {
+        panic!("previous unavailable");
+    };
+    assert_eq!(previous.logs.len(), 0);
+    launcher.guest.state.lock().expect("guest").logs.push(vec![b'b'; PREVIEW_LOG_CAPACITY_BYTES]);
+    let PreviewSessionOutcome::Session(full) =
+        fixture.service.session(second_identity.clone()).expect("full log")
+    else {
+        panic!("full log unavailable");
+    };
+    assert_eq!(full.logs.len(), PREVIEW_LOG_CAPACITY_BYTES);
+    let shared_types::preview::PreviewStartOutcome::Session(first_again) =
+        fixture.service.start(fixture.request).await.expect("first restart")
+    else {
+        panic!("first restart unavailable");
+    };
+    let PreviewSessionOutcome::Session(bounded) =
+        fixture.service.session(second_identity.clone()).expect("bounded log")
+    else {
+        panic!("bounded log unavailable");
+    };
+    assert_eq!(bounded.logs.len(), PREVIEW_LOG_CAPACITY_BYTES / 2);
+    assert_eq!(bounded.dropped_log_bytes, (PREVIEW_LOG_CAPACITY_BYTES / 2) as u64);
+    fixture.service.stop(fixture.identity, first_again.generation).expect("first restart stop");
+    fixture.service.stop(second_identity, next.generation).expect("second stop");
+}
+
+#[test]
+fn startup_reconciles_registered_vm_share_before_preview_session() {
+    let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
+    let store = open_app_sql_store(fixture._data.path()).expect("store");
+    let session = store.begin_preview_session(fixture.identity.clone()).expect("session");
+    store
+        .advance_preview_session(
+            fixture.identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    let root = tempfile::tempdir().expect("scratch root");
+    let share = root.path().join(format!("gitvane-preview-{VM_SESSION_ID}"));
+    std::fs::create_dir(&share).expect("share");
+    std::fs::set_permissions(&share, std::fs::Permissions::from_mode(0o700))
+        .expect("share permissions");
+    std::fs::write(share.join("index.html"), b"snapshot").expect("share contents");
+    store
+        .record_preview_vm(
+            fixture.identity.clone(),
+            session.generation,
+            VM_SESSION_ID.to_owned(),
+            share.to_str().expect("share path").to_owned(),
+            root.path()
+                .join(VM_SESSION_ID)
+                .join("scratch.raw")
+                .to_str()
+                .expect("scratch path")
+                .to_owned(),
+        )
+        .expect("record VM");
+    let pending = store.list_preview_recovery_vms().expect("pending ownership");
+    assert_eq!(pending.len(), 1);
+    drop(store);
+    let reopened = Arc::new(open_app_sql_store(fixture._data.path()).expect("reopen"));
+    let service = PreviewService::with_launcher_and_clock(
+        Arc::clone(&reopened),
+        Arc::new(FakeLauncher::new()),
+        Arc::new(FakeClock::new()),
+    );
+    assert!(!share.exists());
+    let records = reopened.list_preview_recovery_vms().expect("ownership records");
+    assert_eq!(records.len(), 0);
+    let PreviewSessionOutcome::Session(recovered) =
+        service.session(fixture.identity).expect("recovered session")
+    else {
+        panic!("recovered session unavailable");
+    };
+    assert_eq!(recovered.phase, PreviewPhase::Stopped);
 }
 
 #[tokio::test]

@@ -16,7 +16,6 @@ use shared_errors::{
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::microvm::{GuestArchitecture, GuestExit, SessionEvent};
 use shared_types::preview::{PreviewCommand, PreviewGuestLimits};
-use tempfile::TempDir;
 
 use crate::{
     GuestTask, MAX_WORKER_OUTPUT_UPDATES, WorkerProcessLaunch, WorkerProcessLimits,
@@ -66,7 +65,69 @@ pub trait PreviewGuestLauncher: Send + Sync {
         install: &PreviewCommand,
         start: &PreviewCommand,
         limits: PreviewGuestLimits,
+        record: &dyn Fn(PreviewVmOwnership) -> Result<()>,
     ) -> Result<Arc<dyn PreviewGuest>>;
+}
+
+#[derive(Clone)]
+pub struct PreviewVmOwnership {
+    pub session_id: MicroVmSessionId,
+    pub share_path: PathBuf,
+    pub scratch_path: PathBuf,
+    pub process_identity: Option<String>,
+    pub launched: bool,
+}
+
+pub fn recover_preview_vm(ownership: &PreviewVmOwnership) -> Result<()> {
+    let root_path = ownership
+        .scratch_path
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree))?;
+    let root = ScratchRoot::new(root_path.to_path_buf())?;
+    if ownership.scratch_path != ScratchLayer::planned_path(&root, &ownership.session_id)
+        || ownership.share_path.parent() != Some(root_path)
+        || ownership.share_path
+            != root_path.join(format!("{PREVIEW_SHARE_PREFIX}{}", ownership.session_id.as_str()))
+    {
+        return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree));
+    }
+    let share_exists = match fs::symlink_metadata(&ownership.share_path) {
+        Ok(metadata)
+            if metadata.is_dir()
+                && !metadata.file_type().is_symlink()
+                && metadata.uid() == rustix::process::geteuid().as_raw()
+                && metadata.mode() & COPY_FILE_MODE_BITS == COPY_DIRECTORY_MODE =>
+        {
+            true
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Ok(_) | Err(_) => {
+            return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree));
+        }
+    };
+    #[cfg(target_os = "linux")]
+    if let Some(identity) = &ownership.process_identity {
+        let residue = super::linux::recover_session(&ownership.session_id, identity)?;
+        if !residue.is_empty() {
+            return Err(Error::MicroVmTeardown {
+                session_id: ownership.session_id.clone(),
+                residue,
+            });
+        }
+    }
+    let scratch = ScratchLayer::reclaim_recorded(&ownership.session_id, &ownership.scratch_path)?;
+    if !scratch.is_empty() {
+        return Err(Error::MicroVmTeardown {
+            session_id: ownership.session_id.clone(),
+            residue: scratch,
+        });
+    }
+    if share_exists {
+        fs::remove_dir_all(&ownership.share_path)
+            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree))?;
+    }
+    Ok(())
 }
 
 pub struct UnavailablePreviewLauncher;
@@ -81,6 +142,7 @@ impl PreviewGuestLauncher for UnavailablePreviewLauncher {
         _install: &PreviewCommand,
         _start: &PreviewCommand,
         _limits: PreviewGuestLimits,
+        _record: &dyn Fn(PreviewVmOwnership) -> Result<()>,
     ) -> Result<Arc<dyn PreviewGuest>> {
         Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))
     }
@@ -147,6 +209,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
         install: &PreviewCommand,
         start: &PreviewCommand,
         limits: PreviewGuestLimits,
+        record: &dyn Fn(PreviewVmOwnership) -> Result<()>,
     ) -> Result<Arc<dyn PreviewGuest>> {
         let config = self.config.as_ref().map_err(|(stage, reason)| refused(*stage, *reason))?;
         let (resources, max_processes) = preview_resources(limits)?;
@@ -162,16 +225,25 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
         }
         validate_preview_snapshot_mount(&snapshot, snapshot_path)?;
-        let share = tempfile::Builder::new()
-            .prefix(PREVIEW_SHARE_PREFIX)
-            .tempdir_in(config.scratch_root.path())
-            .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
-        copy_snapshot(&snapshot, share.path(), limits.disk_bytes)?;
-        validate_preview_snapshot_mount(&snapshot, snapshot_path)?;
-        let copied = File::open(share.path())
-            .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
-        validate_preview_snapshot_mount(&copied, share.path())?;
         let id = MicroVmSessionId::try_from(AgentRunId::generate()?.to_hex())?;
+        let share =
+            config.scratch_root.path().join(format!("{PREVIEW_SHARE_PREFIX}{}", id.as_str()));
+        record(PreviewVmOwnership {
+            session_id: id.clone(),
+            share_path: share.clone(),
+            scratch_path: ScratchLayer::planned_path(&config.scratch_root, &id),
+            process_identity: None,
+            launched: false,
+        })?;
+        fs::DirBuilder::new()
+            .mode(COPY_DIRECTORY_MODE)
+            .create(&share)
+            .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+        copy_snapshot(&snapshot, &share, limits.disk_bytes)?;
+        validate_preview_snapshot_mount(&snapshot, snapshot_path)?;
+        let copied = File::open(&share)
+            .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+        validate_preview_snapshot_mount(&copied, &share)?;
         let scratch = ScratchLayer::create(
             &id,
             &config.scratch_root,
@@ -183,9 +255,10 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                 id.clone(),
                 config.architecture,
                 config.artifacts.preview_artifacts(scratch.scratch_path()),
-                share.path().to_path_buf(),
+                share.clone(),
                 resources,
-            )?;
+            )?
+            .read_only_share();
             let plan = DevicePlan::from_spec_with_share(&spec, &copied)?;
             #[cfg(target_os = "linux")]
             {
@@ -215,6 +288,39 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             }
         };
         let backend = Arc::new(backend);
+        let process_identity = match backend.recovery_identity() {
+            Ok(identity) => identity,
+            Err(error) => {
+                if backend.stop(DEFAULT_STOP_GRACE).is_err() {
+                    return Err(Error::MicroVmTeardown {
+                        session_id: id,
+                        residue: vec![TeardownResidue {
+                            kind: ResidueKind::VmProcess,
+                            identifier: share.display().to_string(),
+                        }],
+                    });
+                }
+                return Err(error);
+            }
+        };
+        if let Err(error) = record(PreviewVmOwnership {
+            session_id: id.clone(),
+            share_path: share.clone(),
+            scratch_path: scratch.scratch_path(),
+            process_identity,
+            launched: true,
+        }) {
+            if backend.stop(DEFAULT_STOP_GRACE).is_err() {
+                return Err(Error::MicroVmTeardown {
+                    session_id: id,
+                    residue: vec![TeardownResidue {
+                        kind: ResidueKind::VmProcess,
+                        identifier: share.display().to_string(),
+                    }],
+                });
+            }
+            return Err(error);
+        }
         let state = Arc::new(Mutex::new(PreviewTaskState::new()));
         if let Err(error) = launch_tasks(&backend, &id, install, start, max_processes, &state) {
             if backend.stop(DEFAULT_STOP_GRACE).is_err() {
@@ -222,15 +328,13 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                     TeardownResidue { kind: ResidueKind::VmProcess, identifier: id.to_string() },
                     TeardownResidue {
                         kind: ResidueKind::Mount,
-                        identifier: share.path().display().to_string(),
+                        identifier: share.display().to_string(),
                     },
                     TeardownResidue {
                         kind: ResidueKind::Overlay,
                         identifier: scratch.scratch_path().display().to_string(),
                     },
                 ];
-                std::mem::forget(backend);
-                std::mem::forget(share);
                 return Err(Error::MicroVmTeardown { session_id: id, residue });
             }
             let residue = scratch.discard()?;
@@ -243,7 +347,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             id,
             backend,
             scratch: Mutex::new(Some(scratch)),
-            _share: share,
+            share: Mutex::new(Some(share)),
             state,
         }))
     }
@@ -273,7 +377,7 @@ struct MicroVmPreviewGuest {
     id: MicroVmSessionId,
     backend: Arc<BackendHandle>,
     scratch: Mutex<Option<ScratchLayer>>,
-    _share: TempDir,
+    share: Mutex<Option<PathBuf>>,
     state: Arc<Mutex<PreviewTaskState>>,
 }
 
@@ -285,14 +389,28 @@ impl PreviewGuest for MicroVmPreviewGuest {
         let Ok(mut scratch) = self.scratch.lock() else {
             return PreviewGuestStop::Residue { guest_running: false };
         };
-        match scratch.as_ref() {
+        let scratch_removed = match scratch.as_ref() {
             Some(layer) => match layer.clone().discard() {
                 Ok(residue) if residue.is_empty() => {
                     scratch.take();
-                    PreviewGuestStop::Stopped
+                    true
                 }
-                Ok(_) | Err(_) => PreviewGuestStop::Residue { guest_running: false },
+                Ok(_) | Err(_) => false,
             },
+            None => true,
+        };
+        if !scratch_removed {
+            return PreviewGuestStop::Residue { guest_running: false };
+        }
+        let Ok(mut share) = self.share.lock() else {
+            return PreviewGuestStop::Residue { guest_running: false };
+        };
+        match share.as_ref() {
+            Some(directory) if fs::remove_dir_all(directory).is_ok() => {
+                share.take();
+                PreviewGuestStop::Stopped
+            }
+            Some(_) => PreviewGuestStop::Residue { guest_running: false },
             None => PreviewGuestStop::Stopped,
         }
     }

@@ -9,6 +9,7 @@ diesel::table! {
         schema_version -> Integer,
         proposal_json -> Text,
         local_authorization_json -> Nullable<Text>,
+        proposal_layers_json -> Text,
     }
 }
 
@@ -24,6 +25,24 @@ diesel::table! {
         failure -> Nullable<Text>,
         stop_reason -> Nullable<Text>,
         cleanup_error -> Integer,
+        worktree_common_path -> Nullable<Text>,
+        worktree_name -> Nullable<Text>,
+        worktree_path -> Nullable<Text>,
+        snapshot_path -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    preview_vm_ownership (repository_identity, provider_repository_id, pull_request_id, revision) {
+        repository_identity -> Text,
+        provider_repository_id -> Text,
+        pull_request_id -> Text,
+        revision -> Text,
+        generation -> BigInt,
+        session_id -> Text,
+        share_path -> Text,
+        scratch_path -> Text,
+        process_identity -> Nullable<Text>,
     }
 }
 
@@ -1129,6 +1148,7 @@ diesel::joinable!(review_mark_head -> provider_repository (provider_repository_i
 diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    preview_vm_ownership,
     repository_configuration_legacy_keys,
     mcp_approval_scope,
     mcp_approval_policy_digests,

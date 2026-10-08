@@ -1,13 +1,16 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use agents::microvm::preview::PreviewVmOwnership;
 pub use agents::microvm::preview::{
     PreviewGuest, PreviewGuestLauncher, PreviewGuestStop, UnavailablePreviewLauncher,
 };
-use shared_errors::{Error, Result};
+use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
@@ -48,11 +51,22 @@ impl PreviewLogs {
         Self { bytes: VecDeque::new(), dropped: 0 }
     }
 
-    fn push(&mut self, chunk: &[u8]) -> Result<()> {
+    fn trim_to(&mut self, capacity: usize) -> Result<()> {
+        while self.bytes.len() > capacity {
+            self.bytes.pop_front().ok_or_else(state_error)?;
+            self.dropped = self.dropped.checked_add(1).ok_or_else(state_error)?;
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, chunk: &[u8], capacity: usize) -> Result<()> {
         for byte in chunk {
-            if self.bytes.len() == PREVIEW_LOG_CAPACITY_BYTES {
-                self.bytes.pop_front().ok_or_else(state_error)?;
+            if capacity == 0 {
                 self.dropped = self.dropped.checked_add(1).ok_or_else(state_error)?;
+                continue;
+            }
+            if self.bytes.len() == capacity {
+                self.trim_to(capacity - 1)?;
             }
             self.bytes.push_back(*byte);
         }
@@ -140,7 +154,51 @@ enum PreviewWorkspace {
 }
 
 impl PreviewService {
+    fn reconcile_vm_record(
+        &self,
+        identity: &PreviewIdentity,
+        generation: u64,
+        unproven_vm_may_be_running: bool,
+    ) -> Result<bool> {
+        let records = self.store.list_preview_recovery_vms()?;
+        let mut found = false;
+        for vm in
+            records.into_iter().filter(|vm| &vm.identity == identity && vm.generation == generation)
+        {
+            found = true;
+            if unproven_vm_may_be_running && vm.process_identity.is_none() {
+                return Err(state_error());
+            }
+            let owner = PreviewVmOwnership {
+                session_id: MicroVmSessionId::try_from(vm.session_id)?,
+                share_path: PathBuf::from(vm.share_path),
+                scratch_path: PathBuf::from(vm.scratch_path),
+                process_identity: vm.process_identity,
+                launched: true,
+            };
+            agents::microvm::preview::recover_preview_vm(&owner)?;
+            self.store.clear_preview_vm(vm.identity, vm.generation)?;
+        }
+        Ok(found)
+    }
+
     fn recover(store: &SqlStore) -> std::result::Result<(), PreviewUnavailable> {
+        let vms = store.list_preview_recovery_vms().map_err(|_| PreviewUnavailable::Storage)?;
+        for vm in vms {
+            let session_id = MicroVmSessionId::try_from(vm.session_id)
+                .map_err(|_| PreviewUnavailable::Workspace)?;
+            agents::microvm::preview::recover_preview_vm(&PreviewVmOwnership {
+                session_id,
+                share_path: PathBuf::from(vm.share_path),
+                scratch_path: PathBuf::from(vm.scratch_path),
+                process_identity: vm.process_identity,
+                launched: true,
+            })
+            .map_err(|_| PreviewUnavailable::Workspace)?;
+            store
+                .clear_preview_vm(vm.identity, vm.generation)
+                .map_err(|_| PreviewUnavailable::Storage)?;
+        }
         let workspaces =
             store.list_preview_recovery_workspaces().map_err(|_| PreviewUnavailable::Storage)?;
         for workspace in workspaces {
@@ -389,11 +447,15 @@ impl PreviewService {
                         return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage));
                     }
                 };
+                if logs.is_empty() {
+                    return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session));
+                }
+                let capacity = PREVIEW_LOG_CAPACITY_BYTES / logs.len();
                 let Some(buffer) = logs.get_mut(&identity) else {
                     return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session));
                 };
                 for chunk in chunks {
-                    if buffer.push(chunk).is_err() {
+                    if buffer.push(chunk, capacity).is_err() {
                         return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage));
                     }
                 }
@@ -584,10 +646,14 @@ impl PreviewService {
             Err(_) => return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage)),
         };
         Self::register_preparing(&mut live, &session)?;
-        self.logs
-            .lock()
-            .map_err(|_| state_error())?
-            .insert(session.identity.clone(), PreviewLogs::new());
+        let mut logs = self.logs.lock().map_err(|_| state_error())?;
+        logs.retain(|identity, _| live.contains_key(identity));
+        logs.insert(session.identity.clone(), PreviewLogs::new());
+        let capacity = PREVIEW_LOG_CAPACITY_BYTES / logs.len();
+        for buffer in logs.values_mut() {
+            buffer.trim_to(capacity)?;
+        }
+        drop(logs);
         drop(live);
         let repository_path = request.repository_path;
         let store = Arc::clone(&self.store);
@@ -671,11 +737,15 @@ impl PreviewService {
         drop(live);
         let directory = workspace.path().join(&launch_proposal.project_root);
         let launcher = Arc::clone(&self.launcher);
+        let store = Arc::clone(&self.store);
+        let launch_identity = session.identity.clone();
+        let launch_generation = session.generation;
         let launched = tokio::task::spawn_blocking(move || {
+            let record_failed = Cell::new(false);
             let held = File::open(&directory).map_err(|_| Error::Validation {
                 reason: PREVIEW_PROJECT_ROOT_UNAVAILABLE.to_owned(),
             })?;
-            launcher.launch(
+            let result = launcher.launch(
                 held,
                 &directory,
                 &launch_proposal.image,
@@ -683,20 +753,58 @@ impl PreviewService {
                 &launch_proposal.install,
                 &launch_proposal.start,
                 PreviewGuestLimits::default(),
-            )
+                &|ownership| {
+                    let recorded = if ownership.launched {
+                        store.record_preview_vm_process(
+                            launch_identity.clone(),
+                            launch_generation,
+                            ownership.session_id.to_string(),
+                            ownership.process_identity,
+                        )
+                    } else {
+                        let share_path = ownership.share_path.to_str().ok_or_else(invalid)?;
+                        let scratch_path = ownership.scratch_path.to_str().ok_or_else(invalid)?;
+                        store.record_preview_vm(
+                            launch_identity.clone(),
+                            launch_generation,
+                            ownership.session_id.to_string(),
+                            share_path.to_owned(),
+                            scratch_path.to_owned(),
+                        )
+                    };
+                    recorded.map_err(|error| {
+                        record_failed.set(true);
+                        error
+                    })
+                },
+            );
+            Ok((result, record_failed.get()))
         })
         .await;
-        let launch_residue = matches!(&launched, Ok(Err(Error::MicroVmTeardown { .. })));
-        let guest = match launched {
-            Ok(Ok(guest)) => guest,
-            Ok(Err(_)) | Err(_) => {
+        let (launch_result, record_failed) = match launched {
+            Ok(Ok(result)) => result,
+            Ok(Err(error)) => (Err(error), false),
+            Err(_) => (Err(state_error()), false),
+        };
+        let launch_residue = matches!(&launch_result, Err(Error::MicroVmTeardown { .. }));
+        let guest = match launch_result {
+            Ok(guest) => guest,
+            Err(_) => {
                 let mut live = self.live.lock().map_err(|_| state_error())?;
                 let cancelled = match live.remove(&session.identity).ok_or_else(state_error)? {
                     PreviewWorkspace::Starting { cancelled } => cancelled,
                     _ => return Err(state_error()),
                 };
                 drop(live);
-                let cleanup_failed = launch_residue || workspace.remove().is_err();
+                let vm_cleanup_failed = match self.reconcile_vm_record(
+                    &session.identity,
+                    session.generation,
+                    launch_residue,
+                ) {
+                    Ok(found) => launch_residue && !found,
+                    Err(_) => true,
+                };
+                let cleanup_failed = vm_cleanup_failed || workspace.remove().is_err();
                 if !cleanup_failed {
                     self.store
                         .clear_preview_snapshot(session.identity.clone(), session.generation)?;
@@ -722,7 +830,11 @@ impl PreviewService {
                     cancelled.then_some(PreviewStopReason::Cancelled),
                     cleanup_failed,
                 )?;
-                return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest));
+                return Ok(PreviewStartOutcome::Unavailable(if record_failed {
+                    PreviewUnavailable::Storage
+                } else {
+                    PreviewUnavailable::Guest
+                }));
             }
         };
         let mut live = self.live.lock().map_err(|_| state_error())?;
@@ -800,6 +912,22 @@ impl PreviewService {
             PreviewWorkspace::Live { snapshot, guest, .. } => (snapshot, guest),
             _ => return Err(state_error()),
         };
+        let log_failed = match guest.logs() {
+            Ok(chunks) => match self.logs.lock() {
+                Ok(mut logs) if !logs.is_empty() => {
+                    let capacity = PREVIEW_LOG_CAPACITY_BYTES / logs.len();
+                    match logs.get_mut(&identity) {
+                        Some(buffer) => {
+                            chunks.iter().any(|chunk| buffer.push(chunk, capacity).is_err())
+                        }
+                        None => true,
+                    }
+                }
+                Ok(_) => true,
+                Err(_) => true,
+            },
+            Err(_) => true,
+        };
         let stopped = guest.stop();
         if let PreviewGuestStop::Residue { guest_running } = stopped {
             live.insert(
@@ -821,18 +949,25 @@ impl PreviewService {
         }
         drop(live);
         let cleanup_failed = snapshot.remove().is_err();
+        self.store.clear_preview_vm(identity.clone(), generation)?;
         if !cleanup_failed {
             self.store.clear_preview_snapshot(identity.clone(), generation)?;
         }
         let mut settled = self.store.advance_preview_session(
             identity.clone(),
             generation,
-            if cleanup_failed || failure.is_some() {
+            if cleanup_failed || log_failed || failure.is_some() {
                 PreviewPhase::Failed
             } else {
                 PreviewPhase::Stopped
             },
-            if cleanup_failed { Some(PreviewFailure::Cleanup) } else { failure },
+            if cleanup_failed {
+                Some(PreviewFailure::Cleanup)
+            } else if log_failed {
+                Some(PreviewFailure::Guest)
+            } else {
+                failure
+            },
             Some(if cleanup_failed { PreviewStopReason::CleanupFailed } else { reason }),
             cleanup_failed,
         )?;

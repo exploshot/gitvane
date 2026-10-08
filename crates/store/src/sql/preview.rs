@@ -13,6 +13,7 @@ use crate::sql::worker::SqlStore;
 
 const SETTINGS_TABLE: &str = "preview_settings";
 const SESSIONS_TABLE: &str = "preview_sessions";
+const VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
 const SETTINGS_OPERATION: &str = "preview_settings";
 const SESSION_OPERATION: &str = "preview_session";
 const INVALID_RECORD: &str = "invalid preview record";
@@ -74,6 +75,28 @@ struct SnapshotRecoveryRow {
     snapshot_path: String,
 }
 
+#[derive(QueryableByName)]
+struct VmRecoveryRow {
+    #[diesel(sql_type = Text)]
+    repository_identity: String,
+    #[diesel(sql_type = Text)]
+    provider_repository_id: String,
+    #[diesel(sql_type = Text)]
+    pull_request_id: String,
+    #[diesel(sql_type = Text)]
+    revision: String,
+    #[diesel(sql_type = BigInt)]
+    generation: i64,
+    #[diesel(sql_type = Text)]
+    session_id: String,
+    #[diesel(sql_type = Text)]
+    share_path: String,
+    #[diesel(sql_type = Text)]
+    scratch_path: String,
+    #[diesel(sql_type = Nullable<Text>)]
+    process_identity: Option<String>,
+}
+
 pub struct PreviewRecoveryWorkspace {
     pub identity: PreviewIdentity,
     pub generation: u64,
@@ -86,6 +109,15 @@ pub struct PreviewRecoverySnapshot {
     pub identity: PreviewIdentity,
     pub generation: u64,
     pub path: String,
+}
+
+pub struct PreviewRecoveryVm {
+    pub identity: PreviewIdentity,
+    pub generation: u64,
+    pub session_id: String,
+    pub share_path: String,
+    pub scratch_path: String,
+    pub process_identity: Option<String>,
 }
 
 #[derive(QueryableByName)]
@@ -536,6 +568,112 @@ impl SqlStore {
             if changed != EXPECTED_ROWS {
                 return Err(invalid_input());
             }
+            Ok(())
+        })
+    }
+
+    pub fn record_preview_vm(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+        session_id: String,
+        share_path: String,
+        scratch_path: String,
+    ) -> Result<()> {
+        valid_identity(&identity)?;
+        self.call_blocking(move |connection| {
+            let changed = diesel::sql_query(
+                "INSERT INTO preview_vm_ownership (repository_identity, provider_repository_id, pull_request_id, revision, generation, session_id, share_path, scratch_path) SELECT repository_identity, provider_repository_id, pull_request_id, revision, generation, ?, ?, ? FROM preview_sessions WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND phase = ?",
+            )
+            .bind::<Text, _>(&session_id)
+            .bind::<Text, _>(&share_path)
+            .bind::<Text, _>(&scratch_path)
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .bind::<Text, _>(enum_text(&PreviewPhase::Starting)?)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
+            if changed != EXPECTED_ROWS {
+                return Err(invalid_input());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn record_preview_vm_process(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+        session_id: String,
+        process_identity: Option<String>,
+    ) -> Result<()> {
+        valid_identity(&identity)?;
+        self.call_blocking(move |connection| {
+            let changed = diesel::sql_query(
+                "UPDATE preview_vm_ownership SET process_identity = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND session_id = ? AND process_identity IS NULL",
+            )
+            .bind::<Nullable<Text>, _>(process_identity)
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .bind::<Text, _>(&session_id)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
+            if changed != EXPECTED_ROWS {
+                return Err(invalid_input());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn list_preview_recovery_vms(&self) -> Result<Vec<PreviewRecoveryVm>> {
+        self.call_blocking(|connection| {
+            let rows: Vec<VmRecoveryRow> = diesel::sql_query(
+                "SELECT repository_identity, provider_repository_id, pull_request_id, revision, generation, session_id, share_path, scratch_path, process_identity FROM preview_vm_ownership",
+            )
+            .load(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
+            rows.into_iter()
+                .map(|row| {
+                    let identity = PreviewIdentity {
+                        repository_identity: row.repository_identity,
+                        provider_repository_id: row.provider_repository_id,
+                        pull_request_id: row.pull_request_id,
+                        revision: row.revision,
+                    };
+                    valid_identity(&identity)?;
+                    Ok(PreviewRecoveryVm {
+                        identity,
+                        generation: u64::try_from(row.generation)
+                            .map_err(|_| corrupt(VM_OWNERSHIP_TABLE))?,
+                        session_id: row.session_id,
+                        share_path: row.share_path,
+                        scratch_path: row.scratch_path,
+                        process_identity: row.process_identity,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    pub fn clear_preview_vm(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
+        valid_identity(&identity)?;
+        self.call_blocking(move |connection| {
+            diesel::sql_query(
+                "DELETE FROM preview_vm_ownership WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+            )
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
             Ok(())
         })
     }

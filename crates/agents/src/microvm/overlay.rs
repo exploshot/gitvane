@@ -106,7 +106,11 @@ impl ScratchLayer {
     }
 
     pub fn scratch_path(&self) -> PathBuf {
-        self.root.path.join(self.session.as_str()).join(SCRATCH_NAME)
+        Self::planned_path(&self.root, &self.session)
+    }
+
+    pub fn planned_path(root: &ScratchRoot, session: &MicroVmSessionId) -> PathBuf {
+        root.path.join(session.as_str()).join(SCRATCH_NAME)
     }
 
     pub fn create(
@@ -194,7 +198,7 @@ impl ScratchLayer {
         Ok(residue)
     }
 
-    pub(crate) fn reclaim_recorded(
+    pub fn reclaim_recorded(
         session: &MicroVmSessionId,
         recorded_path: &Path,
     ) -> Result<Vec<TeardownResidue>> {

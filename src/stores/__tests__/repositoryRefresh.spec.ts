@@ -517,6 +517,8 @@ describe('repository refresh background task', () => {
     const refresh = store.refreshRepository()
     expect(tasks.tasks).toHaveLength(1)
     store.cancelRepositoryRefresh()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(store.refreshState).toBe('idle')
     status.resolve({ status: 'ok', data: clean })
     expect(await refresh).toBe(false)
     await Promise.resolve()

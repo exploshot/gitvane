@@ -7,6 +7,11 @@ use common::{commit_all, scratch_repo_path, write_file};
 use git2::Repository;
 use shared_errors::Error;
 
+#[path = "../src/git_directory_case.rs"]
+mod git_directory_case;
+
+use git_directory_case::{CaseSensitivity, path_is_within_directory};
+
 const TRACKED_FILE: &str = "tracked.txt";
 const TRACKED_CONTENT: &str = "hello\n";
 const EXECUTABLE_FILE: &str = "release-notes.command";
@@ -16,6 +21,7 @@ const REGULAR_MODE: u32 = 0o644;
 const EXECUTE_MASK: u32 = 0o111;
 const GIT_CONFIG_PATH: &str = ".git/config";
 const CASE_VARIANT_GIT_CONFIG_PATH: &str = ".GIT/config";
+const CASE_VARIANT_GIT_SIBLING_PATH: &str = ".GIT-other/config";
 const GIT_DIRECTORY_ENTRY: &str = ".git";
 const BARE_REPOSITORY_DIRECTORY: &str = "bare.git";
 const BARE_CONFIG_PATH: &str = "config";
@@ -120,28 +126,69 @@ fn a_path_inside_the_git_directory_is_refused() {
 }
 
 #[test]
-fn bound_resolution_refuses_case_variant_git_metadata_on_case_insensitive_filesystems() {
+fn case_variant_git_directory_check_uses_case_sensitivity() {
+    let directory = Path::new(GIT_DIRECTORY_ENTRY);
+    let ordinary = Path::new(GIT_CONFIG_PATH);
+    let variant = Path::new(CASE_VARIANT_GIT_CONFIG_PATH);
+    assert!(path_is_within_directory(ordinary, directory, CaseSensitivity::Sensitive));
+    assert!(!path_is_within_directory(variant, directory, CaseSensitivity::Sensitive));
+    assert!(path_is_within_directory(variant, directory, CaseSensitivity::Insensitive));
+    assert!(!path_is_within_directory(
+        Path::new(CASE_VARIANT_GIT_SIBLING_PATH),
+        directory,
+        CaseSensitivity::Insensitive
+    ));
+}
+
+#[test]
+fn bound_resolution_checks_case_variant_git_metadata_on_current_volume() {
     let volume = tempfile::tempdir().unwrap();
     let fixture = Fixture::at_root(volume.path().join("case-variant-git-dir"));
     let requested = fixture.repo_dir.join(CASE_VARIANT_GIT_CONFIG_PATH);
-    if !requested.exists() {
-        return;
-    }
-    let actual = std::fs::metadata(&requested).unwrap();
-    let git_config = std::fs::metadata(fixture.canonical(GIT_CONFIG_PATH)).unwrap();
-    assert_eq!((actual.dev(), actual.ino()), (git_config.dev(), git_config.ino()));
+    match std::fs::metadata(&requested) {
+        Ok(actual) => {
+            let git_config = std::fs::metadata(fixture.canonical(GIT_CONFIG_PATH)).unwrap();
+            assert_eq!((actual.dev(), actual.ino()), (git_config.dev(), git_config.ino()));
 
-    assert_bound_git_metadata_refused(&fixture.repo_dir, CASE_VARIANT_GIT_CONFIG_PATH);
-    let reveal_error =
-        git_engine::resolve_workdir_file(fixture.repo_path(), CASE_VARIANT_GIT_CONFIG_PATH)
-            .expect_err("unbound reveal must refuse Git metadata");
-    assert!(matches!(reveal_error, Error::GitDirectoryAccessRefused { .. }), "{reveal_error}");
-    let open_error = git_engine::resolve_workdir_file_for_open(
-        fixture.repo_path(),
-        CASE_VARIANT_GIT_CONFIG_PATH,
-    )
-    .expect_err("unbound open must refuse Git metadata");
-    assert!(matches!(open_error, Error::GitDirectoryAccessRefused { .. }), "{open_error}");
+            assert_bound_git_metadata_refused(&fixture.repo_dir, CASE_VARIANT_GIT_CONFIG_PATH);
+            let reveal_error =
+                git_engine::resolve_workdir_file(fixture.repo_path(), CASE_VARIANT_GIT_CONFIG_PATH)
+                    .expect_err("unbound reveal must refuse Git metadata");
+            assert!(
+                matches!(reveal_error, Error::GitDirectoryAccessRefused { .. }),
+                "{reveal_error}"
+            );
+            let open_error = git_engine::resolve_workdir_file_for_open(
+                fixture.repo_path(),
+                CASE_VARIANT_GIT_CONFIG_PATH,
+            )
+            .expect_err("unbound open must refuse Git metadata");
+            assert!(matches!(open_error, Error::GitDirectoryAccessRefused { .. }), "{open_error}");
+        }
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            let directory = std::fs::File::open(&fixture.repo_dir).unwrap();
+            let reveal_error = git_engine::resolve_workdir_file_at(
+                &directory,
+                &fixture.repo_dir,
+                CASE_VARIANT_GIT_CONFIG_PATH,
+            )
+            .expect_err("a missing case variant must be unavailable");
+            assert!(matches!(reveal_error, Error::WorkdirFileReplaced { .. }), "{reveal_error}");
+            let open_error = git_engine::resolve_workdir_file_for_open_at(
+                &directory,
+                &fixture.repo_dir,
+                CASE_VARIANT_GIT_CONFIG_PATH,
+            )
+            .expect_err("a missing case variant must be unavailable");
+            assert!(matches!(open_error, Error::WorkdirFileReplaced { .. }), "{open_error}");
+        }
+        Err(error) => panic!("case-variant metadata cannot be read: {error}"),
+    }
 }
 
 #[test]

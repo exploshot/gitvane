@@ -1,9 +1,13 @@
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{Branch, Oid, Repository, RepositoryState};
 use shared_errors::Error;
+
+use crate::git_directory_case::{
+    CaseSensitivity, path_is_within_directory as path_matches_directory,
+};
 
 const REF_NAME_PREFIX: &str = "refs/";
 pub const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
@@ -248,7 +252,12 @@ fn path_is_within_directory(
     directory: &Path,
     requested: &str,
 ) -> Result<bool, Error> {
-    if target.starts_with(directory) {
+    if path_matches_directory(target, directory, CaseSensitivity::Sensitive) {
+        return Ok(true);
+    }
+    if path_matches_directory(target, directory, CaseSensitivity::Insensitive)
+        && probe_case_sensitivity(directory)? == CaseSensitivity::Insensitive
+    {
         return Ok(true);
     }
     let directory_metadata = std::fs::metadata(directory).map_err(|error| Error::Validation {
@@ -279,6 +288,51 @@ fn path_is_within_directory(
         }
     }
     Ok(false)
+}
+
+fn probe_case_sensitivity(directory: &Path) -> Result<CaseSensitivity, Error> {
+    let Some(name) = directory.file_name() else {
+        return Ok(CaseSensitivity::Sensitive);
+    };
+    let mut alternate_name = name.as_bytes().to_vec();
+    let Some(letter) = alternate_name.iter_mut().find(|byte| byte.is_ascii_alphabetic()) else {
+        return Ok(CaseSensitivity::Sensitive);
+    };
+    *letter = if letter.is_ascii_lowercase() {
+        letter.to_ascii_uppercase()
+    } else {
+        letter.to_ascii_lowercase()
+    };
+    let alternate = directory.with_file_name(std::ffi::OsString::from_vec(alternate_name));
+    let alternate_metadata = match std::fs::metadata(&alternate) {
+        Ok(metadata) => metadata,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(CaseSensitivity::Sensitive);
+        }
+        Err(error) => {
+            return Err(Error::Validation {
+                reason: format!(
+                    "directory '{}' metadata cannot be read: {error}",
+                    alternate.display()
+                ),
+            });
+        }
+    };
+    let directory_metadata = std::fs::metadata(directory).map_err(|error| Error::Validation {
+        reason: format!("directory '{}' metadata cannot be read: {error}", directory.display()),
+    })?;
+    if alternate_metadata.dev() == directory_metadata.dev()
+        && alternate_metadata.ino() == directory_metadata.ino()
+    {
+        Ok(CaseSensitivity::Insensitive)
+    } else {
+        Ok(CaseSensitivity::Sensitive)
+    }
 }
 
 fn canonical_git_directories(repo: &Repository) -> Result<Vec<PathBuf>, Error> {

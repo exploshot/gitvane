@@ -21,6 +21,7 @@ mod credentials;
 mod diff;
 mod diff_context;
 mod diff_stats;
+mod git_directory_case;
 mod git_environment;
 mod graph_layout;
 mod graph_pages;

@@ -24,7 +24,7 @@ const REPOSITORY_NOUNS: [(&str, &str); 3] =
 const IDENTIFIER_SEGMENTS_AFTER: [(&str, usize); 3] =
     [("projects", 1), ("repos", 2), ("repositories", 1)];
 
-fn kind_segments<'a>(url: &'a Url) -> Option<Vec<&'a str>> {
+fn kind_segments(url: &Url) -> Option<Vec<&str>> {
     let mut kinds = Vec::new();
     let mut identifiers_left = 0;
     for segment in url.path_segments()? {

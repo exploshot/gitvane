@@ -1,6 +1,8 @@
+use std::ffi::CString;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -24,8 +26,10 @@ const RECORD_SEPARATOR: u8 = b'\n';
 const REPLACEMENT: char = '\u{fffd}';
 const RESOLVE_DIRECTORY: &str = "resolve_remote_loss_log_directory";
 const CREATE_DIRECTORY: &str = "create_remote_loss_log_directory";
-const INSPECT_FILE: &str = "inspect_remote_loss_log";
+const SECURE_DIRECTORY: &str = "secure_remote_loss_log_directory";
 const OPEN_FILE: &str = "open_remote_loss_log";
+const SECURE_FILE: &str = "secure_remote_loss_log";
+const INSPECT_FILE: &str = "inspect_remote_loss_log";
 const WRITE_FILE: &str = "write_remote_loss_log";
 const ROTATE_FILE: &str = "rotate_remote_loss_log";
 const ENCODE_RECORD: &str = "encode_remote_loss_record";
@@ -74,7 +78,9 @@ pub fn loss_tail(tail: &SshStderrTail) -> Option<RemoteLossTail> {
     let sanitized: String = String::from_utf8_lossy(&tail.bytes)
         .chars()
         .map(|character| {
-            if character.is_control() && character != '\n' && character != '\t' {
+            if (character.is_control() && character != '\n' && character != '\t')
+                || is_bidi_control(character)
+            {
                 REPLACEMENT
             } else {
                 character
@@ -89,6 +95,10 @@ pub fn loss_tail(tail: &SshStderrTail) -> Option<RemoteLossTail> {
         truncated: tail.truncated || start > 0,
         text: sanitized[start..].to_owned(),
     })
+}
+
+fn is_bidi_control(character: char) -> bool {
+    matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -148,17 +158,46 @@ impl RemoteLossLog {
             .mode(LOG_DIRECTORY_MODE)
             .create(&directory)
             .map_err(|error| io(CREATE_DIRECTORY, error))?;
-        let current = directory.join(LOG_FILE_NAME);
-        if self.current_bytes(&current)?.saturating_add(line_bytes) > self.policy.max_file_bytes {
+        let directory_handle = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&directory)
+            .map_err(|error| io(SECURE_DIRECTORY, error))?;
+        directory_handle
+            .set_permissions(fs::Permissions::from_mode(LOG_DIRECTORY_MODE))
+            .map_err(|error| io(SECURE_DIRECTORY, error))?;
+        let mut file = Self::open_file(&directory_handle)?;
+        let current_bytes = file.metadata().map_err(|error| io(INSPECT_FILE, error))?.len();
+        if current_bytes.saturating_add(line_bytes) > self.policy.max_file_bytes {
+            drop(file);
             self.rotate(&directory)?;
+            file = Self::open_file(&directory_handle)?;
         }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(LOG_FILE_MODE)
-            .open(&current)
-            .map_err(|error| io(OPEN_FILE, error))?;
         file.write_all(&line).map_err(|error| io(WRITE_FILE, error))
+    }
+
+    fn open_file(directory: &fs::File) -> Result<fs::File, Error> {
+        let name = CString::new(LOG_FILE_NAME)
+            .map_err(|error| io(OPEN_FILE, std::io::Error::other(error)))?;
+        let descriptor = unsafe {
+            libc::openat(
+                directory.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_WRONLY
+                    | libc::O_CREAT
+                    | libc::O_APPEND
+                    | libc::O_NOFOLLOW
+                    | libc::O_CLOEXEC,
+                LOG_FILE_MODE,
+            )
+        };
+        if descriptor < 0 {
+            return Err(io(OPEN_FILE, std::io::Error::last_os_error()));
+        }
+        let file = unsafe { fs::File::from_raw_fd(descriptor) };
+        file.set_permissions(fs::Permissions::from_mode(LOG_FILE_MODE))
+            .map_err(|error| io(SECURE_FILE, error))?;
+        Ok(file)
     }
 
     fn resolve_directory(&self) -> Result<PathBuf, Error> {
@@ -167,14 +206,6 @@ impl RemoteLossLog {
             LogDirectory::AppData => workspace_runtime::app_data::app_data_dir()
                 .map(|root| root.join(LOG_DIRECTORY_NAME))
                 .map_err(|error| io(RESOLVE_DIRECTORY, std::io::Error::other(error))),
-        }
-    }
-
-    fn current_bytes(&self, current: &Path) -> Result<u64, Error> {
-        match fs::metadata(current) {
-            Ok(metadata) => Ok(metadata.len()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
-            Err(error) => Err(io(INSPECT_FILE, error)),
         }
     }
 

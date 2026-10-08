@@ -347,6 +347,69 @@ fn delete_refuses_a_branch_that_advanced_after_confirmation() {
 }
 
 #[test]
+fn delete_at_tip_removes_branch_configuration() {
+    let fixture = BareRemoteFixture::new("branch-delete-config-cleanup");
+    let oid = remote_topic(&fixture);
+    let mut branch = fixture.local.find_branch(TOPIC, BranchType::Local).unwrap();
+    branch.set_upstream(Some(TOPIC_TRACKING)).unwrap();
+
+    delete_at_tip(&fixture, TOPIC, true, &oid).unwrap();
+
+    let config = fixture.local.config().unwrap();
+    assert!(config.get_entry("branch.topic.remote").is_err());
+    assert!(config.get_entry("branch.topic.merge").is_err());
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let recreated = fixture.local.find_branch(TOPIC, BranchType::Local).unwrap();
+    assert!(recreated.upstream().is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn delete_at_tip_waits_for_checkout_reservation_and_rechecks_head() {
+    use rustix::fs::{FlockOperation, flock};
+    use std::sync::mpsc;
+
+    let fixture = BareRemoteFixture::new("branch-delete-concurrent-checkout");
+    let oid = remote_topic(&fixture);
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(fixture.local.path().join(RESERVATION_LOCK_FILE))
+        .unwrap();
+    flock(&lock, FlockOperation::LockExclusive).unwrap();
+
+    let path = repo_path(&fixture).to_owned();
+    let (sender, receiver) = mpsc::channel();
+    let deletion = std::thread::spawn(move || {
+        sender
+            .send(git_engine::delete_branch(
+                &path,
+                &BranchDeleteRequest {
+                    branch_name: TOPIC.into(),
+                    force: true,
+                    expected_tip_oid: Some(oid.to_string()),
+                },
+            ))
+            .unwrap();
+    });
+
+    let blocked = matches!(receiver.recv_timeout(LOCK_WAIT), Err(mpsc::RecvTimeoutError::Timeout));
+    fixture.local.set_head(TOPIC_REF).unwrap();
+    drop(lock);
+
+    let result = receiver.recv_timeout(CHECKOUT_WAIT).unwrap();
+    deletion.join().unwrap();
+    assert!(blocked);
+    assert!(
+        matches!(result, Err(Error::BranchMutationRefused { branch_name, .. }) if branch_name == TOPIC)
+    );
+    assert_eq!(fixture.local.head().unwrap().name(), Some(TOPIC_REF));
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
+}
+
+#[test]
 fn delete_merged_branch_without_opt_in() {
     let fixture = BareRemoteFixture::new("branch-delete-merged");
     create(&fixture, TOPIC, MAIN_BRANCH).unwrap();

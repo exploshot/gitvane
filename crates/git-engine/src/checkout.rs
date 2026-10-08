@@ -190,6 +190,11 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
     validate_branch_name(&request.branch_name)?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
+    let _reservation_lock = if request.expected_tip_oid.is_some() {
+        Some(crate::checkout_reservations::lock(repo_path)?)
+    } else {
+        None
+    };
     let mut branch = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {
         if err.code() == ErrorCode::NotFound {
             Error::GitRefNotFound {
@@ -259,6 +264,7 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
         }
         transaction.remove(&branch_ref).map_err(|err| git_err(DELETE, err))?;
         transaction.commit().map_err(|err| git_err(DELETE, err))?;
+        remove_branch_config(&repo, &request.branch_name)?;
         return Ok(());
     }
     branch.delete().map_err(|err| {
@@ -275,6 +281,15 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
             git_err(DELETE, err)
         }
     })
+}
+
+fn remove_branch_config(repo: &Repository, branch_name: &str) -> Result<(), Error> {
+    let section = format!("branch.{branch_name}");
+    match repo.config().and_then(|mut config| config.remove_section(&section)) {
+        Ok(()) => Ok(()),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
+        Err(err) => Err(git_err(DELETE, err)),
+    }
 }
 
 pub fn inspect_context_target(

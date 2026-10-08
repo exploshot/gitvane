@@ -14,7 +14,7 @@ HOOKS_DIRECTORY = ROOT / '.claude/hooks'
 HOOK_MODULE_IMPORT = re.compile(r'^\s*from (\w+) import', re.M)
 REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
                   '.claude/hooks/session-start.sh'}
-PUBLIC_SOURCE_FUNCTIONS = 61
+PUBLIC_SOURCE_FUNCTIONS = 62
 
 
 class SourceFilters(unittest.TestCase):

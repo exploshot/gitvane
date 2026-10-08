@@ -328,7 +328,7 @@ class LaneWiring(unittest.TestCase):
     def test_incus_fixture_has_a_remote_gate_target(self):
         makefile = (ROOT / 'Makefile').read_text()
         self.assertIn('test-e2e-auto-scale-fixture: gate-lock-acquire', makefile)
-        self.assertIn('e2e-auto-scale-fixture --source=.', makefile)
+        self.assertIn('e-2-e-auto-scale-fixture --source=.', makefile)
         self.assertIn('async e2eAutoScaleFixture(', self.text)
 
     def test_auto_scale_ui_target_requires_owned_app_startup(self):

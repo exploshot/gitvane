@@ -6,7 +6,7 @@ use common::{
 };
 use git_engine::{
     CommitAncestry, ProviderBaseLink, STACK_ANCESTRY_MAX_COMMITS, STACK_DISCOVERY_MAX_BRANCHES,
-    StackDiscovery, StackRepository, ValidatedStack, validate_stack,
+    STACK_MAX_NODES, StackDiscovery, StackRepository, ValidatedStack, validate_stack,
 };
 use git2::{Commit, Oid, Repository};
 use shared_errors::{Error, StackRejection};
@@ -28,6 +28,7 @@ const SOLO_BRANCH: &str = "solo";
 const PARKED_BRANCH: &str = "parked";
 const REMOTE_ONLY_BRANCH: &str = "stack/remote-only";
 const BULK_BRANCH_PREFIX: &str = "bulk/";
+const ORIGIN_HEAD_REF: &str = "refs/remotes/origin/HEAD";
 const REF_PREFIX: &str = "refs/heads/";
 const REF_LOG: &str = "stack fixture";
 const FILE_MODE: i32 = 0o100644;
@@ -324,6 +325,71 @@ fn automatic_local_discovery_ignores_side_branch_from_older_trunk_tip() {
     assert_eq!(stack.stack().trunk_branch, MAIN_BRANCH);
     assert_eq!(node_names(&stack), STACK_NODES);
     assert_eq!(edge_of(&stack, BRANCH_A, MAIN_BRANCH).fork_oid, current_trunk.to_string());
+}
+
+#[test]
+fn automatic_local_discovery_excludes_an_older_two_branch_chain() {
+    const CURRENT_CHAIN: [&str; 2] = [BRANCH_A, BRANCH_B];
+    const OLDER_CHAIN: [&str; 2] = [OTHER_BOTTOM_BRANCH, OTHER_TOP_BRANCH];
+    let directory = tempfile::tempdir().unwrap();
+    let mut options = git2::RepositoryInitOptions::new();
+    options.initial_head(MAIN_BRANCH);
+    let repo = Repository::init_opts(directory.path(), &options).unwrap();
+    let original_trunk = commit_on(&repo, &[], "main-root");
+    set_branch(&repo, MAIN_BRANCH, original_trunk);
+    let older_bottom = branch_commit(&repo, OLDER_CHAIN[0], &[original_trunk]);
+    branch_commit(&repo, OLDER_CHAIN[1], &[older_bottom]);
+    let current_trunk = commit_on(&repo, &[original_trunk], "main-advanced");
+    set_branch(&repo, MAIN_BRANCH, current_trunk);
+    let current_bottom = branch_commit(&repo, CURRENT_CHAIN[0], &[current_trunk]);
+    branch_commit(&repo, CURRENT_CHAIN[1], &[current_bottom]);
+
+    let repository =
+        StackRepository::open(directory.path().to_str().unwrap(), STACK_ANCESTRY_MAX_COMMITS)
+            .unwrap();
+    let explicit = repository.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap();
+    assert_eq!(explicit.stacks.len(), 2);
+    let stack = only_stack(repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap());
+    assert_eq!(stack.stack().nodes.len(), CURRENT_CHAIN.len());
+    assert_eq!(node_names(&stack), CURRENT_CHAIN);
+    assert_eq!(edge_of(&stack, BRANCH_A, MAIN_BRANCH).fork_oid, current_trunk.to_string());
+
+    repo.reference(TRACKING_REF, current_trunk, true, REF_LOG).unwrap();
+    repo.reference_symbolic(ORIGIN_HEAD_REF, TRACKING_REF, true, REF_LOG).unwrap();
+    let origin_stack =
+        only_stack(repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap());
+    assert_eq!(origin_stack.stack().nodes.len(), CURRENT_CHAIN.len());
+    assert_eq!(node_names(&origin_stack), CURRENT_CHAIN);
+}
+
+#[test]
+fn automatic_local_discovery_preserves_an_oversized_chain_rejection() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut options = git2::RepositoryInitOptions::new();
+    options.initial_head(MAIN_BRANCH);
+    let repo = Repository::init_opts(directory.path(), &options).unwrap();
+    let root = commit_on(&repo, &[], "main-root");
+    set_branch(&repo, MAIN_BRANCH, root);
+    let mut parent = root;
+    for index in 0..=STACK_MAX_NODES {
+        parent = branch_commit(&repo, &format!("{BULK_BRANCH_PREFIX}{index}"), &[parent]);
+    }
+
+    let repository =
+        StackRepository::open(directory.path().to_str().unwrap(), STACK_ANCESTRY_MAX_COMMITS)
+            .unwrap();
+    let explicit = repository.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap();
+    assert_eq!(explicit.rejected.len(), 1);
+    assert_eq!(explicit.rejected[0].branch_names.len(), STACK_MAX_NODES + 1);
+    assert_eq!(explicit.stacks.len(), 0);
+    let automatic = repository.discover_local_stacks_auto(REPOSITORY_IDENTITY).unwrap();
+    assert_eq!(automatic.rejected.len(), explicit.rejected.len());
+    assert_eq!(automatic.stacks.len(), 0);
+    assert_eq!(automatic.rejected[0].branch_names, explicit.rejected[0].branch_names);
+    assert_eq!(
+        automatic.rejected[0].reason,
+        StackRejection::TooManyNodes { count: STACK_MAX_NODES + 1, max: STACK_MAX_NODES }
+    );
 }
 
 #[test]

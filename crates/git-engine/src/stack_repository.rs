@@ -159,13 +159,12 @@ impl StackRepository {
             Ok(reference) => reference
                 .symbolic_target()
                 .and_then(|target| target.strip_prefix(ORIGIN_BRANCH_REF_PREFIX))
-                .filter(|branch| local_tips.contains_key(*branch))
-                .map(str::to_string),
+                .and_then(|branch| local_tips.get(branch).map(|tip| (branch.to_string(), *tip))),
             Err(error) if error.code() == ErrorCode::NotFound => None,
             Err(error) => return Err(git_err(OPERATION, error)),
         };
-        if let Some(branch) = origin_head {
-            return Ok(Some(self.discover_local_stacks(repository_identity, &branch)?));
+        if let Some((branch, tip)) = origin_head {
+            return Ok(Some(self.current_trunk_discovery(repository_identity, &branch, tip)?));
         }
         let config = self.repository.config().map_err(|error| git_err(OPERATION, error))?;
         match config.get_string(DEFAULT_BRANCH_CONFIG) {
@@ -199,18 +198,44 @@ impl StackRepository {
         branch: &str,
         tip: Oid,
     ) -> Result<Option<StackDiscovery>, Error> {
-        let discovery = self.discover_local_stacks(repository_identity, branch)?;
-        let tip = tip.to_string();
-        if discovery.stacks.iter().any(|stack| {
+        let discovery = self.current_trunk_discovery(repository_identity, branch, tip)?;
+        if !discovery.stacks.is_empty() || !discovery.rejected.is_empty() {
+            return Ok(Some(discovery));
+        }
+        Ok(None)
+    }
+
+    fn current_trunk_discovery(
+        &self,
+        repository_identity: &str,
+        branch: &str,
+        tip: Oid,
+    ) -> Result<StackDiscovery, Error> {
+        let mut discovery = self.discover_local_stacks(repository_identity, branch)?;
+        let current_tip = tip.to_string();
+        discovery.stacks.retain(|stack| {
             stack
                 .stack()
                 .edges
                 .iter()
-                .any(|edge| edge.parent_branch == branch && edge.fork_oid == tip)
-        }) {
-            return Ok(Some(discovery));
+                .any(|edge| edge.parent_branch == branch && edge.fork_oid == current_tip)
+        });
+        let mut rejected = Vec::new();
+        for candidate in discovery.rejected {
+            let mut forks_at_current_tip = false;
+            for branch_name in &candidate.branch_names {
+                let branch_tip = self.branch_tip_oid(branch_name)?;
+                if self.fork_point(branch_tip, tip)? == Some(tip) {
+                    forks_at_current_tip = true;
+                    break;
+                }
+            }
+            if forks_at_current_tip {
+                rejected.push(candidate);
+            }
         }
-        Ok(None)
+        discovery.rejected = rejected;
+        Ok(discovery)
     }
 
     pub fn land_containment(&self, stack: &Stack, remote: &str) -> Result<String, Error> {

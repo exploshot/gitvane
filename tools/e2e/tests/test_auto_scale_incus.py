@@ -330,6 +330,18 @@ class AutoScaleIncusTests(unittest.TestCase):
             self.assertEqual(reservation.read_text(), 'this-run')
             self.assertEqual((reservations / '2222').read_text(), 'another-run')
 
+    def test_scale_port_reservation_binds_configured_ssh_host(self):
+        with tempfile.TemporaryDirectory() as directory:
+            listener = MagicMock()
+            listener.__enter__ = Mock(return_value=listener)
+            listener.__exit__ = Mock(return_value=False)
+            listener.getsockname.return_value = ('192.0.2.10', 2222)
+            with patch.object(auto_scale.socket, 'socket', return_value=listener):
+                port, _reservation = auto_scale.reserve_port(
+                    Path(directory), 'this-run', 2222, '192.0.2.10')
+            self.assertEqual(port, 2222)
+            listener.bind.assert_called_once_with(('192.0.2.10', 2222))
+
     def test_scale_refuses_foreign_vm_for_measurement_and_shutdown(self):
         with tempfile.TemporaryDirectory() as directory:
             runner = object.__new__(auto_scale.ScaleRunner)

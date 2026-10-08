@@ -96,13 +96,13 @@ def configured_ssh_endpoint(args):
     return host, port
 
 
-def reserve_port(state_dir, owner, requested_port=None):
+def reserve_port(state_dir, owner, requested_port=None, bind_host=DEFAULT_VM_SSH_HOST):
     reservations = state_dir / 'port-reservations'
     reservations.mkdir(parents=True, exist_ok=True)
     attempts = 1 if requested_port is not None else PORT_RESERVATION_ATTEMPTS
     for _ in range(attempts):
         with socket.socket() as listener:
-            listener.bind((DEFAULT_VM_SSH_HOST, requested_port or 0))
+            listener.bind((bind_host, requested_port or 0))
             port = listener.getsockname()[1]
             reservation = reservations / str(port)
             try:
@@ -269,7 +269,8 @@ class ScaleRunner:
         self.digest, self.protocol_version = release_daemon_identity(args.daemon_bundle)
         self.owner = secrets.token_hex(PORT_OWNER_BYTES)
         self.ssh_host, requested_port = configured_ssh_endpoint(args)
-        self.port, self.reservation = reserve_port(self.state_dir, self.owner, requested_port)
+        self.port, self.reservation = reserve_port(
+            self.state_dir, self.owner, requested_port, self.ssh_host)
         self.run_dir = self.state_dir / 'run' / str(self.port)
         self.environment = dict(os.environ, GITVANE_REMOTE_VM_STATE_DIR=str(self.state_dir),
                                 GITVANE_REMOTE_VM_PORT_OWNER=self.owner)

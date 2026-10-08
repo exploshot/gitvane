@@ -212,6 +212,13 @@ fn agent_tooling_errors_keep_distinct_ipc_codes_and_refusals() {
 fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
     let cases = [
         (
+            Error::FileInspectionRefused {
+                path: "large.txt".to_owned(),
+                reason: "file exceeds the inspection size limit",
+            },
+            IpcErrorCode::FileInspectionRefused,
+        ),
+        (
             Error::ReviewPrecomputeFailed {
                 pull_request_id: "pr".into(),
                 head_oid: "head".into(),
@@ -305,6 +312,7 @@ fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
             IpcErrorCode::SubtreeRollbackFailed,
         ),
     ];
+    assert!(!cases.is_empty());
     for (error, expected) in cases {
         assert_eq!(IpcError::from(error).code, expected);
     }

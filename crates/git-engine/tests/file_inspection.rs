@@ -2,6 +2,7 @@ use std::path::Path;
 
 use git2::{Oid, Repository, Signature};
 use shared_errors::Error;
+use shared_types::DiffFileStatus;
 
 const OLD_PATH: &str = "before.txt";
 const NEW_PATH: &str = "after.txt";
@@ -31,7 +32,7 @@ fn stage(repo: &Repository, path: &str) {
 }
 
 #[test]
-fn file_history_follows_rename_with_diff_renames_disabled_and_opens_each_revision_path() {
+fn file_history_follows_rename_and_opens_rename_preview_with_diff_renames_disabled() {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();
     std::fs::write(temp.path().join(OLD_PATH), CONTENT).unwrap();
@@ -63,6 +64,18 @@ fn file_history_follows_rename_with_diff_renames_disabled_and_opens_each_revisio
         let file = git_engine::get_diff_file(path, &target, &item.path).unwrap();
         assert_eq!(file.new_path.as_deref(), Some(item.path.as_str()));
     }
+    let preview = git_engine::get_diff_file(
+        path,
+        &shared_types::DiffTarget::TreeToTree {
+            old_sha: original.to_string(),
+            new_sha: renamed.to_string(),
+        },
+        NEW_PATH,
+    )
+    .unwrap();
+    assert_eq!(preview.status, DiffFileStatus::Renamed);
+    assert_eq!(preview.old_path.as_deref(), Some(OLD_PATH));
+    assert_eq!(preview.new_path.as_deref(), Some(NEW_PATH));
     let blame = git_engine::file_blame(path, NEW_PATH, None, &|| Ok(())).unwrap();
     assert_eq!(blame.lines[1].sha, renamed.to_string());
     assert_eq!(blame.lines[1].parent_path.as_deref(), Some(OLD_PATH));

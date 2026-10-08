@@ -1,10 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use git2::{
-    BlameOptions, Delta, DiffFindOptions, DiffOptions, ErrorCode, ObjectType, Oid, Repository,
-    Sort, Tree,
-};
+use git2::{BlameOptions, Delta, DiffOptions, ErrorCode, ObjectType, Oid, Repository, Sort, Tree};
 use shared_errors::Error;
 use shared_types::{FileBlame, FileBlameLine, FileHistoryEntry};
 
@@ -127,9 +124,7 @@ fn history_diff<'repo>(
     let mut diff = repo
         .diff_tree_to_tree(parent, Some(current), Some(&mut options))
         .map_err(|error| git_err(OPERATION, error))?;
-    let mut find = DiffFindOptions::new();
-    find.renames(true);
-    diff.find_similar(Some(&mut find)).map_err(|error| git_err(OPERATION, error))?;
+    crate::diff::detect_tree_renames(&mut diff)?;
     Ok(diff)
 }
 

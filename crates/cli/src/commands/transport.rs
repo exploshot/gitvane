@@ -68,10 +68,17 @@ impl TokenArgs {
         &self,
         profile: &shared_types::provider::ProviderProfile,
     ) -> Result<Option<providers::contract::auth::ApiToken>, Failure> {
+        self.provider_token_for_origin(&profile.account.web_origin)
+    }
+
+    pub fn provider_token_for_origin(
+        &self,
+        web_origin: &str,
+    ) -> Result<Option<providers::contract::auth::ApiToken>, Failure> {
         if !self.selected() {
             return Ok(None);
         }
-        let remote = git_engine::RemoteIdentity::parse(&profile.account.web_origin)?;
+        let remote = git_engine::RemoteIdentity::parse(web_origin)?;
         Ok(Some(
             self.source(remote.clone(), git_engine::RemoteIntent::Fetch)?
                 .provider_token_for(&remote)?,

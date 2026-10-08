@@ -40,6 +40,8 @@ use crate::stack_submission::SubmissionConnection;
 const MAX_CONNECTIONS: usize = 16;
 const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
 pub const PROVIDER_ACCOUNT_NOT_CONNECTED: &str = "Provider account is not connected";
+pub const OAUTH_TOKEN_OVERRIDE_UNSUPPORTED: &str =
+    "token flags cannot override a connected OAuth provider account";
 pub const MAX_REMOTE_BRANCH_REVIEW_PAGES: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -474,6 +476,20 @@ impl ProviderService {
     }
 
     pub async fn restore(&self) -> Result<ProviderAccountListing, Error> {
+        self.restore_inner(None).await
+    }
+
+    pub async fn restore_with_personal_access(
+        &self,
+        connection_id: &str,
+    ) -> Result<ProviderAccountListing, Error> {
+        self.restore_inner(Some(connection_id)).await
+    }
+
+    async fn restore_inner(
+        &self,
+        token_override_connection_id: Option<&str>,
+    ) -> Result<ProviderAccountListing, Error> {
         {
             let mut state = self.state.lock().await;
             let existing = state.connections.clone();
@@ -482,6 +498,16 @@ impl ProviderService {
                 tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
                     .await
                     .map_err(|_| invalid("Provider restoration task failed"))??;
+            if let Some(connection_id) = token_override_connection_id {
+                let profile = loaded
+                    .profiles
+                    .iter()
+                    .find(|profile| profile.account.connection_id == connection_id)
+                    .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?;
+                if profile.token_kind == ProviderTokenKind::OAuth {
+                    return Err(invalid(OAUTH_TOKEN_OVERRIDE_UNSUPPORTED));
+                }
+            }
             let credentials = Arc::clone(&self.credentials);
             let sessions = Arc::clone(&self.sessions);
             let transport_factory = Arc::clone(&self.transport_factory);

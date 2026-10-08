@@ -2,9 +2,14 @@ use clap::Parser;
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, views};
 use serde_json::{Value, json};
+use shared_types::provider::{
+    ProviderCapability, ProviderCompatibility, ProviderCompatibilityVerdict,
+};
 use shared_types::{
-    DeleteRemoteBranchOutcome, PushOutcome, PushWarning, SubmoduleIssue, SubmoduleIssueReason,
-    SubmoduleListing, SubmoduleTruncation, SubtreeEntry, SubtreeListing, Worktree,
+    DeleteRemoteBranchOutcome, ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution,
+    LinkedProviderRepository, PushOutcome, PushWarning, StaleRemoteUrl, SubmoduleIssue,
+    SubmoduleIssueReason, SubmoduleListing, SubmoduleTruncation, SubtreeEntry, SubtreeListing,
+    Worktree,
 };
 use std::process::Command as Process;
 use unicode_width::UnicodeWidthStr;
@@ -178,4 +183,98 @@ fn json_is_opt_in_and_piped_human_errors_use_stderr() {
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(error.starts_with("error: "));
     assert!(!error.contains('\x1b'));
+}
+
+const OLD_PATH: &str = "group/old-name";
+const NEW_PATH: &str = "group/new-name";
+const MINIMUM_RELEASE: &str = "18.0";
+const BELOW_RELEASE: &str = "17.9.1";
+
+fn compatibility(
+    verdict: ProviderCompatibilityVerdict,
+    server_version: Option<&str>,
+    unavailable_capabilities: Vec<ProviderCapability>,
+) -> ProviderCompatibility {
+    ProviderCompatibility {
+        verdict,
+        minimum_version: MINIMUM_RELEASE.to_owned(),
+        server_version: server_version.map(str::to_owned),
+        unavailable_capabilities,
+    }
+}
+
+#[test]
+fn compatibility_view_names_the_verdict_server_and_every_unavailable_capability() {
+    let unavailable = vec![ProviderCapability::ReviewSummaries, ProviderCapability::CheckRuns];
+    let output = views::provider_compatibility(&compatibility(
+        ProviderCompatibilityVerdict::BelowMinimum,
+        Some(BELOW_RELEASE),
+        unavailable.clone(),
+    ));
+    assert!(!unavailable.is_empty());
+    assert!(output.starts_with("below minimum"));
+    assert!(output.contains(BELOW_RELEASE));
+    assert!(output.contains(MINIMUM_RELEASE));
+    for capability in unavailable {
+        assert!(output.contains(capability.label()), "{output}");
+    }
+}
+
+#[test]
+fn compatibility_view_distinguishes_compatible_unverified_and_empty_sets() {
+    let compatible = views::provider_compatibility(&compatibility(
+        ProviderCompatibilityVerdict::Compatible,
+        None,
+        Vec::new(),
+    ));
+    let unverified = views::provider_compatibility(&compatibility(
+        ProviderCompatibilityVerdict::Unverified,
+        None,
+        vec![ProviderCapability::NativeStacks],
+    ));
+    assert!(compatible.starts_with("compatible"));
+    assert!(compatible.contains("unavailable: none"));
+    assert!(unverified.starts_with("unverified"));
+    assert!(unverified.contains(ProviderCapability::NativeStacks.label()));
+    assert_ne!(compatible, unverified);
+}
+
+#[test]
+fn compatibility_view_neutralizes_control_characters_in_the_server_release() {
+    let output = views::provider_compatibility(&compatibility(
+        ProviderCompatibilityVerdict::Compatible,
+        Some("18.1\x1b[2J\n"),
+        Vec::new(),
+    ));
+    assert!(!output.contains('\x1b'));
+    assert_eq!(output.matches('\n').count(), 1);
+}
+
+#[test]
+fn link_view_prints_the_stale_remote_hint_only_when_the_remote_is_stale() {
+    let resolved = ForwardRepositoryLinkResolution::Resolved {
+        repository: LinkedProviderRepository {
+            provider_account_id: "account".to_owned(),
+            host: "gitlab.example".to_owned(),
+            full_path: NEW_PATH.to_owned(),
+        },
+    };
+    let stale = ForwardRepositoryLinkOutcome {
+        resolution: resolved.clone(),
+        unrecognized_remotes: Vec::new(),
+        unconnected_hosts: Vec::new(),
+        stale_remote_url: Some(StaleRemoteUrl {
+            remote_full_path: OLD_PATH.to_owned(),
+            current_full_path: NEW_PATH.to_owned(),
+        }),
+    };
+    let fresh = ForwardRepositoryLinkOutcome { stale_remote_url: None, ..stale.clone() };
+    let stale_output = views::pr_link(&stale);
+    let fresh_output = views::pr_link(&fresh);
+    assert!(stale_output.contains("remote URL is stale"));
+    assert!(stale_output.contains(OLD_PATH));
+    assert!(stale_output.contains(NEW_PATH));
+    assert!(!fresh_output.contains("remote URL is stale"));
+    assert!(stale_output.starts_with(&fresh_output));
+    assert!(stale_output.len() > fresh_output.len());
 }

@@ -1,3 +1,5 @@
+import type { ProviderCapability, ProviderCompatibilityVerdict } from '@/types/generated/bindings'
+
 export const PROVIDER_COPY = {
   accountMenu: 'Connected Git host account',
   accountMenuFor: (login: string) => `Connected Git host account: ${login}`,
@@ -61,7 +63,36 @@ export const PROVIDER_COPY = {
   signInExpired: 'This code expired.', signInRetry: 'Get a new code',
   signInAccountInUse: 'This account is already signed in. Disconnect it before signing in again.',
   advanced: 'Advanced: connect with a token',
+  compatibilityVerdict: {
+    compatible: (minimum: string) => `Supported (minimum ${minimum})`,
+    belowMinimum: (minimum: string) => `Below the supported minimum ${minimum}`,
+    unverified: (minimum: string) => `Version not disclosed; minimum ${minimum} not verified`,
+  } satisfies Record<ProviderCompatibilityVerdict, (minimum: string) => string>,
+  unavailableCapabilities: 'Not available on this server: ',
+  capabilitySeparator: ', ',
 } as const
+
+export const PROVIDER_CAPABILITY_LABELS = {
+  repositoryDiscovery: 'repository discovery',
+  changeRequestList: 'pull or merge request listing',
+  changeRequestSync: 'pull or merge request cloud sync page',
+  changeRequestDetail: 'pull or merge request detail',
+  changeRequestDiff: 'pull or merge request diff',
+  forkRelationship: 'fork relationship',
+  draftChangeRequest: 'draft pull or merge request',
+  reviewThreads: 'inline review threads',
+  reviewSummaries: 'review summaries',
+  reviewSubmission: 'review submission',
+  inlineComment: 'inline comment',
+  approvals: 'approval rules',
+  checkRuns: 'check runs',
+  commitStatuses: 'commit statuses',
+  pipelines: 'pipelines',
+  serverVersionReport: 'server version report',
+  jobLogs: 'job logs',
+  teamMembership: 'viewer team membership',
+  nativeStacks: 'native stacked pull request API',
+} as const satisfies Record<ProviderCapability, string>
 
 export const PROVIDER_ACCOUNT_LOAD_TOAST_KEY = 'provider-accounts-load'
 

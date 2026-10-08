@@ -9,6 +9,7 @@ mod lease;
 mod log;
 mod merge;
 mod pr;
+mod provider_compatibility;
 mod rebase;
 mod remote;
 mod reset;
@@ -49,9 +50,10 @@ pub use pr::{
     branch_review as pr_branch_review, inbox as pr_inbox, inbox_filters as pr_inbox_filters,
     link as pr_link, local_repository as pr_local_repository, reverse_link as pr_reverse_link,
     review_tab as pr_review_tab, saved_view_matches as pr_saved_view_matches,
-    saved_views as pr_saved_views,
+    saved_views as pr_saved_views, stale_remote_url as pr_stale_remote_url,
 };
 pub use pr::{pull_request_list, pull_request_show};
+pub use provider_compatibility::render as provider_compatibility;
 pub use rebase::{
     abort as rebase_abort, execution as rebase_execution, plan as rebase_plan,
     recoveries as rebase_recoveries,

@@ -26,4 +26,6 @@ export const REPOSITORY_PULL_REQUESTS_PANEL_COPY = {
   ambiguousRepositoriesDetail: 'Candidate repositories: ',
   ambiguousListSeparator: ', ',
   errorHeading: 'Pull requests could not be loaded',
+  staleRemoteUrl: (remote: string, current: string) =>
+    `This repository moved on the provider from ${remote} to ${current}. Pull requests still load; update the git remote of this checkout to the new URL.`,
 } as const

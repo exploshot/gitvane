@@ -6,20 +6,22 @@ use providers::contract::{
     time::SystemClock,
 };
 use shared_errors::{Error, Result};
-use shared_types::ForwardRepositoryLinkResolution;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{ProviderProfile, ProviderRepository, ProviderReviewReceipt};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrSyncSummary};
 use shared_types::review_draft_ipc::{
     ReviewDraftDto, SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
+use shared_types::{ForwardRepositoryLinkResolution, StaleRemoteUrl};
 use store::{
     LocalDirectoryPath, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, ProviderAccountRecord,
     ProviderRepositoryRecord, PullRequestSyncScope, RecordId, SqlStore,
 };
 
 use crate::provider_adapter::{self, Adapter, AdapterCredential, ReviewSubmission};
-use crate::provider_commands::{profile_scope, repository_dto};
+use crate::provider_commands::{
+    profile_scope, repository_dto, resolve_repository_by_path_or_remote_id,
+};
 use crate::pull_requests::{get_pull_request_details_impl, list_cached_pull_requests_impl};
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::review_drafts::{
@@ -58,6 +60,16 @@ pub struct LinkedAccount {
     pub profile: ProviderProfile,
     pub account: ProviderAccountRecord,
     pub full_path: String,
+    pub stale_remote_url: Option<StaleRemoteUrl>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedSyncReport {
+    #[serde(flatten)]
+    pub summary: PrSyncSummary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale_remote_url: Option<StaleRemoteUrl>,
 }
 
 pub async fn resolve_linked_account(
@@ -65,7 +77,9 @@ pub async fn resolve_linked_account(
     discovery: RepositoryLinkDiscovery,
 ) -> Result<LinkedAccount> {
     let canonical_git_dir = discovery.canonical_git_dir.clone();
-    let linked = match resolve_forward_link(sql, discovery).await?.resolution {
+    let outcome = resolve_forward_link(sql, discovery).await?;
+    let stale_remote_url = outcome.stale_remote_url;
+    let linked = match outcome.resolution {
         ForwardRepositoryLinkResolution::Resolved { repository } => repository,
         ForwardRepositoryLinkResolution::Unavailable => {
             return Err(invalid(REPOSITORY_UNAVAILABLE));
@@ -104,7 +118,7 @@ pub async fn resolve_linked_account(
         1 => matching.remove(0),
         _ => return Err(invalid(AMBIGUOUS_PROFILE)),
     };
-    Ok(LinkedAccount { profile, account, full_path: linked.full_path })
+    Ok(LinkedAccount { profile, account, full_path: linked.full_path, stale_remote_url })
 }
 
 async fn resolve_existing_link(
@@ -191,27 +205,35 @@ impl LinkedAccount {
         &self,
         sql: &SqlStore,
         connection: &HeadlessConnection,
-    ) -> Result<PrSyncSummary> {
+    ) -> Result<LinkedSyncReport> {
         connection.adapter.verify_connection().await?;
         let cached = self.cached_repository(sql).await?;
         let locator = identity::RepositoryLocator::parse(&self.full_path)?;
-        let repository = repository_dto(
-            connection.adapter.scope().id().as_str(),
-            connection.adapter.repository(&locator).await?,
-        );
-        if repository.full_path != self.full_path
+        let identified = resolve_repository_by_path_or_remote_id(
+            connection.adapter.repository(&locator).await,
+            &locator,
+            Some(&cached.remote_repository_id),
+            |remote_id| async move { connection.adapter.repository_by_remote_id(&remote_id).await },
+        )
+        .await?;
+        let renamed_on_server = identified.stale_remote_url.is_some();
+        let stale_remote_url = identified.stale_remote_url.or(self.stale_remote_url.clone());
+        let repository =
+            repository_dto(connection.adapter.scope().id().as_str(), identified.summary);
+        if (!renamed_on_server && repository.full_path != self.full_path)
             || repository.remote_id != cached.remote_repository_id
         {
             return Err(invalid(PROVIDER_REPOSITORY_MISMATCH));
         }
-        provider_adapter::sync_pull_requests_for_adapter(
+        let summary = provider_adapter::sync_pull_requests_for_adapter(
             sql,
             &connection.adapter,
             &self.profile.account,
             &repository,
             &SystemClock,
         )
-        .await
+        .await?;
+        Ok(LinkedSyncReport { summary, stale_remote_url })
     }
 
     pub async fn submit_draft(

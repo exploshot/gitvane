@@ -249,6 +249,7 @@ define_error_codes! {
     Error::YouTrackRateLimited { .. } => "youtrack_rate_limited", Transport,
     Error::ProviderResponse { .. } => PROVIDER_RESPONSE_FAILURE_CODE, Transport,
     Error::ProviderRefused { .. } => "provider_refused", Refused,
+    Error::ProviderVersionBelowMinimum { .. } => "provider_version_below_minimum", Refused,
     Error::Provider { .. } => PROVIDER_FAILURE_CODE, Transport,
     Error::WorktreeOccupiedByAgent { .. } => "worktree_occupied_by_agent", Busy,
     Error::RepositoryLeaseHandoffRefused => "repository_lease_handoff_refused", Refused,

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::WorkspaceReview;
+use crate::provider::ProviderRepository;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -36,6 +37,24 @@ pub enum ForwardRepositoryLinkResolution {
     Unverified { repository: LinkedProviderRepository },
 }
 
+// see NGG-1642: the numeric remote id keeps the link; the git remote still
+// names the old path and the user must update it, GitVane never rewrites it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StaleRemoteUrl {
+    pub remote_full_path: String,
+    pub current_full_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MappedProviderRepository {
+    pub repository: ProviderRepository,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub stale_remote_url: Option<StaleRemoteUrl>,
+}
+
 // see NGG-344: the failures travel with every resolution, success included, so
 // an unreadable remote or an unconnected host is never dropped or recounted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -44,6 +63,9 @@ pub struct ForwardRepositoryLinkOutcome {
     pub resolution: ForwardRepositoryLinkResolution,
     pub unrecognized_remotes: Vec<UnrecognizedRemote>,
     pub unconnected_hosts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub stale_remote_url: Option<StaleRemoteUrl>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

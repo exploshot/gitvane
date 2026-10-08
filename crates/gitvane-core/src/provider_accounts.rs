@@ -20,13 +20,13 @@ use providers::transport::{
 use shared_errors::{Error, Result};
 use shared_types::RemoteEntry;
 use shared_types::provider::{
-    ProviderAccount, ProviderConnectRequest, ProviderIssue, ProviderIssuePage, ProviderIssueState,
-    ProviderProfile, ProviderRepository, ProviderTokenKind,
+    ProviderAccount, ProviderCompatibility, ProviderConnectRequest, ProviderIssue,
+    ProviderIssuePage, ProviderIssueState, ProviderProfile, ProviderRepository, ProviderTokenKind,
 };
 
 use crate::provider_adapter::{
     Adapter, AdapterCredential, ProviderTransportFactory, SessionDependencies,
-    SystemProviderTransportFactory, headless_token, oauth_refresh_limiter,
+    SystemProviderTransportFactory, VerifiedConnection, headless_token, oauth_refresh_limiter,
     restore_adapter_with_transport,
 };
 use crate::provider_commands::{
@@ -159,12 +159,14 @@ fn session_dependencies_with_clock(
 }
 
 pub struct PreparedConnection {
+    pub compatibility: Option<ProviderCompatibility>,
     pub account: ProviderAccount,
     pub profile: ProviderProfile,
     pub adapter: Adapter,
 }
 
 pub struct PreparedOAuthConnection {
+    pub compatibility: Option<ProviderCompatibility>,
     pub account: ProviderAccount,
     pub profile: ProviderProfile,
     pub adapter: Adapter,
@@ -206,7 +208,7 @@ pub async fn prepare_oauth_connection(
         completion.token,
     )?;
     let adapter = Adapter::for_kind(kind, client)?;
-    let version = adapter.verify_connection().await?;
+    let VerifiedConnection { version, compatibility } = adapter.verify_compatibility().await?;
     let account = ProviderAccount {
         connection_id: scope.id(),
         kind,
@@ -235,6 +237,7 @@ pub async fn prepare_oauth_connection(
     };
     store::validate_provider_profile(&profile)?;
     Ok(PreparedOAuthConnection {
+        compatibility,
         account,
         profile,
         adapter,
@@ -319,7 +322,7 @@ pub async fn prepare_connection(
     let credential = BoundCredential::new(scope, api, scheme, token)?;
     let (client, login) = ApiClient::new(credential, transport)?.authenticate().await?;
     let adapter = Adapter::for_kind(request.kind, client)?;
-    let version = adapter.verify_connection().await?;
+    let VerifiedConnection { version, compatibility } = adapter.verify_compatibility().await?;
     let scope = adapter.scope();
     let account = ProviderAccount {
         connection_id: scope.id(),
@@ -339,7 +342,7 @@ pub async fn prepare_connection(
         oauth: None,
     };
     store::validate_provider_profile(&profile)?;
-    Ok(PreparedConnection { account, profile, adapter })
+    Ok(PreparedConnection { compatibility, account, profile, adapter })
 }
 
 pub fn persist_pat_profile_with_credential(
@@ -421,6 +424,7 @@ pub fn disconnect_profile(
 #[serde(rename_all = "camelCase")]
 pub struct SavedAccount {
     pub account: ProviderAccount,
+    pub compatibility: Option<ProviderCompatibility>,
     pub token_kind: ProviderTokenKind,
 }
 
@@ -438,17 +442,31 @@ pub struct SavedAccountUnavailable {
     pub detail: String,
 }
 
+pub fn account_compatibility(account: &ProviderAccount) -> Result<Option<ProviderCompatibility>> {
+    match account.kind {
+        identity::ProviderKind::GitHub => Ok(None),
+        identity::ProviderKind::GitLab => providers::gitlab::account_compatibility(
+            account.deployment,
+            account.server_version.as_deref(),
+        )
+        .map(Some),
+    }
+}
+
 pub fn list(store: &store::SqlStore) -> Result<SavedAccounts> {
     let loaded = store::list_provider_profiles(store)?;
     Ok(SavedAccounts {
         accounts: loaded
             .profiles
             .into_iter()
-            .map(|profile| SavedAccount {
-                account: profile.account,
-                token_kind: profile.token_kind,
+            .map(|profile| {
+                Ok(SavedAccount {
+                    compatibility: account_compatibility(&profile.account)?,
+                    account: profile.account,
+                    token_kind: profile.token_kind,
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>>>()?,
         unavailable: loaded
             .unavailable
             .into_iter()

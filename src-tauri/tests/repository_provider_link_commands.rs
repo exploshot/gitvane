@@ -25,7 +25,7 @@ use providers::transport::origin::InstanceOrigin;
 use shared_errors::{Error, RemoteProtocolRefusal};
 use shared_types::{
     AnchorContextHashRequest, DiffSide, ForwardRepositoryLinkResolution,
-    ReverseRepositoryLinkResolution,
+    ReverseRepositoryLinkResolution, StaleRemoteUrl,
 };
 use store::{
     CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
@@ -577,6 +577,43 @@ async fn provider_rename_refreshes_the_existing_local_repository_display_name() 
     assert_eq!(after.display_name, RENAMED_FULL_PATH);
     let repositories = store.list_repositories().await.expect("repositories listed");
     assert_eq!(repositories.len(), 1, "both worktrees must retain one repository row");
+}
+
+#[tokio::test]
+async fn stale_clone_remote_keeps_the_link_resolved_and_reports_the_current_path() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let scope = github_cloud_scope(GITHUB_ACCOUNT_ID);
+    register_through_pull_request_cache(&store, &scope, REPO_REMOTE_NUMBER, REPO_FULL_PATH).await;
+    let initial =
+        resolve_forward_link(&store, discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]))
+            .await
+            .expect("initial resolution");
+    assert!(matches!(initial.resolution, ForwardRepositoryLinkResolution::Resolved { .. }));
+    assert_eq!(initial.stale_remote_url, None);
+
+    register_through_pull_request_cache(&store, &scope, REPO_REMOTE_NUMBER, RENAMED_FULL_PATH)
+        .await;
+    let stale =
+        resolve_forward_link(&store, discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]))
+            .await
+            .expect("stale remote resolution");
+
+    match stale.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.full_path, RENAMED_FULL_PATH);
+        }
+        other => panic!("expected Resolved, got {other:?}"),
+    }
+    assert_eq!(
+        stale.stale_remote_url,
+        Some(StaleRemoteUrl {
+            remote_full_path: REPO_FULL_PATH.to_string(),
+            current_full_path: RENAMED_FULL_PATH.to_string(),
+        })
+    );
+    let repositories = store.list_repositories().await.expect("repositories listed");
+    assert_eq!(repositories.len(), 1, "the stale remote must not create a second repository row");
 }
 
 // see NGG-344: M5 containment - a single candidate with no cached

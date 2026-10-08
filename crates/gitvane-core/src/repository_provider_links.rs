@@ -11,7 +11,8 @@ use shared_types::provider::ProviderRepository;
 use shared_types::{
     ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, LinkedProviderRepository,
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
-    ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, UnrecognizedRemote,
+    ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, StaleRemoteUrl,
+    UnrecognizedRemote,
 };
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 
@@ -934,6 +935,7 @@ async fn resolve_forward_link_with_target(
             resolution,
             unrecognized_remotes: failures,
             unconnected_hosts: Vec::new(),
+            stale_remote_url: None,
         });
     }
 
@@ -995,11 +997,13 @@ async fn resolve_forward_link_with_target(
             resolution: ForwardRepositoryLinkResolution::UnconnectedHost,
             unrecognized_remotes: failures,
             unconnected_hosts,
+            stale_remote_url: None,
         });
     }
 
     // see NGG-344: the cache check is mandatory on every path, single
     // candidate included, so an unverified folding never resolves silently.
+    let mut stale_remote_url = None;
     let resolution = if cached_matches.len() == 1 {
         let (provider_repository, linked) = cached_matches.remove(0);
         match canonical_git_dir {
@@ -1008,6 +1012,12 @@ async fn resolve_forward_link_with_target(
             }
             None => ForwardRepositoryLinkResolution::Resolved { repository: linked },
         }
+    } else if let Some(renamed) =
+        renamed_link_match(store, canonical_git_dir.as_deref(), &candidates, &cached_matches)
+            .await?
+    {
+        stale_remote_url = Some(renamed.stale_remote_url);
+        ForwardRepositoryLinkResolution::Resolved { repository: renamed.linked }
     } else if cached_matches.is_empty() && candidates.len() == 1 {
         let (_, linked) = candidates.remove(0);
         ForwardRepositoryLinkResolution::Unverified { repository: linked }
@@ -1027,7 +1037,59 @@ async fn resolve_forward_link_with_target(
         resolution,
         unrecognized_remotes: failures,
         unconnected_hosts,
+        stale_remote_url,
     })
+}
+
+struct RenamedLinkMatch {
+    linked: LinkedProviderRepository,
+    stale_remote_url: StaleRemoteUrl,
+}
+
+// see NGG-1642: the stable remote id is the identity, so an existing link
+// keeps the clone resolved after the project path changed on the server.
+async fn renamed_link_match(
+    store: &store::SqlStore,
+    canonical_git_dir: Option<&str>,
+    candidates: &[(store::RecordId, LinkedProviderRepository)],
+    cached_matches: &[(store::ProviderRepositoryRecord, LinkedProviderRepository)],
+) -> Result<Option<RenamedLinkMatch>, Error> {
+    let Some(canonical_git_dir) = canonical_git_dir else {
+        return Ok(None);
+    };
+    if !cached_matches.is_empty() {
+        return Ok(None);
+    }
+    let local_directory = store::LocalDirectoryPath::parse(canonical_git_dir)?;
+    let Some(repository) = store.find_repository_by_canonical_git_dir(local_directory).await?
+    else {
+        return Ok(None);
+    };
+    let Some(link) = store.find_repository_provider_link_by_local_repository(repository.id).await?
+    else {
+        return Ok(None);
+    };
+    let provider_repository = store
+        .find_provider_repository(link.provider_repository_id)
+        .await?
+        .ok_or_else(|| Error::Validation { reason: DANGLING_LINK_REPOSITORY.to_owned() })?;
+    let Some((_, remote)) = candidates
+        .iter()
+        .find(|(account_id, _)| *account_id == provider_repository.provider_account_id)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(RenamedLinkMatch {
+        stale_remote_url: StaleRemoteUrl {
+            remote_full_path: remote.full_path.clone(),
+            current_full_path: provider_repository.full_path.clone(),
+        },
+        linked: LinkedProviderRepository {
+            provider_account_id: remote.provider_account_id.clone(),
+            host: remote.host.clone(),
+            full_path: provider_repository.full_path,
+        },
+    }))
 }
 
 pub async fn resolve_reverse_link(

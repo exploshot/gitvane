@@ -106,6 +106,13 @@ impl ProviderCommandConnection for BrowseConnection {
         unused()
     }
 
+    fn repository_by_remote_id<'a>(
+        &'a self,
+        _: &'a RemoteRepositoryId,
+    ) -> ProviderFuture<'a, providers::contract::dto::RepositorySummary> {
+        unused()
+    }
+
     fn issues<'a>(
         &'a self,
         _: &'a RepositoryIdentity,

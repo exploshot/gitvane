@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "6a357b7e7cd95f2dde427770f6b5747464cc92aa",
-  "commandCount": 315,
+  "commandCount": 316,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -71,6 +71,7 @@
     "list_provider_accounts",
     "disconnect_provider",
     "map_provider_repository",
+    "map_linked_provider_repository",
     "list_provider_issues",
     "get_provider_issue",
     "open_provider_issue_in_browser",

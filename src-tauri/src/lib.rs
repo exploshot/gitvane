@@ -190,6 +190,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             provider_commands::list_provider_accounts,
             provider_commands::disconnect_provider,
             provider_commands::map_provider_repository,
+            provider_commands::map_linked_provider_repository,
             provider_commands::list_provider_issues,
             provider_commands::get_provider_issue,
             provider_commands::open_provider_issue_in_browser,

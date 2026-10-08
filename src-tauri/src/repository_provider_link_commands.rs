@@ -228,6 +228,7 @@ fn unavailable_link() -> ForwardRepositoryLinkOutcome {
         resolution: ForwardRepositoryLinkResolution::Unavailable,
         unrecognized_remotes: Vec::new(),
         unconnected_hosts: Vec::new(),
+        stale_remote_url: None,
     }
 }
 

@@ -339,6 +339,9 @@ pub enum Error {
     #[error("provider '{provider}' refused HTTP {status_code}: {detail}")]
     ProviderRefused { provider: String, status_code: u16, detail: String },
 
+    #[error("provider '{provider}' version {release} is below the supported minimum {minimum}")]
+    ProviderVersionBelowMinimum { provider: String, release: String, minimum: String },
+
     #[error("provider '{provider}' rate limit exceeded: {detail}")]
     RateLimited { provider: String, detail: String },
 

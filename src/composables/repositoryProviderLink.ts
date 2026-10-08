@@ -5,20 +5,20 @@ import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/types/generated/bindings'
-import type { LinkedProviderRepository } from '@/types/generated/bindings'
+import type { LinkedProviderRepository, StaleRemoteUrl } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
 
 export type RepositoryProviderLink =
   | { kind: 'notLinked'; reason: NotLinkedReason }
   | { kind: 'ambiguousRepositories'; candidates: LinkedProviderRepository[] }
-  | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string }
+  | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string; staleRemoteUrl?: StaleRemoteUrl }
   | { kind: 'error'; message: string }
 
-async function connectedLink(linked: LinkedProviderRepository): Promise<RepositoryProviderLink> {
+async function connectedLink(linked: LinkedProviderRepository, staleRemoteUrl?: StaleRemoteUrl): Promise<RepositoryProviderLink> {
   await bootstrapProviderAccounts()
   const match = useProvidersStore().accounts.find(account => account.providerAccountId === linked.providerAccountId)
   if (match === undefined) return { kind: 'notLinked', reason: 'unconnectedAccount' }
-  return { kind: 'connected', repository: linked, connectionId: match.connectionId }
+  return { kind: 'connected', repository: linked, connectionId: match.connectionId, staleRemoteUrl }
 }
 
 async function resolveProviderLink(repoPath: string, allowUnverified: boolean): Promise<RepositoryProviderLink> {

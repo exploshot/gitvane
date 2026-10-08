@@ -8,7 +8,7 @@ import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderL
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
 import { commands } from '@/types/generated/bindings'
-import type { IpcError, ProviderRepository, Result } from '@/types/generated/bindings'
+import type { IpcError, MappedProviderRepository, ProviderRepository, Result, StaleRemoteUrl } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null }>()
@@ -16,7 +16,7 @@ const props = defineProps<{ repoPath: string | null }>()
 type PanelState =
   | { kind: 'loading' }
   | Exclude<RepositoryProviderLink, { kind: 'connected' }>
-  | { kind: 'resolved'; repository: ProviderRepository }
+  | { kind: 'resolved'; repository: ProviderRepository; staleRemoteUrl?: StaleRemoteUrl }
 
 const state = ref<PanelState>({ kind: 'loading' })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
@@ -37,15 +37,15 @@ async function load(repoPath: string | null): Promise<void> {
   }
   if (owner !== generation) return
   if (link.kind !== 'connected') { state.value = link; return }
-  let result: Result<ProviderRepository, IpcError>
+  let result: Result<MappedProviderRepository, IpcError>
   try {
-    result = await commands.mapProviderRepository(link.connectionId, link.repository.fullPath)
+    result = await commands.mapLinkedProviderRepository(link.connectionId, link.repository.providerAccountId, link.repository.fullPath)
   } catch (reason: unknown) {
     if (owner === generation) state.value = { kind: 'error', message: errorMessage(reason, COPY.errorHeading) }
     return
   }
   if (owner !== generation) return
-  state.value = result.status === 'error' ? { kind: 'error', message: result.error.message } : { kind: 'resolved', repository: result.data }
+  state.value = result.status === 'error' ? { kind: 'error', message: result.error.message } : { kind: 'resolved', repository: result.data.repository, staleRemoteUrl: result.data.staleRemoteUrl ?? link.staleRemoteUrl }
 }
 
 watch(() => props.repoPath, path => { void load(path) }, { immediate: true })
@@ -53,7 +53,10 @@ watch(() => props.repoPath, path => { void load(path) }, { immediate: true })
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col" :data-pr-panel-state="state.kind">
-    <GcPullRequestDashboard v-if="state.kind === 'resolved'" :repository="state.repository" :repo-path="repoPath" />
+    <template v-if="state.kind === 'resolved'">
+      <p v-if="state.staleRemoteUrl" class="gc-settings-description px-gc-12 py-gc-8" role="status" data-pr-panel-stale-remote>{{ COPY.staleRemoteUrl(state.staleRemoteUrl.remoteFullPath, state.staleRemoteUrl.currentFullPath) }}</p>
+      <GcPullRequestDashboard :repository="state.repository" :repo-path="repoPath" />
+    </template>
     <div v-else-if="state.kind === 'loading'" />
     <GcEmptyState v-else-if="state.kind === 'notLinked'" icon="pullRequests" :line="COPY.notLinkedHeading" :detail="COPY.notLinkedReason[state.reason]" />
     <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousRepositoriesDetail}${state.candidates.map(candidate => candidate.fullPath).join(COPY.ambiguousListSeparator)}`" />

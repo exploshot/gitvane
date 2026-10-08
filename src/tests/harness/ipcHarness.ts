@@ -127,6 +127,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   listProviderAccounts: notFixtured('listProviderAccounts'),
   disconnectProvider: notFixtured('disconnectProvider'),
   mapProviderRepository: notFixtured('mapProviderRepository'),
+  mapLinkedProviderRepository: notFixtured('mapLinkedProviderRepository'),
   listProviderIssues: notFixtured('listProviderIssues'),
   getProviderIssue: notFixtured('getProviderIssue'),
   openProviderIssueInBrowser: notFixtured('openProviderIssueInBrowser'),

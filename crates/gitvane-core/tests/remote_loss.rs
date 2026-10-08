@@ -260,6 +260,46 @@ fn existing_loss_log_permissions_are_enforced_on_each_open() {
 }
 
 #[test]
+fn symlinked_log_directory_is_rejected_without_changing_target_permissions() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(LOOSE_DIRECTORY_MODE))
+        .unwrap();
+    let log_directory = directory.path().join("logs");
+    std::os::unix::fs::symlink(&target, &log_directory).unwrap();
+    let log = RemoteLossLog::at(log_directory, DEFAULT_ROTATION);
+
+    let error = log.record(SESSION_ID, &cause_with_tail(0)).unwrap_err();
+
+    assert!(matches!(
+        error,
+        RemoteConnectError::Io { operation: "secure_remote_loss_log_directory", .. }
+    ));
+    let target_mode = std::fs::metadata(&target).unwrap().permissions().mode();
+    assert_eq!(target_mode & MODE_BITS, LOOSE_DIRECTORY_MODE);
+    assert!(!target.join(LOG_FILE_NAME).exists());
+}
+
+#[test]
+fn symlinked_current_log_is_rejected_without_changing_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("target.log");
+    std::fs::write(&target, b"outside\n").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(LOOSE_FILE_MODE)).unwrap();
+    let current = directory.path().join(LOG_FILE_NAME);
+    std::os::unix::fs::symlink(&target, &current).unwrap();
+    let log = RemoteLossLog::at(directory.path().to_path_buf(), DEFAULT_ROTATION);
+
+    let error = log.record(SESSION_ID, &cause_with_tail(0)).unwrap_err();
+
+    assert!(matches!(error, RemoteConnectError::Io { operation: "open_remote_loss_log", .. }));
+    assert_eq!(std::fs::read(&target).unwrap(), b"outside\n");
+    let target_mode = std::fs::metadata(&target).unwrap().permissions().mode();
+    assert_eq!(target_mode & MODE_BITS, LOOSE_FILE_MODE);
+}
+
+#[test]
 fn record_larger_than_the_file_limit_is_a_typed_error_and_writes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let log = RemoteLossLog::at(

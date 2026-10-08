@@ -1,5 +1,7 @@
+use std::ffi::CString;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -156,26 +158,43 @@ impl RemoteLossLog {
             .mode(LOG_DIRECTORY_MODE)
             .create(&directory)
             .map_err(|error| io(CREATE_DIRECTORY, error))?;
-        fs::set_permissions(&directory, fs::Permissions::from_mode(LOG_DIRECTORY_MODE))
+        let directory_handle = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&directory)
             .map_err(|error| io(SECURE_DIRECTORY, error))?;
-        let current = directory.join(LOG_FILE_NAME);
-        let mut file = Self::open_file(&current)?;
+        directory_handle
+            .set_permissions(fs::Permissions::from_mode(LOG_DIRECTORY_MODE))
+            .map_err(|error| io(SECURE_DIRECTORY, error))?;
+        let mut file = Self::open_file(&directory_handle)?;
         let current_bytes = file.metadata().map_err(|error| io(INSPECT_FILE, error))?.len();
         if current_bytes.saturating_add(line_bytes) > self.policy.max_file_bytes {
             drop(file);
             self.rotate(&directory)?;
-            file = Self::open_file(&current)?;
+            file = Self::open_file(&directory_handle)?;
         }
         file.write_all(&line).map_err(|error| io(WRITE_FILE, error))
     }
 
-    fn open_file(current: &Path) -> Result<fs::File, Error> {
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(LOG_FILE_MODE)
-            .open(current)
-            .map_err(|error| io(OPEN_FILE, error))?;
+    fn open_file(directory: &fs::File) -> Result<fs::File, Error> {
+        let name = CString::new(LOG_FILE_NAME)
+            .map_err(|error| io(OPEN_FILE, std::io::Error::other(error)))?;
+        let descriptor = unsafe {
+            libc::openat(
+                directory.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_WRONLY
+                    | libc::O_CREAT
+                    | libc::O_APPEND
+                    | libc::O_NOFOLLOW
+                    | libc::O_CLOEXEC,
+                LOG_FILE_MODE,
+            )
+        };
+        if descriptor < 0 {
+            return Err(io(OPEN_FILE, std::io::Error::last_os_error()));
+        }
+        let file = unsafe { fs::File::from_raw_fd(descriptor) };
         file.set_permissions(fs::Permissions::from_mode(LOG_FILE_MODE))
             .map_err(|error| io(SECURE_FILE, error))?;
         Ok(file)

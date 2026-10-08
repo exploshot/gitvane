@@ -274,6 +274,8 @@ pub use watch_paths::{
     repository_watch_paths, repository_watch_relevance,
 };
 pub use workdir_paths::{VerifiedWorkdirFile, resolve_workdir_file, resolve_workdir_file_for_open};
+#[cfg(unix)]
+pub use workdir_paths::{resolve_workdir_file_at, resolve_workdir_file_for_open_at};
 pub use working_file::{MAX_EDIT_BYTES, read_working_file, save_working_file};
 pub use worktrees::{
     MAX_WORKTREE_STATE_PATHS, WorktreePlacement, WorktreePruneResult, add_detached_worktree,

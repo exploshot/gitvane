@@ -705,6 +705,20 @@ impl Local {
         self.path_argument_from(&self.invocation_directory, value)
     }
 
+    pub(crate) fn existing_file_path_argument(&self, value: &str) -> Result<String, Failure> {
+        let relative = self.path_argument(value)?;
+        let target = self.path.join(&relative);
+        let canonical = target.canonicalize().map_err(|error| Error::Validation {
+            reason: format!("path '{relative}' cannot be canonicalized: {error}"),
+        })?;
+        let relative = canonical
+            .strip_prefix(&self.path)
+            .map_err(|_| Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })?;
+        relative.to_str().map(str::to_owned).ok_or_else(|| {
+            Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
+        })
+    }
+
     fn repository_path_argument(&self, value: &str) -> Result<String, Failure> {
         self.path_argument_from(&self.path, value)
     }
@@ -765,14 +779,10 @@ impl Local {
 
     pub(crate) fn with_bound_workdir<T>(
         &self,
-        operation: impl FnOnce(&str) -> Result<T, Error>,
+        operation: impl FnOnce(&std::fs::File, &Path) -> Result<T, Error>,
     ) -> Result<T, Failure> {
-        let repository = self
-            .path
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
         Ok(self.scope.with_valid_admission(&self.job_admission, || {
-            self.job_admission.with_checked_directory(|_| operation(repository))
+            self.job_admission.with_checked_directory(|directory| operation(directory, &self.path))
         })?)
     }
 

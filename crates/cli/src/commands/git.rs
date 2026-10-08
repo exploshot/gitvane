@@ -490,33 +490,43 @@ async fn file(
         }
         FileCommand::Open { path } => {
             let local = target.local()?;
-            let path = target.path_argument(&path)?;
+            let path = local.existing_file_path_argument(&path)?;
             #[cfg(debug_assertions)]
             workspace_runtime::workdir_files::wait_for_test_gate(TEST_FILE_ACTION_GATE)?;
-            local.with_bound_workdir(|repository| {
-                workspace_runtime::workdir_files::open_workdir_file(repository, &path, |target| {
-                    #[cfg(debug_assertions)]
-                    if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
-                        return Err(std::io::Error::other(TEST_OPENER_FAILURE).into());
-                    }
-                    tauri_plugin_opener::open_path(target, None::<&str>)
-                })
+            local.with_bound_workdir(|directory, repository| {
+                workspace_runtime::workdir_files::open_bound_workdir_file(
+                    directory,
+                    repository,
+                    &path,
+                    |target| {
+                        #[cfg(debug_assertions)]
+                        if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
+                            return Err(std::io::Error::other(TEST_OPENER_FAILURE).into());
+                        }
+                        tauri_plugin_opener::open_path(target, None::<&str>)
+                    },
+                )
             })?;
             Output::new(FILE_OPEN, &(), format!("Opened {}\n", views::sanitize(&path)))
         }
         FileCommand::Reveal { path } => {
             let local = target.local()?;
-            let path = target.path_argument(&path)?;
+            let path = local.existing_file_path_argument(&path)?;
             #[cfg(debug_assertions)]
             workspace_runtime::workdir_files::wait_for_test_gate(TEST_FILE_ACTION_GATE)?;
-            local.with_bound_workdir(|repository| {
-                workspace_runtime::workdir_files::reveal_workdir_file(repository, &path, |target| {
-                    #[cfg(debug_assertions)]
-                    if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
-                        return Err(std::io::Error::other(TEST_OPENER_FAILURE).into());
-                    }
-                    tauri_plugin_opener::reveal_item_in_dir(target)
-                })
+            local.with_bound_workdir(|directory, repository| {
+                workspace_runtime::workdir_files::reveal_bound_workdir_file(
+                    directory,
+                    repository,
+                    &path,
+                    |target| {
+                        #[cfg(debug_assertions)]
+                        if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
+                            return Err(std::io::Error::other(TEST_OPENER_FAILURE).into());
+                        }
+                        tauri_plugin_opener::reveal_item_in_dir(target)
+                    },
+                )
             })?;
             Output::new(FILE_REVEAL, &(), format!("Revealed {}\n", views::sanitize(&path)))
         }

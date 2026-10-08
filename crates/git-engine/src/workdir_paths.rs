@@ -2,7 +2,12 @@ use std::path::{Path, PathBuf};
 
 use shared_errors::Error;
 
+#[cfg(unix)]
+use crate::validation::validated_path;
 use crate::{repository::open_repository, validation::canonical_existing_repo_path};
+
+#[cfg(unix)]
+const GIT_DIRECTORY: &str = ".git";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ExecutablePolicy {
@@ -43,6 +48,50 @@ pub fn resolve_workdir_file_for_open(
     verified_workdir_file(repo_path, path, ExecutablePolicy::Refused)
 }
 
+#[cfg(unix)]
+pub fn resolve_workdir_file_at(
+    directory: &std::fs::File,
+    repo_path: &Path,
+    path: &str,
+) -> Result<VerifiedWorkdirFile, Error> {
+    verified_workdir_file_at(directory, repo_path, path, ExecutablePolicy::Allowed)
+}
+
+#[cfg(unix)]
+pub fn resolve_workdir_file_for_open_at(
+    directory: &std::fs::File,
+    repo_path: &Path,
+    path: &str,
+) -> Result<VerifiedWorkdirFile, Error> {
+    verified_workdir_file_at(directory, repo_path, path, ExecutablePolicy::Refused)
+}
+
+#[cfg(unix)]
+fn verified_workdir_file_at(
+    directory: &std::fs::File,
+    repo_path: &Path,
+    path: &str,
+    executable_policy: ExecutablePolicy,
+) -> Result<VerifiedWorkdirFile, Error> {
+    let relative = validated_path(path)?;
+    if relative
+        .components()
+        .any(|component| component.as_os_str() == std::ffi::OsStr::new(GIT_DIRECTORY))
+    {
+        return Err(Error::GitDirectoryAccessRefused { path: path.to_string() });
+    }
+    let target = repo_path.join(&relative);
+    let handle = platform::open_verified_at(directory, &relative, path)?;
+    let verified = VerifiedWorkdirFile {
+        requested: path.to_string(),
+        path: target,
+        handle,
+        executable_policy,
+    };
+    verified.reverified_path()?;
+    Ok(verified)
+}
+
 fn verified_workdir_file(
     repo_path: &str,
     path: &str,
@@ -67,7 +116,7 @@ mod platform {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::path::Path;
 
-    use rustix::fs::{Mode, OFlags, open};
+    use rustix::fs::{Mode, OFlags, open, openat};
     use rustix::io::Errno;
     use shared_errors::Error;
 
@@ -93,6 +142,30 @@ mod platform {
             return Err(Error::NonRegularFileAccessRefused { path: requested.to_string() });
         }
         Ok(Handle { file, device: metadata.dev(), inode: metadata.ino() })
+    }
+
+    pub(super) fn open_verified_at(
+        directory: &File,
+        relative: &Path,
+        requested: &str,
+    ) -> Result<Handle, Error> {
+        let mut parent = directory.try_clone().map_err(|error| unreadable(requested, &error))?;
+        let mut components = relative.components().peekable();
+        while let Some(component) = components.next() {
+            let flags = if components.peek().is_some() {
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+            } else {
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK
+            };
+            let descriptor = openat(&parent, component.as_os_str(), flags, Mode::empty())
+                .map_err(|error| open_failure(requested, error))?;
+            parent = File::from(descriptor);
+        }
+        let metadata = parent.metadata().map_err(|error| unreadable(requested, &error))?;
+        if !metadata.is_file() {
+            return Err(Error::NonRegularFileAccessRefused { path: requested.to_string() });
+        }
+        Ok(Handle { file: parent, device: metadata.dev(), inode: metadata.ino() })
     }
 
     pub(super) fn confirm_unchanged(

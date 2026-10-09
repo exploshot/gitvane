@@ -386,8 +386,9 @@ pub async fn get_ci_insights(
     repository: ProviderRepository,
     number: u64,
 ) -> Result<CiInsights, IpcError> {
-    Ok(gitvane_core::ci_insights::collect(&**state, cache.inner().as_ref(), repository, number)
-        .await)
+    gitvane_core::ci_insights::collect(&**state, cache.inner().as_ref(), repository, number)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

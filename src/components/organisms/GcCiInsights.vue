@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import { getCiInsights } from '@/api/ciInsights'
+import { CiInsightsApiError, getCiInsights } from '@/api/ciInsights'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { CI_INSIGHTS_COPY as copy } from '@/constants/ciInsights'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { CiInsights, ProviderRepository } from '@/types/generated/bindings'
 
 const props = defineProps<{ repository: ProviderRepository | null; number: number; repoPath: string | null }>()
 const result = ref<CiInsights>({ kind: 'unavailable', data: { reason: 'repositoryUnavailable' } })
 const loading = ref(false)
+const failure = ref<{ code: string; message: string } | null>(null)
 let generation = 0
 
 useBackgroundStatusTask({
@@ -24,7 +26,8 @@ async function refresh(): Promise<void> {
   const current = ++generation
   const repository = props.repository
   result.value = { kind: 'unavailable', data: { reason: 'repositoryUnavailable' } }
-  if (repository === null) {
+  failure.value = null
+  if (repository === null || props.repoPath === null) {
     loading.value = false
     return
   }
@@ -32,14 +35,23 @@ async function refresh(): Promise<void> {
   try {
     const report = await getCiInsights(repository, props.number)
     if (current === generation) result.value = report
-  } catch {
-    if (current === generation) result.value = { kind: 'unavailable', data: { reason: 'providerUnavailable' } }
+  } catch (error) {
+    if (current === generation) {
+      if (error instanceof CiInsightsApiError && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.ipcError.code)) {
+        result.value = { kind: 'unavailable', data: { reason: 'repositoryUnavailable' } }
+      } else if (error instanceof CiInsightsApiError) {
+        failure.value = error.ipcError
+      } else {
+        failure.value = { code: 'ipc', message: copy.failed }
+      }
+    }
   } finally {
     if (current === generation) loading.value = false
   }
 }
 
-watch(() => [props.repository?.connectionId, props.repository?.remoteId, props.repository?.fullPath, props.number], () => { void refresh() }, { immediate: true })
+watch(() => [props.repository?.connectionId, props.repository?.remoteId, props.repository?.fullPath, props.number, props.repoPath], () => { void refresh() }, { immediate: true })
+onBeforeUnmount(() => { generation += 1 })
 </script>
 
 <template>
@@ -49,7 +61,8 @@ watch(() => [props.repository?.connectionId, props.repository?.remoteId, props.r
       <GcButton size="row" :disabled="loading || repository === null" @click="refresh">{{ copy.refresh }}</GcButton>
     </header>
     <template v-if="!loading">
-      <p v-if="result.kind === 'unavailable'" role="status" data-ui="ci-insights.unavailable">
+      <p v-if="failure !== null" role="alert" data-ui="ci-insights.failure">{{ failure.code }}: {{ failure.message }}</p>
+      <p v-else-if="result.kind === 'unavailable'" role="status" data-ui="ci-insights.unavailable">
         {{ copy.unavailable[result.data.reason] }}
       </p>
       <template v-else>

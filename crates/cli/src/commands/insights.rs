@@ -105,7 +105,7 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
         .await
     {
         Ok(indexed) => indexed,
-        Err(error) => return activity_read_failure(error, ActivityUnavailableReason::HistoryIndex),
+        Err(error) => return activity_read_failure(error),
     };
     let ReadResult::CommitIndexStatus(mut status) = indexed else {
         return Err(result_mismatch(COMMAND));
@@ -117,7 +117,7 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
         {
             Ok(progress) => progress,
             Err(error) => {
-                return activity_read_failure(error, ActivityUnavailableReason::HistoryIndex);
+                return activity_read_failure(error);
             }
         };
         let ReadResult::CommitIndexProgress(next) = progress else {
@@ -142,7 +142,7 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
     .await
     {
         Ok(activity) => activity,
-        Err(error) => return activity_read_failure(error, ActivityUnavailableReason::Cache),
+        Err(error) => return activity_read_failure(error),
     };
     let text = match &activity {
         RepositoryActivity::Ready { calendar, indexed_count, .. } => {
@@ -191,7 +191,7 @@ pub async fn activity_global(
     let target = match Target::open(global).await {
         Ok(target) => target,
         Err(error) => {
-            return activity_read_failure(error, ActivityUnavailableReason::Repository);
+            return activity_open_failure(error);
         }
     };
     let output = activity_for_query(query, &target).await;
@@ -205,21 +205,22 @@ pub fn settle_activity(
     Failure::settle(output, closed)
 }
 
-pub fn activity_read_failure(
-    failure: Failure,
-    fallback: ActivityUnavailableReason,
-) -> Result<Output, Failure> {
+pub fn activity_read_failure(failure: Failure) -> Result<Output, Failure> {
     match failure.code() {
         "repository_not_found"
         | "repository_path_unavailable"
         | "transport_repository_not_found"
-        | "remote_peer_closed"
-        | "remote_transport"
-        | "remote_connect" => unavailable_activity(ActivityUnavailableReason::Repository),
-        _ if failure.class() == shared_errors::ErrorClass::Unavailable => {
-            unavailable_activity(fallback)
-        }
+        | "remote_peer_closed" => unavailable_activity(ActivityUnavailableReason::Repository),
         _ => Err(failure),
+    }
+}
+
+fn activity_open_failure(failure: Failure) -> Result<Output, Failure> {
+    match failure.code() {
+        "remote_transport" | "remote_connect" => {
+            unavailable_activity(ActivityUnavailableReason::Repository)
+        }
+        _ => activity_read_failure(failure),
     }
 }
 
@@ -227,42 +228,38 @@ fn unavailable_activity(reason: ActivityUnavailableReason) -> Result<Output, Fai
     let activity = RepositoryActivity::Unavailable { reason };
     Output::new(COMMAND, &activity, UNAVAILABLE.to_owned())
 }
-async fn local_prs(global: &GlobalArgs) -> RepositoryPrInsightsState {
+async fn local_prs(global: &GlobalArgs) -> Result<RepositoryPrInsightsState, Failure> {
     let path = match &global.repo {
         Some(path) => path.clone(),
         None => match std::env::current_dir() {
             Ok(path) => path,
             Err(_) => {
-                return RepositoryPrInsightsState::Unavailable {
+                return Ok(RepositoryPrInsightsState::Unavailable {
                     reason: PrInsightsUnavailableReason::Repository,
-                };
+                });
             }
         },
     };
     let Some(raw) = path.to_str() else {
-        return RepositoryPrInsightsState::Unavailable {
+        return Ok(RepositoryPrInsightsState::Unavailable {
             reason: PrInsightsUnavailableReason::Repository,
-        };
+        });
     };
-    if git_engine::repository_identity(raw).is_err() {
-        return RepositoryPrInsightsState::Unavailable {
-            reason: PrInsightsUnavailableReason::Repository,
+    if let Err(error) = git_engine::repository_identity(raw) {
+        return match error.code() {
+            "repository_not_found" | "repository_path_unavailable" => {
+                Ok(RepositoryPrInsightsState::Unavailable {
+                    reason: PrInsightsUnavailableReason::Repository,
+                })
+            }
+            _ => Err(error.into()),
         };
     }
-    let (sql, cache) = match data_dir::app_data_dir().and_then(|directory| {
-        let sql = store::open_peer_sql_store(&directory)?;
-        let instance = store::CacheInstance::cli()?;
-        let (cache, _) = store::open_cache_store(&directory, &instance)?;
-        Ok((sql, cache))
-    }) {
-        Ok(stores) => stores,
-        Err(_) => {
-            return RepositoryPrInsightsState::Unavailable {
-                reason: PrInsightsUnavailableReason::Store,
-            };
-        }
-    };
-    workspace_runtime::pr_flow_insights::load(&path, &sql, &cache).await
+    let directory = data_dir::app_data_dir()?;
+    let sql = store::open_peer_sql_store(&directory)?;
+    let instance = store::CacheInstance::cli()?;
+    let (cache, _) = store::open_cache_store(&directory, &instance)?;
+    Ok(workspace_runtime::pr_flow_insights::load(&path, &sql, &cache).await?)
 }
 
 pub async fn prs(global: &GlobalArgs) -> Result<Output, Failure> {
@@ -271,7 +268,7 @@ pub async fn prs(global: &GlobalArgs) -> Result<Output, Failure> {
             reason: PrInsightsUnavailableReason::RemoteSession,
         }
     } else {
-        local_prs(global).await
+        local_prs(global).await?
     };
     let text = match &state {
         RepositoryPrInsightsState::Available { .. } => AVAILABLE_TEXT,
@@ -295,11 +292,23 @@ pub async fn run(number: Option<u64>, global: &GlobalArgs) -> Result<Output, Fai
         Ok(target) => target,
         Err(error) => return ci_open_failure(error),
     };
-    let report = match collect(number, &target).await {
-        Ok(report) => report,
-        Err(_) => unavailable(CiInsightsUnavailableReason::ProviderUnavailable),
+    let report = collect(number, &target).await;
+    let output = match report {
+        Ok(report) => output(&report),
+        Err(error) => ci_collect_failure(error),
     };
-    Failure::settle(output(&report), target.close().await)
+    Failure::settle(output, target.close().await)
+}
+
+fn ci_collect_failure(error: Failure) -> Result<Output, Failure> {
+    match error.code() {
+        "repository_not_found"
+        | "repository_path_unavailable"
+        | "transport_repository_not_found" => {
+            output(&unavailable(CiInsightsUnavailableReason::RepositoryUnavailable))
+        }
+        _ => Err(error),
+    }
 }
 
 fn ci_open_failure(error: Failure) -> Result<Output, Failure> {
@@ -310,9 +319,6 @@ fn ci_open_failure(error: Failure) -> Result<Output, Failure> {
         | "remote_peer_closed"
         | "remote_transport"
         | "remote_connect" => {
-            output(&unavailable(CiInsightsUnavailableReason::RepositoryUnavailable))
-        }
-        _ if error.class() == shared_errors::ErrorClass::Unavailable => {
             output(&unavailable(CiInsightsUnavailableReason::RepositoryUnavailable))
         }
         _ => Err(error),
@@ -328,11 +334,9 @@ async fn collect(number: Option<u64>, target: &Target) -> Result<CiInsights, Fai
     let linked = match target {
         Target::Local(local) => linked_account(&sql, local).await?,
         Target::Remote(_) => {
-            let remotes = match target.read(ReadOperation::Remotes {}).await {
-                Ok(ReadResult::Remotes(remotes)) => remotes,
-                Ok(_) | Err(_) => {
-                    return Ok(unavailable(CiInsightsUnavailableReason::RepositoryUnavailable));
-                }
+            let remotes = match target.read(ReadOperation::Remotes {}).await? {
+                ReadResult::Remotes(remotes) => remotes,
+                _ => return Err(result_mismatch(CI_COMMAND)),
             };
             let Some(linked) = linked_remote_account(&sql, &service, &remotes).await? else {
                 return Ok(unavailable(CiInsightsUnavailableReason::ProviderUnavailable));
@@ -345,14 +349,9 @@ async fn collect(number: Option<u64>, target: &Target) -> Result<CiInsights, Fai
         Some(number) if number > 0 => number,
         Some(_) => return Ok(unavailable(CiInsightsUnavailableReason::NoCheckHistory)),
         None => {
-            let status = match target.read(ReadOperation::Status {}).await {
-                Ok(status) => status,
-                Err(_) => {
-                    return Ok(unavailable(CiInsightsUnavailableReason::RepositoryUnavailable));
-                }
-            };
+            let status = target.read(ReadOperation::Status {}).await?;
             let ReadResult::Status(status) = status else {
-                return Ok(unavailable(CiInsightsUnavailableReason::RepositoryUnavailable));
+                return Err(result_mismatch(CI_COMMAND));
             };
             let Some(head) = status.head_sha else {
                 return Ok(unavailable(CiInsightsUnavailableReason::NoCheckHistory));
@@ -392,7 +391,7 @@ async fn collect(number: Option<u64>, target: &Target) -> Result<CiInsights, Fai
     };
     let instance = store::CacheInstance::cli()?;
     let (cache, _) = store::open_cache_store(&directory, &instance)?;
-    Ok(gitvane_core::ci_insights::collect(&service, &cache, repository, number).await)
+    Ok(gitvane_core::ci_insights::collect(&service, &cache, repository, number).await?)
 }
 
 pub async fn linked_remote_account(

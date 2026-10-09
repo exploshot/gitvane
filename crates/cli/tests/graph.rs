@@ -92,19 +92,17 @@ async fn insights_activity_json_matches_the_indexed_repository_projection() {
         path: Some(Path::new("missing").to_path_buf()),
         detail: "repository disappeared".to_owned(),
     });
-    let history_failure = activity_read_failure(failure, ActivityUnavailableReason::HistoryIndex);
+    let history_failure = activity_read_failure(failure);
     assert!(history_failure.is_err());
 
     let failure = gitvane_cli::Failure::Local(shared_errors::Error::RepositoryPathUnavailable {
         path: Path::new("missing").to_path_buf(),
     });
-    let history_failure = activity_read_failure(failure, ActivityUnavailableReason::HistoryIndex)
-        .expect("typed unavailable activity");
+    let history_failure = activity_read_failure(failure).expect("typed unavailable activity");
     assert_eq!(history_failure.result["reason"], "repository");
 
     let failure = gitvane_cli::Failure::Local(shared_errors::Error::RemotePeerClosed);
-    let cache_failure = activity_read_failure(failure, ActivityUnavailableReason::Cache)
-        .expect("typed unavailable activity");
+    let cache_failure = activity_read_failure(failure).expect("typed unavailable activity");
     assert_eq!(cache_failure.result["reason"], "repository");
 
     let failure = gitvane_cli::Failure::Local(shared_errors::Error::Repo {
@@ -112,8 +110,24 @@ async fn insights_activity_json_matches_the_indexed_repository_projection() {
         path: None,
         detail: "insights.activity".to_owned(),
     });
-    let result = activity_read_failure(failure, ActivityUnavailableReason::Cache);
+    let result = activity_read_failure(failure);
     assert!(result.is_err());
+
+    let unavailable_failure = gitvane_cli::Failure::Remote {
+        code: "process_state_unavailable",
+        class: shared_errors::ErrorClass::Unavailable,
+        message: "process state unavailable".to_owned(),
+    };
+    let result = activity_read_failure(unavailable_failure)
+        .expect_err("non-repository unavailable failure must stay typed");
+    assert_eq!(result.code(), "process_state_unavailable");
+
+    let transport_failure = gitvane_cli::Failure::Local(shared_errors::Error::RemoteTransport {
+        reason: "session interrupted",
+    });
+    let result = activity_read_failure(transport_failure)
+        .expect_err("mid-read transport failure must stay typed");
+    assert_eq!(result.code(), "remote_transport");
 
     let fixture = common::repository();
     let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
@@ -149,8 +163,8 @@ fn insights_activity_preserves_invalid_remote_token_and_grant_failures() {
     let grant_error = gitvane_cli::Failure::Local(shared_errors::Error::Validation {
         reason: "the daemon grants no repository with this label".to_owned(),
     });
-    let failure = activity_read_failure(grant_error, ActivityUnavailableReason::Repository)
-        .expect_err("invalid grant must remain a failure");
+    let failure =
+        activity_read_failure(grant_error).expect_err("invalid grant must remain a failure");
     assert_eq!(failure.code(), "validation");
 }
 

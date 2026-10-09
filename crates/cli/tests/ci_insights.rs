@@ -1,5 +1,6 @@
 use clap::{CommandFactory, Parser};
 use gitvane_cli::commands::{Command, insights::InsightsCommand};
+use gitvane_cli::reply::EXIT_INVALID_INPUT;
 use gitvane_cli::reply::EXIT_TRANSPORT;
 use gitvane_cli::{Cli, GlobalArgs};
 use gitvane_core::provider_adapter::Adapter;
@@ -42,6 +43,23 @@ const REMOTE_RUNTIME_MODE: u32 = 0o700;
 const REMOTE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const INVALID_REMOTE_TOKEN: &[u8] = b"invalid token";
 const INVALID_REMOTE_GRANT: &str = "missing-grant";
+
+fn assert_invalid_app_data_directory(command: &[&str]) {
+    let fixture = crate::common::repository();
+    let output = Process::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(command)
+        .env(workspace_runtime::app_data::DATA_DIR_ENV_VAR, "")
+        .output()
+        .expect("gv output");
+    assert_eq!(output.status.code(), Some(i32::from(EXIT_INVALID_INPUT)));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("gv reply");
+    assert_eq!(reply["code"], "validation");
+    assert_eq!(reply["class"], "invalid_input");
+    assert!(reply.get("result").is_none());
+}
 
 struct RemoteInsightsHost {
     reads: Arc<AtomicUsize>,
@@ -117,6 +135,7 @@ impl HttpTransport for NoHttp {
 
 #[test]
 fn ci_insights_json_command_parses() {
+    assert_invalid_app_data_directory(&["insights", "prs"]);
     let cli = Cli::try_parse_from(["gv", "insights", "ci", "--json"]).expect("parse");
     assert!(cli.global.json);
     assert_eq!(cli.command, Command::Insights { command: InsightsCommand::Ci { number: None } });
@@ -129,6 +148,7 @@ fn ci_insights_json_command_parses() {
 
 #[tokio::test]
 async fn absent_repository_returns_typed_unavailable_result() {
+    assert_invalid_app_data_directory(&["insights", "ci", "--number", "17"]);
     let directory = tempfile::tempdir().expect("directory");
     let missing = directory.path().join("absent");
     let global = GlobalArgs { repo: Some(missing), json: true, ..GlobalArgs::default() };

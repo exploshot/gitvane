@@ -4,8 +4,7 @@ mod ipc_registration {
 
 const MINIMUM_COMMAND_POPULATION: usize = 300;
 const SYNTHETIC_COMMAND_POPULATION: usize = 334;
-const REPOSITORY_PR_INSIGHTS_SIGNATURE: &str =
-    "async getRepositoryPrInsights(repoPath: string) : Promise<RepositoryPrInsightsState> {";
+const REPOSITORY_PR_INSIGHTS_SIGNATURE: &str = "async getRepositoryPrInsights(repoPath: string) : Promise<Result<RepositoryPrInsightsState, IpcError>> {";
 const CI_INSIGHTS_SIGNATURE: &str = "async getCiInsights(repository: ProviderRepository, number: number) : Promise<Result<CiInsights, IpcError>> {";
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";

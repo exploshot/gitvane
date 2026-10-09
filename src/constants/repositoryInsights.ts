@@ -36,6 +36,8 @@ export const INSIGHTS_COPY = {
   more: 'Load more commits',
   empty: 'No commits in this date range.',
   unavailable: 'Repository insights are unavailable for this repository.',
+  failed: 'Could not read repository insights.',
+  snapshotMismatch: 'The repository history changed during the read.',
   loading: 'Reading repository insights',
   dayCell: (day: string, count: number) => `${day}: ${count} commits`,
   punchCell: (weekday: string, hour: number, count: number) => `${weekday} ${hour}:00 UTC: ${count} commits`,

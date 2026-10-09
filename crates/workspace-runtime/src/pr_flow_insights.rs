@@ -16,6 +16,7 @@ const LARGE_PR_LINES: i64 = 500;
 const PERCENT: u64 = 100;
 const MAX_INSIGHT_PAGES: usize = 100;
 const INVALID_FLOW_FACTS: &str = "stored pull request flow facts are inconsistent";
+const INVALID_REPOSITORY_PATH: &str = "pull request insight repository path is not UTF-8";
 
 fn unavailable(reason: PrInsightsUnavailableReason) -> RepositoryPrInsightsState {
     RepositoryPrInsightsState::Unavailable { reason }
@@ -162,81 +163,75 @@ pub fn compute(
     })
 }
 
-pub async fn load(path: &Path, sql: &SqlStore, cache: &StoreHandle) -> RepositoryPrInsightsState {
-    let Some(raw_path) = path.to_str() else {
-        return unavailable(PrInsightsUnavailableReason::Repository);
+pub async fn load(
+    path: &Path,
+    sql: &SqlStore,
+    cache: &StoreHandle,
+) -> Result<RepositoryPrInsightsState> {
+    let raw_path = path
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY_PATH.to_owned() })?;
+    let canonical = match git_engine::repository_identity(raw_path) {
+        Ok(canonical) => canonical,
+        Err(Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) => {
+            return Ok(unavailable(PrInsightsUnavailableReason::Repository));
+        }
+        Err(error) => return Err(error),
     };
-    let Ok(canonical) = git_engine::repository_identity(raw_path) else {
-        return unavailable(PrInsightsUnavailableReason::Repository);
+    let raw_canonical = canonical
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY_PATH.to_owned() })?;
+    let git_dir = LocalDirectoryPath::parse(raw_canonical)?;
+    let Some(repository) = sql.find_repository_by_canonical_git_dir(git_dir).await? else {
+        return Ok(unavailable(PrInsightsUnavailableReason::ProviderLink));
     };
-    let Some(raw_canonical) = canonical.to_str() else {
-        return unavailable(PrInsightsUnavailableReason::Repository);
-    };
-    let Ok(git_dir) = LocalDirectoryPath::parse(raw_canonical) else {
-        return unavailable(PrInsightsUnavailableReason::Repository);
-    };
-    let repository = match sql.find_repository_by_canonical_git_dir(git_dir).await {
-        Ok(Some(repository)) => repository,
-        Ok(None) => return unavailable(PrInsightsUnavailableReason::ProviderLink),
-        Err(_) => return unavailable(PrInsightsUnavailableReason::Store),
-    };
-    let link = match sql.find_repository_provider_link_by_local_repository(repository.id).await {
-        Ok(Some(link)) => link,
-        Ok(None) => return unavailable(PrInsightsUnavailableReason::ProviderLink),
-        Err(_) => return unavailable(PrInsightsUnavailableReason::Store),
+    let Some(link) = sql.find_repository_provider_link_by_local_repository(repository.id).await?
+    else {
+        return Ok(unavailable(PrInsightsUnavailableReason::ProviderLink));
     };
     let scope = PullRequestSyncScope {
         provider_account_id: match sql
             .find_provider_repository(link.provider_repository_id.clone())
-            .await
+            .await?
         {
-            Ok(Some(provider_repository)) => provider_repository.provider_account_id,
-            Ok(None) => return unavailable(PrInsightsUnavailableReason::ProviderLink),
-            Err(_) => return unavailable(PrInsightsUnavailableReason::Store),
+            Some(provider_repository) => provider_repository.provider_account_id,
+            None => return Ok(unavailable(PrInsightsUnavailableReason::ProviderLink)),
         },
         provider_repository_id: link.provider_repository_id,
     };
-    let state = match sql.find_pull_request_sync_state(scope.clone()).await {
-        Ok(Some(state)) => state,
-        Ok(None) => return unavailable(PrInsightsUnavailableReason::SyncedData),
-        Err(_) => return unavailable(PrInsightsUnavailableReason::Store),
+    let state = match sql.find_pull_request_sync_state(scope.clone()).await? {
+        Some(state) => state,
+        None => return Ok(unavailable(PrInsightsUnavailableReason::SyncedData)),
     };
     if state.status != PullRequestSyncStatus::Complete {
-        return unavailable(PrInsightsUnavailableReason::IncompleteSync);
+        return Ok(unavailable(PrInsightsUnavailableReason::IncompleteSync));
     }
     let repository_id = scope.provider_repository_id.as_str();
-    match store::get_pr_flow_insights_cache(cache, repository_id, state.generation, state.revision)
+    if let Some(insights) =
+        store::get_pr_flow_insights_cache(cache, repository_id, state.generation, state.revision)?
     {
-        Ok(Some(insights)) => {
-            let current = sql.find_pull_request_sync_state(scope.clone()).await;
-            return match current {
-                Ok(Some(current))
-                    if current.generation == state.generation
-                        && current.revision == state.revision
-                        && current.status == PullRequestSyncStatus::Complete =>
-                {
-                    RepositoryPrInsightsState::Available { insights }
-                }
-                Ok(_) => unavailable(PrInsightsUnavailableReason::IncompleteSync),
-                Err(_) => unavailable(PrInsightsUnavailableReason::Store),
-            };
-        }
-        Ok(None) => {}
-        Err(_) => return unavailable(PrInsightsUnavailableReason::Store),
+        let current = sql.find_pull_request_sync_state(scope.clone()).await?;
+        return Ok(match current {
+            Some(current)
+                if current.generation == state.generation
+                    && current.revision == state.revision
+                    && current.status == PullRequestSyncStatus::Complete =>
+            {
+                RepositoryPrInsightsState::Available { insights }
+            }
+            _ => unavailable(PrInsightsUnavailableReason::IncompleteSync),
+        });
     }
     let mut records = Vec::new();
     let mut cursor = None;
     for _ in 0..MAX_INSIGHT_PAGES {
-        let page = match sql.read_pull_request_cache(scope.clone(), cursor).await {
-            Ok(page) => page,
-            Err(_) => return unavailable(PrInsightsUnavailableReason::Store),
-        };
+        let page = sql.read_pull_request_cache(scope.clone(), cursor).await?;
         if page.state.as_ref().is_none_or(|current| {
             current.generation != state.generation
                 || current.revision != state.revision
                 || current.status != PullRequestSyncStatus::Complete
         }) {
-            return unavailable(PrInsightsUnavailableReason::IncompleteSync);
+            return Ok(unavailable(PrInsightsUnavailableReason::IncompleteSync));
         }
         records.extend(page.items);
         match page.next_cursor {
@@ -248,35 +243,27 @@ pub async fn load(path: &Path, sql: &SqlStore, cache: &StoreHandle) -> Repositor
         }
     }
     if cursor.is_some() {
-        return unavailable(PrInsightsUnavailableReason::TooManyPullRequests);
+        return Ok(unavailable(PrInsightsUnavailableReason::TooManyPullRequests));
     }
-    match sql.find_pull_request_sync_state(scope.clone()).await {
-        Ok(Some(current))
+    match sql.find_pull_request_sync_state(scope.clone()).await? {
+        Some(current)
             if current.generation == state.generation
                 && current.revision == state.revision
                 && current.status == PullRequestSyncStatus::Complete => {}
-        Ok(_) => return unavailable(PrInsightsUnavailableReason::IncompleteSync),
-        Err(_) => return unavailable(PrInsightsUnavailableReason::Store),
+        _ => return Ok(unavailable(PrInsightsUnavailableReason::IncompleteSync)),
     }
-    let mut insights = match compute(repository_id, &records) {
-        Ok(insights) => insights,
-        Err(_) => return unavailable(PrInsightsUnavailableReason::Store),
-    };
+    let mut insights = compute(repository_id, &records)?;
     if records.is_empty() {
         if let Some(completed_at) = state.last_complete_at {
             insights.as_of = completed_at;
         }
     }
-    if store::put_pr_flow_insights_cache(
+    store::put_pr_flow_insights_cache(
         cache,
         repository_id,
         state.generation,
         state.revision,
         &insights,
-    )
-    .is_err()
-    {
-        return unavailable(PrInsightsUnavailableReason::Store);
-    }
-    RepositoryPrInsightsState::Available { insights }
+    )?;
+    Ok(RepositoryPrInsightsState::Available { insights })
 }

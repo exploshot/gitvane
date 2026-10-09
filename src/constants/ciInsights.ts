@@ -7,6 +7,7 @@ export const CI_INSIGHTS_COPY = {
   title: 'CI trends',
   loading: 'Loading CI trends',
   refresh: 'Refresh trends',
+  failed: 'Could not load CI trends.',
   flakyChecks: 'Flaky checks',
   check: 'Check',
   flakeRate: 'Flake rate',

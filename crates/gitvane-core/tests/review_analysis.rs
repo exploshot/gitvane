@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gitvane_core::ci_insights::head_attempts;
+use gitvane_core::ci_insights::{CiInsightReadFailure, head_attempts};
 use gitvane_core::provider_adapter::Adapter;
 use gitvane_core::provider_service::{Connection, ProviderService};
 use gitvane_core::review_analysis::{
@@ -29,7 +29,8 @@ use shared_errors::Error;
 use shared_types::{
     CiInsights, ReviewAnalysisScope, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
     ReviewLineUnavailableReason, ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority,
-    WorkspaceReview, provider::ProviderKind,
+    WorkspaceReview,
+    provider::{ProviderKind, ProviderRepository},
 };
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -37,6 +38,7 @@ use workspace_runtime::repository_scope::{
 use workspace_runtime::review_precompute::ReviewPrecomputeQueue;
 
 const STORE_DIRECTORY: &str = "app";
+const CACHE_DIRECTORY: &str = "cache";
 const MISSING_CHECKOUT: &str = "/unavailable/review-checkout";
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -48,6 +50,8 @@ const REMOTE_ACCOUNT_ID: &str = "1001";
 const CONNECTION_ID: &str = "fixture-connection";
 const FULL_PATH: &str = "fixture/repository";
 const CREDENTIAL_REFERENCE: &str = "keychain:fixture";
+const STATUS_FAILURE_REQUEST_INDEX: usize = 3;
+const PROVIDER_READ_FAILURE: &str = "provider fixture rejected the read";
 
 struct NoHttp;
 
@@ -55,8 +59,15 @@ struct StatusOnlyHttp(AtomicUsize);
 
 impl HttpTransport for StatusOnlyHttp {
     fn send(&self, request: Request) -> ResponseFuture<'_> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        let request_index = self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
+            if request_index >= STATUS_FAILURE_REQUEST_INDEX {
+                return Ok(HttpResponse {
+                    status: StatusCode::OK,
+                    headers: reqwest::header::HeaderMap::new(),
+                    body: PROVIDER_READ_FAILURE.as_bytes().to_vec(),
+                });
+            }
             let body = if request.url().path().ends_with("/pipelines") {
                 json!([])
             } else {
@@ -138,6 +149,14 @@ async fn status_only_ci_history_produces_a_ready_insight() {
     assert_eq!(report.observed_attempts, 1);
     assert_eq!(report.checks.len(), 1);
     assert_eq!(report.checks[0].name, "legacy-status");
+    let status_failure = head_attempts(&adapter, &repository, &request)
+        .await
+        .expect_err("status failure must stay typed");
+    assert!(matches!(status_failure, CiInsightReadFailure::Error(Error::Validation { .. })));
+    let pipeline_failure = head_attempts(&adapter, &repository, &request)
+        .await
+        .expect_err("pipeline failure must stay typed");
+    assert!(matches!(pipeline_failure, CiInsightReadFailure::Error(Error::Validation { .. })));
 }
 
 impl HttpTransport for NoHttp {
@@ -165,6 +184,25 @@ async fn resolve_review_id_rejects_out_of_range_number_before_provider_access() 
         ProviderService::new(Arc::clone(&store), Arc::clone(&store)).expect("provider service");
     let result = resolve_review_pull_request_id(&review(0), &store, &provider).await;
     assert!(matches!(result, Err(Error::Validation { .. })));
+    let (cache, _) = store::open_cache_store(
+        &directory.path().join(CACHE_DIRECTORY),
+        &store::CacheInstance::gui(),
+    )
+    .expect("cache store");
+    let report = gitvane_core::ci_insights::collect(
+        &provider,
+        &cache,
+        ProviderRepository {
+            connection_id: CONNECTION_ID.to_owned(),
+            remote_id: REMOTE_ID.to_owned(),
+            full_path: FULL_PATH.to_owned(),
+            web_url: String::new(),
+            can_write: false,
+        },
+        7,
+    )
+    .await;
+    assert!(matches!(report, Err(Error::Validation { .. })));
 }
 
 #[tokio::test]

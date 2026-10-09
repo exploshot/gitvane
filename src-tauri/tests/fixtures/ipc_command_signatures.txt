@@ -78,7 +78,7 @@ async getProviderJobLog(request: ProviderJobLogRequest) : Promise<Result<Provide
 async syncPullRequests(repository: ProviderRepository) : Promise<Result<PrSyncSummary, IpcError>> {
 async getReviewPrecomputeProgress(review: WorkspaceReview, headOid: string) : Promise<Result<ReviewRepositoryProgress | null, IpcError>> {
 async listCachedPullRequests(repository: ProviderRepository, stateFilter: PrQueryState | null, page: number, limit: number) : Promise<Result<PrPageResponse, IpcError>> {
-async getRepositoryPrInsights(repoPath: string) : Promise<RepositoryPrInsightsState> {
+async getRepositoryPrInsights(repoPath: string) : Promise<Result<RepositoryPrInsightsState, IpcError>> {
 async sweepPullRequestInbox() : Promise<Result<PrInboxSyncSummary, IpcError>> {
 async pollPullRequestInbox() : Promise<Result<PrInboxPollOutcome, IpcError>> {
 async listPullRequestInbox(request: PrInboxListRequest) : Promise<Result<PrInboxPage, IpcError>> {

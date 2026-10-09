@@ -1,7 +1,7 @@
 use shared_types::PrSizeBand;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 use store::{CommitOid, PullRequestFacts, PullRequestRecord, PullRequestState, RecordId};
-use workspace_runtime::pr_flow_insights::compute;
+use workspace_runtime::pr_flow_insights::{compute, load};
 
 const REPOSITORY_ID: &str = "11111111111111111111111111111111";
 const HEAD_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -124,8 +124,8 @@ pub(crate) fn assert_oversized_diff_is_counted_as_large_without_line_totals() {
     assert_eq!(insights.large_share_percent, Some(100));
 }
 
-#[test]
-fn locked_merge_requests_count_as_open_for_flow_metrics() {
+#[tokio::test]
+async fn locked_merge_requests_count_as_open_for_flow_metrics() {
     let records = vec![record(
         1,
         PullRequestState::Locked,
@@ -148,4 +148,19 @@ fn locked_merge_requests_count_as_open_for_flow_metrics() {
     assert_eq!(insights.time_open.median_seconds, Some(400));
     assert_eq!(insights.open_large_pull_requests, 1);
     assert!(insights.suggest_split_into_stack);
+    let directory = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(&directory.path().join("sql")).unwrap();
+    let (cache, _) =
+        store::open_cache_store(&directory.path().join("cache"), &store::CacheInstance::gui())
+            .unwrap();
+    let invalid = load(std::path::Path::new(""), &sql, &cache).await;
+    assert!(matches!(invalid, Err(shared_errors::Error::Validation { .. })));
+    let missing = directory.path().join("missing");
+    let missing = load(&missing, &sql, &cache).await.unwrap();
+    assert!(matches!(
+        missing,
+        shared_types::RepositoryPrInsightsState::Unavailable {
+            reason: shared_types::PrInsightsUnavailableReason::Repository,
+        }
+    ));
 }

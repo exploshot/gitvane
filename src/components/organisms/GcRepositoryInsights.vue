@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import {
   INSIGHTS_COPY as copy, INSIGHTS_DAY_MS, INSIGHTS_DEFAULT_DAYS, INSIGHTS_HEAT_CLASSES,
   INSIGHTS_HISTORY_DAYS, INSIGHTS_HOURS, INSIGHTS_POLL_MS, INSIGHTS_SELECTION_LIMIT,
@@ -10,11 +11,12 @@ import {
 } from '@/constants/repositoryInsights'
 import { commands } from '@/types/generated/bindings'
 import type {
-  ActivityCommit, ActivityGrouping, ActivityQuery, ActivitySelection, RepositoryActivity,
+  ActivityCommit, ActivityGrouping, ActivityQuery, ActivitySelection, IpcError, RepositoryActivity,
 } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
 const emit = defineEmits<{ openCommit: [sha: string] }>()
+type InsightFailure = { code: string; message: string }
 
 const today = Math.floor(Date.now() / INSIGHTS_DAY_MS)
 const earliest = today - INSIGHTS_HISTORY_DAYS + 1
@@ -26,6 +28,7 @@ const selected = ref<ActivitySelection | null>(null)
 const matching = shallowRef<ActivityCommit[]>([])
 const hasMore = ref(false)
 const loading = ref(false)
+const failure = ref<InsightFailure | null>(null)
 const indexComplete = ref(false)
 const snapshot = ref<string | null>(null)
 let generation = 0
@@ -59,6 +62,7 @@ function heat(count: number, peak: number): string {
 }
 function unavailable(): void {
   clearTimer()
+  failure.value = null
   activity.value = { state: 'unavailable', reason: 'repository' }
   loading.value = false
   snapshot.value = null
@@ -66,6 +70,21 @@ function unavailable(): void {
   selected.value = null
   matching.value = []
   hasMore.value = false
+}
+function failed(error: InsightFailure): void {
+  clearTimer()
+  failure.value = error
+  activity.value = null
+  loading.value = false
+  snapshot.value = null
+  indexComplete.value = true
+  selected.value = null
+  matching.value = []
+  hasMore.value = false
+}
+function handleError(error: IpcError): void {
+  if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) unavailable()
+  else failed(error)
 }
 function clearTimer(): void {
   if (timer !== null) clearTimeout(timer)
@@ -90,7 +109,8 @@ async function load(owner: number, append = false): Promise<void> {
   try {
     const result = await commands.getRepositoryActivity(repo, token, request)
     if (!isCurrent()) return
-    if (result.status === 'error') { unavailable(); return }
+    if (result.status === 'error') { handleError(result.error); return }
+    failure.value = null
     activity.value = result.data
     if (result.data.state === 'unavailable') clearTimer()
     if (result.data.state === 'building') schedule(owner, token)
@@ -99,7 +119,7 @@ async function load(owner: number, append = false): Promise<void> {
       hasMore.value = result.data.matches.hasMore
     }
   } catch {
-    if (isCurrent()) unavailable()
+    if (isCurrent()) failed({ code: 'ipc', message: copy.failed })
   } finally {
     if (isCurrent()) loading.value = false
   }
@@ -109,22 +129,30 @@ function schedule(owner: number, token: string): void {
   timer = setTimeout(() => { void poll(owner, token) }, INSIGHTS_POLL_MS)
 }
 async function poll(owner: number, token: string): Promise<void> {
-  if (owner !== generation || props.repoPath === null) return
+  const repo = props.repoPath
+  const serial = requestSerial
+  if (owner !== generation || repo === null || snapshot.value !== token) return
   try {
-    const result = await commands.getCommitIndexProgress(props.repoPath, token)
-    if (owner !== generation) return
-    if (result.status === 'error' || result.data.snapshot !== token) { unavailable(); return }
+    const result = await commands.getCommitIndexProgress(repo, token)
+    if (owner !== generation || props.repoPath !== repo || snapshot.value !== token || serial !== requestSerial) return
+    if (result.status === 'error') { handleError(result.error); return }
+    if (result.data.snapshot !== token) { failed({ code: 'validation', message: copy.snapshotMismatch }); return }
     indexComplete.value = result.data.isComplete
-    await load(owner)
-    if (owner === generation && snapshot.value === token && activity.value?.state !== 'unavailable'
+    const activityLoad = load(owner)
+    const loadSerial = requestSerial
+    await activityLoad
+    if (owner === generation && props.repoPath === repo && snapshot.value === token && loadSerial === requestSerial
+      && activity.value?.state !== 'unavailable'
       && (!indexComplete.value || activity.value?.state === 'building')) schedule(owner, token)
   } catch {
-    if (owner === generation) unavailable()
+    if (owner === generation && props.repoPath === repo && snapshot.value === token && serial === requestSerial)
+      failed({ code: 'ipc', message: copy.failed })
   }
 }
 async function start(repo: string | null): Promise<void> {
   const owner = ++generation
   clearTimer()
+  failure.value = null
   activity.value = null
   snapshot.value = null
   indexComplete.value = false
@@ -136,16 +164,17 @@ async function start(repo: string | null): Promise<void> {
   try {
     const result = await commands.getCommitIndexStatus(repo, null, false)
     if (owner !== generation) return
-    if (result.status === 'error') { unavailable(); return }
+    if (result.status === 'error') { handleError(result.error); return }
     snapshot.value = result.data.snapshot
     indexComplete.value = result.data.isComplete
-    await load(owner)
-    if (owner === generation && snapshot.value !== null && activity.value?.state !== 'unavailable'
+    const activityLoad = load(owner)
+    const loadSerial = requestSerial
+    await activityLoad
+    if (owner === generation && snapshot.value !== null && loadSerial === requestSerial
+      && activity.value?.state !== 'unavailable'
       && (!indexComplete.value || activity.value?.state === 'building')) schedule(owner, snapshot.value)
   } catch {
-    if (owner === generation) unavailable()
-  } finally {
-    if (owner === generation) loading.value = false
+    if (owner === generation) failed({ code: 'ipc', message: copy.failed })
   }
 }
 function setFrom(value: string): void {
@@ -201,7 +230,8 @@ onBeforeUnmount(() => { generation += 1; clearTimer() })
           :aria-pressed="grouping === period" @click="grouping = period">{{ copy[period] }}</button>
       </div>
     </div>
-    <p v-if="activity?.state === 'unavailable'" data-ui="insights.unavailable" role="status">{{ copy.unavailable }}</p>
+    <p v-if="failure !== null" data-ui="insights.failure" role="alert">{{ failure.code }}: {{ failure.message }}</p>
+    <p v-else-if="activity?.state === 'unavailable'" data-ui="insights.unavailable" role="status">{{ copy.unavailable }}</p>
     <template v-else-if="available !== null">
       <section :aria-label="copy.calendar" class="rounded-gc-8 border border-bd bg-panel p-gc-14">
         <h3 class="mb-gc-10 font-semibold">{{ copy.calendar }}</h3>

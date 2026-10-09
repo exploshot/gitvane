@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcCiInsights from '@/components/organisms/GcCiInsights.vue'
+import { CiInsightsApiError } from '@/api/ciInsights'
 
 const commands = vi.hoisted(() => ({ getCiInsights: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -47,6 +48,56 @@ describe('GcCiInsights', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('The provider is unavailable')
+    expect(wrapper.find('[data-ui="ci-insights.sample"]').exists()).toBe(false)
+  })
+
+  it('preserves a typed CI validation failure instead of reporting provider loss', async () => {
+    commands.getCiInsights.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'validation', message: 'Invalid check history',
+    } })
+    const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="ci-insights.failure"]').text()).toContain('validation: Invalid check history')
+    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
+  })
+
+  it('renders unavailable for a typed missing CI repository', async () => {
+    commands.getCiInsights.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'repository_not_found', message: 'Repository removed',
+    } })
+    const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
+  })
+
+  it('keeps a newer CI result after an older request rejects', async () => {
+    let rejectOld: (reason: unknown) => void = () => {}
+    commands.getCiInsights.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectOld = reject }))
+    commands.getCiInsights.mockResolvedValueOnce({ status: 'ok', data: {
+      kind: 'unavailable', data: { reason: 'noCheckHistory' },
+    } })
+    const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
+    await wrapper.setProps({ number: 8 })
+    await flushPromises()
+    rejectOld(new CiInsightsApiError({ code: 'validation', message: 'Old request failed' }))
+    await flushPromises()
+    expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('No check history is available')
+  })
+
+  it('drops a pending CI result when its repository path disappears', async () => {
+    let resolveOld: (value: unknown) => void = () => {}
+    commands.getCiInsights.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+    const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
+    await wrapper.setProps({ repoPath: null })
+    resolveOld({ status: 'ok', data: { kind: 'ready', data: {
+      repositoryId: 'account-1:repo-1', branch: 'main', observedAttempts: 1,
+      checks: [], slowestJobs: [],
+    } } })
+    await flushPromises()
+    expect(commands.getCiInsights).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="ci-insights.sample"]').exists()).toBe(false)
   })
 })

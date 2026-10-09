@@ -13,6 +13,34 @@ const PROGRESS_ARGUMENT: &str = "progress";
 
 #[test]
 fn ipc_inventory_matches_registered_commands() {
+    let absent = ngg::repository_insights_commands::admission_failure(ngg::error::IpcError::from(
+        shared_errors::Error::RepositoryPathUnavailable {
+            path: std::path::PathBuf::from("missing"),
+        },
+    ))
+    .expect("typed missing repository");
+    assert!(matches!(
+        absent,
+        shared_types::RepositoryPrInsightsState::Unavailable {
+            reason: shared_types::PrInsightsUnavailableReason::Repository,
+        }
+    ));
+    let session = ngg::repository_insights_commands::admission_failure(ngg::error::IpcError::from(
+        shared_errors::Error::RepositoryNotInSession { path: None },
+    ))
+    .expect("typed missing session");
+    assert!(matches!(
+        session,
+        shared_types::RepositoryPrInsightsState::Unavailable {
+            reason: shared_types::PrInsightsUnavailableReason::RemoteSession,
+        }
+    ));
+    let validation =
+        ngg::repository_insights_commands::admission_failure(ngg::error::IpcError::from(
+            shared_errors::Error::Validation { reason: "invalid repository selection".to_owned() },
+        ))
+        .expect_err("validation failure must stay typed");
+    assert_eq!(validation.code, ngg::error::IpcErrorCode::Validation);
     let registrations = ipc_registration::registered_source_commands();
     assert!(registrations.len() >= MINIMUM_COMMAND_POPULATION);
     let unique: BTreeSet<_> = registrations.iter().collect();

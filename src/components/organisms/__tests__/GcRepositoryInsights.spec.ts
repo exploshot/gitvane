@@ -100,6 +100,76 @@ describe('repository insights', () => {
     expect(commands.getRepositoryActivity).not.toHaveBeenCalled()
   })
 
+  it('preserves a typed status failure instead of reporting repository loss', async () => {
+    commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'validation', message: 'Invalid index request',
+    } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="insights.failure"]').text()).toContain('validation: Invalid index request')
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
+    expect(commands.getRepositoryActivity).not.toHaveBeenCalled()
+  })
+
+  it('preserves a typed activity failure instead of reporting repository loss', async () => {
+    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'validation', message: 'Invalid date range',
+    } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="insights.failure"]').text()).toContain('validation: Invalid date range')
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
+  })
+
+  it('preserves a typed progress failure instead of reporting repository loss', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'ok', data: { state: 'building' } })
+    commands.getCommitIndexProgress.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'validation', message: 'Invalid history token',
+    } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(INSIGHTS_POLL_MS)
+    await flushPromises()
+    expect(wrapper.find('[data-ui="insights.failure"]').text()).toContain('validation: Invalid history token')
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
+    expect(commands.getCommitIndexProgress).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops an older progress failure after a newer activity query completes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'ok', data: { state: 'building' } })
+    let resolveProgress: (value: unknown) => void = () => {}
+    commands.getCommitIndexProgress.mockReturnValueOnce(new Promise(resolve => { resolveProgress = resolve }))
+    const wrapper = mountInsights()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(INSIGHTS_POLL_MS)
+    await wrapper.get('[data-ui="insights.from"]').setValue(String(today))
+    await flushPromises()
+    resolveProgress({ status: 'error', error: { code: 'validation', message: 'Old progress failed' } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
+    expect(wrapper.findAll('section[aria-label="Contribution calendar"] button:not(:disabled)').length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('drops an older index status after another repository becomes ready', async () => {
+    let resolveOld: (value: unknown) => void = () => {}
+    commands.getCommitIndexStatus.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+    commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      snapshot: 'snapshot', indexedCount: 1, isComplete: true, totalCount: 1,
+    } })
+    const wrapper = mountInsights('/older')
+    await wrapper.setProps({ repoPath: '/newer' })
+    await flushPromises()
+    resolveOld({ status: 'error', error: { code: 'validation', message: 'Old repository failed' } })
+    await flushPromises()
+    expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(false)
+    expect(wrapper.findAll('section[aria-label="Contribution calendar"] button:not(:disabled)').length).toBeGreaterThanOrEqual(1)
+  })
+
   it('brushes every chart and opens matching commits from the calendar', async () => {
     const wrapper = mountInsights()
     await flushPromises()

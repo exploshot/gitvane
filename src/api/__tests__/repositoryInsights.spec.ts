@@ -15,8 +15,20 @@ describe('repository PR insights IPC', () => {
 
   it('passes through repository scoped insights', async () => {
     const state = { kind: 'available', insights: { providerRepositoryId: 'repository-1' } }
-    mockCommands.getRepositoryPrInsights.mockResolvedValueOnce(state)
+    mockCommands.getRepositoryPrInsights.mockResolvedValueOnce({ status: 'ok', data: state })
     await expect(getRepositoryPrInsights('/repo')).resolves.toEqual(state)
     expect(mockCommands.getRepositoryPrInsights).toHaveBeenCalledWith('/repo')
+  })
+
+  it('preserves a typed IPC failure instead of reporting session loss', async () => {
+    const failure = { code: 'validation', message: 'Invalid repository path' }
+    mockCommands.getRepositoryPrInsights.mockResolvedValueOnce({ status: 'error', error: failure })
+    await expect(getRepositoryPrInsights('/repo')).rejects.toMatchObject({ ipcError: failure })
+  })
+
+  it('preserves a rejected typed IPC failure', async () => {
+    const failure = { code: 'validation', message: 'Invalid repository path' }
+    mockCommands.getRepositoryPrInsights.mockRejectedValueOnce(failure)
+    await expect(getRepositoryPrInsights('/repo')).rejects.toBe(failure)
   })
 })

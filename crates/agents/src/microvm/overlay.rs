@@ -1,5 +1,9 @@
+#[cfg(target_os = "macos")]
+use std::ffi::CStr;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
+#[cfg(target_os = "macos")]
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
@@ -48,6 +52,27 @@ impl ScratchRoot {
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
+
+    pub fn device(&self) -> Result<u64> {
+        Ok(self.directory.metadata().map_err(|_| failed(MicroVmStage::Preflight))?.dev())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn mounted_device(&self) -> Result<String> {
+        let mut stats = std::mem::MaybeUninit::<libc::statfs>::uninit();
+        if unsafe { libc::fstatfs(self.directory.as_raw_fd(), stats.as_mut_ptr()) } != 0 {
+            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree));
+        }
+        let stats = unsafe { stats.assume_init() };
+        let bytes = stats.f_mntfromname.map(|byte| byte as u8);
+        let device = CStr::from_bytes_until_nul(&bytes)
+            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))?;
+        device
+            .to_str()
+            .map(str::to_owned)
+            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))
+    }
+
     pub fn new(path: PathBuf) -> Result<Self> {
         let directory = open_directory(&path, MicroVmStage::Preflight)?;
         let metadata = directory.metadata().map_err(|_| failed(MicroVmStage::Preflight))?;

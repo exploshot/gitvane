@@ -5,6 +5,7 @@ import { nextTick, reactive } from 'vue'
 
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
 import { getOwnershipGaps } from '@/api/ownershipGaps'
+import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
@@ -97,7 +98,10 @@ function densityButton(wrapper: ReturnType<typeof panel>, density: ReviewDensity
   return match
 }
 
-beforeEach(() => setActivePinia(createPinia()))
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.mocked(getOwnershipGaps).mockReset().mockResolvedValue({ state: 'unavailable', reason: 'unavailable' })
+})
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('GcReviewAnalysisPanel', () => {
@@ -118,6 +122,74 @@ describe('GcReviewAnalysisPanel', () => {
     await nextTick()
     expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
     expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(true)
+  })
+
+  it('shows ownership as unavailable when the watched repository disappears without changing its path', async () => {
+    const repository = useRepositoryStore()
+    repository.registerTab('ownership-review')
+    repository.$patch({ repoPath: '/repository', loadState: 'ready' })
+    vi.mocked(getOwnershipGaps).mockResolvedValueOnce({
+      state: 'available', since: 0, codeownersPath: 'CODEOWNERS',
+      files: [{ path: 'src/request.ts', commitCount: 3, insertions: 19, deletions: 7 }],
+      directories: [{ path: 'src/', uncoveredHotspotFiles: 1 }],
+    })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repository',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(true)
+
+    repository.$patch({ refreshState: 'error', refreshError: {
+      code: 'repository_path_unavailable', message: 'The repository directory is missing.',
+    } })
+    await nextTick()
+    expect(repository.repoPath).toBe('/repository')
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+  })
+
+  it('reloads ownership coverage after a CODEOWNERS watch revision at the same path', async () => {
+    const repository = useRepositoryStore()
+    repository.registerTab('ownership-review')
+    repository.$patch({ repoPath: '/repository', loadState: 'ready' })
+    repository.registerTab('other-review')
+    repository.activateTab('other-review')
+    const watched = repository.resolveTab('ownership-review')
+    if (watched === null) throw new Error('Expected the linked repository tab to resolve')
+    vi.mocked(getOwnershipGaps)
+      .mockResolvedValueOnce({
+        state: 'available', since: 0, codeownersPath: 'CODEOWNERS',
+        files: [{ path: 'src/request.ts', commitCount: 3, insertions: 19, deletions: 7 }],
+        directories: [{ path: 'src/', uncoveredHotspotFiles: 1 }],
+      })
+      .mockResolvedValueOnce({
+        state: 'available', since: 0, codeownersPath: '.github/CODEOWNERS',
+        files: [{ path: 'src/review.ts', commitCount: 2, insertions: 8, deletions: 1 }],
+        directories: [{ path: 'src/', uncoveredHotspotFiles: 1 }],
+      })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repository',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-owners').text()).toContain('src/request.ts')
+
+    watched.state.refreshRevision += 1
+    await flushPromises()
+    expect(watched.state.repoPath).toBe('/repository')
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.review-analysis-owners').text()).toContain('src/review.ts')
+    expect(wrapper.find('.review-analysis-owners').text()).not.toContain('src/request.ts')
+  })
+
+  it('shows typed unavailable when the ownership read rejects', async () => {
+    vi.mocked(getOwnershipGaps).mockRejectedValueOnce(new Error('session closed'))
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repository',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
   })
 
   it('badges a changed hotspot with commit and line counts', async () => {

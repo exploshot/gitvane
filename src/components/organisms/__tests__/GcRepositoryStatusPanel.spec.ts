@@ -10,6 +10,7 @@ import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { workingTreeRowKey } from '@/composables/useWorkingTreeRows'
 import { STAGING_COPY } from '@/constants/staging'
+import { REVIEW_HOTSPOT_INDEX_POLL_MS } from '@/constants/reviewAnalysis'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS, STATUS_CODE_LETTERS } from '@/constants/repositoryStatus'
@@ -74,6 +75,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -104,12 +106,17 @@ describe('GcRepositoryStatusPanel', () => {
   })
 
   it('keeps transient ownership indexing out of inline repository notes', async () => {
+    vi.useFakeTimers()
     vi.mocked(getOwnershipGaps).mockResolvedValueOnce({ state: 'indexBuilding' })
     const { store, wrapper } = mountPanel()
     store.$patch({ repoPath: REPO_PATH, status: emptyStatus, loadState: 'ready' })
-    await flushPromises()
+    await nextTick()
+    await nextTick()
     expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
     expect(wrapper.find('.review-analysis-owners-unavailable').exists()).toBe(false)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
   })
 
   it.each([

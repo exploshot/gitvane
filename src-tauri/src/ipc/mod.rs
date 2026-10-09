@@ -1212,6 +1212,28 @@ pub async fn preview_destructive_operation(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn inspect_context_target(
+    repo_path: String,
+    commit_oid: String,
+    branch_name: Option<String>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<shared_types::ContextTargetState, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::ContextTarget { commit_oid, branch_name },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_context_target()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn create_branch(
     repo_path: String,
     request: BranchCreateRequest,

@@ -2,7 +2,9 @@ use shared_types::StashListing;
 use shared_types::SubtreeListing;
 use shared_types::history_purge::PurgeManifest;
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
-use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
+use shared_types::{
+    CommitIdentity, ContextTargetState, DestructiveOperation, OperationConsequence,
+};
 use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
 use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing};
 use shared_types::{
@@ -133,6 +135,10 @@ pub enum ReadOperation {
     DestructivePreview {
         operation: DestructiveOperation,
     },
+    ContextTarget {
+        commit_oid: String,
+        branch_name: Option<String>,
+    },
 
     CommitGraph {
         seed_filter: Option<GraphSeedFilter>,
@@ -246,6 +252,7 @@ pub enum ReadResult {
 
     CommitIdentity(Option<CommitIdentity>),
     DestructivePreview(OperationConsequence),
+    ContextTarget(ContextTargetState),
 
     CommitGraph(Arc<Vec<CommitNode>>),
     Branches(Vec<BranchRef>),
@@ -312,6 +319,7 @@ impl ReadOperation {
             Self::StashShowPatch { .. } => "stash_show_patch",
             Self::CommitIdentity { .. } => "get_commit_identity",
             Self::DestructivePreview { .. } => "preview_destructive_operation",
+            Self::ContextTarget { .. } => "inspect_context_target",
             Self::CommitGraph { .. } => "get_commit_graph",
             Self::Branches { .. } => "list_branches",
             Self::BranchHygiene { .. } => "classify_branch_hygiene",
@@ -374,6 +382,7 @@ impl ReadOperation {
             Self::CommitPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
+            Self::ContextTarget { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::HeavyRead,
             Self::Branches { .. } => GitOperationKind::Read,
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
@@ -432,6 +441,7 @@ impl ReadResult {
         into_create_patch_from_commit => CommitPatch: String,
         into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
         into_preview_destructive_operation => DestructivePreview: OperationConsequence,
+        into_context_target => ContextTarget: ContextTargetState,
         into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
         into_branches => Branches: Vec<BranchRef>,
         into_branch_hygiene => BranchHygiene: shared_types::BranchHygieneReport,
@@ -504,6 +514,7 @@ impl ReadResult {
                 | (Self::CommitPatch(_), ReadOperation::CommitPatch { .. })
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
+                | (Self::ContextTarget(_), ReadOperation::ContextTarget { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
                 | (Self::Branches(_), ReadOperation::Branches { .. })
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
@@ -922,6 +933,10 @@ fn dispatch_read(
         ReadOperation::DestructivePreview { operation } => {
             git_engine::preview_destructive_operation(path, &operation)
                 .map(ReadResult::DestructivePreview)
+        }
+        ReadOperation::ContextTarget { commit_oid, branch_name } => {
+            git_engine::inspect_context_target(path, &commit_oid, branch_name.as_deref())
+                .map(ReadResult::ContextTarget)
         }
 
         ReadOperation::CommitGraph { seed_filter } => {

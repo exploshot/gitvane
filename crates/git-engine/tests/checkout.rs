@@ -6,7 +6,7 @@ use common::bare_remote::{
     BareRemoteFixture, DIRTY_CONTENT, FETCH_REFSPEC, INITIAL_CONTENT, MAIN_BRANCH, ORIGIN,
     REMOTE_CONTENT, TRACKED_FILE,
 };
-use git_engine::{checkout_branch, create_branch, delete_branch};
+use git_engine::{checkout_branch, create_branch, delete_branch, inspect_context_target};
 use git2::{BranchType, Oid};
 use shared_errors::{Error, ErrorClass};
 use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutRequest};
@@ -14,6 +14,7 @@ use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutRequest};
 const TOPIC: &str = "topic";
 const TOPIC_REF: &str = "refs/heads/topic";
 const TOPIC_TRACKING: &str = "refs/remotes/origin/topic";
+const RESERVED_BRANCH: &str = "reserved";
 const OTHER_FILE: &str = "unrelated.txt";
 #[cfg(unix)]
 const SECONDARY_BRANCH: &str = "secondary";
@@ -49,7 +50,85 @@ fn checkout(
 }
 
 fn delete(fixture: &BareRemoteFixture, name: &str, force: bool) -> Result<(), Error> {
-    delete_branch(repo_path(fixture), &BranchDeleteRequest { branch_name: name.into(), force })
+    delete_branch(
+        repo_path(fixture),
+        &BranchDeleteRequest { branch_name: name.into(), force, expected_tip_oid: None },
+    )
+}
+
+fn delete_at_tip(
+    fixture: &BareRemoteFixture,
+    name: &str,
+    force: bool,
+    expected_tip_oid: &Oid,
+) -> Result<(), Error> {
+    delete_branch(
+        repo_path(fixture),
+        &BranchDeleteRequest {
+            branch_name: name.into(),
+            force,
+            expected_tip_oid: Some(expected_tip_oid.to_string()),
+        },
+    )
+}
+
+#[test]
+fn context_target_reports_merge_reachability_and_refuses_a_stale_branch_tip() {
+    let fixture = BareRemoteFixture::new("context-target");
+    let initial = fixture.local.head().unwrap().target().unwrap();
+    create(&fixture, "merged", &initial.to_string()).unwrap();
+    let topic = remote_topic(&fixture);
+    let unmerged =
+        inspect_context_target(repo_path(&fixture), &topic.to_string(), Some(TOPIC)).unwrap();
+    assert_eq!(unmerged.branch_merged, Some(false));
+    assert_eq!(unmerged.branch_checked_out, Some(false));
+    assert!(!unmerged.rewrite_reachable);
+    assert!(unmerged.has_parent);
+    assert!(!unmerged.has_older_neighbor);
+    let merged =
+        inspect_context_target(repo_path(&fixture), &initial.to_string(), Some("merged")).unwrap();
+    assert_eq!(merged.branch_merged, Some(true));
+    assert!(merged.rewrite_reachable);
+    assert!(!merged.has_parent);
+    assert!(
+        inspect_context_target(repo_path(&fixture), &initial.to_string(), Some(TOPIC)).is_err()
+    );
+    checkout(&fixture, TOPIC).unwrap();
+    let current =
+        inspect_context_target(repo_path(&fixture), &topic.to_string(), Some(TOPIC)).unwrap();
+    assert_eq!(current.branch_merged, Some(true));
+    assert_eq!(current.branch_checked_out, Some(true));
+    assert!(current.rewrite_reachable);
+    assert!(!current.interactive_rebase_range);
+    let root_range =
+        inspect_context_target(repo_path(&fixture), &initial.to_string(), None).unwrap();
+    assert!(root_range.interactive_rebase_range);
+    assert!(!root_range.replay_blocked);
+}
+
+#[test]
+fn context_target_reports_merge_commits_in_the_interactive_replay_range() {
+    let fixture = BareRemoteFixture::new("context-target-merge-range");
+    let initial = fixture.local.head().unwrap().peel_to_commit().unwrap();
+    let topic_oid = remote_topic(&fixture);
+    let topic = fixture.local.find_commit(topic_oid).unwrap();
+    let signature = git2::Signature::now("GitVane", "gitvane@example.com").unwrap();
+    let tree = topic.tree().unwrap();
+    fixture
+        .local
+        .commit(
+            Some(&format!("refs/heads/{MAIN_BRANCH}")),
+            &signature,
+            &signature,
+            "merge topic",
+            &tree,
+            &[&initial, &topic],
+        )
+        .unwrap();
+    let state =
+        inspect_context_target(repo_path(&fixture), &initial.id().to_string(), None).unwrap();
+    assert!(state.interactive_rebase_range);
+    assert!(state.replay_blocked);
 }
 
 fn remote_topic(fixture: &BareRemoteFixture) -> Oid {
@@ -241,11 +320,124 @@ fn delete_unmerged_branch_requires_explicit_opt_in() {
         fixture.local.find_branch(TOPIC, BranchType::Local).unwrap().get().target(),
         Some(oid)
     );
-    delete(&fixture, TOPIC, true).unwrap();
+    delete_at_tip(&fixture, TOPIC, true, &oid).unwrap();
     assert_eq!(
         fixture.local.find_branch(TOPIC, BranchType::Local).err().unwrap().code(),
         git2::ErrorCode::NotFound
     );
+}
+
+#[test]
+fn delete_refuses_a_branch_that_advanced_after_confirmation() {
+    let fixture = BareRemoteFixture::new("branch-delete-stale-tip");
+    let observed_tip = remote_topic(&fixture);
+    let moved_tip = fixture.local.head().unwrap().target().unwrap();
+    fixture
+        .local
+        .find_reference(TOPIC_REF)
+        .unwrap()
+        .set_target(moved_tip, "branch advanced")
+        .unwrap();
+    let error = delete_at_tip(&fixture, TOPIC, true, &observed_tip).unwrap_err();
+    assert!(matches!(error, Error::BranchMutationRefused { branch_name, detail }
+        if branch_name == TOPIC && detail.contains("tip changed")));
+    assert_eq!(
+        fixture.local.find_branch(TOPIC, BranchType::Local).unwrap().get().target(),
+        Some(moved_tip)
+    );
+}
+
+#[test]
+fn delete_at_tip_refuses_unavailable_worktree_without_removing_branch() {
+    let fixture = BareRemoteFixture::new("branch-delete-unavailable-worktree");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    create(&fixture, RESERVED_BRANCH, MAIN_BRANCH).unwrap();
+    let tip = fixture.local.find_branch(TOPIC, BranchType::Local).unwrap().get().target().unwrap();
+    let linked = git_engine::add_worktree(
+        repo_path(&fixture),
+        RESERVED_BRANCH,
+        RESERVED_BRANCH,
+        RESERVED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&linked.worktree.path).unwrap();
+
+    let error = delete_at_tip(&fixture, TOPIC, true, &tip).unwrap_err();
+
+    assert!(matches!(
+        error,
+        Error::Git { operation: "delete_branch", detail }
+            if detail.contains("worktree reservation state could not be verified")
+                && detail.contains("Missing")
+    ));
+    assert_eq!(
+        fixture.local.find_branch(TOPIC, BranchType::Local).unwrap().get().target(),
+        Some(tip)
+    );
+}
+
+#[test]
+fn delete_at_tip_removes_branch_configuration() {
+    let fixture = BareRemoteFixture::new("branch-delete-config-cleanup");
+    let oid = remote_topic(&fixture);
+    let mut branch = fixture.local.find_branch(TOPIC, BranchType::Local).unwrap();
+    branch.set_upstream(Some(TOPIC_TRACKING)).unwrap();
+
+    delete_at_tip(&fixture, TOPIC, true, &oid).unwrap();
+
+    let config = fixture.local.config().unwrap();
+    assert!(config.get_entry("branch.topic.remote").is_err());
+    assert!(config.get_entry("branch.topic.merge").is_err());
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let recreated = fixture.local.find_branch(TOPIC, BranchType::Local).unwrap();
+    assert!(recreated.upstream().is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn delete_at_tip_waits_for_checkout_reservation_and_rechecks_head() {
+    use rustix::fs::{FlockOperation, flock};
+    use std::sync::mpsc;
+
+    let fixture = BareRemoteFixture::new("branch-delete-concurrent-checkout");
+    let oid = remote_topic(&fixture);
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(fixture.local.path().join(RESERVATION_LOCK_FILE))
+        .unwrap();
+    flock(&lock, FlockOperation::LockExclusive).unwrap();
+
+    let path = repo_path(&fixture).to_owned();
+    let (sender, receiver) = mpsc::channel();
+    let deletion = std::thread::spawn(move || {
+        sender
+            .send(git_engine::delete_branch(
+                &path,
+                &BranchDeleteRequest {
+                    branch_name: TOPIC.into(),
+                    force: true,
+                    expected_tip_oid: Some(oid.to_string()),
+                },
+            ))
+            .unwrap();
+    });
+
+    let blocked = matches!(receiver.recv_timeout(LOCK_WAIT), Err(mpsc::RecvTimeoutError::Timeout));
+    fixture.local.set_head(TOPIC_REF).unwrap();
+    drop(lock);
+
+    let result = receiver.recv_timeout(CHECKOUT_WAIT).unwrap();
+    deletion.join().unwrap();
+    assert!(blocked);
+    assert!(
+        matches!(result, Err(Error::BranchMutationRefused { branch_name, .. }) if branch_name == TOPIC)
+    );
+    assert_eq!(fixture.local.head().unwrap().name().unwrap(), TOPIC_REF);
+    assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
 }
 
 #[test]

@@ -114,6 +114,7 @@ impl ReadOperation {
             | Self::CommitIdentity { .. }
             | Self::CommitPatch { .. }
             | Self::DestructivePreview { .. }
+            | Self::ContextTarget { .. }
             | Self::CommitGraph { .. }
             | Self::Branches { .. }
             | Self::Tags { .. }

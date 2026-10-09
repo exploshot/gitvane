@@ -243,6 +243,10 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             base_sha: commit_sha.clone(),
             head_sha: commit_sha.clone(),
         },
+        ReadOperation::ContextTarget {
+            commit_oid: commit_sha.clone(),
+            branch_name: Some("main".into()),
+        },
         ReadOperation::Status {},
         ReadOperation::WorktreeStates { paths: vec![path.to_str().unwrap().to_owned()] },
         ReadOperation::ChangeToken {},
@@ -335,6 +339,15 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             }
             ReadResult::ConfiguredPullPolicy(policy) => {
                 assert_eq!(policy, Some(shared_types::PullPolicy::Rebase));
+            }
+            ReadResult::ContextTarget(state) => {
+                assert!(state.rewrite_reachable);
+                assert!(!state.interactive_rebase_range);
+                assert!(!state.replay_blocked);
+                assert!(!state.has_parent);
+                assert!(!state.has_older_neighbor);
+                assert_eq!(state.branch_merged, Some(true));
+                assert_eq!(state.branch_checked_out, Some(true));
             }
             ReadResult::StashShowConfig(config) => {
                 assert!(config.stat);

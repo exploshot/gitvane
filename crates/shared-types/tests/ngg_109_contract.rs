@@ -588,8 +588,8 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     );
     check!(
         BranchDeleteRequest,
-        BranchDeleteRequest { branch_name: "topic".into(), force: false },
-        ["branchName", "force"]
+        BranchDeleteRequest { branch_name: "topic".into(), force: false, expected_tip_oid: None },
+        ["branchName", "expectedTipOid", "force"]
     );
     check!(
         DiffFileSummary,
@@ -1044,7 +1044,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     );
     check_input!(
         BranchDeleteRequest,
-        BranchDeleteRequest { branch_name: "topic".into(), force: false }
+        BranchDeleteRequest { branch_name: "topic".into(), force: false, expected_tip_oid: None }
     );
     check_input!(
         DiffContextRequest,

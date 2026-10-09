@@ -834,6 +834,19 @@ pub struct BranchDeleteRequest {
     pub branch_name: String,
     #[serde(default)]
     pub force: bool,
+    pub expected_tip_oid: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextTargetState {
+    pub rewrite_reachable: bool,
+    pub interactive_rebase_range: bool,
+    pub replay_blocked: bool,
+    pub has_parent: bool,
+    pub has_older_neighbor: bool,
+    pub branch_merged: Option<bool>,
+    pub branch_checked_out: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type)]

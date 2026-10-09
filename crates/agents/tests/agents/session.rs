@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::fs;
 use std::future::Future;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -391,6 +391,7 @@ fn contained_backend(
 fn clean_contained_report() -> TeardownReport {
     TeardownReport {
         session_id: session_id(),
+        scratch_used_bytes: None,
         guest_stopped: true,
         sidecars_reaped: true,
         mounts_released: true,
@@ -2735,6 +2736,34 @@ async fn teardown_residue_is_durable_and_never_clean() {
     assert!(Path::new(&scratch_path).is_file());
     assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
     assert!(Path::new(&scratch_path).is_file());
+}
+
+#[tokio::test]
+async fn stopped_session_reports_guest_scratch_usage() {
+    const SUPERBLOCK_OFFSET: u64 = 1024;
+    const BLOCK_COUNT_OFFSET: u64 = 4;
+    const FREE_COUNT_OFFSET: u64 = 12;
+    const BLOCK_SIZE_OFFSET: u64 = 24;
+    const MAGIC_OFFSET: u64 = 56;
+    const BLOCKS: u32 = 4;
+    const FREE_BLOCKS: u32 = 2;
+    const EXPECTED_USED_BYTES: u64 = 2048;
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let scratch_path = fixture.records.lock().expect("records")[0].scratch_path.clone();
+    let mut disk = fs::OpenOptions::new().write(true).open(scratch_path).expect("scratch disk");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + BLOCK_COUNT_OFFSET)).expect("blocks");
+    disk.write_all(&BLOCKS.to_le_bytes()).expect("blocks");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free blocks");
+    disk.write_all(&FREE_BLOCKS.to_le_bytes()).expect("free blocks");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + BLOCK_SIZE_OFFSET)).expect("block size");
+    disk.write_all(&0_u32.to_le_bytes()).expect("block size");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + MAGIC_OFFSET)).expect("magic");
+    disk.write_all(&[0x53, 0xef]).expect("magic");
+    assert_eq!(session.scratch_used_bytes().expect("live usage"), EXPECTED_USED_BYTES);
+    let report = session.stop(STOP_GRACE).await.expect("stop");
+    assert_eq!(report.scratch_used_bytes, Some(EXPECTED_USED_BYTES));
 }
 
 #[tokio::test]

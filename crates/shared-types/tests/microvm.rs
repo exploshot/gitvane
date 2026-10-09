@@ -76,8 +76,14 @@ fn session_description_round_trip_validates_wire_fields() {
     assert_eq!(session.state, MicroVmState::Preparing);
     assert_eq!(session.isolation(), IsolationClass::MicroVm);
     assert_eq!(session.guest_manifest_sha256(), DIGEST);
+    assert_eq!(session.scratch_used_bytes, None);
     let wire = serde_json::to_value(&session).unwrap();
+    assert!(wire["scratchUsedBytes"].is_null());
     assert_eq!(serde_json::from_value::<SessionDescription>(wire.clone()).unwrap(), session);
+    let measured = session.clone().with_scratch_used_bytes(Some(TRUNCATED_BYTES));
+    let measured_wire = serde_json::to_value(&measured).unwrap();
+    assert_eq!(measured_wire["scratchUsedBytes"], TRUNCATED_BYTES);
+    assert_eq!(serde_json::from_value::<SessionDescription>(measured_wire).unwrap(), measured);
     let malformed_fields = [
         ("isolation", json!("directProcess")),
         ("architecture", json!("arm64")),
@@ -125,6 +131,7 @@ fn event_and_teardown_round_trip_preserve_binary_bytes() {
     .unwrap();
     let report = TeardownReport {
         session_id: session.session_id,
+        scratch_used_bytes: Some(TRUNCATED_BYTES),
         guest_stopped: true,
         sidecars_reaped: true,
         mounts_released: true,
@@ -135,6 +142,7 @@ fn event_and_teardown_round_trip_preserve_binary_bytes() {
         }],
     };
     let wire = serde_json::to_value(&report).unwrap();
+    assert_eq!(wire["scratchUsedBytes"], TRUNCATED_BYTES);
     assert_eq!(wire["residue"][0]["kind"], "mount");
     assert_eq!(wire["residue"][0]["identifier"], "mount-1");
     assert_eq!(serde_json::from_value::<TeardownReport>(wire).unwrap(), report);

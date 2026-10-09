@@ -179,6 +179,7 @@ impl DbMicroVmSession {
             "isolation": decode::<IsolationClass>(self.isolation_class)?,
             "architecture": decode::<GuestArchitecture>(self.architecture)?,
             "state": decode::<MicroVmState>(self.state)?,
+            "scratchUsedBytes": null,
             "guestManifestSha256": self.guest_digest,
         }))
         .map_err(|_| persistence())?;
@@ -226,17 +227,17 @@ fn residue_for(connection: &mut SqliteConnection, id: &str) -> Result<Vec<Teardo
 pub struct MicroVmRepository;
 
 impl MicroVmRepository {
-    pub fn get_session_for_run(
+    pub fn get_record_for_run(
         connection: &mut SqliteConnection,
         run_id: AgentRunId,
-    ) -> Result<Option<SessionDescription>> {
+    ) -> Result<Option<MicroVmRecord>> {
         let row: Option<DbMicroVmSession> = microvm_sessions::table
             .filter(microvm_sessions::run_id.eq(run_id.to_hex()))
             .order((microvm_sessions::updated_at_ms.desc(), microvm_sessions::session_id.desc()))
             .first(connection)
             .optional()
             .map_err(sql_err(GET_RUN_SESSION_OPERATION, MICROVM_SESSIONS_TABLE))?;
-        row.map(|record| record.into_record(Vec::new()).map(|record| record.session)).transpose()
+        row.map(|record| record.into_record(Vec::new())).transpose()
     }
 
     pub fn record_microvm_preparing(
@@ -437,12 +438,11 @@ impl MicroVmRepository {
 }
 
 impl SqlStore {
-    pub async fn get_microvm_session_for_run(
+    pub async fn get_microvm_record_for_run(
         &self,
         run_id: AgentRunId,
-    ) -> Result<Option<SessionDescription>> {
-        self.call(move |connection| MicroVmRepository::get_session_for_run(connection, run_id))
-            .await
+    ) -> Result<Option<MicroVmRecord>> {
+        self.call(move |connection| MicroVmRepository::get_record_for_run(connection, run_id)).await
     }
 
     pub async fn record_microvm_preparing(&self, record: NewMicroVmRecord) -> Result<()> {

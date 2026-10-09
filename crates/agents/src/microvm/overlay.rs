@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -25,6 +25,15 @@ const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const SESSION_MARKER: &str = "gitvane-microvm-scratch-v2";
 const MARKER_NAME: &str = ".owner";
 const SCRATCH_NAME: &str = "scratch.raw";
+const EXT4_SUPERBLOCK_OFFSET: u64 = 1024;
+const EXT4_SUPERBLOCK_BYTES: usize = 1024;
+const EXT4_BLOCK_COUNT_OFFSET: usize = 4;
+const EXT4_FREE_COUNT_OFFSET: usize = 12;
+const EXT4_BLOCK_SHIFT_OFFSET: usize = 24;
+const EXT4_MAGIC_OFFSET: usize = 56;
+const EXT4_MAGIC: [u8; 2] = [0x53, 0xef];
+const EXT4_MAX_BLOCK_SHIFT: u32 = 6;
+const EXT4_BASE_BLOCK_BYTES: u64 = 1024;
 
 #[derive(Clone)]
 pub struct ScratchRoot {
@@ -164,6 +173,10 @@ impl ScratchLayer {
         BlockDevice { file: self.scratch.clone(), read_only: false }
     }
 
+    pub fn used_bytes(&self) -> Result<u64> {
+        used_bytes_file(&self.scratch)
+    }
+
     pub fn discard(self) -> Result<Vec<TeardownResidue>> {
         discard_directory(&self.root, &self.session, Some(self.directory.as_ref()))
     }
@@ -214,6 +227,87 @@ impl ScratchLayer {
         }
         discard_directory(&root, session, None)
     }
+
+    pub fn recorded_used_bytes(session: &MicroVmSessionId, recorded_path: &Path) -> Result<u64> {
+        let parent = recorded_path
+            .parent()
+            .ok_or_else(|| refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree))?;
+        let root_path = parent
+            .parent()
+            .ok_or_else(|| refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree))?;
+        let root = ScratchRoot::new(root_path.to_path_buf())?;
+        if recorded_path != Self::planned_path(&root, session) {
+            return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree));
+        }
+        let directory = File::from(
+            openat(
+                root.directory.as_ref(),
+                session.as_str(),
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|_| failed(MicroVmStage::Reconcile))?,
+        );
+        if !owned_directory(&directory, session) || !directory_matches(&root, session, &directory) {
+            return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree));
+        }
+        let scratch = File::from(
+            openat(
+                &directory,
+                SCRATCH_NAME,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+                Mode::empty(),
+            )
+            .map_err(|_| failed(MicroVmStage::Reconcile))?,
+        );
+        let metadata = scratch.metadata().map_err(|_| failed(MicroVmStage::Reconcile))?;
+        if !metadata.is_file()
+            || metadata.nlink() != 1
+            || metadata.uid() != rustix::process::geteuid().as_raw()
+        {
+            return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree));
+        }
+        used_bytes_file(&scratch)
+    }
+}
+
+fn used_bytes_file(file: &File) -> Result<u64> {
+    let mut superblock = [0_u8; EXT4_SUPERBLOCK_BYTES];
+    file.read_exact_at(&mut superblock, EXT4_SUPERBLOCK_OFFSET)
+        .map_err(|_| failed(MicroVmStage::Stop))?;
+    let capacity = file.metadata().map_err(|_| failed(MicroVmStage::Stop))?.len();
+    ext4_used_bytes(&superblock, capacity)
+}
+
+fn ext4_used_bytes(superblock: &[u8; EXT4_SUPERBLOCK_BYTES], capacity: u64) -> Result<u64> {
+    if superblock[EXT4_MAGIC_OFFSET..EXT4_MAGIC_OFFSET + EXT4_MAGIC.len()] != EXT4_MAGIC {
+        return Err(failed(MicroVmStage::Stop));
+    }
+    let blocks = u32::from_le_bytes(
+        superblock[EXT4_BLOCK_COUNT_OFFSET..EXT4_BLOCK_COUNT_OFFSET + 4]
+            .try_into()
+            .map_err(|_| failed(MicroVmStage::Stop))?,
+    ) as u64;
+    let free = u32::from_le_bytes(
+        superblock[EXT4_FREE_COUNT_OFFSET..EXT4_FREE_COUNT_OFFSET + 4]
+            .try_into()
+            .map_err(|_| failed(MicroVmStage::Stop))?,
+    ) as u64;
+    let shift = u32::from_le_bytes(
+        superblock[EXT4_BLOCK_SHIFT_OFFSET..EXT4_BLOCK_SHIFT_OFFSET + 4]
+            .try_into()
+            .map_err(|_| failed(MicroVmStage::Stop))?,
+    );
+    if shift > EXT4_MAX_BLOCK_SHIFT {
+        return Err(failed(MicroVmStage::Stop));
+    }
+    let block_bytes =
+        EXT4_BASE_BLOCK_BYTES.checked_shl(shift).ok_or_else(|| failed(MicroVmStage::Stop))?;
+    let total = blocks.checked_mul(block_bytes).ok_or_else(|| failed(MicroVmStage::Stop))?;
+    if blocks == 0 || free > blocks || total > capacity {
+        return Err(failed(MicroVmStage::Stop));
+    }
+    (blocks - free).checked_mul(block_bytes).ok_or_else(|| failed(MicroVmStage::Stop))
 }
 
 fn initialize(

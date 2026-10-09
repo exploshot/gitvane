@@ -108,6 +108,7 @@ impl MicroVmBackendHandle for CompletedGuest {
         Box::pin(async move {
             Ok(TeardownReport {
                 session_id,
+                scratch_used_bytes: None,
                 guest_stopped: true,
                 sidecars_reaped: true,
                 mounts_released: true,

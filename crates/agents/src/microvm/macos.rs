@@ -40,7 +40,6 @@ const VSOCK_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const CONSOLE_READER_NAME: &str = "gitvane-vm-console";
 const KERNEL_NAME: &str = "kernel";
 const BASE_DISK_NAME: &str = "base-disk";
-const SCRATCH_DISK_NAME: &str = "scratch-disk";
 
 pub struct VzActor {
     queue: DispatchRetained<DispatchQueue>,
@@ -281,20 +280,17 @@ fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, Vec<Device>)> {
     let stage = MicroVmStage::Artifact;
     let session_id = plan.session_id();
     let directory = tempfile::tempdir().map_err(|_| failure(stage, session_id))?;
-    let (kernel, base, scratch) = plan.artifact_files();
+    let (kernel, base, _) = plan.artifact_files();
     let (kernel_digest, base_digest) = plan.artifact_digests();
     let kernel_path = directory.path().join(KERNEL_NAME);
     let base_path = directory.path().join(BASE_DISK_NAME);
-    let scratch_path = directory.path().join(SCRATCH_DISK_NAME);
-    stage_file(kernel, &kernel_path, Some(kernel_digest), None, session_id)?;
-    stage_file(base, &base_path, Some(base_digest), None, session_id)?;
-    stage_file(scratch, &scratch_path, None, Some(plan.scratch_bytes()), session_id)?;
+    stage_file(kernel, &kernel_path, kernel_digest, session_id)?;
+    stage_file(base, &base_path, base_digest, session_id)?;
     let mut devices = plan.devices().to_vec();
     for device in &mut devices {
         match device {
             Device::Kernel { path } => *path = kernel_path.clone(),
             Device::BaseDisk { path, .. } => *path = base_path.clone(),
-            Device::ScratchDisk { path, .. } => *path = scratch_path.clone(),
             _ => {}
         }
     }
@@ -304,17 +300,13 @@ fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, Vec<Device>)> {
 fn stage_file(
     original: &File,
     target: &Path,
-    digest: Option<[u8; SHA256_BYTES]>,
-    expected_size: Option<u64>,
+    digest: [u8; SHA256_BYTES],
     session_id: &MicroVmSessionId,
 ) -> Result<()> {
-    let stage = if digest.is_some() { MicroVmStage::Artifact } else { MicroVmStage::Mount };
+    let stage = MicroVmStage::Artifact;
     let mut source = original.try_clone().map_err(|_| failure(stage, session_id))?;
     source.seek(SeekFrom::Start(0)).map_err(|_| failure(stage, session_id))?;
-    let size = match expected_size {
-        Some(size) => size,
-        None => source.metadata().map_err(|_| failure(stage, session_id))?.len(),
-    };
+    let size = source.metadata().map_err(|_| failure(stage, session_id))?.len();
     let mut output = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -326,10 +318,8 @@ fn stage_file(
     if copied != size {
         return Err(failure(stage, session_id));
     }
-    if let Some(expected) = digest {
-        output.seek(SeekFrom::Start(0)).map_err(|_| failure(stage, session_id))?;
-        verify_digest(&mut output, expected)?;
-    }
+    output.seek(SeekFrom::Start(0)).map_err(|_| failure(stage, session_id))?;
+    verify_digest(&mut output, digest)?;
     output.flush().map_err(|_| failure(stage, session_id))?;
     Ok(())
 }

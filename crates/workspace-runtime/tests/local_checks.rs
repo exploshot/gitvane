@@ -1591,6 +1591,7 @@ fn session_id() -> MicroVmSessionId {
 fn clean_report() -> TeardownReport {
     TeardownReport {
         session_id: session_id(),
+        scratch_used_bytes: None,
         guest_stopped: true,
         sidecars_reaped: true,
         mounts_released: true,

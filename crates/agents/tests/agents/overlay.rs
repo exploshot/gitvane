@@ -26,6 +26,7 @@ const SCRATCH_BYTES: u64 = 4096;
 const OVER_CEILING_BYTES: u64 = 65 * 1024 * 1024 * 1024;
 const BASE_BYTES: &[u8] = b"small fake ext4 rootfs";
 const STAT_BLOCK_BYTES: u64 = 512;
+const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
 
 fn session(value: &str) -> MicroVmSessionId {
     MicroVmSessionId::try_from(value.to_owned()).expect("session ID")
@@ -185,6 +186,13 @@ fn swapped_root_is_refused_without_touching_replacement() {
     ));
     assert!(!replacement.join(SESSION_A).exists());
     assert!(!moved.join(SESSION_A).exists());
+    assert!(matches!(
+        ScratchLayer::recorded_used_bytes(
+            &session(SESSION_B),
+            &ScratchLayer::planned_path(&root, &session(SESSION_B))
+        ),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. })
+    ));
     ScratchLayer::reclaim_orphans(&root, &[]).expect("reclaim pinned root");
     assert!(!moved.join(SESSION_B).exists());
     assert!(!replacement.join(SESSION_B).exists());
@@ -240,14 +248,16 @@ fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded
     let root = live_guest::external_scratch_root();
     let first =
         live_guest::LiveGuest::start(worktree.path(), &root, "33333333333333333333333333333333");
-    first.command("install");
+    let installed = first.command("install");
+    assert_eq!(installed, b"gitvane_guest_fixture:installed\n");
     let first_scratch = first.scratch_path();
     assert!(first_scratch.is_file());
+    assert!(first.scratch_used_bytes().expect("scratch usage") > 0);
     let first_scratch = first.stop();
     assert!(!first_scratch.exists());
     let second =
         live_guest::LiveGuest::start(worktree.path(), &root, "44444444444444444444444444444444");
-    second.command("check-absent");
+    assert_eq!(second.command("check-absent"), b"gitvane_guest_fixture:absent\n");
     let second_scratch = second.stop();
     assert!(!second_scratch.exists());
     let mut checked = 0;
@@ -256,6 +266,27 @@ fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded
         assert!(!path.parent().expect("layer directory").exists());
     }
     assert!(checked > 0);
+}
+
+#[test]
+#[ignore]
+fn live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file() {
+    let worktree = temp();
+    live_guest::install_fixture(worktree.path());
+    let root = live_guest::external_scratch_root();
+    let guest =
+        live_guest::LiveGuest::start(worktree.path(), &root, "66666666666666666666666666666666");
+    let scratch = guest.scratch_path();
+    let before = fs::metadata(&scratch).expect("scratch allocation");
+    assert_eq!(before.len(), LIVE_SCRATCH_BYTES);
+    assert_eq!(guest.command("fill-quota"), b"scratch-quota:refused\n");
+    let used = guest.scratch_used_bytes().expect("quota usage");
+    assert!(used > 0);
+    assert!(used <= LIVE_SCRATCH_BYTES);
+    let after = fs::metadata(&scratch).expect("bounded scratch allocation");
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after.blocks(), before.blocks());
+    assert!(!guest.stop().parent().expect("layer directory").exists());
 }
 
 #[test]
@@ -291,6 +322,9 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
     let root = ScratchRoot::new(root_path.path().to_path_buf()).expect("isolated root");
     let worktree = temp();
     live_guest::install_fixture(worktree.path());
+    let fixture_before = fs::read(worktree.path().join("guest_filesystem.py")).expect("fixture");
+    let package_before =
+        fs::read(worktree.path().join("gitvane_guest_fixture.py")).expect("package");
     let ready = worktree.path().join("ready");
     let mut child = Command::new(std::env::current_exe().expect("test executable"))
         .arg("killed_native_guest_reconciles_layer_and_inventories_files")
@@ -367,4 +401,49 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
     assert!(!scratch.exists());
     let after = fs::read_dir(root_path.path()).expect("remaining layer inventory").count();
     assert_eq!(after, 0);
+    assert_eq!(
+        fs::read(worktree.path().join("guest_filesystem.py")).expect("fixture"),
+        fixture_before
+    );
+    assert_eq!(
+        fs::read(worktree.path().join("gitvane_guest_fixture.py")).expect("package"),
+        package_before
+    );
+    assert!(!worktree.path().join("site-packages").exists());
+}
+
+#[test]
+fn scratch_usage_reads_ext4_blocks_and_rejects_invalid_counts() {
+    let temp = temp();
+    let root = root(&temp.path().join("scratch"));
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
+    let mut disk = layer.scratch_device().file().try_clone().expect("disk");
+    use std::io::{Seek, SeekFrom};
+    const SUPERBLOCK_OFFSET: u64 = 1024;
+    const BLOCK_COUNT_OFFSET: u64 = 4;
+    const FREE_COUNT_OFFSET: u64 = 12;
+    const BLOCK_SIZE_OFFSET: u64 = 24;
+    const MAGIC_OFFSET: u64 = 56;
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + BLOCK_COUNT_OFFSET)).expect("blocks");
+    disk.write_all(&4_u32.to_le_bytes()).expect("blocks");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free");
+    disk.write_all(&3_u32.to_le_bytes()).expect("free");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + BLOCK_SIZE_OFFSET)).expect("block size");
+    disk.write_all(&0_u32.to_le_bytes()).expect("block size");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + MAGIC_OFFSET)).expect("magic");
+    disk.write_all(&[0x53, 0xef]).expect("magic");
+    assert_eq!(layer.used_bytes().expect("initial usage"), 1024);
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free");
+    disk.write_all(&2_u32.to_le_bytes()).expect("free");
+    assert_eq!(layer.used_bytes().expect("grown usage"), 2048);
+    assert_eq!(
+        ScratchLayer::recorded_used_bytes(&session(SESSION_A), &layer.scratch_path())
+            .expect("recorded usage"),
+        2048
+    );
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free");
+    disk.write_all(&5_u32.to_le_bytes()).expect("invalid free");
+    assert!(layer.used_bytes().is_err());
+    assert!(layer.discard().expect("discard").is_empty());
 }

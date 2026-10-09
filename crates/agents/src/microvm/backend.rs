@@ -129,8 +129,6 @@ pub struct DevicePlan {
     kernel_sha256: [u8; SHA256_BYTES],
     #[cfg(target_os = "macos")]
     base_disk_sha256: [u8; SHA256_BYTES],
-    #[cfg(target_os = "macos")]
-    scratch_bytes: u64,
 }
 
 impl DevicePlan {
@@ -211,8 +209,6 @@ impl DevicePlan {
             kernel_sha256: spec.kernel_sha256,
             #[cfg(target_os = "macos")]
             base_disk_sha256: spec.base_disk_sha256,
-            #[cfg(target_os = "macos")]
-            scratch_bytes: spec.scratch_bytes,
         })
     }
 
@@ -237,10 +233,6 @@ impl DevicePlan {
     #[cfg(target_os = "macos")]
     pub(crate) fn artifact_digests(&self) -> ([u8; SHA256_BYTES], [u8; SHA256_BYTES]) {
         (self.kernel_sha256, self.base_disk_sha256)
-    }
-    #[cfg(target_os = "macos")]
-    pub(crate) fn scratch_bytes(&self) -> u64 {
-        self.scratch_bytes
     }
 }
 

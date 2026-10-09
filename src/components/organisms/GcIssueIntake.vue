@@ -14,11 +14,11 @@ import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProv
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { issueWorkBranchName, parseBranchIssueReferences, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences'
 import {
-  classifyIssueIntakeError,
   isUnavailableRemoteSessionError,
   isUnavailableRepositoryError,
   trackerFailureDetail,
 } from '@/composables/issueErrors'
+import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { ISSUE_OPEN_IN_PROVIDER_SHORTCUT, ISSUE_START_WORK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
@@ -485,7 +485,7 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
       () => commands.listProviderIssues(target, pageCursor, requestedState),
       {
         outcome: response => owner !== generation || requestId !== providerRequest || path !== props.repoPath
-          || response.status === 'error' && classifyIssueIntakeError(response.error) === 'unavailable' ? TASK_ABANDONED
+          || response.status === 'error' && classifyProviderRepositoryError(response.error) === 'unavailable' ? TASK_ABANDONED
           : response.status === 'error' ? taskFailed(copy.loadFailed) : TASK_SETTLED,
         retry: { available: () => path === props.repoPath && repository === target && cursor.value === sourceCursor && issueState.value === requestedState,
           run: () => { void loadPage(pageCursor, generation, navigation) } },
@@ -493,7 +493,7 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
     )
     if (owner !== generation || requestId !== providerRequest || path !== props.repoPath) return
     if (result.status === 'error') {
-      if (classifyIssueIntakeError(result.error) === 'unavailable') { unavailableRepository(); return }
+      if (classifyProviderRepositoryError(result.error) === 'unavailable') { unavailableRepository(); return }
       loadError.value = copy.loadFailed
       nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
       scheduleSync()
@@ -512,7 +512,7 @@ async function loadPage(pageCursor: string | null, owner = generation, navigatio
     toasts.remove(`repository-issues:${path}`)
   } catch (error) {
     if (owner === generation && requestId === providerRequest && path === props.repoPath) {
-      if (classifyIssueIntakeError(error) === 'unavailable') { unavailableRepository(); return }
+      if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(); return }
       loadError.value = copy.loadFailed
       nextSyncAt = Math.max(nextSyncAt, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
       scheduleSync()
@@ -577,7 +577,7 @@ async function resolve(path: string | null): Promise<void> {
     )
     if (owner !== generation) return
     if (mapped.status === 'error') {
-      if (classifyIssueIntakeError(mapped.error) === 'unavailable') { unavailableRepository(); return }
+      if (classifyProviderRepositoryError(mapped.error) === 'unavailable') { unavailableRepository(); return }
       state.value = { kind: 'error', message: copy.loadFailed }
       failure(path)
       providerListReady.value = true
@@ -593,7 +593,7 @@ async function resolve(path: string | null): Promise<void> {
     if (owner === generation && isRemoteRepository(path)) void loadMentions(path, owner)
   } catch (error) {
     if (owner === generation) {
-      if (classifyIssueIntakeError(error) === 'unavailable') { unavailableRepository(); return }
+      if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(); return }
       state.value = { kind: 'error', message: copy.loadFailed }
       failure(path)
       providerListReady.value = true

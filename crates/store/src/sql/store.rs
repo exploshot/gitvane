@@ -61,7 +61,6 @@ const UPSERT_PROVIDER_ACCOUNT_OPERATION: &str = "store_upsert_provider_account";
 const UPSERT_PROVIDER_REPOSITORY_OPERATION: &str = "store_upsert_provider_repository";
 const RENAME_PROVIDER_REPOSITORY_OPERATION: &str = "store_rename_provider_repository";
 const SUPERSEDE_PROVIDER_REPOSITORY_OPERATION: &str = "store_supersede_provider_repository";
-const SUPERSEDED_REPOSITORY_PATH_PREFIX: &str = "#superseded/";
 const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_repository_provider_link";
 const REMOVE_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_remove_repository_provider_link";
 const RELINK_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_relink_repository_provider_link";
@@ -578,14 +577,7 @@ pub fn supersede_provider_repository_path(
                     }
                     .into());
                 }
-                let superseded_path =
-                    format!("{SUPERSEDED_REPOSITORY_PATH_PREFIX}{}", cached.id.as_str());
-                ProviderRepositoryRepository::rename(
-                    connection,
-                    &cached.provider_account_id,
-                    &cached.remote_repository_id,
-                    &superseded_path,
-                )?;
+                ProviderRepositoryRepository::supersede(connection, &cached.id)?;
                 crate::sql::pull_request_cache::register_account_repository(
                     connection,
                     &cached.provider_account_id,

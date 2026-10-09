@@ -1,6 +1,7 @@
 import { ref, watch } from 'vue'
 
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
+import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
@@ -25,7 +26,8 @@ async function connectedLink(linked: LinkedProviderRepository, linkedRemoteId?: 
 
 async function resolveProviderLink(repoPath: string, allowUnverified: boolean): Promise<RepositoryProviderLink> {
   const outcome = await commands.resolveRepositoryProviderLink(repoPath)
-  if (outcome.status === 'error') return { kind: 'error', message: outcome.error.message }
+  if (outcome.status === 'error') return classifyProviderRepositoryError(outcome.error) === 'unavailable'
+    ? { kind: 'notLinked', reason: 'unavailable' } : { kind: 'error', message: outcome.error.message }
   const resolution = outcome.data.resolution
   switch (resolution.kind) {
     case 'unavailable': return { kind: 'notLinked', reason: 'unavailable' }

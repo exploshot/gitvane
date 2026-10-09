@@ -21,24 +21,6 @@ export const ISSUE_SORT_OPTIONS = [
   { id: ISSUE_SORT_IDS.title, label: 'Title A–Z' },
   { id: ISSUE_SORT_IDS.id, label: 'Issue ID' },
 ] as const
-export const REPOSITORY_UNAVAILABLE_ERROR_CODES = new Set([
-  'repository_not_found', 'repository_not_in_session', 'repository_path_unavailable',
-  'repository_endpoint_unsupported', 'transport_repository_not_found',
-])
-export const PROVIDER_LINK_RECORD_MISSING_CODE = 'record_not_found'
-export const PROVIDER_LINK_PROJECT_MISSING_CODE = 'provider_not_found'
-export const PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE = 'provider_repository_identity_changed'
-export const ISSUE_INTAKE_UNAVAILABLE_ERROR_CODES = new Set([
-  ...REPOSITORY_UNAVAILABLE_ERROR_CODES,
-  PROVIDER_LINK_RECORD_MISSING_CODE,
-  PROVIDER_LINK_PROJECT_MISSING_CODE,
-  PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE,
-])
-export const REMOTE_SESSION_UNAVAILABLE_ERROR_CODES = new Set([
-  'repository_not_in_session', 'repository_path_unavailable', 'repository_not_found',
-  'repository_endpoint_unsupported', 'transport_repository_not_found',
-])
-
 export const REPOSITORY_ISSUES_COPY = {
   navigation: 'Issues', title: 'Repository issues', loading: 'Loading repository issues…',
   linkLoading: 'Finding issue provider…',

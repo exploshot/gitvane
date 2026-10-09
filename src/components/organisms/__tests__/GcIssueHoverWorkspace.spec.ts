@@ -18,7 +18,11 @@ import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY } from '@/cons
 import { useToastStore } from '@/stores/toasts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
+import type { IssueReference } from '@/composables/issueReferences'
 import type { ProviderReviewDetail, TrackerIssueOutcome } from '@/types/generated/bindings'
+const unavailableProviderReference: IssueReference = {
+  kind: 'provider', issueId: '#973', repository: 'owner/repo', start: 0, end: 4, connectionId: 'github',
+}
 const reviewDetailFixture: ProviderReviewDetail = {
   request: { id: '1', number: 7, title: 'Fixture review', body: '', state: 'open', draft: false, author: 'author-user', sourceBranch: 'topic', targetBranch: 'main', headOid: 'b'.repeat(40), baseOid: 'a'.repeat(40), fromFork: false, webUrl: 'https://github.com/octo/repo/pull/7', updatedAt: '', changedFiles: null },
   files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null }, checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: [], diagnostics: [],
@@ -465,4 +469,82 @@ it('resolves a PR issue through its connected account with no repository tab', a
   document.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')?.click()
   await flushPromises()
   expect(ipc.openProviderIssueInBrowser).toHaveBeenCalledWith(repository, 973)
+})
+
+it('shows an unavailable PR issue hover without a toast when its provider repository was deleted', async () => {
+  const account = { connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+    apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1' }
+  ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+  ipc.mapProviderRepository.mockResolvedValue({ status: 'error', error: {
+    code: 'provider_not_found', message: '404 Project Not Found',
+  } })
+  const workspace = useWorkspaceStore()
+  workspace.tabs = [{ id: 'review', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
+    review: { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', number: 1 } }]
+  workspace.activeTabId = 'review'
+  const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: {
+    default: () => h(GcIssueText, { text: '#973', reference: unavailableProviderReference }),
+  } })
+  await flushPromises()
+  expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  await wrapper.get('.issue-pill').trigger('focus')
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  await flushPromises()
+  expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain(ISSUE_HOVER_COPY.unavailable)
+  expect(ipc.getProviderIssue).not.toHaveBeenCalled()
+  expect(useToastStore().items).toHaveLength(0)
+})
+
+it('shows an unavailable PR issue hover when the old project path now belongs to another project', async () => {
+  const account = { connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+    apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1' }
+  ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+  ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: {
+    connectionId: 'github', remoteId: '43', fullPath: 'owner/repo',
+    webUrl: 'https://github.com/owner/repo', canWrite: true,
+  } })
+  const workspace = useWorkspaceStore()
+  workspace.tabs = [{ id: 'review', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
+    review: { connectionId: 'github', remoteId: '42', fullPath: 'owner/repo', number: 1 } }]
+  workspace.activeTabId = 'review'
+  const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: {
+    default: () => h(GcIssueText, { text: '#973', reference: unavailableProviderReference }),
+  } })
+  await flushPromises()
+  expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  await wrapper.get('.issue-pill').trigger('focus')
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  await flushPromises()
+  expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain(ISSUE_HOVER_COPY.unavailable)
+  expect(ipc.getProviderIssue).not.toHaveBeenCalled()
+  expect(useToastStore().items).toHaveLength(0)
+})
+
+it('keeps a linked repository issue unavailable when its numeric project id was reassigned', async () => {
+  const account = { connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+    apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1' }
+  ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+  ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
+    resolution: { kind: 'unverified', repository: { providerAccountId: 'account-1', host: 'github.com', fullPath: 'owner/repo' }, linkedRemoteId: '42' },
+    unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: {
+    connectionId: 'github', remoteId: '43', fullPath: 'owner/repo',
+    webUrl: 'https://github.com/owner/repo', canWrite: true,
+  } })
+  const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: {
+    default: () => h(GcIssueText, { text: '#973', reference: unavailableProviderReference }),
+  } })
+  await flushPromises()
+  expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  await wrapper.get('.issue-pill').trigger('focus')
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  await flushPromises()
+  expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain(ISSUE_HOVER_COPY.unavailable)
+  expect(ipc.getProviderIssue).not.toHaveBeenCalled()
+  expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
+  expect(useToastStore().items).toHaveLength(0)
 })

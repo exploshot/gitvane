@@ -125,6 +125,7 @@ pub(crate) struct DbProviderRepository {
     pub(crate) remote_repository_id: String,
     pub(crate) display_name: String,
     pub(crate) full_path: String,
+    pub(crate) superseded: bool,
 }
 
 #[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
@@ -434,6 +435,7 @@ impl DbProviderRepository {
             remote_repository_id: record.remote_repository_id.clone(),
             display_name: record.display_name.clone(),
             full_path: record.full_path.clone(),
+            superseded: false,
         }
     }
 }

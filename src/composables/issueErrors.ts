@@ -1,16 +1,6 @@
 import type { TrackerIssueListFailure, TrackerUnavailableReason } from '@/types/generated/bindings'
-import {
-  ISSUE_INTAKE_UNAVAILABLE_ERROR_CODES,
-  REMOTE_SESSION_UNAVAILABLE_ERROR_CODES,
-  REPOSITORY_ISSUES_COPY as copy,
-  REPOSITORY_UNAVAILABLE_ERROR_CODES,
-} from '@/constants/repositoryIssues'
-
-export function classifyIssueIntakeError(error: unknown): 'unavailable' | 'error' {
-  return typeof error === 'object' && error !== null && 'code' in error
-    && typeof error.code === 'string' && ISSUE_INTAKE_UNAVAILABLE_ERROR_CODES.has(error.code)
-    ? 'unavailable' : 'error'
-}
+import { REMOTE_SESSION_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/providerRepositoryErrors'
+import { REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
 
 export function isUnavailableRepositoryError(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error

@@ -187,7 +187,8 @@ impl MicroVmBundle {
             .map_err(|_| {
                 probe_refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)
             })?;
-            let exit = probe_linux_guest_task(&handle, &session, &task)?;
+            let deadline = Instant::now() + PROBE_TIMEOUT;
+            let exit = probe_linux_guest_task(&handle, &session, &task, deadline)?;
             Ok(LinuxProbeReport { app_profile, vm_profile, virtio_profile, exit })
         })();
         let stopped = handle.stop(PROBE_STOP_GRACE);
@@ -309,12 +310,12 @@ pub fn probe_linux_guest_task(
     handle: &BackendHandle,
     session: &MicroVmSessionId,
     task: &GuestTask,
+    deadline: Instant,
 ) -> Result<GuestExit> {
     let mut stream = connect_worker_stream(handle, session)?;
     write_request(&mut stream, task)?;
     let mut protocol = GuestTaskProtocol::new();
-    protocol.acknowledge(&mut stream)?;
-    let deadline = Instant::now() + PROBE_TIMEOUT;
+    protocol.acknowledge_until(&mut stream, deadline)?;
     loop {
         let (event, residue) = protocol.next(&mut stream, deadline)?;
         if residue {

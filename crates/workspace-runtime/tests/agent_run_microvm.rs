@@ -1,6 +1,8 @@
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
+#[cfg(target_os = "linux")]
+use shared_errors::MicroVmRefusal;
 use shared_errors::{Error, MicroVmStage};
 use std::fs;
 use std::io::Write;
@@ -25,7 +27,7 @@ use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(target_os = "linux")]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
 use workspace_runtime::agent_run_microvm::probe_linux_guest_task;
 
@@ -49,15 +51,30 @@ const PROBE_OUTPUT_UPDATES: usize = 8;
 const PROBE_SUCCESS_CODE: i32 = 0;
 #[cfg(target_os = "linux")]
 const PROBE_RESPONSE: &[u8] = b"\0\0\0\x04ACK1\0\0\0\x06\x03\0\0\0\0\0";
+#[cfg(target_os = "linux")]
+const SILENT_RESPONSE: &[u8] = b"";
+#[cfg(target_os = "linux")]
+const NO_READINESS_FAILURES: usize = 0;
+#[cfg(target_os = "linux")]
+const NO_STALLED_READS: usize = 0;
+#[cfg(target_os = "linux")]
+const STALLED_READS: usize = 10;
+#[cfg(target_os = "linux")]
+const STALLED_READ_DELAY: Duration = Duration::from_millis(10);
+#[cfg(target_os = "linux")]
+const ACK_DEADLINE: Duration = Duration::from_millis(30);
 
 #[cfg(target_os = "linux")]
-struct DelayedProbeDriver {
+struct ProbeDriver {
     session: MicroVmSessionId,
     attempts: Arc<AtomicUsize>,
+    readiness_failures: usize,
+    response: &'static [u8],
+    stalled_reads: usize,
 }
 
 #[cfg(target_os = "linux")]
-impl BackendDriver for DelayedProbeDriver {
+impl BackendDriver for ProbeDriver {
     fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
         Ok(GuestExit::Code { code: PROBE_SUCCESS_CODE })
     }
@@ -68,24 +85,33 @@ impl BackendDriver for DelayedProbeDriver {
 
     fn connect_vsock(&self, port: u32) -> shared_errors::Result<Box<dyn VmStream>> {
         assert_eq!(port, RELAY_PORT);
-        if self.attempts.fetch_add(1, Ordering::SeqCst) < READINESS_FAILURES {
+        if self.attempts.fetch_add(1, Ordering::SeqCst) < self.readiness_failures {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: self.session.clone(),
             });
         }
-        Ok(Box::new(ProbeStream { response: Cursor::new(PROBE_RESPONSE) }))
+        Ok(Box::new(ProbeStream {
+            response: Cursor::new(self.response),
+            stalled_reads: self.stalled_reads,
+        }))
     }
 }
 
 #[cfg(target_os = "linux")]
 struct ProbeStream {
     response: Cursor<&'static [u8]>,
+    stalled_reads: usize,
 }
 
 #[cfg(target_os = "linux")]
 impl Read for ProbeStream {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        if self.stalled_reads > NO_STALLED_READS {
+            self.stalled_reads -= 1;
+            std::thread::sleep(STALLED_READ_DELAY);
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
         self.response.read(bytes)
     }
 }
@@ -113,18 +139,11 @@ impl VmStream for ProbeStream {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn packaged_probe_waits_for_delayed_guest_readiness() {
-    let session = MicroVmSessionId::try_from(PROBE_SESSION_ID.to_owned()).expect("session");
-    let attempts = Arc::new(AtomicUsize::new(0));
-    let handle = BackendHandle::from_driver(Box::new(DelayedProbeDriver {
-        session: session.clone(),
-        attempts: Arc::clone(&attempts),
-    }));
+fn probe_task() -> GuestTask {
     let profile =
         WorkerProcessProfile::new(PathBuf::from(PROBE_EXECUTABLE), Vec::new(), Vec::new())
             .expect("probe profile");
-    let task = GuestTask::new(WorkerProcessLaunch {
+    GuestTask::new(WorkerProcessLaunch {
         profile: Arc::new(profile),
         input: None,
         limits: WorkerProcessLimits {
@@ -134,12 +153,53 @@ fn packaged_probe_waits_for_delayed_guest_readiness() {
             output_updates: PROBE_OUTPUT_UPDATES,
         },
     })
-    .expect("probe task");
+    .expect("probe task")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn packaged_probe_waits_for_delayed_guest_readiness() {
+    let session = MicroVmSessionId::try_from(PROBE_SESSION_ID.to_owned()).expect("session");
+    let attempts = Arc::new(AtomicUsize::new(NO_READINESS_FAILURES));
+    let handle = BackendHandle::from_driver(Box::new(ProbeDriver {
+        session: session.clone(),
+        attempts: Arc::clone(&attempts),
+        readiness_failures: READINESS_FAILURES,
+        response: PROBE_RESPONSE,
+        stalled_reads: NO_STALLED_READS,
+    }));
+    let task = probe_task();
     assert_eq!(
-        probe_linux_guest_task(&handle, &session, &task).expect("delayed guest readiness"),
+        probe_linux_guest_task(&handle, &session, &task, Instant::now() + PROBE_TASK_TIMEOUT)
+            .expect("delayed guest readiness"),
         GuestExit::Code { code: PROBE_SUCCESS_CODE }
     );
     assert_eq!(attempts.load(Ordering::SeqCst), READINESS_FAILURES + 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn packaged_probe_times_out_when_connected_guest_never_acknowledges() {
+    let session = MicroVmSessionId::try_from(PROBE_SESSION_ID.to_owned()).expect("session");
+    let attempts = Arc::new(AtomicUsize::new(NO_READINESS_FAILURES));
+    let handle = BackendHandle::from_driver(Box::new(ProbeDriver {
+        session: session.clone(),
+        attempts: Arc::clone(&attempts),
+        readiness_failures: NO_READINESS_FAILURES,
+        response: SILENT_RESPONSE,
+        stalled_reads: STALLED_READS,
+    }));
+    let task = probe_task();
+    let error = probe_linux_guest_task(&handle, &session, &task, Instant::now() + ACK_DEADLINE)
+        .expect_err("silent guest must time out");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskTimedOut,
+        }
+    ));
+    assert_eq!(attempts.load(Ordering::SeqCst), NO_READINESS_FAILURES + 1);
 }
 
 fn digest(bytes: &[u8]) -> String {

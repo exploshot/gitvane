@@ -19,6 +19,7 @@ pub mod agent_tooling;
 pub mod guest_manifest;
 pub mod microvm;
 pub mod model_pool_history;
+pub mod preview;
 pub use agent_bus::{BusMessageId, BusMessageKind, BusProvenance, BusThreadId};
 pub use agent_runtime::{
     AgentContextRef, AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput,

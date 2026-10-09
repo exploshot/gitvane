@@ -193,7 +193,7 @@ impl BackendDriver for VzActor {
     }
 
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
-        if port != RELAY_PORT && port != EGRESS_PORT {
+        if port != RELAY_PORT && port != EGRESS_PORT && port != super::backend::PREVIEW_PORT {
             return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         let (tx, rx) = mpsc::sync_channel(1);
@@ -381,10 +381,14 @@ fn configure(
                 };
                 blocks.push(block);
             }
-            Device::Share { host_path, guest_tag } => {
+            Device::Share { host_path, guest_tag, read_only } => {
                 let url = file_url(host_path, session_id)?;
                 let directory = unsafe {
-                    VZSharedDirectory::initWithURL_readOnly(VZSharedDirectory::alloc(), &url, false)
+                    VZSharedDirectory::initWithURL_readOnly(
+                        VZSharedDirectory::alloc(),
+                        &url,
+                        *read_only,
+                    )
                 };
                 let share = unsafe {
                     VZSingleDirectoryShare::initWithDirectory(

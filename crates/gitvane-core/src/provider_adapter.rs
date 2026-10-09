@@ -1012,7 +1012,15 @@ async fn submit_gitlab_review(
         None
     } else {
         Some(published_receipt(
-            adapter.publish_review_notes(repository, number, &expected_head, notes).await?,
+            adapter
+                .publish_review_notes(
+                    &workspace_runtime::data_dir::app_data_dir()?,
+                    repository,
+                    number,
+                    &expected_head,
+                    notes,
+                )
+                .await?,
         ))
     };
     if let Some(published) = published.as_ref().filter(|receipt| !receipt.confirmed) {

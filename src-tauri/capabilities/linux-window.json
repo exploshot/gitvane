@@ -1,7 +1,7 @@
 {
   "identifier": "linux-window",
   "description": "Linux main window chrome and resize controls",
-  "windows": ["main"],
+  "webviews": ["main"],
   "platforms": ["linux"],
   "permissions": [
     "core:window:allow-minimize",

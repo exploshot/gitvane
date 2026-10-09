@@ -13,6 +13,7 @@ INPUT = b'Review the changes'
 SESSION = b'550e8400-e29b-41d4-a716-446655440000'
 RUNTIME_MS = 1000
 OUTPUT_UPDATES = 8
+PROCESS_CAP = 64
 MAX_REQUEST_BYTES = 524288
 
 
@@ -26,7 +27,7 @@ def field(value):
 
 def cli_request(command_index, arguments):
     header = b'GVT2' + bytes([command_index, len(arguments), 0])
-    header += struct.pack('>IIHH', len(INPUT), RUNTIME_MS, OUTPUT_UPDATES, len(SESSION))
+    header += struct.pack('>IIHHBH', len(INPUT), RUNTIME_MS, OUTPUT_UPDATES, PROCESS_CAP, 0, len(SESSION))
     return header + b''.join(field(argument.encode()) for argument in arguments) + SESSION + INPUT
 
 
@@ -49,8 +50,11 @@ def check_guest_cli_resume(test_case):
         '#define MAX_ENVIRONMENT 64',
         '#define MAX_VALUE_BYTES 4096',
         '#define MAX_INPUT_BYTES 262144',
-        '#define HEADER_BYTES 17',
-        '#define CLI_HEADER_BYTES 19',
+        '#define HEADER_BYTES 20',
+        '#define CLI_HEADER_BYTES 22',
+        '#define MAX_PROCESS_CAP 4096',
+        '#define PROCESS_CAP_OFFSET 17',
+        '#define PREVIEW_FLAG_OFFSET 19',
         '#define MAX_RESUME_SESSION_BYTES 256',
         '#define RESUME_ARGUMENTS 2',
         '#define MAX_OUTPUT_UPDATES 256',

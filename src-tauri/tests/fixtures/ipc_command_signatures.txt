@@ -144,6 +144,9 @@ async getCommitIndexStatus(repoPath: string, seedFilter: GraphSeedFilter | null,
 async getCommitIndexProgress(repoPath: string, snapshot: string) : Promise<Result<HistoryIndexStatus, IpcError>> {
 async getCommitRange(repoPath: string, request: CommitRangeReadRequest) : Promise<Result<CommitRange, IpcError>> {
 async getCommitPosition(repoPath: string, snapshot: string, sha: string) : Promise<Result<number | null, IpcError>> {
+async getGraphDateMap(repoPath: string, snapshot: string) : Promise<Result<GraphDateMap, IpcError>> {
+async getGraphDateSelection(repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number) : Promise<Result<GraphDateSelection, IpcError>> {
+async getGraphHeatRange(repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric) : Promise<Result<GraphHeatRange, IpcError>> {
 async getCommitGraphPage(repoPath: string, request: GraphPageRequest, job: JobId) : Promise<Result<GraphPage, IpcError>> {
 async issueJobSequence() : Promise<Result<number, IpcError>> {
 async getJobProgress(job: JobId) : Promise<Result<JobProgress, IpcError>> {

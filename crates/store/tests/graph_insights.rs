@@ -63,6 +63,41 @@ fn date_brush_uses_indexed_author_dates_and_rebuilds_after_append() {
 }
 
 #[test]
+fn every_timestamp_is_inside_its_assigned_bin() {
+    let cases = [(0, 100), (-100, 100), (i64::MIN, i64::MIN + 100), (i64::MAX - 100, i64::MAX)];
+    assert!(!cases.is_empty());
+    for (earliest, latest) in cases {
+        let layout = store::GraphDateBins::new(earliest, latest).expect("date bins");
+        assert!(layout.bin_count() > 0);
+        for timestamp in earliest..=latest {
+            let index = layout.index(timestamp).expect("assigned bin");
+            let (start, end) = layout.bounds(index).expect("bin bounds");
+            assert!(start <= timestamp && timestamp <= end, "{timestamp} in {start}..={end}");
+        }
+    }
+}
+
+#[test]
+fn brushing_the_first_bin_includes_its_second_timestamp() {
+    let db = store::open_in_memory().expect("store");
+    let nodes = [node(0, 0), node(1, 1), node(2, 100)];
+    assert_eq!(nodes.len(), 3);
+    store::begin_commit_index(&db, "repository", "snapshot").expect("begin");
+    append(&db, 0, &nodes);
+    let map = store::graph_date_map(&db, "repository", "snapshot").expect("date map");
+    assert!(map.bins.len() > 1);
+    assert_eq!(map.bins[0].count, 2);
+    assert_eq!(map.bins[1].start_timestamp, 2);
+    let layout =
+        store::GraphDateBins::new(map.earliest_timestamp, map.latest_timestamp).expect("date bins");
+    let (_, end) = layout.bounds(0).expect("first bin");
+    let selected = store::graph_date_selection(&db, "repository", "snapshot", 0, end)
+        .expect("first bin selection");
+    assert_eq!(selected.first_position, Some(0));
+    assert_eq!(selected.last_position, Some(1));
+}
+
+#[test]
 fn heat_cache_is_repository_scoped_and_rebuildable() {
     let db = store::open_in_memory().expect("store");
     let entries = [("a".repeat(40), store::CachedCommitHeat { files_changed: 2, churn: 13 })];

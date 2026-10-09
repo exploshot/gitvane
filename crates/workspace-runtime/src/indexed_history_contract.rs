@@ -175,22 +175,16 @@ impl ReadResult {
             }
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
             (Self::GraphDateMap(value), ReadOperation::GraphDateMap { snapshot }) => {
+                let layout =
+                    store::GraphDateBins::new(value.earliest_timestamp, value.latest_timestamp)
+                        .map_err(|_| invalid(INVALID_RESPONSE))?;
                 value.snapshot == *snapshot
                     && value.bins.len() <= DATE_BIN_COUNT
                     && (value.indexed_count == 0) == value.bins.is_empty()
-                    && value.earliest_timestamp <= value.latest_timestamp
-                    && value
-                        .bins
-                        .first()
-                        .is_none_or(|bin| bin.start_timestamp == value.earliest_timestamp)
-                    && value
-                        .bins
-                        .last()
-                        .is_none_or(|bin| bin.start_timestamp <= value.latest_timestamp)
-                    && value
-                        .bins
-                        .windows(2)
-                        .all(|pair| pair[0].start_timestamp < pair[1].start_timestamp)
+                    && (value.indexed_count == 0 || value.bins.len() == layout.bin_count())
+                    && value.bins.iter().enumerate().all(|(index, bin)| {
+                        layout.bounds(index).is_ok_and(|(start, _)| bin.start_timestamp == start)
+                    })
                     && value.bins.iter().try_fold(0_u64, |total, bin| total.checked_add(bin.count))
                         == Some(value.indexed_count)
             }

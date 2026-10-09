@@ -22,6 +22,49 @@ const HEAT_FILES_END: usize = HEAT_VERSION_BYTES + HEAT_FIELD_BYTES;
 const HEAT_BYTES: usize = HEAT_FILES_END + HEAT_FIELD_BYTES;
 const OPERATION: &str = "graph_insights";
 
+pub struct GraphDateBins {
+    earliest: i64,
+    latest: i64,
+    span: i128,
+    count: usize,
+}
+
+impl GraphDateBins {
+    pub fn new(earliest: i64, latest: i64) -> Result<Self, Error> {
+        if earliest > latest {
+            return Err(failure("date range is reversed"));
+        }
+        let span = i128::from(latest) - i128::from(earliest) + 1;
+        let count = usize::try_from(span.min(DATE_BIN_COUNT as i128)).map_err(failure)?;
+        Ok(Self { earliest, latest, span, count })
+    }
+
+    pub fn bin_count(&self) -> usize {
+        self.count
+    }
+
+    pub fn index(&self, timestamp: i64) -> Result<usize, Error> {
+        if !(self.earliest..=self.latest).contains(&timestamp) {
+            return Err(failure("date is outside bin range"));
+        }
+        let offset =
+            (i128::from(timestamp) - i128::from(self.earliest)) * self.count as i128 / self.span;
+        usize::try_from(offset).map_err(failure)
+    }
+
+    pub fn bounds(&self, index: usize) -> Result<(i64, i64), Error> {
+        if index >= self.count {
+            return Err(failure("date bin exceeds range"));
+        }
+        let count = self.count as i128;
+        let first = (self.span * index as i128 + count - 1) / count;
+        let after = (self.span * (index as i128 + 1) + count - 1) / count;
+        let start = i64::try_from(i128::from(self.earliest) + first).map_err(failure)?;
+        let end = i64::try_from(i128::from(self.earliest) + after - 1).map_err(failure)?;
+        Ok((start, end))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CachedCommitHeat {
     pub files_changed: u64,
@@ -160,12 +203,10 @@ pub fn graph_date_map(
         .last()
         .map(|entry| entry.0)
         .ok_or_else(|| failure("date index lost its final entry"))?;
-    let span = i128::from(latest) - i128::from(earliest) + 1;
-    let bin_count = usize::try_from(span.min(DATE_BIN_COUNT as i128)).map_err(failure)?;
-    let mut counts = vec![0_u64; bin_count];
+    let layout = GraphDateBins::new(earliest, latest)?;
+    let mut counts = vec![0_u64; layout.bin_count()];
     for &(timestamp, _) in &index.dates {
-        let offset = (i128::from(timestamp) - i128::from(earliest)) * bin_count as i128 / span;
-        let bin = usize::try_from(offset).map_err(failure)?;
+        let bin = layout.index(timestamp)?;
         let count = counts.get_mut(bin).ok_or_else(|| failure("date bin exceeds range"))?;
         *count = count.checked_add(1).ok_or_else(|| failure("date bin count overflow"))?;
     }
@@ -173,8 +214,7 @@ pub fn graph_date_map(
         .into_iter()
         .enumerate()
         .map(|(bin, count)| {
-            let timestamp = i128::from(earliest) + span * bin as i128 / bin_count as i128;
-            let start_timestamp = i64::try_from(timestamp).map_err(failure)?;
+            let (start_timestamp, _) = layout.bounds(bin)?;
             Ok(GraphDateBin { start_timestamp, count })
         })
         .collect::<Result<Vec<_>, Error>>()?;

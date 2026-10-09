@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 
 export type GraphHeatMetric = 'churn' | 'filesChanged'
 export type GraphHeatRange = {
@@ -23,12 +24,23 @@ export type GraphDateSelection = {
   lastPosition: number | null
 }
 
+export function graphDateBinCount(map: GraphDateMap): number | null {
+  if (!Number.isSafeInteger(map.earliestTimestamp) || !Number.isSafeInteger(map.latestTimestamp)
+    || map.earliestTimestamp > map.latestTimestamp) return null
+  const span = BigInt(map.latestTimestamp) - BigInt(map.earliestTimestamp) + 1n
+  const limit = BigInt(GRAPH_MINIMAP_MAX_BINS)
+  return Number(span < limit ? span : limit)
+}
+
 export function graphDateBounds(map: GraphDateMap, fromBin: number, toBin: number): [number, number] | null {
-  if (fromBin < 0 || toBin < fromBin || toBin >= map.bins.length) return null
-  const from = map.bins[fromBin]?.startTimestamp
-  const next = map.bins[toBin + 1]?.startTimestamp
-  if (from === undefined) return null
-  return [from, next === undefined ? map.latestTimestamp : next - 1]
+  const count = graphDateBinCount(map)
+  if (count === null || map.bins.length !== count || !Number.isSafeInteger(fromBin)
+    || !Number.isSafeInteger(toBin) || fromBin < 0 || toBin < fromBin || toBin >= count) return null
+  const span = BigInt(map.latestTimestamp) - BigInt(map.earliestTimestamp) + 1n
+  const divisor = BigInt(count)
+  const start = BigInt(map.earliestTimestamp) + (span * BigInt(fromBin) + divisor - 1n) / divisor
+  const end = BigInt(map.earliestTimestamp) + (span * BigInt(toBin + 1) + divisor - 1n) / divisor - 1n
+  return [Number(start), Number(end)]
 }
 
 export function graphDateWindow(selection: GraphDateSelection | null): { first: number; count: number } | null {

@@ -165,7 +165,7 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 53;
+const READ_REGISTRY_COMMANDS: usize = 56;
 const TYPED_READ_COMMANDS: usize = 31;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
@@ -200,7 +200,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "WorktreeWipDiff",
     "Worktrees",
 ];
-const INDEXED_HISTORY_COMMANDS: usize = 4;
+const INDEXED_HISTORY_COMMANDS: usize = 7;
 const CLI_TYPED_READ_COMMANDS: usize = 18;
 const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
 const STATUS_SNAPSHOT_CHUNK_HELPER: &str = "status_snapshot_chunk";

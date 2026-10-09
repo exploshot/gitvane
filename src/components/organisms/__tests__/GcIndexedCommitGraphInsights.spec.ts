@@ -7,7 +7,8 @@ import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vu
 import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
 import { INDEX_ROW_HEIGHT, physicalScroll } from '@/composables/useIndexedHistory'
 import { INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
-import { GRAPH_HEAT_RANGE_LIMIT, GRAPH_INSIGHTS_COPY } from '@/constants/graphInsights'
+import { GRAPH_HEAT_RANGE_LIMIT, GRAPH_INSIGHTS_COPY, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
+import { graphDateBounds } from '@/composables/graphInsights'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn() }))
@@ -33,6 +34,33 @@ const SCALE_COMMITS = 100_001
 const SCALE_DEEP_POSITION = 100_000
 const TEST_VIEWPORT_HEIGHT = 560
 
+function dateMapFixture(timestamps: number[]) {
+  if (timestamps.length === 0) throw new Error('date fixture is empty')
+  const earliestTimestamp = Math.min(...timestamps)
+  const latestTimestamp = Math.max(...timestamps)
+  const span = latestTimestamp - earliestTimestamp + 1
+  const count = Math.min(span, GRAPH_MINIMAP_MAX_BINS)
+  const bins = Array.from({ length: count }, (_, index) => ({
+    startTimestamp: earliestTimestamp + Math.ceil(span * index / count), count: 0,
+  }))
+  for (const timestamp of timestamps) {
+    const index = Math.floor((timestamp - earliestTimestamp) * count / span)
+    const bin = bins[index]
+    if (bin === undefined) throw new Error('date fixture bin is missing')
+    bin.count += 1
+  }
+  return { snapshot: 'snapshot', indexedCount: timestamps.length, earliestTimestamp, latestTimestamp, bins }
+}
+
+const COMMIT_DATE_MAP = dateMapFixture(commits.map(commit => commit.author.timestamp))
+const middleCommit = commits[1]
+if (middleCommit === undefined) throw new Error('middle commit fixture is missing')
+const MIDDLE_DATE_BIN = Math.floor((middleCommit.author.timestamp - COMMIT_DATE_MAP.earliestTimestamp)
+  * COMMIT_DATE_MAP.bins.length / (COMMIT_DATE_MAP.latestTimestamp - COMMIT_DATE_MAP.earliestTimestamp + 1))
+const MIDDLE_TO_END = graphDateBounds(COMMIT_DATE_MAP, MIDDLE_DATE_BIN, COMMIT_DATE_MAP.bins.length - 1)
+const START_TO_MIDDLE = graphDateBounds(COMMIT_DATE_MAP, 0, MIDDLE_DATE_BIN)
+if (MIDDLE_TO_END === null || START_TO_MIDDLE === null) throw new Error('date fixture bounds are missing')
+
 function graph() {
   return mount(GcIndexedCommitGraph, {
     props: {
@@ -56,12 +84,10 @@ function readyHistory(): void {
     snapshot, start, indexedCount: commits.length, isComplete: true, layoutPending: false,
     nodes: commits.slice(start, start + count), layout: layout.slice(start, start + count),
   } }))
-  insights.dateMap.mockResolvedValue({
-    snapshot: 'snapshot', indexedCount: commits.length, earliestTimestamp: 100, latestTimestamp: 300,
-    bins: [{ startTimestamp: 100, count: 1 }, { startTimestamp: 200, count: 2 }],
-  })
+  insights.dateMap.mockResolvedValue(COMMIT_DATE_MAP)
   insights.dateSelection.mockResolvedValue({
-    snapshot: 'snapshot', indexedCount: commits.length, fromTimestamp: 200, toTimestamp: 300,
+    snapshot: 'snapshot', indexedCount: commits.length,
+    fromTimestamp: MIDDLE_TO_END[0], toTimestamp: MIDDLE_TO_END[1],
     firstPosition: 1, lastPosition: 2,
   })
   insights.heatRange.mockImplementation(async (_repo, snapshot, start, count, metric) => ({
@@ -83,10 +109,11 @@ it('loads optional heat only for visible indexed rows and brushes dates without 
   await vi.advanceTimersByTimeAsync(100)
   expect(insights.heatRange).toHaveBeenCalled()
   expect(wrapper.get('[data-commit-sha="0000000000000000000000000000000000000000"]').attributes('style')).toContain('linear-gradient')
-  await wrapper.get('[data-ui="graph-insights.from"]').setValue('1')
+  await wrapper.get('[data-ui="graph-insights.from"]').setValue(String(MIDDLE_DATE_BIN))
   await vi.advanceTimersByTimeAsync(100)
   await nextTick()
-  expect(insights.dateSelection).toHaveBeenCalledWith('/repo', 'snapshot', 200, 300)
+  expect(MIDDLE_TO_END).toEqual([198, 300])
+  expect(insights.dateSelection).toHaveBeenCalledWith('/repo', 'snapshot', 198, 300)
   expect(wrapper.get('[data-ui="indexed-history-track"]').attributes('style')).toContain(`height: ${2 * INDEX_ROW_HEIGHT}px`)
   expect(wrapper.find('[data-commit-sha="0000000000000000000000000000000000000000"]').exists()).toBe(false)
 })
@@ -152,9 +179,12 @@ it('rejects an inconsistent minimap response before showing repository data', as
 
 it('rejects an unordered minimap before applying date bounds', async () => {
   readyHistory()
+  const bins = COMMIT_DATE_MAP.bins.map((bin, index) => index === 0
+    ? { ...bin, startTimestamp: COMMIT_DATE_MAP.latestTimestamp }
+    : bin)
+  expect(bins.length).toBeGreaterThan(1)
   insights.dateMap.mockResolvedValue({
-    snapshot: 'snapshot', indexedCount: commits.length, earliestTimestamp: 100,
-    latestTimestamp: 300, bins: [{ startTimestamp: 200, count: 1 }, { startTimestamp: 100, count: 2 }],
+    ...COMMIT_DATE_MAP, bins,
   })
   const wrapper = graph()
   await vi.advanceTimersByTimeAsync(50)
@@ -162,6 +192,20 @@ it('rejects an unordered minimap before applying date bounds', async () => {
   await vi.advanceTimersByTimeAsync(0)
   expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(true)
   expect(insights.dateSelection).not.toHaveBeenCalled()
+})
+
+it('rejects a floor rounded minimap start before showing repository data', async () => {
+  readyHistory()
+  const map = dateMapFixture([0, 1, 100])
+  const bins = map.bins.map((bin, index) => index === 1 ? { ...bin, startTimestamp: 1 } : bin)
+  expect(bins.length).toBeGreaterThan(1)
+  insights.dateMap.mockResolvedValue({ ...map, bins })
+  const wrapper = graph()
+  await vi.advanceTimersByTimeAsync(50)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(wrapper.find('[data-ui="graph-insights.unavailable"]').exists()).toBe(true)
+  expect(wrapper.find('[data-ui="graph-insights.minimap"]').exists()).toBe(false)
 })
 
 it('hides out-of-range commits inside a nonmonotonic history span', async () => {
@@ -174,19 +218,17 @@ it('hides out-of-range commits inside a nonmonotonic history span', async () => 
     nodes: unordered.slice(start, start + count),
     layout: unordered.slice(start, start + count).map((node, offset) => ({ sha: node.sha, row: start + offset, lane: 0, edges: [] })),
   } }))
-  insights.dateMap.mockResolvedValue({
-    snapshot: 'snapshot', indexedCount: commits.length, earliestTimestamp: 100,
-    latestTimestamp: 300, bins: [{ startTimestamp: 100, count: 2 }, { startTimestamp: 300, count: 1 }],
-  })
+  insights.dateMap.mockResolvedValue(COMMIT_DATE_MAP)
   insights.dateSelection.mockResolvedValue({
     snapshot: 'snapshot', indexedCount: commits.length,
-    fromTimestamp: 100, toTimestamp: 299, firstPosition: 0, lastPosition: 2,
+    fromTimestamp: START_TO_MIDDLE[0], toTimestamp: START_TO_MIDDLE[1],
+    firstPosition: 0, lastPosition: 2,
   })
   const wrapper = graph()
   await vi.advanceTimersByTimeAsync(50)
   await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
-  await wrapper.get('[data-ui="graph-insights.to"]').setValue('0')
+  await wrapper.get('[data-ui="graph-insights.to"]').setValue(String(MIDDLE_DATE_BIN))
   await vi.advanceTimersByTimeAsync(100)
   expect(wrapper.find('[data-commit-sha="0000000000000000000000000000000000000002"]').exists()).toBe(false)
   const hidden = wrapper.get('[data-index-row="1"]')

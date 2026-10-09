@@ -11,7 +11,7 @@ import { buildIndexedRowMapping } from '@/composables/useIndexedRowMapping'
 import { useWorktreeRowGroups } from '@/composables/useWorktreeRowGroups'
 import { INDEX_COPY, INDEX_OVERSCAN_ROWS, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { GRAPH_INSIGHTS_COPY, GRAPH_HEAT_ALPHA_BASE, GRAPH_HEAT_ALPHA_RANGE, GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_HEAT_RGB, GRAPH_HEAT_SATURATION, GRAPH_HEAT_STRIPE_WIDTH_PX, GRAPH_MINIMAP_BAR_MAX_PERCENT, GRAPH_MINIMAP_BAR_MIN_PERCENT, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
-import { graphDateBounds, graphDateWindow, graphInsightsIpc } from '@/composables/graphInsights'
+import { graphDateBinCount, graphDateBounds, graphDateWindow, graphInsightsIpc } from '@/composables/graphInsights'
 import type { GraphDateMap, GraphDateSelection, GraphHeatMetric } from '@/composables/graphInsights'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
@@ -97,13 +97,12 @@ watch([insightsEnabled, history.snapshot, history.isComplete, history.error, () 
     const binnedCount = map.bins.reduce((total, bin) => total + bin.count, 0)
     if (map.snapshot !== snapshot || map.indexedCount !== history.indexedCount.value
       || map.bins.length > GRAPH_MINIMAP_MAX_BINS
-      || map.bins.length === 0 && map.indexedCount > 0
+      || (map.bins.length === 0) !== (map.indexedCount === 0)
+      || map.bins.length > 0 && graphDateBinCount(map) !== map.bins.length
       || !Number.isSafeInteger(map.earliestTimestamp) || !Number.isSafeInteger(map.latestTimestamp)
       || map.bins.some(bin => !Number.isSafeInteger(bin.count) || bin.count < 0 || !Number.isSafeInteger(bin.startTimestamp))
       || !Number.isSafeInteger(binnedCount) || binnedCount !== map.indexedCount
-      || map.bins.some((bin, index) => index === 0
-        ? bin.startTimestamp !== map.earliestTimestamp
-        : bin.startTimestamp <= map.bins[index - 1]!.startTimestamp || bin.startTimestamp > map.latestTimestamp)
+      || map.bins.some((bin, index) => graphDateBounds(map, index, index)?.[0] !== bin.startTimestamp)
       || map.earliestTimestamp > map.latestTimestamp) {
       insightsState.value = 'unavailable'
       return
@@ -474,8 +473,10 @@ watch([first, visibleCount, heatMetric, heatValues, insightsState, history.snaps
       const currentStart = commitIndexForDisplayRow(first.value)
       const currentEnd = Math.min(history.indexedCount.value, currentStart + visibleCount.value)
       const updated = new Map([...heatValues.value].filter(([position]) => position >= currentStart && position < currentEnd))
-      range.points.filter(point => point.position >= currentStart && point.position < currentEnd)
-        .forEach(point => updated.set(point.position, point.value))
+      range.points.forEach((point, offset) => {
+        const position = start + offset
+        if (position >= currentStart && position < currentEnd) updated.set(position, point.value)
+      })
       heatValues.value = updated
     } catch {
       if (generation === insightsGeneration && repository === props.repositoryKey && snapshot === history.snapshot.value) insightsState.value = 'unavailable'

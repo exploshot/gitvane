@@ -24,8 +24,8 @@ mod durable;
 mod error;
 mod graph_insights;
 pub use graph_insights::{
-    CachedCommitHeat, GRAPH_INSIGHTS_CACHE_BUDGET_BYTES, get_commit_heat, graph_date_map,
-    graph_date_selection, put_commit_heat,
+    CachedCommitHeat, GRAPH_INSIGHTS_CACHE_BUDGET_BYTES, GraphDateBins, get_commit_heat,
+    graph_date_map, graph_date_selection, put_commit_heat,
 };
 #[cfg(test)]
 #[path = "../tests/unit/error.rs"]

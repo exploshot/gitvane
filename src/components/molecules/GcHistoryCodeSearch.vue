@@ -64,7 +64,7 @@ async function poll(job: JobId, task: number, run: number): Promise<void> {
 async function submit(): Promise<void> {
   if (props.repoPath === null || !props.available) { state.value = 'unavailable'; return }
   const input = pattern.value
-  if (input.trim().length === 0 || new TextEncoder().encode(input).length > HISTORY_SEARCH_MAX_PATTERN_BYTES) {
+  if (input.length === 0 || new TextEncoder().encode(input).length > HISTORY_SEARCH_MAX_PATTERN_BYTES) {
     hits.value = []
     truncated.value = false
     state.value = 'invalid'; return
@@ -74,7 +74,7 @@ async function submit(): Promise<void> {
   const run = generation
   const repoPath = props.repoPath
   const searchMode = mode.value
-  const searchPath = path.value.trim() || null
+  const searchPath = path.value.length === 0 ? null : path.value
   hits.value = []
   truncated.value = false
   state.value = 'running'

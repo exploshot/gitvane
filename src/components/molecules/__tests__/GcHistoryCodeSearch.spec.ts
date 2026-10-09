@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import GcHistoryCodeSearch from '@/components/molecules/GcHistoryCodeSearch.vue'
+import { HISTORY_SEARCH_COPY } from '@/constants/historySearch'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const commands = vi.hoisted(() => ({ issueJobSequence: vi.fn(), getJobProgress: vi.fn(), cancelJob: vi.fn() }))
@@ -32,6 +33,27 @@ it('searches code history and opens a hit in the graph', async () => {
   await wrapper.get(`[data-history-hit="${sha}"]`).trigger('click')
   expect(wrapper.emitted('reveal')).toEqual([[sha]])
   expect(useBackgroundTasksStore(pinia).tasks.length).toBe(0)
+})
+
+it('searches for a whitespace-only literal pattern', async () => {
+  api.searchHistory.mockResolvedValue({ status: 'ok', data: { hits: [], examined: 1, truncated: false } })
+  const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [createPinia()] } })
+  await wrapper.get('[data-ui="history-search.pattern"]').setValue(' ')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.searchHistory).toHaveBeenCalledWith('/repo', { mode: 'occurrences', pattern: ' ', path: null }, { queryKey: 'history-search', sequence: 1 })
+  expect(wrapper.get('[role="status"]').text()).toBe(HISTORY_SEARCH_COPY.empty)
+})
+
+it('preserves a trailing space in the repository path', async () => {
+  api.searchHistory.mockResolvedValue({ status: 'ok', data: { hits: [], examined: 1, truncated: false } })
+  const wrapper = mount(GcHistoryCodeSearch, { props: { repoPath: '/repo', available: true }, global: { plugins: [createPinia()] } })
+  await wrapper.get('[data-ui="history-search.pattern"]').setValue('code')
+  await wrapper.get('[data-ui="history-search.path"]').setValue('src/code.rs ')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.searchHistory).toHaveBeenCalledWith('/repo', { mode: 'occurrences', pattern: 'code', path: 'src/code.rs ' }, { queryKey: 'history-search', sequence: 1 })
+  expect(wrapper.get('[role="status"]').text()).toBe(HISTORY_SEARCH_COPY.empty)
 })
 
 it('clears stale hits and renders unavailable when the repository disappears', async () => {

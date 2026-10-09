@@ -7,8 +7,10 @@ use std::path::Path;
 
 const FILE: &str = "code.txt";
 const OTHER: &str = "other.txt";
+const RENAMED_FILE: &str = "renamed.txt";
 const NEEDLE: &str = "needle";
 const EXPECTED_COMMITS: u32 = 4;
+const RENAME_COMMITS: u32 = 2;
 
 fn commit(
     repo: &Repository,
@@ -62,6 +64,45 @@ fn occurrences_find_add_and_remove_but_not_a_move_within_one_file() {
         regex.hits.iter().map(|hit| hit.sha.clone()).collect::<Vec<_>>(),
         [removed.to_string(), moved.to_string(), add.to_string()]
     );
+}
+
+#[test]
+fn occurrences_ignore_pure_renames_with_or_without_a_path_filter() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let root = commit(&repo, directory.path(), None, "root", "needle\n");
+    std::fs::rename(directory.path().join(FILE), directory.path().join(RENAMED_FILE)).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(FILE)).unwrap();
+    index.add_path(Path::new(RENAMED_FILE)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = Signature::now("Search", "search@example.test").unwrap();
+    let parent = repo.find_commit(root).unwrap();
+    let renamed =
+        repo.commit(Some("HEAD"), &signature, &signature, "rename", &tree, &[&parent]).unwrap();
+    assert_ne!(renamed, root);
+    let repo_path = directory.path().to_str().unwrap();
+
+    for selected_path in [None, Some(FILE), Some(RENAMED_FILE)] {
+        let result = search_history(
+            repo_path,
+            &HistorySearchRequest {
+                mode: HistorySearchMode::Occurrences,
+                pattern: NEEDLE.into(),
+                path: selected_path.map(str::to_owned),
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(result.examined, RENAME_COMMITS);
+        let expected =
+            if selected_path == Some(RENAMED_FILE) { Vec::new() } else { vec![root.to_string()] };
+        assert_eq!(
+            result.hits.iter().map(|hit| hit.sha.as_str()).collect::<Vec<_>>(),
+            expected.iter().map(String::as_str).collect::<Vec<_>>()
+        );
+    }
 }
 
 #[test]

@@ -28,6 +28,8 @@ const NEAR_CAP_GRAPH_HIDDEN_REFS: usize = GRAPH_HIDDEN_REF_BUDGET - 1;
 const DEFAULT_LOG_HISTORY_COMMITS: usize = 51;
 const BROKEN_PIPE_HISTORY_COMMITS: usize = 2_048;
 const PICKAXE_SHORT_SHA_CHARS: usize = 7;
+const RENAMED_TRACKED: &str = "renamed.txt";
+const RENAME_HISTORY_COMMITS: usize = 2;
 
 #[test]
 fn pickaxe_log_json_reports_matching_commits_and_path_filter() {
@@ -53,6 +55,39 @@ fn pickaxe_log_json_reports_matching_commits_and_path_filter() {
     assert!(
         String::from_utf8(human.stdout).unwrap().starts_with(&first[..PICKAXE_SHORT_SHA_CHARS])
     );
+}
+
+#[test]
+fn pickaxe_log_ignores_a_pure_rename_with_or_without_a_path_filter() {
+    let fixture = common::repository();
+    std::fs::rename(fixture.path.join(TRACKED), fixture.path.join(RENAMED_TRACKED)).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.remove_path(Path::new(TRACKED)).unwrap();
+    index.add_path(Path::new(RENAMED_TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "rename", &tree, &[&parent]).unwrap();
+
+    for (filter, expected) in [(None, true), (Some(TRACKED), true), (Some(RENAMED_TRACKED), false)]
+    {
+        let mut args = vec!["log", "-S", "one"];
+        if let Some(path) = filter {
+            args.extend(["--path", path]);
+        }
+        let (exit, reply) = json_in(&fixture.path, args);
+        assert_eq!(exit, 0);
+        assert_success(&reply, "log", "historySearch");
+        assert_eq!(reply["result"]["data"]["examined"], RENAME_HISTORY_COMMITS);
+        let hits = reply["result"]["data"]["hits"].as_array().unwrap();
+        if expected {
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0]["sha"], fixture.head.to_string());
+        } else {
+            assert!(hits.is_empty());
+        }
+    }
 }
 
 fn test_limits() -> git_engine::GraphPageLimits {

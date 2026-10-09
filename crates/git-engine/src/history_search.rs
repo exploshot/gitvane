@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use git2::{Diff, DiffOptions, ErrorCode, Oid, Patch};
+use git2::{Diff, DiffFindOptions, ErrorCode, Oid, Patch};
 use regex::bytes::{Regex, RegexBuilder};
 use shared_errors::Error;
 use shared_types::{
@@ -79,17 +79,16 @@ pub fn search_history(
                     .map_err(|error| git_err(OPERATION, error))?,
             )
         };
-        let mut options = DiffOptions::new();
-        if let Some(path) = path.as_ref() {
-            options.pathspec(path.as_path());
-            options.disable_pathspec_match(true);
-        }
-        let diff = repo
-            .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut options))
+        let mut diff = repo
+            .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
             .map_err(|error| git_err(OPERATION, error))?;
         if diff.deltas().count() > MAX_DELTAS {
             return Err(Error::Validation { reason: OVERSIZED_DIFF.to_owned() });
         }
+        progress(examined)?;
+        let mut find_options = DiffFindOptions::new();
+        find_options.renames(true);
+        diff.find_similar(Some(&mut find_options)).map_err(|error| git_err(OPERATION, error))?;
         if commit_matches(&repo, &diff, request, path.as_deref(), pattern.as_ref(), &|| {
             progress(examined)
         })? {

@@ -29,6 +29,8 @@ const CODEOWNERS_PATTERN_LIMIT: &str = "CODEOWNERS pattern has too many globstar
 const OWNER_GAP_COUNT_OVERFLOW: &str = "ownership gap directory count overflowed";
 const OWNER_GAP_CACHE_KEY_INVALID: &str = "ownership gap cache key cannot be encoded";
 const INVALID_HOTSPOT_PATH: &str = "hotspot file path is invalid";
+const GITLAB_OWNER_ROLES: [&str; 6] =
+    ["developer", "developers", "maintainer", "maintainers", "owner", "owners"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodeownersSyntax {
@@ -86,13 +88,12 @@ fn section_header(line: &str) -> Option<(String, bool)> {
 
 fn owner_token(syntax: CodeownersSyntax, value: &str) -> bool {
     match value.split_once('@') {
-        Some(("", handle)) => {
-            let name = match (syntax, handle.strip_prefix('@')) {
-                (CodeownersSyntax::GitLab, Some(role)) => role,
-                _ => handle,
-            };
-            !name.is_empty() && !name.contains('@')
-        }
+        Some(("", handle)) => match (syntax, handle.strip_prefix('@')) {
+            (CodeownersSyntax::GitLab, Some(role)) => {
+                GITLAB_OWNER_ROLES.iter().any(|known| role.eq_ignore_ascii_case(known))
+            }
+            _ => !handle.is_empty() && !handle.contains('@'),
+        },
         Some((local, domain)) => !local.is_empty() && !domain.is_empty() && !domain.contains('@'),
         None => false,
     }
@@ -183,9 +184,14 @@ impl Codeowners {
                 normalized.rsplit('/').next().ok_or_else(|| invalid(UNAVAILABLE_CODEOWNERS))?;
             let match_directories = directory || !last.contains('*') && !last.contains('?');
             let explicit_owner = match syntax {
-                CodeownersSyntax::GitHub => fields
-                    .take_while(|field| !field.starts_with('#'))
-                    .any(|field| owner_token(syntax, field)),
+                CodeownersSyntax::GitHub => {
+                    let owners: Vec<&str> =
+                        fields.take_while(|field| !field.starts_with('#')).collect();
+                    if !owners.iter().all(|field| owner_token(syntax, field)) {
+                        continue;
+                    }
+                    !owners.is_empty()
+                }
                 CodeownersSyntax::GitLab => fields.any(|field| owner_token(syntax, field)),
             };
             let covered =

@@ -346,6 +346,25 @@ fn owner_syntax_follows_the_provider() {
 }
 
 #[test]
+fn github_skips_a_line_with_an_invalid_owner() {
+    let rules = Codeowners::parse("* @team\n/config/ @@maintainer\n", CodeownersSyntax::GitHub)
+        .expect("GitHub rules parse");
+    assert!(rules.covers("config/settings.yml"));
+}
+
+#[test]
+fn gitlab_accepts_only_known_owner_roles() {
+    let rules = Codeowners::parse(
+        "/config/ @@reporter\n/src/ @@Developer\n/ops/ @@maintainers\n",
+        CodeownersSyntax::GitLab,
+    )
+    .expect("GitLab rules parse");
+    assert!(!rules.covers("config/settings.yml"));
+    assert!(rules.covers("src/main.rs"));
+    assert!(rules.covers("ops/deploy.sh"));
+}
+
+#[test]
 fn gitlab_bare_section_default_does_not_cover_hotspot() {
     let rules = Codeowners::parse(
         "[Unowned] maintainer\n/config/\n[Owned] @group\n/src/\n",

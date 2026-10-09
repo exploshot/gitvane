@@ -33,6 +33,7 @@ import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { COUPLING_COPY, COUPLING_RENAMED_FILE_KIND } from '@/constants/repositoryCoupling'
+import { couplingFilePaths } from '@/utils/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { BACKGROUND_TASK_PERCENT } from '@/constants/backgroundTasks'
@@ -110,11 +111,19 @@ watch(() => [providerTab.value?.review.connectionId, providerTab.value?.review.r
   }, { immediate: true })
 const couplingRepoPath = computed(() => localTab.value?.repoPath ?? providerCouplingPath.value ?? record.value?.linkedRepositoryPath ?? null)
 const couplingPaths = computed(() => {
-  if (localTab.value) return localReview.value?.files.map(file => file.newPath ?? file.oldPath).filter((path): path is string => path !== null) ?? []
+  if (localTab.value) return couplingFilePaths(localReview.value?.files.map(file => ({
+    path: file.newPath ?? file.oldPath,
+    previousPath: file.oldPath,
+    renamed: file.status === COUPLING_RENAMED_FILE_KIND,
+  })) ?? [])
   const detail = record.value?.detail
   if (detail === null || detail === undefined || detail.files.nextCursor !== null
     || detail.request.changedFiles === null || detail.files.items.length !== detail.request.changedFiles) return []
-  return detail.files.items.map(file => file.kind === COUPLING_RENAMED_FILE_KIND ? file.previousPath ?? file.path : file.path)
+  return couplingFilePaths(detail.files.items.map(file => ({
+    path: file.path,
+    previousPath: file.previousPath,
+    renamed: file.kind === COUPLING_RENAMED_FILE_KIND,
+  })))
 })
 watch(() => tab.value?.id, () => { dependencyPaneOpen.value = false; dependencyInsights.clearSelection() })
 watch(() => [analysis.active.analysis, analysis.active.analysis?.files.length, providerTab.value?.review] as const, ([currentAnalysis, , review]) => {

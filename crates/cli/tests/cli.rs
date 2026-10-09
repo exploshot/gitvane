@@ -141,6 +141,41 @@ fn global_options_parse_before_or_after_the_subcommand() {
 }
 
 #[test]
+fn coupling_text_derives_percent_from_wire_counts() {
+    const COMPANION: &str = "companion.txt";
+    const SHARED_COMMITS: usize = 3;
+    let fixture = common::repository();
+    for sequence in 0..SHARED_COMMITS {
+        std::fs::write(fixture.path.join(common::TRACKED), sequence.to_string()).expect("source");
+        std::fs::write(fixture.path.join(COMPANION), sequence.to_string()).expect("companion");
+        let mut index = fixture.repo.index().expect("index");
+        index.add_path(std::path::Path::new(common::TRACKED)).expect("stage source");
+        index.add_path(std::path::Path::new(COMPANION)).expect("stage companion");
+        index.write().expect("write index");
+        let tree = fixture.repo.find_tree(index.write_tree().expect("tree id")).expect("tree");
+        let parent = fixture.repo.head().expect("head").peel_to_commit().expect("parent");
+        let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).expect("signature");
+        fixture
+            .repo
+            .commit(Some("HEAD"), &signature, &signature, "pair", &tree, &[&parent])
+            .expect("commit pair");
+    }
+    let (status, reply) = json_in(&fixture.path, ["insights", "coupling", common::TRACKED]);
+    assert_eq!(status, 0);
+    let relations = reply["result"]["relations"].as_array().expect("relations");
+    assert_eq!(relations.len(), 1);
+    assert_eq!(relations[0]["support"], serde_json::json!(SHARED_COMMITS));
+    assert_eq!(relations[0]["pathCommits"], serde_json::json!(SHARED_COMMITS + 1));
+    assert!(relations[0].get("score").is_none());
+    let text = gv_in(&fixture.path, ["insights", "coupling", common::TRACKED]);
+    assert!(text.status.success());
+    assert!(
+        String::from_utf8_lossy(&text.stdout)
+            .contains("companion.txt: 75% (3 shared / 4 path commits)")
+    );
+}
+
+#[test]
 fn clap_rejects_missing_duplicate_empty_conflicting_and_unsupported_arguments() {
     let invalid = [
         vec!["gv"],

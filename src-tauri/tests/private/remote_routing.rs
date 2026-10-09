@@ -281,7 +281,6 @@ impl Script {
                     relations: vec![CouplingRelation {
                         path: COUPLING_SOURCE.to_owned(),
                         companion: COUPLING_COMPANION.to_owned(),
-                        score: f64::from(COUPLING_SUPPORT) / f64::from(COUPLING_WINDOW_COMMITS),
                         support: COUPLING_SUPPORT,
                         path_commits: COUPLING_WINDOW_COMMITS,
                     }],

@@ -63,7 +63,13 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
     assert_eq!(relations[0].companion, COMPANION);
     assert_eq!(relations[0].support, 3);
     assert_eq!(relations[0].path_commits, 4);
-    assert_eq!(relations[0].score, 0.75);
+    assert_eq!(
+        workspace_runtime::repository_insights::relation_score(
+            relations[0].support,
+            relations[0].path_commits,
+        ),
+        Some(0.75)
+    );
     let both = workspace_runtime::repository_insights::coupling(
         path,
         &[SOURCE.to_owned(), COMPANION.to_owned()],
@@ -88,7 +94,13 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
     assert_eq!(relations.len(), 1);
     assert_eq!(relations[0].support, 4);
     assert_eq!(relations[0].path_commits, 5);
-    assert_eq!(relations[0].score, 0.8);
+    assert_eq!(
+        workspace_runtime::repository_insights::relation_score(
+            relations[0].support,
+            relations[0].path_commits,
+        ),
+        Some(0.8)
+    );
     let after =
         store::get_coupling_snapshot(&cache, repository).expect("snapshot").expect("cached");
     assert_eq!(after.commits.len(), 6);
@@ -327,4 +339,30 @@ fn remote_coupling_missing_is_rebuilt_from_validated_relations() {
     };
     assert_eq!(relations.len(), 2);
     assert!(missing.is_empty());
+}
+
+#[test]
+fn remote_coupling_cannot_carry_or_infer_an_inconsistent_score() {
+    let selected = vec![SOURCE.to_owned()];
+    let commits = (0..3)
+        .map(|sequence| CouplingCommit {
+            oid: sequence.to_string(),
+            files: vec![SOURCE.to_owned(), COMPANION.to_owned()],
+        })
+        .collect::<Vec<_>>();
+    assert!(commits.len() >= workspace_runtime::repository_insights::COUPLING_MIN_SUPPORT as usize);
+    let report = workspace_runtime::repository_insights::score(&commits, &selected);
+    let mut wire = serde_json::to_value(workspace_runtime::reads::ReadResult::Coupling(report))
+        .expect("serialize coupling report");
+    let relations = wire["data"]["relations"].as_array().expect("relations array");
+    assert_eq!(relations.len(), 1);
+    assert!(relations[0].get("score").is_none());
+    let mut with_score = wire.clone();
+    with_score["data"]["relations"][0]["score"] = serde_json::json!(0.9);
+    assert!(serde_json::from_value::<workspace_runtime::reads::ReadResult>(with_score).is_err());
+    wire["data"]["relations"][0]["pathCommits"] = serde_json::json!(100);
+    let received: workspace_runtime::reads::ReadResult =
+        serde_json::from_value(wire).expect("deserialize count-only report");
+    let request = workspace_runtime::reads::ReadOperation::Coupling { paths: selected };
+    assert!(received.reconciled_indexed_history(&request).is_err());
 }

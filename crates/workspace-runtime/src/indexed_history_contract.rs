@@ -152,12 +152,15 @@ impl ReadResult {
                                     &relation.companion,
                                 )
                                 && observed_paths.contains(&relation.path)
-                                && relation.score.is_finite()
-                                && (crate::repository_insights::COUPLING_MIN_SCORE..=1.0)
-                                    .contains(&relation.score)
+                                && crate::repository_insights::relation_score(
+                                    relation.support,
+                                    relation.path_commits,
+                                )
+                                .is_some_and(|score| {
+                                    score >= crate::repository_insights::COUPLING_MIN_SCORE
+                                })
                                 && relation.support
                                     >= crate::repository_insights::COUPLING_MIN_SUPPORT
-                                && relation.support <= relation.path_commits
                         })
                 }
             },

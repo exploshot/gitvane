@@ -16,10 +16,10 @@ pub struct CouplingSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
 pub struct CouplingRelation {
     pub path: String,
     pub companion: String,
-    pub score: f64,
     pub support: u32,
     pub path_commits: u32,
 }

@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia, getActivePinia } from 'pinia'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, shallowMount, flushPromises } from '@vue/test-utils'
 import { toRaw } from 'vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
@@ -9,6 +9,7 @@ import { sessionSnapshot } from '@/composables/useSessionPersistence'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
@@ -76,7 +77,7 @@ describe('independent provider review tabs', () => {
     detail.files.nextCursor = null
     commands.getProviderReview.mockResolvedValue({ status: 'ok', data: detail })
     commands.getRepositoryCoupling.mockImplementation((_repoPath: string, paths: string[]) => {
-      const relation = { path: 'first.ts', companion: 'companion.ts', score: 0.75, support: 3, pathCommits: 4 }
+      const relation = { path: 'first.ts', companion: 'companion.ts', support: 3, pathCommits: 4 }
       return Promise.resolve({ status: 'ok', data: { status: 'ready', windowCommits: 4,
         eligibleCommits: 4, observedPaths: paths, unobservedPaths: [], relations: [relation],
         missing: paths.includes('companion.ts') ? [] : [relation] } })
@@ -89,10 +90,34 @@ describe('independent provider review tabs', () => {
     await flushPromises()
     const paths = wrapper.getComponent(GcCouplingWarnings).props('paths') as string[]
     expect(detail.files.items.length).toBeGreaterThan(1)
-    expect(paths.length).toBe(detail.files.items.length)
-    expect(paths).toEqual(['first.ts', 'companion.ts'])
+    expect(paths.length).toBe(detail.files.items.length + 1)
+    expect(paths).toEqual(['first.ts', 'renamed.ts', 'companion.ts'])
     expect(commands.getRepositoryCoupling).toHaveBeenCalledWith('/repo', paths)
     expect(wrapper.find('[data-ui="coupling"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('counts both paths of a local PR rename as reviewed', async () => {
+    const workspace = useWorkspaceStore()
+    const id = workspace.openLocalReviewTab({ repoPath: '/repo', localPullRequestId: 'local-review-1' }, 'Local review')
+    const local = useLocalPullRequestsStore()
+    const review = local.reviews[id]
+    if (review === undefined) throw new Error('local review fixture missing')
+    review.record = { repository_identity: 'repository-1', id: 'local-review-1', title: 'Local review',
+      state: 'open', base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40), revision: 0, revision_oid: 'c'.repeat(40) }
+    review.files = [
+      { oldPath: 'first.ts', newPath: 'first.ts', status: 'modified', binary: false,
+        context: null, contextUnavailableReason: null, hunks: [] },
+      { oldPath: 'companion.ts', newPath: 'renamed.ts', status: 'renamed', binary: false,
+        context: null, contextUnavailableReason: null, hunks: [] },
+    ]
+    vi.spyOn(local, 'loadReview').mockResolvedValue(true)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const paths = wrapper.getComponent(GcCouplingWarnings).props('paths') as string[]
+    expect(review.files.length).toBeGreaterThan(0)
+    expect(paths).toEqual(['first.ts', 'renamed.ts', 'companion.ts'])
     wrapper.unmount()
   })
   it.each(['copied', 'added'] as const)('warns when a PR file is %s and names an unchanged previous path', async kind => {
@@ -103,7 +128,7 @@ describe('independent provider review tabs', () => {
     detail.request.changedFiles = detail.files.items.length
     detail.files.nextCursor = null
     commands.getProviderReview.mockResolvedValue({ status: 'ok', data: detail })
-    const relation = { path: 'first.ts', companion: 'companion.ts', score: 0.75, support: 3, pathCommits: 4 }
+    const relation = { path: 'first.ts', companion: 'companion.ts', support: 3, pathCommits: 4 }
     commands.getRepositoryCoupling.mockImplementation((_repoPath: string, paths: string[]) =>
       Promise.resolve({ status: 'ok', data: { status: 'ready', windowCommits: 4,
         eligibleCommits: 4, observedPaths: ['first.ts'], unobservedPaths: [newPath], relations: [relation], missing: [relation] } }))

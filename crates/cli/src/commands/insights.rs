@@ -41,15 +41,21 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
                 } if unobserved_paths.contains(&path) => UNAVAILABLE.to_owned(),
                 shared_types::repository_insights::CouplingReport::Ready { relations, .. } => {
                     let mut lines = vec![READY.to_owned()];
-                    lines.extend(relations.iter().map(|relation| {
-                        format!(
-                            "{}: {:.0}% ({} shared / {} path commits)",
-                            relation.companion,
-                            relation.score * PERCENT_SCALE,
+                    for relation in relations {
+                        let Some(score) = workspace_runtime::repository_insights::relation_score(
                             relation.support,
                             relation.path_commits,
-                        )
-                    }));
+                        ) else {
+                            return unavailable();
+                        };
+                        lines.push(format!(
+                            "{}: {:.0}% ({} shared / {} path commits)",
+                            relation.companion,
+                            score * PERCENT_SCALE,
+                            relation.support,
+                            relation.path_commits,
+                        ));
+                    }
                     lines.join("\n")
                 }
             };

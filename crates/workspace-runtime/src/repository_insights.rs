@@ -9,6 +9,13 @@ pub const COUPLING_MIN_SCORE: f64 = 0.6;
 pub const COUPLING_SELECTION_LIMIT: usize = 512;
 pub const COUPLING_PATH_BYTES: usize = 4096;
 
+pub fn relation_score(support: u32, path_commits: u32) -> Option<f64> {
+    if path_commits == 0 || support > path_commits {
+        return None;
+    }
+    Some(f64::from(support) / f64::from(path_commits))
+}
+
 pub fn valid_selection_path(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= COUPLING_PATH_BYTES
@@ -124,14 +131,13 @@ pub fn score(commits: &[CouplingCommit], paths: &[String]) -> CouplingReport {
             continue;
         }
         let Some(&path_commits) = appearances.get(path) else { continue };
-        let score = f64::from(support) / f64::from(path_commits);
+        let Some(score) = relation_score(support, path_commits) else { continue };
         if score < COUPLING_MIN_SCORE {
             continue;
         }
         let relation = CouplingRelation {
             path: path.to_owned(),
             companion: companion.to_owned(),
-            score,
             support,
             path_commits,
         };

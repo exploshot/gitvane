@@ -86,6 +86,16 @@ describe('GcCommitComposer', () => {
     expect(wrapper.getComponent(GcCouplingWarnings).props('paths')).toEqual(['a.ts'])
     expect(commands.getRepositoryCoupling).toHaveBeenCalledWith(REPO, ['a.ts'])
   })
+  it('checks both names of a staged rename', async () => {
+    const { wrapper, repository } = composer()
+    repository.$patch({ status: { ...statusOf(sha), entries: [
+      { path: 'renamed.ts', origPath: 'companion.ts', indexStatus: 'renamed', worktreeStatus: 'unmodified' },
+    ] } })
+    await flushPromises()
+    expect(repository.status?.entries.length).toBeGreaterThan(0)
+    expect(wrapper.getComponent(GcCouplingWarnings).props('paths')).toEqual(['renamed.ts', 'companion.ts'])
+    expect(commands.getRepositoryCoupling).toHaveBeenCalledWith(REPO, ['renamed.ts', 'companion.ts'])
+  })
   it('shows warnings from a successful commit hook', async () => {
     commands.createCommit.mockResolvedValue({ status: 'ok', data: {
       commitOid: sha, stdout: 'stdout warning\n', stderr: 'stderr warning\n',

@@ -12,7 +12,7 @@ enableAutoUnmount(afterEach)
 const PATH = 'src/a.ts'
 const COMPANION = 'src/b.ts'
 const REPO = '/repo'
-const relation = { path: PATH, companion: COMPANION, score: 0.75, support: 3, pathCommits: 4 }
+const relation = { path: PATH, companion: COMPANION, support: 3, pathCommits: 4 }
 
 function ready(missing = [relation], observedPaths = [PATH], unobservedPaths: string[] = [], relations = [relation]) {
   return { status: 'ok', data: { status: 'ready', windowCommits: 4,

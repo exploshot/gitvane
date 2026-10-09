@@ -14,6 +14,7 @@ pub mod feedback;
 pub mod git;
 pub mod graph;
 pub mod history;
+pub mod insights;
 pub mod integrate;
 pub mod issue;
 pub mod job;
@@ -91,6 +92,7 @@ const STASH_ABOUT: &str = "Inspect and manage stashes";
 const STAGE_ABOUT: &str = "Stage one or more paths";
 const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
 const COMMIT_ABOUT: &str = "Create or amend a commit from the staged tree";
+const INSIGHTS_ABOUT: &str = "Inspect repository conventions";
 const MERGE_ABOUT: &str = "Start, continue or abort a merge";
 const RESET_ABOUT: &str = "Reset a branch to a commit";
 const REVERT_ABOUT: &str = "Revert a commit onto HEAD";
@@ -260,6 +262,11 @@ pub enum Command {
     History {
         #[command(subcommand)]
         command: history::HistoryCommand,
+    },
+    #[command(about = INSIGHTS_ABOUT)]
+    Insights {
+        #[command(subcommand)]
+        command: insights::InsightsCommand,
     },
     #[command(about = DIFF_ABOUT)]
     Diff {
@@ -560,13 +567,23 @@ pub(crate) async fn run_with_placement(
     }
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
+        Err(error) if matches!(&command, Command::Insights { .. }) => {
+            return insights::unavailable_open(&error, global);
+        }
         Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
             return Err(agent::host_unavailable());
         }
         Err(error) => return Err(error),
     };
+    let insights_command = matches!(&command, Command::Insights { .. });
     let output = dispatch(command, &target, global, placement, mcp, host_network_allowed).await;
     let closed = target.close().await;
+    if insights_command {
+        return match closed {
+            Ok(()) => output,
+            Err(error) => insights::unavailable_close(error),
+        };
+    }
     Failure::settle(output, closed)
 }
 
@@ -630,6 +647,7 @@ async fn dispatch(
             graph::run(target, limit, cursor, solo_ref, hidden_ref, pinned).await
         }
         Command::History { command } => history::run(command, target).await,
+        Command::Insights { command } => insights::run(command, target).await,
         Command::Diff { staged, commit, range, hunks: true, paths, literal_first_path, .. } => {
             diff::hunks(target, staged, commit, range, paths, literal_first_path).await
         }

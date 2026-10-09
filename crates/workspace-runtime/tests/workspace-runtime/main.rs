@@ -58,6 +58,8 @@ mod local_agent_review;
 mod local_checks;
 #[path = "../local_clone.rs"]
 mod local_clone;
+#[path = "../message_insights.rs"]
+mod message_insights;
 #[path = "../microvm_launch.rs"]
 mod microvm_launch;
 #[path = "../mutations.rs"]

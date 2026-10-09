@@ -3,10 +3,180 @@ use shared_types::remote_protocol::{
     ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
     RequestId, RpcMethod, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
-use shared_types::{CommitNode, CommitRange, HistoryIndexStatus, Signature};
+use shared_types::{
+    CommitNode, CommitRange, HistoryIndexStatus, MessageAvailability, MessageWarning, Signature,
+};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::remote_codec::ProtocolBinding;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+
+#[test]
+fn remote_message_sample_matches_local_analysis_for_poisoned_input() {
+    use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
+    use workspace_runtime::message_insights::{MessageInsightsSample, SAMPLE_LIMIT, analyze};
+
+    let request = ReadOperation::MessageInsights { message: Some("plain subject".to_owned()) };
+    assert!(matches!(
+        request.remote_history_request().unwrap(),
+        ReadOperation::MessageInsightsSample {}
+    ));
+    let subjects = ["feat(editor): keep draft", "fix(api): repair call", "feat\nInjected: false"];
+    assert!(subjects.len() > 0);
+    let nodes: Vec<_> = subjects
+        .iter()
+        .enumerate()
+        .map(|(index, subject)| {
+            let mut value = node(index as u32);
+            value.summary = (*subject).to_owned();
+            value
+        })
+        .collect();
+    let status = RepositoryStatus {
+        head: None,
+        head_sha: None,
+        detached: false,
+        merge_state: None,
+        entries: vec![StatusEntry {
+            path: "src/editor/composer.rs".to_owned(),
+            orig_path: None,
+            index_status: WorkingTreeStatus::Modified,
+            worktree_status: WorkingTreeStatus::Unmodified,
+        }],
+    };
+    let sample = MessageInsightsSample {
+        bound: SAMPLE_LIMIT,
+        history_complete: true,
+        subjects: subjects.iter().map(|subject| (*subject).to_owned()).collect(),
+        staged_paths: vec!["src/editor/composer.rs".to_owned()],
+    };
+    let wire = serde_json::to_value(ReadResult::MessageInsightsSample(sample)).unwrap();
+    let decoded: ReadResult = serde_json::from_value(wire).unwrap();
+    let settled = decoded.settle_remote_history(&request).unwrap().into_message_insights().unwrap();
+    let mut expected = analyze(&nodes, &status, Some("plain subject"));
+    expected.history_complete = true;
+    assert_eq!(serde_json::to_value(&settled).unwrap(), serde_json::to_value(&expected).unwrap());
+    assert_eq!(settled.scopes.len(), 2);
+    assert_eq!(settled.suggested_scope.as_deref(), Some("editor"));
+    assert_eq!(settled.warnings, vec![MessageWarning::ExpectedConventional]);
+}
+
+#[test]
+fn remote_message_sample_wire_rejects_derived_fields() {
+    use workspace_runtime::message_insights::{MessageInsightsSample, SAMPLE_LIMIT};
+
+    let sample = MessageInsightsSample {
+        bound: SAMPLE_LIMIT,
+        history_complete: false,
+        subjects: vec!["feat(editor): draft".to_owned()],
+        staged_paths: vec!["src/editor/composer.rs".to_owned()],
+    };
+    let wire = serde_json::to_value(ReadResult::MessageInsightsSample(sample)).unwrap();
+    let data = wire["data"].as_object().unwrap();
+    let fields = [
+        "availability",
+        "unavailableReason",
+        "sampledCommits",
+        "conventionalPercent",
+        "conventional",
+        "scopes",
+        "ticketKeys",
+        "ticketPosition",
+        "subjectLengths",
+        "subjectLimit",
+        "suggestedType",
+        "suggestedScope",
+        "warnings",
+    ];
+    assert!(fields.len() > 0);
+    for field in fields {
+        assert!(data.get(field).is_none(), "{field}");
+        let mut forged = wire.clone();
+        forged["data"][field] = serde_json::json!("poisoned");
+        assert!(serde_json::from_value::<ReadResult>(forged).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn remote_message_sample_rejects_invalid_bounds() {
+    use workspace_runtime::message_insights::{MessageInsightsSample, SAMPLE_LIMIT};
+
+    const INVALID_SUBJECT_BYTES: usize = 16_385;
+    const INVALID_STAGED_PATH_COUNT: usize = 10_001;
+    const INVALID_STAGED_PATH_BYTES: usize = 4097;
+    let request = ReadOperation::MessageInsightsSample {};
+    let sample = MessageInsightsSample {
+        bound: SAMPLE_LIMIT,
+        history_complete: true,
+        subjects: vec!["feat(editor): draft".to_owned()],
+        staged_paths: vec!["src/editor/composer.rs".to_owned()],
+    };
+    assert!(
+        ReadResult::MessageInsightsSample(sample.clone())
+            .validate_indexed_history(&request)
+            .is_ok()
+    );
+    let mut oversized = sample.clone();
+    oversized.subjects = vec!["feat(editor): draft".to_owned(); SAMPLE_LIMIT as usize + 1];
+    assert!(oversized.subjects.len() > SAMPLE_LIMIT as usize);
+    assert!(
+        ReadResult::MessageInsightsSample(oversized).validate_indexed_history(&request).is_err()
+    );
+    let mut false_bound = sample;
+    false_bound.bound += 1;
+    assert!(
+        ReadResult::MessageInsightsSample(false_bound).validate_indexed_history(&request).is_err()
+    );
+    let invalid = [
+        MessageInsightsSample {
+            bound: SAMPLE_LIMIT,
+            history_complete: true,
+            subjects: vec!["x".repeat(INVALID_SUBJECT_BYTES)],
+            staged_paths: Vec::new(),
+        },
+        MessageInsightsSample {
+            bound: SAMPLE_LIMIT,
+            history_complete: true,
+            subjects: Vec::new(),
+            staged_paths: vec!["x".to_owned(); INVALID_STAGED_PATH_COUNT],
+        },
+        MessageInsightsSample {
+            bound: SAMPLE_LIMIT,
+            history_complete: true,
+            subjects: Vec::new(),
+            staged_paths: vec!["x".repeat(INVALID_STAGED_PATH_BYTES)],
+        },
+    ];
+    assert!(invalid.len() > 0);
+    for sample in invalid {
+        assert!(
+            ReadResult::MessageInsightsSample(sample).validate_indexed_history(&request).is_err()
+        );
+    }
+}
+
+#[test]
+fn remote_empty_message_sample_derives_indexing_and_no_history() {
+    use workspace_runtime::message_insights::{MessageInsightsSample, SAMPLE_LIMIT};
+
+    let request = ReadOperation::MessageInsights { message: None };
+    let states = [(false, MessageAvailability::Indexing), (true, MessageAvailability::NoHistory)];
+    assert!(states.len() > 0);
+    for (history_complete, expected) in states {
+        let sample = MessageInsightsSample {
+            bound: SAMPLE_LIMIT,
+            history_complete,
+            subjects: Vec::new(),
+            staged_paths: Vec::new(),
+        };
+        let report = ReadResult::MessageInsightsSample(sample)
+            .settle_remote_history(&request)
+            .unwrap()
+            .into_message_insights()
+            .unwrap();
+        assert_eq!(report.availability, expected);
+        assert_eq!(report.sampled_commits, 0);
+    }
+}
 
 fn welcome() -> (ClientHello, ServerWelcome) {
     let nonce = HandshakeNonce::try_from("history-nonce-fixture".to_owned()).unwrap();

@@ -7,9 +7,12 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
+use crate::message_insights::{MessageInsightsSample, SAMPLE_LIMIT, sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_errors::{Error, Result};
-use shared_types::{CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndexStatus};
+use shared_types::{
+    CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndexStatus, RepositoryStatus,
+};
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
 const MAX_INDEXERS: usize = 1;
@@ -1172,6 +1175,23 @@ impl HistoryIndexService {
         self.validate(admission)?;
         entry.authority.checkpoint()?;
         Ok(live_status(status, &entry.total))
+    }
+
+    pub fn message_insights_sample(
+        &self,
+        admission: &HistoryAdmission,
+        snapshot: &str,
+        status: &RepositoryStatus,
+    ) -> Result<MessageInsightsSample> {
+        let progress = self.progress(admission, snapshot)?;
+        let count = progress.indexed_count.min(u64::from(SAMPLE_LIMIT)) as u32;
+        let sample = if count == 0 {
+            sample(&[], status, progress.is_complete)
+        } else {
+            let range = self.range(admission, snapshot, 0, count, None)?;
+            sample(&range.nodes, status, progress.is_complete)
+        };
+        Ok(sample)
     }
 
     pub fn range(

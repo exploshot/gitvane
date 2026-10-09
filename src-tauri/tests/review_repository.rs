@@ -88,6 +88,7 @@ fn ipc_inventory_matches_registered_commands() {
         "list_local_agent_reviews",
         "settle_local_agent_suggestion",
         "resolve_preview_identity",
+        "get_message_insights",
     ] {
         assert!(unique.contains(&command.to_owned()));
     }

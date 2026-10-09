@@ -12,7 +12,7 @@ use shared_types::HistoryIndexStatus;
 use workspace_runtime::history_index::{HistoryIndexService, HistoryOwner};
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{
-    ReadAuthority, ReadOperation, ReadServices, execute_admitted_read, execute_read,
+    ReadAuthority, ReadOperation, ReadResult, ReadServices, execute_admitted_read, execute_read,
 };
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
@@ -212,6 +212,34 @@ async fn local_completed(fixture: &Fixture, snapshot: &str) -> HistoryIndexStatu
         assert!(Instant::now() < deadline, "the index worker never completed");
         tokio::time::sleep(POLL).await;
     }
+}
+
+#[tokio::test]
+async fn indexed_history_read_emits_bounded_raw_message_sample() {
+    let fixture = Fixture::build();
+    let started = fixture
+        .read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
+        .await
+        .unwrap()
+        .into_commit_index_status()
+        .unwrap();
+    let completed = local_completed(&fixture, &started.snapshot).await;
+    assert_eq!(completed.indexed_count, COMMITS as u64);
+    std::fs::write(fixture.path.join("staged.txt"), "draft").unwrap();
+    git(&fixture.path, &["add", "staged.txt"]);
+    let request = ReadOperation::MessageInsightsSample {};
+    let result = fixture.read(request.clone()).await.unwrap();
+    result.validate_indexed_history(&request).unwrap();
+    let ReadResult::MessageInsightsSample(sample) = result else {
+        panic!("expected raw message sample");
+    };
+    assert_eq!(sample.bound, workspace_runtime::message_insights::SAMPLE_LIMIT);
+    assert_eq!(sample.subjects.len(), COMMITS);
+    assert!(sample.subjects.len() > 0);
+    assert_eq!(sample.subjects[0], format!("commit {}", COMMITS - 1));
+    assert!(!sample.staged_paths.is_empty());
+    assert_eq!(sample.staged_paths, vec!["staged.txt".to_owned()]);
+    assert!(sample.history_complete);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

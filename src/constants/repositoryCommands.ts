@@ -5,6 +5,8 @@ import { pluralize } from '@/utils/pluralize'
 
 export const REPOSITORY_COMMAND_LOCK = 'repository-command'
 export const SIGNATURE_MILLISECONDS_PER_SECOND = 1000
+export const MESSAGE_INSIGHTS_DEBOUNCE_MS = 250
+export const MESSAGE_INSIGHTS_RETRY_MS = 1000
 export const REPOSITORY_COMMAND_GROUPS = [
   { label: 'localCommands', commands: ['commit', 'branch'] },
   { label: 'networkCommands', commands: ['fetch', 'pull', 'push'] },
@@ -23,6 +25,15 @@ export const REPOSITORY_COMMAND_COPY = {
   localCommands: 'Local repository actions', networkCommands: 'Remote repository actions',
   workingAction: (action: string) => `${action} in progress…`,
   summary: 'Summary', description: 'Description', authorName: 'Author name', authorEmail: 'Author email',
+  messageSuggestion: (type: string, scope: string | null) => `Suggested prefix: ${type}${scope ? `(${scope})` : ''}:`,
+  applyMessageSuggestion: 'Use suggested prefix',
+  messageInsightsUnavailable: 'Commit-message guidance is unavailable for this repository.',
+  loadingMessageInsights: 'Inspecting commit-message conventions…',
+  messageSubjectTooLong: (limit: number) => `Subject exceeds this repository’s ${limit}-character guideline.`,
+  messageSubjectTooLongGeneric: 'Subject exceeds this repository’s length guideline.',
+  messageExpectedConventional: 'This repository usually uses conventional commit subjects.',
+  messageExpectedTicketPrefix: 'This repository usually starts subjects with a ticket key.',
+  messageExpectedTicketSuffix: 'This repository usually ends subjects with a ticket key.',
   authorHint: 'Identity changes here apply only to this commit. Git configuration stays unchanged.',
   commitOptions: 'Commit options', editIdentity: 'Edit author for this commit',
   loadingIdentity: 'Loading Git identity…', identityFailed: 'Could not load Git identity.',

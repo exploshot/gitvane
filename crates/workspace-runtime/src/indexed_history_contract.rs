@@ -7,6 +7,9 @@ const RANGE_COUNT: u32 = 5000;
 const FILTER_REFS: usize = 10_000;
 const REF_BYTES: usize = 4096;
 const REVISION_BYTES: usize = 4096;
+const SUBJECT_BYTES: usize = 16_384;
+const STAGED_PATHS: usize = 10_000;
+const STAGED_PATH_BYTES: usize = 4096;
 const SHA_LENGTHS: [usize; 2] = [40, 64];
 const REF_PREFIX: &str = "refs/";
 const INVALID_REQUEST: &str = "indexed history request is invalid";
@@ -33,8 +36,20 @@ fn valid_seed_ref(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 impl ReadOperation {
+    pub fn remote_history_request(&self) -> Result<Self> {
+        self.validate_indexed_history()?;
+        Ok(match self {
+            Self::MessageInsights { .. } => Self::MessageInsightsSample {},
+            operation => operation.clone(),
+        })
+    }
+
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
+            Self::MessageInsights { message } => message
+                .as_ref()
+                .is_none_or(|value| value.len() <= crate::message_insights::MESSAGE_MAX_BYTES),
+            Self::MessageInsightsSample {} => true,
             Self::CommitIndexStatus { seed_filter, .. } => {
                 seed_filter.as_ref().is_none_or(|filter| {
                     filter.hidden_refs.len() <= FILTER_REFS
@@ -113,12 +128,33 @@ impl ReadOperation {
     }
 }
 impl ReadResult {
+    pub fn settle_remote_history(self, request: &ReadOperation) -> Result<Self> {
+        self.validate_indexed_history(&request.remote_history_request()?)?;
+        Ok(match (self, request) {
+            (Self::MessageInsightsSample(sample), ReadOperation::MessageInsights { message }) => {
+                Self::MessageInsights(crate::message_insights::analyze_sample(
+                    &sample,
+                    message.as_deref(),
+                ))
+            }
+            (result, _) => result,
+        })
+    }
+
     pub fn validate_indexed_history(&self, request: &ReadOperation) -> Result<()> {
         request.validate_indexed_history()?;
         if !self.matches(request) {
             return Err(invalid(INVALID_RESPONSE));
         }
         let valid = match (self, request) {
+            (Self::MessageInsights(_), ReadOperation::MessageInsights { .. }) => true,
+            (Self::MessageInsightsSample(value), ReadOperation::MessageInsightsSample {}) => {
+                value.bound == crate::message_insights::SAMPLE_LIMIT
+                    && value.subjects.len() <= value.bound as usize
+                    && value.subjects.iter().all(|subject| subject.len() <= SUBJECT_BYTES)
+                    && value.staged_paths.len() <= STAGED_PATHS
+                    && value.staged_paths.iter().all(|path| path.len() <= STAGED_PATH_BYTES)
+            }
             (Self::CommitIndexStatus(value), ReadOperation::CommitIndexStatus { .. }) => {
                 status(value)
             }

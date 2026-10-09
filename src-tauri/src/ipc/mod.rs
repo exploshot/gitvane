@@ -28,11 +28,12 @@ use shared_types::{
     WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree,
     WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
 };
+use shared_types::{MessageInsights, MessageUnavailableReason};
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
-use crate::error::IpcError;
+use crate::error::{IpcError, IpcErrorCode};
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::routing::{self as remote_routing, RemoteRoute};
 use crate::remote_connections::service::RemoteConnectionService;
@@ -2248,6 +2249,47 @@ pub fn revoke_repository_scope(
 #[cfg(test)]
 #[path = "../../tests/unit/worktree_view_state.rs"]
 mod worktree_view_state_tests;
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_message_insights(
+    repo_path: String,
+    message: Option<String>,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<MessageInsights, IpcError> {
+    let result = run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::MessageInsights { message },
+        ReadServices { history_index: Some(history.runtime_service()), ..ReadServices::default() },
+        None,
+    )
+    .await;
+    match result {
+        Ok(result) => result.into_message_insights().map_err(IpcError::from),
+        Err(error) => Ok(unavailable_message_insights(&error)),
+    }
+}
+
+pub fn unavailable_message_insights(error: &IpcError) -> MessageInsights {
+    let reason = match error.code {
+        IpcErrorCode::RepositoryNotFound
+        | IpcErrorCode::RepositoryPathUnavailable
+        | IpcErrorCode::RepositoryNotInSession
+        | IpcErrorCode::Repo => MessageUnavailableReason::Repository,
+        IpcErrorCode::Worktree | IpcErrorCode::WorktreeNotAWorkingTree => {
+            MessageUnavailableReason::Worktree
+        }
+        IpcErrorCode::Transport | IpcErrorCode::RemoteRequestCapacityBusy => {
+            MessageUnavailableReason::RemoteSession
+        }
+        _ => MessageUnavailableReason::ReadFailure,
+    };
+    MessageInsights::unavailable(reason)
+}
 
 #[tauri::command]
 #[specta::specta]

@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{AUTHOR, EMAIL, gv_in, json_in, repository};
+use common::{AUTHOR, EMAIL, gv, gv_in, json_in, repository};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
@@ -51,6 +51,77 @@ fn commit_rejects_missing_message_flag() {
     let (exit, reply) = json_in(&fixture.path, ["commit"]);
     assert_eq!(exit, 2);
     common::assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn insights_messages_json_reports_repository_sample() {
+    let fixture = repository();
+    let (exit, reply) = json_in(&fixture.path, ["insights", "messages"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["command"], "insights.messages");
+    assert_eq!(reply["result"]["sampledCommits"], 1);
+    assert_eq!(reply["result"]["conventionalPercent"], 0);
+    assert_eq!(reply["result"]["availability"], "available");
+}
+
+#[test]
+fn insights_messages_missing_repository_returns_typed_unavailable() {
+    let temp = tempfile::tempdir().unwrap();
+    let missing = temp.path().join("deleted");
+    let (exit, reply) = json_in(&missing, ["insights", "messages"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["command"], "insights.messages");
+    assert_eq!(reply["result"]["availability"], "unavailable");
+    assert_eq!(reply["result"]["unavailableReason"], "repository");
+    assert_eq!(reply["result"]["sampledCommits"], 0);
+    assert_eq!(reply["result"]["historyComplete"], false);
+}
+
+#[test]
+fn insights_messages_missing_remote_session_returns_typed_unavailable() {
+    let temp = tempfile::tempdir().unwrap();
+    let missing = temp.path().join("deleted-session");
+    let output = gv([
+        OsStr::new("insights"),
+        OsStr::new("messages"),
+        OsStr::new("--remote"),
+        missing.as_os_str(),
+        OsStr::new("--grant"),
+        OsStr::new("main"),
+        OsStr::new("--json"),
+    ]);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["command"], "insights.messages");
+    assert_eq!(reply["result"]["availability"], "unavailable");
+    assert_eq!(reply["result"]["unavailableReason"], "remoteSession");
+}
+
+#[test]
+fn commit_lint_is_advisory_and_preserves_commit_outcome() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    let signature = fixture.repo.signature().unwrap();
+    for (path, subject) in [
+        ("first.txt", "feat(editor): add composer"),
+        ("second.txt", "fix(editor): keep draft"),
+        ("third.txt", "feat(editor): show hints"),
+    ] {
+        stage_new_file(&fixture.path, &fixture.repo, path, "content\n");
+        let mut index = fixture.repo.index().unwrap();
+        let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+        fixture
+            .repo
+            .commit(Some("HEAD"), &signature, &signature, subject, &tree, &[&parent])
+            .unwrap();
+    }
+    stage_new_file(&fixture.path, &fixture.repo, NEW_FILE, "content\n");
+    let (exit, reply) = json_in(&fixture.path, ["commit", "--lint", "-m", MESSAGE]);
+    assert_eq!(exit, 0);
+    common::assert_success(&reply, "commit", "createCommit");
+    assert!(reply["warning"].as_str().unwrap().contains("conventional subjects"));
 }
 
 #[test]

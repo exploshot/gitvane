@@ -1,18 +1,25 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { commands } from '@/types/generated/bindings'
+import type { MessageInsights, MessageUnavailableReason, MessageWarning } from '@/types/generated/bindings'
 
 import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
 import { useCommitIdentity } from '@/composables/useCommitIdentity'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { COMMIT_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
-import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
+import { MESSAGE_INSIGHTS_DEBOUNCE_MS, MESSAGE_INSIGHTS_RETRY_MS, REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { COMMIT_DRAFT_SUSPENSION_NONE, COMMIT_DRAFT_SUSPENSION_STEP } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { CommitDraftInput, TabId } from '@/stores/workspace'
 
 interface CommitDraftOwner { key: TabId, path: string }
+const TICKET_PREFIX = /^(?:\[[A-Z0-9]{2,12}-[0-9]+\]|\([A-Z0-9]{2,12}-[0-9]+\)|[A-Z0-9]{2,12}-[0-9]+):?[ \t]+/
+
+function ticketPrefix(subject: string): string {
+  return TICKET_PREFIX.exec(subject)?.[0] ?? ''
+}
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 const emit = defineEmits<{ committed: [] }>()
@@ -29,6 +36,28 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => identityLoad
   repoPath: () => repository.repoPath, subject: () => copy.loadingIdentity,
   failure: () => identityError.value })
 const summary = ref('')
+const insights = ref<MessageInsights | null>(null)
+const insightsUnavailable = ref<MessageUnavailableReason | null>(null)
+const insightsLoading = ref(false)
+useBackgroundStatusTask({ kind: 'component-progress', active: () => insightsLoading.value,
+  repoPath: () => repository.repoPath, subject: () => copy.loadingMessageInsights })
+const suggestion = computed(() => {
+  const report = insights.value
+  if (report?.availability !== 'available' || !report.conventional || report.suggestedType === null) return null
+  return report.suggestedType
+})
+const messageWarnings = computed(() => insights.value?.warnings ?? [])
+function warningText(warning: MessageWarning): string {
+  switch (warning) {
+    case 'subjectTooLong': {
+      const limit = insights.value?.subjectLimit
+      return limit == null ? copy.messageSubjectTooLongGeneric : copy.messageSubjectTooLong(limit)
+    }
+    case 'expectedConventional': return copy.messageExpectedConventional
+    case 'expectedTicketPrefix': return copy.messageExpectedTicketPrefix
+    case 'expectedTicketSuffix': return copy.messageExpectedTicketSuffix
+  }
+}
 const description = ref('')
 const amend = ref(false)
 const amendHeadSha = ref<string | null>(null)
@@ -133,6 +162,38 @@ watch(() => [props.active, repository.repoPath, repository.activeTabId, reposito
     if (props.active) void identity.load()
     else identity.reset()
   }, { immediate: true, flush: 'sync' })
+watch(() => [props.active, repository.repoPath, repository.loadState, summary.value,
+  repository.loadGeneration, repository.status?.entries.map(entry => [entry.path, entry.indexStatus])] as const,
+  ([active, path, state, subject], _, onCleanup) => {
+    insights.value = null
+    insightsUnavailable.value = null
+    if (!active) return
+    if (path === null || state === 'error') {
+      insightsUnavailable.value = 'repository'
+      return
+    }
+    if (state !== 'ready') return
+    const repoPath = path
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    async function load(): Promise<void> {
+      insightsLoading.value = true
+      try {
+        const response = await commands.getMessageInsights(repoPath, subject.trim() || null)
+        if (cancelled) return
+        if (response.status === 'ok') {
+          insights.value = response.data
+          if (response.data.availability === 'indexing') timer = setTimeout(() => { void load() }, MESSAGE_INSIGHTS_RETRY_MS)
+        } else insightsUnavailable.value = 'readFailure'
+      } catch {
+        if (!cancelled) insightsUnavailable.value = 'readFailure'
+      } finally {
+        if (!cancelled) insightsLoading.value = false
+      }
+    }
+    timer = setTimeout(() => { void load() }, subject ? MESSAGE_INSIGHTS_DEBOUNCE_MS : 0)
+    onCleanup(() => { cancelled = true; if (timer !== null) clearTimeout(timer); insightsLoading.value = false })
+  }, { immediate: true })
 watch(editing, value => { if (value) optionsOpen.value = true }, { flush: 'sync' })
 watch(() => [headSha.value, draftOwner.value?.key, draftOwner.value?.path, props.active],
   reconcileAmend, { immediate: true, flush: 'post' })
@@ -140,6 +201,16 @@ function toggleOptions(event: Event): void {
   if (event.target instanceof HTMLDetailsElement) optionsOpen.value = event.target.open
 }
 function onDraftInput(): void { persistDraft() }
+function applySuggestion(): void {
+  const type = suggestion.value
+  if (type === null) return
+  const scope = insights.value?.suggestedScope
+  const subject = summary.value.trim()
+  const ticket = ticketPrefix(subject)
+  summary.value = `${ticket}${type}${scope ? `(${scope})` : ''}: ${subject.slice(ticket.length)}`
+  persistDraft()
+  summaryInput.value?.focus()
+}
 function onAuthorInput(): void {
   if (!identity.markOverride()) return
   persistDraft()
@@ -190,6 +261,12 @@ defineExpose({ focus })
     <p v-if="notice" role="status">{{ notice }}</p>
     <pre v-if="commitOutput.length" role="status" data-ui="commit.output">{{ commitOutput.join('') }}</pre>
     <label>{{ copy.summary }}<input ref="summaryInput" v-model="summary" data-ui="commit.summary" required :disabled="pending || !active" @input="onDraftInput"></label>
+    <p v-if="insightsUnavailable !== null || insights?.availability === 'unavailable'" data-ui="commit.insightsUnavailable">{{ copy.messageInsightsUnavailable }}</p>
+    <div v-if="suggestion" data-ui="commit.suggestion">
+      <span>{{ copy.messageSuggestion(suggestion, insights?.suggestedScope ?? null) }}</span>
+      <button type="button" :disabled="pending || !active" @click="applySuggestion">{{ copy.applyMessageSuggestion }}</button>
+    </div>
+    <p v-for="warning in messageWarnings" :key="warning" data-ui="commit.messageWarning">{{ warningText(warning) }}</p>
     <label>{{ copy.description }}<textarea v-model="description" data-ui="commit.description" rows="3" :disabled="pending || !active" @input="onDraftInput" /></label>
     <label class="checkbox"><GcSettingsCheckbox :model-value="amend" data-ui="commit.amend" :label="copy.amend" :disabled="pending || !active || (!repository.status?.headSha && !amend)" @update:model-value="onAmendChange" />{{ copy.amend }}</label>
     <p v-if="amend && !amendBlocked">{{ copy.amendWarning }}</p>

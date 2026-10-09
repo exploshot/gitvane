@@ -12,7 +12,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { CommitIdentity, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ getCommitIdentity: vi.fn(), createCommit: vi.fn(), amendCommit: vi.fn(), listRemotes: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIdentity: vi.fn(), getMessageInsights: vi.fn(), createCommit: vi.fn(), amendCommit: vi.fn(), listRemotes: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 const MINIMUM_REMOTE_SHORTCUTS = 3
@@ -68,16 +68,170 @@ function deferredIdentity() {
 function deferredCommit() {
   return deferred<Result<{ commitOid: string }, IpcError>>()
 }
+function suggestedInsights(type: string | null, scope: string | null) {
+  return { status: 'ok', data: {
+    availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 1, conventionalPercent: 100,
+    conventional: true, scopes: ['editor'], ticketKeys: [], ticketPosition: null,
+    subjectLengths: [20], subjectLimit: 50, suggestedType: type, suggestedScope: scope, warnings: [],
+  } }
+}
 beforeEach(() => {
   localStorage.clear()
   vi.resetAllMocks()
   commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: configured })
+  commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
+    availability: 'noHistory', unavailableReason: null, historyComplete: true, sampledCommits: 0, conventionalPercent: 0,
+    conventional: false, scopes: [], ticketKeys: [], ticketPosition: null, subjectLengths: [],
+    subjectLimit: null, suggestedType: null, suggestedScope: null, warnings: [],
+  } })
   commands.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
   commands.amendCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('GcCommitComposer', () => {
+  it('refreshes the type and scope suggestion as staged paths change without editing the subject', async () => {
+    const context = setup()
+    commands.getMessageInsights.mockImplementation(() => {
+      const staged = context.repository.status?.entries.find(entry => entry.indexStatus !== 'unmodified')
+      return Promise.resolve(staged?.path === 'a.test.ts' ? suggestedInsights('test', null)
+        : staged ? suggestedInsights('feat', 'editor') : suggestedInsights(null, null))
+    })
+    const wrapper = mountComposer(context.pinia)
+    await wrapper.get(field('summary')).setValue('Plain subject')
+    await vi.waitFor(() => expect(wrapper.get(field('suggestion')).text()).toContain('feat(editor)'))
+    const initialReads = commands.getMessageInsights.mock.calls.length
+    expect(initialReads).toBeGreaterThan(0)
+
+    context.repository.$patch({ status: {
+      ...statusOf(sha), entries: statusOf(sha).entries.map(entry => ({ ...entry, indexStatus: 'unmodified' as const })),
+    } })
+    await vi.waitFor(() => expect(commands.getMessageInsights.mock.calls.length).toBeGreaterThan(initialReads))
+    await vi.waitFor(() => expect(wrapper.find(field('suggestion')).exists()).toBe(false))
+    const unstagedReads = commands.getMessageInsights.mock.calls.length
+
+    context.repository.$patch({ status: {
+      ...statusOf(sha), entries: statusOf(sha).entries.map(entry => ({ ...entry, path: 'a.test.ts', indexStatus: 'added' as const })),
+    } })
+    await vi.waitFor(() => expect(commands.getMessageInsights.mock.calls.length).toBeGreaterThan(unstagedReads))
+    await vi.waitFor(() => expect(wrapper.get(field('suggestion')).text()).toContain('test'))
+    expect(value(wrapper, 'summary')).toBe('Plain subject')
+  })
+
+  it('rereads insights for a new repository generation and discards the old reply', async () => {
+    const stale = deferred<ReturnType<typeof suggestedInsights>>()
+    const fresh = deferred<ReturnType<typeof suggestedInsights>>()
+    commands.getMessageInsights.mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise)
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await vi.waitFor(() => expect(commands.getMessageInsights).toHaveBeenCalledTimes(1))
+    context.repository.loadGeneration += 1
+    await vi.waitFor(() => expect(commands.getMessageInsights).toHaveBeenCalledTimes(2))
+    fresh.resolve(suggestedInsights('test', null))
+    await flushPromises()
+    expect(wrapper.get(field('suggestion')).text()).toContain('test')
+    stale.resolve(suggestedInsights('feat', 'editor'))
+    await flushPromises()
+    expect(wrapper.get(field('suggestion')).text()).toContain('test')
+  })
+
+  it('suggests a prefix and keeps message warnings advisory', async () => {
+    commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
+      availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 4, conventionalPercent: 100,
+      conventional: true, scopes: ['editor'], ticketKeys: [], ticketPosition: null,
+      subjectLengths: [20, 25, 30, 35], subjectLimit: 50,
+      suggestedType: 'feat', suggestedScope: 'editor', warnings: ['expectedConventional'],
+    } })
+    const { wrapper } = composer()
+    await vi.waitFor(() => expect(wrapper.find(field('suggestion')).exists()).toBe(true))
+    await wrapper.get(field('summary')).setValue('Plain subject')
+    await vi.waitFor(() => expect(wrapper.find(field('messageWarning')).exists()).toBe(true))
+    expect(wrapper.get(field('messageWarning')).text()).toBe(copy.messageExpectedConventional)
+    expect(wrapper.get(field('submit')).attributes('disabled')).toBeUndefined()
+    await wrapper.get(field('suggestion')).find('button').trigger('click')
+    expect(value(wrapper, 'summary')).toBe('feat(editor): Plain subject')
+  })
+
+  it('applies a suggestion after an existing ticket prefix', async () => {
+    commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
+      availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 4, conventionalPercent: 100,
+      conventional: true, scopes: ['editor'], ticketKeys: ['NGG'], ticketPosition: 'prefix',
+      subjectLengths: [20, 25, 30, 35], subjectLimit: 50,
+      suggestedType: 'feat', suggestedScope: 'editor', warnings: [],
+    } })
+    const { wrapper } = composer()
+    await wrapper.get(field('summary')).setValue('[NGG-123] Fix editor')
+    await vi.waitFor(() => expect(wrapper.find(field('suggestion')).exists()).toBe(true))
+    await wrapper.get(field('suggestion')).find('button').trigger('click')
+    expect(value(wrapper, 'summary')).toBe('[NGG-123] feat(editor): Fix editor')
+  })
+
+  it('preserves a colon-delimited ticket prefix when applying a suggestion', async () => {
+    commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
+      availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 4, conventionalPercent: 100,
+      conventional: true, scopes: ['editor'], ticketKeys: ['NGG'], ticketPosition: 'prefix',
+      subjectLengths: [20, 25, 30, 35], subjectLimit: 50,
+      suggestedType: 'feat', suggestedScope: 'editor', warnings: [],
+    } })
+    const { wrapper } = composer()
+    await wrapper.get(field('summary')).setValue('[NGG-123]: Fix editor')
+    await vi.waitFor(() => expect(wrapper.find(field('suggestion')).exists()).toBe(true))
+    await wrapper.get(field('suggestion')).find('button').trigger('click')
+    expect(value(wrapper, 'summary')).toBe('[NGG-123]: feat(editor): Fix editor')
+  })
+
+  it('does not suggest a second conventional prefix after a colon-delimited ticket', async () => {
+    commands.getMessageInsights.mockImplementation((_path: string, message: string | null) => Promise.resolve({ status: 'ok', data: {
+      availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 4, conventionalPercent: 100,
+      conventional: true, scopes: ['editor'], ticketKeys: ['NGG'], ticketPosition: 'prefix',
+      subjectLengths: [20, 25, 30, 35], subjectLimit: 50,
+      suggestedType: message?.includes('fix(editor):') ? null : 'feat', suggestedScope: null, warnings: [],
+    } }))
+    const { wrapper } = composer()
+    await wrapper.get(field('summary')).setValue('[NGG-123]: fix(editor): Keep draft')
+    await vi.waitFor(() => expect(commands.getMessageInsights).toHaveBeenCalledWith(REPO, '[NGG-123]: fix(editor): Keep draft'))
+    await flushPromises()
+    expect(wrapper.find(field('suggestion')).exists()).toBe(false)
+    expect(value(wrapper, 'summary')).toBe('[NGG-123]: fix(editor): Keep draft')
+  })
+
+  it('does not offer a suggestion over an existing conventional prefix', async () => {
+    commands.getMessageInsights.mockImplementation((_path: string, message: string | null) => Promise.resolve({ status: 'ok', data: {
+      availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 4, conventionalPercent: 100,
+      conventional: true, scopes: ['editor'], ticketKeys: ['NGG'], ticketPosition: 'prefix',
+      subjectLengths: [20, 25, 30, 35], subjectLimit: 50,
+      suggestedType: message?.includes('fix(editor):') ? null : 'feat', suggestedScope: null, warnings: [],
+    } }))
+    const { wrapper } = composer()
+    await wrapper.get(field('summary')).setValue('[NGG-123] fix(editor): Keep draft')
+    await vi.waitFor(() => expect(commands.getMessageInsights).toHaveBeenCalledWith(REPO, '[NGG-123] fix(editor): Keep draft'))
+    await flushPromises()
+    expect(wrapper.find(field('suggestion')).exists()).toBe(false)
+    expect(value(wrapper, 'summary')).toBe('[NGG-123] fix(editor): Keep draft')
+  })
+
+  it('shows unavailable guidance without preventing a commit', async () => {
+    commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
+      availability: 'unavailable', unavailableReason: 'repository', historyComplete: false,
+      sampledCommits: 0, conventionalPercent: 0, conventional: false, scopes: [], ticketKeys: [],
+      ticketPosition: null, subjectLengths: [], subjectLimit: null, suggestedType: null,
+      suggestedScope: null, warnings: [],
+    } })
+    const { wrapper } = composer()
+    await vi.waitFor(() => expect(wrapper.find(field('insightsUnavailable')).exists()).toBe(true))
+    await wrapper.get(field('summary')).setValue('Commit anyway')
+    expect(wrapper.get(field('submit')).attributes('disabled')).toBeUndefined()
+    expect(wrapper.find(field('messageWarning')).exists()).toBe(false)
+  })
+
+  it('renders unavailable guidance when the repository path is missing', () => {
+    const context = setup()
+    context.repository.$patch({ repoPath: null, loadState: 'error', status: null })
+    const wrapper = mountComposer(context.pinia)
+    expect(wrapper.get(field('insightsUnavailable')).text()).toBe(copy.messageInsightsUnavailable)
+    expect(commands.getMessageInsights).not.toHaveBeenCalled()
+  })
+
   it('shows warnings from a successful commit hook', async () => {
     commands.createCommit.mockResolvedValue({ status: 'ok', data: {
       commitOid: sha, stdout: 'stdout warning\n', stderr: 'stderr warning\n',

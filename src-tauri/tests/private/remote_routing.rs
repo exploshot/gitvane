@@ -28,11 +28,12 @@ use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchRef, CommitNode, DeleteRemoteBranchOutcome,
     DeleteRemoteBranchRequest, DiffFile, DiffFileStatus, DiffFileSummary, DiffTarget, FetchOutcome,
     FetchRequest, HistoryIndexStatus, JobCancellationPoint, JobCancellationReason, JobPhase,
-    PullOutcome, PullPolicy, PullRequest, PushOutcome, PushRequest, RefKind, RefUpdate,
-    RemoteEntry, RepositoryStatus, Signature, Worktree, WorktreeState,
+    MessageWarning, PullOutcome, PullPolicy, PullRequest, PushOutcome, PushRequest, RefKind,
+    RefUpdate, RemoteEntry, RepositoryStatus, Signature, Worktree, WorktreeState,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use workspace_runtime::jobs::JobLane;
+use workspace_runtime::message_insights::{MessageInsightsSample, SAMPLE_LIMIT, analyze};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
 
@@ -72,6 +73,7 @@ const STAGE_COMMAND: &str = "stage_file";
 const GRAPH_COMMAND: &str = "get_commit_graph";
 const WORKTREE_STATE_COMMAND: &str = "get_worktree_state";
 const BACKGROUND_REMOTE_READ_COUNT: usize = 2;
+const SAMPLED_INSIGHT_READ_COUNT: usize = 2;
 const OPEN_PATH: [&str; 12] = [
     "get_commit_index_status",
     "get_repository_change_token",
@@ -150,6 +152,7 @@ struct Script {
     gate: Notify,
     cancelled: AtomicUsize,
     swapped: AtomicBool,
+    poison_sample: AtomicBool,
 }
 impl Script {
     fn record(&self, command: &'static str) {
@@ -263,6 +266,19 @@ impl Script {
         cancellation: Cancellation,
     ) -> BackendResult<ReadResult> {
         Ok(match operation {
+            ReadOperation::MessageInsightsSample {} => {
+                let subject = if self.poison_sample.load(Ordering::SeqCst) {
+                    "feat\nInjected: false"
+                } else {
+                    "feat(editor): keep draft"
+                };
+                ReadResult::MessageInsightsSample(MessageInsightsSample {
+                    bound: SAMPLE_LIMIT,
+                    history_complete: true,
+                    subjects: vec![subject.to_owned()],
+                    staged_paths: vec!["src/editor/composer.rs".to_owned()],
+                })
+            }
             ReadOperation::CommitIndexStatus { .. } => {
                 ReadResult::CommitIndexStatus(HistoryIndexStatus {
                     snapshot: SNAPSHOT.to_owned(),
@@ -691,6 +707,47 @@ impl Harness {
             fixture.joined().await;
         }
     }
+}
+
+#[tokio::test]
+async fn desktop_route_analyzes_poisoned_remote_sample_locally() {
+    let harness = Harness::new(1).await;
+    let operation = ReadOperation::MessageInsights { message: Some("plain subject".to_owned()) };
+    let report = read(harness.route(MAIN), &harness.endpoint, operation.clone())
+        .await
+        .unwrap()
+        .into_message_insights()
+        .unwrap();
+    let mut local_status = status();
+    local_status.entries.push(shared_types::StatusEntry {
+        path: "src/editor/composer.rs".to_owned(),
+        orig_path: None,
+        index_status: shared_types::WorkingTreeStatus::Modified,
+        worktree_status: shared_types::WorkingTreeStatus::Unmodified,
+    });
+    let mut local_commit = commit();
+    local_commit.summary = "feat(editor): keep draft".to_owned();
+    let mut expected = analyze(&[local_commit.clone()], &local_status, Some("plain subject"));
+    expected.history_complete = true;
+    assert_eq!(serde_json::to_value(&report).unwrap(), serde_json::to_value(expected).unwrap());
+    assert_eq!(report.suggested_scope.as_deref(), Some("editor"));
+    assert_eq!(report.warnings, vec![MessageWarning::ExpectedConventional]);
+    harness.scripts[0].0.poison_sample.store(true, Ordering::SeqCst);
+    let report = read(harness.route(MAIN), &harness.endpoint, operation)
+        .await
+        .unwrap()
+        .into_message_insights()
+        .unwrap();
+    local_commit.summary = "feat\nInjected: false".to_owned();
+    let mut expected = analyze(&[local_commit], &local_status, Some("plain subject"));
+    expected.history_complete = true;
+    assert_eq!(serde_json::to_value(&report).unwrap(), serde_json::to_value(expected).unwrap());
+    assert_eq!(report.suggested_type, None);
+    let observed = harness.observed(0);
+    assert!(observed.len() > 0);
+    assert_eq!(observed.len(), SAMPLED_INSIGHT_READ_COUNT);
+    assert_eq!(observed, ["get_message_insights"; SAMPLED_INSIGHT_READ_COUNT]);
+    harness.finish().await;
 }
 
 #[tokio::test]

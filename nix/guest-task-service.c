@@ -80,6 +80,8 @@ struct profile_state {
     const char *file;
     int directory;
     int installed;
+    int handshaken;
+    int capability_received;
 };
 
 struct task {
@@ -225,6 +227,8 @@ static void clear_profile(struct profile_state *state)
     wipe_bytes(state->identity, sizeof(state->identity));
     state->directory = -1;
     state->installed = 0;
+    state->handshaken = 0;
+    state->capability_received = 0;
     state->cli = NULL;
     state->file = NULL;
 }
@@ -290,21 +294,86 @@ static int valid_profile_bytes(const uint8_t *credential, size_t length)
     return end - start >= 2 && credential[start] == '{' && credential[end - 1] == '}';
 }
 
-static int profile_control(int channel, const uint8_t *frame, uint32_t length,
-    struct profile_state *state, uint64_t deadline_ms)
+static int valid_control_frame(const uint8_t *frame, uint32_t length)
 {
     if (length < PROFILE_FRAME_METADATA_BYTES
         || length > PROFILE_FRAME_METADATA_BYTES + PROFILE_FRAME_MAX_PAYLOAD_BYTES
         || frame[0] != PROFILE_FRAME_VERSION || frame[1] != PROFILE_FRAME_CHANNEL
         || number64(frame + PROFILE_SEQUENCE_OFFSET) == 0
-        || number64(frame + PROFILE_SEQUENCE_OFFSET) == UINT64_MAX) { return -1; }
+        || number64(frame + PROFILE_SEQUENCE_OFFSET) == UINT64_MAX) { return 0; }
     for (size_t index = 0; index < PROFILE_SESSION_BYTES; index++) {
         uint8_t digit = frame[2 + index];
         if (!((digit >= '0' && digit <= '9')
-            || (digit >= 'a' && digit <= 'f'))) { return -1; }
+            || (digit >= 'a' && digit <= 'f'))) { return 0; }
     }
+    return 1;
+}
+
+static int handshake_control(int channel, const uint8_t *frame, uint32_t length,
+    struct profile_state *state, uint64_t deadline_ms)
+{
+    if (!valid_control_frame(frame, length) || state->handshaken
+        || number64(frame + PROFILE_SEQUENCE_OFFSET) != PROFILE_HELLO_SEQUENCE
+        || length != PROFILE_FRAME_METADATA_BYTES + sizeof(PROFILE_HELLO) - 1
+            + PROFILE_MANIFEST_DIGEST_BYTES
+        || memcmp(frame + PROFILE_PAYLOAD_OFFSET, PROFILE_HELLO,
+            sizeof(PROFILE_HELLO) - 1) != 0) { return -1; }
+    char digest[PROFILE_MANIFEST_DIGEST_BYTES + 1];
+    struct stat mount;
+    const uint8_t *digest_bytes = frame + PROFILE_PAYLOAD_OFFSET + sizeof(PROFILE_HELLO) - 1;
+    for (size_t index = 0; index < PROFILE_MANIFEST_DIGEST_BYTES; index++) {
+        uint8_t digit = digest_bytes[index];
+        if (!((digit >= '0' && digit <= '9')
+            || (digit >= 'a' && digit <= 'f'))) { return -1; }
+        digest[index] = (char)digit;
+    }
+    digest[PROFILE_MANIFEST_DIGEST_BYTES] = '\0';
+    if (stat(PROFILE_WORKTREE_ROOT, &mount) != 0 || !S_ISDIR(mount.st_mode)) {
+        return -1;
+    }
+    char payload[PROFILE_HANDSHAKE_REPLY_BYTES];
+    int used = snprintf(payload, sizeof(payload),
+        "{\"version\":%d,\"session_id\":\"%.*s\",\"nonce\":[",
+        PROFILE_FRAME_VERSION, PROFILE_SESSION_BYTES, (const char *)(frame + 2));
+    if (used < 0 || (size_t)used >= sizeof(payload)) { return -1; }
+    for (size_t index = 0; index < PROFILE_NONCE_BYTES; index++) {
+        int written = snprintf(payload + used, sizeof(payload) - (size_t)used,
+            "%s%u", index == 0 ? "" : ",", frame[2 + PROFILE_SESSION_BYTES + index]);
+        if (written < 0 || (size_t)written >= sizeof(payload) - (size_t)used) { return -1; }
+        used += written;
+    }
+    int written = snprintf(payload + used, sizeof(payload) - (size_t)used,
+        "],\"manifest_digest\":\"%s\",\"mount_root\":{\"device\":%llu,\"inode\":%llu}}",
+        digest, (unsigned long long)mount.st_dev, (unsigned long long)mount.st_ino);
+    if (written < 0 || (size_t)written >= sizeof(payload) - (size_t)used) { return -1; }
+    used += written;
+    uint8_t reply[PROFILE_FRAME_METADATA_BYTES + PROFILE_HANDSHAKE_REPLY_BYTES];
+    memcpy(reply, frame, PROFILE_FRAME_METADATA_BYTES);
+    put64(reply + PROFILE_SEQUENCE_OFFSET, number64(frame + PROFILE_SEQUENCE_OFFSET) + 1);
+    memcpy(reply + PROFILE_PAYLOAD_OFFSET, payload, (size_t)used);
+    if (send_frame(channel, reply, PROFILE_FRAME_METADATA_BYTES + (uint32_t)used,
+        deadline_ms) != 0) { return -1; }
+    memcpy(state->identity, frame + 2, PROFILE_IDENTITY_BYTES);
+    state->handshaken = 1;
+    return 0;
+}
+
+static int output_registration(const uint8_t *frame, uint32_t length,
+    const struct profile_state *state)
+{
+    return state->handshaken && length == PROFILE_FRAME_METADATA_BYTES
+        && frame[0] == PROFILE_FRAME_VERSION && frame[1] == PROFILE_OUTPUT_CHANNEL
+        && number64(frame + PROFILE_SEQUENCE_OFFSET) == PROFILE_HELLO_SEQUENCE
+        && memcmp(frame + 2, state->identity, PROFILE_IDENTITY_BYTES) == 0 ? 0 : -1;
+}
+
+static int profile_control(int channel, const uint8_t *frame, uint32_t length,
+    struct profile_state *state, uint64_t deadline_ms)
+{
+    if (!valid_control_frame(frame, length)) { return -1; }
     const uint8_t *identity = frame + 2;
-    if (state->cli != NULL && memcmp(state->identity, identity, PROFILE_IDENTITY_BYTES) != 0) {
+    if ((state->handshaken || state->cli != NULL)
+        && memcmp(state->identity, identity, PROFILE_IDENTITY_BYTES) != 0) {
         return -1;
     }
     const uint8_t *payload = frame + PROFILE_PAYLOAD_OFFSET;
@@ -363,6 +432,29 @@ static int profile_control(int channel, const uint8_t *frame, uint32_t length,
     int result = send_frame(channel, reply, (uint32_t)reply_length, deadline_ms);
     if (!state->installed) { clear_profile(state); }
     return result;
+}
+
+static int session_control(int channel, const uint8_t *frame, uint32_t length,
+    struct profile_state *state, uint64_t deadline_ms)
+{
+    if (!state->handshaken) {
+        return handshake_control(channel, frame, length, state, deadline_ms);
+    }
+    if (!valid_control_frame(frame, length)
+        || memcmp(frame + 2, state->identity, PROFILE_IDENTITY_BYTES) != 0) { return -1; }
+    const uint8_t *payload = frame + PROFILE_PAYLOAD_OFFSET;
+    size_t payload_length = length - PROFILE_PAYLOAD_OFFSET;
+    if (payload_length > sizeof(PROFILE_CAPABILITY) - 1
+        && memcmp(payload, PROFILE_CAPABILITY, sizeof(PROFILE_CAPABILITY) - 1) == 0) {
+        if (state->capability_received
+            || number64(frame + PROFILE_SEQUENCE_OFFSET) != PROFILE_CAPABILITY_SEQUENCE) {
+            return -1;
+        }
+        state->capability_received = 1;
+        return 0;
+    }
+    return state->capability_received
+        ? profile_control(channel, frame, length, state, deadline_ms) : -1;
 }
 
 static int valid_environment(const char *value)
@@ -940,26 +1032,11 @@ static int serve_task(int listener, int channel, uint8_t *bytes,
     return result == 0 ? 0 : 1;
 }
 
-int main(int argc, char **argv)
+static int serve_listener(int listener)
 {
-    if (strcmp(argv[0], INBOX_DOORBELL_PROGRAM) == 0) {
-        return argc == 2 ? send_inbox_doorbell(argv[1]) : 2;
-    }
-    if (argc != 1) { return 2; }
-    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) { return 1; }
-    int listener = socket(AF_VSOCK, SOCK_STREAM, 0);
-    if (listener < 0) { return 1; }
-    struct sockaddr_vm address = {
-        .svm_family = AF_VSOCK,
-        .svm_cid = VMADDR_CID_ANY,
-        .svm_port = TASK_PORT
-    };
-    if (bind(listener, (struct sockaddr *)&address, sizeof(address)) != 0
-        || listen(listener, 1) != 0) {
-        close(listener); return 1;
-    }
     pid_t active = 0;
     int control_channel = -1;
+    int output_channel = -1;
     struct profile_state profile = { .directory = -1 };
     for (;;) {
         if (active != 0) {
@@ -978,14 +1055,18 @@ int main(int argc, char **argv)
         }
         if (control_channel >= 0 && incoming[1].revents) {
             if (incoming[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-                close(control_channel); control_channel = -1; clear_profile(&profile);
+                close(control_channel); control_channel = -1;
+                if (output_channel >= 0) { close(output_channel); output_channel = -1; }
+                clear_profile(&profile);
             } else if (incoming[1].revents & POLLIN) {
                 uint64_t received_ms;
                 uint8_t prefix[FRAME_PREFIX_BYTES];
                 if (monotonic_ms(&received_ms) != 0
                     || read_all_until(control_channel, prefix, sizeof(prefix),
                         received_ms + REQUEST_READ_DEADLINE_MS) != 0) {
-                    close(control_channel); control_channel = -1; clear_profile(&profile);
+                    close(control_channel); control_channel = -1;
+                    if (output_channel >= 0) { close(output_channel); output_channel = -1; }
+                    clear_profile(&profile);
                 } else {
                     uint32_t length = number32(prefix);
                     uint8_t *bytes = length >= PROFILE_FRAME_METADATA_BYTES
@@ -994,11 +1075,13 @@ int main(int argc, char **argv)
                     int valid = bytes != NULL
                         && read_all_until(control_channel, bytes, length,
                             received_ms + REQUEST_READ_DEADLINE_MS) == 0
-                        && profile_control(control_channel, bytes, length, &profile,
+                        && session_control(control_channel, bytes, length, &profile,
                             received_ms + REQUEST_READ_DEADLINE_MS) == 0;
                     if (bytes != NULL) { wipe_bytes(bytes, length); free(bytes); }
                     if (!valid) {
-                        close(control_channel); control_channel = -1; clear_profile(&profile);
+                        close(control_channel); control_channel = -1;
+                        if (output_channel >= 0) { close(output_channel); output_channel = -1; }
+                        clear_profile(&profile);
                     }
                 }
             }
@@ -1025,16 +1108,22 @@ int main(int argc, char **argv)
         int is_control = result == 0 && length >= PROFILE_FRAME_METADATA_BYTES
             && bytes[0] == PROFILE_FRAME_VERSION
             && bytes[1] == PROFILE_FRAME_CHANNEL;
+        int is_output = result == 0 && length == PROFILE_FRAME_METADATA_BYTES
+            && bytes[0] == PROFILE_FRAME_VERSION && bytes[1] == PROFILE_OUTPUT_CHANNEL;
         if (is_control) {
             result = control_channel < 0
-                ? profile_control(channel, bytes, length, &profile, read_deadline_ms) : -1;
+                ? session_control(channel, bytes, length, &profile, read_deadline_ms) : -1;
             if (result == 0) { control_channel = channel; channel = -1; }
             else if (control_channel < 0) { clear_profile(&profile); }
+        } else if (is_output) {
+            result = control_channel >= 0 && output_channel < 0
+                ? output_registration(bytes, length, &profile) : -1;
+            if (result == 0) { output_channel = channel; channel = -1; }
         } else if (result == 0) { result = parse_task(bytes, length, &task); }
-        if (!is_control && result == 0
+        if (!is_control && !is_output && result == 0
             && strcmp(task.program, INBOX_DOORBELL_PROGRAM) == 0) {
             result = serve_inbox_doorbell(channel, &task);
-        } else if (!is_control && result == 0 && active == 0) {
+        } else if (!is_control && !is_output && result == 0 && active == 0) {
             pid_t child = fork();
             if (child == 0) { _exit(serve_task(listener, channel, bytes, &task)); }
             if (child > 0) { active = child; }
@@ -1046,4 +1135,25 @@ int main(int argc, char **argv)
         if (channel >= 0) { close(channel); }
         if (result < 0) { continue; }
     }
+}
+
+int main(int argc, char **argv)
+{
+    if (strcmp(argv[0], INBOX_DOORBELL_PROGRAM) == 0) {
+        return argc == 2 ? send_inbox_doorbell(argv[1]) : 2;
+    }
+    if (argc != 1) { return 2; }
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) { return 1; }
+    int listener = socket(AF_VSOCK, SOCK_STREAM, 0);
+    if (listener < 0) { return 1; }
+    struct sockaddr_vm address = {
+        .svm_family = AF_VSOCK,
+        .svm_cid = VMADDR_CID_ANY,
+        .svm_port = TASK_PORT
+    };
+    if (bind(listener, (struct sockaddr *)&address, sizeof(address)) != 0
+        || listen(listener, 1) != 0) {
+        close(listener); return 1;
+    }
+    return serve_listener(listener);
 }

@@ -81,7 +81,7 @@ const EGRESS_REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_PENDING_EGRESS_REQUESTS: usize = 1;
 const CONTROL_EXIT: &[u8] = b"exit";
 const CONTROL_CAPABILITY: &[u8] = b"capability:";
-const CONTROL_HELLO: &[u8] = b"hello";
+const CONTROL_HELLO: &[u8] = b"hello:";
 const CONTROL_STDIN_CLOSED: &[u8] = b"stdin-closed";
 const CONTROL_PROFILE_INSTALL: &[u8] = b"oauth-install:";
 const CONTROL_PROFILE_INSTALLED: &[u8] = b"oauth-installed:";
@@ -3599,12 +3599,16 @@ impl GuestTransport for NativeGuestTransport {
         nonce: &[u8; HOST_NONCE_BYTES],
     ) -> Result<GuestHandshake> {
         let mut control = backend.connect_vsock(RELAY_PORT)?;
+        let mut greeting =
+            Vec::with_capacity(CONTROL_HELLO.len() + description.guest_manifest_sha256().len());
+        greeting.extend_from_slice(CONTROL_HELLO);
+        greeting.extend_from_slice(description.guest_manifest_sha256().as_bytes());
         let hello = GuestFrame::new(
             GuestChannel::Control,
             description.session_id.clone(),
             *nonce,
             OUTPUT_SEQUENCE_STEP,
-            CONTROL_HELLO.to_vec(),
+            greeting,
             FrameLimits::default(),
         )?;
         control
@@ -3638,6 +3642,17 @@ impl GuestTransport for NativeGuestTransport {
             .map_err(|_| failed(MicroVmStage::Handshake, &description.session_id))? =
             Some((description.session_id.clone(), *nonce));
         let mut output = backend.connect_vsock(RELAY_PORT)?;
+        let registration = GuestFrame::new(
+            GuestChannel::Stdio(StdioChannel::Stdout),
+            description.session_id.clone(),
+            *nonce,
+            OUTPUT_SEQUENCE_STEP,
+            Vec::new(),
+            FrameLimits::default(),
+        )?;
+        output
+            .write_all(&registration.encode(FrameLimits::default())?)
+            .map_err(|_| failed(MicroVmStage::Handshake, &description.session_id))?;
         let output_tx = self.output_tx.clone();
         std::thread::Builder::new()
             .name(OUTPUT_READER_NAME.to_owned())

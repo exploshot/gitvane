@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import tempfile
@@ -16,7 +17,11 @@ FRAME_METADATA_BYTES = 74
 FRAME_MAX_PAYLOAD_BYTES = 65536
 PROFILE_FILE_MODE = 0o600
 CONTROL_CHANNEL = 4
+OUTPUT_CHANNEL = 1
 PROTOCOL_VERSION = 1
+HELLO_DIGEST = 'a' * 64
+HELLO_SEQUENCE = 1
+CAPABILITY_SEQUENCE = 2
 SESSION = b'0123456789abcdef0123456789abcdef'
 NONCE = bytes(range(32))
 INSTALL_SEQUENCE = 2
@@ -28,8 +33,8 @@ def section(source, start, end):
     return source[source.index(start):source.index(end, source.index(start))]
 
 
-def frame(payload, sequence=INSTALL_SEQUENCE):
-    return (bytes((PROTOCOL_VERSION, CONTROL_CHANNEL)) + SESSION + NONCE
+def frame(payload, sequence=INSTALL_SEQUENCE, channel=CONTROL_CHANNEL):
+    return (bytes((PROTOCOL_VERSION, channel)) + SESSION + NONCE
             + struct.pack('>Q', sequence) + payload)
 
 
@@ -55,6 +60,7 @@ def harness_source(directory):
         '#include <time.h>',
         '#include <unistd.h>',
         f'#define PROFILE_ROOT {json.dumps(str(directory))}',
+        f'#define PROFILE_WORKTREE_ROOT {json.dumps(str(directory))}',
         header,
         section(source, '#define MAX_REQUEST_BYTES', 'struct profile_state {'),
         section(source, 'struct profile_state {', 'struct task {'),
@@ -63,7 +69,7 @@ def harness_source(directory):
         section(source, 'static int monotonic_ms(uint64_t *millis)\n{', 'static int send_timeout_frame('),
         section(source, 'static void clear_profile(', 'static int valid_environment('),
         'int main(int argc, char **argv) {',
-        '    if (argc != 2) { return 2; }',
+        '    if (argc != 2 && argc != 3) { return 2; }',
         '    struct profile_state state = { .directory = -1 };',
         '    uint8_t request[PROFILE_FRAME_METADATA_BYTES + PROFILE_FRAME_MAX_PAYLOAD_BYTES];',
         '    for (int index = 0; index < atoi(argv[1]); index++) {',
@@ -77,7 +83,9 @@ def harness_source(directory):
         '        uint64_t now;',
         '        if (monotonic_ms(&now) != 0) { return 2; }',
         '        int result = length == 0 ? (expire_profile(&state), 0)',
-        '            : profile_control(channels[0], request, length, &state, now + 2000);',
+        '            : argc == 2 ? profile_control(channels[0], request, length, &state, now + 2000)',
+        '            : request[1] == 1 ? output_registration(request, length, &state)',
+        '            : session_control(channels[0], request, length, &state, now + 2000);',
         '        struct stat metadata;',
         '        const char *path = state.cli != NULL && strcmp(state.cli, PROFILE_CLAUDE) == 0',
         '            ? PROFILE_ROOT "/claude/.credentials.json"',
@@ -85,8 +93,9 @@ def harness_source(directory):
         '        int found = stat(path, &metadata) == 0;',
         '        printf("%d %o %lld ", result, found ? metadata.st_mode & 0777 : 0,',
         '            found ? (long long)metadata.st_size : -1LL);',
-        '        if (result == 0 && length != 0) {',
-        '            uint8_t reply[256];',
+        '        if (result == 0 && length != 0 && request[1] == PROFILE_FRAME_CHANNEL',
+        '            && (argc == 2 || request[PROFILE_PAYLOAD_OFFSET] != \'c\')) {',
+        '            uint8_t reply[1024];',
         '            ssize_t size = read(channels[1], reply, sizeof(reply));',
         '            if (size <= 0) { return 2; }',
         '            for (ssize_t byte = 0; byte < size; byte++) { printf("%02x", reply[byte]); }',
@@ -96,6 +105,55 @@ def harness_source(directory):
         '    }',
         '    clear_profile(&state);',
         '    return 0;',
+        '}',
+    ])
+
+
+def listener_harness_source(directory):
+    source = SERVICE.read_text()
+    header = HEADER.read_text()
+    return '\n'.join([
+        '#define _GNU_SOURCE',
+        '#include <errno.h>',
+        '#include <fcntl.h>',
+        '#include <poll.h>',
+        '#include <stdint.h>',
+        '#include <stddef.h>',
+        '#include <stdio.h>',
+        '#include <stdlib.h>',
+        '#include <string.h>',
+        '#include <sys/socket.h>',
+        '#include <sys/stat.h>',
+        '#include <sys/types.h>',
+        '#include <sys/wait.h>',
+        '#include <time.h>',
+        '#include <unistd.h>',
+        f'#define PROFILE_ROOT {json.dumps(str(directory))}',
+        f'#define PROFILE_WORKTREE_ROOT {json.dumps(str(directory))}',
+        '#define INBOX_DOORBELL_PROGRAM "/bin/doorbell"',
+        header,
+        section(source, '#define MAX_REQUEST_BYTES', 'struct profile_state {'),
+        section(source, 'struct profile_state {', 'static uint16_t number16('),
+        section(source, 'static uint32_t number32(', 'static uint64_t number64('),
+        section(source, 'static uint64_t number64(', 'static int monotonic_ms('),
+        section(source, 'static int monotonic_ms(uint64_t *millis);',
+                'static int monotonic_ms(uint64_t *millis)\n{'),
+        section(source, 'static int monotonic_ms(uint64_t *millis)\n{', 'static int send_timeout_frame('),
+        section(source, 'static void clear_profile(', 'static int valid_environment('),
+        'static int parse_task(uint8_t *bytes, uint32_t length, struct task *task) {',
+        '    (void)bytes; (void)length; (void)task; return -1;',
+        '}',
+        'static void free_task(struct task *task) { (void)task; }',
+        'static int serve_inbox_doorbell(int channel, const struct task *task) {',
+        '    (void)channel; (void)task; return -1;',
+        '}',
+        'static int serve_task(int listener, int channel, uint8_t *bytes, struct task *task) {',
+        '    (void)listener; (void)channel; (void)bytes; (void)task; return 1;',
+        '}',
+        section(source, 'static int serve_listener(int listener)', '\n}\n\nint main(') + '\n}',
+        'int main(int argc, char **argv) {',
+        '    if (argc != 2) { return 2; }',
+        '    return serve_listener(atoi(argv[1]));',
         '}',
     ])
 
@@ -137,13 +195,126 @@ class GuestProfileControlTests(unittest.TestCase):
 
     def test_listener_keeps_the_control_channel_for_revoke(self):
         service = SERVICE.read_text()
-        listener = section(service, 'int main(int argc, char **argv)', '\n}')
+        listener = section(service, 'static int serve_listener(int listener)', '\n}\n\nint main(')
         self.assertIn('int control_channel = -1;', listener)
         self.assertIn('{ .fd = control_channel, .events = POLLIN }', listener)
-        self.assertIn('profile_control(channel, bytes, length, &profile, read_deadline_ms)', listener)
-        self.assertIn('profile_control(control_channel, bytes, length, &profile,', listener)
+        self.assertIn('session_control(channel, bytes, length, &profile, read_deadline_ms)', listener)
+        self.assertIn('session_control(control_channel, bytes, length, &profile,', listener)
+        self.assertIn('output_registration(bytes, length, &profile)', listener)
         self.assertIn('else if (control_channel < 0) { clear_profile(&profile); }', listener)
         self.assertIn('if (reaped == active) { active = 0; expire_profile(&profile); }', listener)
+
+    def test_native_session_hello_output_capability_and_profile_install(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        host = HOST.read_text()
+        handshake = section(host, 'impl GuestTransport for NativeGuestTransport', '    fn send(&self, frame: GuestFrame)')
+        self.assertIn('greeting.extend_from_slice(CONTROL_HELLO)', handshake)
+        self.assertIn('greeting.extend_from_slice(description.guest_manifest_sha256().as_bytes())', handshake)
+        self.assertIn('GuestChannel::Stdio(StdioChannel::Stdout)', handshake)
+        self.assertIn('write_all(&registration.encode(FrameLimits::default())?)', handshake)
+        self.assertIn('const CONTROL_HELLO: &[u8] = b"hello:";', host)
+        self.assertIn('#define PROFILE_HELLO "hello:"', HEADER.read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            program = self.build_parser(compiler, root)
+            install = frame(b'oauth-install:' + bytes((len(b'codex'),)) + b'codex' + CREDENTIAL)
+            cases = [
+                frame(b'hello:' + HELLO_DIGEST.encode(), HELLO_SEQUENCE),
+                frame(b'', HELLO_SEQUENCE, OUTPUT_CHANNEL),
+                frame(b'capability:issued', CAPABILITY_SEQUENCE),
+                install,
+                frame(b'oauth-revoke:codex', REVOKE_SEQUENCE),
+                frame(b'hello:bad', HELLO_SEQUENCE),
+            ]
+            result = subprocess.run(
+                [str(program), str(len(cases)), 'session'],
+                input=b''.join(record(request) for request in cases),
+                capture_output=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = result.stdout.decode().splitlines()
+            self.assertGreater(len(lines), 0)
+            self.assertEqual(len(lines), len(cases))
+            fields = [line.split(' ') for line in lines]
+            self.assertGreater(len(fields), 0)
+            self.assertEqual([int(row[0]) for row in fields], [0] * (len(cases) - 1) + [-1])
+            self.assertEqual([row[3] for row in fields[1:3]], ['', ''])
+            self.assertEqual(fields[-1][3], '')
+            reply = bytes.fromhex(fields[0][3])
+            self.assertEqual(struct.unpack('>I', reply[:4])[0], len(reply) - 4)
+            self.assertEqual(reply[4:70], bytes((PROTOCOL_VERSION, CONTROL_CHANNEL)) + SESSION + NONCE)
+            self.assertEqual(struct.unpack('>Q', reply[70:78])[0], 2)
+            handshake_payload = json.loads(reply[78:])
+            self.assertEqual(handshake_payload['version'], PROTOCOL_VERSION)
+            self.assertEqual(handshake_payload['session_id'], SESSION.decode())
+            self.assertGreater(len(handshake_payload['nonce']), 0)
+            self.assertEqual(handshake_payload['nonce'], list(NONCE))
+            self.assertEqual(handshake_payload['manifest_digest'], HELLO_DIGEST)
+            self.assertEqual(handshake_payload['mount_root']['device'], root.stat().st_dev)
+            self.assertEqual(handshake_payload['mount_root']['inode'], root.stat().st_ino)
+            self.assertEqual(int(fields[3][1], 8), PROFILE_FILE_MODE)
+            self.assertEqual(int(fields[3][2]), len(CREDENTIAL))
+            self.assertEqual(bytes.fromhex(fields[3][3])[78:], b'oauth-installed:codex')
+            self.assertEqual(bytes.fromhex(fields[4][3])[78:], b'oauth-revoked:codex')
+            self.assertFalse((root / 'codex/auth.json').exists())
+
+    def test_listener_socket_reaches_credential_install_after_native_hello(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            program = root / 'listener'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-x', 'c', '-', '-o', str(program)],
+                input=listener_harness_source(root), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                listener.bind(str(root / 'listener.sock'))
+                listener.listen(4)
+                with subprocess.Popen([str(program), str(listener.fileno())],
+                                      pass_fds=(listener.fileno(),),
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as guest:
+                    try:
+                        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
+                            control.settimeout(2)
+                            control.connect(str(root / 'listener.sock'))
+                            control.sendall(record(frame(b'hello:' + HELLO_DIGEST.encode(), HELLO_SEQUENCE)))
+                            reply = self.read_socket_frame(control)
+                            self.assertEqual(json.loads(reply[74:])['manifest_digest'], HELLO_DIGEST)
+                            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as output:
+                                output.settimeout(1)
+                                output.connect(str(root / 'listener.sock'))
+                                output.sendall(record(frame(b'', HELLO_SEQUENCE, OUTPUT_CHANNEL)))
+                                control.sendall(record(frame(b'capability:issued', CAPABILITY_SEQUENCE)))
+                                install = frame(b'oauth-install:' + bytes((len(b'codex'),))
+                                                + b'codex' + CREDENTIAL)
+                                control.sendall(record(install))
+                                reply = self.read_socket_frame(control)
+                                self.assertEqual(reply[74:], b'oauth-installed:codex')
+                                self.assertEqual((root / 'codex/auth.json').read_bytes(), CREDENTIAL)
+                                with self.assertRaises(socket.timeout):
+                                    output.recv(1)
+                                control.sendall(record(frame(b'oauth-revoke:codex', REVOKE_SEQUENCE)))
+                                reply = self.read_socket_frame(control)
+                                self.assertEqual(reply[74:], b'oauth-revoked:codex')
+                                self.assertFalse((root / 'codex/auth.json').exists())
+                    finally:
+                        guest.terminate()
+                        guest.communicate(timeout=2)
+
+    def read_socket_frame(self, stream):
+        prefix = self.read_socket_exact(stream, 4)
+        return self.read_socket_exact(stream, struct.unpack('>I', prefix)[0])
+
+    def read_socket_exact(self, stream, length):
+        chunks = bytearray()
+        while len(chunks) < length:
+            chunk = stream.recv(length - len(chunks))
+            self.assertTrue(chunk)
+            chunks.extend(chunk)
+        return bytes(chunks)
 
     def test_real_guest_parser_installs_acknowledges_expires_and_revokes(self):
         compiler = shutil.which('cc')

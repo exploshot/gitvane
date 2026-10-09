@@ -1,8 +1,8 @@
 use crate::index_lock_retry::{IndexAttempt, IndexLockWait, SystemIndexLockWait, retry_index_lock};
-use git2::{ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions};
+use git2::{ErrorCode, ObjectType, Oid, Repository, RepositoryState, Status, StatusOptions};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
+use shared_types::{MergeState, RepositoryStatus, StatusEntry, WorkingTreeStatus};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
@@ -17,6 +17,10 @@ const STATUS_BLOB_OPERATION: &str = "status_blob";
 const STATUS_FILE_OPERATION: &str = "status_file";
 const INDEX_STAGE_NORMAL: i32 = 0;
 const INDEX_LOCK_FILE: &str = "index.lock";
+const MERGE_HEAD_REF: &str = "MERGE_HEAD";
+const MERGE_HEAD_OID_HEX_BYTES: u64 = 40;
+const MERGE_HEAD_LINE_FEED_BYTES: u64 = 1;
+const MAX_MERGE_HEAD_BYTES: u64 = MERGE_HEAD_OID_HEX_BYTES + MERGE_HEAD_LINE_FEED_BYTES;
 const STATUS_CONFIG_OPERATION: &str = "status_config";
 const SHOW_UNTRACKED_FILES_KEY: &str = "status.showUntrackedFiles";
 const SHOW_UNTRACKED_FILES_NO: &str = "no";
@@ -281,6 +285,7 @@ pub fn get_repository_status_with_retry(
     let repo = open_repository(repo_path)?;
     retry_index_lock(repo_path, policy, &checkpoint, || {
         let (head, head_sha, detached) = head_info(&repo)?;
+        let merge_state = merge_state(&repo)?;
         let untracked_mode = untracked_files_mode(&repo)?;
 
         let mut options = StatusOptions::new();
@@ -320,8 +325,79 @@ pub fn get_repository_status_with_retry(
             });
         }
 
-        Ok(IndexAttempt::Complete(RepositoryStatus { head, head_sha, detached, entries }))
+        Ok(IndexAttempt::Complete(RepositoryStatus {
+            head,
+            head_sha,
+            detached,
+            merge_state,
+            entries,
+        }))
     })
+}
+
+fn merge_state(repo: &Repository) -> Result<Option<MergeState>, Error> {
+    if repo.state() != RepositoryState::Merge {
+        return Ok(None);
+    }
+    let path = repo.path().join(MERGE_HEAD_REF);
+    let mut text = String::new();
+    std::fs::File::open(&path)
+        .map_err(|error| Error::Repo {
+            operation: STATUSES_OPERATION,
+            path: Some(path.clone()),
+            detail: error.to_string(),
+        })?
+        .take(MAX_MERGE_HEAD_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|error| Error::Repo {
+            operation: STATUSES_OPERATION,
+            path: Some(path),
+            detail: error.to_string(),
+        })?;
+    let merge_head_text = match text.strip_suffix('\n') {
+        Some(value) => value,
+        None => text.as_str(),
+    };
+    if merge_head_text.len() as u64 != MERGE_HEAD_OID_HEX_BYTES {
+        return Ok(Some(MergeState { source_ref: None }));
+    }
+    let merge_head = match Oid::from_str(merge_head_text) {
+        Ok(oid) => oid,
+        Err(_) => return Ok(Some(MergeState { source_ref: None })),
+    };
+    if repo.find_commit(merge_head).is_err() {
+        return Ok(Some(MergeState { source_ref: None }));
+    }
+    let branches = repo.branches(None).map_err(|error| git_err(STATUSES_OPERATION, error))?;
+    let mut local_source_ref = None;
+    let mut local_source_ref_ambiguous = false;
+    let mut remote_source_ref = None;
+    let mut remote_source_ref_ambiguous = false;
+    for branch in branches {
+        let (branch, branch_type) = branch.map_err(|error| git_err(STATUSES_OPERATION, error))?;
+        if branch.is_head() || branch.get().target() != Some(merge_head) {
+            continue;
+        }
+        let name = branch.get().name().map_err(|error| git_err(STATUSES_OPERATION, error))?;
+        let (source_ref, ambiguous) = match branch_type {
+            git2::BranchType::Local => (&mut local_source_ref, &mut local_source_ref_ambiguous),
+            git2::BranchType::Remote => (&mut remote_source_ref, &mut remote_source_ref_ambiguous),
+        };
+        if source_ref.is_some() {
+            *ambiguous = true;
+        } else {
+            *source_ref = Some(name.to_owned());
+        }
+    }
+    let source_ref = match (local_source_ref, local_source_ref_ambiguous) {
+        (Some(source_ref), false) => Some(source_ref),
+        (Some(_), true) => None,
+        (None, _) => match (remote_source_ref, remote_source_ref_ambiguous) {
+            (Some(source_ref), false) => Some(source_ref),
+            _ => None,
+        },
+    };
+    Ok(Some(MergeState { source_ref }))
 }
 
 fn rename_source(entry: &git2::StatusEntry, current_path: &str) -> Option<String> {

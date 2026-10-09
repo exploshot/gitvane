@@ -176,6 +176,16 @@ describe('GcConflictResolutionPanel rendering', () => {
     expect(wrapper.get('[data-side="theirs"] header span').text()).toBe(CONFLICT_COPY.sides.theirs)
   })
 
+  it('names an external merge source ref in the header and incoming side', async () => {
+    const { wrapper } = await mountPanel()
+    await wrapper.setProps({ theirLabel: 'refs/heads/feature/external' })
+    expect(wrapper.get('[data-merging]').text()).toBe(CONFLICT_COPY.merging('feature/external', 'main'))
+    expect(wrapper.get('[data-side="theirs"] header span').text())
+      .toBe(CONFLICT_COPY.sideWithBranch(CONFLICT_COPY.sides.theirs, 'feature/external'))
+    await wrapper.setProps({ theirLabel: 'refs/remotes/origin/feature/external' })
+    expect(wrapper.get('[data-merging]').text()).toBe(CONFLICT_COPY.merging('origin/feature/external', 'main'))
+  })
+
   it('omits the header when no branch is known', async () => {
     const { wrapper } = await mountPanel()
     await wrapper.setProps({ ourLabel: null, theirLabel: null })

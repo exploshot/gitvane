@@ -532,7 +532,17 @@ fn job(sequence: u32) -> JobId {
 }
 
 async fn sql_store_fixture(directory: &Path) -> Arc<store::SqlStore> {
-    Arc::new(store::open_app_sql_store(directory).unwrap())
+    let deadline = std::time::Instant::now() + STORE_RELEASE_BOUND;
+    loop {
+        match store::open_app_sql_store(directory) {
+            Err(shared_errors::Error::AgentBus {
+                reason: shared_errors::AgentBusRejection::GuiOwnerBusy,
+            }) if std::time::Instant::now() < deadline => {
+                tokio::time::sleep(STORE_RELEASE_POLL).await;
+            }
+            opened => return Arc::new(opened.unwrap()),
+        }
+    }
 }
 
 async fn release_store(store: Arc<store::SqlStore>) {

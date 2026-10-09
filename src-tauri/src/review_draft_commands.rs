@@ -1,19 +1,24 @@
 use std::sync::Arc;
 
-use gitvane_core::provider_adapter::ReviewSubmission;
+use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
+use gitvane_core::provider_service::{
+    reconcile_review_with_provider, server_clock_seconds_from_provider,
+};
 use gitvane_core::review_drafts::{
     ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture,
     apply_review_draft_anchors, compute_anchor_context_hash_in_repository,
     confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
-    plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl,
-    resolve_planned_review_draft_anchors, save_review_draft_impl, submit_review_draft_impl,
+    plan_review_draft_anchors, reconcile_review_draft_submission_impl,
+    reopen_unconfirmed_review_draft_impl, resolve_planned_review_draft_anchors,
+    save_review_draft_impl, submit_review_draft_impl,
 };
 use providers::contract::time::SystemClock;
 use shared_errors::Error;
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
-    AnchorContextHashRequest, ReconcileReviewDraftAnchorsResponse, ReviewDraftDto,
-    SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
+    AnchorContextHashRequest, ReconcileReviewDraftAnchorsResponse,
+    ReconcileReviewDraftSubmissionOutcome, ReviewDraftDto, SaveReviewDraftRequest,
+    SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
 use tauri::State;
 
@@ -37,6 +42,22 @@ impl ReviewDraftProvider for ProviderService {
         submission: ReviewSubmission,
     ) -> ReviewProviderFuture<'_, ProviderReviewReceipt> {
         Box::pin(submit_review_to_provider(self, repository, submission))
+    }
+
+    fn server_clock_seconds(
+        &self,
+        repository: ProviderRepository,
+    ) -> ReviewProviderFuture<'_, Option<i64>> {
+        Box::pin(server_clock_seconds_from_provider(self, repository))
+    }
+
+    fn reconcile_review(
+        &self,
+        repository: ProviderRepository,
+        submission: ReviewSubmission,
+        server_started_at: Option<i64>,
+    ) -> ReviewProviderFuture<'_, ReviewPresence> {
+        Box::pin(reconcile_review_with_provider(self, repository, submission, server_started_at))
     }
 }
 
@@ -104,6 +125,18 @@ pub async fn submit_review_draft(
     request: SubmitReviewDraftRequest,
 ) -> Result<SubmitReviewDraftReceipt, IpcError> {
     submit_review_draft_impl(&store, provider.inner().as_ref(), &SystemClock, request)
+        .await
+        .map_err(review_draft_error)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn reconcile_review_draft_submission(
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+    request: SubmitReviewDraftRequest,
+) -> Result<ReconcileReviewDraftSubmissionOutcome, IpcError> {
+    reconcile_review_draft_submission_impl(&store, provider.inner().as_ref(), &SystemClock, request)
         .await
         .map_err(review_draft_error)
 }

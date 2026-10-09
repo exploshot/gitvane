@@ -6,8 +6,9 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import type { AdvisoryCorpusSyncOutcome, JobId, Stack, StashEntry, StashListing, SyncAdvisoryCorpusRequest } from '@/types/generated/bindings'
 
-import { registeredCommandNames } from '@/tests/support/rustSource'
+import { QA_COMMAND_UNAVAILABLE } from '@/constants/qa'
 import { isRepositoryChangeToken } from '@/constants/repositoryRefresh'
+import { registeredCommandNames } from '@/tests/support/rustSource'
 
 import { control, fixtures, internals, noFixtureMessage } from '../../qa/ipc-mock'
 import viteConfig from '../../vite.config'
@@ -113,6 +114,12 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
 
   it('probes the advisory sync fixture with a valid request', async () => {
     await expect(hasLiteralFixture('sync_advisory_corpus')).resolves.toBe(true)
+  })
+
+  it('reports a typed unavailable mapping without fabricating a provider repository', async () => {
+    await expect(internals.invoke('map_linked_provider_repository')).rejects.toMatchObject({
+      code: 'ipc', message: QA_COMMAND_UNAVAILABLE,
+    })
   })
 
   it('reconciles every branch in the QA stack with a typed in-sync outcome', async () => {

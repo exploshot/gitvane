@@ -433,12 +433,65 @@ impl GitlabAdapter {
             }
         }
 
+        let base_iids: Vec<u32> =
+            items.iter().filter(|item| item.base_oid.is_none()).map(|item| item.number).collect();
+        if !base_iids.is_empty() {
+            let response = self
+                .client()
+                .execute_gitlab_base_refs(&repository.locator().full_path(), &base_iids)
+                .await?;
+            let base_oids = parse_gitlab_base_oids(&response.value, repository, &base_iids)?;
+            for item in &mut items {
+                if item.base_oid.is_none() {
+                    item.base_oid = base_oids.get(&item.number).cloned();
+                }
+            }
+        }
+
         Ok(CapabilityOutcome::Available(PullRequestSyncPage {
             items,
             next,
             rate_limit: page.rate_limit,
         }))
     }
+}
+
+fn parse_gitlab_base_oids(
+    response: &Value,
+    repository: &RepositoryIdentity,
+    expected_iids: &[u32],
+) -> Result<BTreeMap<u32, String>> {
+    let data = wire::object(response, "data")?;
+    let project = wire::object(data, "project")?;
+    if wire::text(project, "fullPath")? != repository.locator().full_path() {
+        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+    }
+    let merge_requests = wire::object(project, "mergeRequests")?;
+    if wire::flag(wire::object(merge_requests, "pageInfo")?, "hasNextPage")? {
+        return Err(wire::rejected("mergeRequests.pageInfo"));
+    }
+    let nodes = wire::list(merge_requests, "nodes")?;
+    if nodes.len() != expected_iids.len() {
+        return Err(wire::rejected("mergeRequests.nodes"));
+    }
+    let expected: BTreeSet<_> = expected_iids.iter().copied().collect();
+    let mut base_oids = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for node in nodes {
+        let iid = wire::text(node, "iid")?
+            .parse::<u64>()
+            .map_err(|_| wire::rejected("mergeRequests.nodes.iid"))?;
+        let iid = checked_pr_number(iid)?;
+        if !expected.contains(&iid) || !seen.insert(iid) {
+            return Err(wire::rejected("mergeRequests.nodes.iid"));
+        }
+        if let Some(diff_refs) = wire::optional_object(node, "diffRefs")?
+            && let Some(base_oid) = wire::optional_commit_oid(diff_refs, "baseSha")?
+        {
+            base_oids.insert(iid, base_oid);
+        }
+    }
+    Ok(base_oids)
 }
 
 fn count_gitlab_diff_lines(diff: &str, additions: &mut i64, deletions: &mut i64) -> Result<()> {

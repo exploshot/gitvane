@@ -6,7 +6,7 @@ export const COMMIT_HOVER = {
   bodyMaxHeightPx: 144,
 } as const
 
-export const COMMIT_HOVER_KEYS = { open: 'ArrowDown', shortcut: 'Alt+ArrowDown', dismiss: 'Escape' } as const
+export const COMMIT_HOVER_KEYS = { shortcut: 'Alt+ArrowDown', dismiss: 'Escape' } as const
 
 export const COMMIT_HOVER_COPY = {
   label: 'Commit details',

@@ -16,7 +16,7 @@ use shared_types::remote_codec::{ProtocolBinding, decode_welcome, encode_hello};
 use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_protocol::*;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
@@ -507,6 +507,38 @@ async fn disconnect_and_server_task_abort_cancel_reads_and_close_sessions() -> T
         };
         assert_eq!(reason, "remote connection closed");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn abrupt_disconnect_drains_shutdown_and_removes_socket() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let socket_path = directory.path().join("remote.sock");
+    let listener = UnixListener::bind(&socket_path)?;
+    let state = Arc::new(State::default());
+    let server = server(Arc::clone(&state), limits())?;
+    let (shutdown, requested) = oneshot::channel();
+    let cleanup_path = socket_path.clone();
+    let daemon = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await?;
+        let session = server.serve_private_stream(stream).await;
+        requested.await.map_err(std::io::Error::other)?;
+        session.map_err(|error| std::io::Error::other(error.to_string()))?;
+        std::fs::remove_file(cleanup_path)
+    });
+    let stream = UnixStream::connect(&socket_path).await?;
+    let mut request = "ws://localhost/gitvane".into_client_request()?;
+    request.headers_mut().insert("authorization", format!("Bearer {}", "07".repeat(32)).parse()?);
+    let (mut socket, _) = tokio_tungstenite::client_async(request, stream).await?;
+    socket.send(Message::Text(String::from_utf8(encode_hello(&hello()?)?)?.into())).await?;
+    timeout(WAIT, socket.next()).await?.ok_or("missing welcome")??;
+    timeout(WAIT, socket.next()).await?.ok_or("missing catalog")??;
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 1);
+    drop(socket);
+    count(&state.sessions, 0).await?;
+    assert!(shutdown.send(()).is_ok());
+    let exit = timeout(WAIT, daemon).await??;
+    assert!(exit.is_ok() && !socket_path.exists(), "exit={exit:?}, socket={socket_path:?}");
     Ok(())
 }
 

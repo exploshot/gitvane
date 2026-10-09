@@ -34,6 +34,9 @@ jobs:
       - name: Run conflict-resolution test
         run: cargo test -p git-engine --test git_engine_integration accepting_theirs_clears_a_three_stage_conflict_through_the_pinned_index
 
+      - name: Run pinned checkout library tests
+        run: cargo test -p git-engine --lib stack_restack::refs::tests::
+
   verify:
     name: Dagger verification
     runs-on: [arc-next-git-gui]

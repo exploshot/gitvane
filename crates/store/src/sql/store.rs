@@ -38,6 +38,9 @@ use crate::sql::repositories::review_analysis::{
 use crate::sql::repositories::review_draft::ReviewDraftRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::repositories::worktree::WorktreeRepository;
+use crate::sql::tables::PROVIDER_REPOSITORY_TABLE;
+#[cfg(feature = "test-fixtures")]
+use crate::sql::tables::REPOSITORY_TABLE;
 use crate::sql::tables::{
     DRAFT_COMMENT_TABLE, LOCAL_PULL_REQUEST_PROJECTION_TABLE, PROVIDER_ACCOUNT_TABLE,
     PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE,
@@ -45,8 +48,6 @@ use crate::sql::tables::{
     REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE,
     WORKTREE_TABLE,
 };
-#[cfg(feature = "test-fixtures")]
-use crate::sql::tables::{PROVIDER_REPOSITORY_TABLE, REPOSITORY_TABLE};
 use crate::sql::types::{
     AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
     ReviewDraftState, StoredProviderKind,
@@ -58,6 +59,7 @@ const UPSERT_WORKTREE_OPERATION: &str = "store_upsert_worktree";
 const UPSERT_PROVIDER_ACCOUNT_OPERATION: &str = "store_upsert_provider_account";
 #[cfg(feature = "test-fixtures")]
 const UPSERT_PROVIDER_REPOSITORY_OPERATION: &str = "store_upsert_provider_repository";
+const RENAME_PROVIDER_REPOSITORY_OPERATION: &str = "store_rename_provider_repository";
 const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_repository_provider_link";
 const REMOVE_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_remove_repository_provider_link";
 const RELINK_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_relink_repository_provider_link";
@@ -68,6 +70,8 @@ const ADVANCE_HEAD_OPERATION: &str = "store_advance_pull_request_head";
 const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
 const APPEND_DRAFT_COMMENT_OPERATION: &str = "store_append_draft_comment";
 const TRANSITION_REVIEW_DRAFT_STATE_OPERATION: &str = "store_transition_review_draft_state";
+const DISCARD_REVIEW_DRAFT_OPERATION: &str = "store_discard_review_draft";
+const DISCARD_STATE_CONFLICT: &str = "only a drafting or unconfirmed review draft can be discarded";
 const BEGIN_REVIEW_DRAFT_SUBMISSION_OPERATION: &str = "store_begin_review_draft_submission";
 const SUBMISSION_PULL_REQUEST_CHANGED: &str = "review draft pull request changed during submission";
 const RECOVER_INTERRUPTED_REVIEW_DRAFT_SUBMISSIONS_OPERATION: &str =
@@ -526,6 +530,28 @@ pub fn upsert_provider_repository(
             ProviderRepositoryRepository::upsert(connection, record)?;
             Ok(())
         }),
+    )
+}
+
+pub fn rename_provider_repository(
+    connection: &mut SqliteConnection,
+    provider_account_id: &RecordId,
+    remote_repository_id: &str,
+    full_path: &str,
+) -> Result<ProviderRepositoryRecord> {
+    unwrap_transaction(
+        RENAME_PROVIDER_REPOSITORY_OPERATION,
+        PROVIDER_REPOSITORY_TABLE,
+        connection.immediate_transaction::<ProviderRepositoryRecord, SqlTransactionError, _>(
+            |connection| {
+                Ok(ProviderRepositoryRepository::rename(
+                    connection,
+                    provider_account_id,
+                    remote_repository_id,
+                    full_path,
+                )?)
+            },
+        ),
     )
 }
 
@@ -1025,6 +1051,13 @@ pub fn find_review_draft(
     ReviewDraftRepository::find(connection, id)
 }
 
+pub fn find_review_draft_submission_started_at(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+) -> Result<Option<i64>> {
+    ReviewDraftRepository::find_submission_started_at(connection, id)
+}
+
 pub fn list_review_drafts_for_pull_request(
     connection: &mut SqliteConnection,
     pull_request_id: &RecordId,
@@ -1089,6 +1122,7 @@ pub fn begin_review_draft_submission(
     id: &RecordId,
     expected_pull_request_id: &RecordId,
     updated_at: i64,
+    server_started_at: Option<i64>,
 ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
     unwrap_transaction(
         BEGIN_REVIEW_DRAFT_SUBMISSION_OPERATION,
@@ -1101,6 +1135,7 @@ pub fn begin_review_draft_submission(
                 ReviewDraftState::Submitting,
                 updated_at,
             )?;
+            ReviewDraftRepository::mark_submission_started(connection, id, server_started_at)?;
             let draft = ReviewDraftRepository::find(connection, id)?.ok_or_else(|| {
                 Error::RecordNotFound {
                     table: REVIEW_DRAFT_TABLE,
@@ -1139,12 +1174,31 @@ pub fn discard_review_draft(
     id: &RecordId,
     discarded_at: i64,
 ) -> Result<()> {
-    transition_review_draft_state(
-        connection,
-        id,
-        ReviewDraftState::Drafting,
-        ReviewDraftState::Discarded,
-        discarded_at,
+    unwrap_transaction(
+        DISCARD_REVIEW_DRAFT_OPERATION,
+        REVIEW_DRAFT_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|connection| {
+            let draft = ReviewDraftRepository::find(connection, id)?.ok_or_else(|| {
+                Error::RecordNotFound {
+                    table: REVIEW_DRAFT_TABLE,
+                    detail: format!("review draft {id} not found"),
+                }
+            })?;
+            if !matches!(draft.state, ReviewDraftState::Drafting | ReviewDraftState::Unconfirmed) {
+                return Err(Error::Validation {
+                    reason: format!("{DISCARD_STATE_CONFLICT}: {id}"),
+                }
+                .into());
+            }
+            ReviewDraftRepository::transition_state(
+                connection,
+                id,
+                draft.state,
+                ReviewDraftState::Discarded,
+                discarded_at,
+            )?;
+            Ok(())
+        }),
     )
 }
 

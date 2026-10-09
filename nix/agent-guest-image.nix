@@ -129,7 +129,7 @@ let
     ${busybox}/bin/mount -t sysfs sysfs /sys
     ${busybox}/bin/mkdir -p /sys/fs/cgroup
     ${busybox}/bin/mount -t cgroup2 none /sys/fs/cgroup
-    printf '+pids' > /sys/fs/cgroup/cgroup.subtree_control
+    printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control
     ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
     ${busybox}/bin/ip link set lo up
     ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb

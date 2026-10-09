@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/resource.h>
+#include <sys/sysinfo.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -460,6 +461,21 @@ static int execute(int channel, const struct task *task)
         && write(cap, cap_value, (size_t)cap_length) == cap_length;
     close(cap);
     if (!capped) { return -1; }
+    struct sysinfo memory;
+    if (sysinfo(&memory) != 0 || memory.mem_unit == 0
+        || (uint64_t)memory.totalram > UINT64_MAX / memory.mem_unit) { return -1; }
+    char memory_max[TASK_CGROUP_PATH_BYTES];
+    int memory_length = snprintf(memory_max, sizeof(memory_max), "%s/memory.max", cgroup);
+    if (memory_length < 0 || (size_t)memory_length >= sizeof(memory_max)) { return -1; }
+    int memory_cap = open(memory_max, O_WRONLY | O_CLOEXEC);
+    if (memory_cap < 0) { return -1; }
+    char memory_value[32];
+    int value_length = snprintf(memory_value, sizeof(memory_value), "%llu",
+        (unsigned long long)((uint64_t)memory.totalram * memory.mem_unit));
+    int memory_capped = value_length > 0 && (size_t)value_length < sizeof(memory_value)
+        && write(memory_cap, memory_value, (size_t)value_length) == value_length;
+    close(memory_cap);
+    if (!memory_capped) { return -1; }
     int input[2], standard[2], error[2];
     if (pipe(input) != 0) {
         return -1;

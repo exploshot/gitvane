@@ -69,13 +69,13 @@ export function deriveAgentMap(
     const from = flow === undefined ? AGENT_MAP_LAYOUT.rootId : `${AGENT_MAP_LAYOUT.flowPrefix}${flow.id}`
     nodes.push({ id, label: run.displayName ?? AGENT_WORKBENCH_COPY.runTitle(
       AGENT_WORKBENCH_COPY.runKinds[run.kind], run.runId.slice(0, AGENT_MAP_LAYOUT.shortId)),
-      subtitle: `${AGENT_MAP_COPY.providerUnavailable} · ${run.state}`,
+      subtitle: `${run.provider ?? AGENT_MAP_COPY.providerUnavailable} · ${run.ticketRef ?? AGENT_MAP_COPY.ticketUnavailable} · ${run.state}`,
       icon: AGENT_MAP_COPY.runIcon,
       x: flow === undefined ? AGENT_MAP_LAYOUT.runX : AGENT_MAP_LAYOUT.groupedRunX,
       y: AGENT_MAP_LAYOUT.rootY + index * AGENT_MAP_LAYOUT.rowGap,
       state: canvasState(run.state), input: true, outputs: [], problems: [] })
     edges.push({ id: `${from}:${id}`, from, port: AGENT_MAP_LAYOUT.outputPort,
-      to: id, label: AGENT_MAP_COPY.ticketUnavailable, taken: true })
+      to: id, label: run.ticketRef ?? AGENT_MAP_COPY.ticketUnavailable, taken: true })
   }
   return { nodes, edges }
 }

@@ -871,11 +871,15 @@ it('lists matching projects without repeating tracker hosts in each row', async 
       project: { key: 'NGG', name: 'Project', icon: null }, issueType: null, state: null, stateCategory: 'open', priority: null,
       assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null }], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1,
   } }))
+  ipc.getIssueTrackerPreview.mockImplementation(async (_path: string, connectionId: string, issueId: string) => ({
+    status: 'ok', data: { kind: 'found', issue: { ...detailFixture, connectionId, issueId, summary: connectionId } },
+  }))
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
   expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(2)
   expect(wrapper.get('[data-source="youtrack"]').text()).not.toContain('.example')
   await wrapper.get('[data-source="youtrack"]').trigger('click')
+  await flushPromises()
   expect(wrapper.get('.issue-detail').text()).toContain('first.example')
 })
 
@@ -1231,6 +1235,7 @@ it('opens compact actions and a context menu without opening the detail pane', a
 
 it('navigates issue rows and runs keyboard shortcuts from the focused row', async () => {
   ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [{ ...issue, title: 'Alpha' }, { ...issue, number: 974, id: '974', title: 'Second' }], nextCursor: null } })
+  ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: { ...issue, number: 974, id: '974', title: 'Second' } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
   await wrapper.get('[aria-label="Sort issues"]').setValue('title')
@@ -1238,6 +1243,7 @@ it('navigates issue rows and runs keyboard shortcuts from the focused row', asyn
   await rows[0]!.trigger('keydown', { key: 'ArrowDown' })
   expect(rows[1]!.attributes('aria-selected')).toBe('true')
   await rows[1]!.trigger('keydown', { key: 'Enter' })
+  await flushPromises()
   expect(wrapper.get('.issue-detail').text()).toContain('Second')
   await rows[1]!.trigger('keydown', { key: 'o' })
   await flushPromises()
@@ -1373,12 +1379,14 @@ it('reloads the viewed provider page and retains its selection during automatic 
   const second = 'https://api.github.com/repos/exploshot/next-git-gui/issues?page=2&state=open'
   ipc.listProviderIssues.mockResolvedValueOnce({ status: 'ok', data: { items: [issue], nextCursor: second } })
   ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [later], nextCursor: null } })
+  ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: later })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   try {
     await flushPromises()
     await wrapper.get('.pages button:last-child').trigger('click')
     await flushPromises()
     await wrapper.get('.issue-row').trigger('click')
+    await flushPromises()
     expect(wrapper.get('.issue-detail').text()).toContain('Later page issue')
 
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
@@ -1406,12 +1414,14 @@ it('reloads every viewed YouTrack page and retains a later-page selection during
     status: 'ok', data: { kind: 'fresh', issues: offset === 0 ? [first] : [later], records: [], lookupFailures: [],
       nextOffset: offset === 0 ? 20 : null, fetchedAtMillis: Date.now() },
   }))
+  ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'ok', data: { kind: 'found', issue: later } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   try {
     await flushPromises()
     await wrapper.get('.issue-more').trigger('click')
     await flushPromises()
     await wrapper.findAll('.issue-row').find(row => row.text().includes('Later tracker page'))!.trigger('click')
+    await flushPromises()
     expect(wrapper.get('.issue-detail').text()).toContain('Later tracker page')
 
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)

@@ -5,7 +5,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AgentBusApiError } from '@/api/agentBus'
 import { AGENT_BUS_COPY, AGENT_BUS_MAILBOX_POLL_MS } from '@/constants/agentBus'
-import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_RUN_COPY, AGENT_RUN_PAGE_LIMIT, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
+import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_MAP_COPY, AGENT_RUN_COPY, AGENT_RUN_PAGE_LIMIT, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -112,12 +112,12 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
     const mapTitles = wrapper.findAll('button.agents-map-node.run strong')
     expect(mapTitles).toHaveLength(2)
-    expect(mapTitles.map(node => node.text())).toEqual([localTitle, authorTitle])
+    expect(wrapper.get(`[data-node-id="run:${local.runId}"] strong`).text()).toBe(localTitle)
+    expect(wrapper.get(`[data-node-id="run:${author.runId}"] strong`).text()).toBe(authorTitle)
     await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
     const flowRuns = wrapper.findAll('.agents-flow-list button')
     expect(flowRuns).toHaveLength(2)
-    expect(flowRuns[0]?.text()).toContain(localTitle)
-    expect(flowRuns[1]?.text()).toContain(authorTitle)
+    expect(flowRuns.map(run => run.text())).toEqual(expect.arrayContaining([expect.stringContaining(localTitle), expect.stringContaining(authorTitle)]))
   })
 
   it('finds runs by visible name, provider and ticket', async () => {
@@ -171,7 +171,8 @@ describe('GcAgentsView', () => {
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
     const node = wrapper.get('button.agents-map-node.run')
-    expect(node.text()).toContain(AGENT_WORKBENCH_COPY.unknown)
+    expect(node.text()).toContain(AGENT_MAP_COPY.providerUnavailable)
+    expect(node.text()).toContain(AGENT_MAP_COPY.ticketUnavailable)
     expect(node.text()).not.toContain(ORIGIN_DISPLAY_NAME)
     await node.trigger('click')
     await flushPromises()

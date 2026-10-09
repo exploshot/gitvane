@@ -12,7 +12,7 @@ import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
-import type { IpcError, PrInboxLastUsedFilter, PrInboxPage, Result, SavedPrInboxFilterDto } from '@/types/generated/bindings'
+import type { IpcError, PrInboxLastUsedFilter, PrInboxPage, PullRequestDisplay, Result, SavedPrInboxFilterDto } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   sweepPullRequestInbox: vi.fn(),
@@ -67,7 +67,7 @@ describe('pull request inbox store', () => {
   })
   it('requires a known reviewer kind or an unavailable kind in cached display', () => {
     const row = inboxRow(1)
-    const display = { ...row.pullRequest.display, reviewers: [
+    const display: PullRequestDisplay = { ...row.pullRequest.display, reviewers: [
       { kind: 'user', login: 'platform', avatarUrl: null },
       { kind: 'team', login: 'platform', avatarUrl: null },
     ] }

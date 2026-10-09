@@ -457,6 +457,68 @@ async fn github_sync_populates_cached_display_fields() {
 }
 
 #[tokio::test]
+async fn github_sync_rejects_ci_count_overflow() {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut node = make_pr_node(902, 10, "Overflow", "OPEN", Some("author"), None, &[]);
+    node["statusCheckRollup"] = json!({
+        "state": "SUCCESS",
+        "contexts": {
+            "checkRunCountsByState": [
+                { "state": "SUCCESS", "count": i64::MAX },
+                { "state": "SUCCESS", "count": 1 }
+            ],
+            "statusContextCountsByState": []
+        }
+    });
+    let transport = ScriptedTransport::new(vec![
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(github_single_node_payload(node), &[]),
+    ]);
+    let adapter = test_adapter(scope, transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let error = adapter.sync_pull_requests(&repo, cursor).await.expect_err("overflowing CI count");
+    assert!(matches!(&error, Error::Validation { .. }));
+    assert!(error.to_string().contains("count"), "{error}");
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_sync_preserves_user_and_team_with_the_same_reviewer_name() {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut user = requested_user("User", "platform");
+    user["requestedReviewer"]["avatarUrl"] = json!("https://example.com/user.png");
+    let mut team = requested_team("platform");
+    team["requestedReviewer"]["avatarUrl"] = json!("https://example.com/team.png");
+    let node = with_reviewer_connections(
+        make_pr_node(903, 11, "Reviewers", "OPEN", Some("author"), None, &[]),
+        vec![user, team],
+        Vec::new(),
+    );
+    let transport = ScriptedTransport::new(vec![
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(github_single_node_payload(node), &[]),
+    ]);
+    let adapter = test_adapter(scope, transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    assert_eq!(page.items.len(), 1);
+    let item = &page.items[0];
+    let reviewers = item.reviewers.as_ref().expect("reviewer facts");
+    assert_eq!(reviewers.len(), 2);
+    assert_eq!(reviewers[0].kind, PullRequestReviewerKind::User);
+    assert_eq!(reviewers[1].kind, PullRequestReviewerKind::Team);
+    let display = item.display.reviewers.as_ref().expect("reviewer display");
+    assert_eq!(display.len(), 2);
+    assert_eq!(display[0].login, "platform");
+    assert_eq!(display[0].avatar_url.as_deref(), Some("https://example.com/user.png"));
+    assert_eq!(display[1].login, "platform");
+    assert_eq!(display[1].avatar_url.as_deref(), Some("https://example.com/team.png"));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
 async fn test_cloud_github_sync_two_pages_120_items() {
     let scope = test_cloud_scope("12345");
     let repo = test_repository(&scope, 42);

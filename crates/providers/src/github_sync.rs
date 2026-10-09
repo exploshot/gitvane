@@ -25,6 +25,7 @@ const DUPLICATE_PULL_REQUEST: &str =
     "the pull request sync page contained a duplicate pull request";
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for cloud sync";
 const MAX_SYNC_DESCRIPTION_BYTES: usize = 65_536;
+const CI_COUNT_FIELD: &str = "count";
 
 impl GithubAdapter {
     // see NGG-226: cloud-only pull request sync page via fixed GraphQL query.
@@ -185,16 +186,19 @@ fn parse_ci_counts(value: &Value) -> Result<(Option<i64>, Option<i64>, Option<i6
         };
         let rows = rows.as_array().ok_or_else(|| wire::rejected(field))?;
         for row in rows {
-            let count =
-                i64::try_from(wire::count(row, "count")?).map_err(|_| wire::rejected("count"))?;
-            match wire::text(row, "state")?.as_str() {
-                "SUCCESS" => success += count,
+            let count = i64::try_from(wire::count(row, CI_COUNT_FIELD)?)
+                .map_err(|_| wire::rejected(CI_COUNT_FIELD))?;
+            let total = match wire::text(row, "state")?.as_str() {
+                "SUCCESS" => Some(&mut success),
                 "FAILURE" | "ERROR" | "ACTION_REQUIRED" | "STARTUP_FAILURE" | "TIMED_OUT" => {
-                    failure += count
+                    Some(&mut failure)
                 }
-                "PENDING" | "IN_PROGRESS" | "QUEUED" | "WAITING" | "EXPECTED" => pending += count,
-                "CANCELLED" | "COMPLETED" | "NEUTRAL" | "SKIPPED" | "STALE" => (),
+                "PENDING" | "IN_PROGRESS" | "QUEUED" | "WAITING" | "EXPECTED" => Some(&mut pending),
+                "CANCELLED" | "COMPLETED" | "NEUTRAL" | "SKIPPED" | "STALE" => None,
                 _ => return Err(wire::rejected("statusCheckRollup.contexts.state")),
+            };
+            if let Some(total) = total {
+                *total = total.checked_add(count).ok_or_else(|| wire::rejected(CI_COUNT_FIELD))?;
             }
         }
     }
@@ -205,19 +209,21 @@ fn parse_reviewer_display(value: &Value) -> Result<Vec<PullRequestReviewerDispla
     let mut reviewers = BTreeMap::new();
     for node in bounded_connection_nodes(value, "latestReviews", MAX_SYNC_REVIEWERS)? {
         if let Some(author) = required_nullable(node, "author")? {
-            reviewers
-                .insert(wire::text(author, "login")?, wire::optional_text(author, "avatarUrl")?);
+            reviewers.insert(
+                (PullRequestReviewerKind::User, wire::text(author, "login")?),
+                wire::optional_text(author, "avatarUrl")?,
+            );
         }
     }
     for node in bounded_connection_nodes(value, "reviewRequests", MAX_SYNC_REVIEWERS)? {
         let reviewer = required_nullable(node, "requestedReviewer")?
             .ok_or_else(|| wire::rejected("reviewRequests.requestedReviewer"))?;
-        let (_, login) = parse_requested_reviewer(node)?;
-        reviewers.insert(login, wire::optional_text(reviewer, "avatarUrl")?);
+        let identity = parse_requested_reviewer(node)?;
+        reviewers.insert(identity, wire::optional_text(reviewer, "avatarUrl")?);
     }
     Ok(reviewers
         .into_iter()
-        .map(|(login, avatar_url)| PullRequestReviewerDisplay { login, avatar_url })
+        .map(|((_, login), avatar_url)| PullRequestReviewerDisplay { login, avatar_url })
         .collect())
 }
 

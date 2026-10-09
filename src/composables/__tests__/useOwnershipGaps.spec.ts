@@ -1,0 +1,221 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h, ref } from 'vue'
+
+import { getOwnershipGaps } from '@/api/ownershipGaps'
+import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
+import { REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS } from '@/constants/reviewAnalysis'
+import { useRepositoryStore } from '@/stores/repository'
+
+const mocks = vi.hoisted(() => ({ listen: vi.fn(), watch: vi.fn(), unwatch: vi.fn() }))
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { watchRepository: mocks.watch, unwatchRepository: mocks.unwatch } }))
+vi.mock('@/api/ownershipGaps', () => ({ getOwnershipGaps: vi.fn() }))
+
+const REPO = '/linked-review-repository'
+const OTHER_REPO = '/another-review-repository'
+const CODEOWNERS = 'CODEOWNERS'
+const REMOTE_SESSION = 'session_a_1234567'
+const REMOTE_INCARNATION = 'incarnation_12345'
+const REMOTE_GRANT = 'grant_12345678901'
+const REMOTE_REPO = `remote://${REMOTE_SESSION.length}-${REMOTE_SESSION}-${REMOTE_INCARNATION}/${REMOTE_GRANT}`
+const eventListeners = new Map<string, Set<(event: { payload: unknown }) => void>>()
+const wrappers: VueWrapper[] = []
+let nextSubscription: number
+
+function available(file: string) {
+  return {
+    state: 'available' as const, since: 0, codeownersPath: CODEOWNERS,
+    files: [{ path: file, commitCount: 2, insertions: 3, deletions: 0 }],
+    directories: [{ path: 'src/', uncoveredHotspotFiles: 1 }],
+  }
+}
+
+function render(path = ref<string | null>(REPO)) {
+  const wrapper = mount(defineComponent({
+    setup() {
+      const result = useOwnershipGaps(() => path.value)
+      return () => h('div', { 'data-state': result.value?.state ?? 'loading' },
+        result.value?.state === 'available' ? result.value.files.map(file => file.path).join(',')
+          : result.value?.state === 'unavailable' ? result.value.reason : '')
+    },
+  }))
+  wrappers.push(wrapper)
+  return { wrapper, path }
+}
+
+function send(name: string, payload: unknown): void {
+  const listeners = eventListeners.get(name)
+  if (listeners === undefined || listeners.size === 0) throw new Error(`No listener for ${name}`)
+  for (const listener of listeners) listener({ payload })
+}
+
+function unmount(wrapper: VueWrapper): void {
+  const index = wrappers.indexOf(wrapper)
+  if (index >= 0) wrappers.splice(index, 1)
+  wrapper.unmount()
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  setActivePinia(createPinia())
+  eventListeners.clear()
+  nextSubscription = 0
+  mocks.listen.mockImplementation((name: string, listener: (event: { payload: unknown }) => void) => {
+    let listeners = eventListeners.get(name)
+    if (listeners === undefined) { listeners = new Set(); eventListeners.set(name, listeners) }
+    listeners.add(listener)
+    return Promise.resolve(() => { listeners?.delete(listener) })
+  })
+  mocks.watch.mockImplementation((repoPath: string, generation: number) => Promise.resolve({
+    status: 'ok', data: { subscription: ++nextSubscription, repoPath, generation, watchedDirectories: 1 },
+  }))
+  mocks.unwatch.mockResolvedValue({ status: 'ok', data: null })
+  vi.mocked(getOwnershipGaps).mockResolvedValue(available('src/original.ts'))
+})
+afterEach(() => {
+  for (const wrapper of wrappers.splice(0)) wrapper.unmount()
+  vi.useRealTimers()
+})
+
+describe('linked review repository ownership without a repository tab', () => {
+  it('reloads a same-path CODEOWNERS change and clears coverage when the repository disappears', async () => {
+    vi.mocked(getOwnershipGaps)
+      .mockResolvedValueOnce(available('src/original.ts'))
+      .mockResolvedValueOnce(available('src/changed.ts'))
+    const { wrapper } = render()
+    await flushPromises()
+    expect(mocks.watch).toHaveBeenCalledWith(REPO, 0, expect.stringMatching(/^ownership-/))
+    expect(wrapper.text()).toContain('src/original.ts')
+
+    send('repository-invalidated', {
+      subscription: 1, repoPath: REPO, generation: 0, sequence: 1, error: null, unavailableReason: null,
+    })
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('src/changed.ts')
+    expect(wrapper.text()).not.toContain('src/original.ts')
+
+    send('repository-invalidated', {
+      subscription: 1, repoPath: REPO, generation: 0, sequence: 2, error: null, unavailableReason: 'missing',
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries indexBuilding on the linked path when the index-ready event arrives', async () => {
+    vi.mocked(getOwnershipGaps)
+      .mockResolvedValueOnce({ state: 'indexBuilding' })
+      .mockResolvedValueOnce(available('src/indexed.ts'))
+    const { wrapper } = render()
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('indexBuilding')
+    send('history-index-progress', {
+      repoPath: OTHER_REPO, snapshot: 'other', indexedCount: 1, isComplete: true, totalCount: 1,
+    })
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+    send('history-index-progress', {
+      repoPath: REPO, snapshot: 'ready', indexedCount: 1, isComplete: true, totalCount: 1,
+    })
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(wrapper.text()).toContain('src/indexed.ts')
+  })
+
+  it('retries snapshotReplaced while a busy index has no completion event', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.mocked(getOwnershipGaps)
+      .mockResolvedValueOnce({ state: 'snapshotReplaced' })
+      .mockResolvedValueOnce(available('src/replaced.ts'))
+    const { wrapper } = render()
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('snapshotReplaced')
+    await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('src/replaced.ts')
+  })
+
+  it('shares the path watcher and releases it after the last consumer leaves', async () => {
+    const first = render()
+    const second = render()
+    await flushPromises()
+    expect(mocks.watch).toHaveBeenCalledTimes(1)
+    unmount(first.wrapper)
+    await flushPromises()
+    expect(mocks.unwatch).not.toHaveBeenCalled()
+    unmount(second.wrapper)
+    await flushPromises()
+    expect(mocks.unwatch).toHaveBeenCalledWith(1, expect.stringMatching(/^ownership-/))
+  })
+
+  it('uses a matching repository tab watch without adding another native subscription', async () => {
+    const store = useRepositoryStore()
+    store.registerTab('linked-tab')
+    store.$patch({ repoPath: REPO, loadState: 'ready' })
+    vi.mocked(getOwnershipGaps)
+      .mockResolvedValueOnce(available('src/original.ts'))
+      .mockResolvedValueOnce(available('src/changed.ts'))
+    const { wrapper } = render()
+    await flushPromises()
+    expect(mocks.watch).not.toHaveBeenCalled()
+    store.refreshRevision += 1
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('src/changed.ts')
+  })
+
+  it('clears linked remote coverage when its session disconnects', async () => {
+    const { wrapper } = render(ref<string | null>(REMOTE_REPO))
+    await flushPromises()
+    expect(mocks.watch).not.toHaveBeenCalled()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    send('remote-repository-event', {
+      schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
+      event: { type: 'disconnected', reason: 'transportLost', cause: null },
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    send('remote-repository-event', {
+      schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
+      event: { type: 'reconnected', catalog: {
+        schemaVersion: 1, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
+        daemonVersion: 'daemon-1', repositories: [{
+          endpoint: REMOTE_REPO, grantId: REMOTE_GRANT, label: 'linked review', repositoryPath: '/repository',
+        }],
+      } },
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows typed unavailable when the linked path watcher cannot subscribe', async () => {
+    mocks.watch.mockResolvedValueOnce({ status: 'error', error: { code: 'repository_not_found', message: 'Gone' } })
+    const { wrapper } = render()
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+  })
+
+  it('releases the old path and ignores its late events after a linked path changes', async () => {
+    const { wrapper, path } = render()
+    await flushPromises()
+    path.value = OTHER_REPO
+    await flushPromises()
+    expect(mocks.unwatch).toHaveBeenCalledWith(1, expect.stringMatching(/^ownership-/))
+    expect(mocks.watch).toHaveBeenCalledWith(OTHER_REPO, 0, expect.stringMatching(/^ownership-/))
+    send('repository-invalidated', {
+      subscription: 1, repoPath: REPO, generation: 0, sequence: 1, error: null, unavailableReason: 'missing',
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+  })
+})

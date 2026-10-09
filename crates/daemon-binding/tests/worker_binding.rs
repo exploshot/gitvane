@@ -112,14 +112,17 @@ fn clean_vm_report() -> TeardownReport {
 
 struct DelayedVmBackend {
     gate: Arc<Notify>,
+    starts: Arc<AtomicUsize>,
     started: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
 }
 
 struct DelayedVmSession {
     gate: Arc<Notify>,
     started: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
     protocol: GuestTaskProtocol,
     channel: Cursor<Vec<u8>>,
     request: Vec<u8>,
@@ -146,8 +149,10 @@ impl ContainedWorkerSession for DelayedVmSession {
     fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
         self.stopping.store(true, Ordering::Release);
         let gate = Arc::clone(&self.gate);
+        let stopped = Arc::clone(&self.stopped);
         Box::pin(async move {
             gate.notified().await;
+            stopped.store(true, Ordering::Release);
             Ok(clean_vm_report())
         })
     }
@@ -167,10 +172,12 @@ impl ContainedWorkerBackend for DelayedVmBackend {
         _id: MicroVmSessionId,
         _launch: agents::ContainedVmLaunch,
     ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        self.starts.fetch_add(1, Ordering::AcqRel);
         let session = DelayedVmSession {
             gate: Arc::clone(&self.gate),
             started: Arc::clone(&self.started),
             stopping: Arc::clone(&self.stopping),
+            stopped: Arc::clone(&self.stopped),
             protocol: GuestTaskProtocol::new(),
             channel: guest_ack_channel(),
             request: Vec::new(),
@@ -828,14 +835,83 @@ async fn revocation_immediately_before_backend_start_never_starts_vm() -> TestRe
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn revocation_after_final_start_check_stops_vm_before_revoke_returns() -> TestResult {
+    let gate = Arc::new(Notify::new());
+    let backend = Arc::new(DelayedVmBackend {
+        gate: Arc::clone(&gate),
+        starts: Arc::new(AtomicUsize::new(0)),
+        started: Arc::new(AtomicBool::new(false)),
+        stopping: Arc::new(AtomicBool::new(false)),
+        stopped: Arc::new(AtomicBool::new(false)),
+    });
+    let daemon = daemon_with_backend(Some(backend.clone())).await?;
+    let entered = Arc::new(Barrier::new(2));
+    let released = Arc::new(Barrier::new(2));
+    let observe_entered = Arc::clone(&entered);
+    let observe_released = Arc::clone(&released);
+    daemon.leases.observe_contained_after_start_check(Arc::new(move || {
+        observe_entered.wait();
+        observe_released.wait();
+    }))?;
+    let agent = daemon.agent(0)?;
+    let launching = request(
+        daemon.client.welcome(),
+        agent.clone(),
+        1,
+        launch(SLEEPER, "task-revoked-after-final-check", REVOKED_AFTER_CHECK_MARKER)?,
+    )?;
+    let binding = daemon.binding.clone();
+    let task =
+        tokio::spawn(async move { binding.execute(launching, Cancellation::default()).await });
+    timeout(WAIT, tokio::task::spawn_blocking(move || entered.wait())).await??;
+    assert_eq!(daemon.leases.snapshot()?.len(), 1);
+    let binding = daemon.binding.clone();
+    let session = daemon.session();
+    let grant = agent.clone();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
+    timeout(WAIT, async {
+        while daemon
+            .binding
+            .capture_grant(&daemon.session(), &daemon.client.welcome().incarnation, &agent)
+            .is_ok()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    assert!(!revocation.is_finished());
+    timeout(WAIT, tokio::task::spawn_blocking(move || released.wait())).await??;
+    timeout(WAIT, async {
+        while !backend.stopping.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    assert_eq!(backend.starts.load(Ordering::Acquire), 1);
+    assert!(!backend.started.load(Ordering::Acquire));
+    assert!(!backend.stopped.load(Ordering::Acquire));
+    assert!(!revocation.is_finished());
+    gate.notify_one();
+    assert!(matches!(timeout(WAIT, task).await??, Err(Error::RemoteGrantRevoked)));
+    assert!(timeout(WAIT, revocation).await???);
+    assert!(backend.stopped.load(Ordering::Acquire));
+    assert_eq!(daemon.binding.pending_workers(&daemon.session())?, 0);
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
+    assert!(daemon.leases.snapshot()?.is_empty());
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn revocation_waits_for_worker_promoted_after_pending_cancellation() -> TestResult {
     let gate = Arc::new(Notify::new());
     let started = Arc::new(AtomicBool::new(false));
     let stopping = Arc::new(AtomicBool::new(false));
     let backend: Arc<dyn ContainedWorkerBackend> = Arc::new(DelayedVmBackend {
         gate: Arc::clone(&gate),
+        starts: Arc::new(AtomicUsize::new(0)),
         started: Arc::clone(&started),
         stopping: Arc::clone(&stopping),
+        stopped: Arc::new(AtomicBool::new(false)),
     });
     let entered = Arc::new(Notify::new());
     let signal = Arc::clone(&entered);
@@ -1829,8 +1905,10 @@ async fn remote_worker_revocation_retains_lease_until_clean_vm_stop() -> TestRes
     let stopping = Arc::new(AtomicBool::new(false));
     let backend: Arc<dyn ContainedWorkerBackend> = Arc::new(DelayedVmBackend {
         gate: Arc::clone(&gate),
+        starts: Arc::new(AtomicUsize::new(0)),
         started: Arc::new(AtomicBool::new(false)),
         stopping: Arc::clone(&stopping),
+        stopped: Arc::new(AtomicBool::new(false)),
     });
     let mut daemon = daemon_with_backend(Some(backend)).await?;
     let grant = daemon.agent(0)?;

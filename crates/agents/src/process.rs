@@ -552,6 +552,8 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
         permit.teardown_verified = true;
         return Err(error);
     }
+    #[cfg(feature = "test-support")]
+    start_observer.notify_contained_after_start_check()?;
     let start = runtime.block_on(async {
         tokio::time::timeout(
             task.limits().max_runtime.min(CONTAINED_VM_START_DEADLINE),

@@ -43,7 +43,7 @@ ADDITIONAL_TESTS = (
     ('agents', 'cli_driver', 31),
     ('agents', 'run_output', 12),
     ('agents', 'run_lifecycle', 24),
-    ('daemon-binding', 'worker_binding', 46),
+    ('daemon-binding', 'worker_binding', 47),
     ('gitvane-daemon', 'daemon_unit', 31),
     ('gitvane-daemon', 'owned_process', 19),
 )
@@ -79,7 +79,7 @@ EXPECTED_NAME_DIGESTS = {
     'agents/cli_driver': '291a43dd211b5fddb7e9feaa1f929c2147b19f63bb6531d03d039ee53203aa58',
     'agents/run_output': '07cb0622233c8a71a276d91e679e289e05f7ba4da981a571262e4d54c2123f6f',
     'agents/run_lifecycle': 'fe94f231f23cf816bd879537659128e7ab25ac6214b6d20dc9fbbd296f807958',
-    'daemon-binding/worker_binding': '16aaf59d6e504dc2757f4f2e531daa5cb2eeca0f244842a0506a2ee594aa1258',
+    'daemon-binding/worker_binding': '82ab9060bceec0bf6864579108f936560a950910681a0ca91d4df4a464f89d11',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': '485cf936df71bdffb8741307dcc0e57dafafc119d6ef31bb9f07b0914e6ec393',
     'store': '6f83d648522d6ddea1be27ee3e20ff67ac16146267ff2d0607364cb4b61193b0',

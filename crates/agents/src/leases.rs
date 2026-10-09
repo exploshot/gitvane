@@ -175,6 +175,8 @@ pub struct LeaseService {
     #[cfg(feature = "test-support")]
     contained_before_start: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     #[cfg(feature = "test-support")]
+    contained_after_start_check: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    #[cfg(feature = "test-support")]
     process_after_spawn: Mutex<Option<Arc<dyn Fn(u32) + Send + Sync>>>,
     #[cfg(feature = "test-support")]
     advisory_publication: Mutex<
@@ -215,6 +217,26 @@ impl LeaseService {
     pub(crate) fn notify_contained_before_start(&self) -> LeaseResult<()> {
         let observer =
             self.contained_before_start.lock().map_err(|_| LeaseError::InvalidInput)?.clone();
+        if let Some(observer) = observer {
+            observer();
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn observe_contained_after_start_check(
+        &self,
+        observer: Arc<dyn Fn() + Send + Sync>,
+    ) -> LeaseResult<()> {
+        *self.contained_after_start_check.lock().map_err(|_| LeaseError::InvalidInput)? =
+            Some(observer);
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn notify_contained_after_start_check(&self) -> LeaseResult<()> {
+        let observer =
+            self.contained_after_start_check.lock().map_err(|_| LeaseError::InvalidInput)?.clone();
         if let Some(observer) = observer {
             observer();
         }
@@ -309,6 +331,8 @@ impl LeaseService {
             worker_thread_start: Mutex::new(None),
             #[cfg(feature = "test-support")]
             contained_before_start: Mutex::new(None),
+            #[cfg(feature = "test-support")]
+            contained_after_start_check: Mutex::new(None),
             #[cfg(feature = "test-support")]
             process_after_spawn: Mutex::new(None),
             #[cfg(feature = "test-support")]

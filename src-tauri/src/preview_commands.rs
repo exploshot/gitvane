@@ -30,13 +30,18 @@ const PREVIEW_WEBVIEW_FAILED: &str = "preview webview operation failed";
 const PREVIEW_HISTORY_BACK: &str = "history.back()";
 const PREVIEW_HISTORY_FORWARD: &str = "history.forward()";
 const PREVIEW_WEBRTC_BLOCK_SCRIPT: &str = r#"
-for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
-  Object.defineProperty(globalThis, name, {
-    value: undefined,
-    writable: false,
-    configurable: false
-  });
-}
+(() => {
+  const BlockedPeerConnection = function BlockedPeerConnection() {
+    throw new DOMException('GitVane preview blocks WebRTC', 'SecurityError');
+  };
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
+    Object.defineProperty(globalThis, name, {
+      value: BlockedPeerConnection,
+      writable: false,
+      configurable: false
+    });
+  }
+})();
 "#;
 #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
 const E2E_PROFILE_ENV: &str = "GITVANE_E2E_PROFILE";

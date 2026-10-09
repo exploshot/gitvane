@@ -5,6 +5,10 @@ use std::collections::HashSet;
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use shared_errors::Error;
+use shared_types::{
+    PullRequestDisplay, PullRequestLabelDisplay, PullRequestReviewerDisplay,
+    PullRequestReviewerDisplayKind,
+};
 use store::{
     CredentialReference, PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT,
     ProviderAccountRecord, ProviderRepositoryRecord, PullRequestCacheRegistration,
@@ -25,6 +29,122 @@ const ACCOUNT_LOGIN: &str = "octocat";
 const OTHER_LOGIN: &str = "hubot";
 const CACHE_REVISION_QUERY: &str =
     "SELECT revision FROM pull_request_cache_revision WHERE provider_repository_id = ?1";
+
+#[test]
+fn provider_display_survives_cache_reopen_and_old_rows_remain_unavailable() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("aa");
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let legacy_rows = diesel::update(pr_dsl::pull_request)
+        .set(pr_dsl::display_json.eq(None::<String>))
+        .execute(&mut connection)
+        .expect("legacy row without display payload");
+    assert!(legacy_rows >= 1);
+    let scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
+    };
+    let old = read_pull_request_cache(&mut connection, &scope, None).expect("old cache row");
+    assert!(!old.items.is_empty());
+    assert_eq!(old.items[0].display, PullRequestDisplay::default());
+
+    let mut record = pull_request(&head);
+    record.display = PullRequestDisplay {
+        draft: Some(false),
+        head_branch: Some("feature/cache".to_owned()),
+        base_branch: Some("main".to_owned()),
+        ci_rollup: Some("success".to_owned()),
+        ci_success_count: Some(2),
+        ci_failure_count: Some(0),
+        ci_pending_count: Some(1),
+        reviewers: Some(vec![PullRequestReviewerDisplay {
+            kind: Some(PullRequestReviewerDisplayKind::User),
+            login: "reviewer".to_owned(),
+            avatar_url: Some("https://example.com/reviewer.png".to_owned()),
+        }]),
+        comment_count: Some(4),
+        additions: Some(12),
+        deletions: Some(3),
+        changed_file_count: Some(2),
+        labels: Some(vec![PullRequestLabelDisplay {
+            name: "ready".to_owned(),
+            color: Some("#abcdef".to_owned()),
+        }]),
+        description: Some("Review this change".to_owned()),
+        stack_position: Some(2),
+    };
+    store::upsert_pull_request(&mut connection, &record).expect("write display");
+    drop(connection);
+    let mut reopened = open_in(directory.path());
+    let snapshot = read_pull_request_cache(&mut reopened, &scope, None).expect("reopened cache");
+    assert!(!snapshot.items.is_empty());
+    let restored = snapshot.items.iter().find(|item| item.id == record.id).expect("record");
+    assert_eq!(restored.display, record.display);
+}
+
+#[test]
+fn cached_reviewer_without_kind_remains_readable_as_unavailable() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("aa");
+    seed_chain(&mut connection, &head);
+    let mut record = pull_request(&head);
+    record.display.reviewers = Some(vec![PullRequestReviewerDisplay {
+        kind: Some(PullRequestReviewerDisplayKind::User),
+        login: "platform".to_owned(),
+        avatar_url: None,
+    }]);
+    store::upsert_pull_request(&mut connection, &record).expect("write display");
+    let mut old_display = serde_json::to_value(&record.display).expect("display JSON");
+    let reviewers = old_display["reviewers"].as_array_mut().expect("reviewer array");
+    assert!(!reviewers.is_empty());
+    reviewers[0].as_object_mut().expect("reviewer object").remove("kind").expect("kind field");
+    let old_json = serde_json::to_string(&old_display).expect("old display JSON");
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let updated = diesel::update(pr_dsl::pull_request.filter(pr_dsl::id.eq(record.id.clone())))
+        .set(pr_dsl::display_json.eq(Some(old_json)))
+        .execute(&mut connection)
+        .expect("write old display JSON");
+    assert!(updated >= 1);
+    assert_eq!(updated, 1);
+    let scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
+    };
+    let snapshot = read_pull_request_cache(&mut connection, &scope, None).expect("read old cache");
+    assert!(!snapshot.items.is_empty());
+    let restored = snapshot.items.iter().find(|item| item.id == record.id).expect("record");
+    let reviewers = restored.display.reviewers.as_ref().expect("reviewers");
+    assert!(!reviewers.is_empty());
+    assert_eq!(reviewers[0].login, "platform");
+    assert_eq!(reviewers[0].kind, None);
+}
+
+#[test]
+fn invalid_provider_display_counts_and_colors_are_rejected_before_cache_write() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("aa");
+    seed_chain(&mut connection, &head);
+    let mut record = pull_request(&head);
+    record.display.comment_count = Some(-1);
+    assert!(matches!(
+        store::upsert_pull_request(&mut connection, &record),
+        Err(Error::Validation { .. })
+    ));
+    record.display.comment_count = None;
+    record.display.labels = Some(vec![PullRequestLabelDisplay {
+        name: "ready".to_owned(),
+        color: Some("#nothex".to_owned()),
+    }]);
+    assert!(!record.display.labels.as_ref().expect("labels").is_empty());
+    assert!(matches!(
+        store::upsert_pull_request(&mut connection, &record),
+        Err(Error::Validation { .. })
+    ));
+}
 
 #[test]
 fn pull_request_listing_reports_overflow_to_review_precompute() {

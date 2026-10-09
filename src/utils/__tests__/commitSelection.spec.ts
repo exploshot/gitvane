@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { commitRange, commitSelectionGesture, toggleComparePartner } from '@/utils/commitSelection'
+import { commitRange, commitSelectionGesture } from '@/utils/commitSelection'
 
 const ORDER = ['a', 'b', 'c', 'd', 'e'] as const
 const RANGE_SPAN = 3
@@ -9,14 +9,14 @@ const RANGE_BATCH_SIZE = 1_024
 const NO_MODIFIERS = { shiftKey: false, ctrlKey: false, metaKey: false }
 
 describe('commit selection gestures', () => {
-  it('maps Shift to a range and Ctrl or Cmd to compare toggling, never the same gesture', () => {
+  it('maps Shift to a range and Ctrl or Cmd to commit toggling, never the same gesture', () => {
     const gestures = [
       commitSelectionGesture(NO_MODIFIERS),
       commitSelectionGesture({ ...NO_MODIFIERS, shiftKey: true }),
       commitSelectionGesture({ ...NO_MODIFIERS, ctrlKey: true }),
       commitSelectionGesture({ ...NO_MODIFIERS, metaKey: true }),
     ]
-    expect(gestures).toEqual(['replace', 'range', 'toggleCompare', 'toggleCompare'])
+    expect(gestures).toEqual(['replace', 'range', 'toggle', 'toggle'])
     expect(gestures[1]).not.toBe(gestures[2])
   })
 
@@ -45,11 +45,5 @@ describe('commit selection gestures', () => {
       expect(result.shas).toEqual(indexedOrder.slice(6900, 6911))
       expect(result.shas).toHaveLength(11)
     }
-  })
-
-  it('toggles the compare partner off when the same commit is chosen again', () => {
-    expect(toggleComparePartner(null, 'a')).toBe('a')
-    expect(toggleComparePartner('a', 'a')).toBeNull()
-    expect(toggleComparePartner('a', 'b')).toBe('b')
   })
 })

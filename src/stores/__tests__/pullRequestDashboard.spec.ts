@@ -1,3 +1,4 @@
+import { PR_DISPLAY_UNAVAILABLE } from '@/constants/pullRequestDashboard'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -59,6 +60,7 @@ function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullReque
     labels: [],
     reviewDecision: null,
     providerUpdatedAt: 1_699_000_000,
+    display: PR_DISPLAY_UNAVAILABLE,
     ...overrides,
   }
 }

@@ -2,7 +2,7 @@ import { ref } from 'vue'
 
 import { worktreeError } from '@/composables/useWorktrees'
 import { remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type {
   IpcError, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
 } from '@/types/generated/bindings'

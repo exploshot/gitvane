@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
+import { SAFE_MARKDOWN_MAX_SOURCE_BYTES } from '@/composables/useSafeMarkdown'
 import { PROVIDER_LINK_RECORD_MISSING_CODE, PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TIME_UNIT_MS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -71,6 +72,7 @@ beforeEach(() => {
   } })
   ipc.mapLinkedProviderRepository.mockResolvedValue({ status: 'ok', data: { repository } })
   ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [issue], nextCursor: null } })
+  ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: issue })
   ipc.openProviderIssueInBrowser.mockResolvedValue({ status: 'ok', data: null })
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [] })
   ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [], lookupFailures: [] } })
@@ -961,11 +963,15 @@ it('lists matching projects without repeating tracker hosts in each row', async 
       project: { key: 'NGG', name: 'Project', icon: null }, issueType: null, state: null, stateCategory: 'open', priority: null,
       assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: null, reporter: null, createdAtMillis: null, updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: null, latestComment: null }], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1,
   } }))
+  ipc.getIssueTrackerPreview.mockImplementation(async (_path: string, connectionId: string, issueId: string) => ({
+    status: 'ok', data: { kind: 'found', issue: { ...detailFixture, connectionId, issueId, summary: connectionId } },
+  }))
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
   expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(2)
   expect(wrapper.get('[data-source="youtrack"]').text()).not.toContain('.example')
   await wrapper.get('[data-source="youtrack"]').trigger('click')
+  await flushPromises()
   expect(wrapper.get('.issue-detail').text()).toContain('first.example')
 })
 
@@ -1321,6 +1327,7 @@ it('opens compact actions and a context menu without opening the detail pane', a
 
 it('navigates issue rows and runs keyboard shortcuts from the focused row', async () => {
   ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [{ ...issue, title: 'Alpha' }, { ...issue, number: 974, id: '974', title: 'Second' }], nextCursor: null } })
+  ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: { ...issue, number: 974, id: '974', title: 'Second' } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
   await wrapper.get('[aria-label="Sort issues"]').setValue('title')
@@ -1328,6 +1335,7 @@ it('navigates issue rows and runs keyboard shortcuts from the focused row', asyn
   await rows[0]!.trigger('keydown', { key: 'ArrowDown' })
   expect(rows[1]!.attributes('aria-selected')).toBe('true')
   await rows[1]!.trigger('keydown', { key: 'Enter' })
+  await flushPromises()
   expect(wrapper.get('.issue-detail').text()).toContain('Second')
   await rows[1]!.trigger('keydown', { key: 'o' })
   await flushPromises()
@@ -1499,12 +1507,14 @@ it('reloads the viewed provider page and retains its selection during automatic 
   const second = 'https://api.github.com/repos/exploshot/next-git-gui/issues?page=2&state=open'
   ipc.listProviderIssues.mockResolvedValueOnce({ status: 'ok', data: { items: [issue], nextCursor: second } })
   ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [later], nextCursor: null } })
+  ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: later })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   try {
     await flushPromises()
     await wrapper.get('.pages button:last-child').trigger('click')
     await flushPromises()
     await wrapper.get('.issue-row').trigger('click')
+    await flushPromises()
     expect(wrapper.get('.issue-detail').text()).toContain('Later page issue')
 
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
@@ -1532,12 +1542,14 @@ it('reloads every viewed YouTrack page and retains a later-page selection during
     status: 'ok', data: { kind: 'fresh', issues: offset === 0 ? [first] : [later], records: [], lookupFailures: [],
       nextOffset: offset === 0 ? 20 : null, fetchedAtMillis: Date.now() },
   }))
+  ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'ok', data: { kind: 'found', issue: later } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   try {
     await flushPromises()
     await wrapper.get('.issue-more').trigger('click')
     await flushPromises()
     await wrapper.findAll('.issue-row').find(row => row.text().includes('Later tracker page'))!.trigger('click')
+    await flushPromises()
     expect(wrapper.get('.issue-detail').text()).toContain('Later tracker page')
 
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
@@ -1612,9 +1624,15 @@ it('sorts provider issues by update time and renders their updated values', asyn
   expect(wrapper.findAll('.issue-updated').every(label => label.text() !== copy.noUpdated)).toBe(true)
 })
 
-it('shows provider fields, description, comment status and a matching open review tab', async () => {
-  const detailed = { ...issue, description: '**Review details** <script>alert(1)</script>', commentCount: 4, labels: ['triage'] }
+it('shows provider full description, fields, comment bodies and linked review identities', async () => {
+  const detailed = { ...issue, description: '**Review details** <script>alert(1)</script>', commentCount: 4, labels: ['triage'],
+    details: { description: '**Review details** <script>alert(1)</script>', comments: [
+      { body: 'Reply **now**', author: 'reviewer', createdAtMillis: Date.now() },
+    ], customFields: null, linkedIssues: [], linkedPullRequests: [
+      { source: 'gitHub', id: 'exploshot/next-git-gui#18', title: 'Remote fix', relationship: 'cross-referenced', webUrl: null },
+    ] } }
   ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [detailed], nextCursor: null } })
+  ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: detailed })
   useWorkspaceStore().openReviewTab({ connectionId: repository.connectionId, remoteId: repository.remoteId,
     fullPath: repository.fullPath, number: 18 }, 'Fix #973 in PR 18')
   useWorkspaceStore().openReviewTab({ connectionId: repository.connectionId, remoteId: 'other',
@@ -1622,18 +1640,90 @@ it('shows provider fields, description, comment status and a matching open revie
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
   await wrapper.get('.issue-row').trigger('click')
+  await flushPromises()
   const detail = wrapper.get('.issue-detail')
   expect(detail.text()).toContain('Review details')
   expect(detail.get('[data-issue-fields]').text()).toContain('triage')
   expect(detail.get('[data-issue-fields]').text()).toContain('exploshot')
-  expect(detail.text()).toContain(copy.commentsUnsupported)
+  expect(detail.text()).not.toContain(copy.commentsUnsupported)
   expect(detail.find('script').exists()).toBe(false)
-  const sections = detail.findAll('section')
-  expect(sections.length).toBeGreaterThan(0)
-  expect(sections.find(section => section.get('h3').text() === copy.comments)?.text()).toContain('4')
+  expect(detail.findAll('section').find(section => section.get('h3').text() === copy.comments)?.text()).toContain('Reply')
+  expect(detail.text()).toContain('Remote fix')
+  expect(detail.get('[data-issue-fields]').text()).toContain('4')
   expect(detail.text()).toContain(copy.linkedPullRequests)
   expect(detail.text()).toContain('Fix #973 in PR 18')
   expect(detail.text()).not.toContain('Unrelated #973')
+})
+
+it('shows full long provider description and comment bodies safely', async () => {
+  const description = `${'a'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <script>alert(1)</script> Description end`
+  const comment = `${'b'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <img src=x> Comment end`
+  const detailed = { ...issue, details: { description, comments: [
+    { body: comment, author: 'reviewer', createdAtMillis: Date.now() },
+  ], customFields: null, linkedIssues: null, linkedPullRequests: null } }
+  ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: detailed })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('.issue-row').trigger('click')
+  await flushPromises()
+  const detail = wrapper.get('.issue-detail')
+  expect(detail.text()).toContain(description)
+  expect(detail.text()).toContain(comment)
+  expect(detail.find('script,img').exists()).toBe(false)
+})
+
+it('shows unavailable issue detail without stale content or a toast', async () => {
+  ipc.getProviderIssue.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'remote missing' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('.issue-row').trigger('click')
+  await flushPromises()
+  const detail = wrapper.get('.issue-detail')
+  expect(detail.text()).toContain(copy.unavailableDetails)
+  expect(detail.findAll('section')).toHaveLength(0)
+  expect(useToastStore().items).toEqual([])
+})
+
+it('clears provider issues when detail lookup loses the repository', async () => {
+  ipc.getProviderIssue.mockResolvedValue({ status: 'error', error: { code: 'repository_not_found', message: 'repository disappeared' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  expect(wrapper.findAll('.issue-row').length).toBeGreaterThan(0)
+  await wrapper.get('.issue-row').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(wrapper.findAll('.issue-row')).toHaveLength(0)
+  expect(wrapper.find('.issue-detail').exists()).toBe(false)
+  expect(useToastStore().items).toEqual([])
+})
+
+it('rejects detail from another provider repository', async () => {
+  ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: { ...issue,
+    webUrl: 'https://github.com/other/repo/issues/973', details: { description: 'Foreign content' } } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('.issue-row').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('.issue-detail').text()).toContain(copy.unavailableDetails)
+  expect(wrapper.get('.issue-detail').text()).not.toContain('Foreign content')
+})
+
+it('cancels background detail progress when the issue is dismissed', async () => {
+  let finish!: (value: { status: 'ok'; data: typeof issue }) => void
+  ipc.getProviderIssue.mockReturnValue(new Promise(resolve => { finish = resolve }))
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('.issue-row').trigger('click')
+  await flushPromises()
+  expect(useBackgroundTasksStore().tasks.filter(task => task.subject === copy.details)).toHaveLength(1)
+  expect(wrapper.get('.issue-detail').text()).not.toContain(copy.noDescription)
+  await wrapper.get(`button[aria-label="${copy.dismissDetails}"]`).trigger('click')
+  await flushPromises()
+  expect(useBackgroundTasksStore().tasks.filter(task => task.subject === copy.details)).toHaveLength(0)
+  finish({ status: 'ok', data: issue })
+  await flushPromises()
+  expect(wrapper.find('.issue-detail').exists()).toBe(false)
 })
 
 it('puts a custom unresolved tracker state in the In progress filter', async () => {

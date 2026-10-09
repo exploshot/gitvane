@@ -637,6 +637,7 @@ export class Ci {
   private rawGeneratedTypes(source: Directory, cargoJobs: number): Container {
     return this.rustToolchainContainer(source, cargoJobs, CARGO_GENERATED_TYPES_VOLUME)
       .withExec([...CARGO_SNAPSHOT, 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--features', 'generate-types', '--bin', 'generate_types'])
+      .withExec(['python3', 'tools/ci/ipc_bindings_freshness.py', 'stamp'])
   }
 
   private checkedGeneratedTypes(source: Directory, cargoJobs: number): Container {
@@ -993,6 +994,17 @@ export class Ci {
 
   @func()
   async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    const apparmor = this.withLaneRunId(
+      dag.container()
+        .from('ubuntu:24.04')
+        .withExec(['apt-get', 'update'])
+        .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'apparmor'])
+        .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: CI_TEST_SOURCE }))
+        .withWorkdir('/src')
+        .withExec(['apparmor_parser', '-Q', '-K', 'src-tauri/linux/apparmor/gitvane']),
+      runId,
+    )
+    await apparmor.sync()
     let probe = dag.directory()
     for (const path of SOURCE_FILTER_PATHS) {
       probe = probe.withNewFile(path, 'NGG-118 intentionally invalid probe content\n')

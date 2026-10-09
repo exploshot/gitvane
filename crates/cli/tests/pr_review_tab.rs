@@ -284,6 +284,8 @@ async fn review_tab_selected_resolution_refuses_to_move_an_unadmitted_provider_l
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     })
     .await
     .expect("pull request");

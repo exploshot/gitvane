@@ -30,6 +30,24 @@ fn provider_issue_contract_preserves_intake_fields() {
 }
 
 #[test]
+fn provider_issue_details_round_trip_comments_and_identity() {
+    let wire = serde_json::json!({"number":17,"id":"17","title":"Review","author":"alice",
+        "state":"open","assignee":null,"assignees":[],"labels":[],"source":"gitHub",
+        "webUrl":"https://github.com/acme/repo/issues/17","updatedAtMillis":null,
+        "description":"Details","commentCount":1,
+        "details":{"description":"Details","comments":[{"body":"Comment","author":"bob","createdAtMillis":1791365400000_i64}],
+        "customFields":null,"linkedIssues":[],"linkedPullRequests":[{"source":"gitHub","id":"https://github.com/acme/repo/pull/18","title":"Fix","relationship":"cross-referenced","webUrl":"https://github.com/acme/repo/pull/18"}]}});
+    let issue: ProviderIssue = serde_json::from_value(wire.clone()).unwrap();
+    let details = issue.details.as_ref().unwrap();
+    assert_eq!(details.comments.as_ref().unwrap().len(), 1);
+    assert_eq!(
+        details.linked_pull_requests.as_ref().unwrap()[0].source,
+        shared_types::IssueSource::GitHub
+    );
+    assert_eq!(serde_json::to_value(issue).unwrap(), wire);
+}
+
+#[test]
 fn provider_connection_request_rejects_unknown_secret_fields() {
     let value = serde_json::json!({"kind":"gitHub","deployment":"cloud","apiOrigin":"https://api.github.com","webOrigin":"https://github.com", "token":"fixture-token", "tokenKind":"personalAccess","proxy":null,"trustedRootPem":null});
     let parsed: ProviderConnectRequest = serde_json::from_value(value.clone()).unwrap();

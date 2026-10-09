@@ -1,10 +1,18 @@
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { superviseChild } from './supervised-child.mjs';
+import { repositoryDirectory } from './runtime.mjs';
 
 const initPid = 1;
 const parentCheckMs = 250;
 const defaultTauriCommand = /(?:^|\/)tauri(?:\.js)?\s+dev(?:\s|$)/;
+
+export function ensureBindingsFresh() {
+  execFileSync('python3', ['tools/ci/ipc_bindings_freshness.py', 'check'], {
+    cwd: repositoryDirectory,
+    stdio: 'inherit',
+  });
+}
 
 function processDetails(pid) {
   const output = execFileSync('ps', ['-p', String(pid), '-o', 'ppid=', '-o', 'command='], {
@@ -39,7 +47,9 @@ export async function runViteDev({
   command = 'pnpm',
   args = ['exec', 'vite'],
   matchesTauriCommand,
+  checkBindings = ensureBindingsFresh,
 } = {}) {
+  checkBindings();
   const watchedPid = findTauriAncestor(process.ppid, { matchesTauriCommand });
   const launch = superviseChild(command, args, {
     stdio: 'inherit',

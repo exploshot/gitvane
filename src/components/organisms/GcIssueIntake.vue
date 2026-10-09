@@ -23,7 +23,7 @@ import {
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { ISSUE_OPEN_IN_PROVIDER_SHORTCUT, ISSUE_START_WORK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
-import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_RELATION_SOURCE_IDS, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
@@ -31,12 +31,15 @@ import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { commands } from '@/types/generated/bindings'
-import type { ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview, TrackerIssueListFailure } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
+import type { IssueSource, ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview, TrackerIssueListFailure } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
 type State = { kind: 'loading' } | Exclude<RepositoryProviderLink, { kind: 'connected' }> | { kind: 'ready' }
 type Navigation = 'initial' | 'refresh' | 'sync' | 'state' | 'next' | 'previous'
+type VisibleIssue = { kind: 'provider'; key: string; issue: ProviderIssue; source: typeof ISSUE_SOURCE_IDS.github | typeof ISSUE_SOURCE_IDS.gitlab }
+  | { kind: 'tracker'; key: string; issue: TrackerIssuePreview; source: typeof ISSUE_SOURCE_IDS.youtrack }
+type DetailState = { kind: 'idle' } | { kind: 'loading' } | { kind: 'ready'; issue: VisibleIssue } | { kind: 'unavailable' }
 const state = ref<State>({ kind: 'loading' })
 const issues = ref<ProviderIssue[]>([])
 const trackerIssues = ref<TrackerIssuePreview[]>([])
@@ -59,6 +62,10 @@ const issueState = ref<typeof ISSUE_STATE_IDS[keyof typeof ISSUE_STATE_IDS]>(ISS
 const sort = ref<typeof ISSUE_SORT_IDS[keyof typeof ISSUE_SORT_IDS]>(ISSUE_SORT_IDS.updated)
 const search = ref('')
 const selectedKey = ref<string | null>(null)
+let detailRequest = 0
+const detailState = ref<DetailState>({ kind: 'idle' })
+type TrackerDetail = { kind: 'idle' } | { kind: 'loading' } | { kind: 'ready'; issue: TrackerIssuePreview } | { kind: 'unavailable'; reason: string }
+const trackerDetail = ref<TrackerDetail>({ kind: 'idle' })
 const menuKey = ref<string | null>(null)
 const listElement = ref<HTMLElement | null>(null)
 const lastSyncedAt = ref<number | null>(null)
@@ -78,8 +85,6 @@ const visibleProvider = computed(() => source.value !== ISSUE_SOURCE_IDS.youtrac
 const visibleTracker = computed(() => source.value === ISSUE_SOURCE_IDS.all || source.value === ISSUE_SOURCE_IDS.youtrack
   ? (filter.value === ISSUE_FILTER_IDS.mentioned ? allTrackerIssues.value : trackerIssues.value)
     .filter(issue => filter.value !== ISSUE_FILTER_IDS.mentioned || mentioned.value.has(issue.issueId)) : [])
-type VisibleIssue = { kind: 'provider'; key: string; issue: ProviderIssue; source: typeof ISSUE_SOURCE_IDS.github | typeof ISSUE_SOURCE_IDS.gitlab }
-  | { kind: 'tracker'; key: string; issue: TrackerIssuePreview; source: typeof ISSUE_SOURCE_IDS.youtrack }
 const visibleIssues = computed<VisibleIssue[]>(() => [
   ...visibleProvider.value.map(issue => ({ kind: 'provider' as const, key: `${providerSource.value}:${issue.number}`, issue, source: providerSource.value })),
   ...visibleTracker.value.map(issue => ({ kind: 'tracker' as const, key: `${issue.connectionId}:${issue.issueId}`, issue, source: ISSUE_SOURCE_IDS.youtrack })),
@@ -102,28 +107,32 @@ const displayIssues = computed(() => visibleIssues.value.filter(entry => {
   if (sort.value === ISSUE_SORT_IDS.id) return entryId(left).localeCompare(entryId(right))
   return (entryTime(right) ?? 0) - (entryTime(left) ?? 0) || entryId(right).localeCompare(entryId(left))
 }))
-const selected = computed(() => displayIssues.value.find(entry => entry.key === selectedKey.value) ?? null)
-type IssueCommentState = { kind: 'empty' } | { kind: 'unavailable'; reason: string; count: number | null }
-function commentState(count: number | null): IssueCommentState {
-  return count === 0 ? { kind: 'empty' } : { kind: 'unavailable', reason: copy.commentsUnsupported, count }
-}
-type TrackerDetail = { kind: 'loading' } | { kind: 'ready'; issue: TrackerIssuePreview } | { kind: 'unavailable'; reason: string }
-const trackerDetail = ref<TrackerDetail>({ kind: 'loading' })
-const selectedComments = computed(() => {
-  if (selected.value?.kind === 'provider') return commentState(selected.value.issue.commentCount)
-  return trackerDetail.value.kind === 'ready' ? commentState(trackerDetail.value.issue.commentCount) : null
+const selectedRow = computed(() => displayIssues.value.find(entry => entry.key === selectedKey.value) ?? null)
+const selected = computed(() => {
+  const row = selectedRow.value
+  if (row === null) return null
+  if (row.kind === 'tracker') return trackerDetail.value.kind === 'ready' ? { ...row, issue: trackerDetail.value.issue } : row
+  const detail = detailState.value
+  return detail.kind === 'ready' && detail.issue.kind === 'provider' && detail.issue.key === row.key ? detail.issue : row
 })
-let detailRequest = 0
+const detailLoading = computed(() => selectedRow.value?.kind === 'tracker' ? trackerDetail.value.kind === 'loading' : detailState.value.kind === 'loading')
+const detailUnavailable = computed(() => selectedRow.value?.kind === 'tracker' ? trackerDetail.value.kind === 'unavailable' : detailState.value.kind === 'unavailable')
+watch(selectedKey, key => {
+  if (key !== null) return
+  detailRequest += 1
+  detailState.value = { kind: 'idle' }
+  trackerDetail.value = { kind: 'idle' }
+})
 async function loadTrackerDetail(): Promise<void> {
-  const entry = selected.value
+  const entry = selectedRow.value
+  if (entry?.kind !== 'tracker') return
   const path = props.repoPath
   const request = ++detailRequest
   trackerDetail.value = { kind: 'loading' }
-  if (entry?.kind !== 'tracker') return
   if (path === null) { trackerDetail.value = { kind: 'unavailable', reason: copy.unavailable }; return }
   try {
     const result = await commands.getIssueTrackerPreview(path, entry.issue.connectionId, entry.issue.issueId)
-    if (request !== detailRequest || path !== props.repoPath || selected.value?.key !== entry.key) return
+    if (request !== detailRequest || path !== props.repoPath || selectedRow.value?.key !== entry.key) return
     if (result.status === 'error') {
       if (isUnavailableRepositoryError(result.error)) { unavailableRepository(); return }
       trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
@@ -137,17 +146,13 @@ async function loadTrackerDetail(): Promise<void> {
     else trackerDetail.value = { kind: 'unavailable', reason: outcome.kind === 'notFound' ? copy.issueNotFound
       : outcome.kind === 'signInRequired' ? copy.signInRequired : trackerFailureDetail(outcome.reason) }
   } catch (error) {
-    if (request === detailRequest && path === props.repoPath && selected.value?.key === entry.key) {
+    if (request === detailRequest && path === props.repoPath && selectedRow.value?.key === entry.key) {
       if (isUnavailableRepositoryError(error)) { unavailableRepository(); return }
       trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
     }
   }
 }
-watch([selectedKey, () => props.repoPath, () => selected.value?.issue], () => { void loadTrackerDetail() }, { flush: 'sync' })
-useBackgroundStatusTask({ kind: 'component-progress', active: () => selected.value?.kind === 'tracker' && trackerDetail.value.kind === 'loading',
-  repoPath: () => props.repoPath, subject: () => copy.detailLoading,
-  identityKey: () => JSON.stringify([props.repoPath, selectedKey.value, detailRequest]),
-  failure: () => selected.value?.kind === 'tracker' && trackerDetail.value.kind === 'unavailable' ? trackerDetail.value.reason : null })
+watch([selectedKey, () => props.repoPath, () => selectedRow.value?.issue], () => { void loadTrackerDetail() }, { flush: 'sync' })
 const syncedLabel = computed(() => {
   if (lastSyncedAt.value === null) return copy.notSynced
   const age = relativeShort(Math.floor(lastSyncedAt.value / ISSUE_TIME_UNIT_MS), now.value)
@@ -179,6 +184,10 @@ let syncTimer: ReturnType<typeof setTimeout> | undefined
 let nextSyncAt = 0
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => copy.linkLoading })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => detailLoading.value,
+  repoPath: () => props.repoPath, subject: () => selectedRow.value?.kind === 'tracker' ? copy.detailLoading : copy.details,
+  identityKey: () => JSON.stringify([props.repoPath, selectedKey.value, detailRequest]),
+  failure: () => selectedRow.value?.kind === 'tracker' && trackerDetail.value.kind === 'unavailable' ? trackerDetail.value.reason : null })
 
 function clearSyncTimer(): void { if (syncTimer !== undefined) clearTimeout(syncTimer); syncTimer = undefined }
 function scheduleSync(): void {
@@ -215,6 +224,7 @@ function unavailableRepository(): void {
   }
   generation += 1
   providerRequest += 1
+  detailRequest += 1
   trackerRequest += 1
   mentionRequest += 1
   issueLookupRequest += 1
@@ -244,6 +254,7 @@ function unavailableRepository(): void {
   loadError.value = null
   trackerError.value = null
   selectedKey.value = null
+  detailState.value = { kind: 'idle' }
   menuKey.value = null
   state.value = { kind: 'notLinked', reason: 'unavailable' }
 }
@@ -792,7 +803,37 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', onFocus)
 })
 
-function selectEntry(entry: VisibleIssue): void { selectedKey.value = entry.key; menuKey.value = null }
+function selectEntry(entry: VisibleIssue): void {
+  selectedKey.value = entry.key
+  menuKey.value = null
+  if (entry.kind === 'tracker') return
+  const request = ++detailRequest
+  detailState.value = { kind: 'loading' }
+  void (async () => {
+    try {
+      const target = repository
+      if (target === null) { detailState.value = { kind: 'unavailable' }; return }
+      const result = await useProvidersStore().getIssue(target, entry.issue.number)
+      if (request !== detailRequest || selectedKey.value !== entry.key) return
+      if (result.status === 'error') {
+        if (isUnavailableRepositoryError(result.error)) { unavailableRepository(); return }
+        detailState.value = { kind: 'unavailable' }
+        return
+      }
+      if (result.data.number !== entry.issue.number
+        || result.data.source !== entry.issue.source || result.data.webUrl !== entry.issue.webUrl) {
+        detailState.value = { kind: 'unavailable' }
+        return
+      }
+      detailState.value = { kind: 'ready', issue: { ...entry, issue: result.data } }
+    } catch (error) {
+      if (request === detailRequest && selectedKey.value === entry.key) {
+        if (isUnavailableRepositoryError(error)) { unavailableRepository(); return }
+        detailState.value = { kind: 'unavailable' }
+      }
+    }
+  })()
+}
 function onRowClick(event: MouseEvent, entry: VisibleIssue): void {
   selectEntry(entry)
   if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
@@ -821,6 +862,9 @@ function entryInitials(entry: VisibleIssue): string {
 function entryStateLabel(entry: VisibleIssue): string {
   return entry.kind === 'tracker' ? entry.issue.state?.name ?? (entry.issue.resolvedAtMillis === null ? copy.allOpen : copy.closed)
     : entry.issue.state
+}
+function sourceLabel(source: IssueSource): string {
+  return source === ISSUE_RELATION_SOURCE_IDS.github ? copy.github : source === ISSUE_RELATION_SOURCE_IDS.gitlab ? copy.gitlab : copy.youtrack
 }
 function linkedBranches(entry: VisibleIssue): string[] {
   const id = entryId(entry)
@@ -962,31 +1006,25 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
         </div>
         <aside v-if="selected" class="issue-detail" :aria-label="copy.details">
           <header class="issue-detail-header">
-            <div class="min-w-0 flex-1"><span class="text-gc-11 text-ac2">{{ entryId(selected) }}</span><h2 class="text-gc-15 font-semibold">{{ entryTitle(selected) }}</h2></div>
+            <div class="min-w-0 flex-1"><span class="text-gc-11 text-ac2">{{ entryId(selected) }}</span><h2 class="text-gc-15 font-semibold">{{ detailUnavailable ? copy.unavailableDetails : entryTitle(selected) }}</h2></div>
             <button type="button" :aria-label="copy.dismissDetails" @click="selectedKey = null"><GcIcon name="x" size="utility" /></button>
           </header>
-          <div class="issue-detail-body">
+          <div v-if="detailUnavailable" class="issue-detail-body" :role="selected.kind === 'tracker' ? 'alert' : 'status'">
+            <p>{{ selected.kind === 'tracker' && trackerDetail.kind === 'unavailable' ? `${copy.detailUnavailable} · ${trackerDetail.reason}` : copy.unavailableDetails }}</p>
+            <button type="button" @click="selected.kind === 'tracker' ? loadTrackerDetail() : selectEntry(selected)">{{ copy.retryDetail }}</button>
+          </div>
+          <div v-else class="issue-detail-body">
             <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
-            <div v-if="selected.kind === 'tracker' && trackerDetail.kind === 'unavailable'" role="alert" class="space-y-gc-8">
-              <p>{{ copy.detailUnavailable }} · {{ trackerDetail.reason }}</p>
-              <button type="button" class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev" @click="loadTrackerDetail">{{ copy.retryDetail }}</button>
-            </div>
-            <template v-if="selected.kind === 'provider' || trackerDetail.kind === 'ready'">
-              <GcIssueFields v-if="selected.kind === 'provider'" :issue="selected.issue" />
-              <GcIssueFields v-if="selected.kind === 'tracker' && trackerDetail.kind === 'ready'" :issue="trackerDetail.issue" />
-              <section><h3>{{ copy.description }}</h3>
-                <div v-if="selected.kind === 'tracker' && trackerDetail.kind === 'ready' && trackerDetail.issue.descriptionExcerpt" data-issue-description v-html="renderSafeMarkdown(trackerDetail.issue.descriptionExcerpt)" />
-                <div v-else-if="selected.kind === 'provider' && selected.issue.description" data-issue-description v-html="renderSafeMarkdown(selected.issue.description)" />
-                <p v-else>{{ copy.noDescription }}</p>
-                <p v-if="selected.kind === 'tracker' && trackerDetail.kind === 'ready' && trackerDetail.issue.descriptionExcerpt" class="text-gc-10 text-tx3">{{ copy.descriptionExcerpt }}</p>
-              </section>
-              <section v-if="selectedComments"><h3>{{ copy.comments }}</h3>
-                <p v-if="selectedComments.kind === 'empty'">{{ copy.noComments }}</p>
-                <p v-else><span v-if="selectedComments.count !== null">{{ selectedComments.count }} · </span>{{ copy.commentsUnavailable }} · {{ selectedComments.reason }}</p>
-              </section>
-            </template>
+            <GcIssueFields v-if="!detailLoading" :issue="selected.issue" />
+            <section v-if="!detailLoading"><h3>{{ copy.description }}</h3><div v-if="selected.issue.details?.description" data-issue-description v-html="renderSafeMarkdown(selected.issue.details.description)" /><div v-else-if="selected.kind === 'tracker' && selected.issue.descriptionExcerpt" data-issue-description v-html="renderSafeMarkdown(selected.issue.descriptionExcerpt)" /><div v-else-if="selected.kind === 'provider' && selected.issue.description" data-issue-description v-html="renderSafeMarkdown(selected.issue.description)" /><p v-else>{{ copy.noDescription }}</p><p v-if="selected.kind === 'tracker' && !selected.issue.details?.description && selected.issue.descriptionExcerpt">{{ copy.descriptionExcerpt }}</p></section>
+            <section v-if="!detailLoading"><h3>{{ copy.comments }}</h3>
+              <ul v-if="selected.issue.details?.comments?.length" class="space-y-gc-8"><li v-for="(comment, index) in selected.issue.details?.comments ?? []" :key="index"><strong>{{ comment.author ?? copy.unknownAuthor }}</strong> · {{ relativeShort(Math.floor(comment.createdAtMillis / ISSUE_TIME_UNIT_MS), now) }}<div v-html="renderSafeMarkdown(comment.body)" /></li></ul>
+              <p v-else>{{ selected.issue.details?.comments ? copy.noComments : selected.issue.commentCount === 0 ? copy.noComments : copy.commentsUnsupported }}</p>
+            </section>
+            <section v-if="!detailLoading"><h3>{{ copy.customFields }}</h3><dl v-if="selected.issue.details?.customFields?.length"><div v-for="field in selected.issue.details?.customFields ?? []" :key="field.name"><dt>{{ field.name }}</dt><dd>{{ field.values.join(', ') }}</dd></div></dl><p v-else>{{ selected.issue.details?.customFields ? copy.noCustomFields : copy.unsupportedCustomFields }}</p></section>
             <section><h3>{{ copy.branches }}</h3><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><p v-else>{{ copy.noBranches }}</p></section>
-            <section><h3>{{ copy.linkedPullRequests }}</h3><ul v-if="linkedPullRequests(selected).length"><li v-for="pullRequest in linkedPullRequests(selected)" :key="pullRequest.key">{{ pullRequest.label }}</li></ul><p v-else>{{ copy.noLinkedPullRequests }}</p></section>
+            <section v-if="!detailLoading"><h3>{{ copy.linkedPullRequests }}</h3><ul v-if="selected.issue.details?.linkedPullRequests?.length || linkedPullRequests(selected).length"><li v-for="link in selected.issue.details?.linkedPullRequests ?? []" :key="`${link.source}:${link.id}`">{{ sourceLabel(link.source) }} · {{ link.id }} · {{ link.title }}</li><li v-for="pullRequest in linkedPullRequests(selected)" :key="pullRequest.key">{{ pullRequest.label }}</li></ul><p v-else>{{ selected.issue.details?.linkedPullRequests ? copy.noLinkedPullRequests : copy.unsupportedLinkedPullRequests }}</p></section>
+            <section v-if="!detailLoading"><h3>{{ copy.linkedIssues }}</h3><ul v-if="selected.issue.details?.linkedIssues?.length"><li v-for="link in selected.issue.details?.linkedIssues ?? []" :key="`${link.source}:${link.id}`">{{ sourceLabel(link.source) }} · {{ link.relationship }} · {{ link.id }} {{ link.title }}</li></ul><p v-else>{{ selected.issue.details?.linkedIssues ? copy.noLinkedIssues : copy.unsupportedLinkedIssues }}</p></section>
             <div class="issue-detail-actions"><button type="button" :disabled="starting" @click="startEntry(selected)">{{ copy.startWork }}</button><button type="button" :disabled="opening" @click="openEntry(selected)">{{ copy.open }}</button></div>
           </div>
         </aside>

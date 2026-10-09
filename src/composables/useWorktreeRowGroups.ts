@@ -6,7 +6,7 @@ import { INDEX_RECOVERY_MS } from '@/composables/useIndexedHistory'
 import type { WorktreeRowGroup } from '@/composables/useIndexedRowMapping'
 import { GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import { INDEX_COPY, INDEX_RETRY_MULTIPLIER, WIP_POSITION_CONCURRENCY, WIP_POSITION_MAX_ATTEMPTS } from '@/constants/indexedHistory'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { CommitNode } from '@/types/generated/bindings'
 
 export function useWorktreeRowGroups(

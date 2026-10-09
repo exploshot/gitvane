@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { emitRepositoryPalette, openRepositorySurface, repositoryActionUnavailability, RepositorySurfaceFailure } from '@/composables/repositoryPaletteEvents'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
 import { NAVIGATION_HISTORY_LIMIT } from '@/constants/shell'
@@ -14,6 +15,8 @@ export interface NavigationEntry {
   view: ShellView
   surface: RepositorySurface
 }
+
+export type RepositoryPaletteAction = 'fetch' | 'pull' | 'push' | 'branch'
 
 interface ShellTabState {
   repositorySurface: RepositorySurface
@@ -74,9 +77,33 @@ export const useShellStore = defineStore('shell', {
     },
   },
   actions: {
+    async openStashSave(): Promise<boolean> {
+      if (repositoryActionUnavailability(this, 'stash') !== null) return false
+      try { await openRepositorySurface(this, 'stash', DEFAULT_REPOSITORY_SURFACE) }
+      catch (reason) {
+        if (reason instanceof RepositorySurfaceFailure) return false
+        throw reason
+      }
+      if (repositoryActionUnavailability(this, 'stash') !== null) return false
+      emitRepositoryPalette(this, 'stash')
+      return true
+    },
+    async requestRepositoryAction(kind: RepositoryPaletteAction): Promise<boolean> {
+      if (repositoryActionUnavailability(this, kind) !== null) return false
+      try { await openRepositorySurface(this, kind, this.repositorySurface) }
+      catch (reason) {
+        if (reason instanceof RepositorySurfaceFailure) return false
+        throw reason
+      }
+      if (repositoryActionUnavailability(this, kind) !== null) return false
+      emitRepositoryPalette(this, kind)
+      return true
+    },
     setRepositorySurface(tabId: TabId, surface: RepositorySurface): boolean {
       if (this.activeTabId === tabId) {
-        if (this.repositorySurface !== surface) this.navigationRevision += 1
+        if (this.repositorySurface !== surface) {
+          this.navigationRevision += 1
+        }
         this.repositorySurface = surface
         return true
       }

@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { toIpcError } from '@/utils/ipcError'
 import { applyCloneUpdate, buildCloneRequest, TERMINAL_STATUSES } from '@/stores/cloneShared'
 import { LOCAL_CLONE_COPY } from '@/constants/localClone'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { CloneProgressJob } from '@/stores/remoteClone'
 import type { IpcError, LocalCloneProgressEvent } from '@/types/generated/bindings'
 

@@ -4,6 +4,7 @@ import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { GRAPH_HOVER_DELAY_MS } from '@/constants/graphWorkspace'
+import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { COMMIT_HOVER } from '@/constants/commitHover'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
@@ -122,6 +123,19 @@ function expectCoverage(wrapper: ReturnType<typeof mountList>, top: number, heig
 }
 
 describe('GcCommitGraphList', () => {
+  it('marks every selected commit as pressed when more than two commits are selected', async () => {
+    const commits = [makeCommit(0), makeCommit(1), makeCommit(2)]
+    const wrapper = mountList(commits)
+    await wrapper.setProps({ selectedSha: commits[0]!.sha, selectionShas: new Set(commits.map(commit => commit.sha)) })
+    const rows = wrapper.findAllComponents(GcCommitGraphRow)
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.map(row => row.props('commit').sha)).toEqual(commits.map(commit => commit.sha))
+    for (const row of rows) {
+      expect(row.props('selected')).toBe(true)
+      expect(row.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`).attributes('aria-pressed')).toBe('true')
+    }
+  })
+
   it('keeps searching older pages and only reports no matches after the snapshot is complete', async () => {
     const first = [makeCommit(0)]
     const wrapper = mountList(first)

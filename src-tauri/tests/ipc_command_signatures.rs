@@ -1,4 +1,8 @@
-const EXPECTED_COMMAND_COUNT: usize = 333;
+mod ipc_registration {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/ipc_registration.rs"));
+}
+
+const MINIMUM_COMMAND_POPULATION: usize = 300;
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;
@@ -11,9 +15,11 @@ const REVIEW_NODE_EXPANSION_SIGNATURES: [&str; EXPECTED_REVIEW_NODE_EXPANSION_SI
 
 #[test]
 fn list_bus_inbox_fixture_uses_conversation_page() {
+    let registered = ipc_registration::registered_source_commands();
+    assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
     let signatures: Vec<&str> =
         include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
-    assert_eq!(signatures.len(), EXPECTED_COMMAND_COUNT);
+    assert_eq!(signatures.len(), registered.len());
     let inbox: Vec<&str> =
         signatures.into_iter().filter(|line| line.starts_with("async listBusInbox(")).collect();
     assert_eq!(inbox.len(), EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT);
@@ -38,8 +44,10 @@ fn unused_ipc_regression_is_in_the_integration_target() {
 
 #[test]
 fn registered_command_signatures_match_the_specta_export() {
+    let registered = ipc_registration::registered_source_commands();
+    assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
     let expected: Vec<&str> = include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
-    assert_eq!(expected.len(), EXPECTED_COMMAND_COUNT);
+    assert_eq!(expected.len(), registered.len());
     let expansion_signatures: Vec<&str> =
         expected.iter().copied().filter(|line| line.contains("ReviewNode")).collect();
     assert_eq!(expansion_signatures.len(), EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT);
@@ -50,9 +58,32 @@ fn registered_command_signatures_match_the_specta_export() {
         .expect("registered command export");
     let actual: Vec<&str> =
         exported.lines().filter(|line| line.starts_with(COMMAND_SIGNATURE_PREFIX)).collect();
-    assert_eq!(actual.len(), EXPECTED_COMMAND_COUNT);
+    assert_eq!(actual.len(), registered.len());
 
     for (index, (expected, actual)) in expected.iter().zip(&actual).enumerate() {
         assert_eq!(actual, expected, "registered command signature {index}");
+    }
+}
+
+#[test]
+fn registered_command_parser_accepts_paths_and_rejects_invalid_populations() {
+    let source =
+        "fn fixture() { let _ = tauri_specta::collect_commands![::ipc::r#type, nested::second,]; }";
+    assert_eq!(
+        ipc_registration::registered_commands(source),
+        vec!["type".to_owned(), "second".to_owned()]
+    );
+
+    let invalid = [
+        "fn fixture() { let _ = tauri_specta::collect_commands![]; }",
+        "fn fixture() { let _ = tauri_specta::collect_commands![one::same, two::same]; }",
+        "fn fixture() { let _ = tauri_specta::collect_commands![one::r#same, two::same]; }",
+        "fn fixture() { let _ = tauri_specta::collect_commands![one::first; }",
+    ];
+    assert!(invalid.len() >= 3);
+    for source in invalid {
+        assert!(
+            std::panic::catch_unwind(|| ipc_registration::registered_commands(source)).is_err()
+        );
     }
 }

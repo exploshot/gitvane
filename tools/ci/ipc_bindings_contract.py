@@ -16,7 +16,7 @@ COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
 COMMAND_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
 TICKET_PATTERN = re.compile(r"NGG-[1-9][0-9]*")
 INVOKE_PATTERN = re.compile(rb'TAURI_INVOKE\("([a-z][a-z0-9_]*)"')
-RUST_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+RUST_IDENTIFIER = re.compile(r"(?:r#)?[A-Za-z_][A-Za-z0-9_]*")
 RUST_RAW_STRING = re.compile(r'(?:br|rb|r)(#*)"')
 RUST_CHAR = re.compile(r"'(?:\\.|[^'\\\n])'")
 MANIFEST_FIELDS = {
@@ -114,6 +114,10 @@ def registered_commands(source: str) -> list[str]:
     commands = []
     index = 0
     while index < len(body):
+        if body[index:index + 1] == ["::"]:
+            index += 1
+        if index >= len(body):
+            raise ContractError("invalid collect_commands path segment")
         if RUST_IDENTIFIER.fullmatch(body[index]) is None:
             raise ContractError(f"invalid collect_commands entry: {body[index]}")
         path = [body[index]]
@@ -124,7 +128,7 @@ def registered_commands(source: str) -> list[str]:
                 raise ContractError("invalid collect_commands path segment")
             path.append(body[index])
             index += 1
-        commands.append(path[-1])
+        commands.append(path[-1].removeprefix("r#"))
         if index < len(body) and body[index] != ",":
             raise ContractError("collect_commands entries must be comma-separated")
         if index < len(body):

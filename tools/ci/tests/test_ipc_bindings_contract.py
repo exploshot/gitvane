@@ -46,11 +46,23 @@ const IGNORED: &str = "tauri_specta::collect_commands![fake::command]";
 tauri_specta::collect_commands![
     ipc::nested::first,
     /* outer /* nested */ comment */ second::third,
+    ::absolute::r#type,
+    nested::r#match,
 ]
 '''
         self.assertEqual(
-            contract_module().registered_commands(source), ["first", "third"]
+            contract_module().registered_commands(source),
+            ["first", "third", "type", "match"],
         )
+
+    def test_registered_command_parser_detects_raw_identifier_duplicates(self):
+        source = "tauri_specta::collect_commands![one::r#shared, two::shared,]"
+        with self.assertRaisesRegex(Exception, "duplicate commands"):
+            contract_module().registered_commands(source)
+
+    def test_registered_command_parser_refuses_incomplete_absolute_path(self):
+        with self.assertRaisesRegex(Exception, "invalid collect_commands path segment"):
+            contract_module().registered_commands("tauri_specta::collect_commands![::]")
 
     def test_registered_command_parser_refuses_empty_macro(self):
         with self.assertRaisesRegex(Exception, "no commands"):

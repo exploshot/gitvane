@@ -203,26 +203,17 @@ pub fn activity_read_failure(
     failure: Failure,
     fallback: ActivityUnavailableReason,
 ) -> Result<Output, Failure> {
-    match &failure {
-        Failure::Local(Error::Repo { operation: RESULT_MISMATCH_OPERATION, .. }) => Err(failure),
-        Failure::Local(Error::Repo { path: Some(_), .. })
-        | Failure::Local(Error::RepositoryNotFound { .. })
-        | Failure::Local(Error::RepositoryPathUnavailable { .. }) => {
-            unavailable_activity(ActivityUnavailableReason::Repository)
+    match failure.code() {
+        "repository_not_found"
+        | "repository_path_unavailable"
+        | "transport_repository_not_found"
+        | "remote_peer_closed"
+        | "remote_transport"
+        | "remote_connect" => unavailable_activity(ActivityUnavailableReason::Repository),
+        _ if failure.class() == shared_errors::ErrorClass::Unavailable => {
+            unavailable_activity(fallback)
         }
-        Failure::Remote { class: shared_errors::ErrorClass::Transport, .. }
-        | Failure::Host { class: shared_errors::ErrorClass::Transport, .. } => {
-            unavailable_activity(ActivityUnavailableReason::Repository)
-        }
-        _ => match failure.code() {
-            "repository_not_found"
-            | "repository_path_unavailable"
-            | "transport_repository_not_found"
-            | "remote_peer_closed"
-            | "remote_transport"
-            | "remote_connect" => unavailable_activity(ActivityUnavailableReason::Repository),
-            _ => unavailable_activity(fallback),
-        },
+        _ => Err(failure),
     }
 }
 

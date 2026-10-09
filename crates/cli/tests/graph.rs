@@ -2,7 +2,9 @@ use crate::common;
 
 use clap::Parser;
 use common::{AUTHOR, EMAIL, assert_failure, gv_in, json_in};
-use gitvane_cli::commands::insights::{activity_read_failure, wait_for_activity};
+use gitvane_cli::commands::insights::{
+    GroupBy, activity, activity_read_failure, wait_for_activity,
+};
 use gitvane_cli::reply::EXIT_UNAVAILABLE;
 use gitvane_cli::target::Local;
 use gitvane_cli::{Cli, Command, GlobalArgs, Target};
@@ -31,8 +33,8 @@ const INDEX_FAILURE: &str = "index progress callback failed";
 const MERGE_GRAPH_COMMIT_COUNT: usize = 5;
 const SOLO_GRAPH_COMMIT_COUNT: usize = 3;
 
-#[test]
-fn insights_activity_json_matches_the_indexed_repository_projection() {
+#[tokio::test]
+async fn insights_activity_json_matches_the_indexed_repository_projection() {
     let fixture = common::repository();
     let parsed =
         Cli::try_parse_from(["gv", "insights", "activity", "--group-by", "month", "--json"])
@@ -90,6 +92,12 @@ fn insights_activity_json_matches_the_indexed_repository_projection() {
         path: Some(Path::new("missing").to_path_buf()),
         detail: "repository disappeared".to_owned(),
     });
+    let history_failure = activity_read_failure(failure, ActivityUnavailableReason::HistoryIndex);
+    assert!(history_failure.is_err());
+
+    let failure = gitvane_cli::Failure::Local(shared_errors::Error::RepositoryPathUnavailable {
+        path: Path::new("missing").to_path_buf(),
+    });
     let history_failure = activity_read_failure(failure, ActivityUnavailableReason::HistoryIndex)
         .expect("typed unavailable activity");
     assert_eq!(history_failure.result["reason"], "repository");
@@ -106,6 +114,19 @@ fn insights_activity_json_matches_the_indexed_repository_projection() {
     });
     let result = activity_read_failure(failure, ActivityUnavailableReason::Cache);
     assert!(result.is_err());
+
+    let fixture = common::repository();
+    let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
+    let target = Target::open(&global).await.expect("open repository");
+    let moved = fixture.temp.path().join("moved-repository");
+    std::fs::rename(&fixture.path, &moved).expect("move repository after opening");
+
+    let output = activity(None, None, GroupBy::Week, &target).await.expect("typed unavailable");
+    assert_eq!(output.result["state"], "unavailable");
+    assert_eq!(output.result["reason"], "repository");
+
+    std::fs::rename(&moved, &fixture.path).expect("restore repository before closing");
+    target.close().await.expect("close repository");
 }
 
 #[tokio::test]

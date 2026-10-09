@@ -21,8 +21,12 @@ const REPOSITORY_SCOPE_IDENTITY_OPERATION: &str = "repository_scope_identity";
 
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
-const REPOSITORY_IDENTITY_OPERATION: &str = "repository_identity";
 const GIT_DIRECTORY: &str = ".git";
+
+fn canonicalize_repository_path(path: &Path) -> shared_errors::Result<PathBuf> {
+    path.canonicalize()
+        .map_err(|_| shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() })
+}
 
 pub fn repository_identity_from_directory(
     path: &Path,
@@ -984,11 +988,7 @@ impl RepositoryScope {
             }
             Err(error) => return Err(error),
         };
-        let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
-            operation: REPOSITORY_IDENTITY_OPERATION,
-            path: Some(path.to_path_buf()),
-            detail: error.to_string(),
-        })?;
+        let canonical = canonicalize_repository_path(path)?;
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
@@ -1073,12 +1073,7 @@ impl RepositoryScope {
         let text = admission.canonical.to_str().ok_or_else(|| {
             shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
         })?;
-        let current =
-            admission.local.canonicalize().map_err(|error| shared_errors::Error::Repo {
-                operation: REPOSITORY_IDENTITY_OPERATION,
-                path: Some(admission.local.clone()),
-                detail: error.to_string(),
-            })?;
+        let current = canonicalize_repository_path(&admission.local)?;
         let metadata = git_engine::repository_metadata(text).map_err(|error| match error {
             shared_errors::Error::Repo { .. } => {
                 shared_errors::Error::RepositoryPathUnavailable { path: admission.local.clone() }

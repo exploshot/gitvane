@@ -183,11 +183,11 @@ describe('GcDiffViewer', () => {
       const options = picker.findAll('option')
       expect(options.length).toBeGreaterThan(0)
       expect(options[0]!.text()).toBe(DIFF_COPY.chooseRef)
-      expect(options.slice(1).map(option => option.attributes('value'))).toEqual(refs.map(ref => ref.targetSha))
+      expect(options.slice(1).map(option => option.attributes('value'))).toEqual(refs.map(ref => ref.fullName))
       expect(options.slice(1).map(option => option.text())).toEqual(refs.map(ref => ref.fullName))
     }
-    await wrapper.get('[data-diff-ref-picker="oldSha"]').setValue(refs[0]!.targetSha)
-    await wrapper.get('[data-diff-ref-picker="newSha"]').setValue(refs[1]!.targetSha)
+    await wrapper.get('[data-diff-ref-picker="oldSha"]').setValue(refs[0]!.fullName)
+    await wrapper.get('[data-diff-ref-picker="newSha"]').setValue(refs[1]!.fullName)
     expect(store.diffTarget).toEqual({ kind: 'treeToTree', oldSha: refs[0]!.targetSha, newSha: refs[1]!.targetSha })
     const inputs = wrapper.findAll('input[required]')
     expect(inputs.length).toBeGreaterThan(0)
@@ -198,6 +198,39 @@ describe('GcDiffViewer', () => {
     expect((wrapper.get('[data-diff-ref-picker="oldSha"]').element as HTMLSelectElement).value).toBe('')
     expect(wrapper.get('label span').text()).toBe(DIFF_COPY.target)
     expect(wrapper.get('label').text().startsWith(`${DIFF_COPY.target} `)).toBe(false)
+  })
+
+  it('retains each chosen ref name when two refs point to the same commit', async () => {
+    const { store, wrapper } = mountViewer()
+    const sharedSha = 'a'.repeat(40)
+    const refs: BranchRef[] = [
+      { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: sharedSha, isHead: true, upstream: null, ahead: 0, behind: 0 },
+      { name: 'v1', fullName: 'refs/tags/v1', kind: 'tag', remoteName: null, targetSha: sharedSha, isHead: false, upstream: null, ahead: 0, behind: 0 },
+    ]
+    store.repoPath = '/repo'
+    store.branches = refs
+    store.setDiffTarget({ kind: 'treeToTree', oldSha: '', newSha: '' })
+    await nextTick()
+    const oldPicker = wrapper.get('[data-diff-ref-picker="oldSha"]')
+    const newPicker = wrapper.get('[data-diff-ref-picker="newSha"]')
+    const options = oldPicker.findAll('option')
+    expect(options.length).toBeGreaterThan(0)
+    expect(options.slice(1).map(option => option.attributes('value'))).toEqual(refs.map(ref => ref.fullName))
+    await oldPicker.setValue(refs[1]!.fullName)
+    await newPicker.setValue(refs[0]!.fullName)
+    expect(store.diffTarget).toEqual({ kind: 'treeToTree', oldSha: sharedSha, newSha: sharedSha })
+    expect((oldPicker.element as HTMLSelectElement).value).toBe(refs[1]!.fullName)
+    expect((newPicker.element as HTMLSelectElement).value).toBe(refs[0]!.fullName)
+
+    await wrapper.get('input[required]').setValue(sharedSha)
+    expect((oldPicker.element as HTMLSelectElement).value).toBe('')
+    expect((newPicker.element as HTMLSelectElement).value).toBe(refs[0]!.fullName)
+
+    store.repoPath = '/other-repo'
+    store.branches = refs
+    await nextTick()
+    expect(store.branches.length).toBeGreaterThan(0)
+    expect((newPicker.element as HTMLSelectElement).value).toBe('')
   })
 
   it('shows an unavailable state and no stale refs until a repository is open', async () => {

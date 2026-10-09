@@ -2,7 +2,7 @@
 import { isWorkingDiffTarget } from '@/composables/useDiffTarget'
 import { hunkControlLabel, hunkDiscardText, hunkStageText, stagingKey } from '@/constants/staging'
 import { storeToRefs } from 'pinia'
-import { computed } from 'vue'
+import { computed, reactive, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
@@ -24,6 +24,11 @@ defineProps<{ fixedTarget?: boolean }>()
 const store = useRepositoryStore()
 const { repoPath, branches, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingPending, stagingError, discardConfirmation } = storeToRefs(store)
 const availableRefs = computed(() => repoPath.value === null ? [] : branches.value)
+const selectedRefs = reactive({ oldSha: '', newSha: '' })
+watch([() => store.activeTabId, repoPath], () => {
+  selectedRefs.oldSha = ''
+  selectedRefs.newSha = ''
+})
 const selectedFile = computed(() => diffFiles.value.find((file) => diffFilePath(file) === selectedPath.value) ?? null)
 const dependencyContext = computed<DependencyDiffContext | null>(() => {
   const file = selectedFile.value
@@ -55,12 +60,25 @@ function selectTarget(event: Event): void {
 }
 
 function updateSha(event: Event, field: 'oldSha' | 'newSha'): void {
-  if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) || diffTarget.value.kind !== 'treeToTree') return
+  if (!(event.target instanceof HTMLInputElement) || diffTarget.value.kind !== 'treeToTree') return
+  selectedRefs[field] = ''
   store.setDiffTarget({ ...diffTarget.value, [field]: event.target.value })
 }
 
-function selectedRefSha(sha: string): string {
-  return availableRefs.value.some(branch => branch.targetSha === sha) ? sha : ''
+function selectRef(event: Event, field: 'oldSha' | 'newSha'): void {
+  if (!(event.target instanceof HTMLSelectElement) || diffTarget.value.kind !== 'treeToTree') return
+  const fullName = event.target.value
+  const branch = availableRefs.value.find(entry => entry.fullName === fullName)
+  if (fullName !== '' && branch === undefined) return
+  selectedRefs[field] = fullName
+  store.setDiffTarget({ ...diffTarget.value, [field]: branch?.targetSha ?? '' })
+}
+
+function selectedRefName(field: 'oldSha' | 'newSha'): string {
+  const target = diffTarget.value
+  if (target.kind !== 'treeToTree') return ''
+  const fullName = selectedRefs[field]
+  return availableRefs.value.some(branch => branch.fullName === fullName && branch.targetSha === target[field]) ? fullName : ''
 }
 </script>
 
@@ -78,9 +96,9 @@ function selectedRefSha(sha: string): string {
         <template v-if="repoPath !== null && diffTarget.kind === 'treeToTree'">
           <label class="flex min-w-0 flex-col gap-gc-4 text-gc-12">
             {{ DIFF_COPY.oldRef }}
-            <select data-diff-ref-picker="oldSha" :value="selectedRefSha(diffTarget.oldSha)" class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" @change="updateSha($event, 'oldSha')">
+            <select data-diff-ref-picker="oldSha" :value="selectedRefName('oldSha')" class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" @change="selectRef($event, 'oldSha')">
               <option value="">{{ DIFF_COPY.chooseRef }}</option>
-              <option v-for="branch in availableRefs" :key="branch.fullName" :value="branch.targetSha">{{ branch.fullName }}</option>
+              <option v-for="branch in availableRefs" :key="branch.fullName" :value="branch.fullName">{{ branch.fullName }}</option>
             </select>
           </label>
           <label class="flex min-w-0 flex-col gap-gc-4 text-gc-12">
@@ -89,9 +107,9 @@ function selectedRefSha(sha: string): string {
           </label>
           <label class="flex min-w-0 flex-col gap-gc-4 text-gc-12">
             {{ DIFF_COPY.newRef }}
-            <select data-diff-ref-picker="newSha" :value="selectedRefSha(diffTarget.newSha)" class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" @change="updateSha($event, 'newSha')">
+            <select data-diff-ref-picker="newSha" :value="selectedRefName('newSha')" class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" @change="selectRef($event, 'newSha')">
               <option value="">{{ DIFF_COPY.chooseRef }}</option>
-              <option v-for="branch in availableRefs" :key="branch.fullName" :value="branch.targetSha">{{ branch.fullName }}</option>
+              <option v-for="branch in availableRefs" :key="branch.fullName" :value="branch.fullName">{{ branch.fullName }}</option>
             </select>
           </label>
           <label class="flex min-w-0 flex-col gap-gc-4 text-gc-12">

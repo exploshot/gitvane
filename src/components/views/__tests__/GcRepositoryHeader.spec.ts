@@ -315,6 +315,29 @@ describe('merged repository header', () => {
     expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(false)
   })
 
+  it('clears an earlier comparison when a later indexed Shift range is unavailable', async () => {
+    const { wrapper, repository } = mountView()
+    await flushPromises()
+    expect(repository.commitGraph.length).toBeGreaterThan(0)
+    repository.selectedSha = HEAD_SHA
+    await nextTick()
+    const graph = wrapper.getComponent(GcIndexedCommitGraph)
+    graph.element.addEventListener('click', () => graph.vm.$emit('select', rootCommit.sha))
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    await flushPromises()
+    const selected = graph.props('selectionShas') as ReadonlySet<string>
+    expect(selected.size).toBeGreaterThan(0)
+    expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(true)
+
+    indexedRangeResult = { status: 'unresolved', reason: 'index-unavailable' }
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    await flushPromises()
+    expect(wrapper.get('[data-ui="history-selection.unavailable"]').attributes('data-reason')).toBe('index-unavailable')
+    expect((graph.props('selectionShas') as ReadonlySet<string>).size).toBe(0)
+    expect(graph.props('compareSha')).toBeNull()
+    expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(false)
+  })
+
   it('discards an indexed range result after a newer commit selection', async () => {
     let resolveRange!: (result: CommitRangeResult) => void
     indexedRangeResult = new Promise<CommitRangeResult>(resolve => { resolveRange = resolve })

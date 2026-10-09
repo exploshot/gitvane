@@ -55,7 +55,7 @@ import { useShellStore } from '@/stores/shell'
 import { commitRange, commitSelectionGesture, type CommitRangeResult, type CommitSelectionGesture } from '@/utils/commitSelection'
 
 const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null; compareSha?: string | null; selectionShas?: ReadonlySet<string> }>(), { query: '', selectedWorktree: null, revealTarget: null, compareSha: null, selectionShas: () => new Set<string>() })
-const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string]; toggleSelection: [sha: string]; selectRange: [selection: { end: string; shas: readonly string[] }] }>()
+const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string]; toggleSelection: [sha: string]; selectRange: [selection: { end: string; shas: readonly string[] }]; rangeUnavailable: [] }>()
 const store = useRepositoryStore()
 const workspace = useWorkspaceStore()
 const rebase = useRebaseStore()
@@ -383,7 +383,10 @@ async function onSelect(sha: string): Promise<void> {
         : commitRange(commitGraph.value.map(node => node.sha), anchor, sha)
       if (epoch !== selectionEpoch || context !== refContextKey.value || anchor !== store.selectedSha) return
       if (result.status === 'resolved') emit('selectRange', { end: sha, shas: result.shas })
-      else selectionUnavailable.value = result.reason
+      else {
+        emit('rangeUnavailable')
+        selectionUnavailable.value = result.reason
+      }
     }
     else emit('toggleSelection', sha)
     return

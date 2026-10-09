@@ -592,6 +592,39 @@ impl Session {
             |id| async move { self.adapter.repository_by_remote_id_within_token_scope(&id).await },
         )
         .await?;
+        if let (Some(account), Some(cached)) = (&record, &cached)
+            && cached.remote_repository_id != mapped.repository.remote_id
+        {
+            let previous_id = identity::RemoteRepositoryId::new(&cached.remote_repository_id)?;
+            let previous =
+                self.adapter.repository_by_remote_id_within_token_scope(&previous_id).await?;
+            if previous.full_path.eq_ignore_ascii_case(full_path) {
+                return Err(Error::ProviderRepositoryIdentityChanged {
+                    full_path: full_path.to_owned(),
+                });
+            }
+            self.store
+                .rename_provider_repository(
+                    account.id.clone(),
+                    cached.remote_repository_id.clone(),
+                    previous.full_path,
+                )
+                .await?;
+            self.store
+                .register_pull_request_cache(store::PullRequestCacheRegistration {
+                    provider_kind: account.provider_kind,
+                    deployment: account.deployment,
+                    host: account.host.clone(),
+                    origin: account.origin.clone(),
+                    remote_account_id: account.remote_account_id.clone(),
+                    credential_reference: account.credential_reference.clone(),
+                    login: account.login.clone(),
+                    remote_repository_id: mapped.repository.remote_id.clone(),
+                    display_name: mapped.repository.full_path.clone(),
+                    full_path: mapped.repository.full_path.clone(),
+                })
+                .await?;
+        }
         if let Some(cached) = &cached {
             persist_repository_rename(&self.store, &cached.provider_account_id, &mapped).await?;
         }

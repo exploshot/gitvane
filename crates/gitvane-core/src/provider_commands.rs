@@ -478,7 +478,26 @@ where
     if kind == identity::ProviderKind::GitLab
         && let Some(remote_id) = remote_id
     {
-        return map_repository_by_remote_id(connection_id, locator, remote_id, by_remote_id).await;
+        if remote_id.is_empty() || !remote_id.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(invalid(GITLAB_PROJECT_ID_INVALID));
+        }
+        match by_path().await {
+            Ok(summary) => {
+                return Ok(MappedProviderRepository {
+                    repository: mapped_repository(connection_id, locator, summary)?,
+                    stale_remote_url: None,
+                });
+            }
+            Err(error @ Error::ProviderResponse { status_code, .. })
+                if RENAMED_REPOSITORY_STATUS_CODES.contains(&status_code) =>
+            {
+                let mapped =
+                    map_repository_by_remote_id(connection_id, locator, remote_id, by_remote_id)
+                        .await?;
+                return if mapped.stale_remote_url.is_some() { Ok(mapped) } else { Err(error) };
+            }
+            Err(error) => return Err(error),
+        }
     }
     let summary = by_path().await?;
     require_cached_identity(remote_id, &summary)?;

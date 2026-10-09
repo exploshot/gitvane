@@ -19,9 +19,11 @@ const OTHER_REMOTE_ID: &str = "43";
 const OLD_PATH: &str = "example/old-name";
 const NEW_PATH: &str = "example/new-name";
 const WEB_URL: &str = "https://gitlab.com/example/new-name";
+const OLD_WEB_URL: &str = "https://gitlab.com/example/old-name";
 const GITHUB_WEB_URL: &str = "https://github.com/example/old-name";
 const COMMAND: &str = "account.provider.map";
 const MOVED_STATUS: u16 = 301;
+const FORBIDDEN_STATUS: u16 = 403;
 const ISSUE_NUMBER: &str = "7";
 
 fn mapped(stale_remote_url: Option<StaleRemoteUrl>) -> MappedProviderRepository {
@@ -93,7 +95,7 @@ fn the_text_rendering_names_the_current_path_and_the_stale_remote() {
 }
 
 #[tokio::test]
-async fn repo_less_gitlab_mapping_uses_the_numeric_id_before_a_moved_path() {
+async fn repo_less_gitlab_mapping_uses_the_numeric_id_after_a_moved_path() {
     let locator = RepositoryLocator::parse(OLD_PATH).unwrap();
     let path_called = std::cell::Cell::new(false);
     let mapped = map_account_repository(
@@ -128,12 +130,54 @@ async fn repo_less_gitlab_mapping_uses_the_numeric_id_before_a_moved_path() {
     .await
     .unwrap();
 
-    assert!(!path_called.get());
+    assert!(path_called.get());
     assert_eq!(mapped.repository.remote_id, REMOTE_ID);
     assert_eq!(mapped.repository.full_path, NEW_PATH);
     assert_eq!(mapped.stale_remote_url.as_ref().unwrap().remote_full_path, OLD_PATH);
     let result = reply_json(&mapped);
     assert_eq!(result["result"]["repository"]["fullPath"], NEW_PATH);
+}
+
+#[tokio::test]
+async fn repo_less_gitlab_mapping_uses_the_project_at_a_reassigned_remote_path() {
+    let locator = RepositoryLocator::parse(OLD_PATH).unwrap();
+    let path_called = std::cell::Cell::new(false);
+    let id_called = std::cell::Cell::new(false);
+    let mapped = map_account_repository(
+        CONNECTION_ID,
+        ProviderKind::GitLab,
+        &locator,
+        Some(REMOTE_ID),
+        || {
+            path_called.set(true);
+            async {
+                Ok(RepositorySummary {
+                    remote_id: RemoteRepositoryId::new(OTHER_REMOTE_ID).unwrap(),
+                    full_path: OLD_PATH.to_owned(),
+                    default_branch: None,
+                    is_fork: false,
+                    upstream: None,
+                    upstream_full_path: None,
+                    permissions: RepositoryPermissions::default(),
+                    web_url: OLD_WEB_URL.to_owned(),
+                })
+            }
+        },
+        |_| {
+            id_called.set(true);
+            async { Err(Error::Validation { reason: "id lookup must not run".to_owned() }) }
+        },
+    )
+    .await
+    .unwrap();
+
+    assert!(path_called.get());
+    assert!(!id_called.get());
+    assert_eq!(mapped.repository.remote_id, OTHER_REMOTE_ID);
+    assert_eq!(mapped.repository.full_path, OLD_PATH);
+    assert_eq!(mapped.stale_remote_url, None);
+    let result = reply_json(&mapped);
+    assert_eq!(result["result"]["repository"]["remoteId"], OTHER_REMOTE_ID);
 }
 
 #[tokio::test]
@@ -155,6 +199,66 @@ async fn repo_less_gitlab_mapping_rejects_a_non_numeric_project_id() {
     )
     .await;
     assert!(matches!(mapped, Err(Error::Validation { .. })), "{mapped:?}");
+}
+
+#[tokio::test]
+async fn repo_less_gitlab_mapping_rejects_an_id_lookup_still_naming_the_missing_path() {
+    let locator = RepositoryLocator::parse(OLD_PATH).unwrap();
+    let mapped = map_account_repository(
+        CONNECTION_ID,
+        ProviderKind::GitLab,
+        &locator,
+        Some(REMOTE_ID),
+        || async {
+            Err(Error::ProviderResponse {
+                provider: "gitlab".to_owned(),
+                status_code: MOVED_STATUS,
+                detail: "old path moved".to_owned(),
+            })
+        },
+        |_| async {
+            Ok(RepositorySummary {
+                remote_id: RemoteRepositoryId::new(REMOTE_ID).unwrap(),
+                full_path: OLD_PATH.to_owned(),
+                default_branch: None,
+                is_fork: false,
+                upstream: None,
+                upstream_full_path: None,
+                permissions: RepositoryPermissions::default(),
+                web_url: OLD_WEB_URL.to_owned(),
+            })
+        },
+    )
+    .await;
+
+    assert!(matches!(mapped, Err(Error::ProviderResponse { status_code: MOVED_STATUS, .. })));
+}
+
+#[tokio::test]
+async fn repo_less_gitlab_mapping_does_not_use_the_cached_id_after_an_access_error() {
+    let locator = RepositoryLocator::parse(OLD_PATH).unwrap();
+    let id_called = std::cell::Cell::new(false);
+    let mapped = map_account_repository(
+        CONNECTION_ID,
+        ProviderKind::GitLab,
+        &locator,
+        Some(REMOTE_ID),
+        || async {
+            Err(Error::ProviderResponse {
+                provider: "gitlab".to_owned(),
+                status_code: FORBIDDEN_STATUS,
+                detail: "access denied".to_owned(),
+            })
+        },
+        |_| {
+            id_called.set(true);
+            async { Err(Error::Validation { reason: "id lookup must not run".to_owned() }) }
+        },
+    )
+    .await;
+
+    assert!(!id_called.get());
+    assert!(matches!(mapped, Err(Error::ProviderResponse { status_code: FORBIDDEN_STATUS, .. })));
 }
 
 #[tokio::test]

@@ -24,6 +24,7 @@ MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
 MIN_PATH_MODULES = 500
+MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 23
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(
@@ -36,6 +37,19 @@ REPIN_SPEC.loader.exec_module(repin)
 
 
 class ConsolidatedIntegrationTargets(unittest.TestCase):
+    def test_gitlab_token_scope_map_tests_are_in_the_pinned_core_target(self):
+        tests = ROOT / 'crates/gitvane-core/tests'
+        module_names = repin.source_tests(tests / 'gitlab_token_scope_map.rs')
+        self.assertGreaterEqual(len(module_names), MIN_GITLAB_SCOPE_TESTS)
+        pinned_names = repin.source_tests(tests / 'issue_tracker_origin.rs')
+        self.assertGreaterEqual(len(pinned_names), len(module_names))
+        included = {
+            name for name in pinned_names if name.startswith('gitlab_token_scope_map::')
+        }
+        expected = {f'gitlab_token_scope_map::{name}' for name in module_names}
+        self.assertEqual(included, expected)
+        self.assertEqual(len(pinned_names), population.CONSOLIDATED_TESTS['gitvane-core'][1])
+
     def test_stack_recovery_uses_the_pinned_cli_target(self):
         manifest = (ROOT / 'crates/cli/Cargo.toml').read_text()
         self.assertEqual(manifest.count('[[test]]'), 1)

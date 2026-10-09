@@ -68,6 +68,13 @@ function deferredIdentity() {
 function deferredCommit() {
   return deferred<Result<{ commitOid: string }, IpcError>>()
 }
+function suggestedInsights(type: string | null, scope: string | null) {
+  return { status: 'ok', data: {
+    availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 1, conventionalPercent: 100,
+    conventional: true, scopes: ['editor'], ticketKeys: [], ticketPosition: null,
+    subjectLengths: [20], subjectLimit: 50, suggestedType: type, suggestedScope: scope, warnings: [],
+  } }
+}
 beforeEach(() => {
   localStorage.clear()
   vi.resetAllMocks()
@@ -83,6 +90,51 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('GcCommitComposer', () => {
+  it('refreshes the type and scope suggestion as staged paths change without editing the subject', async () => {
+    const context = setup()
+    commands.getMessageInsights.mockImplementation(() => {
+      const staged = context.repository.status?.entries.find(entry => entry.indexStatus !== 'unmodified')
+      return Promise.resolve(staged?.path === 'a.test.ts' ? suggestedInsights('test', null)
+        : staged ? suggestedInsights('feat', 'editor') : suggestedInsights(null, null))
+    })
+    const wrapper = mountComposer(context.pinia)
+    await wrapper.get(field('summary')).setValue('Plain subject')
+    await vi.waitFor(() => expect(wrapper.get(field('suggestion')).text()).toContain('feat(editor)'))
+    const initialReads = commands.getMessageInsights.mock.calls.length
+    expect(initialReads).toBeGreaterThan(0)
+
+    context.repository.$patch({ status: {
+      ...statusOf(sha), entries: statusOf(sha).entries.map(entry => ({ ...entry, indexStatus: 'unmodified' as const })),
+    } })
+    await vi.waitFor(() => expect(commands.getMessageInsights.mock.calls.length).toBeGreaterThan(initialReads))
+    await vi.waitFor(() => expect(wrapper.find(field('suggestion')).exists()).toBe(false))
+    const unstagedReads = commands.getMessageInsights.mock.calls.length
+
+    context.repository.$patch({ status: {
+      ...statusOf(sha), entries: statusOf(sha).entries.map(entry => ({ ...entry, path: 'a.test.ts', indexStatus: 'added' as const })),
+    } })
+    await vi.waitFor(() => expect(commands.getMessageInsights.mock.calls.length).toBeGreaterThan(unstagedReads))
+    await vi.waitFor(() => expect(wrapper.get(field('suggestion')).text()).toContain('test'))
+    expect(value(wrapper, 'summary')).toBe('Plain subject')
+  })
+
+  it('rereads insights for a new repository generation and discards the old reply', async () => {
+    const stale = deferred<ReturnType<typeof suggestedInsights>>()
+    const fresh = deferred<ReturnType<typeof suggestedInsights>>()
+    commands.getMessageInsights.mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise)
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await vi.waitFor(() => expect(commands.getMessageInsights).toHaveBeenCalledTimes(1))
+    context.repository.loadGeneration += 1
+    await vi.waitFor(() => expect(commands.getMessageInsights).toHaveBeenCalledTimes(2))
+    fresh.resolve(suggestedInsights('test', null))
+    await flushPromises()
+    expect(wrapper.get(field('suggestion')).text()).toContain('test')
+    stale.resolve(suggestedInsights('feat', 'editor'))
+    await flushPromises()
+    expect(wrapper.get(field('suggestion')).text()).toContain('test')
+  })
+
   it('suggests a prefix and keeps message warnings advisory', async () => {
     commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
       availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 4, conventionalPercent: 100,

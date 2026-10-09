@@ -21,6 +21,7 @@ use std::process::{Command, Output};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::net::UnixListener;
+use tokio::sync::Notify;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 use workspace_runtime::repository_operation::{
@@ -46,6 +47,8 @@ const LEASE_CAPACITY: usize = 1;
 struct JobHost {
     repository: PathBuf,
     malformed_insights: Arc<AtomicBool>,
+    disconnect_insights: Arc<AtomicBool>,
+    disconnect: Arc<Notify>,
 }
 
 impl ReadHandler for JobHost {
@@ -99,6 +102,10 @@ impl ReadHandler for JobHost {
     ) -> Result<Self::Output> {
         let (job, phase, cancellation) = match request.params {
             RepositoryOperation::Read(ReadOperation::MessageInsights { .. }) => {
+                if self.disconnect_insights.load(Ordering::SeqCst) {
+                    self.disconnect.notify_one();
+                    return std::future::pending().await;
+                }
                 if !self.malformed_insights.load(Ordering::SeqCst) {
                     return Err(Error::RemoteTransport { reason: "session closed during read" });
                 }
@@ -183,11 +190,15 @@ async fn remote_job_progress_and_cancel_use_the_daemon_route_and_typed_replies()
     std::fs::write(runtime.join("token"), TOKEN).unwrap();
     let listener = UnixListener::bind(runtime.join("gitvane.sock")).unwrap();
     let malformed_insights = Arc::new(AtomicBool::new(false));
+    let disconnect_insights = Arc::new(AtomicBool::new(false));
+    let disconnect = Arc::new(Notify::new());
     let server = Arc::new(
         RemoteServer::new(
             JobHost {
                 repository: fixture.path.clone(),
                 malformed_insights: Arc::clone(&malformed_insights),
+                disconnect_insights: Arc::clone(&disconnect_insights),
+                disconnect: Arc::clone(&disconnect),
             },
             AuthSecret::from_bytes(TOKEN),
             RemoteIncarnationId::try_from(INSTANCE.to_owned()).unwrap(),
@@ -199,8 +210,12 @@ async fn remote_job_progress_and_cancel_use_the_daemon_route_and_typed_replies()
     let serving = tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let server = Arc::clone(&server);
+            let disconnect = Arc::clone(&disconnect);
             tokio::spawn(async move {
-                let _ = server.serve_private_stream(stream).await;
+                tokio::select! {
+                    _ = server.serve_private_stream(stream) => {},
+                    _ = disconnect.notified() => {},
+                }
             });
         }
     });
@@ -320,6 +335,26 @@ async fn remote_job_progress_and_cancel_use_the_daemon_route_and_typed_replies()
     let report: Value = serde_json::from_slice(&malformed.stdout).unwrap();
     assert_eq!(report["result"]["availability"], "unavailable");
     assert_eq!(report["result"]["unavailableReason"], "readFailure");
+    disconnect_insights.store(true, Ordering::SeqCst);
+    let runtime_path = runtime.clone();
+    let disconnected = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime_path)
+            .arg("--grant")
+            .arg(LABEL)
+            .args(["insights", "messages", "--json"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(disconnected.status.success(), "{}", String::from_utf8_lossy(&disconnected.stdout));
+    assert!(disconnected.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&disconnected.stdout).unwrap();
+    assert_eq!(report["command"], "insights.messages");
+    assert_eq!(report["result"]["availability"], "unavailable");
+    assert_eq!(report["result"]["unavailableReason"], "remoteSession");
     serving.abort();
 }
 

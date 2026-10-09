@@ -164,7 +164,8 @@ watch(() => [props.active, repository.repoPath, repository.activeTabId, reposito
     if (props.active) void identity.load()
     else identity.reset()
   }, { immediate: true, flush: 'sync' })
-watch(() => [props.active, repository.repoPath, repository.loadState, summary.value] as const,
+watch(() => [props.active, repository.repoPath, repository.loadState, summary.value,
+  repository.loadGeneration, repository.status?.entries.map(entry => [entry.path, entry.indexStatus])] as const,
   ([active, path, state, subject], _, onCleanup) => {
     insights.value = null
     insightsUnavailable.value = null

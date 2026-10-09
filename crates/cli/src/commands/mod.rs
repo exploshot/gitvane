@@ -575,8 +575,15 @@ pub(crate) async fn run_with_placement(
         }
         Err(error) => return Err(error),
     };
+    let insights_command = matches!(&command, Command::Insights { .. });
     let output = dispatch(command, &target, global, placement, mcp, host_network_allowed).await;
     let closed = target.close().await;
+    if insights_command {
+        return match closed {
+            Ok(()) => output,
+            Err(error) => insights::unavailable_close(error),
+        };
+    }
     Failure::settle(output, closed)
 }
 

@@ -125,7 +125,7 @@ impl ReadResult {
             (Self::MessageInsights(value), ReadOperation::MessageInsights { .. }) => {
                 value.sampled_commits <= crate::message_insights::SAMPLE_LIMIT as usize
                     && value.subject_lengths.len() == value.sampled_commits
-                    && value.conventional_percent <= 100
+                    && value.conventional_percent <= crate::message_insights::PERCENT
                     && value.subject_lengths.windows(2).all(|pair| pair[0] <= pair[1])
                     && value
                         .suggested_type

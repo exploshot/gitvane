@@ -36,6 +36,10 @@ pub fn unavailable_open(error: &Failure, global: &GlobalArgs) -> Result<Output, 
     render(report)
 }
 
+pub fn unavailable_close(error: shared_errors::Error) -> Result<Output, Failure> {
+    render(unavailable_message_insights(&Failure::Local(error)))
+}
+
 fn render(report: MessageInsights) -> Result<Output, Failure> {
     let text = if report.availability == MessageAvailability::Unavailable {
         UNAVAILABLE_TEXT.to_owned()

@@ -316,10 +316,6 @@ impl<T> PreviewOpenRegistry<T> {
         self.entries.remove(key)
     }
 
-    fn contains_key(&self, key: &PreviewSessionKey) -> bool {
-        self.entries.contains_key(key)
-    }
-
     fn get(&self, key: &PreviewSessionKey) -> Option<&T> {
         self.entries.get(key).map(|(_, entry)| entry)
     }

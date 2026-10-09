@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
 use shared_types::HistoryIndexStatus;
+use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::history_index::{HistoryIndexService, HistoryOwner};
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{
@@ -190,6 +191,27 @@ impl Fixture {
 }
 
 struct ResumeOnDrop(Arc<AtomicBool>);
+
+#[tokio::test]
+async fn indexed_hotspots_return_scoped_empty_result_for_commits_without_file_changes() {
+    let fixture = Fixture::build();
+    let started = fixture
+        .read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
+        .await
+        .unwrap()
+        .into_commit_index_status()
+        .unwrap();
+    let status = local_completed(&fixture, &started.snapshot).await;
+    assert_eq!(status.indexed_count, COMMITS as u64);
+    let result = fixture
+        .read(ReadOperation::FileHotspots { snapshot: started.snapshot, since: 0 })
+        .await
+        .unwrap()
+        .into_file_hotspots()
+        .unwrap();
+    let FileHotspots::Available { files, .. } = result else { panic!("hotspots unavailable") };
+    assert!(files.is_empty());
+}
 
 impl Drop for ResumeOnDrop {
     fn drop(&mut self) {

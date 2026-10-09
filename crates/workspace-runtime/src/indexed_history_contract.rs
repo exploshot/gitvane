@@ -35,6 +35,7 @@ fn valid_seed_ref(name: &str) -> bool {
 impl ReadOperation {
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
+            Self::FileHotspots { snapshot: value, .. } => snapshot(value),
             Self::CommitIndexStatus { seed_filter, .. } => {
                 seed_filter.as_ref().is_none_or(|filter| {
                     filter.hidden_refs.len() <= FILTER_REFS
@@ -119,6 +120,42 @@ impl ReadResult {
             return Err(invalid(INVALID_RESPONSE));
         }
         let valid = match (self, request) {
+            (
+                Self::FileHotspots(crate::file_hotspots::FileHotspots::Available { since, files }),
+                ReadOperation::FileHotspots { since: requested, .. },
+            ) => {
+                *since == *requested
+                    && files.len() <= crate::file_hotspots::MAX_HOTSPOT_FILES
+                    && files.iter().all(|file| {
+                        !file.path.is_empty()
+                            && file.path.len() <= crate::file_hotspots::MAX_HOTSPOT_PATH_BYTES
+                            && !file.path.chars().any(char::is_control)
+                            && file.commit_count > 0
+                            && file.last_touch >= *since
+                            && file.hotspot
+                                == (file.commit_count >= crate::file_hotspots::HOTSPOT_COMMIT_FLOOR
+                                    && file.insertions.saturating_add(file.deletions)
+                                        >= crate::file_hotspots::HOTSPOT_LINE_FLOOR)
+                    })
+                    && files.windows(2).all(|pair| {
+                        crate::file_hotspots::hotspot_order(&pair[0], &pair[1])
+                            != std::cmp::Ordering::Greater
+                    })
+                    && files
+                        .iter()
+                        .map(|file| &file.path)
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        == files.len()
+            }
+            (
+                Self::FileHotspots(crate::file_hotspots::FileHotspots::Unavailable { reason }),
+                ReadOperation::FileHotspots { .. },
+            ) => {
+                !reason.is_empty()
+                    && reason.len() <= crate::file_hotspots::MAX_HOTSPOT_PATH_BYTES
+                    && !reason.chars().any(char::is_control)
+            }
             (Self::CommitIndexStatus(value), ReadOperation::CommitIndexStatus { .. }) => {
                 status(value)
             }

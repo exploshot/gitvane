@@ -1,10 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 use git2::{IndexAddOption, Repository, Signature};
 use review_analysis::{
     analyze_pull_request, analyze_pull_request_with_rules,
+    analyze_pull_request_with_rules_and_hotspots,
     analyze_pull_request_with_rules_and_phase_durations, validate_review_analysis,
     validate_review_analysis_with_rules,
 };
@@ -2096,6 +2097,40 @@ fn sibling_only_fixture() -> Fixture {
             files,
         },
     }
+}
+
+#[test]
+fn hotspot_file_precedes_tied_unrelated_file_in_review_order() {
+    let first = "docs/alpha.md";
+    let second = "notes/beta.md";
+    let fixture = dynamic_fixture(
+        &[(first.to_owned(), "before\n".to_owned()), (second.to_owned(), "before\n".to_owned())],
+        &[(first.to_owned(), "after\n".to_owned()), (second.to_owned(), "after\n".to_owned())],
+    );
+    let baseline = analyze(&fixture);
+    assert!(baseline.files.len() >= 2);
+    assert!(
+        file_of(&baseline, first).ranking.order_rank
+            < file_of(&baseline, second).ranking.order_rank
+    );
+    let mut hotspots = BTreeMap::new();
+    hotspots.insert(second.to_owned(), 3);
+    let (analysis, _) = analyze_pull_request_with_rules_and_hotspots(
+        &repository_path(&fixture),
+        &fixture.inventory,
+        &ReviewOrderRuleTable::default(),
+        &ReviewOrderRuleSource::Global,
+        &hotspots,
+        &mut |_, _, _, _| Ok(()),
+        &mut |_| Ok("generation".to_owned()),
+        &mut |_| Ok(()),
+    )
+    .expect("hotspot review analysis");
+    assert!(analysis.files.len() >= 2);
+    assert!(
+        file_of(&analysis, second).ranking.order_rank
+            < file_of(&analysis, first).ranking.order_rank
+    );
 }
 
 #[test]

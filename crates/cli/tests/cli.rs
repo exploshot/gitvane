@@ -2,9 +2,40 @@ use crate::common;
 
 use clap::{Parser, error::ErrorKind};
 use common::{assert_failure, gv};
+use gitvane_cli::commands::insights::InsightsCommand;
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, GlobalArgs};
 use std::ffi::OsString;
+
+#[test]
+fn hotspots_accept_since_and_json_in_both_global_positions() {
+    let forms = [
+        ["gv", "insights", "hotspots", "--since", "1700000000", "--json"],
+        ["gv", "--json", "insights", "hotspots", "--since", "1700000000"],
+    ];
+    assert_eq!(forms.len(), 2);
+    for arguments in forms {
+        let parsed = Cli::try_parse_from(arguments).expect("hotspot command parses");
+        assert!(parsed.global.json);
+        assert_eq!(
+            parsed.command,
+            Command::Insights { command: InsightsCommand::Hotspots { since: Some(1_700_000_000) } }
+        );
+    }
+}
+
+#[test]
+fn hotspots_json_exposes_repository_scoped_file_churn() {
+    let fixture = common::repository();
+    let (exit, reply) = common::json_in(&fixture.path, ["insights", "hotspots", "--since", "0"]);
+    assert_eq!(exit, 0);
+    let files = reply["result"]["files"].as_array().expect("hotspot file array");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["path"], common::TRACKED);
+    assert_eq!(files[0]["insertions"], 1);
+    assert_eq!(files[0]["commitCount"], 1);
+    assert_eq!(reply["result"]["state"], "available");
+}
 
 #[test]
 fn non_pipe_stdout_and_closed_stderr_write_errors_remain_typed() {

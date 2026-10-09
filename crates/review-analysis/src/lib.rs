@@ -927,7 +927,7 @@ fn build_section_tree(
     if members.is_empty() {
         return Ok(None);
     }
-    let ordered = order_group(graph, members, &scored.scores)?;
+    let ordered = order_group(graph, members, &scored.scores, &BTreeMap::new())?;
     let mut ranks = BTreeMap::new();
     for (position, node) in ordered.iter().enumerate() {
         ranks.insert(node.index, (order_rank(position)?, node.reason.clone()));
@@ -987,6 +987,7 @@ struct AssemblyContext<'a, 'source> {
     groups: &'a [stacks::StackGroup],
     scored: &'a ScoredNodes,
     table: &'a ReviewOrderRuleTable,
+    hotspot_scores: &'a BTreeMap<String, u32>,
     inventory: &'a ReviewAnalysisInventory,
     diff: &'a BTreeMap<String, AuthoritativeDiffFile>,
     base_reader: &'a RevisionBlobReader<'source>,
@@ -1002,6 +1003,7 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         groups,
         scored,
         table,
+        hotspot_scores,
         inventory,
         diff,
         base_reader,
@@ -1015,7 +1017,7 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
     let mut stacks = Vec::with_capacity(groups.len());
     let mut trees = Vec::with_capacity(groups.len());
     for (position, group) in groups.iter().enumerate() {
-        let ordered = order_group(graph, &group.members, &scored.scores)?;
+        let ordered = order_group(graph, &group.members, &scored.scores, hotspot_scores)?;
         let ids = node_ids_for(graph, &group.members)?;
         let branches = ordering::branches_for(graph, &ordered, &ids)?;
         let mut file_ids = Vec::with_capacity(ordered.len());
@@ -1273,6 +1275,28 @@ pub fn analyze_pull_request_with_rules_and_publication(
     begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
     publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
+    analyze_pull_request_with_rules_and_hotspots(
+        repo_path,
+        inventory,
+        rule_table,
+        table_source,
+        &BTreeMap::new(),
+        progress,
+        begin,
+        publish,
+    )
+}
+
+pub fn analyze_pull_request_with_rules_and_hotspots(
+    repo_path: &str,
+    inventory: &ReviewAnalysisInventory,
+    rule_table: &ReviewOrderRuleTable,
+    table_source: &ReviewOrderRuleSource,
+    hotspot_scores: &BTreeMap<String, u32>,
+    progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
+    begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
+    publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
+) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
     let setup_phase = PhaseTimer::start();
     validate_inventory_fence(inventory)?;
     let rule_table = rule_table.validated(table_source)?;
@@ -1319,6 +1343,7 @@ pub fn analyze_pull_request_with_rules_and_publication(
             groups: &groups,
             scored: &scored,
             table: rule_table,
+            hotspot_scores,
             inventory,
             diff: &diff,
             base_reader: &base_reader,

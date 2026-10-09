@@ -1,9 +1,10 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive } from 'vue'
 
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
+import { commands } from '@/types/generated/bindings'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
@@ -92,8 +93,34 @@ function densityButton(wrapper: ReturnType<typeof panel>, density: ReviewDensity
 }
 
 beforeEach(() => setActivePinia(createPinia()))
+afterEach(() => vi.restoreAllMocks())
 
 describe('GcReviewAnalysisPanel', () => {
+  it('badges a changed hotspot with commit and line counts', async () => {
+    const hotspot = { path: 'src/request.ts', insertions: 19, deletions: 7,
+      commitCount: 3, lastTouch: 1_700_000_100, hotspot: true }
+    const request = vi.spyOn(commands, 'getFileHotspots').mockResolvedValueOnce({
+      status: 'ok', data: { state: 'available', since: 1_700_000_000, files: [hotspot] },
+    })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repo',
+    } })
+    await flushPromises()
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-hotspot').text()).toContain('3 commits')
+    expect(wrapper.find('.review-analysis-hotspot').attributes('title')).toContain('+19 −7')
+  })
+
+  it('shows an unavailable state without a hotspot badge when the repository is missing', async () => {
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: null,
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.hotspotsUnavailable)
+    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
+  })
+
   it('mounts a bounded route window for more than 3,000 files and 256 stack slots', async () => {
     const fileCount = 3_145
     const stackCount = 300

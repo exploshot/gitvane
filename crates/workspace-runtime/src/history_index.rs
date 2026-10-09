@@ -762,6 +762,66 @@ fn index_snapshot(
 }
 
 impl HistoryIndexService {
+    pub fn file_hotspots(
+        &self,
+        admission: &HistoryAdmission,
+        snapshot: &str,
+        since: i64,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<crate::file_hotspots::FileHotspots> {
+        use crate::file_hotspots::{FileHotspots, MAX_HOTSPOT_COMMITS, MAX_HOTSPOT_SOURCE_BYTES};
+
+        let status = self.progress(admission, snapshot)?;
+        if !status.is_complete {
+            return Ok(FileHotspots::Unavailable {
+                reason: "repository history is still indexing".to_owned(),
+            });
+        }
+        let mut nodes = Vec::new();
+        let mut source_total = 0usize;
+        let mut start = 0u64;
+        while start < status.indexed_count {
+            checkpoint()?;
+            let count =
+                (status.indexed_count - start).min(u64::from(store::COMMIT_INDEX_MAX_RANGE)) as u32;
+            let page = self.range(admission, snapshot, start, count, None)?;
+            if page.nodes.is_empty() {
+                return Ok(FileHotspots::Unavailable {
+                    reason: "indexed history has an incomplete page".to_owned(),
+                });
+            }
+            let page_len = page.nodes.len();
+            start = start
+                .checked_add(page_len as u64)
+                .ok_or_else(|| invalid("hotspot history position overflowed"))?;
+            for node in page.nodes.into_iter().filter(|node| node.committer.timestamp >= since) {
+                source_total =
+                    source_total.saturating_add(crate::file_hotspots::source_bytes(&node));
+                if source_total > MAX_HOTSPOT_SOURCE_BYTES {
+                    return Ok(FileHotspots::Unavailable {
+                        reason: "history exceeds the hotspot memory limit".to_owned(),
+                    });
+                }
+                nodes.push(node);
+            }
+            if nodes.len() > MAX_HOTSPOT_COMMITS {
+                return Ok(FileHotspots::Unavailable {
+                    reason: "history exceeds the hotspot analysis limit".to_owned(),
+                });
+            }
+        }
+        let current = self.progress(admission, snapshot)?;
+        if current.snapshot != status.snapshot || current.indexed_count != status.indexed_count {
+            return Ok(FileHotspots::Unavailable {
+                reason: "repository history changed during hotspot analysis".to_owned(),
+            });
+        }
+        let path = admission
+            .repository_key()
+            .to_str()
+            .ok_or_else(|| invalid("hotspot repository path is not UTF-8"))?;
+        crate::file_hotspots::from_indexed_commits(path, &nodes, since, checkpoint)
+    }
     fn reserve_retiring_pin_workers<'a>(
         &self,
         entries: impl IntoIterator<Item = &'a Entry>,

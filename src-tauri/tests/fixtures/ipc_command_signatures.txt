@@ -141,6 +141,7 @@ async getFeedbackKinds() : Promise<Result<FeedbackKind[], IpcError>> {
 async submitFeedback(draft: FeedbackDraft) : Promise<Result<FeedbackReceipt, IpcError>> {
 async getCommitGraph(repoPath: string, request: CommitGraphReadRequest) : Promise<Result<CommitGraph, IpcError>> {
 async getCommitIndexStatus(repoPath: string, seedFilter: GraphSeedFilter | null, retryFailed: boolean) : Promise<Result<HistoryIndexStatus, IpcError>> {
+async getFileHotspots(repoPath: string, since: number) : Promise<Result<FileHotspots, IpcError>> {
 async getCommitIndexProgress(repoPath: string, snapshot: string) : Promise<Result<HistoryIndexStatus, IpcError>> {
 async getCommitRange(repoPath: string, request: CommitRangeReadRequest) : Promise<Result<CommitRange, IpcError>> {
 async getCommitPosition(repoPath: string, snapshot: string, sha: string) : Promise<Result<number | null, IpcError>> {

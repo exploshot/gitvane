@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use proc_macro2::{TokenStream, TokenTree};
 use syn::{FnArg, Item, Path, Token, Type, parse::Parser, punctuated::Punctuated};
 
-const EXPECTED_COMMAND_COUNT: usize = 319;
+const EXPECTED_COMMAND_COUNT: usize = 320;
 const MINIMUM_COMMAND_POPULATION: usize = 200;
 const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 3;
 const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
@@ -54,6 +54,7 @@ fn ipc_inventory_matches_registered_commands() {
         "get_review_analysis_manifest",
         "get_review_analysis_page",
         "get_review_file_diff",
+        "get_file_hotspots",
         "preview_stack_submission",
         "confirm_stack_submission",
         "stack_revision",

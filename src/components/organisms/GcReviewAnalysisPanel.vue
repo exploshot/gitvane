@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { commands } from '@/types/generated/bindings'
+import { unwrapIpc } from '@/api/ipcResult'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -19,8 +21,12 @@ import {
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
   REVIEW_ROUTE_FILE_WINDOW_OVERSCAN,
   REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
+  REVIEW_HOTSPOT_WINDOW_SECONDS,
+  REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND,
 } from '@/constants/reviewAnalysis'
 import type {
+  FileHotspot,
+  FileHotspots,
   ReviewAnalysis,
   ReviewAnalysisManifest,
   ReviewAnchor,
@@ -37,6 +43,7 @@ import type {
 } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
+  repositoryPath?: string | null
   analysis: ReviewAnalysis | null
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
@@ -103,6 +110,27 @@ const view = useReviewDensity(
   () => props.density,
   () => props.expandedNodeKeysByStackId,
 )
+const hotspotResult = ref<FileHotspots | null>(null)
+let hotspotRequest = 0
+watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, async ([path]) => {
+  const request = ++hotspotRequest
+  hotspotResult.value = path === null || path === undefined
+    ? { state: 'unavailable', reason: copy.hotspotsRepositoryUnavailable }
+    : null
+  if (path === null || path === undefined) return
+  try {
+    const since = Math.floor(Date.now() / REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
+    const result = unwrapIpc(await commands.getFileHotspots(path, since))
+    if (request === hotspotRequest) hotspotResult.value = result
+  } catch {
+    if (request === hotspotRequest) hotspotResult.value = { state: 'unavailable', reason: copy.hotspotsUnavailable }
+  }
+}, { immediate: true })
+const hotspotsByPath = computed(() => new Map<string, FileHotspot>(
+  hotspotResult.value?.state === 'available'
+    ? hotspotResult.value.files.filter(file => file.hotspot).map(file => [file.path, file])
+    : [],
+))
 const expandedNodeKeysByStackId = computed(() => props.expandedNodeKeysByStackId)
 
 const confidence = computed(() => props.analysis?.confidence === null || props.analysis?.confidence === undefined
@@ -312,6 +340,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
       <GcButton v-if="needsRepository" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
     </div>
     <template v-if="analysis !== null">
+      <p v-if="hotspotResult?.state === 'unavailable'" class="review-analysis-unavailable" role="status">{{ copy.hotspotsUnavailable }}</p>
       <section class="review-analysis-intent">
         <p class="review-analysis-label">{{ copy.intent }}</p>
         <p>{{ analysis.summary }}</p>
@@ -345,6 +374,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
         </div>
         <GcReviewAnalysisFileTree
           :file="activeRouteFile.entry.file"
+          :hotspot="hotspotsByPath.get(activeRouteFile.entry.file.path)"
           :scope="analysis.scope"
           :sections="sectionsOf(activeRouteFile.entry.file)"
           :fold-groups="fileFoldGroups.get(activeRouteFile.entry.file.id) ?? []"
@@ -381,6 +411,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
               >{{ row.entry.branch.explanation }}</p>
               <GcReviewAnalysisFileTree
                 :file="row.entry.file"
+                :hotspot="hotspotsByPath.get(row.entry.file.path)"
                 :scope="analysis.scope"
                 :sections="sectionsOf(row.entry.file)"
                 :fold-groups="fileFoldGroups.get(row.entry.file.id) ?? []"
@@ -411,6 +442,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
               >{{ entry.branch.explanation }}</p>
               <GcReviewAnalysisFileTree
                 :file="entry.file"
+                :hotspot="hotspotsByPath.get(entry.file.path)"
                 :scope="analysis.scope"
                 :sections="sectionsOf(entry.file)"
                 :fold-groups="fileFoldGroups.get(entry.file.id) ?? []"

@@ -30,6 +30,7 @@ use shared_types::{
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
+use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
 use crate::error::IpcError;
@@ -2248,6 +2249,54 @@ pub fn revoke_repository_scope(
 #[cfg(test)]
 #[path = "../../tests/unit/worktree_view_state.rs"]
 mod worktree_view_state_tests;
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_file_hotspots(
+    repo_path: String,
+    since: i64,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<FileHotspots, IpcError> {
+    if remote_routing::is_remote(&repo_path)? {
+        let target = route(&window, &remote, &windows);
+        let status = remote_routing::read(
+            target,
+            &repo_path,
+            ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+        )
+        .await?
+        .into_commit_index_status()
+        .map_err(IpcError::from)?;
+        return remote_routing::read(
+            target,
+            &repo_path,
+            ReadOperation::FileHotspots { snapshot: status.snapshot, since },
+        )
+        .await?
+        .into_file_hotspots()
+        .map_err(IpcError::from);
+    }
+    let admission = dispatch::admit_history(repo_path.clone()).await?;
+    let service = Arc::clone(history.inner());
+    let query_path = repo_path.clone();
+    let started = dispatch::run_admitted_history_status(admission, move |admission| {
+        service.start(repo_path, None, admission, false)
+    })
+    .await?;
+    let service = Arc::clone(history.inner());
+    dispatch::run_history_query(query_path, GitOperationKind::HeavyRead, move |admission| {
+        service.runtime_service().file_hotspots(
+            &admission.runtime_admission()?,
+            &started.snapshot,
+            since,
+            &|| admission.checkpoint(),
+        )
+    })
+    .await
+}
 
 #[tauri::command]
 #[specta::specta]

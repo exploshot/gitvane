@@ -202,10 +202,15 @@ struct WorkerEntry {
     teardown: Arc<WorkerTeardown>,
 }
 
+struct PendingWorkerEntry {
+    grant: RemoteGrantId,
+    abort: Arc<LaunchAbort>,
+}
+
 #[derive(Default)]
 struct WorkerSlots {
     active: BTreeMap<RequestId, WorkerEntry>,
-    pending: BTreeSet<RequestId>,
+    pending: BTreeMap<RequestId, PendingWorkerEntry>,
 }
 
 struct WorkerReservation {
@@ -287,6 +292,8 @@ pub struct WorkerHost {
     #[cfg(feature = "test-support")]
     before_start: Option<Arc<dyn Fn() + Send + Sync>>,
     #[cfg(feature = "test-support")]
+    before_registration: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(feature = "test-support")]
     after_launch: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 impl WorkerHost {
@@ -318,6 +325,8 @@ impl WorkerHost {
             #[cfg(feature = "test-support")]
             before_start: None,
             #[cfg(feature = "test-support")]
+            before_registration: None,
+            #[cfg(feature = "test-support")]
             after_launch: None,
         })
     }
@@ -331,9 +340,11 @@ impl WorkerHost {
     pub fn with_launch_observers(
         mut self,
         before_start: Option<Arc<dyn Fn() + Send + Sync>>,
+        before_registration: Option<Arc<dyn Fn() + Send + Sync>>,
         after_launch: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Self {
         self.before_start = before_start;
+        self.before_registration = before_registration;
         self.after_launch = after_launch;
         self
     }
@@ -392,31 +403,33 @@ impl LaunchAbort {
     fn start(
         &self,
         stop: &RequestStop,
+        bound: &BoundRepository,
         start: impl FnOnce(
             &dyn Fn() -> WorkerResult<()>,
         ) -> WorkerResult<(WorkerExecution, WorkerOutputReceiver)>,
     ) -> Result<(Arc<WorkerExecution>, WorkerOutputReceiver)> {
-        self.checkpoint(stop)?;
+        launch_checkpoint(bound, self, stop)?;
         let before_spawn = || {
-            if self.cancelled.requested() || stop.cancellation.requested() {
-                Err(WorkerError::Cancelled)
-            } else {
-                Ok(())
-            }
+            launch_checkpoint(bound, self, stop).map_err(|error| match error {
+                Error::JobCancelled { .. } => WorkerError::Cancelled,
+                other => WorkerError::Operation(other),
+            })
         };
-        let (process, output) = start(&before_spawn).map_err(worker_error)?;
+        let (process, output) = start(&before_spawn).map_err(|error| match error {
+            WorkerError::Cancelled => stop.cancelled(),
+            other => worker_error(other),
+        })?;
         let process = Arc::new(process);
-        if self.cancelled.requested() {
-            process.cancel();
-            return Err(stop.cancelled());
-        }
         {
             let mut state = lock(&self.state)?;
             state.process = Some(Arc::clone(&process));
         }
-        if self.cancelled.requested() {
+        if !bound.session.active.load(Ordering::Acquire)
+            || !bound.grant.active.load(Ordering::Acquire)
+            || self.cancelled.requested()
+            || stop.cancellation.requested()
+        {
             process.cancel();
-            return Err(stop.cancelled());
         }
         Ok((process, output))
     }
@@ -443,6 +456,20 @@ impl LaunchAbort {
     fn cancel(&self) {
         self.cancelled.request();
     }
+}
+
+fn launch_checkpoint(
+    bound: &BoundRepository,
+    abort: &LaunchAbort,
+    stop: &RequestStop,
+) -> Result<()> {
+    if !bound.session.active.load(Ordering::Acquire) {
+        return Err(stop.cancelled());
+    }
+    if !bound.grant.active.load(Ordering::Acquire) {
+        return Err(Error::RemoteGrantRevoked);
+    }
+    abort.checkpoint(stop)
 }
 
 struct LaunchAbortGuard {
@@ -1147,9 +1174,10 @@ impl DaemonReadBinding {
             grant.revoked.request();
             grant
         };
-        let workers = cancel_grant_workers(&session, grant_id)?;
+        let mut workers = cancel_workers(&session, Some(grant_id))?;
         self.fence_history_owners(owner.key());
         grant.drain().await;
+        workers.extend(cancel_workers(&session, Some(grant_id))?);
         let mut teardown_error = None;
         for worker in workers {
             if let Err(error) = worker.wait().await
@@ -1451,9 +1479,9 @@ impl DaemonReadBinding {
         authority: LaunchAuthority,
         operation: WorkerControlOperation,
     ) -> Result<WorkerControlResult> {
-        authority.bound.checkpoint()?;
         match operation {
             WorkerControlOperation::ListProfiles {} => {
+                authority.bound.checkpoint()?;
                 let profiles = match &self.workers {
                     Some(host) => host.supported_profiles()?,
                     None => WorkerProfileList::try_from(Vec::new())?,
@@ -1476,6 +1504,7 @@ impl DaemonReadBinding {
         input: WorkerTaskInput,
     ) -> Result<RemoteLeaseId> {
         let LaunchAuthority { bound, session_id, grant_id, key, stop, abort } = authority;
+        launch_checkpoint(&bound, &abort, &stop)?;
         let host = self.workers.as_ref().ok_or_else(guest_profile_unavailable)?;
         let profile =
             host.processes.get(profile_id).cloned().ok_or_else(guest_profile_unavailable)?;
@@ -1501,28 +1530,29 @@ impl DaemonReadBinding {
             tokio::runtime::Handle::try_current().map_err(|_| refusal(SESSION_REFUSED))?;
         let owner = worker_owner(&bound.session, &grant_id);
         let mut workers = lock(&bound.session.workers)?;
-        bound.checkpoint()?;
+        launch_checkpoint(&bound, &abort, &stop)?;
         if self.lifecycle.closed.load(Ordering::Acquire) {
-            return Err(refusal(SESSION_REFUSED));
+            return Err(stop.cancelled());
         }
         if workers.active.len() + workers.pending.len() >= MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION {
             return Err(refusal(WORKER_CAPACITY));
         }
-        if workers.active.contains_key(&key) || workers.pending.contains(&key) {
+        if workers.active.contains_key(&key) || workers.pending.contains_key(&key) {
             return Err(refusal(DUPLICATE_JOB));
         }
-        abort.checkpoint(&stop)?;
-        workers.pending.insert(key);
+        workers
+            .pending
+            .insert(key, PendingWorkerEntry { grant: grant_id.clone(), abort: Arc::clone(&abort) });
         drop(workers);
         let _reservation = WorkerReservation { session: Arc::clone(&bound.session), key };
         let repository_lease = self.worker_repository_lease(bound.admission(), &owner, task_id)?;
         let timing = WorkerTiming { ttl: host.ttl, heartbeat_interval: host.heartbeat };
         let admission = (|| {
-            bound.checkpoint()?;
+            launch_checkpoint(&bound, &abort, &stop)?;
             if self.lifecycle.closed.load(Ordering::Acquire) {
-                return Err(refusal(SESSION_REFUSED));
+                return Err(stop.cancelled());
             }
-            abort.checkpoint(&stop)
+            Ok(())
         })();
         if let Err(error) = admission {
             remove_worker_repository_lease(
@@ -1536,7 +1566,7 @@ impl DaemonReadBinding {
         if let Some(observer) = &host.before_start {
             observer();
         }
-        let started = abort.start(&stop, |before_spawn| match (backend, task) {
+        let started = abort.start(&stop, &bound, |before_spawn| match (backend, task) {
             (Some(backend), Some(task)) => start_owned_contained_worker_with_start_check(
                 Arc::clone(&self.leases),
                 worktree,
@@ -1572,6 +1602,10 @@ impl DaemonReadBinding {
                 return Err(error);
             }
         };
+        #[cfg(feature = "test-support")]
+        if let Some(observer) = &host.before_registration {
+            observer();
+        }
         let lease = RemoteLeaseId::try_from(process.id().to_hex());
         let teardown =
             Arc::new(WorkerTeardown { result: Mutex::new(None), notified: Notify::new() });
@@ -1630,11 +1664,18 @@ impl DaemonReadBinding {
         runtime.spawn(forward(forwarder, lifecycle));
         drop(workers);
         let lease = lease?;
+        if let Err(error) = launch_checkpoint(&bound, &abort, &stop) {
+            abort.cancel();
+            return Err(error);
+        }
         if let Err(error) = readiness.wait_started(CONTAINED_LAUNCH_ACK_WAIT) {
             abort.cancel();
+            if let Err(refusal) = launch_checkpoint(&bound, &abort, &stop) {
+                return Err(refusal);
+            }
             return Err(worker_error(error));
         }
-        if let Err(error) = abort.checkpoint(&stop) {
+        if let Err(error) = launch_checkpoint(&bound, &abort, &stop) {
             abort.cancel();
             return Err(error);
         }
@@ -2035,31 +2076,29 @@ fn slot_release(session: Arc<Session>, key: RequestId, grant: RemoteGrantId) -> 
     })
 }
 
-fn cancel_workers(session: &Session, grant: Option<&RemoteGrantId>) -> Result<()> {
-    let aborts: Vec<_> = cleanup_lock(&session.workers)?
-        .active
+fn cancel_workers(
+    session: &Session,
+    grant: Option<&RemoteGrantId>,
+) -> Result<Vec<Arc<WorkerTeardown>>> {
+    let workers = cleanup_lock(&session.workers)?;
+    let pending: Vec<_> = workers
+        .pending
         .values()
         .filter(|entry| grant.is_none_or(|grant| &entry.grant == grant))
         .map(|entry| Arc::clone(&entry.abort))
         .collect();
-    for abort in aborts {
-        abort.cancel();
-    }
-    Ok(())
-}
-
-fn cancel_grant_workers(
-    session: &Session,
-    grant: &RemoteGrantId,
-) -> Result<Vec<Arc<WorkerTeardown>>> {
-    let workers: Vec<_> = cleanup_lock(&session.workers)?
+    let active: Vec<_> = workers
         .active
         .values()
-        .filter(|entry| &entry.grant == grant)
+        .filter(|entry| grant.is_none_or(|grant| &entry.grant == grant))
         .map(|entry| (Arc::clone(&entry.abort), Arc::clone(&entry.teardown)))
         .collect();
-    let mut teardown = Vec::with_capacity(workers.len());
-    for (abort, completion) in workers {
+    drop(workers);
+    for abort in pending {
+        abort.cancel();
+    }
+    let mut teardown = Vec::with_capacity(active.len());
+    for (abort, completion) in active {
         abort.cancel();
         teardown.push(completion);
     }

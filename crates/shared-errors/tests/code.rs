@@ -107,6 +107,7 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Refused,
         ),
         (Error::RemoteCleanupLockPoisoned, "remote_cleanup_lock_poisoned", ErrorClass::Internal),
+        (Error::RemoteGrantRevoked, "remote_grant_revoked", ErrorClass::Refused),
         (Error::RemotePeerClosed, "remote_peer_closed", ErrorClass::Transport),
         (
             Error::RemoteConnection { message: "consent missing".into() },

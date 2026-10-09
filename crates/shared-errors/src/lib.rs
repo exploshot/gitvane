@@ -224,6 +224,8 @@ pub enum Error {
     RemoteWatchRetriesExhausted { attempts: u32, reason: String },
     #[error("remote cleanup mutex is poisoned")]
     RemoteCleanupLockPoisoned,
+    #[error("remote repository grant was revoked")]
+    RemoteGrantRevoked,
     #[error("repository {operation} failed: {detail}")]
     Repo { operation: &'static str, path: Option<PathBuf>, detail: String },
 

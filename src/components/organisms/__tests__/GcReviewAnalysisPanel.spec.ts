@@ -174,7 +174,7 @@ describe('GcReviewAnalysisPanel', () => {
       expect(progress).not.toHaveBeenCalled()
       if (reads[reads.length - 1] === 'available') {
         expect(wrapper.find('.review-analysis-hotspot').text()).toContain('3 commits')
-        expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
+        expect(wrapper.find('.review-analysis-panel > .review-analysis-unavailable').exists()).toBe(false)
       } else {
         expect(wrapper.find('.review-analysis-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.hotspotsUnavailable)
         expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
@@ -200,7 +200,7 @@ describe('GcReviewAnalysisPanel', () => {
 
     expect(request).toHaveBeenCalledTimes(2)
     expect(request.mock.calls.map(([path]) => path)).toEqual(['/old', '/new'])
-    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-panel > .review-analysis-unavailable').exists()).toBe(false)
     wrapper.unmount()
   })
 

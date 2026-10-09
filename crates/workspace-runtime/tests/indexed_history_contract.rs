@@ -11,6 +11,33 @@ const CURRENT_HOTSPOT_SINCE: i64 = 42;
 const MISMATCHED_HOTSPOT_SINCE: i64 = CURRENT_HOTSPOT_SINCE + 1;
 
 #[test]
+fn non_indexed_remote_reads_preserve_their_typed_results() {
+    let cases = [
+        (
+            ReadOperation::BranchHygiene { base_ref: "HEAD".to_owned() },
+            ReadResult::BranchHygiene(shared_types::BranchHygieneReport {
+                base_ref: "HEAD".to_owned(),
+                base_ref_name: "refs/heads/main".to_owned(),
+                base_tip_oid: "tip".to_owned(),
+                entries: Vec::new(),
+            }),
+        ),
+        (
+            ReadOperation::ConfiguredFetchRefspecs { remote_name: "origin".to_owned() },
+            ReadResult::ConfiguredFetchRefspecs(Vec::new()),
+        ),
+        (ReadOperation::ConfiguredPullPolicy {}, ReadResult::ConfiguredPullPolicy(None)),
+    ];
+    let population = cases.iter().filter(|(request, response)| response.matches(request)).count();
+    assert!(population > 0);
+    assert_eq!(population, cases.len());
+    for (request, response) in cases {
+        assert!(response.validate_indexed_history(&request).is_ok());
+        assert!(ReadResult::Tags(Vec::new()).validate_indexed_history(&request).is_err());
+    }
+}
+
+#[test]
 fn hotspot_read_rejects_mismatched_window_and_duplicate_paths() {
     let request = ReadOperation::FileHotspots { snapshot: "snapshot".to_owned(), since: 1 };
     let file = FileHotspot {

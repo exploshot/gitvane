@@ -102,7 +102,7 @@ pub enum GraphCommand {
     },
     #[command(about = DATE_MAP_ABOUT)]
     DateMap {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Graph snapshot to read")]
         snapshot: String,
         #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
         solo_ref: Option<String>,
@@ -111,9 +111,11 @@ pub enum GraphCommand {
     },
     #[command(about = DATE_SELECTION_ABOUT)]
     DateSelection {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Graph snapshot to read")]
         snapshot: String,
+        #[arg(help = "First Unix timestamp in the selected interval")]
         from_timestamp: i64,
+        #[arg(help = "Last Unix timestamp in the selected interval")]
         to_timestamp: i64,
         #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
         solo_ref: Option<String>,
@@ -122,11 +124,13 @@ pub enum GraphCommand {
     },
     #[command(about = HEAT_RANGE_ABOUT)]
     HeatRange {
-        #[arg(value_parser = crate::parse_text)]
+        #[arg(value_parser = crate::parse_text, help = "Graph snapshot to read")]
         snapshot: String,
+        #[arg(help = "First indexed commit position to read")]
         start: u64,
+        #[arg(help = "Number of indexed commits to read")]
         count: u32,
-        #[arg(long, value_enum)]
+        #[arg(long, value_enum, help = "Heat measure for the commit range")]
         metric: HeatMetric,
         #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
         solo_ref: Option<String>,

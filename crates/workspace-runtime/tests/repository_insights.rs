@@ -219,7 +219,7 @@ fn copied_unseen_pr_path_preserves_known_companion_warning() {
     let received = workspace_runtime::reads::ReadResult::Coupling(sample)
         .reconciled_indexed_history(&request)
         .expect("valid raw sample");
-    let report = received.into_coupling(&selected).expect("coupling report");
+    let report = received.coupling_report(&selected).expect("coupling report");
     let CouplingReport::Ready { observed_paths, unobserved_paths, relations, missing, .. } = report
     else {
         panic!("expected mixed path report");
@@ -288,7 +288,7 @@ fn remote_coupling_recomputes_poisoned_sample_like_local_computation() {
     let report = received
         .reconciled_indexed_history(&request)
         .expect("raw sample accepted")
-        .into_coupling(&selected)
+        .coupling_report(&selected)
         .expect("recomputed report");
     assert_eq!(report, local);
     let CouplingReport::Ready { eligible_commits, relations, missing, .. } = report else {
@@ -306,7 +306,7 @@ fn remote_coupling_recomputes_poisoned_sample_like_local_computation() {
     let report = received
         .reconciled_indexed_history(&request)
         .expect("raw sample accepted")
-        .into_coupling(&both)
+        .coupling_report(&both)
         .expect("recomputed report");
     assert_eq!(report, sample(&commits).report(&both));
     let CouplingReport::Ready { relations, missing, .. } = report else {
@@ -348,7 +348,7 @@ fn remote_coupling_validates_raw_bounds_and_paths() {
         .filter(|invalid| {
             ReadResult::Coupling((*invalid).clone()).validate_indexed_history(&request).is_err()
                 && ReadResult::Coupling((*invalid).clone())
-                    .into_coupling(&[SOURCE.to_owned()])
+                    .coupling_report(&[SOURCE.to_owned()])
                     .is_err()
         })
         .count();
@@ -369,7 +369,7 @@ fn remote_coupling_derives_selection_coverage_without_wire_fields() {
     let report = wire
         .reconciled_indexed_history(&request)
         .expect("valid sample")
-        .into_coupling(&selected)
+        .coupling_report(&selected)
         .expect("report");
     let CouplingReport::Ready { observed_paths, unobserved_paths, relations, missing, .. } = report
     else {

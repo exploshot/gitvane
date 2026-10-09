@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{CommitIndexStatus, CommitNode, GraphDateBin, GraphDateMap, GraphDateSelection};
 
+use crate::error::store_err;
 use crate::schema::{
     COMMIT_INDEX_META, COMMIT_INDEX_ROWS, GRAPH_DATE_CACHE_TABLE, GRAPH_HEAT_CACHE_TABLE,
 };
@@ -79,11 +80,7 @@ struct DateIndex {
 }
 
 fn failure(detail: impl std::fmt::Display) -> Error {
-    Error::Store {
-        operation: OPERATION,
-        table: GRAPH_DATE_CACHE_TABLE.name().to_string(),
-        detail: detail.to_string(),
-    }
+    store_err(OPERATION, GRAPH_DATE_CACHE_TABLE.name())(detail)
 }
 
 fn repository_key(repository_id: &str) -> Result<[u8; 32], Error> {

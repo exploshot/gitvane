@@ -41,7 +41,7 @@ use crate::review_repository::{
     ResolvedReviewRepository, ReviewRepositoryService, linked_repository, managed_identity,
     progress as send_review_progress, refused as repository_refused,
 };
-use gitvane_core::review_hotspots::{ReviewHotspotWindow, analyze_with_repository_hotspots};
+use gitvane_core::review_hotspots::ReviewHotspotWindow;
 use workspace_runtime::review_inventory::{
     ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot,
     select_review_inventory,
@@ -745,23 +745,24 @@ async fn publish_captured_review(
                     })
                     .map_err(|error| Error::Ipc { detail: error.to_string() })
             };
-            let (analysis, durations) = analyze_with_repository_hotspots(
-                &workdir,
-                &inventory,
-                ReviewOrderRuleInput { table: &table, source: &table_source },
-                ReviewHotspotWindow {
-                    analyzed_at: saved_at,
-                    checkpoint: &|| {
-                        if let Some(cancellation) = &worker_cancellation {
-                            cancellation.checkpoint()?;
-                        }
-                        Ok(())
+            let (analysis, durations) =
+                gitvane_core::review_hotspots::analyze_with_repository_hotspots(
+                    &workdir,
+                    &inventory,
+                    ReviewOrderRuleInput { table: &table, source: &table_source },
+                    ReviewHotspotWindow {
+                        analyzed_at: saved_at,
+                        checkpoint: &|| {
+                            if let Some(cancellation) = &worker_cancellation {
+                                cancellation.checkpoint()?;
+                            }
+                            Ok(())
+                        },
                     },
-                },
-                &mut report,
-                &mut begin,
-                &mut publish,
-            )?;
+                    &mut report,
+                    &mut begin,
+                    &mut publish,
+                )?;
             if let Some(cancellation) = &worker_cancellation {
                 cancellation.checkpoint()?;
             }

@@ -46,7 +46,7 @@ pub async fn get_repository_coupling(
         None,
     )
     .await;
-    match result.and_then(|result| result.into_coupling(&selected).map_err(IpcError::from)) {
+    match result.and_then(|result| result.coupling_report(&selected).map_err(IpcError::from)) {
         Ok(report) => Ok(report),
         Err(_) => Ok(CouplingReport::Unavailable { reason: CouplingUnavailableReason::Repository }),
     }

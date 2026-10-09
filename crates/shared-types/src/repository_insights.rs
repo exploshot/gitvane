@@ -25,12 +25,16 @@ pub struct CouplingRelation {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(tag = "status", rename_all = "camelCase")]
+#[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum CouplingReport {
     Ready {
+        #[serde(rename = "windowCommits")]
         window_commits: u32,
+        #[serde(rename = "eligibleCommits")]
         eligible_commits: u32,
+        #[serde(rename = "observedPaths")]
         observed_paths: Vec<String>,
+        #[serde(rename = "unobservedPaths")]
         unobserved_paths: Vec<String>,
         relations: Vec<CouplingRelation>,
         missing: Vec<CouplingRelation>,

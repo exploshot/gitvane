@@ -299,7 +299,8 @@ impl shared_types::remote_protocol::RpcOperation for ReadOperation {
 impl ReadOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
-            Self::CurrentFileHotspots { .. } | Self::FileHotspots { .. } => "get_file_hotspots",
+            Self::CurrentFileHotspots { .. } => "get_file_hotspots",
+            Self::FileHotspots { .. } => "get_file_hotspots",
             Self::Coupling { .. } => "get_repository_coupling",
             Self::CommitIndexStatus { .. } => "get_commit_index_status",
             Self::CommitIndexProgress { .. } => "get_commit_index_progress",
@@ -483,7 +484,7 @@ impl ReadResult {
         into_graph_page => GraphPage: GraphPage,
     );
 
-    pub fn into_coupling(
+    pub fn coupling_report(
         self,
         paths: &[String],
     ) -> Result<shared_types::repository_insights::CouplingReport, Error> {

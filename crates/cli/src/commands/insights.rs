@@ -71,7 +71,7 @@ pub enum InsightsCommand {
     },
     #[command(about = COUPLING_ABOUT)]
     Coupling {
-        #[arg(value_name = "PATH", value_parser = crate::parse_text)]
+        #[arg(value_name = "PATH", value_parser = crate::parse_text, help = "Repository path to inspect for coupled changes")]
         path: String,
     },
 }
@@ -114,7 +114,7 @@ async fn coupling(path: String, target: &Target) -> Result<Output, Failure> {
         Ok(result) => result,
         Err(_) => return coupling_unavailable(),
     };
-    let report = match result.into_coupling(std::slice::from_ref(&path)) {
+    let report = match result.coupling_report(std::slice::from_ref(&path)) {
         Ok(report) => report,
         Err(_) => return coupling_unavailable(),
     };

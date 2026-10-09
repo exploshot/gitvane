@@ -1,5 +1,6 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use shared_types::repository_insights::CouplingReport;
 use shared_types::{
     AnchorResolution, ConsequenceBlocker, DestructiveOperation, ForwardRepositoryLinkResolution,
     HistoryEdit, LinkedProviderRepository, RebaseAvailability,
@@ -13,6 +14,24 @@ use syn::{Attribute, Expr, ItemEnum, Lit, Meta, Token};
 fn round_trip<T: DeserializeOwned + Serialize>(value: Value) {
     let decoded: T = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(serde_json::to_value(decoded).unwrap(), value);
+}
+
+#[test]
+fn coupling_report_ready_uses_camel_case_field_names() {
+    let value = json!({
+        "status": "ready",
+        "windowCommits": 3,
+        "eligibleCommits": 2,
+        "observedPaths": ["src/main.rs"],
+        "unobservedPaths": ["src/lib.rs"],
+        "relations": [],
+        "missing": []
+    });
+    let report: CouplingReport = serde_json::from_value(value.clone()).expect("coupling report");
+    let encoded = serde_json::to_value(report).expect("coupling report serialization");
+    let fields = encoded.as_object().expect("coupling report object");
+    assert!(fields.len() >= 7);
+    round_trip::<CouplingReport>(value);
 }
 
 #[test]

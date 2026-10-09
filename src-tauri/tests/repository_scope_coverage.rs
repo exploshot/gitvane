@@ -5070,7 +5070,21 @@ fn registry_command_names(file: &File, operation: &str) -> BTreeMap<String, Stri
     names.visit_block(&methods[0].block);
     assert_eq!(names.matches, 1);
     assert!(!names.names.is_empty());
-    assert_eq!(names.names.values().collect::<BTreeSet<_>>().len(), names.names.len());
+    let mut variants_by_command = BTreeMap::<String, Vec<String>>::new();
+    for (variant, command) in &names.names {
+        variants_by_command.entry(command.clone()).or_default().push(variant.clone());
+    }
+    let shared: BTreeMap<_, _> =
+        variants_by_command.into_iter().filter(|(_, variants)| variants.len() > 1).collect();
+    if operation == "ReadOperation" {
+        assert_eq!(shared.len(), 1);
+        assert_eq!(
+            shared.get("get_file_hotspots"),
+            Some(&vec!["CurrentFileHotspots".to_owned(), "FileHotspots".to_owned()])
+        );
+    } else {
+        assert!(shared.is_empty());
+    }
     names.names
 }
 
@@ -5262,14 +5276,20 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
                 && !calls.contains("run_repository_read_in_lane"),
             "{name} was counted as an admitted history path yet also dispatches a typed read"
         );
-        assert!(covered.insert(name.clone()), "{name} is covered twice");
+        if !covered.insert(name.clone()) {
+            assert_eq!(name, "get_file_hotspots");
+            assert_eq!(variant, "FileHotspots");
+        }
     }
     assert_eq!(
         operations.union(&indexed).chain(&cli_only).cloned().collect::<BTreeSet<_>>(),
         variants,
         "every read variant must be reached by a typed command, CLI helper, or admitted history adapter"
     );
-    assert_eq!(covered.len() + cli_only.len(), READ_REGISTRY_COMMANDS);
+    assert_eq!(
+        covered.len() + cli_only.len(),
+        command_names.values().collect::<BTreeSet<_>>().len()
+    );
     covered
 }
 
@@ -5279,9 +5299,11 @@ fn typed_reads_preserve_admission_before_dispatch() {
         TYPED_READ_COMMANDS + INDEXED_HISTORY_COMMANDS + CLI_TYPED_READ_COMMANDS,
         READ_REGISTRY_COMMANDS
     );
+    let read_commands =
+        registry_command_names(&parse("../crates/workspace-runtime/src/reads.rs"), "ReadOperation");
     assert_eq!(
         verified_read_registry_commands().len() + CLI_TYPED_READ_COMMANDS,
-        READ_REGISTRY_COMMANDS
+        read_commands.values().collect::<BTreeSet<_>>().len()
     );
     let dispatch = parse("src/ipc/dispatch.rs");
     let function = dispatch

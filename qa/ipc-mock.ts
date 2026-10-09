@@ -1056,6 +1056,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_feedback_kinds: (): FeedbackKind[] => [],
   submit_feedback: (): FeedbackReceipt => ({ issueId: '' }),
   get_commit_graph: (): CommitGraph => ({ nodes: commits, layout: graphLayout }),
+  get_repository_coupling: unavailableQaCommand,
+  get_file_hotspots: unavailableQaCommand,
   get_commit_index_status: (): HistoryIndexStatus => ({
     snapshot: HEAD_SHA, indexedCount: commits.length, isComplete: true, totalCount: commits.length,
   }),
@@ -1066,6 +1068,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     snapshot: HEAD_SHA, start: 0, nodes: commits, layout: graphLayout, indexedCount: commits.length, isComplete: true, layoutPending: false,
   }),
   get_commit_position: (): null => null,
+  get_graph_date_map: unavailableQaCommand,
+  get_graph_date_selection: unavailableQaCommand,
+  get_graph_heat_range: unavailableQaCommand,
   get_commit_graph_page: (): GraphPage => ({
     snapshotId: HEAD_SHA, nodes: commits, layout: graphLayout, openingRails: [], nextCursor: null, hasMore: false, truncation: null,
   }),

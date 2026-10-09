@@ -16,6 +16,7 @@ import viteConfig from '../../vite.config'
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const QA_MOCK_COMMAND_COUNT_FLOOR = 20
+const QA_INSIGHT_COMMAND_COUNT = 5
 const QA_PLUGIN_NAME = 'ngg-qa-ipc'
 const QA_STACK_REPO = '/qa/gitvane'
 const STASH_REPO = '/qa/stash-fixture'
@@ -82,6 +83,18 @@ async function hasLiteralFixture(name: string): Promise<boolean> {
 }
 
 describe('qa/ipc-mock.ts fixture-table coverage', () => {
+  it('returns typed unavailable outcomes for repository insights without a QA repository', async () => {
+    const registered = registeredCommands()
+    const insightCommands = registered.filter(name => [
+      'get_repository_coupling', 'get_file_hotspots', 'get_graph_date_map',
+      'get_graph_date_selection', 'get_graph_heat_range',
+    ].includes(name))
+    expect(insightCommands).toHaveLength(QA_INSIGHT_COMMAND_COUNT)
+    for (const command of insightCommands) {
+      await expect(internals.invoke(command)).rejects.toMatchObject({ code: 'ipc', message: QA_COMMAND_UNAVAILABLE })
+    }
+  })
+
   it('covers bus conversations and conflict agent drafts with empty QA state', async () => {
     const inbox = await internals.invoke('list_bus_inbox')
     expect(inbox).toEqual({ rows: [], nextSeq: 0, hasMore: false })

@@ -57,9 +57,13 @@ const middleCommit = commits[1]
 if (middleCommit === undefined) throw new Error('middle commit fixture is missing')
 const MIDDLE_DATE_BIN = Math.floor((middleCommit.author.timestamp - COMMIT_DATE_MAP.earliestTimestamp)
   * COMMIT_DATE_MAP.bins.length / (COMMIT_DATE_MAP.latestTimestamp - COMMIT_DATE_MAP.earliestTimestamp + 1))
-const MIDDLE_TO_END = graphDateBounds(COMMIT_DATE_MAP, MIDDLE_DATE_BIN, COMMIT_DATE_MAP.bins.length - 1)
-const START_TO_MIDDLE = graphDateBounds(COMMIT_DATE_MAP, 0, MIDDLE_DATE_BIN)
-if (MIDDLE_TO_END === null || START_TO_MIDDLE === null) throw new Error('date fixture bounds are missing')
+function fixtureBounds(fromBin: number, toBin: number): [number, number] {
+  const bounds = graphDateBounds(COMMIT_DATE_MAP, fromBin, toBin)
+  if (bounds === null) throw new Error('date fixture bounds are missing')
+  return bounds
+}
+const MIDDLE_TO_END = fixtureBounds(MIDDLE_DATE_BIN, COMMIT_DATE_MAP.bins.length - 1)
+const START_TO_MIDDLE = fixtureBounds(0, MIDDLE_DATE_BIN)
 
 function graph() {
   return mount(GcIndexedCommitGraph, {

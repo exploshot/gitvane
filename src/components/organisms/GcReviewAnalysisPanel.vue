@@ -124,11 +124,12 @@ watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, asyn
     ? { state: 'unavailable', reason: copy.hotspotsRepositoryUnavailable }
     : null
   if (path === null || path === undefined) return
+  const repositoryPath = path
   const current = (): boolean => request === hotspotRequest
   const since = Math.floor(Date.now() / REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
   async function readHotspots(): Promise<void> {
     try {
-      const result = unwrapIpc(await commands.getFileHotspots(path, since))
+      const result = unwrapIpc(await commands.getFileHotspots(repositoryPath, since))
       if (!current()) return
       hotspotResult.value = result
       if (result.state === 'indexBuilding' || result.state === 'snapshotReplaced') {

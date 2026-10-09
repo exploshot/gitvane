@@ -129,7 +129,7 @@ describe('independent provider review tabs', () => {
     detail.files.nextCursor = null
     commands.getProviderReview.mockResolvedValue({ status: 'ok', data: detail })
     const relation = { path: 'first.ts', companion: 'companion.ts', support: 3, pathCommits: 4 }
-    commands.getRepositoryCoupling.mockImplementation((_repoPath: string, paths: string[]) =>
+    commands.getRepositoryCoupling.mockImplementation((_repoPath: string) =>
       Promise.resolve({ status: 'ok', data: { status: 'ready', windowCommits: 4,
         eligibleCommits: 4, observedPaths: ['first.ts'], unobservedPaths: [newPath], relations: [relation], missing: [relation] } }))
     const id = open()

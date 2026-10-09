@@ -820,7 +820,7 @@ async fn remote_coupling_computes_warning_from_raw_sample() {
     let operation = ReadOperation::Coupling { paths: selected.clone() };
     let result = dispatched(harness.route(MAIN), &harness.endpoint, operation).await.unwrap();
     let CouplingReport::Ready { observed_paths, relations, missing, .. } =
-        result.into_coupling(&selected).expect("coupling report")
+        result.coupling_report(&selected).expect("coupling report")
     else {
         panic!("expected ready coupling report");
     };

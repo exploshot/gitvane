@@ -16,7 +16,7 @@ use specta::Type;
 use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{Manager, State, WebviewUrl};
 use workspace_runtime::preview::PreviewService;
-use workspace_runtime::preview_adapter::PreviewAdapterState;
+use workspace_runtime::preview_adapter::{MAX_REACT_SOURCE_PATHS, PreviewAdapterState};
 
 use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::dispatch::{GitOperationKind, run_repository_operation};
@@ -38,7 +38,8 @@ const PREVIEW_ADAPTER_GLOBAL: &str = "gitvanePreviewAdapter";
 const PREVIEW_ADAPTER_EPOCH_EVENT: &str = "gitvane-preview-epoch";
 const PREVIEW_ADAPTER_ACK_EVENT: &str = "gitvane-preview-ack";
 const PREVIEW_ADAPTER_FOCUS_EVENT: &str = "gitvane-preview-focus";
-const MAX_PREVIEW_ADAPTER_PENDING_MESSAGES: usize = 256;
+const PREVIEW_ADAPTER_SOURCES_EVENT: &str = "gitvane-preview-sources";
+const MAX_PREVIEW_ADAPTER_PENDING_MESSAGES: usize = 1024;
 const PREVIEW_ADAPTER_URL_OVERHEAD_BYTES: usize = 128;
 const MAX_PREVIEW_ADAPTER_URL_BYTES: usize =
     MAX_PREVIEW_ADAPTER_MESSAGE_BYTES * 3 + PREVIEW_ADAPTER_URL_OVERHEAD_BYTES;
@@ -128,16 +129,16 @@ pub fn receive_preview_adapter_navigation(
 ) -> Option<u64> {
     match preview_adapter_navigation_payload(url) {
         Some(payload) => {
-            let epoch = serde_json::from_str::<PreviewAdapterEnvelope>(&payload)
+            let acknowledged_epoch = serde_json::from_str::<PreviewAdapterEnvelope>(&payload)
                 .ok()
+                .filter(|envelope| {
+                    envelope.session_id == session_id
+                        && envelope.revision == revision
+                        && envelope.document_epoch == adapter.document_epoch()
+                })
                 .map(|envelope| envelope.document_epoch);
-            if adapter.accept_raw(&payload, session_id, revision).is_ok()
-                && epoch == Some(adapter.document_epoch())
-            {
-                epoch
-            } else {
-                None
-            }
+            let _ = adapter.accept_raw(&payload, session_id, revision);
+            acknowledged_epoch
         }
         None => {
             adapter.invalidate();
@@ -154,10 +155,25 @@ pub fn preview_focus_script(instance_id: String) -> Result<String, IpcError> {
     ))
 }
 
+pub fn preview_source_paths_script(
+    paths: &[String],
+    refresh: bool,
+) -> Result<Option<String>, IpcError> {
+    if !refresh {
+        return Ok(None);
+    }
+    let source_paths = serde_json::to_string(paths).map_err(|_| failed())?;
+    Ok(Some(format!(
+        "window.dispatchEvent(new CustomEvent({PREVIEW_ADAPTER_SOURCES_EVENT:?},{{detail:{source_paths}}}))"
+    )))
+}
+
 fn adapter_bridge_script(
     session_id: &str,
     revision: &str,
     endpoint: &tauri::Url,
+    source_paths: &[String],
+    project_root: &str,
 ) -> Result<String, IpcError> {
     let config = serde_json::json!({
         "sessionId": session_id,
@@ -173,10 +189,16 @@ fn adapter_bridge_script(
         "query": PREVIEW_ADAPTER_QUERY,
         "messageLimit": MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
         "pendingLimit": MAX_PREVIEW_ADAPTER_PENDING_MESSAGES,
+        "sourcePaths": source_paths,
+        "sourcePathsEvent": PREVIEW_ADAPTER_SOURCES_EVENT,
+        "sourcePathLimit": MAX_REACT_SOURCE_PATHS,
+        "projectRoot": project_root,
+        "focusEvent": PREVIEW_ADAPTER_FOCUS_EVENT,
     });
     Ok(format!(
-        "{}\ninstallPreviewAdapterBridge(window,{config})",
-        include_str!("preview_adapter_bridge.js")
+        "{}\n{}\ninstallPreviewAdapterBridge(window,{config});installReactPreviewAdapter(window,{config})",
+        include_str!("preview_adapter_bridge.js"),
+        include_str!("../../crates/workspace-runtime/src/preview_react_adapter.js"),
     ))
 }
 
@@ -441,6 +463,7 @@ pub async fn set_preview_viewport(
 pub async fn open_preview_webview(
     session_id: String,
     owner: u64,
+    changed_paths: Vec<String>,
     app: tauri::AppHandle,
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
@@ -457,6 +480,13 @@ pub async fn open_preview_webview(
         if !entry.owner.claim(owner) {
             return Err(refused());
         }
+        let (source_paths, refresh) = {
+            let mut adapter = entry.adapter.lock().map_err(|_| failed())?;
+            adapter.source_paths(&changed_paths).map_err(|_| refused())?
+        };
+        if let Some(script) = preview_source_paths_script(&source_paths, refresh)? {
+            entry.webview.eval(script).map_err(|_| failed())?;
+        }
         return Ok(());
     }
     let bootstrap = service
@@ -469,9 +499,15 @@ pub async fn open_preview_webview(
         return Err(refused());
     }
     let bounds = state.pending.get(&key).map(|(_, bounds)| *bounds).ok_or_else(refused)?;
-    let adapter_state = match service.live_revision_root(&key.identity, key.generation) {
-        Ok(Some(root)) => PreviewAdapterState::new(root),
-        Ok(None) | Err(_) => PreviewAdapterState::unavailable(),
+    let revision_root = service.live_revision_root(&key.identity, key.generation).ok().flatten();
+    let project_root = match service.settings(key.identity.clone()) {
+        Ok(Some(settings)) => settings.proposal.project_root,
+        Ok(None) | Err(_) => String::new(),
+    };
+    let (adapter_state, source_paths) = if project_root.is_empty() {
+        (PreviewAdapterState::unavailable(), Vec::new())
+    } else {
+        PreviewAdapterState::with_initial_source_paths(revision_root, &changed_paths)
     };
     let adapter = Arc::new(Mutex::new(adapter_state));
     let adapter_receiver = Arc::clone(&adapter);
@@ -481,7 +517,13 @@ pub async fn open_preview_webview(
     let navigation_key = key.clone();
     let load_key = key.clone();
     let adapter_session_id = session_id.clone();
-    let bridge = adapter_bridge_script(&session_id, &key.identity.revision, &endpoint)?;
+    let bridge = adapter_bridge_script(
+        &session_id,
+        &key.identity.revision,
+        &endpoint,
+        &source_paths,
+        &project_root,
+    )?;
     let label = label()?;
     let adapter_label = label.clone();
     let adapter_app = app.clone();
@@ -499,7 +541,10 @@ pub async fn open_preview_webview(
         .initialization_script(bridge)
         .on_navigation(move |url| {
             if url.scheme() == PREVIEW_ADAPTER_SCHEME {
-                if matches!(live_endpoint(&navigation_key, &navigation_service), Ok(current) if current == navigation_origin) {
+                let origin_allowed = adapter_app.get_webview(&adapter_label).is_some_and(|webview| {
+                    webview.url().is_ok_and(|current| preview_navigation_allowed(&navigation_origin, &current))
+                });
+                if origin_allowed && matches!(live_endpoint(&navigation_key, &navigation_service), Ok(current) if current == navigation_origin) {
                     if let Ok(mut state) = adapter_receiver.lock() {
                         let acknowledged_epoch = receive_preview_adapter_navigation(
                             &mut state,
@@ -547,8 +592,11 @@ pub async fn open_preview_webview(
                     }
                     PageLoadEvent::Finished => {
                         if matches!(webview.url(), Ok(current) if current == *payload.url()) {
-                            if webview.eval(preview_adapter_epoch_script(state.document_epoch())).is_err() {
-                                state.invalidate();
+                            let sources = preview_source_paths_script(state.document_source_paths(), true);
+                            match sources {
+                                Ok(Some(script)) if webview.eval(script).is_ok()
+                                    && webview.eval(preview_adapter_epoch_script(state.document_epoch())).is_ok() => {}
+                                Ok(_) | Err(_) => state.invalidate(),
                             }
                         }
                     }

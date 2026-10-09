@@ -116,7 +116,7 @@ const LOG_FOLLOW_OPTIONS_ERROR: &str =
 const GRAPH_SUBCOMMAND_OPTIONS_ERROR: &str =
     "graph page options cannot be used with graph subcommands";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
-const PREVIEW_ABOUT: &str = "Inspect and manage pull request previews";
+const PREVIEW_ABOUT: &str = "Inspect and manage pull request previews and source mapping";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const ACCOUNT_ABOUT: &str = "Manage provider accounts and OAuth availability";
 const AGENT_ABOUT: &str = "Inspect agent runs, messaging, tooling, conflicts and worktree leases";

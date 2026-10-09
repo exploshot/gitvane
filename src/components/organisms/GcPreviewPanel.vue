@@ -22,6 +22,8 @@ const props = defineProps<{
   startAllowed?: boolean
   comparisonViewport?: 'desktop' | 'tablet' | 'mobile'
   browserVisible?: boolean
+  changedPaths?: string[]
+  selectedPath?: string | null
 }>()
 const emit = defineEmits<{ close: []; resize: [width: number]; viewportChange: [viewport: 'desktop' | 'tablet' | 'mobile'] }>()
 const store = usePreviewStore()
@@ -63,6 +65,7 @@ const visibleRouteResult = computed(() => {
   return result !== null && result.route === route.value
     && result.sessionId === sessionId.value && result.revision === props.revision ? result : null
 })
+const sourceManifest = computed(() => JSON.stringify(props.changedPaths ?? []))
 const status = computed(() => {
   const current = state.value
   if (current === null || current.loading) return ''
@@ -81,6 +84,8 @@ let poll: ReturnType<typeof setInterval> | undefined
 let observer: ResizeObserver | undefined
 let viewportTimer: ReturnType<typeof setTimeout> | undefined
 let attachedSessionId: string | null = null
+let attachedSourceManifest: string | null = null
+let sourceSyncing = false
 let browserEpoch = 0
 let routeEpoch = 0
 let adapterPollToken = 0
@@ -89,6 +94,10 @@ let panelClosing = false
 let dragX: number | null = null
 let dragWidth = 0
 const visibleAdapter = computed(() => browserReady.value && attachedSessionId === sessionId.value ? adapter.value : null)
+const visibleInstances = computed(() => visibleAdapter.value?.instances.filter(instance =>
+  props.selectedPath === null || props.selectedPath === undefined || instance.source.path === props.selectedPath) ?? [])
+const selectedSourceStatus = computed<'mounted' | 'unsupported'>(() =>
+  visibleInstances.value.length > 0 ? 'mounted' : 'unsupported')
 const adapterMessage = computed(() => {
   if (visibleAdapter.value === null) return copy.adapterUnavailable
   switch (visibleAdapter.value.status) {
@@ -152,16 +161,20 @@ async function attachBrowser(id: string, epoch: number): Promise<void> {
   if (epoch !== browserEpoch || sessionId.value !== id || !await updateViewport(id)) return
   if (epoch !== browserEpoch || sessionId.value !== id) return
   try {
-    await openPreviewWebview(id, webviewOwner)
+    const paths = [...(props.changedPaths ?? [])]
+    const manifest = JSON.stringify(paths)
+    await openPreviewWebview(id, webviewOwner, paths)
     if (epoch !== browserEpoch || sessionId.value !== id) {
       await closePreviewWebview(id, webviewOwner)
       return
     }
     attachedSessionId = id
     if (props.browserVisible === false) await setPreviewViewport(id, null, webviewOwner)
+    attachedSourceManifest = manifest
     browserReady.value = true
     browserUnavailable.value = false
     void refreshAdapter(id)
+    if (sourceManifest.value !== manifest) void syncSourceManifest(id)
   } catch {
     if (epoch === browserEpoch) {
       loseBrowser(id)
@@ -169,14 +182,51 @@ async function attachBrowser(id: string, epoch: number): Promise<void> {
   }
 }
 
-async function refreshAdapter(id: string): Promise<void> {
-  if (attachedSessionId !== id || sessionId.value !== id || !browserReady.value) return
+async function syncSourceManifest(id: string): Promise<void> {
+  if (sourceSyncing || attachedSessionId !== id || !browserReady.value) return
+  sourceSyncing = true
+  const epoch = browserEpoch
+  try {
+    while (epoch === browserEpoch && attachedSessionId === id && sessionId.value === id
+      && sourceManifest.value !== attachedSourceManifest) {
+      const paths = [...(props.changedPaths ?? [])]
+      const manifest = JSON.stringify(paths)
+      try {
+        await openPreviewWebview(id, webviewOwner, paths)
+      } catch {
+        if (epoch === browserEpoch && attachedSessionId === id) {
+          const snapshot = await refreshAdapter(id)
+          if (epoch !== browserEpoch || attachedSessionId !== id) break
+          if (snapshot?.status !== 'unavailable') {
+            loseBrowser(id)
+            break
+          }
+          adapter.value = snapshot
+          attachedSourceManifest = manifest
+          if (attachedSessionId === id && sourceManifest.value !== manifest) continue
+        }
+        break
+      }
+      if (epoch === browserEpoch && attachedSessionId === id) {
+        attachedSourceManifest = manifest
+        await refreshAdapter(id)
+      }
+    }
+  } finally {
+    if (epoch === browserEpoch) sourceSyncing = false
+  }
+}
+
+async function refreshAdapter(id: string): Promise<PreviewAdapterSnapshot | null> {
+  if (attachedSessionId !== id || sessionId.value !== id || !browserReady.value) return null
   const token = ++adapterPollToken
   try {
     const next = await getPreviewAdapter(id)
     if (token === adapterPollToken && attachedSessionId === id && sessionId.value === id && browserReady.value) adapter.value = next
+    return next
   } catch {
     if (token === adapterPollToken && attachedSessionId === id && sessionId.value === id) adapter.value = null
+    return null
   }
 }
 
@@ -213,6 +263,8 @@ watch(sessionId, (id) => {
   waitingForBounds = false
   const previous = attachedSessionId
   attachedSessionId = null
+  attachedSourceManifest = null
+  sourceSyncing = false
   if (previous !== null) void closePreviewWebview(previous, webviewOwner).catch(() => {
     if (sessionId.value === previous) browserUnavailable.value = true
   })
@@ -239,6 +291,9 @@ watch(viewport, value => emit('viewportChange', value))
 watch(() => props.comparisonViewport, value => {
   if (value !== undefined && viewport.value !== value) viewport.value = value
 }, { immediate: true })
+watch(sourceManifest, () => {
+  if (attachedSessionId !== null) void syncSourceManifest(attachedSessionId)
+})
 
 onMounted(() => {
   if (typeof ResizeObserver === 'undefined') return
@@ -281,6 +336,7 @@ onUnmounted(() => {
   ++adapterPollToken
   browserReady.value = false
   adapter.value = null
+  attachedSourceManifest = null
   if (poll !== undefined) clearInterval(poll)
   if (viewportTimer !== undefined) clearTimeout(viewportTimer)
   observer?.disconnect()
@@ -412,9 +468,9 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="visibleAdapter?.buildMode === 'productionNoMetadata'">{{ copy.adapterProduction }}</p>
       <template v-if="visibleAdapter?.status === 'available'">
         <p v-if="!visibleAdapter.capabilities.includes('focus')">{{ copy.adapterNoFocus }}</p>
-        <p v-if="visibleAdapter.instances.length === 0">{{ copy.adapterEmpty }}</p>
+        <p v-if="selectedSourceStatus === 'unsupported'" data-state="unsupported">{{ props.selectedPath ? copy.adapterSourceUnsupported : copy.adapterEmpty }}</p>
         <ul v-else>
-          <li v-for="instance in visibleAdapter.instances" :key="instance.instanceId">
+          <li v-for="instance in visibleInstances" :key="instance.instanceId">
             <code>{{ copy.adapterSource(instance.source.path, instance.source.line, instance.source.column) }}</code>
             <span>{{ instance.instanceId }}</span>
             <GcButton v-if="visibleAdapter.capabilities.includes('focus')" :aria-label="`${copy.adapterFocus}: ${instance.instanceId}`"

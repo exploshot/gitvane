@@ -53,6 +53,7 @@ function installPreviewAdapterBridge(window, config) {
       protocolVersion: config.protocolVersion,
       hostCapabilities: config.hostCapabilities,
       send,
+      clearPending: () => { pending.length = 0 },
     }),
     configurable: false,
   })

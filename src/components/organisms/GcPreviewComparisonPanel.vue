@@ -18,12 +18,17 @@ const props = defineProps<{
   pullRequestId: string | null
   baseRevision: string | null
   headRevision: string
+  baseChangedPaths?: string[]
+  headChangedPaths?: string[]
+  selectedPath?: string | null
+  baseSelectedPath?: string | null
 }>()
 const emit = defineEmits<{ close: [] }>()
 const store = usePreviewStore()
 const closeButton = ref<InstanceType<typeof GcButton> | null>(null)
 const pair = ref({ tabId: props.tabId, repositoryPath: props.repositoryPath,
-  pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision })
+  pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision,
+  baseChangedPaths: props.baseChangedPaths ?? [], headChangedPaths: props.headChangedPaths ?? [] })
 const baseId = computed(() => `${pair.value.tabId}:preview:before:${pair.value.baseRevision}`)
 const headId = computed(() => `${pair.value.tabId}:preview:after:${pair.value.headRevision}`)
 const identicalRevisions = computed(() => pair.value.baseRevision !== null
@@ -103,7 +108,8 @@ async function refreshPair(): Promise<void> {
   if (closing.value) return
   await stopBoth()
   pair.value = { tabId: props.tabId, repositoryPath: props.repositoryPath,
-    pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision }
+    pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision,
+    baseChangedPaths: props.baseChangedPaths ?? [], headChangedPaths: props.headChangedPaths ?? [] }
   copiedFrom.value = null
   configurationError.value = null
   confirmingOverwrite.value = false
@@ -219,6 +225,8 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
           <GcPreviewPanel ref="basePane" :key="baseId" :tab-id="baseId"
             :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
             :revision="pair.baseRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
+            :changed-paths="stale ? pair.baseChangedPaths : baseChangedPaths"
+            :selected-path="stale ? null : baseSelectedPath"
             :side-label="copy.before" :comparison-stale="stale" :start-allowed="canStart('base')"
             :comparison-viewport="viewport" :browser-visible="view !== 'after'" @viewport-change="viewport = $event" @close="closeComparison" />
           <GcButton v-if="baseState?.identity && headState?.settings && !copySettingsMatch && !stale && !beforeSessionBlocked"
@@ -231,6 +239,8 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
         <GcPreviewPanel ref="headPane" :key="headId" :tab-id="headId"
           :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
           :revision="pair.headRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
+          :changed-paths="stale ? pair.headChangedPaths : headChangedPaths"
+          :selected-path="stale ? null : selectedPath"
           :side-label="identicalRevisions ? copy.identicalRevisions : copy.after" :comparison-stale="stale" :start-allowed="canStart('head')"
           :comparison-viewport="viewport" :browser-visible="identicalRevisions || view !== 'before'" @viewport-change="viewport = $event" @close="closeComparison" />
       </section>

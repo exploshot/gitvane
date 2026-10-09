@@ -71,6 +71,69 @@ fn terminal_output_escapes_bidirectional_formatting_characters() {
 }
 
 #[test]
+fn preview_sources_reads_the_shared_manifest_and_reports_missing_revision_as_unavailable() {
+    let revision = tempfile::tempdir().unwrap();
+    std::fs::create_dir(revision.path().join("src")).unwrap();
+    std::fs::write(revision.path().join("src/Counter.jsx"), "component").unwrap();
+    let root = revision.path().to_str().unwrap();
+    let valid =
+        common::gv(["--json", "preview", "sources", root, "--changed-path", "src/Counter.jsx"]);
+    assert!(valid.status.success());
+    let ready: serde_json::Value = serde_json::from_slice(&valid.stdout).unwrap();
+    common::assert_success(&ready, "preview.sources", "preview.sources");
+    assert_eq!(ready["result"]["status"], "ready");
+    let paths = ready["result"]["sourcePaths"].as_array().unwrap();
+    assert!(!paths.is_empty());
+    assert_eq!(ready["result"]["sourcePaths"], serde_json::json!(["src/Counter.jsx"]));
+
+    let missing = revision.path().join("missing");
+    let missing = common::gv([
+        "--json",
+        "preview",
+        "sources",
+        missing.to_str().unwrap(),
+        "--changed-path",
+        "src/Counter.jsx",
+    ]);
+    assert!(missing.status.success());
+    let unavailable: serde_json::Value = serde_json::from_slice(&missing.stdout).unwrap();
+    common::assert_success(&unavailable, "preview.sources", "preview.sources");
+    assert_eq!(unavailable["result"]["status"], "unavailable");
+    assert_eq!(unavailable["result"]["sourcePaths"], serde_json::json!([]));
+
+    let foreign = common::gv([
+        "--json",
+        "preview",
+        "sources",
+        root,
+        "--changed-path",
+        "../other-project/src/Counter.jsx",
+    ]);
+    assert!(foreign.status.success());
+    let rejected: serde_json::Value = serde_json::from_slice(&foreign.stdout).unwrap();
+    common::assert_success(&rejected, "preview.sources", "preview.sources");
+    assert_eq!(rejected["result"]["status"], "unavailable");
+    assert_eq!(rejected["result"]["sourcePaths"], serde_json::json!([]));
+
+    let remote = common::gv([
+        "--json",
+        "--remote",
+        "/missing",
+        "--grant",
+        "review",
+        "preview",
+        "sources",
+        root,
+        "--changed-path",
+        "src/Counter.jsx",
+    ]);
+    assert!(remote.status.success());
+    let remote_unavailable: serde_json::Value = serde_json::from_slice(&remote.stdout).unwrap();
+    common::assert_success(&remote_unavailable, "preview.sources", "preview.sources");
+    assert_eq!(remote_unavailable["result"]["status"], "unavailable");
+}
+
+#[test]
 fn global_options_parse_before_or_after_the_subcommand() {
     let expected = Cli {
         global: GlobalArgs {

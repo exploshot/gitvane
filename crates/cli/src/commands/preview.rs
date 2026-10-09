@@ -14,10 +14,17 @@ use shared_types::preview::{
 };
 use shared_types::repository_configuration::ResolutionContext;
 use workspace_runtime::preview::{PreviewService, cleanup_pending};
+use workspace_runtime::preview_adapter::PreviewAdapterState;
 
 use crate::GlobalArgs;
 use crate::reply::{Failure, Output};
 
+const SOURCES_COMMAND: &str = "preview.sources";
+const SOURCES_ABOUT: &str = "Inspect changed source files in a preview revision";
+const ROOT_HELP: &str = "Directory containing the immutable preview revision";
+const PATH_HELP: &str = "Changed file relative to the preview revision";
+const READY_TEXT: &str = "preview source manifest ready";
+const UNAVAILABLE_TEXT: &str = "preview source manifest unavailable";
 const CONFIG_SHOW: &str = "preview.config.show";
 const CONFIG_PROPOSE: &str = "preview.config.propose";
 const CONFIG_AUTHORIZE: &str = "preview.config.authorize";
@@ -236,6 +243,13 @@ pub async fn run_foreground_start(
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum PreviewCommand {
+    #[command(about = SOURCES_ABOUT)]
+    Sources {
+        #[arg(value_name = "REVISION_ROOT", value_parser = crate::parse_path, help = ROOT_HELP)]
+        revision_root: PathBuf,
+        #[arg(long = "changed-path", value_name = "PATH", help = PATH_HELP, value_parser = crate::parse_text)]
+        changed_paths: Vec<String>,
+    },
     #[command(about = "Resolve a pull request preview identity")]
     Identity {
         #[arg(value_parser = crate::parse_text)]
@@ -415,6 +429,9 @@ fn session_output(
 }
 
 pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    if let PreviewCommand::Sources { revision_root, changed_paths } = &command {
+        return run_sources(revision_root.clone(), changed_paths.clone(), global);
+    }
     if let PreviewCommand::Identity { pull_request_id, revision } = &command {
         return run_identity(global, pull_request_id, revision).await;
     }
@@ -435,7 +452,8 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         },
         PreviewCommand::Start { identity } => (START, identity),
         PreviewCommand::Status { identity } => (STATUS, identity),
-        PreviewCommand::Identity { .. }
+        PreviewCommand::Sources { .. }
+        | PreviewCommand::Identity { .. }
         | PreviewCommand::Stop { .. }
         | PreviewCommand::Logs { .. }
         | PreviewCommand::Endpoint { .. } => {
@@ -524,7 +542,8 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             }
         }
         PreviewCommand::Status { .. } => session_output(name, service.session(identity)?, false),
-        PreviewCommand::Identity { .. }
+        PreviewCommand::Sources { .. }
+        | PreviewCommand::Identity { .. }
         | PreviewCommand::Stop { .. }
         | PreviewCommand::Logs { .. }
         | PreviewCommand::Endpoint { .. } => unavailable_for(name, PreviewUnavailable::Session),
@@ -619,6 +638,46 @@ async fn run_session_command(
     } else {
         session_output(name, service.session(record.session.identity)?, true)
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+enum PreviewManifestStatus {
+    Ready,
+    Unavailable,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewManifestResult {
+    operation: &'static str,
+    status: PreviewManifestStatus,
+    source_paths: Vec<String>,
+}
+
+fn run_sources(
+    revision_root: PathBuf,
+    changed_paths: Vec<String>,
+    global: &GlobalArgs,
+) -> Result<Output, Failure> {
+    let sources = if global.repo.is_some() || global.remote.is_some() {
+        None
+    } else {
+        let mut state = PreviewAdapterState::new(revision_root);
+        match state.source_paths(&changed_paths) {
+            Ok((paths, _)) if !paths.is_empty() => Some(paths),
+            Ok(_) | Err(_) => None,
+        }
+    };
+    let (status, source_paths, text) = match sources {
+        Some(paths) => (PreviewManifestStatus::Ready, paths, READY_TEXT),
+        None => (PreviewManifestStatus::Unavailable, Vec::new(), UNAVAILABLE_TEXT),
+    };
+    Output::new(
+        SOURCES_COMMAND,
+        &PreviewManifestResult { operation: SOURCES_COMMAND, status, source_paths },
+        text.to_owned(),
+    )
 }
 
 fn unavailable_for(command: &'static str, reason: PreviewUnavailable) -> Result<Output, Failure> {

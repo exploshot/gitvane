@@ -5,7 +5,7 @@ use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, PreviewWebviewOwner,
     clamp_preview_bounds, preview_adapter_ack_script, preview_adapter_epoch_script,
     preview_adapter_navigation_payload, preview_focus_script, preview_navigation_allowed,
-    preview_route_url, preview_session_is_live, preview_session_key,
+    preview_route_url, preview_session_is_live, preview_session_key, preview_source_paths_script,
     receive_preview_adapter_navigation,
 };
 use shared_types::preview::{
@@ -57,6 +57,175 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
     assert!(webview_source.contains(".on_download(|_, _| false)"));
     assert!(webview_source.contains(".bootstrap_url(&key.identity, key.generation)"));
     assert!(webview_source.contains("WebviewUrl::External(bootstrap)"));
+}
+
+#[test]
+fn preview_source_manifest_event_serializes_paths_as_data() {
+    let paths = vec!["src/Later\".jsx".to_owned()];
+    assert!(!paths.is_empty());
+    let script = preview_source_paths_script(&paths, true)
+        .expect("source manifest event")
+        .expect("refresh dispatches event");
+    assert!(script.contains("gitvane-preview-sources"));
+    assert!(script.contains(&serde_json::to_string(&paths).expect("JSON paths")));
+    assert!(preview_source_paths_script(&paths, false).expect("unchanged manifest").is_none());
+    let source = include_str!("../src/preview_commands.rs");
+    assert!(source.contains("sourcePathsEvent"));
+    assert!(source.contains("preview_source_paths_script(&source_paths, refresh)"));
+}
+
+#[test]
+fn preview_page_load_replays_empty_sources_after_manifest_becomes_unavailable() {
+    let root = tempfile::tempdir().expect("adapter root");
+    fs::create_dir(root.path().join("src")).expect("source directory");
+    fs::write(root.path().join("src/First.vue"), "first").expect("first source");
+    let mut adapter = PreviewAdapterState::new(root.path().to_path_buf());
+    let initial = vec!["src/First.vue".to_owned()];
+    assert!(!initial.is_empty());
+    adapter.source_paths(&initial).expect("initial manifest");
+    let missing = vec!["src/Missing.vue".to_owned()];
+    assert!(!missing.is_empty());
+    assert!(adapter.source_paths(&missing).is_err());
+    adapter.advance_document().expect("navigation");
+    adapter.advance_document().expect("page load start");
+    let script = preview_source_paths_script(adapter.document_source_paths(), true)
+        .expect("page load source event")
+        .expect("page load sends source event");
+    assert!(script.contains("detail:[]"));
+    assert!(!script.contains("src/First.vue"));
+    assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Unavailable);
+    let source = include_str!("../src/preview_commands.rs");
+    assert!(source.contains("preview_source_paths_script(state.document_source_paths(), true)"));
+}
+
+#[test]
+fn preview_initial_manifest_failure_keeps_revision_root_for_refresh() {
+    let root = tempfile::tempdir().expect("adapter root");
+    fs::create_dir(root.path().join("src")).expect("source directory");
+    let changed_paths = vec!["src/Later.vue".to_owned()];
+    assert!(!changed_paths.is_empty());
+    let (mut adapter, initial_paths) = PreviewAdapterState::with_initial_source_paths(
+        Some(root.path().to_path_buf()),
+        &changed_paths,
+    );
+    assert!(initial_paths.is_empty());
+    assert!(adapter.document_source_paths().is_empty());
+    assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Unavailable);
+
+    fs::write(root.path().join("src/Later.vue"), "later").expect("source arrives");
+    let (refreshed_paths, refresh) =
+        adapter.source_paths(&changed_paths).expect("refreshed manifest");
+    assert_eq!(refreshed_paths, changed_paths);
+    assert!(refresh);
+    assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Absent);
+    let handshake = serde_json::json!({
+        "sessionId": "preview-session",
+        "revision": "a".repeat(PREVIEW_OID_BYTES),
+        "documentEpoch": adapter.document_epoch(),
+        "message": {"kind":"handshake", "value":{
+            "protocolVersion":PREVIEW_ADAPTER_PROTOCOL_VERSION,
+            "adapterName":"test-adapter", "adapterVersion":"1.0",
+            "buildMode":"developmentClient", "capabilities":["sourceMapping"]
+        }}
+    })
+    .to_string();
+    adapter
+        .accept_raw(&handshake, "preview-session", &"a".repeat(PREVIEW_OID_BYTES))
+        .expect("recovered handshake");
+    let mount = serde_json::json!({
+        "sessionId": "preview-session",
+        "revision": "a".repeat(PREVIEW_OID_BYTES),
+        "documentEpoch": adapter.document_epoch(),
+        "message": {"kind":"mounted", "value":{
+            "instanceId":"later",
+            "source":{"path":"src/Later.vue","line":1,"column":1,
+                "evidence":"runtimeComponent"},
+            "rootId":null
+        }}
+    })
+    .to_string();
+    adapter
+        .accept_raw(&mount, "preview-session", &"a".repeat(PREVIEW_OID_BYTES))
+        .expect("recovered mount");
+    let snapshot = adapter.snapshot();
+    assert_eq!(snapshot.status, PreviewAdapterStatus::Available);
+    assert!(!snapshot.instances.is_empty());
+    assert_eq!(snapshot.instances.len(), 1);
+    assert_eq!(snapshot.instances[0].source.path, "src/Later.vue");
+    let source = include_str!("../src/preview_commands.rs");
+    assert!(
+        source.contains(
+            "PreviewAdapterState::with_initial_source_paths(revision_root, &changed_paths)"
+        )
+    );
+}
+
+#[test]
+fn preview_manifest_refresh_acknowledges_old_mount_before_new_handshake() {
+    let root = tempfile::tempdir().expect("adapter root");
+    fs::create_dir(root.path().join("src")).expect("source directory");
+    fs::write(root.path().join("src/First.vue"), "first").expect("first source");
+    fs::write(root.path().join("src/Later.vue"), "later").expect("later source");
+    let mut adapter = PreviewAdapterState::new(root.path().to_path_buf());
+    let initial = vec!["src/First.vue".to_owned()];
+    assert!(!initial.is_empty());
+    adapter.source_paths(&initial).expect("initial manifest");
+    let session_id = "preview-session";
+    let revision = "a".repeat(PREVIEW_OID_BYTES);
+    let navigation = |message: serde_json::Value| {
+        let payload = serde_json::json!({
+            "sessionId": session_id,
+            "revision": revision,
+            "documentEpoch": 0,
+            "message": message,
+        })
+        .to_string();
+        tauri::Url::parse_with_params(
+            "gitvane-preview-adapter://message/",
+            &[("payload", payload.as_str())],
+        )
+        .expect("adapter navigation")
+    };
+    let handshake = navigation(serde_json::json!({"kind":"handshake", "value":{
+        "protocolVersion":PREVIEW_ADAPTER_PROTOCOL_VERSION,"adapterName":"test-adapter",
+        "adapterVersion":"1.0","buildMode":"developmentClient",
+        "capabilities":["sourceMapping"]
+    }}));
+    assert_eq!(
+        receive_preview_adapter_navigation(&mut adapter, &handshake, session_id, &revision),
+        Some(0)
+    );
+    let old_mount = navigation(serde_json::json!({"kind":"mounted", "value":{
+        "instanceId":"old","source":{"path":"src/First.vue","line":1,"column":1,
+        "evidence":"runtimeComponent"},"rootId":null
+    }}));
+    let refreshed = vec!["src/Later.vue".to_owned()];
+    assert!(!refreshed.is_empty());
+    adapter.source_paths(&refreshed).expect("refreshed manifest");
+    assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Absent);
+    assert_eq!(
+        receive_preview_adapter_navigation(&mut adapter, &old_mount, session_id, &revision),
+        Some(0)
+    );
+    assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Error);
+    assert!(adapter.snapshot().instances.is_empty());
+    assert_eq!(
+        receive_preview_adapter_navigation(&mut adapter, &handshake, session_id, &revision),
+        Some(0)
+    );
+    let new_mount = navigation(serde_json::json!({"kind":"mounted", "value":{
+        "instanceId":"new","source":{"path":"src/Later.vue","line":1,"column":1,
+        "evidence":"runtimeComponent"},"rootId":null
+    }}));
+    assert_eq!(
+        receive_preview_adapter_navigation(&mut adapter, &new_mount, session_id, &revision),
+        Some(0)
+    );
+    let snapshot = adapter.snapshot();
+    assert_eq!(snapshot.status, PreviewAdapterStatus::Available);
+    assert!(!snapshot.instances.is_empty());
+    assert_eq!(snapshot.instances.len(), 1);
+    assert_eq!(snapshot.instances[0].source.path, "src/Later.vue");
 }
 
 fn glob_matches(pattern: &str, value: &str) -> bool {
@@ -196,6 +365,7 @@ fn preview_adapter_navigation_channel_accepts_only_bounded_messages() {
         .expect("adapter navigation boundary")
         .0;
     assert!(callback.contains("receive_preview_adapter_navigation("));
+    assert!(callback.contains("preview_navigation_allowed(&navigation_origin, &current)"));
     assert!(callback.contains("advance_document()"));
     assert!(source.contains(".on_page_load(move |webview, payload|"));
     assert!(source.contains("preview_adapter_epoch_script(state.document_epoch())"));

@@ -66,4 +66,43 @@ describe('preview adapter bridge', () => {
     const message = JSON.parse(new URL(navigations[1] ?? '').searchParams.get('payload') ?? '').message
     expect(message).toEqual({ kind: 'error' })
   })
+
+  it('drains a refreshed handshake after the old in-flight mount is acknowledged', () => {
+    const listeners = new Map<string, (event: { detail: number }) => void>()
+    const navigations: string[] = []
+    const page = {
+      location: { origin: 'http://127.0.0.1:45678', assign: (url: string) => { navigations.push(url) } },
+      addEventListener: (name: string, listener: (event: { detail: number }) => void) => { listeners.set(name, listener) },
+    }
+    install(page, {
+      sessionId: 'session', revision: 'revision', origin: page.location.origin,
+      protocolVersion: 1, hostCapabilities: ['sourceMapping'],
+      epochEvent: 'epoch', ackEvent: 'ack', global: 'gitvanePreviewAdapter',
+      scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
+      messageLimit: 8192, pendingLimit: 256,
+    })
+    const bridge = Reflect.get(page, 'gitvanePreviewAdapter') as {
+      send: (message: unknown) => void; clearPending: () => void
+    }
+    listeners.get('epoch')?.({ detail: 1 })
+    bridge.send({ kind: 'handshake', value: { capabilities: ['sourceMapping'] } })
+    listeners.get('ack')?.({ detail: 1 })
+    bridge.send({ kind: 'mounted', value: { instanceId: 'old' } })
+    bridge.clearPending()
+    bridge.send({ kind: 'handshake', value: { capabilities: ['sourceMapping'] } })
+    bridge.send({ kind: 'mounted', value: { instanceId: 'new' } })
+    expect(navigations.length).toBeGreaterThan(0)
+    expect(navigations).toHaveLength(2)
+    listeners.get('ack')?.({ detail: 1 })
+    expect(navigations).toHaveLength(3)
+    listeners.get('ack')?.({ detail: 1 })
+    expect(navigations).toHaveLength(4)
+    const kinds = navigations.map(url => {
+      const payload = new URL(url).searchParams.get('payload') ?? ''
+      return JSON.parse(payload).message as { kind: string; value: { instanceId?: string } }
+    })
+    expect(kinds.length).toBeGreaterThan(0)
+    expect(kinds.map(message => message.kind)).toEqual(['handshake', 'mounted', 'handshake', 'mounted'])
+    expect(kinds[3]?.value.instanceId).toBe('new')
+  })
 })

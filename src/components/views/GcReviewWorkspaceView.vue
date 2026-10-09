@@ -705,6 +705,15 @@ watch(mode, (next) => {
             :pull-request-id="drafts.records[providerTab.id]?.pullRequestId ?? null"
             :base-revision="record.detail.request.baseOid"
             :head-revision="record.detail.request.headOid"
+            :head-changed-paths="record.detail.files.items
+              .filter(file => file.kind !== 'removed' && file.kind !== 'deleted')
+              .map(file => file.path)"
+            :base-changed-paths="record.detail.files.items
+              .filter(file => file.kind !== 'added')
+              .map(file => file.previousPath ?? file.path)"
+            :selected-path="record.selectedPath"
+            :base-selected-path="record.detail.files.items
+              .find(file => file.path === record.selectedPath)?.previousPath ?? record.selectedPath"
             @close="closePreview"
           />
         </div>

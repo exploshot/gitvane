@@ -29,6 +29,9 @@ ROOT = Path(__file__).resolve().parents[2]
 GATE_SUMMARY = ROOT / 'tools/agent-queue/agentq_gate.py'
 GIT_HOOKS_PATH = Path('.claude/hooks/git')
 EXECUTABLE_GIT_MODE = '100755'
+GATE_MODULE = 'ci'
+MODULE_FLAGS = ('-m', '--mod')
+SOURCE_ARGUMENT = '--source=.'
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
                 if sys.platform == 'darwin' else 'sudo systemctl restart nix-daemon')
 
@@ -273,7 +276,7 @@ def run(args):
                 verdict(args.log, RED, f'Gate command interrupted by signal {received[0]}')
                 return 128 + received[0]
             process = subprocess.Popen(args.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       start_new_session=True)
+                                       start_new_session=True, cwd=getattr(args, 'cwd', None))
             if getattr(args, 'lock', None):
                 record_group(args.lock, args.token, process.pid)
             if received:
@@ -341,11 +344,18 @@ def export_revision(revision, source):
 
 
 def command_with_source(command, source):
-    positions = [index for index, argument in enumerate(command) if argument.startswith('--source=')]
-    if len(positions) != 1 or command[positions[0]] != '--source=.':
-        raise ValueError('verify requires exactly one --source=. argument')
+    sources = [index for index, argument in enumerate(command)
+               if argument == '--source' or argument.startswith('--source=')]
+    if len(sources) != 1 or command[sources[0]] != SOURCE_ARGUMENT:
+        raise ValueError(f'verify requires exactly one {SOURCE_ARGUMENT} argument')
+    modules = [index for index, argument in enumerate(command)
+               if argument in MODULE_FLAGS or any(argument.startswith(flag + '=') for flag in MODULE_FLAGS)]
+    if (len(modules) != 1 or command[modules[0]] not in MODULE_FLAGS
+            or modules[0] + 1 >= len(command) or command[modules[0] + 1] != GATE_MODULE):
+        raise ValueError(f'verify requires exactly one module flag selecting {GATE_MODULE}')
     result = command.copy()
-    result[positions[0]] = f'--source={source}'
+    result[sources[0]] = f'--source={source}'
+    result[modules[0] + 1] = str(source / GATE_MODULE)
     return result
 
 
@@ -370,6 +380,7 @@ def verify(args):
             source.mkdir()
             export_revision(revision, source)
             gated = copy.copy(args)
+            gated.cwd = source
             gated.command = command_with_source(args.command, source)
             status = run(gated)
     except (OSError, subprocess.CalledProcessError, tarfile.TarError, ValueError) as error:

@@ -60,7 +60,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
             def stalled(_args):
                 args.raw.write_text('partial output\n')
                 gate.verdict(args.log, gate.STALLED, 'fixture timeout')
@@ -79,7 +79,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
             args.stamp.write_text('stale-revision\n')
             head = ['first-revision']
             queries = []
@@ -108,7 +108,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
             head = ['first-revision']
             exports = []
 
@@ -143,6 +143,77 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertFalse(exports[0][1].exists())
             self.assertEqual(args.stamp.read_text(), 'first-revision\n')
 
+    def test_head_move_away_and_back_executes_captured_module(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            live = root / 'live'
+            (live / 'ci/src').mkdir(parents=True)
+            (live / 'ci/src/index.ts').write_text('revision A')
+            finished = root / 'finished'
+            launcher = root / 'dagger_fixture.py'
+            launcher.write_text(
+                'import os\n'
+                'from pathlib import Path\n'
+                'import sys\n'
+                'arguments = sys.argv[1:]\n'
+                "module = Path(arguments[arguments.index('-m') + 1])\n"
+                "source = Path(next(value.split('=', 1)[1] for value in arguments "
+                "if value.startswith('--source=')))\n"
+                "if not module.is_absolute(): module = Path(os.environ['LIVE_REPO']) / module\n"
+                "if (Path.cwd() != source.resolve() or module != source / 'ci' "
+                "or module.joinpath('src/index.ts').read_text() != 'revision A'): sys.exit(3)\n"
+                "Path(os.environ['FINISHED']).write_text('revision A')\n"
+                "print('fixture passed', flush=True)\n")
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             stamp=root / 'gate.sha', silence_seconds=5, stream=False,
+                             command=[sys.executable, str(launcher), '-m', 'ci',
+                                      'verify', '--source=.'])
+            head = ['revision A']
+
+            def git(*arguments):
+                if arguments[0] == 'status':
+                    return ''
+                if arguments[-1] == 'HEAD^{commit}':
+                    return 'revision A' if finished.exists() else head[0]
+                return 'tree A'
+
+            def export(revision, source):
+                self.assertEqual(revision, 'revision A')
+                (source / 'ci/src').mkdir(parents=True)
+                (source / 'ci/src/index.ts').write_text('revision A')
+                head[0] = 'revision B'
+                (live / 'ci/src/index.ts').write_text('revision B')
+
+            with mock.patch.object(gate, 'git', side_effect=git):
+                with mock.patch.object(gate, 'export_revision', side_effect=export):
+                    with mock.patch.dict(os.environ, {'LIVE_REPO': str(live),
+                                                      'FINISHED': str(finished)}):
+                        self.assertEqual(gate.verify(args), 0)
+            self.assertEqual(finished.read_text(), 'revision A')
+            self.assertEqual(args.stamp.read_text(), 'revision A\n')
+
+    def test_verify_rejects_unpinned_module(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / 'source'
+            cases = (['dagger', 'verify', '--source=.'],
+                     ['dagger', '-m', 'other', 'verify', '--source=.'],
+                     ['dagger', '-m', 'ci', '--mod', 'other', 'verify', '--source=.'],
+                     ['dagger', '--mod=ci', 'verify', '--source=.'],
+                     ['dagger', '-m', 'ci', 'verify', '--source=.', '--source', '/live'])
+            self.assertGreater(len(cases), 0)
+            for command in cases:
+                with self.subTest(command=command):
+                    with self.assertRaises(ValueError):
+                        gate.command_with_source(command, source)
+
+    def test_verify_pins_command_line_module_alias(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / 'source'
+            command = ['dagger', '--mod', 'ci', 'call', 'verify', '--source=.']
+            self.assertEqual(gate.command_with_source(command, source),
+                             ['dagger', '--mod', str(source / 'ci'), 'call', 'verify',
+                              f'--source={source}'])
+
     def test_export_revision_archives_exact_commit(self):
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / 'source'
@@ -174,7 +245,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
             statuses = iter(('', ' M changed-file'))
             def git(*arguments):
                 if arguments[0] == 'status':
@@ -195,7 +266,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
             args.stamp.write_text('stale-revision\n')
             def git(*arguments):
                 return ' M changed-file' if arguments[0] == 'status' else 'captured-revision'
@@ -210,7 +281,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha', command=['dagger', 'verify', '--source=.'])
+                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
             def git(*arguments):
                 if arguments[0] == 'status':
                     return ''

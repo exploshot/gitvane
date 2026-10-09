@@ -1,4 +1,4 @@
-use redb::{Database, ReadableTable, TableHandle};
+use redb::{Database, TableHandle};
 use shared_errors::{Error, Result};
 use shared_types::repository_insights::HistorySizeReport;
 

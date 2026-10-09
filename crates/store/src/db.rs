@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::path::Path;
 
-use redb::{Database, ReadableTable, TableDefinition, TableHandle, WriteTransaction};
+use redb::{Database, ReadableTable, TableHandle, WriteTransaction};
 use shared_errors::Error;
 
 use crate::error::store_err;

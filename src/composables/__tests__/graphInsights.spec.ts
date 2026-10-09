@@ -1,6 +1,26 @@
-import { expect, it } from 'vitest'
-import { graphDateBounds, graphDateWindow } from '@/composables/graphInsights'
+import { expect, it, vi } from 'vitest'
+import { graphDateBounds, graphDateWindow, graphInsightsIpc } from '@/composables/graphInsights'
 import { GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
+
+const commands = vi.hoisted(() => ({
+  getGraphDateMap: vi.fn(), getGraphDateSelection: vi.fn(), getGraphHeatRange: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+it('routes graph insight reads through typed IPC requests and propagates unavailability', async () => {
+  const map = { snapshot: 'snapshot', indexedCount: 0, earliestTimestamp: 0, latestTimestamp: 0, bins: [] }
+  commands.getGraphDateMap.mockResolvedValueOnce({ status: 'ok', data: map })
+  commands.getGraphDateSelection.mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'snapshot' } })
+  commands.getGraphHeatRange.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'unavailable' } })
+  expect(await graphInsightsIpc.dateMap('/repo', 'snapshot')).toEqual(map)
+  expect(await graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2)).toEqual({ snapshot: 'snapshot' })
+  await expect(graphInsightsIpc.heatRange('/repo', 'snapshot', 0, 1, 'churn')).rejects.toMatchObject({
+    ipcError: { code: 'ipc', message: 'unavailable' },
+  })
+  expect(commands.getGraphDateMap).toHaveBeenCalledWith('/repo', 'snapshot')
+  expect(commands.getGraphDateSelection).toHaveBeenCalledWith('/repo', { snapshot: 'snapshot', fromTimestamp: 1, toTimestamp: 2 })
+  expect(commands.getGraphHeatRange).toHaveBeenCalledWith('/repo', { snapshot: 'snapshot', start: 0, count: 1, metric: 'churn' })
+})
 
 it('maps minimap bins to an inclusive date interval and handles an empty brush', () => {
   const bins = Array.from({ length: GRAPH_MINIMAP_MAX_BINS }, (_, index) => ({

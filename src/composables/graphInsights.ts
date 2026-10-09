@@ -1,28 +1,9 @@
-import { invoke } from '@tauri-apps/api/core'
+import { commands } from '@/types/generated/bindings'
+import { unwrapIpc } from '@/api/ipcResult'
+import type { GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange } from '@/types/generated/bindings'
 import { GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 
-export type GraphHeatMetric = 'churn' | 'filesChanged'
-export type GraphHeatRange = {
-  snapshot: string
-  start: number
-  metric: GraphHeatMetric
-  points: { position: number; value: number }[]
-}
-export type GraphDateMap = {
-  snapshot: string
-  indexedCount: number
-  earliestTimestamp: number
-  latestTimestamp: number
-  bins: { startTimestamp: number; count: number }[]
-}
-export type GraphDateSelection = {
-  snapshot: string
-  indexedCount: number
-  fromTimestamp: number
-  toTimestamp: number
-  firstPosition: number | null
-  lastPosition: number | null
-}
+export type { GraphHeatMetric, GraphHeatRange, GraphDateMap, GraphDateSelection } from '@/types/generated/bindings'
 
 export function graphDateBinCount(map: GraphDateMap): number | null {
   if (!Number.isSafeInteger(map.earliestTimestamp) || !Number.isSafeInteger(map.latestTimestamp)
@@ -55,9 +36,10 @@ export function graphDateWindow(selection: GraphDateSelection | null): { first: 
 }
 
 export const graphInsightsIpc = {
-  dateMap: (repoPath: string, snapshot: string) => invoke<GraphDateMap>('get_graph_date_map', { repoPath, snapshot }),
-  dateSelection: (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number) =>
-    invoke<GraphDateSelection>('get_graph_date_selection', { repoPath, request: { snapshot, fromTimestamp, toTimestamp } }),
-  heatRange: (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric) =>
-    invoke<GraphHeatRange>('get_graph_heat_range', { repoPath, request: { snapshot, start, count, metric } }),
+  dateMap: async (repoPath: string, snapshot: string): Promise<GraphDateMap> =>
+    unwrapIpc(await commands.getGraphDateMap(repoPath, snapshot)),
+  dateSelection: async (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number): Promise<GraphDateSelection> =>
+    unwrapIpc(await commands.getGraphDateSelection(repoPath, { snapshot, fromTimestamp, toTimestamp })),
+  heatRange: async (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric): Promise<GraphHeatRange> =>
+    unwrapIpc(await commands.getGraphHeatRange(repoPath, { snapshot, start, count, metric })),
 }

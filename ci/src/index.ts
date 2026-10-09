@@ -994,6 +994,17 @@ export class Ci {
 
   @func()
   async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    const apparmor = this.withLaneRunId(
+      dag.container()
+        .from('ubuntu:24.04')
+        .withExec(['apt-get', 'update'])
+        .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'apparmor'])
+        .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: CI_TEST_SOURCE }))
+        .withWorkdir('/src')
+        .withExec(['apparmor_parser', '-Q', '-K', 'src-tauri/linux/apparmor/gitvane']),
+      runId,
+    )
+    await apparmor.sync()
     let probe = dag.directory()
     for (const path of SOURCE_FILTER_PATHS) {
       probe = probe.withNewFile(path, 'NGG-118 intentionally invalid probe content\n')

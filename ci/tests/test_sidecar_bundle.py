@@ -137,6 +137,14 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertIn('change_profile -> gitvane-cloud-hypervisor,', rules)
         self.assertIn('change_profile -> gitvane-virtiofsd,', rules)
 
+    def test_apparmor_profiles_use_nonexec_file_rules(self):
+        profile = PROFILE.read_text()
+        blocks = re.findall(r'^profile [^\n]+ \{(.*?)^\}', profile, re.MULTILINE | re.DOTALL)
+        self.assertEqual(len(blocks), 3)
+        for block in blocks:
+            self.assertNotRegex(block, re.compile(r'^\s*file,\s*$', re.MULTILINE))
+            self.assertRegex(block, re.compile(r'^\s*/\*\* Pix,\s*$', re.MULTILINE))
+
 
 if __name__ == '__main__':
     unittest.main()

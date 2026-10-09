@@ -40,7 +40,7 @@ EOF
 cat > smoke-worktree/node_modules/fixture-helper/index.js <<'EOF'
 exports.answer = 42
 EOF
-PROOT_NO_SECCOMP=1 proot -R smoke-root -b "$PWD/smoke-worktree:/worktree" \
+env -i PROOT_NO_SECCOMP=1 PROOT_TMP_DIR="${TMPDIR:-/tmp}" "$(command -v proot)" -R smoke-root -b "$PWD/smoke-worktree:/worktree" \
   /bin/sh -ec 'export HOME=/run/gitvane PATH=/bin; cd "$1"; cargo clippy --locked --offline -- -D warnings; npm ls --offline --all; npm run lint' sh /worktree
 test -d smoke-worktree/target/debug/deps
 test "$(cat smoke-worktree/npm-lint-ran)" = ok

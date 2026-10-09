@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 
-import { emitRepositoryPalette } from '@/composables/repositoryPaletteEvents'
+import { emitRepositoryPalette, openRepositorySurface, RepositorySurfaceFailure } from '@/composables/repositoryPaletteEvents'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { REBASE_MODE_SURFACE } from '@/constants/repositoryHeader'
@@ -80,7 +80,7 @@ export const useShellStore = defineStore('shell', {
     },
   },
   actions: {
-    openStashSave(): boolean {
+    async openStashSave(): Promise<boolean> {
       const repository = useRepositoryStore()
       const path = repository.repoPath
       if (path === null || repository.loadState !== 'ready' || this.repositorySurface === REBASE_MODE_SURFACE
@@ -88,18 +88,26 @@ export const useShellStore = defineStore('shell', {
         || repository.refreshState === 'error' && repository.refreshError !== null
           && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code)
         || useStashStore().stateFor(path).savePending) return false
-      this.navigate({ view: 'repository', surface: DEFAULT_REPOSITORY_SURFACE })
+      try { await openRepositorySurface(this, 'stash', DEFAULT_REPOSITORY_SURFACE) }
+      catch (reason) {
+        if (reason instanceof RepositorySurfaceFailure) return false
+        throw reason
+      }
       emitRepositoryPalette(this, 'stash')
       return true
     },
-    requestRepositoryAction(kind: RepositoryPaletteAction): boolean {
+    async requestRepositoryAction(kind: RepositoryPaletteAction): Promise<boolean> {
       const repository = useRepositoryStore()
       const path = repository.repoPath
       if (path === null || repository.loadState !== 'ready' || this.repositorySurface === REBASE_MODE_SURFACE
         || repository.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code)
         || repository.refreshState === 'error' && repository.refreshError !== null
           && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code)) return false
-      this.navigate({ view: 'repository', surface: this.repositorySurface })
+      try { await openRepositorySurface(this, kind, this.repositorySurface) }
+      catch (reason) {
+        if (reason instanceof RepositorySurfaceFailure) return false
+        throw reason
+      }
       emitRepositoryPalette(this, kind)
       return true
     },

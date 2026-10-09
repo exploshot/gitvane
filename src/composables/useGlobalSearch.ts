@@ -96,8 +96,8 @@ export function useGlobalSearch() {
       if (path !== null) historyPurge.open(path)
       return
     }
-    if (id === 'stash') { shell.openStashSave(); return }
-    shell.requestRepositoryAction(id)
+    if (id === 'stash') { void shell.openStashSave(); return }
+    void shell.requestRepositoryAction(id)
   }
 
   function selectRef(branch: BranchRef, owner: TabId | null, path: string): void {

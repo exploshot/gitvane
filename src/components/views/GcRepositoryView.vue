@@ -84,7 +84,7 @@ import { useConflictStore } from '@/stores/conflict'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { useRebaseStore } from '@/stores/rebase'
 import { useShellStore } from '@/stores/shell'
-import { subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
+import { registerRepositorySurface, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 import { useStashStore } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { RepositoryTabViewRecord, TabId } from '@/stores/workspace'
@@ -303,6 +303,7 @@ const isAddSubtreePending = computed(() => submodules.isActionPending(SUBTREE_AD
 const inspectorContent = ref<HTMLElement | null>(null)
 const commitComposer = ref<InstanceType<typeof GcCommitComposer> | null>(null)
 const repositoryCommands = ref<InstanceType<typeof GcRepositoryCommands> | null>(null)
+const workspaceSidebar = ref<InstanceType<typeof GcWorkspaceSidebar> | null>(null)
 const worktreeInitialBranch = ref('')
 const inspectedWorktreeOpenError = ref<string | null>(null)
 const now = useClock()
@@ -318,7 +319,11 @@ const stashDialogAvailable = computed(() => repoPath.value !== null && repositor
   && (repository.error === null || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code))
   && shell.activeView === 'repository' && surface.value === DEFAULT_REPOSITORY_SURFACE)
 let stopStashSave: (() => void) | null = null
+let stopRepositorySurface: (() => void) | null = null
 onMounted(() => {
+  stopRepositorySurface = registerRepositorySurface(shell, kind => repositoryCommands.value !== null
+    && (kind !== 'stash' || stashDialogAvailable.value && workspaceSidebar.value !== null
+      && repoPath.value !== null && !stashStore.stateFor(repoPath.value).savePending))
   stopStashSave = subscribeRepositoryPalette((owner, kind) => {
     if (owner !== shell || kind !== 'stash' || !stashDialogAvailable.value) return
     settingsOpen.value = false
@@ -332,6 +337,8 @@ watch([repoPath, () => repository.activeTabId, () => repository.loadGeneration, 
     }
   }, { flush: 'sync' })
 onBeforeUnmount(() => {
+  stopRepositorySurface?.()
+  stopRepositorySurface = null
   stopStashSave?.()
   stopStashSave = null
   stashSaveDialogOpen.value = false
@@ -1148,7 +1155,7 @@ watch(tab, async value => {
     <div v-show="!settingsOpen" class="repo-body">
       <div v-if="surface === 'graph'" ref="columnsElement" class="repo-columns">
         <GcIsland v-show="!expandedDiff" class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
-          <GcWorkspaceSidebar v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees" :now="now"
+          <GcWorkspaceSidebar ref="workspaceSidebar" v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees" :now="now"
             :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"
             :submodule-issues="submoduleIssues"
             :submodule-truncation="submoduleTruncation" :selected-submodule="submodulePath"

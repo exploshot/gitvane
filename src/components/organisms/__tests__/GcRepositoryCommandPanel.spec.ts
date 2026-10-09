@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
+import { emitRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -28,7 +29,8 @@ describe('repository command panels', () => {
   it('opens the requested palette action in the existing repository panel', async () => {
     const wrapper = setup()
     const shell = useShellStore()
-    expect(shell.requestRepositoryAction('branch')).toBe(true)
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    emitRepositoryPalette(shell, 'branch')
     await flushPromises()
     expect(wrapper.get('.command-panel').attributes('aria-label')).toBe(copy.branch)
   })
@@ -37,7 +39,8 @@ describe('repository command panels', () => {
     commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
     const wrapper = setup()
     const shell = useShellStore()
-    expect(shell.requestRepositoryAction(kind)).toBe(true)
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    emitRepositoryPalette(shell, kind)
     await flushPromises()
     expect(wrapper.get('.command-panel').attributes('aria-label')).toBe(copy[kind])
   })
@@ -45,7 +48,8 @@ describe('repository command panels', () => {
   it('closes a palette panel after the repository generation changes', async () => {
     const wrapper = setup()
     const shell = useShellStore()
-    expect(shell.requestRepositoryAction('branch')).toBe(true)
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    emitRepositoryPalette(shell, 'branch')
     await flushPromises()
     expect(wrapper.find('.command-panel').exists()).toBe(true)
     useRepositoryStore().loadGeneration += 1
@@ -58,7 +62,8 @@ describe('repository command panels', () => {
     const wrapper = setup(pinia)
     const shell = useShellStore()
     wrapper.unmount()
-    expect(shell.requestRepositoryAction('branch')).toBe(true)
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    emitRepositoryPalette(shell, 'branch')
     const remounted = setup(pinia)
     await flushPromises()
     expect(remounted.find('.command-panel').exists()).toBe(false)
@@ -67,7 +72,8 @@ describe('repository command panels', () => {
   it('closes a palette panel when repository access is lost', async () => {
     const wrapper = setup()
     const shell = useShellStore()
-    expect(shell.requestRepositoryAction('branch')).toBe(true)
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    emitRepositoryPalette(shell, 'branch')
     await flushPromises()
     expect(wrapper.find('.command-panel').exists()).toBe(true)
     const repository = useRepositoryStore()
@@ -79,7 +85,8 @@ describe('repository command panels', () => {
   it('does not restore a palette panel after leaving and returning to the repository', async () => {
     const wrapper = setup()
     const shell = useShellStore()
-    expect(shell.requestRepositoryAction('branch')).toBe(true)
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    emitRepositoryPalette(shell, 'branch')
     await flushPromises()
     expect(wrapper.find('.command-panel').exists()).toBe(true)
     shell.navigate({ view: 'home', surface: shell.repositorySurface })

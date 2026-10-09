@@ -14,7 +14,7 @@ import { useShellStore } from '@/stores/shell'
 import { useSettingsStore } from '@/stores/settings'
 import { useStashStore } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
+import { registerRepositorySurface, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 
 const commands = vi.hoisted(() => ({
   checkoutBranch: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
@@ -153,7 +153,7 @@ describe('GcGlobalSearch', () => {
     })
     await flushPromises()
     expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBe('true')
-    expect(useShellStore().requestRepositoryAction('fetch')).toBe(false)
+    expect(await useShellStore().requestRepositoryAction('fetch')).toBe(false)
 
     useRepositoryStore().$patch({
       refreshState: 'idle', refreshError: null,
@@ -161,7 +161,7 @@ describe('GcGlobalSearch', () => {
     })
     await flushPromises()
     expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBe('true')
-    expect(useShellStore().requestRepositoryAction('fetch')).toBe(false)
+    expect(await useShellStore().requestRepositoryAction('fetch')).toBe(false)
   })
 
   it('opens the repository from Home after its path becomes unavailable', async () => {
@@ -208,6 +208,7 @@ describe('GcGlobalSearch', () => {
     const repository = useRepositoryStore()
     repository.$patch({ repoPath: '/repo', loadState: 'ready' })
     const shell = useShellStore()
+    const stopSurface = registerRepositorySurface(shell, () => true)
     let branchRequests = 0
     let stashRequests = 0
     const stop = subscribeRepositoryPalette((owner, kind) => {
@@ -219,15 +220,18 @@ describe('GcGlobalSearch', () => {
     await open(wrapper)
     await wrapper.get('[data-ui="global-search.input"]').setValue('>new branch')
     await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
     expect(branchRequests).toBe(1)
     shell.navigate({ view: 'settings', surface: 'pullRequests' })
     await open(wrapper)
     await wrapper.get('[data-ui="global-search.input"]').setValue('>stash')
     await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
     expect(stashRequests).toBe(1)
     expect(shell.activeView).toBe('repository')
     expect(shell.repositorySurface).toBe('graph')
     stop()
+    stopSurface()
   })
 
   it('disables Stash with a typed reason during a save and never queues it', async () => {
@@ -235,6 +239,7 @@ describe('GcGlobalSearch', () => {
     const stash = useStashStore()
     stash.repoState('/repo').savePending = true
     const shell = useShellStore()
+    const stopSurface = registerRepositorySurface(shell, () => true)
     let stashRequests = 0
     const stop = subscribeRepositoryPalette((owner, kind) => { if (owner === shell && kind === 'stash') stashRequests += 1 })
     const wrapper = mountSearch()
@@ -253,22 +258,27 @@ describe('GcGlobalSearch', () => {
     expect(result.attributes('aria-disabled')).toBeUndefined()
     expect(stashRequests).toBe(0)
     await result.trigger('click')
+    await flushPromises()
     expect(stashRequests).toBe(1)
     expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
     stop()
+    stopSurface()
   })
 
   it.each(['fetch', 'pull', 'push'] as const)('routes %s to the existing repository controls', async kind => {
     useRepositoryStore().$patch({ repoPath: '/repo', loadState: 'ready', branches: [main] })
     const shell = useShellStore()
+    const stopSurface = registerRepositorySurface(shell, () => true)
     let requests = 0
     const stop = subscribeRepositoryPalette((owner, action) => { if (owner === shell && action === kind) requests += 1 })
     const wrapper = mountSearch()
     await open(wrapper)
     await wrapper.get('[data-ui="global-search.input"]').setValue(`>${kind}`)
     await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
     expect(requests).toBe(1)
     stop()
+    stopSurface()
   })
 
   it('toggles density through settings only after settings load', async () => {

@@ -2,7 +2,7 @@ import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
+import { openRepositorySurface, registerRepositorySurface, RepositorySurfaceFailure, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 const { loadRecentRepositories, replaceRecentRepositories } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
@@ -33,13 +33,12 @@ const { useShellStore } = await import('@/stores/shell')
 const TEST_TAB_ID = 'repository-test-tab'
 const TEST_REPOSITORY_PATH = '/repo'
 
-function requestStashFromRepository() {
+function prepareStashFromRepository() {
   const repository = useRepositoryStore()
   repository.$patch({ repoPath: TEST_REPOSITORY_PATH, loadState: 'ready' })
   const shell = useShellStore()
   shell.registerTab(TEST_TAB_ID)
   shell.navigate({ view: 'repository', surface: shell.repositorySurface })
-  expect(shell.openStashSave()).toBe(true)
   return shell
 }
 
@@ -61,15 +60,83 @@ afterEach(() => {
 })
 
 describe('useShellStore', () => {
-  it('emits one immediate Stash request and does not retain it across navigation', () => {
-    const shell = requestStashFromRepository()
+  it('emits Stash once after the mounted surface is ready and does not retain it', async () => {
+    const shell = prepareStashFromRepository()
+    const stopSurface = registerRepositorySurface(shell, () => true)
     let requests = 0
     const stop = subscribeRepositoryPalette((owner, kind) => { if (owner === shell && kind === 'stash') requests += 1 })
-    expect(shell.openStashSave()).toBe(true)
+    expect(await shell.openStashSave()).toBe(true)
     expect(requests).toBe(1)
     shell.navigate({ view: 'repository', surface: shell.repositorySurface })
     expect(requests).toBe(1)
     stop()
+    stopSurface()
+  })
+
+  it('drops a repository action when navigation supersedes its mount', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: TEST_REPOSITORY_PATH, loadState: 'ready' })
+    const shell = useShellStore()
+    const stopSurface = registerRepositorySurface(shell, () => true)
+    let requests = 0
+    const stop = subscribeRepositoryPalette((owner, kind) => { if (owner === shell && kind === 'branch') requests += 1 })
+    const pending = shell.requestRepositoryAction('branch')
+    shell.navigate({ view: 'settings', surface: shell.repositorySurface })
+    expect(await pending).toBe(false)
+    expect(requests).toBe(0)
+    stop()
+    stopSurface()
+  })
+
+  it('drops a repository action when no mounted view registers controls', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: TEST_REPOSITORY_PATH, loadState: 'ready' })
+    const shell = useShellStore()
+    let requests = 0
+    const stop = subscribeRepositoryPalette((owner, kind) => { if (owner === shell && kind === 'branch') requests += 1 })
+    expect(await shell.requestRepositoryAction('branch')).toBe(false)
+    expect(requests).toBe(0)
+    stop()
+  })
+
+  it('rejects a missing destination with a typed unavailable reason', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: TEST_REPOSITORY_PATH, loadState: 'ready' })
+    const shell = useShellStore()
+    await expect(openRepositorySurface(shell, 'fetch', shell.repositorySurface))
+      .rejects.toMatchObject({ code: 'unavailable' })
+    await expect(openRepositorySurface(shell, 'fetch', shell.repositorySurface))
+      .rejects.toBeInstanceOf(RepositorySurfaceFailure)
+  })
+
+  it('drops a repository action when its generation changes before mount', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: TEST_REPOSITORY_PATH, loadState: 'ready' })
+    const shell = useShellStore()
+    const stopSurface = registerRepositorySurface(shell, () => true)
+    let requests = 0
+    const stop = subscribeRepositoryPalette((owner, kind) => { if (owner === shell && kind === 'fetch') requests += 1 })
+    const pending = shell.requestRepositoryAction('fetch')
+    repository.loadGeneration += 1
+    expect(await pending).toBe(false)
+    expect(requests).toBe(0)
+    stop()
+    stopSurface()
+  })
+
+  it('drops a repository action when access is lost before controls mount', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: TEST_REPOSITORY_PATH, loadState: 'ready' })
+    const shell = useShellStore()
+    const stopSurface = registerRepositorySurface(shell, () => true)
+    let requests = 0
+    const stop = subscribeRepositoryPalette((owner, kind) => { if (owner === shell && kind === 'fetch') requests += 1 })
+    const pending = shell.requestRepositoryAction('fetch')
+    repository.$patch({ refreshState: 'error', refreshError: { code: 'repository_not_in_session', message: 'Session lost' } })
+    expect(await pending).toBe(false)
+    expect(requests).toBe(0)
+    stop()
+    stopSurface()
   })
 
   it('opens the exact agent run and keeps repository return navigation', () => {

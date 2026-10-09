@@ -201,7 +201,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
   it('renders the stash form from the repository view open flag', async () => {
     const { pinia, wrapper } = mountSidebar(true)
     const shell = useShellStore(pinia)
-    expect(shell.openStashSave()).toBe(true)
+    expect(await shell.openStashSave()).toBe(false)
     expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
     await wrapper.setProps({ stashSaveDialogOpen: true })
     await flushPromises()
@@ -211,7 +211,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
   it('does not queue a stash dialog while a save is in flight', async () => {
     const { pinia, wrapper } = mountSidebar(true)
     const shell = useShellStore(pinia)
-    expect(shell.openStashSave()).toBe(true)
+    expect(await shell.openStashSave()).toBe(false)
     await wrapper.setProps({ stashSaveDialogOpen: true })
     await flushPromises()
     await wrapper.get(ui('explorer-stashes.save-form')).trigger('submit')
@@ -225,7 +225,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     useStashStore(pinia).repoState(REPO_PATH).savePending = true
     await wrapper.setProps({ isSaveStashPending: true })
     expect(wrapper.get(ui('explorer-stashes.save')).attributes('disabled')).toBeDefined()
-    expect(shell.openStashSave()).toBe(false)
+    expect(await shell.openStashSave()).toBe(false)
     await flushPromises()
     expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
 

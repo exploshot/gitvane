@@ -26,6 +26,7 @@ const ZERO_BOUND: f64 = 0.0;
 const MAIN_WINDOW_LABEL: &str = "main";
 const PREVIEW_WEBVIEW_REFUSED: &str = "preview webview session is unavailable";
 const PREVIEW_WEBVIEW_FAILED: &str = "preview webview operation failed";
+const PREVIEW_INVALID_REQUEST: &str = "invalid preview request";
 const PREVIEW_HISTORY_BACK: &str = "history.back()";
 const PREVIEW_HISTORY_FORWARD: &str = "history.forward()";
 
@@ -157,6 +158,24 @@ pub fn preview_route_probe_availability(
     result: shared_errors::Result<Option<u16>>,
 ) -> Result<PreviewRouteAvailability, IpcError> {
     result?.map(providers::preview_route::preview_route_status).ok_or_else(refused)
+}
+
+pub fn preview_repository_admission<T>(
+    admitted: Result<T, IpcError>,
+) -> Result<Option<T>, IpcError> {
+    match admitted {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.code == IpcErrorCode::RepositoryPathUnavailable => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn validate_preview_start_request(request: &StartPreviewRequest) -> Result<(), IpcError> {
+    request.validate().map_err(|_| {
+        IpcError::from(shared_errors::Error::Validation {
+            reason: PREVIEW_INVALID_REQUEST.to_owned(),
+        })
+    })
 }
 
 pub fn clamp_preview_bounds(
@@ -508,9 +527,9 @@ pub async fn resolve_preview_identity(
         git_engine::repository_identity(&path)
     })
     .await;
-    match common {
-        Ok(common) => Ok(service.resolve_identity(&common, &pull_request_id, &revision).await),
-        Err(_) => Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository)),
+    match preview_repository_admission(common)? {
+        Some(common) => Ok(service.resolve_identity(&common, &pull_request_id, &revision).await),
+        None => Ok(PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository)),
     }
 }
 
@@ -520,12 +539,16 @@ pub async fn start_preview(
     request: StartPreviewRequest,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<PreviewStartOutcome, IpcError> {
-    if request.validate().is_err() {
-        return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
-    }
-    if run_repository_operation(request.repository_path.clone(), GitOperationKind::Read, || Ok(()))
-        .await
-        .is_err()
+    validate_preview_start_request(&request)?;
+    if preview_repository_admission(
+        run_repository_operation(
+            request.repository_path.clone(),
+            GitOperationKind::Read,
+            || Ok(()),
+        )
+        .await,
+    )?
+    .is_none()
     {
         return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
     }

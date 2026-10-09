@@ -1,12 +1,16 @@
 use std::{fs, path::PathBuf};
 
-use ngg::error::IpcErrorCode;
+use ngg::error::{IpcError, IpcErrorCode};
 use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, PreviewWebviewOwner,
-    clamp_preview_bounds, preview_navigation_allowed, preview_route_probe_availability,
-    preview_route_url, preview_session_is_live, preview_session_key,
+    clamp_preview_bounds, preview_navigation_allowed, preview_repository_admission,
+    preview_route_probe_availability, preview_route_url, preview_session_is_live,
+    preview_session_key, validate_preview_start_request,
 };
-use shared_types::preview::{PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession};
+use shared_types::preview::{
+    PREVIEW_OID_BYTES, PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession,
+    StartPreviewRequest,
+};
 
 const CAPABILITY_DIRECTORY: &str = "capabilities";
 const CAPABILITY_FILE_COUNT: usize = 2;
@@ -22,6 +26,40 @@ fn preview_route_probe_preserves_typed_failures() {
     assert_eq!(
         preview_route_probe_availability(Ok(None)).expect_err("missing live session").code,
         IpcErrorCode::Refused
+    );
+}
+
+#[test]
+fn preview_repository_admission_only_marks_missing_paths_unavailable() {
+    let missing = IpcError::from(shared_errors::Error::RepositoryPathUnavailable {
+        path: PathBuf::from("/missing/preview"),
+    });
+    assert_eq!(preview_repository_admission::<()>(Err(missing)).expect("missing path"), None);
+    let validation =
+        IpcError::from(shared_errors::Error::Validation { reason: "invalid admission".to_owned() });
+    assert_eq!(
+        preview_repository_admission::<()>(Err(validation))
+            .expect_err("validation must propagate")
+            .code,
+        IpcErrorCode::Validation
+    );
+    assert_eq!(preview_repository_admission(Ok(())).expect("admitted"), Some(()));
+}
+
+#[test]
+fn preview_start_request_validation_is_not_repository_unavailable() {
+    let request = StartPreviewRequest {
+        repository_path: "relative/path".to_owned(),
+        identity: PreviewIdentity {
+            repository_identity: "directory:1:2".to_owned(),
+            provider_repository_id: "provider_repository:123".to_owned(),
+            pull_request_id: "pull_request:123".to_owned(),
+            revision: "a".repeat(PREVIEW_OID_BYTES),
+        },
+    };
+    assert_eq!(
+        validate_preview_start_request(&request).expect_err("invalid path").code,
+        IpcErrorCode::Validation
     );
 }
 

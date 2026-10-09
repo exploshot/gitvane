@@ -178,7 +178,8 @@ export const usePreviewStore = defineStore('preview', () => {
         return
       }
       if (result.kind === 'unavailable') {
-        state.startPendingConfirmation = true
+        state.startPendingConfirmation = result.value !== 'repository'
+        if (!state.startPendingConfirmation) state.startBaselineGeneration = null
         state.unavailable = result.value
         state.unavailableFromSessionLookup = false
         tasks.fail(taskId, PREVIEW_COPY.unavailableReason(result.value), null)

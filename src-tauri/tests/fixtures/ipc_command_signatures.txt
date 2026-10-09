@@ -66,6 +66,7 @@ async connectProvider(request: ProviderConnectRequest) : Promise<Result<Provider
 async listProviderAccounts() : Promise<Result<ProviderAccountListing, IpcError>> {
 async disconnectProvider(connectionId: string) : Promise<Result<null, IpcError>> {
 async mapProviderRepository(connectionId: string, fullPath: string) : Promise<Result<ProviderRepository, IpcError>> {
+async mapLinkedProviderRepository(connectionId: string, providerAccountId: string, fullPath: string, linkedRemoteId: string | null) : Promise<Result<MappedProviderRepository, IpcError>> {
 async listProviderIssues(repository: ProviderRepository, cursor: string | null, issueState: ProviderIssueState) : Promise<Result<ProviderIssuePage, IpcError>> {
 async getProviderIssue(repository: ProviderRepository, number: number) : Promise<Result<ProviderIssue, IpcError>> {
 async openProviderIssueInBrowser(repository: ProviderRepository, number: number) : Promise<Result<null, IpcError>> {
@@ -96,6 +97,7 @@ async discardReviewDraft(reviewDraftId: string) : Promise<Result<null, IpcError>
 async confirmReviewDraftSubmission(reviewDraftId: string) : Promise<Result<null, IpcError>> {
 async reopenUnconfirmedReviewDraft(reviewDraftId: string) : Promise<Result<null, IpcError>> {
 async submitReviewDraft(request: SubmitReviewDraftRequest) : Promise<Result<SubmitReviewDraftReceipt, IpcError>> {
+async reconcileReviewDraftSubmission(request: SubmitReviewDraftRequest) : Promise<Result<ReconcileReviewDraftSubmissionOutcome, IpcError>> {
 async computeAnchorContextHash(request: AnchorContextHashRequest) : Promise<Result<string, IpcError>> {
 async reconcileReviewDraftAnchors(repoPath: string, reviewDraftId: string) : Promise<Result<ReconcileReviewDraftAnchorsResponse, IpcError>> {
 async analyzePullRequest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest, IpcError>> {
@@ -133,12 +135,10 @@ async resolvePreviewIdentity(repositoryPath: string, pullRequestId: string, revi
 async startPreview(request: StartPreviewRequest) : Promise<Result<PreviewStartOutcome, IpcError>> {
 async getPreviewSession(identity: PreviewIdentity) : Promise<Result<PreviewSessionOutcome, IpcError>> {
 async stopPreview(identity: PreviewIdentity, generation: number) : Promise<Result<PreviewSessionOutcome, IpcError>> {
-async openPreviewWebview(sessionId: string) : Promise<Result<null, IpcError>> {
-async setPreviewViewport(sessionId: string, bounds: PreviewBounds) : Promise<Result<null, IpcError>> {
+async openPreviewWebview(sessionId: string, owner: number) : Promise<Result<null, IpcError>> {
+async setPreviewViewport(sessionId: string, bounds: PreviewBounds, owner: number) : Promise<Result<null, IpcError>> {
 async navigatePreview(sessionId: string, direction: PreviewNavigation) : Promise<Result<null, IpcError>> {
-async closePreviewWebview(sessionId: string) : Promise<Result<null, IpcError>> {
-async getPreviewAdapter(sessionId: string) : Promise<Result<PreviewAdapterSnapshot, IpcError>> {
-async focusPreviewInstance(sessionId: string, instanceId: string) : Promise<Result<null, IpcError>> {
+async closePreviewWebview(sessionId: string, owner: number) : Promise<Result<null, IpcError>> {
 async startLocalAgentReview(request: StartLocalAgentReviewRequest) : Promise<Result<LocalAgentReviewOutcome, IpcError>> {
 async getLocalAgentReviewCapability() : Promise<Result<boolean, IpcError>> {
 async listLocalAgentReviews(request: ListLocalAgentReviewsRequest) : Promise<Result<LocalAgentReviewListOutcome, IpcError>> {
@@ -220,6 +220,7 @@ async discardHunk(repoPath: string, selection: HunkSelection) : Promise<Result<n
 async applyPatch(repoPath: string, request: PatchApplyRequest) : Promise<Result<PatchApplyOutcome, IpcError>> {
 async createPatchFromCommit(repoPath: string, commitOid: string) : Promise<Result<string, IpcError>> {
 async buildRebasePlan(repoPath: string, upstreamOid: string, headOid: string) : Promise<Result<RebasePlan, IpcError>> {
+async getRebaseAvailability(repoPath: string, upstreamOid: string, headOid: string) : Promise<Result<RebaseAvailability, IpcError>> {
 async parseRebasePlan(repoPath: string, plan: RebasePlan) : Promise<Result<RebasePlan, IpcError>> {
 async executeRebasePlan(repoPath: string, plan: RebasePlan) : Promise<Result<RebaseExecution, IpcError>> {
 async continueRebasePlan(repoPath: string, pause: RebasePause) : Promise<Result<RebaseExecution, IpcError>> {

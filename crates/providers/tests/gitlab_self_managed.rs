@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
-use std::sync::{Arc, Mutex};
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -20,19 +21,24 @@ use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RepositoryIdentity,
     RepositoryLocator,
 };
-use providers::gitlab::{GitlabAdapter, MINIMUM_GITLAB_VERSION};
+use providers::gitlab::{GitlabAdapter, GitlabDraftNote, MINIMUM_GITLAB_VERSION};
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::PageCursor;
 use providers::transport::{ApiClient, ReqwestTransport, TransportConfig};
 use serde_json::{Value, json};
+use shared_errors::Error;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const START: &str = "cccccccccccccccccccccccccccccccccccccccc";
-const CHANGED_START: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const TOKEN: &str = "self-managed-fixture-token";
 const CREATED: &str = "2026-09-06T12:00:00Z";
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn review_lock_dir() -> &'static Path {
+    static DIRECTORY: OnceLock<tempfile::TempDir> = OnceLock::new();
+    DIRECTORY.get_or_init(|| tempfile::tempdir().unwrap()).path()
+}
 
 struct FixtureReply {
     body: Value,
@@ -267,41 +273,122 @@ async fn private_origin_connects_and_maps_nested_project_and_merge_request() {
     assert!(requests[4].starts_with(b"GET /git/api/v4/projects/42/merge_requests?"));
 }
 
-#[tokio::test]
-async fn private_diff_start_change_refuses_discussion_before_write() {
-    let server = LocalGitlab::start(|address| {
-        let scope = LocalGitlab::scope_for(address, "1");
-        vec![FixtureReply::json(merge_request(&scope, CHANGED_START, false))]
-    });
-    let scope = server.scope("1");
-    let adapter = server.adapter(scope.clone());
-    let version = DiffVersion {
+const OTHER_TIP: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const DRAFT_NOTES_PATH: &str = "/git/api/v4/projects/42/merge_requests/7/draft_notes";
+
+fn source_branch(tip: &str) -> Value {
+    json!({"name":"topic","commit":{"id":tip}})
+}
+
+fn merge_request_with_diff_head(scope: &AccountScope, diff_head: &str) -> Value {
+    let mut value = merge_request(scope, START, false);
+    value["diff_refs"]["head_sha"] = json!(diff_head);
+    value
+}
+
+fn version() -> DiffVersion {
+    DiffVersion {
         head_oid: HEAD.into(),
         base_oid: Some(BASE.into()),
         start_oid: Some(START.into()),
-    };
-    let comment = DraftComment {
-        path: "src/main.rs".into(),
-        side: DiffSide::Modified,
-        line: 7,
-        body: "note".into(),
-    };
-    assert!(
-        adapter.submit_discussion(&identity(&scope), 7, &version, comment, None).await.is_err()
-    );
-    let requests = server.finish();
-    assert_eq!(requests.len(), 1);
-    assert!(requests[0].starts_with(b"GET /git/api/v4/projects/42/merge_requests/7 HTTP/1.1"));
+    }
+}
+
+fn inline_note(body: &str) -> GitlabDraftNote {
+    GitlabDraftNote::inline(
+        &version(),
+        DraftComment {
+            path: "src/main.rs".into(),
+            side: DiffSide::Modified,
+            line: 7,
+            body: body.into(),
+        },
+        None,
+    )
+    .unwrap()
+}
+
+fn request_line(request: &[u8]) -> String {
+    let text = String::from_utf8(request.to_vec()).unwrap();
+    text.lines().next().unwrap().to_owned()
 }
 
 #[tokio::test]
-async fn private_discussion_and_approvals_use_head_bound_fixture_responses() {
+async fn review_head_is_verified_against_the_source_branch_tip_not_the_lagging_merge_request() {
     let server = LocalGitlab::start(|address| {
         let scope = LocalGitlab::scope_for(address, "1");
-        let discussion = json!({"id":"thread","notes":[{"id":11,"author":{"username":"reviewer"},"body":"note","created_at":CREATED,"resolvable":true,"resolved":false,"position":{"position_type":"text","head_sha":HEAD,"new_path":"src/main.rs","new_line":7}}]});
         vec![
             FixtureReply::json(merge_request(&scope, START, false)),
-            FixtureReply::json(discussion),
+            FixtureReply::json(source_branch(OTHER_TIP)),
+        ]
+    });
+    let scope = server.scope("1");
+    let adapter = server.adapter(scope.clone());
+    let refused = adapter.verified_review_head(&identity(&scope), 7, HEAD).await;
+    assert!(
+        matches!(&refused, Err(Error::Validation { reason }) if reason.contains("review head changed")),
+        "{refused:?}"
+    );
+    let requests = server.finish();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        request_line(&requests[1])
+            .starts_with("GET /git/api/v4/projects/42/repository/branches/topic ")
+    );
+    assert!(
+        requests.iter().all(|request| !request_line(request).starts_with("POST")),
+        "no write may precede head verification"
+    );
+}
+
+#[tokio::test]
+async fn review_head_refuses_retryably_while_diff_refs_lag_the_pushed_tip() {
+    let server = LocalGitlab::start(|address| {
+        let scope = LocalGitlab::scope_for(address, "1");
+        vec![
+            FixtureReply::json(merge_request_with_diff_head(&scope, OTHER_TIP)),
+            FixtureReply::json(source_branch(HEAD)),
+        ]
+    });
+    let scope = server.scope("1");
+    let adapter = server.adapter(scope.clone());
+    let refused = adapter.verified_review_head(&identity(&scope), 7, HEAD).await;
+    assert!(
+        matches!(&refused, Err(Error::Validation { reason }) if reason.contains("not refreshed")),
+        "{refused:?}"
+    );
+    let requests = server.finish();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|request| !request_line(request).starts_with("POST")));
+}
+
+#[tokio::test]
+async fn review_head_accepts_a_tip_that_matches_both_the_branch_and_the_diff_refs() {
+    let server = LocalGitlab::start(|address| {
+        let scope = LocalGitlab::scope_for(address, "1");
+        vec![
+            FixtureReply::json(merge_request(&scope, START, false)),
+            FixtureReply::json(source_branch(HEAD)),
+        ]
+    });
+    let scope = server.scope("1");
+    let adapter = server.adapter(scope.clone());
+    let value = adapter.verified_review_head(&identity(&scope), 7, HEAD).await.unwrap();
+    assert_eq!(value["diff_refs"]["head_sha"], HEAD);
+    assert_eq!(server.finish().len(), 2);
+}
+
+#[tokio::test]
+async fn private_notes_publish_as_one_bulk_after_the_head_is_reverified() {
+    let server = LocalGitlab::start(|address| {
+        let scope = LocalGitlab::scope_for(address, "1");
+        vec![
+            FixtureReply::json(json!([])),
+            FixtureReply::json(json!({"id":1})),
+            FixtureReply::json(json!({"id":2})),
+            FixtureReply::json(merge_request(&scope, START, false)),
+            FixtureReply::json(source_branch(HEAD)),
+            FixtureReply::json(json!({})),
             FixtureReply::json(json!({"approved":false,"approved_by":[]})),
             FixtureReply::json(
                 json!([{"id":51,"sha":HEAD,"status":"success"},{"id":50,"sha":BASE,"status":"failed"}]),
@@ -313,20 +400,13 @@ async fn private_discussion_and_approvals_use_head_bound_fixture_responses() {
     });
     let scope = server.scope("1");
     let adapter = server.adapter(scope.clone());
-    let version = DiffVersion {
-        head_oid: HEAD.into(),
-        base_oid: Some(BASE.into()),
-        start_oid: Some(START.into()),
-    };
-    let comment = DraftComment {
-        path: "src/main.rs".into(),
-        side: DiffSide::Modified,
-        line: 7,
-        body: "note".into(),
-    };
+    let notes = vec![inline_note("first"), GitlabDraftNote::body("summary").unwrap()];
     assert!(matches!(
-        adapter.submit_discussion(&identity(&scope), 7, &version, comment, None).await.unwrap(),
-        WriteOutcome::Confirmed(_)
+        adapter
+            .publish_review_notes(review_lock_dir(), &identity(&scope), 7, HEAD, notes)
+            .await
+            .unwrap(),
+        WriteOutcome::Confirmed(())
     ));
     assert!(matches!(
         adapter.approvals(&identity(&scope), 7).await.unwrap(),
@@ -343,16 +423,79 @@ async fn private_discussion_and_approvals_use_head_bound_fixture_responses() {
         WriteOutcome::Confirmed(())
     ));
     let requests = server.finish();
-    assert_eq!(requests.len(), 5);
-    let posted = String::from_utf8(requests[1].clone()).unwrap();
-    assert!(
-        posted.starts_with("POST /git/api/v4/projects/42/merge_requests/7/discussions HTTP/1.1")
-    );
-    assert!(posted.contains(START));
-    assert!(posted.contains(HEAD));
-    let approval = String::from_utf8(requests[4].clone()).unwrap();
+    assert_eq!(requests.len(), 9);
+    let lines: Vec<String> = requests.iter().map(|request| request_line(request)).collect();
+    let staged =
+        lines.iter().filter(|line| line.starts_with(&format!("POST {DRAFT_NOTES_PATH} "))).count();
+    assert_eq!(staged, 2);
+    assert!(lines[0].starts_with(&format!("GET {DRAFT_NOTES_PATH}?per_page=")));
+    assert!(lines[3].starts_with("GET /git/api/v4/projects/42/merge_requests/7 "));
+    assert!(lines[4].starts_with("GET /git/api/v4/projects/42/repository/branches/topic "));
+    assert!(lines[5].starts_with(&format!("POST {DRAFT_NOTES_PATH}/bulk_publish ")));
+    assert!(lines.iter().all(|line| !line.contains("/discussions")));
+    let inline = String::from_utf8(requests[1].clone()).unwrap();
+    assert!(inline.contains(START));
+    assert!(inline.contains(HEAD));
+    let approval = String::from_utf8(requests[8].clone()).unwrap();
     assert!(approval.starts_with("POST /git/api/v4/projects/42/merge_requests/7/approve HTTP/1.1"));
     assert!(approval.contains(HEAD));
+}
+
+#[tokio::test]
+async fn a_head_that_moves_discards_only_this_submissions_drafts() {
+    let server = LocalGitlab::start(|address| {
+        let scope = LocalGitlab::scope_for(address, "1");
+        vec![
+            FixtureReply::json(json!([])),
+            FixtureReply::json(json!({"id":11})),
+            FixtureReply::json(json!({"id":12})),
+            FixtureReply::json(merge_request(&scope, START, false)),
+            FixtureReply::json(source_branch(OTHER_TIP)),
+            FixtureReply::json(json!({})),
+            FixtureReply::json(json!({})),
+        ]
+    });
+    let scope = server.scope("1");
+    let adapter = server.adapter(scope.clone());
+    let notes = vec![inline_note("first"), GitlabDraftNote::body("summary").unwrap()];
+    let refused =
+        adapter.publish_review_notes(review_lock_dir(), &identity(&scope), 7, HEAD, notes).await;
+    assert!(
+        matches!(&refused, Err(Error::Validation { reason }) if reason.contains("review head changed")),
+        "{refused:?}"
+    );
+    let requests = server.finish();
+    assert_eq!(requests.len(), 7);
+    let lines: Vec<String> = requests.iter().map(|request| request_line(request)).collect();
+    assert!(lines.iter().all(|line| !line.contains("bulk_publish")));
+    let deletions: Vec<&String> = lines.iter().filter(|line| line.starts_with("DELETE ")).collect();
+    assert_eq!(deletions.len(), 2);
+    assert!(deletions[0].contains("/draft_notes/11 "));
+    assert!(deletions[1].contains("/draft_notes/12 "));
+    assert!(lines.iter().filter(|line| line.starts_with("GET ")).count() == 3);
+}
+
+#[tokio::test]
+async fn pre_existing_unpublished_draft_notes_block_the_submission_before_any_write() {
+    let server = LocalGitlab::start(|_| vec![FixtureReply::json(json!([{"id":3}]))]);
+    let scope = server.scope("1");
+    let adapter = server.adapter(scope.clone());
+    let refused = adapter
+        .publish_review_notes(
+            review_lock_dir(),
+            &identity(&scope),
+            7,
+            HEAD,
+            vec![inline_note("first")],
+        )
+        .await;
+    assert!(
+        matches!(&refused, Err(Error::Validation { reason }) if reason.contains("unpublished")),
+        "{refused:?}"
+    );
+    let requests = server.finish();
+    assert_eq!(requests.len(), 1);
+    assert!(request_line(&requests[0]).starts_with("GET "));
 }
 
 #[tokio::test]

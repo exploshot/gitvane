@@ -141,6 +141,18 @@ pub struct PreviewAdapterState {
 }
 
 impl PreviewAdapterState {
+    pub fn unavailable() -> Self {
+        Self {
+            root: PathBuf::new(),
+            expected_root: None,
+            snapshot: empty_snapshot(PreviewAdapterStatus::Unavailable),
+            instances: BTreeMap::new(),
+            route_sources: Vec::new(),
+            unavailable_source: None,
+            document_epoch: 0,
+        }
+    }
+
     pub fn new(root: PathBuf) -> Self {
         let expected_root = root.canonicalize().ok().and_then(|path| {
             let metadata = path.metadata().ok()?;

@@ -12,7 +12,6 @@ const MIN_LINEAR_COMMITS: usize = 5;
 const MIN_MERGE_COMMITS: usize = 5;
 const MIN_REWRITTEN_DESCENDANTS: usize = 2;
 const REWORDED: &str = "reworded two";
-const MERGE_REFUSAL: &str = "merge commit replay is unsupported";
 const OLDEST_REFUSAL: &str = "already the oldest";
 const ROOT_REFUSAL: &str = "root commit";
 const NEWEST_REFUSAL: &str = "already the newest";
@@ -174,13 +173,6 @@ fn refusal_detail(error: Error) -> String {
     match error {
         Error::HistoryEditRefused { detail, .. } => detail,
         other => panic!("expected a history edit refusal, got {other:?}"),
-    }
-}
-
-fn rebase_detail(error: Error) -> String {
-    match error {
-        Error::Rebase { detail, .. } => detail,
-        other => panic!("expected a rebase refusal, got {other:?}"),
     }
 }
 
@@ -379,7 +371,10 @@ fn move_refuses_when_the_neighbour_is_a_merge_commit() {
     )
     .unwrap_err();
 
-    assert!(rebase_detail(error).contains(MERGE_REFUSAL));
+    assert!(
+        matches!(&error, Error::RebaseRangeContainsMerge { merge_oid } if *merge_oid == merges[0].to_string()),
+        "expected typed merge refusal, got {error:?}"
+    );
     assert_eq!(summaries(&fixture.repository), before);
 }
 

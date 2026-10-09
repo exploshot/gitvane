@@ -999,7 +999,9 @@ fn transport_reply(
             Ok(TransportReply::OutcomeUnknown)
         }
         Ok(response) => Ok(TransportReply::Settled(Box::new(response))),
-        Err(Error::RemoteTransport { .. }) => Ok(TransportReply::OutcomeUnknown),
+        Err(Error::RemoteTransport { .. } | Error::RemotePeerClosed) => {
+            Ok(TransportReply::OutcomeUnknown)
+        }
         Err(error) => Err(error),
     }
 }
@@ -1494,7 +1496,10 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "rate_limited" => Ok(IpcErrorCode::Provider),
         "provider_response" => Ok(IpcErrorCode::Provider),
         "provider_refused" => Ok(IpcErrorCode::Provider),
+        "provider_not_found" => Ok(IpcErrorCode::Provider),
+        "provider_version_below_minimum" => Ok(IpcErrorCode::Provider),
         "provider_response_field" => Ok(IpcErrorCode::Provider),
+        "provider_repository_identity_changed" => Ok(IpcErrorCode::Provider),
         "provider_repository_not_admitted" => Ok(IpcErrorCode::RepositoryNotInSession),
         "provider_account_in_use" => Ok(IpcErrorCode::AccountRegistry),
         "provider" => Ok(IpcErrorCode::Provider),
@@ -1502,6 +1507,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "repository_lease_handoff_refused" => Ok(IpcErrorCode::RepositoryLeaseHandoffRefused),
         "agent_lease_not_found" => Ok(IpcErrorCode::AgentLeaseNotFound),
         "remote_transport" => Ok(IpcErrorCode::Transport),
+        "remote_peer_closed" => Ok(IpcErrorCode::Transport),
         "remote_connect" => Ok(IpcErrorCode::RemoteConnect),
         "remote_connect_invalid_intent"
         | "remote_connect_input_too_large"
@@ -1560,6 +1566,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "rebase_plan_duplicate_commit" => Ok(IpcErrorCode::RebasePlanDuplicateCommit),
         "rebase_plan_missing_commit" => Ok(IpcErrorCode::RebasePlanMissingCommit),
         "rebase_plan_illegal_reorder" => Ok(IpcErrorCode::RebasePlanIllegalReorder),
+        "rebase_range_contains_merge" => Ok(IpcErrorCode::RebaseRangeContainsMerge),
         "rebase_conflict" => Ok(IpcErrorCode::RebaseConflict),
         "merge_conflict" => Ok(IpcErrorCode::Conflict),
         "stack_restack_conflict" => Ok(IpcErrorCode::Conflict),
@@ -1637,6 +1644,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "history_purge_plan_changed" => Ok(IpcErrorCode::HistoryPurgePlanChanged),
         "history_purge_malformed_remote_ref" => Ok(IpcErrorCode::HistoryPurgeMalformedRemoteRef),
         "review_partially_submitted" => Ok(IpcErrorCode::ReviewPartiallySubmitted),
+        "review_draft_cleanup_incomplete" => Ok(IpcErrorCode::ReviewPartiallySubmitted),
         "branch_removal_backup_ref_malformed" => Ok(IpcErrorCode::BranchRemovalBackupRefMalformed),
         "worktree_rollback_failed" => Ok(IpcErrorCode::WorktreeRollbackFailed),
         "local_check_cleanup_failed" => Ok(IpcErrorCode::Worktree),

@@ -185,6 +185,30 @@ fn oversized_merge_head_metadata_is_rejected() {
 }
 
 #[test]
+fn merge_status_prefers_local_source_when_remote_tracking_ref_shares_its_tip() {
+    let (directory, repo) = scenario("rs_adjacent_functions", true);
+    let source = repo.find_branch(BRANCH, git2::BranchType::Local).unwrap();
+    let source_oid = source.get().target().unwrap();
+    repo.reference("refs/remotes/origin/theirs", source_oid, false, "fixture remote tracking ref")
+        .unwrap();
+
+    start_merge(
+        directory.path().to_str().unwrap(),
+        BRANCH,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    let status = git_engine::get_repository_status(directory.path().to_str().unwrap()).unwrap();
+    assert_eq!(
+        status.merge_state.unwrap().source_ref.as_deref(),
+        Some(source.get().name().unwrap())
+    );
+}
+
+#[test]
 fn independent_functions_resolve_only_when_enabled() {
     let (enabled_dir, enabled) = scenario("rs_adjacent_functions", true);
     let outcome = start_merge(

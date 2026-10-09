@@ -6,6 +6,7 @@ import {
   defaultDependencyInsightSettings,
 } from '@/constants/dependencyInsights'
 import { QA_COMMAND_UNAVAILABLE } from '@/constants/qa'
+import { DEFAULT_UI_FONT_SIZE_PX } from '@/constants/settings'
 import { REVIEW_ORDER_RULE_TABLE_VERSION, defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { REMOTE_CONNECT_FAILURE_SCHEMA_VERSION } from '@/constants/remoteConnect'
 import { STACK_CONFLICT_AGENT_COPY } from '@/constants/stackConflictAgent'
@@ -102,6 +103,7 @@ import type {
   PurgeReport,
   PushOutcome,
   ReadLocalPullRequestDiffOutcome,
+  RebaseAvailability,
   RebaseExecution,
   RebasePlan,
   RebaseRecovery,
@@ -983,6 +985,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   map_provider_repository: (): ProviderRepository => ({
     connectionId: '', remoteId: '', fullPath: '', webUrl: '', canWrite: false,
   }),
+  map_linked_provider_repository: unavailableQaCommand,
   get_provider_review: (): ProviderReviewDetail => ({
     request: providerChangeRequest(),
     files: emptyPage<ProviderChangedFile>(),
@@ -1011,6 +1014,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   delete_draft_comment: (): boolean => false,
   discard_review_draft: (): null => null,
   submit_review_draft: () => ({ confirmed: false, receiptId: null, detail: '' }),
+  reconcile_review_draft_submission: () => ({
+    status: 'undetermined', posted: 0, expected: 0, detail: '',
+  }),
   reconcile_review_draft_anchors: () => ({ outcomes: [] }),
   compute_anchor_context_hash: (): string => 'a'.repeat(64),
   confirm_review_draft_submission: (): null => null,
@@ -1186,6 +1192,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   apply_patch: (): PatchApplyOutcome => ({ appliedPaths: [], conflictedPaths: [], skippedPaths: [] }),
   create_patch_from_commit: (): string => '',
   build_rebase_plan: rebasePlan,
+  get_rebase_availability: (): RebaseAvailability => ({ kind: 'available' }),
   parse_rebase_plan: rebasePlan,
   execute_rebase_plan: rebaseExecution,
   continue_rebase_plan: rebaseExecution,
@@ -1210,7 +1217,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_worktree_view_state: (): WorktreeViewRead => ({ state: null, recovery: null }),
   patch_worktree_view_state: (): null => null,
   get_app_settings: (): AppSettings => ({
-    general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system' },
+    general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: DEFAULT_UI_FONT_SIZE_PX, contentWidth: 'fluid' },
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
     branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },
@@ -1247,6 +1254,17 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
       imported: status.countsByEcosystem.map(row => row.ecosystem), failures: [] }
   },
   scan_dependencies_online: (args): DependencyInsightReport => dependencyInsightReport(args),
+  save_preview_proposal: unavailableQaCommand,
+  authorize_preview_configuration: unavailableQaCommand,
+  get_preview_configuration: () => ({ kind: 'unavailable', value: 'repository' }),
+  resolve_preview_identity: () => ({ kind: 'unavailable', value: 'repository' }),
+  start_preview: () => ({ kind: 'unavailable', value: 'repository' }),
+  get_preview_session: () => ({ kind: 'unavailable', value: 'session' }),
+  stop_preview: () => ({ kind: 'unavailable', value: 'session' }),
+  open_preview_webview: unavailableQaCommand,
+  set_preview_viewport: unavailableQaCommand,
+  navigate_preview: unavailableQaCommand,
+  close_preview_webview: unavailableQaCommand,
   get_workspace_session: (): null => null,
   save_workspace_session: (): null => null,
   get_store_identity: (): StoreIdentity => ({

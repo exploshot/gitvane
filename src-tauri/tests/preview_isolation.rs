@@ -2,10 +2,10 @@ use std::{fs, path::PathBuf};
 
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
-    PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, clamp_preview_bounds,
-    preview_adapter_ack_script, preview_adapter_epoch_script, preview_adapter_navigation_payload,
-    preview_focus_script, preview_navigation_allowed, preview_session_is_live, preview_session_key,
-    receive_preview_adapter_navigation,
+    PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, PreviewWebviewOwner,
+    clamp_preview_bounds, preview_adapter_ack_script, preview_adapter_epoch_script,
+    preview_adapter_navigation_payload, preview_focus_script, preview_navigation_allowed,
+    preview_session_is_live, preview_session_key, receive_preview_adapter_navigation,
 };
 use shared_types::preview::{
     PREVIEW_ADAPTER_PROTOCOL_VERSION, PREVIEW_OID_BYTES, PreviewAdapterStatus, PreviewConnection,
@@ -174,7 +174,6 @@ fn preview_session_key_refuses_stale_generation_and_missing_endpoint() {
     unavailable.endpoint = None;
     assert!(!preview_session_is_live(&key, &unavailable));
 }
-
 #[test]
 fn preview_adapter_navigation_channel_accepts_only_bounded_messages() {
     let source = include_str!("../src/preview_commands.rs");
@@ -331,4 +330,15 @@ fn preview_focus_command_serializes_instance_identity_as_data() {
     let command: serde_json::Value = serde_json::from_str(payload).expect("focus command JSON");
     assert_eq!(command["kind"], "focus");
     assert_eq!(command["value"]["instanceId"], instance_id);
+}
+
+#[test]
+fn reopened_panel_owns_webview_after_stale_attach_finishes() {
+    const STALE_PANEL: u64 = 1;
+    const REOPENED_PANEL: u64 = 2;
+    let mut owner = PreviewWebviewOwner::new(STALE_PANEL);
+    assert!(owner.claim(REOPENED_PANEL));
+    assert!(!owner.owns(STALE_PANEL));
+    assert!(!owner.claim(STALE_PANEL));
+    assert!(owner.owns(REOPENED_PANEL));
 }

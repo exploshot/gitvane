@@ -12,6 +12,7 @@ use crate::contract::{
     identity::*,
     time::Timestamp,
 };
+use crate::token_scope::account_mismatch;
 use crate::transport::{
     ApiClient, GuardedPage, MISSING_NATIVE_STACK,
     diagnostics::ConnectionFailure,
@@ -164,7 +165,7 @@ impl GithubAdapter {
         let value = self.client.get(&["user"]).await?;
         let account = AccountId::new(&wire::count(&value, "id")?.to_string())?;
         if &account != self.scope().account() {
-            return Err(wire::rejected("authenticated account"));
+            return Err(account_mismatch(self.scope().instance().kind()));
         }
         Ok(account)
     }

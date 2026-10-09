@@ -14,7 +14,7 @@ use providers::contract::{
     time::Clock,
 };
 use providers::github::GithubAdapter;
-use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize};
+use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
 use providers::oauth::session::{
@@ -22,9 +22,11 @@ use providers::oauth::session::{
 };
 use providers::review_capture::ReviewCaptureOutcome;
 use providers::review_repository::{ReviewRepositoryCredentialSource, ReviewRepositoryIdentity};
+use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
     ApiClient, HttpTransport, ReqwestTransport, TransportConfig,
     conditional::{InboxSignalPoll, ValidatorCapture},
+    diagnostics::CredentialSource,
     pagination::{Page, PageCursor},
     refresh::{MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS, RefreshLimiter},
 };
@@ -32,13 +34,13 @@ use shared_errors::Error;
 use shared_types::ViewerTeamsOutcome;
 use shared_types::provider::{
     ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCheckPage, ProviderCommentPage,
-    ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile, ProviderRepository,
-    ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
+    ProviderCompatibility, ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile,
+    ProviderRepository, ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
 
-use crate::provider_commands::{profile_scope, repository_identity};
+use crate::provider_commands::{mapped_repository, profile_scope, repository_identity};
 use crate::pull_request_sync::{self, PullRequestPageSource};
 use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::sync_pull_requests_impl;
@@ -64,9 +66,16 @@ const GITLAB_REVIEW_PAGE_REPEATED: &str = "GitLab diff pagination repeated a pag
 const GITLAB_REVIEW_PAGE_LIMIT: &str = "GitLab diff exceeds the review page limit";
 const GITLAB_REVIEW_BASE_MISSING: &str = "GitLab inline review requires the saved diff base";
 const MAX_GITLAB_REVIEW_FILE_PAGES: usize = 100;
+const QUICK_ACTION_PREFIX: char = '/';
+const LINE_SEPARATOR: &str = "\n";
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
+}
+
+pub struct VerifiedConnection {
+    pub version: ServerVersion,
+    pub compatibility: Option<ProviderCompatibility>,
 }
 
 pub enum Adapter {
@@ -131,10 +140,62 @@ impl Adapter {
         })
     }
 
+    pub async fn repository_within_token_scope(
+        &self,
+        locator: &identity::RepositoryLocator,
+    ) -> Result<domain::RepositorySummary, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.repository(locator).await,
+            Self::GitLab(adapter) => adapter.repository_within_token_scope(locator).await,
+        }
+    }
+
+    pub async fn mapped_repository_within_token_scope(
+        &self,
+        full_path: &str,
+    ) -> Result<ProviderRepository, Error> {
+        let locator = identity::RepositoryLocator::parse(full_path)?;
+        let summary = self.repository_within_token_scope(&locator).await?;
+        mapped_repository(&self.scope().id(), &locator, summary)
+    }
+
+    pub async fn token_write_access(&self) -> Result<TokenWriteAccess, Error> {
+        match self {
+            Self::GitHub(_) => Ok(TokenWriteAccess::Granted),
+            Self::GitLab(adapter) => adapter.token_write_access().await,
+        }
+    }
+
     pub async fn verify_connection(&self) -> Result<ServerVersion, Error> {
         match self {
             Self::GitHub(adapter) => adapter.verify_connection().await,
             Self::GitLab(adapter) => adapter.verify_connection().await,
+        }
+    }
+
+    pub async fn verify_compatibility(&self) -> Result<VerifiedConnection, Error> {
+        match self {
+            Self::GitHub(adapter) => Ok(VerifiedConnection {
+                version: adapter.verify_connection().await?,
+                compatibility: None,
+            }),
+            Self::GitLab(adapter) => {
+                let assessed = adapter.verify_compatibility().await?;
+                let compatibility = Some(assessed.report());
+                Ok(VerifiedConnection { version: assessed.version, compatibility })
+            }
+        }
+    }
+
+    pub async fn repository_by_remote_id_within_token_scope(
+        &self,
+        remote_id: &identity::RemoteRepositoryId,
+    ) -> Result<domain::RepositorySummary, Error> {
+        match self {
+            Self::GitHub(_) => Err(invalid("GitHub repositories are looked up by path")),
+            Self::GitLab(adapter) => {
+                adapter.repository_by_remote_id_within_token_scope(remote_id).await
+            }
         }
     }
 
@@ -559,6 +620,7 @@ pub fn oauth_refresh_limiter(clock: Arc<dyn Clock>) -> Result<Arc<RefreshLimiter
 pub enum AdapterCredential<'a> {
     Stored { credentials: &'a dyn ApiCredentialStore, sessions: &'a SessionDependencies },
     Token(ApiToken),
+    Supplied(ApiToken),
 }
 
 pub struct RestoredAdapter {
@@ -609,6 +671,11 @@ pub fn restore_adapter_with_transport(
     };
     let (client, session) = match (credential, &profile.oauth) {
         (AdapterCredential::Token(token), _) => (ApiClient::new(bind(token)?, transport)?, None),
+        (AdapterCredential::Supplied(token), _) => (
+            ApiClient::new(bind(token)?, transport)?
+                .with_credential_source(CredentialSource::Supplied),
+            None,
+        ),
         (AdapterCredential::Stored { credentials, .. }, None) => {
             (ApiClient::new(bind(credentials.load(&scope)?)?, transport)?, None)
         }
@@ -637,7 +704,6 @@ pub fn restore_adapter_with_transport(
 // see NGG-505
 pub fn headless_token(
     profile: &ProviderProfile,
-    supplied: Option<ApiToken>,
     credentials: &dyn ApiCredentialStore,
 ) -> Result<ApiToken, Error> {
     let scope = profile_scope(profile)?;
@@ -645,10 +711,9 @@ pub fn headless_token(
         host: scope.instance().web_origin().host().to_owned(),
         username: None,
     };
-    match (supplied, &profile.oauth) {
-        (Some(token), _) => Ok(token),
-        (None, Some(_)) => Err(missing()),
-        (None, None) => credentials.load(&scope),
+    match &profile.oauth {
+        Some(_) => Err(missing()),
+        None => credentials.load(&scope),
     }
 }
 
@@ -722,67 +787,279 @@ pub async fn submit_review(
                 comments: comments.clone(),
             }
             .validated()?;
-            let has_comments = !comments.is_empty();
-            let discussion_receipt = submit_gitlab_discussions(
+            submit_gitlab_review(
                 adapter,
                 &repository,
-                number,
-                expected_base.as_deref(),
-                &expected_head,
-                comments,
+                GitlabReview { number, expected_base, expected_head, verdict, body, comments },
             )
-            .await?;
-            if !discussion_receipt.confirmed {
-                return Ok(discussion_receipt);
-            }
-            match verdict {
-                domain::ReviewVerdict::Commented if body.is_empty() => {
-                    if has_comments {
-                        Ok(discussion_receipt)
-                    } else {
-                        Err(invalid(GITLAB_EMPTY_REVIEW))
-                    }
-                }
-                domain::ReviewVerdict::Commented => {
-                    let comment = adapter
-                        .submit_comment(&repository, number, &expected_head, &body)
-                        .await
-                        .map_err(|source| partial_review_error(source, has_comments))?;
-                    Ok(receipt(comment, |comment| comment.id))
-                }
-                domain::ReviewVerdict::Approved => {
-                    let approval = adapter
-                        .approve(&repository, number, &expected_head)
-                        .await
-                        .map_err(|source| partial_review_error(source, has_comments))?;
-                    Ok(receipt(approval, |_| number.to_string()))
-                }
-                domain::ReviewVerdict::ChangesRequested
-                | domain::ReviewVerdict::Pending
-                | domain::ReviewVerdict::Dismissed => Err(invalid(GITLAB_VERDICT_UNSUPPORTED)),
-            }
+            .await
         }
     }
 }
 
-async fn submit_gitlab_discussions(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewPresence {
+    Posted { expected: usize },
+    NotPosted { expected: usize },
+    Partial { posted: usize, expected: usize },
+    Staged { staged: usize, expected: usize },
+    Undetermined { expected: usize },
+}
+
+impl ReviewSubmission {
+    pub fn expected_notes(&self, kind: identity::ProviderKind) -> usize {
+        let observable = |text: &str| match kind {
+            identity::ProviderKind::GitHub => !text.is_empty(),
+            identity::ProviderKind::GitLab => !normalized_note_body(text).is_empty(),
+        };
+        let inline = self.comments.iter().filter(|comment| observable(&comment.body)).count();
+        let summary = usize::from(observable(&self.body));
+        let approval = usize::from(self.verdict == domain::ReviewVerdict::Approved);
+        inline + summary + approval
+    }
+}
+
+fn normalized_note_body(text: &str) -> String {
+    text.lines()
+        .filter(|line| !is_quick_action_line(line))
+        .collect::<Vec<_>>()
+        .join(LINE_SEPARATOR)
+        .trim()
+        .to_owned()
+}
+
+fn is_quick_action_line(line: &str) -> bool {
+    let mut characters = line.trim_start().chars();
+    characters.next() == Some(QUICK_ACTION_PREFIX)
+        && characters.next().is_some_and(|character| character.is_ascii_alphabetic())
+}
+
+pub async fn server_clock_seconds(adapter: &Adapter) -> Result<Option<i64>, Error> {
+    match adapter {
+        Adapter::GitHub(_) => Ok(None),
+        Adapter::GitLab(adapter) => Ok(adapter.authenticated_user().await?.server_unix_seconds),
+    }
+}
+
+pub async fn reconcile_review(
+    adapter: &Adapter,
+    can_review: bool,
+    repository: &ProviderRepository,
+    submission: ReviewSubmission,
+    server_started_at: Option<i64>,
+) -> Result<ReviewPresence, Error> {
+    if !can_review {
+        return Err(invalid(READ_ONLY_OAUTH));
+    }
+    let repository = repository_identity(adapter.scope(), repository)?;
+    match adapter {
+        Adapter::GitHub(_) => Ok(ReviewPresence::Undetermined {
+            expected: submission.expected_notes(identity::ProviderKind::GitHub),
+        }),
+        Adapter::GitLab(adapter) => {
+            reconcile_gitlab_review(adapter, &repository, submission, server_started_at).await
+        }
+    }
+}
+
+fn find_authored_note(
+    authored: &[domain::ReviewComment],
+    wanted: &str,
+    anchored_at: Option<(&domain::DraftComment, &[&str])>,
+) -> Option<usize> {
+    authored.iter().position(|candidate| {
+        normalized_note_body(&candidate.body) == wanted
+            && match (&candidate.anchor, anchored_at) {
+                (None, None) => true,
+                (Some(anchor), Some((comment, heads))) => {
+                    anchor.path == comment.path
+                        && anchor.side == comment.side
+                        && anchor.line == Some(comment.line)
+                        && anchor
+                            .commit_oid
+                            .as_deref()
+                            .is_some_and(|commit| heads.contains(&commit))
+                }
+                _ => false,
+            }
+    })
+}
+
+async fn reconcile_gitlab_review(
+    adapter: &GitlabAdapter,
+    repository: &identity::RepositoryIdentity,
+    submission: ReviewSubmission,
+    server_started_at: Option<i64>,
+) -> Result<ReviewPresence, Error> {
+    let expected = submission.expected_notes(identity::ProviderKind::GitLab);
+    let Some(server_started_at) = server_started_at else {
+        return Ok(ReviewPresence::Undetermined { expected });
+    };
+    if expected == 0 {
+        return Ok(ReviewPresence::Undetermined { expected });
+    }
+    let ReviewSubmission { number, expected_head, verdict, body, comments, .. } = submission;
+    let user = adapter.authenticated_user().await?;
+    let (mut authored, ambiguous): (Vec<_>, Vec<_>) = adapter
+        .authored_review_comments(repository, number, &user.username)
+        .await?
+        .into_iter()
+        .filter(|comment| comment.created_at.epoch_seconds() >= server_started_at)
+        .partition(|comment| comment.created_at.epoch_seconds() > server_started_at);
+    let reading = adapter.review_head_reading(repository, number).await?;
+    let anchor_heads = [expected_head.as_str(), reading.tip.as_str()];
+    let mut posted = 0usize;
+    let mut ambiguous_match = false;
+    for comment in &comments {
+        let wanted = normalized_note_body(&comment.body);
+        if wanted.is_empty() {
+            continue;
+        }
+        if let Some(index) = find_authored_note(&authored, &wanted, Some((comment, &anchor_heads)))
+        {
+            authored.swap_remove(index);
+            posted += 1;
+        } else if find_authored_note(&ambiguous, &wanted, Some((comment, &anchor_heads))).is_some()
+        {
+            ambiguous_match = true;
+        }
+    }
+    let wanted_body = normalized_note_body(&body);
+    if !wanted_body.is_empty()
+        && let Some(index) = find_authored_note(&authored, &wanted_body, None)
+    {
+        authored.swap_remove(index);
+        posted += 1;
+    } else if !wanted_body.is_empty()
+        && find_authored_note(&ambiguous, &wanted_body, None).is_some()
+    {
+        ambiguous_match = true;
+    }
+    let mut approvals_known = true;
+    if verdict == domain::ReviewVerdict::Approved {
+        match adapter.approvals(repository, number).await? {
+            CapabilityOutcome::Available(state) => {
+                if let Some(approval) =
+                    state.approvers.iter().find(|approver| approver.username == user.username)
+                {
+                    match approval.approved_at.as_ref().map(|time| time.epoch_seconds()) {
+                        Some(time) if time > server_started_at => posted += 1,
+                        Some(time) if time == server_started_at => ambiguous_match = true,
+                        Some(_) => {}
+                        None => approvals_known = false,
+                    }
+                }
+            }
+            CapabilityOutcome::Unavailable { .. } => approvals_known = false,
+        }
+    }
+    if approvals_known && posted == expected {
+        return Ok(ReviewPresence::Posted { expected });
+    }
+    let staged = adapter.pending_draft_note_ids(repository, number).await?.len();
+    Ok(if staged > 0 {
+        ReviewPresence::Staged { staged, expected }
+    } else if ambiguous_match
+        || !approvals_known
+        || reading.tip != expected_head
+        || reading.diff_refs_head != reading.tip
+    {
+        ReviewPresence::Undetermined { expected }
+    } else if posted == 0 {
+        ReviewPresence::NotPosted { expected }
+    } else {
+        ReviewPresence::Partial { posted, expected }
+    })
+}
+
+struct GitlabReview {
+    number: u64,
+    expected_base: Option<String>,
+    expected_head: String,
+    verdict: domain::ReviewVerdict,
+    body: String,
+    comments: Vec<domain::DraftComment>,
+}
+
+async fn submit_gitlab_review(
+    adapter: &GitlabAdapter,
+    repository: &identity::RepositoryIdentity,
+    review: GitlabReview,
+) -> Result<ProviderReviewReceipt, Error> {
+    let GitlabReview { number, expected_base, expected_head, verdict, body, comments } = review;
+    let mut notes = if comments.is_empty() {
+        adapter.verified_review_head(repository, number, &expected_head).await?;
+        Vec::new()
+    } else {
+        gitlab_inline_notes(
+            adapter,
+            repository,
+            number,
+            expected_base.as_deref(),
+            &expected_head,
+            comments,
+        )
+        .await?
+    };
+    if !body.is_empty() {
+        notes.push(GitlabDraftNote::body(&body)?);
+    }
+    let approving = verdict == domain::ReviewVerdict::Approved;
+    if notes.is_empty() && !approving {
+        return Err(invalid(GITLAB_EMPTY_REVIEW));
+    }
+    let published = if notes.is_empty() {
+        None
+    } else {
+        Some(published_receipt(
+            adapter
+                .publish_review_notes(
+                    &workspace_runtime::data_dir::app_data_dir()?,
+                    repository,
+                    number,
+                    &expected_head,
+                    notes,
+                )
+                .await?,
+        ))
+    };
+    if let Some(published) = published.as_ref().filter(|receipt| !receipt.confirmed) {
+        return Ok(published.clone());
+    }
+    if approving {
+        let approval = adapter
+            .approve(repository, number, &expected_head)
+            .await
+            .map_err(|source| partial_review_error(source, published.is_some()))?;
+        return Ok(receipt(approval, |_| number.to_string()));
+    }
+    published.ok_or_else(|| invalid(GITLAB_EMPTY_REVIEW))
+}
+
+fn published_receipt(outcome: domain::WriteOutcome<()>) -> ProviderReviewReceipt {
+    match outcome {
+        domain::WriteOutcome::Confirmed(()) => ProviderReviewReceipt {
+            confirmed: true,
+            receipt_id: None,
+            detail: format!("{CONFIRMED_REVIEW_DETAIL}."),
+        },
+        domain::WriteOutcome::ConfirmedWithFault { fault, .. } => ProviderReviewReceipt {
+            confirmed: true,
+            receipt_id: None,
+            detail: format!("{CONFIRMED_REVIEW_DETAIL}; {fault}"),
+        },
+        domain::WriteOutcome::Uncertain { detail } => {
+            ProviderReviewReceipt { confirmed: false, receipt_id: None, detail }
+        }
+    }
+}
+
+async fn gitlab_changed_paths(
     adapter: &GitlabAdapter,
     repository: &identity::RepositoryIdentity,
     number: u64,
-    expected_base: Option<&str>,
-    expected_head: &str,
-    comments: Vec<domain::DraftComment>,
-) -> Result<ProviderReviewReceipt, Error> {
-    if comments.is_empty() {
-        return Ok(ProviderReviewReceipt {
-            confirmed: true,
-            receipt_id: None,
-            detail: CONFIRMED_REVIEW_DETAIL.to_owned(),
-        });
-    }
-    let expected_base = expected_base.ok_or_else(|| invalid(GITLAB_REVIEW_BASE_MISSING))?;
-    let version =
-        adapter.review_diff_version(repository, number, expected_head, expected_base).await?;
+    comments: &[domain::DraftComment],
+) -> Result<HashMap<String, Option<String>>, Error> {
     let wanted: HashSet<&str> = comments.iter().map(|comment| comment.path.as_str()).collect();
     let mut paths = HashMap::with_capacity(wanted.len());
     let mut cursor = PageCursor::First;
@@ -812,21 +1089,29 @@ async fn submit_gitlab_discussions(
     if paths.len() != wanted.len() {
         return Err(invalid(GITLAB_REVIEW_PATH_MISSING));
     }
-    let mut last_receipt = None;
-    for comment in comments {
-        let previous_path =
-            paths.get(&comment.path).ok_or_else(|| invalid(GITLAB_REVIEW_PATH_MISSING))?;
-        let discussion = adapter
-            .submit_discussion(repository, number, &version, comment, previous_path.as_deref())
-            .await
-            .map_err(|source| partial_review_error(source, last_receipt.is_some()))?;
-        let discussion_receipt = receipt(discussion, |thread| thread.id);
-        if !discussion_receipt.confirmed {
-            return Ok(discussion_receipt);
-        }
-        last_receipt = Some(discussion_receipt);
-    }
-    last_receipt.ok_or_else(|| invalid(GITLAB_EMPTY_REVIEW))
+    Ok(paths)
+}
+
+async fn gitlab_inline_notes(
+    adapter: &GitlabAdapter,
+    repository: &identity::RepositoryIdentity,
+    number: u64,
+    expected_base: Option<&str>,
+    expected_head: &str,
+    comments: Vec<domain::DraftComment>,
+) -> Result<Vec<GitlabDraftNote>, Error> {
+    let expected_base = expected_base.ok_or_else(|| invalid(GITLAB_REVIEW_BASE_MISSING))?;
+    let version =
+        adapter.review_diff_version(repository, number, expected_head, expected_base).await?;
+    let paths = gitlab_changed_paths(adapter, repository, number, &comments).await?;
+    comments
+        .into_iter()
+        .map(|comment| {
+            let previous_path =
+                paths.get(&comment.path).ok_or_else(|| invalid(GITLAB_REVIEW_PATH_MISSING))?;
+            GitlabDraftNote::inline(&version, comment, previous_path.as_deref())
+        })
+        .collect()
 }
 
 fn partial_review_error(source: Error, prior_write_confirmed: bool) -> Error {

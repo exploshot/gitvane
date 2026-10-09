@@ -104,6 +104,25 @@ pub struct SubmitReviewDraftReceipt {
     pub detail: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ReviewDraftReconciliationStatus {
+    Submitted,
+    ReturnedToDraft,
+    Partial,
+    Staged,
+    Undetermined,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReconcileReviewDraftSubmissionOutcome {
+    pub status: ReviewDraftReconciliationStatus,
+    pub posted: u32,
+    pub expected: u32,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum DraftCommentAnchorOutcome {

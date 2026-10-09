@@ -792,6 +792,7 @@ diesel::table! {
         verdict -> Text,
         body -> Text,
         updated_at -> BigInt,
+        submission_started_at -> Nullable<BigInt>,
     }
 }
 
@@ -1148,6 +1149,8 @@ diesel::joinable!(review_mark_head -> provider_repository (provider_repository_i
 diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    preview_settings,
+    preview_sessions,
     preview_vm_ownership,
     repository_configuration_legacy_keys,
     mcp_approval_scope,

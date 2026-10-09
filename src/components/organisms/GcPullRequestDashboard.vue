@@ -5,9 +5,11 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcPullRequestList from '@/components/organisms/GcPullRequestList.vue'
 import { relativeLong } from '@/composables/useRelativeTime'
+import { useClock } from '@/composables/useClock'
 import { useDebouncedFn } from '@/composables/useDebouncedFn'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import {
@@ -27,6 +29,7 @@ const props = defineProps<{ repository: ProviderRepository; repoPath?: string | 
 const store = usePullRequestDashboardStore()
 const { filter, activeView, sort, syncState, syncError, freshness, syncUnsupported, syncStatus } = storeToRefs(store)
 const searchDraft = ref('')
+const now = useClock()
 const debouncedSearch = useDebouncedFn((value: string) => { store.setSearchQuery(value) }, PR_SEARCH_DEBOUNCE_MS)
 
 watch(() => [props.repository, props.repoPath] as const, ([repository, repoPath]) => {
@@ -86,18 +89,27 @@ function freshnessLabel(value: PrCacheFreshness | null): string | null {
   if (value === null) return null
   switch (value.kind) {
     case 'fresh':
-      return PR_DASHBOARD_COPY.fresh(relativeLong(value.fetchedAt, Date.now()))
+      return PR_DASHBOARD_COPY.fresh(relativeLong(value.fetchedAt, now.value))
     case 'stale': {
       const reason = PR_STALE_REASON_COPY[value.reason]
       if (value.fetchedAt === null) return PR_DASHBOARD_COPY.staleUnknown(reason)
-      return PR_DASHBOARD_COPY.stale(relativeLong(value.fetchedAt, Date.now()), reason)
+      return PR_DASHBOARD_COPY.stale(relativeLong(value.fetchedAt, now.value), reason)
     }
     case 'offline':
-      return null
+      return PR_DASHBOARD_COPY.offline
   }
 }
 
-const freshnessText = computed(() => freshnessLabel(freshness.value))
+const syncTooltip = computed(() => {
+  const parts = [freshnessLabel(freshness.value) ?? PR_DASHBOARD_COPY.notSynced]
+  if (syncState.value === 'syncing') parts.push(PR_DASHBOARD_COPY.syncing)
+  if (syncError.value !== null) parts.push(syncError.value)
+  if (syncUnsupported.value) parts.push(PR_DASHBOARD_COPY.syncUnsupported)
+  if (syncStatus.value !== null && syncStatus.value !== 'complete') parts.push(PR_SYNC_STATUS_COPY[syncStatus.value])
+  return parts.join('\n')
+})
+const syncIndicator = computed(() => syncState.value === 'error' || syncStatus.value === 'failed' || syncUnsupported.value
+  ? 'error' : freshness.value?.kind === 'stale' || freshness.value?.kind === 'offline' || syncStatus.value === 'partial' ? 'stale' : 'idle')
 const selectedPill = computed(() => activeView.value === null ? filter.value : null)
 </script>
 
@@ -129,15 +141,15 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
           <option v-for="option in PR_SORT_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
         </select>
       </label>
-      <GcButton :disabled="syncState === 'syncing'" @click="store.refresh()">
-        {{ PR_DASHBOARD_COPY.sync }}
-      </GcButton>
+      <GcTooltip v-slot="{ describedBy }" :text="syncTooltip">
+        <GcButton data-ui="pull-request.sync" :disabled="syncState === 'syncing'" :aria-busy="syncState === 'syncing'" :aria-describedby="describedBy" @click="store.refresh()">
+          <GcIcon v-if="syncState === 'syncing'" name="spinner" size="control" class="pr-spin motion-reduce:animate-none" />
+          <span v-else-if="syncIndicator !== 'idle'" data-ui="pull-request.sync-indicator" class="pr-sync-dot" :class="syncIndicator === 'error' ? 'bg-red' : 'bg-amber'" />
+          {{ PR_DASHBOARD_COPY.sync }}
+        </GcButton>
+      </GcTooltip>
     </GcWorkspaceToolbar>
     <div class="pr-content">
-      <p v-if="syncState === 'error'" role="alert" class="pr-sync-error">{{ syncError }}</p>
-      <p v-else-if="syncUnsupported" role="status" class="pr-sync-error">{{ PR_DASHBOARD_COPY.syncUnsupported }}</p>
-      <p v-else-if="syncStatus !== null && syncStatus !== 'complete'" role="status" class="pr-sync-error">{{ PR_SYNC_STATUS_COPY[syncStatus] }}</p>
-      <p v-else-if="freshnessText !== null" role="status" class="pr-freshness">{{ freshnessText }}</p>
       <GcCard class="pr-card">
         <GcPullRequestList />
       </GcCard>
@@ -158,7 +170,8 @@ const selectedPill = computed(() => activeView.value === null ? filter.value : n
 .pr-pill { border: 1px solid var(--gc-bd); border-radius: 20px; padding: 4px 12px; font-size: 12px; color: var(--gc-tx3); background: transparent; }
 .pr-pill-active { background: var(--gc-acbg); color: var(--gc-tx); border-color: var(--gc-ac); }
 .pr-sort select { border: 1px solid var(--gc-bd); border-radius: 7px; background: var(--gc-panel); color: var(--gc-tx); padding: 5px 8px; font-size: 12px; }
-.pr-sync-error { padding: 0 var(--gc-size-12); color: var(--gc-tx2); font-size: 13px; }
-.pr-freshness { padding: 0 var(--gc-size-12); color: var(--gc-tx3); font-size: 12px; }
+.pr-sync-dot { width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); }
+.pr-spin { animation: pr-spin 1s linear infinite; }
+@keyframes pr-spin { to { transform: rotate(360deg); } }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

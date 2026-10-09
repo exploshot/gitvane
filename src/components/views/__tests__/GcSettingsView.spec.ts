@@ -363,7 +363,9 @@ describe('GcSettingsView', () => {
     expect(document.documentElement.dataset.gcAccent).toBe('teal')
     commands.saveAppSettings.mockClear()
     const fontSize = wrapper.get('#gc-ui-font-size')
-    await fontSize.setValue('18')
+    const fontSizeInput = fontSize.element as HTMLInputElement
+    fontSizeInput.value = '18'
+    await fontSize.trigger('input')
     expect(commands.saveAppSettings).not.toHaveBeenCalled()
     expect(document.documentElement.style.getPropertyValue('--gc-ui-font-size')).toBe('18px')
     await fontSize.trigger('change')
@@ -414,7 +416,8 @@ describe('GcSettingsView', () => {
       expect(wrapper.get('.gc-settings-detail').text()).not.toMatch(/NGG-\d+/)
       expect(wrapper.get('.gc-settings-detail').text()).not.toMatch(/not implemented/i)
       expect(wrapper.find('.gc-settings-detail [aria-disabled="true"]').exists()).toBe(true)
-      expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.telemetry)
+      expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.planned)
+      expect(wrapper.text()).not.toMatch(/telemetry|runtime data/i)
       expect(wrapper.get('[data-settings-live-effect]').text()).not.toMatch(/NGG-\d+/)
       expect(wrapper.find('.gc-settings-effect-value').exists()).toBe(false)
     }
@@ -438,6 +441,14 @@ describe('GcSettingsView', () => {
     expect(wrapper.get('.gc-settings-detail').text()).toContain(SETTINGS_ENGINE_COPY.noRemotes)
     expect(wrapper.get('.gc-settings-detail').text()).toContain('Use Git to add, edit or remove remotes.')
     expect(wrapper.text()).not.toMatch(/NGG-\d+|not implemented/i)
+  })
+
+  it('labels the storage section as the cache database, not the durable store', async () => {
+    const { wrapper } = await panel()
+    await wrapper.get('[data-settings-section="storage"]').trigger('click')
+    expect(wrapper.get('.gc-settings-detail').text()).not.toMatch(/durable/i)
+    expect(wrapper.get('[data-settings-live-effect]').text()).not.toMatch(/durable/i)
+    expect(wrapper.get('.gc-settings-detail').text()).toContain(SETTINGS_DETAIL_COPY.storeGroup)
   })
 
   it('refreshes real store counts and keeps unavailable disk usage explicit', async () => {
@@ -483,7 +494,7 @@ describe('GcSettingsView', () => {
     expect(rail.get('.gc-settings-effect-value').text()).toBe('repo')
     expect(rail.get('.font-mono').text()).toBe('main')
     expect(rail.text()).toContain(SETTINGS_ENGINE_COPY.liveScope)
-    expect(rail.text()).not.toContain(SETTINGS_DETAIL_COPY.telemetry)
+    expect(rail.text()).not.toContain(SETTINGS_DETAIL_COPY.planned)
     expect(rail.text()).not.toContain(SETTINGS_COPY.persistedNote)
     expect(wrapper.get('.gc-settings-toolbar').text().split(SETTINGS_ENGINE_COPY.optionsNote)).toHaveLength(2)
     expect(rail.text()).not.toContain(SETTINGS_ENGINE_COPY.optionsNote)

@@ -1,9 +1,16 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, OnceLock, Weak};
+
 use serde_json::{Value, json};
-use shared_errors::{DispatchPhase, Error, Result};
-use shared_types::provider::{ProviderIssue, ProviderIssueState};
+use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
+use shared_types::provider::{
+    ProviderCapability, ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment,
+    ProviderIssue, ProviderIssueState,
+};
 
 use crate::contract::{
-    capability::{Capability, CapabilityOutcome, CapabilitySet},
+    capability::{Capability, CapabilityOutcome, CapabilitySet, ServerVersion},
     dto::*,
     identity::*,
     time::Timestamp,
@@ -12,9 +19,9 @@ use crate::github::{
     borrow_path, confirm_description, confirm_retarget, description_body_stale, map_page,
     map_write, page_query, positive_number, validate_outgoing_description,
 };
+use crate::token_scope::{TokenWriteAccess, account_mismatch};
 use crate::transport::{
     ApiClient,
-    diagnostics::ConnectionFailure,
     pagination::{Page, PageCursor},
 };
 use crate::wire;
@@ -34,6 +41,8 @@ pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
     Capability::NativeStacks,
 ];
 
+const MINIMUM_VERSION_SEPARATOR: &str = ".";
+
 const GITLAB_QUERY_STATE_KEY: &str = "state";
 pub(crate) const GITLAB_QUERY_STATE_OPENED: &str = "opened";
 const GITLAB_QUERY_STATE_CLOSED: &str = "closed";
@@ -50,6 +59,27 @@ const GITLAB_ORDER_BY_CREATED_AT: &str = "created_at";
 const GITLAB_SORT_KEY: &str = "sort";
 const GITLAB_SORT_ASCENDING: &str = "asc";
 
+const GITLAB_WRITE_SCOPE: &str = "api";
+const TOKEN_SELF_PATH: [&str; 2] = ["personal_access_tokens", "self"];
+const TOKEN_SCOPES_FIELD: &str = "scopes";
+const TOKEN_INTROSPECTION_ABSENT_STATUS: u16 = PROVIDER_NOT_FOUND_STATUS;
+
+// see NGG-1643
+const MAX_GITLAB_REVIEW_NOTE_PAGES: usize = 100;
+const GITLAB_DIFF_REFS_PENDING: &str = "GitLab has not refreshed the merge request diff for the pushed head yet; retry the submission shortly";
+const GITLAB_DRAFT_NOTES_PENDING: &str = "the merge request has unpublished GitLab draft notes from this account; delete them on GitLab without publishing them, then submit again";
+const GITLAB_DRAFT_CLEANUP_FAILED: &str = "created GitLab draft notes could not all be discarded";
+const GITLAB_DRAFT_ID_UNATTRIBUTED: &str =
+    "a GitLab draft note could not be attributed to this submission";
+const GITLAB_NO_DRAFT_NOTES: &str = "a GitLab review submission needs at least one note";
+const GITLAB_DRAFT_PAGE_LIMIT: &str = "GitLab draft notes exceed the page limit";
+const GITLAB_REVIEW_LOCK_OPERATION: &str = "gitlab_review_lock";
+const GITLAB_REVIEW_LOCK_SUBJECT: &str = "gitlab_review_submissions";
+
+type ReviewLockKey = (AccountScope, RemoteRepositoryId, u64);
+type ReviewLockRegistry = tokio::sync::Mutex<HashMap<ReviewLockKey, Weak<tokio::sync::Mutex<()>>>>;
+static REVIEW_LOCKS: OnceLock<ReviewLockRegistry> = OnceLock::new();
+
 const GUEST_ACCESS: u64 = 10;
 const REPORTER_ACCESS: u64 = 20;
 const DEVELOPER_ACCESS: u64 = 30;
@@ -57,12 +87,165 @@ const MAINTAINER_ACCESS: u64 = 40;
 
 pub struct GitlabAdapter {
     client: ApiClient,
+    token_access: tokio::sync::Mutex<Option<TokenWriteAccess>>,
+}
+
+pub struct AuthenticatedUser {
+    pub username: String,
+    pub server_unix_seconds: Option<i64>,
+}
+
+pub struct ReviewHeadReading {
+    pub tip: String,
+    pub diff_refs_head: String,
+}
+
+pub struct GitlabDraftNote {
+    payload: Value,
+}
+
+impl GitlabDraftNote {
+    pub fn body(text: &str) -> Result<Self> {
+        ReviewDraft {
+            body: text.into(),
+            verdict: ReviewVerdict::Commented,
+            commit_oid: None,
+            comments: Vec::new(),
+        }
+        .validated()?;
+        Ok(Self { payload: json!({"note":text}) })
+    }
+
+    pub fn inline(
+        version: &DiffVersion,
+        comment: DraftComment,
+        previous_path: Option<&str>,
+    ) -> Result<Self> {
+        ReviewDraft {
+            body: String::new(),
+            verdict: ReviewVerdict::Commented,
+            commit_oid: None,
+            comments: vec![comment.clone()],
+        }
+        .validated()?;
+        let base = version.base_oid.as_ref().ok_or_else(|| wire::rejected("diff base SHA"))?;
+        let start = version.start_oid.as_ref().ok_or_else(|| wire::rejected("diff start SHA"))?;
+        wire::commit_oid(base, "base_sha")?;
+        wire::commit_oid(start, "start_sha")?;
+        wire::commit_oid(&version.head_oid, "head_sha")?;
+        if comment.line == 0 {
+            return Err(wire::rejected("comment line"));
+        }
+        let file = wire::repository_relative_path(&comment.path, "comment path")?;
+        let old_path = match previous_path {
+            Some(path) => wire::repository_relative_path(path, "previous comment path")?,
+            None => file.clone(),
+        };
+        let mut position = json!({"position_type":"text","base_sha":base,"head_sha":version.head_oid,"start_sha":start,"old_path":old_path,"new_path":file});
+        match comment.side {
+            DiffSide::Original => position["old_line"] = json!(comment.line),
+            DiffSide::Modified => position["new_line"] = json!(comment.line),
+        }
+        Ok(Self { payload: json!({"note":comment.body,"position":position}) })
+    }
 }
 
 pub struct GitlabCompatibility {
-    pub version: crate::contract::capability::ServerVersion,
+    pub version: ServerVersion,
+    pub verdict: ProviderCompatibilityVerdict,
     pub supported: CapabilitySet,
     pub unavailable: &'static [Capability],
+}
+
+pub fn gitlab_capabilities() -> CapabilitySet {
+    CapabilitySet::from_supported(&[
+        Capability::RepositoryDiscovery,
+        Capability::ChangeRequestList,
+        Capability::ChangeRequestSync,
+        Capability::ChangeRequestDetail,
+        Capability::ChangeRequestDiff,
+        Capability::ForkRelationship,
+        Capability::DraftChangeRequest,
+        Capability::ReviewThreads,
+        Capability::ReviewSubmission,
+        Capability::InlineComment,
+        Capability::Approvals,
+        Capability::Pipelines,
+        Capability::CommitStatuses,
+        Capability::ServerVersionReport,
+        Capability::JobLogs,
+    ])
+}
+
+pub fn minimum_version_label() -> String {
+    MINIMUM_GITLAB_VERSION.map(|part| part.to_string()).join(MINIMUM_VERSION_SEPARATOR)
+}
+
+fn compatibility_report(
+    version: &ServerVersion,
+    verdict: ProviderCompatibilityVerdict,
+) -> ProviderCompatibility {
+    ProviderCompatibility {
+        verdict,
+        minimum_version: minimum_version_label(),
+        server_version: version.release().map(str::to_owned),
+        unavailable_capabilities: GITLAB_UNAVAILABLE_CAPABILITIES
+            .iter()
+            .copied()
+            .map(ProviderCapability::from)
+            .collect(),
+    }
+}
+
+fn verdict_for(version: &ServerVersion) -> Result<ProviderCompatibilityVerdict> {
+    match version {
+        ServerVersion::Undisclosed => Ok(ProviderCompatibilityVerdict::Unverified),
+        _ if version.at_least(&MINIMUM_GITLAB_VERSION)? => {
+            Ok(ProviderCompatibilityVerdict::Compatible)
+        }
+        _ => Ok(ProviderCompatibilityVerdict::BelowMinimum),
+    }
+}
+
+pub fn account_compatibility(
+    deployment: ProviderDeployment,
+    release: Option<&str>,
+) -> Result<ProviderCompatibility> {
+    let version = match (deployment, release) {
+        (ProviderDeployment::Cloud, _) => ServerVersion::Cloud,
+        (ProviderDeployment::SelfHosted, Some(release)) => {
+            ServerVersion::SelfHosted { release: release.to_owned() }
+        }
+        (ProviderDeployment::SelfHosted, None) => ServerVersion::Undisclosed,
+    };
+    let verdict = verdict_for(&version)?;
+    Ok(compatibility_report(&version, verdict))
+}
+
+impl GitlabCompatibility {
+    pub fn assess(version: ServerVersion) -> Result<Self> {
+        let verdict = verdict_for(&version)?;
+        if verdict == ProviderCompatibilityVerdict::BelowMinimum {
+            return Err(Error::ProviderVersionBelowMinimum {
+                provider: ProviderKind::GitLab.label().to_owned(),
+                release: version
+                    .release()
+                    .map(str::to_owned)
+                    .ok_or_else(|| wire::rejected("server version"))?,
+                minimum: minimum_version_label(),
+            });
+        }
+        Ok(Self {
+            version,
+            verdict,
+            supported: gitlab_capabilities(),
+            unavailable: &GITLAB_UNAVAILABLE_CAPABILITIES,
+        })
+    }
+
+    pub fn report(&self) -> ProviderCompatibility {
+        compatibility_report(&self.version, self.verdict)
+    }
 }
 
 impl GitlabAdapter {
@@ -71,7 +254,7 @@ impl GitlabAdapter {
             return Err(wire::rejected("provider kind"));
         }
         client.scope().instance().origin().gitlab_graphql_url()?;
-        Ok(Self { client })
+        Ok(Self { client, token_access: tokio::sync::Mutex::new(None) })
     }
     pub fn save_credential(
         &self,
@@ -88,23 +271,7 @@ impl GitlabAdapter {
         self.client.scope()
     }
     pub fn capabilities(&self) -> CapabilitySet {
-        CapabilitySet::from_supported(&[
-            Capability::RepositoryDiscovery,
-            Capability::ChangeRequestList,
-            Capability::ChangeRequestSync,
-            Capability::ChangeRequestDetail,
-            Capability::ChangeRequestDiff,
-            Capability::ForkRelationship,
-            Capability::DraftChangeRequest,
-            Capability::ReviewThreads,
-            Capability::ReviewSubmission,
-            Capability::InlineComment,
-            Capability::Approvals,
-            Capability::Pipelines,
-            Capability::CommitStatuses,
-            Capability::ServerVersionReport,
-            Capability::JobLogs,
-        ])
+        gitlab_capabilities()
     }
     // see NGG-359: GitLab reviewers carry no team-request shape.
     pub async fn viewer_teams(&self) -> Result<shared_types::ViewerTeamsOutcome> {
@@ -113,40 +280,63 @@ impl GitlabAdapter {
         ))
     }
 
-    pub async fn verify_connection(&self) -> Result<crate::contract::capability::ServerVersion> {
+    async fn read_server_version(&self) -> Result<ServerVersion> {
         self.verify_account().await?;
         if self.scope().instance().deployment() == Deployment::Cloud {
-            return Ok(crate::contract::capability::ServerVersion::Cloud);
+            return Ok(ServerVersion::Cloud);
         }
         let value = self.client.get(&["version"]).await?;
         let release = wire::text(&value, "version")?;
-        let version = crate::contract::capability::ServerVersion::SelfHosted { release };
-        if !version.at_least(&MINIMUM_GITLAB_VERSION)? {
-            return Err(Error::Provider {
-                provider: self.scope().instance().kind().label().to_owned(),
-                detail: ConnectionFailure::UnsupportedVersion.detail().to_owned(),
-            });
-        }
-        Ok(version)
+        Ok(ServerVersion::SelfHosted { release })
+    }
+
+    pub async fn verify_connection(&self) -> Result<ServerVersion> {
+        Ok(GitlabCompatibility::assess(self.read_server_version().await?)?.version)
     }
 
     pub async fn verify_compatibility(&self) -> Result<GitlabCompatibility> {
-        let version = self.verify_connection().await?;
-        Ok(GitlabCompatibility {
-            version,
-            supported: self.capabilities(),
-            unavailable: &GITLAB_UNAVAILABLE_CAPABILITIES,
-        })
+        GitlabCompatibility::assess(self.read_server_version().await?)
     }
 
     pub async fn verify_account(&self) -> Result<AccountId> {
         let value = self.client.get(&["user"]).await?;
         let account = AccountId::new(&wire::count(&value, "id")?.to_string())?;
         if &account != self.scope().account() {
-            return Err(wire::rejected("authenticated account"));
+            return Err(account_mismatch(self.scope().instance().kind()));
         }
         Ok(account)
     }
+    pub async fn token_write_access(&self) -> Result<TokenWriteAccess> {
+        if let Some(session) = self.client.session() {
+            return Ok(Self::access_from_scopes(session.scopes().iter().map(String::as_str)));
+        }
+        let mut known = self.token_access.lock().await;
+        if let Some(access) = *known {
+            return Ok(access);
+        }
+        let access = match self.client.get(&TOKEN_SELF_PATH).await {
+            Ok(value) => {
+                let scopes = wire::list(&value, TOKEN_SCOPES_FIELD)?
+                    .iter()
+                    .map(|scope| scope.as_str().ok_or_else(|| wire::rejected(TOKEN_SCOPES_FIELD)))
+                    .collect::<Result<Vec<&str>>>()?;
+                Self::access_from_scopes(scopes)
+            }
+            Err(Error::ProviderResponse {
+                status_code: TOKEN_INTROSPECTION_ABSENT_STATUS, ..
+            }) => TokenWriteAccess::Unverifiable,
+            Err(other) => return Err(other),
+        };
+        *known = Some(access);
+        Ok(access)
+    }
+
+    fn access_from_scopes<'a>(scopes: impl IntoIterator<Item = &'a str>) -> TokenWriteAccess {
+        TokenWriteAccess::from_scope_verdict(
+            scopes.into_iter().any(|scope| scope == GITLAB_WRITE_SCOPE),
+        )
+    }
+
     pub async fn repositories(&self, cursor: PageCursor) -> Result<Page<RepositorySummary>> {
         let mut query = page_query();
         query.push(("membership", "true".into()));
@@ -159,6 +349,46 @@ impl GitlabAdapter {
             &self.client.get(&["projects", &locator.full_path()]).await?,
             self.scope().instance(),
         )
+    }
+    pub async fn repository_within_token_scope(
+        &self,
+        locator: &RepositoryLocator,
+    ) -> Result<RepositorySummary> {
+        let summary = self.repository(locator).await?;
+        self.clamp_to_token_scope(summary).await
+    }
+    pub async fn repository_by_remote_id(
+        &self,
+        remote_id: &RemoteRepositoryId,
+    ) -> Result<RepositorySummary> {
+        let summary = parse_repository(
+            &self.client.get(&["projects", remote_id.as_str()]).await?,
+            self.scope().instance(),
+        )?;
+        if &summary.remote_id != remote_id {
+            return Err(Error::ProviderResponseField {
+                field_path: "repository remote id".to_owned(),
+            });
+        }
+        Ok(summary)
+    }
+    pub async fn repository_by_remote_id_within_token_scope(
+        &self,
+        remote_id: &RemoteRepositoryId,
+    ) -> Result<RepositorySummary> {
+        let summary = self.repository_by_remote_id(remote_id).await?;
+        self.clamp_to_token_scope(summary).await
+    }
+    async fn clamp_to_token_scope(
+        &self,
+        mut summary: RepositorySummary,
+    ) -> Result<RepositorySummary> {
+        if !self.token_write_access().await?.permits_write() {
+            summary.permissions.write = false;
+            summary.permissions.review = false;
+            summary.permissions.administer = false;
+        }
+        Ok(summary)
     }
     pub(crate) fn repository_path(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
         if repository.scope() != self.scope() {
@@ -272,6 +502,59 @@ impl GitlabAdapter {
         expected_head: &str,
         expected_base: &str,
     ) -> Result<DiffVersion> {
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        let value = self.verified_review_head(repository, number, &expected_head).await?;
+        let refs = wire::object(&value, "diff_refs")?;
+        let base_oid = wire::commit_oid(&wire::text(refs, "base_sha")?, "base_sha")?;
+        let start_oid = wire::commit_oid(&wire::text(refs, "start_sha")?, "start_sha")?;
+        if base_oid != wire::commit_oid(expected_base, "expected_base")? {
+            return Err(wire::rejected("review diff base changed"));
+        }
+        Ok(DiffVersion {
+            head_oid: expected_head,
+            base_oid: Some(base_oid),
+            start_oid: Some(start_oid),
+        })
+    }
+
+    // see NGG-1643: the source branch tip is authoritative; sha and diff_refs
+    // refresh asynchronously after a push and only gate the diff positions.
+    // A fork source may be unreadable, so a fork reads the MR's own sha.
+    pub async fn verified_review_head(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+    ) -> Result<Value> {
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        let (value, tip) = self.merge_request_with_tip(repository, number).await?;
+        if tip != expected_head {
+            return Err(wire::rejected("review head changed"));
+        }
+        let refs = wire::object(&value, "diff_refs")?;
+        let refs_head = wire::commit_oid(&wire::text(refs, "head_sha")?, "head_sha")?;
+        if refs_head != expected_head {
+            return Err(Error::Validation { reason: GITLAB_DIFF_REFS_PENDING.to_owned() });
+        }
+        Ok(value)
+    }
+
+    pub async fn review_head_reading(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ReviewHeadReading> {
+        let (value, tip) = self.merge_request_with_tip(repository, number).await?;
+        let refs = wire::object(&value, "diff_refs")?;
+        let diff_refs_head = wire::commit_oid(&wire::text(refs, "head_sha")?, "head_sha")?;
+        Ok(ReviewHeadReading { tip, diff_refs_head })
+    }
+
+    async fn merge_request_with_tip(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<(Value, String)> {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?]);
         let value = self.client.get(&borrow_path(&path)).await?;
@@ -279,21 +562,236 @@ impl GitlabAdapter {
         if change.number != number {
             return Err(wire::rejected("merge request number"));
         }
-        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
-        if change.head_oid != expected_head {
-            return Err(wire::rejected("review head changed"));
+        let tip = if change.from_fork {
+            change.head_oid.clone()
+        } else {
+            self.source_branch_tip(&change).await?
+        };
+        Ok((value, tip))
+    }
+
+    async fn source_branch_tip(&self, change: &ChangeRequest) -> Result<String> {
+        let project = change
+            .source
+            .repository_id
+            .as_ref()
+            .ok_or_else(|| wire::rejected("source_project_id"))?;
+        let branch = wire::ref_name(&change.source.ref_name, "source_branch")?;
+        let value = self
+            .client
+            .get(&["projects", project.as_str(), "repository", "branches", &branch])
+            .await?;
+        wire::commit_oid_field(wire::object(&value, "commit")?, "id")
+    }
+
+    pub async fn authenticated_user(&self) -> Result<AuthenticatedUser> {
+        let (value, server_unix_seconds) = self.client.get_with_server_date(&["user"]).await?;
+        let account = AccountId::new(&wire::count(&value, "id")?.to_string())?;
+        if &account != self.scope().account() {
+            return Err(wire::rejected("authenticated account"));
         }
-        let refs = wire::object(&value, "diff_refs")?;
-        let head_oid = wire::commit_oid(&wire::text(refs, "head_sha")?, "head_sha")?;
-        let base_oid = wire::commit_oid(&wire::text(refs, "base_sha")?, "base_sha")?;
-        let start_oid = wire::commit_oid(&wire::text(refs, "start_sha")?, "start_sha")?;
-        if head_oid != expected_head {
-            return Err(wire::rejected("review diff head changed"));
+        Ok(AuthenticatedUser { username: wire::text(&value, "username")?, server_unix_seconds })
+    }
+
+    pub async fn authored_review_comments(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        username: &str,
+    ) -> Result<Vec<ReviewComment>> {
+        let mut authored = Vec::new();
+        let mut cursor = PageCursor::First;
+        let mut visited = std::collections::HashSet::new();
+        for _ in 0..MAX_GITLAB_REVIEW_NOTE_PAGES {
+            let page = self.discussions(repository, number, cursor).await?;
+            for thread in page.items {
+                authored.extend(
+                    thread.comments.into_iter().filter(|comment| comment.author == username),
+                );
+            }
+            match page.next {
+                Some(next) if visited.insert(next.to_string()) => cursor = PageCursor::Next(next),
+                Some(_) => return Err(wire::rejected("discussion pagination")),
+                None => return Ok(authored),
+            }
         }
-        if base_oid != wire::commit_oid(expected_base, "expected_base")? {
-            return Err(wire::rejected("review diff base changed"));
+        Err(wire::rejected("discussion page limit"))
+    }
+
+    pub async fn pending_draft_note_ids(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<Vec<u64>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?, "draft_notes".into()]);
+        let mut cursor = PageCursor::First;
+        let mut ids = Vec::new();
+        for _ in 0..MAX_GITLAB_REVIEW_NOTE_PAGES {
+            let page = self.client.page(&borrow_path(&path), &page_query(), cursor).await?;
+            ids.extend(
+                page.items
+                    .iter()
+                    .map(|note| wire::count(note, "id"))
+                    .collect::<Result<Vec<_>>>()?,
+            );
+            match page.cursor() {
+                Some(next) => cursor = next,
+                None => return Ok(ids),
+            }
         }
-        Ok(DiffVersion { head_oid, base_oid: Some(base_oid), start_oid: Some(start_oid) })
+        Err(Error::Validation { reason: GITLAB_DRAFT_PAGE_LIMIT.to_owned() })
+    }
+
+    async fn discard_created_draft_notes(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        created_ids: &[u64],
+    ) -> Result<()> {
+        for id in created_ids {
+            let mut path = self.repository_path(repository)?;
+            path.extend([
+                "merge_requests".into(),
+                positive_number(number)?,
+                "draft_notes".into(),
+                id.to_string(),
+            ]);
+            match self.client.delete(&borrow_path(&path)).await? {
+                WriteOutcome::Confirmed(_) | WriteOutcome::ConfirmedWithFault { .. } => {}
+                WriteOutcome::Uncertain { detail } => {
+                    return Err(Error::Provider {
+                        provider: self.scope().instance().kind().label().to_owned(),
+                        detail,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // see NGG-1643
+    pub async fn publish_review_notes(
+        &self,
+        app_data_dir: &Path,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        notes: Vec<GitlabDraftNote>,
+    ) -> Result<WriteOutcome<()>> {
+        if notes.is_empty() {
+            return Err(Error::Validation { reason: GITLAB_NO_DRAFT_NOTES.to_owned() });
+        }
+        self.repository_path(repository)?;
+        let key = (self.scope().clone(), repository.remote_id().clone(), number);
+        let registry = REVIEW_LOCKS.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()));
+        let lock = {
+            let mut locks = registry.lock().await;
+            locks.retain(|_, lock| lock.strong_count() > 0);
+            if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+                lock
+            } else {
+                let lock = Arc::new(tokio::sync::Mutex::new(()));
+                locks.insert(key, Arc::downgrade(&lock));
+                lock
+            }
+        };
+        let _guard = lock.lock().await;
+        let app_data_dir = app_data_dir.to_path_buf();
+        let account = self.scope().id();
+        let remote_id = repository.remote_id().as_str().to_owned();
+        let _process_guard = tokio::task::spawn_blocking(move || {
+            store::acquire_gitlab_review_lock(&app_data_dir, &account, &remote_id, number)
+        })
+        .await
+        .map_err(|error| Error::Store {
+            operation: GITLAB_REVIEW_LOCK_OPERATION,
+            table: GITLAB_REVIEW_LOCK_SUBJECT.to_owned(),
+            detail: error.to_string(),
+        })??;
+        if !self.pending_draft_note_ids(repository, number).await?.is_empty() {
+            return Err(Error::Validation { reason: GITLAB_DRAFT_NOTES_PENDING.to_owned() });
+        }
+        let mut created_ids = Vec::new();
+        let mut unattributed = false;
+        match self
+            .stage_and_publish(
+                repository,
+                number,
+                expected_head,
+                notes,
+                &mut created_ids,
+                &mut unattributed,
+            )
+            .await
+        {
+            Ok(outcome) => Ok(outcome),
+            Err(source) => {
+                let cleanup =
+                    self.discard_created_draft_notes(repository, number, &created_ids).await;
+                match (unattributed, cleanup) {
+                    (false, Ok(())) => Err(source),
+                    (true, Ok(())) => Err(Error::ReviewDraftCleanupIncomplete {
+                        source: Box::new(source),
+                        detail: GITLAB_DRAFT_ID_UNATTRIBUTED.to_owned(),
+                    }),
+                    (_, Err(cleanup)) => Err(Error::ReviewDraftCleanupIncomplete {
+                        source: Box::new(source),
+                        detail: format!("{GITLAB_DRAFT_CLEANUP_FAILED}: {cleanup}"),
+                    }),
+                }
+            }
+        }
+    }
+
+    async fn stage_and_publish(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        notes: Vec<GitlabDraftNote>,
+        created_ids: &mut Vec<u64>,
+        unattributed: &mut bool,
+    ) -> Result<WriteOutcome<()>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?, "draft_notes".into()]);
+        for note in notes {
+            let created = match self.client.post(&borrow_path(&path), note.payload).await {
+                Ok(created) => created,
+                Err(source) => {
+                    *unattributed = true;
+                    return Err(source);
+                }
+            };
+            match created {
+                WriteOutcome::Confirmed(value) | WriteOutcome::ConfirmedWithFault { value, .. } => {
+                    match wire::count(&value, "id") {
+                        Ok(id) => created_ids.push(id),
+                        Err(source) => {
+                            *unattributed = true;
+                            return Err(source);
+                        }
+                    }
+                }
+                WriteOutcome::Uncertain { detail } => {
+                    *unattributed = true;
+                    return Err(Error::Provider {
+                        provider: self.scope().instance().kind().label().to_owned(),
+                        detail,
+                    });
+                }
+            }
+        }
+        self.verified_review_head(repository, number, expected_head).await?;
+        path.push("bulk_publish".into());
+        let published = self.client.post_empty(&borrow_path(&path)).await?;
+        match published {
+            WriteOutcome::Confirmed(_) => Ok(WriteOutcome::Confirmed(())),
+            WriteOutcome::ConfirmedWithFault { fault, .. } => {
+                Ok(WriteOutcome::ConfirmedWithFault { value: (), fault })
+            }
+            WriteOutcome::Uncertain { detail } => Ok(WriteOutcome::Uncertain { detail }),
+        }
     }
 
     async fn change_request_once(
@@ -564,73 +1062,6 @@ impl GitlabAdapter {
             self.scope().instance().kind().label(),
         )
     }
-    pub async fn submit_comment(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        expected_head: &str,
-        body: &str,
-    ) -> Result<WriteOutcome<ReviewComment>> {
-        ReviewDraft {
-            body: body.into(),
-            verdict: ReviewVerdict::Commented,
-            commit_oid: None,
-            comments: Vec::new(),
-        }
-        .validated()?;
-        let current = self.change_request(repository, number).await?;
-        if current.head_oid != wire::commit_oid(expected_head, "expected_head")? {
-            return Err(wire::rejected("review head changed"));
-        }
-        let mut path = self.repository_path(repository)?;
-        path.extend(["merge_requests".into(), positive_number(number)?, "notes".into()]);
-        map_write(self.client.post(&borrow_path(&path), json!({"body":body})).await?, parse_comment)
-    }
-    pub async fn submit_discussion(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        version: &DiffVersion,
-        comment: DraftComment,
-        previous_path: Option<&str>,
-    ) -> Result<WriteOutcome<ReviewThread>> {
-        ReviewDraft {
-            body: String::new(),
-            verdict: ReviewVerdict::Commented,
-            commit_oid: None,
-            comments: vec![comment.clone()],
-        }
-        .validated()?;
-        let base = version.base_oid.as_ref().ok_or_else(|| wire::rejected("diff base SHA"))?;
-        let start = version.start_oid.as_ref().ok_or_else(|| wire::rejected("diff start SHA"))?;
-        wire::commit_oid(base, "base_sha")?;
-        wire::commit_oid(start, "start_sha")?;
-        let current = self.review_diff_version(repository, number, &version.head_oid, base).await?;
-        if current.start_oid.as_deref() != Some(start) {
-            return Err(wire::rejected("review diff start changed"));
-        }
-        if comment.line == 0 {
-            return Err(wire::rejected("comment line"));
-        }
-        let file = wire::repository_relative_path(&comment.path, "comment path")?;
-        let old_path = match previous_path {
-            Some(path) => wire::repository_relative_path(path, "previous comment path")?,
-            None => file.clone(),
-        };
-        let mut position = json!({"position_type":"text","base_sha":base,"head_sha":version.head_oid,"start_sha":start,"old_path":old_path,"new_path":file});
-        match comment.side {
-            DiffSide::Original => position["old_line"] = json!(comment.line),
-            DiffSide::Modified => position["new_line"] = json!(comment.line),
-        }
-        let mut path = self.repository_path(repository)?;
-        path.extend(["merge_requests".into(), positive_number(number)?, "discussions".into()]);
-        map_write(
-            self.client
-                .post(&borrow_path(&path), json!({"body":comment.body,"position":position}))
-                .await?,
-            parse_discussion,
-        )
-    }
 }
 
 pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<RepositorySummary> {
@@ -800,9 +1231,13 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
             .filter(|line| line.starts_with('-'))
             .count() as u64
     });
+    let previous_path = match kind {
+        FileChangeKind::Added => None,
+        _ => Some(wire::repository_relative_path_field(value, "old_path")?),
+    };
     Ok(ChangedFile {
         path: wire::repository_relative_path_field(value, "new_path")?,
-        previous_path: Some(wire::repository_relative_path_field(value, "old_path")?),
+        previous_path,
         kind,
         additions,
         deletions,
@@ -875,7 +1310,12 @@ pub fn parse_discussion(value: &Value) -> Result<ReviewThread> {
 pub fn parse_approvals(value: &Value) -> Result<ApprovalState> {
     let approvers = wire::list(value, "approved_by")?
         .iter()
-        .map(|entry| wire::text(wire::object(entry, "user")?, "username"))
+        .map(|entry| {
+            Ok(Approval {
+                username: wire::text(wire::object(entry, "user")?, "username")?,
+                approved_at: Timestamp::optional_from_field(entry, "approved_at")?,
+            })
+        })
         .collect::<Result<Vec<_>>>()?;
     Ok(ApprovalState {
         required: wire::optional_count(value, "approvals_required")?,

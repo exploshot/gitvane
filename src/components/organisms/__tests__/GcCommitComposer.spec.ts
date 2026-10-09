@@ -6,14 +6,16 @@ import type { Pinia } from 'pinia'
 
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
-import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
+import { COMMIT_SHORTCUT } from '@/constants/keyboardShortcuts'
+import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { CommitIdentity, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ getCommitIdentity: vi.fn(), createCommit: vi.fn(), amendCommit: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIdentity: vi.fn(), createCommit: vi.fn(), amendCommit: vi.fn(), listRemotes: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
+const MINIMUM_REMOTE_SHORTCUTS = 3
 const sha = 'a'.repeat(40)
 const nextSha = 'b'.repeat(40)
 const REPO = '/repo'
@@ -73,7 +75,7 @@ beforeEach(() => {
   commands.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
   commands.amendCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
 })
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('GcCommitComposer', () => {
   it('shows warnings from a successful commit hook', async () => {
@@ -695,5 +697,47 @@ describe('commit toolbar routing', () => {
     expect(wrapper.findComponent(GcCommitComposer).exists()).toBe(true)
     expect(wrapper.get(field('identity')).text()).toContain(configured.email)
     expect(commands.getCommitIdentity).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('commit and remote shortcuts', () => {
+  it('commits from the summary field with the commit shortcut and not without a summary', async () => {
+    const { wrapper } = composer()
+    await flushPromises()
+    await wrapper.get(field('summary')).trigger('keydown', { key: COMMIT_SHORTCUT.keys[0], metaKey: true })
+    await flushPromises()
+    expect(commands.createCommit).not.toHaveBeenCalled()
+    await wrapper.get(field('summary')).setValue('Shortcut commit')
+    await wrapper.get(field('description')).trigger('keydown', { key: COMMIT_SHORTCUT.keys[0], ctrlKey: true })
+    await flushPromises()
+    expect(commands.createCommit).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('committed')).toHaveLength(1)
+  })
+
+  it('does not commit on a plain Enter in the description', async () => {
+    const { wrapper } = composer()
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Plain enter')
+    await wrapper.get(field('description')).trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(commands.createCommit).not.toHaveBeenCalled()
+  })
+
+  it('opens the fetch, pull and push panels from their shortcuts', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    const { pinia } = setup()
+    commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
+    const wrapper = mount(GcRepositoryCommands, { props: { inlineCommit: true }, attachTo: document.body, global: { plugins: [pinia] } })
+    expect(REPOSITORY_COMMAND_SHORTCUTS.length).toBeGreaterThanOrEqual(MINIMUM_REMOTE_SHORTCUTS)
+    for (const entry of REPOSITORY_COMMAND_SHORTCUTS) {
+      window.dispatchEvent(new KeyboardEvent('keydown', {
+        key: entry.shortcut.keys[0], code: entry.shortcut.code, metaKey: true,
+        shiftKey: entry.shortcut.modifiers.includes('Shift'), altKey: entry.shortcut.modifiers.includes('Alt'), cancelable: true,
+      }))
+      await flushPromises()
+      expect(wrapper.get(`[data-ui="repo.command.${entry.kind}"]`).attributes('aria-expanded')).toBe('true')
+      wrapper.get('section.command-panel header button').element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await flushPromises()
+    }
   })
 })

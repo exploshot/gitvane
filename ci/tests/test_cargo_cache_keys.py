@@ -12,7 +12,6 @@ class CargoCacheKeyTests(unittest.TestCase):
         expected = {
             'CARGO_TARGET_VOLUME': 'default',
             'CARGO_GENERATED_TYPES_VOLUME': 'generated-types',
-            'CARGO_REPOSITORY_LEASE_VOLUME': 'lease-test-support',
             'CARGO_TAURI_MCP_VOLUME': 'tauri-mcp',
         }
         actual = dict(re.findall(
@@ -34,10 +33,10 @@ class CargoCacheKeyTests(unittest.TestCase):
             self.assertNotRegex(mount, r'runId|Date\.now|Math\.random|sourceDigest|LANE_CACHE_BUST')
         self.assertIn('.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))', source)
         self.assertIn('this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs))', source)
-        self.assertIn('CARGO_REPOSITORY_LEASE_VOLUME)), runId)', source)
+        self.assertIn('this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)))', source)
         self.assertIn('CARGO_GENERATED_TYPES_VOLUME)', source)
-        self.assertIn('DAEMON_LINT_CACHE = \'rust-1.98-clippy\'', source)
-        self.assertIn('`${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_LINT_CACHE}`', source)
+        self.assertIn('`${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_TEST_CACHE}`', source)
+        self.assertIn('`${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`', source)
 
 
 if __name__ == '__main__':

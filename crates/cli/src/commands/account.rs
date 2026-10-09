@@ -10,11 +10,37 @@ use shared_types::provider::{
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 
+fn compatibility_text(
+    compatibility: Option<&shared_types::provider::ProviderCompatibility>,
+) -> String {
+    match compatibility {
+        Some(compatibility) => {
+            format!("{COMPATIBILITY_PREFIX}{}", crate::views::provider_compatibility(compatibility))
+        }
+        None => String::new(),
+    }
+}
+
+pub fn provider_map_output(
+    mapped: &shared_types::MappedProviderRepository,
+) -> Result<Output, Failure> {
+    let hint = match &mapped.stale_remote_url {
+        Some(stale) => crate::views::pr_stale_remote_url(stale),
+        None => String::new(),
+    };
+    Output::new(
+        "account.provider.map",
+        mapped,
+        format!("{}  {}\n{hint}", mapped.repository.full_path, mapped.repository.web_url),
+    )
+}
+
 const TOKEN_ENV_MISSING: &str = "provider token environment variable is unavailable";
 const TRUSTED_ROOT_OPERATION: &str = "read_provider_trusted_root";
 const TRUSTED_ROOT_TOO_LARGE: &str = "provider trusted root exceeds its size limit";
 const TRUSTED_ROOT_NOT_UTF8: &str = "provider trusted root must be UTF-8";
 const VERIFY_OPENED: &str = "Verification page opened\n";
+const COMPATIBILITY_PREFIX: &str = "  compatibility: ";
 const CALLBACK_DELIVERED: &str = "Provider callback delivered\n";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -269,8 +295,11 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
                 .iter()
                 .map(|entry| {
                     format!(
-                        "{}  {}  {}  saved profile\n",
-                        entry.account.connection_id, entry.account.kind, entry.account.login
+                        "{}  {}  {}  saved profile\n{}",
+                        entry.account.connection_id,
+                        entry.account.kind,
+                        entry.account.login,
+                        compatibility_text(entry.compatibility.as_ref()),
                     )
                 })
                 .chain(listing.unavailable.iter().map(|entry| {
@@ -307,7 +336,12 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
             Output::new(
                 "account.provider.connect",
                 &account,
-                format!("Connected {} as {}\n", account.kind, account.login),
+                format!(
+                    "Connected {} as {}\n{}",
+                    account.kind,
+                    account.login,
+                    compatibility_text(account.compatibility.as_ref())
+                ),
             )
         }
         ProviderAccountCommand::Disconnect { connection_id } => {
@@ -328,12 +362,7 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
             let session =
                 gitvane_core::provider_accounts::Session::open(store, &connection_id, supplied)
                     .await?;
-            let mapped = session.map(&full_path).await?;
-            Output::new(
-                "account.provider.map",
-                &mapped,
-                format!("{}  {}\n", mapped.full_path, mapped.web_url),
-            )
+            provider_map_output(&session.map_linked(&full_path).await?)
         }
     }
 }

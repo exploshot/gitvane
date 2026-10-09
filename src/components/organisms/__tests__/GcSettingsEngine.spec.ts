@@ -218,6 +218,14 @@ describe('GcSettingsEngine', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
+  it('offers the remote retry only after a failed lookup, never once remotes have loaded', async () => {
+    const { wrapper } = mountEngine()
+    await flushPromises()
+    expect(wrapper.findAll(remoteSelector)).toHaveLength(1)
+    expect(wrapper.find('[data-settings-engine-retry]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(SETTINGS_ENGINE_COPY.retry)
+  })
+
   it('rejects a remote response that arrives after the repository changed', async () => {
     let resolveStale!: (value: unknown) => void
     mocks.listRemotes.mockImplementationOnce(() => new Promise(done => { resolveStale = done }))
@@ -264,9 +272,7 @@ describe('GcSettingsEngine', () => {
     await nextTick()
     expect(wrapper.get<HTMLButtonElement>('[data-settings-engine-push]').element.disabled).toBe(true)
     expect(wrapper.get<HTMLButtonElement>('[data-settings-engine-fetch]').element.disabled).toBe(true)
-    expect(wrapper.get<HTMLButtonElement>('[data-settings-engine-retry]').element.disabled).toBe(true)
-    await wrapper.get('[data-settings-engine-retry]').trigger('click')
-    expect(mocks.listRemotes).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-settings-engine-retry]').exists()).toBe(false)
     await wrapper.get('[data-settings-engine-push]').trigger('click')
     await wrapper.get('[data-settings-engine-fetch]').trigger('click')
     expect(mocks.pushBranch).not.toHaveBeenCalled()

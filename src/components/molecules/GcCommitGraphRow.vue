@@ -11,6 +11,7 @@ import { graphRefEntries, graphRefIdentity } from '@/composables/useGraphRefMenu
 import type { GraphRefAnchor, GraphRefEntry, GraphRefRequest, GraphRefViewport, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { refLabel, refTone } from '@/composables/useRefTone'
 import { relativeShort } from '@/composables/useRelativeTime'
+import { useInteractiveRebaseAvailability } from '@/composables/useInteractiveRebaseAvailability'
 import { useStartPullRequest } from '@/composables/useStartPullRequest'
 import { signatureLabel } from '@/composables/useSignature'
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
@@ -18,6 +19,7 @@ import { COMMIT_ACTION_IDS, isEmittedCommitAction } from '@/constants/commitActi
 import type { CommitActionRequest } from '@/constants/commitActions'
 import { ROOT_COMMIT_PARENT_COUNT } from '@/constants/historyActions'
 import { COMMIT_HOVER_KEYS, commitHovercardId } from '@/constants/commitHover'
+import { COMMIT_DETAILS_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { CONTEXT_MENU_COPY, conditionalItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ROW_COPY, COMMIT_ROW_KEYS } from '@/constants/commitGraphRow'
@@ -29,19 +31,20 @@ import type { BranchRef, CommitNode } from '@/types/generated/bindings'
 defineOptions({ inheritAttrs: false })
 
 const props = withDefaults(defineProps<{
-  commit: CommitNode; refs: readonly BranchRef[]; selected: boolean; now: number; widths?: GraphColumnWidths
+  commit: CommitNode; refs: readonly BranchRef[]; selected: boolean; current?: boolean; rangeMember?: boolean; now: number; widths?: GraphColumnWidths
   worktreePaths?: readonly string[]; worktreeBranches?: readonly GraphRefWorktree[]; repositoryKey?: string | null
   contextKey?: string | null; activeRefSha?: string | null; pinnedRef?: string | null
   dimmed?: boolean; highlighted?: boolean; hoverOrigin?: boolean; reorderModifierHeld?: boolean
   refActionPending?: boolean; refActionError?: string | null; commitCardOpen?: boolean
 }>(), {
   widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), worktreePaths: () => [], worktreeBranches: () => [],
-  repositoryKey: null, contextKey: null, pinnedRef: null, refActionPending: false, refActionError: null,
+  repositoryKey: null, contextKey: null, pinnedRef: null, current: undefined, refActionPending: false, refActionError: null,
 })
 const emit = defineEmits<{
   hover: [sha: string | null]; select: [sha: string]; refMenuOpen: [sha: string]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]
   commitAction: [request: CommitActionRequest]; commitHover: [anchor: HTMLElement | null]; commitCardFocus: [anchor: HTMLElement]; issueHover: []
 }>()
+const isCurrent = computed(() => props.current ?? props.selected)
 
 const issueText = ref<InstanceType<typeof GcIssueText> | null>(null)
 const attrs = useAttrs()
@@ -203,7 +206,7 @@ function onCommitCardKeydown(event: KeyboardEvent): void {
     triggerRef.value.focus()
     return
   }
-  if (event.key !== COMMIT_HOVER_KEYS.open || !event.altKey || !(event.currentTarget instanceof HTMLElement)) return
+  if (!matchesKeyboardShortcut(event, COMMIT_DETAILS_SHORTCUT) || !(event.currentTarget instanceof HTMLElement)) return
   event.preventDefault()
   event.stopPropagation()
   emit('commitCardFocus', event.currentTarget)
@@ -213,6 +216,7 @@ const { labels: menuLabels, unavailable } = CONTEXT_MENU_COPY
 const primaryRef = computed(() => props.refs[0] ?? null)
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() =>
   props.refs.find(branch => branch.kind === 'remoteBranch') ?? primaryRef.value))
+const rebaseAvailability = useInteractiveRebaseAvailability(computed(() => props.commit.sha))
 const pinnedHere = computed(() => primaryRef.value !== null && primaryRef.value.fullName === props.pinnedRef)
 
 function commitActions(): ContextMenuAction[] {
@@ -232,7 +236,8 @@ function commitActions(): ContextMenuAction[] {
     conditionalItem(revertable, COMMIT_ACTION_IDS.revert, menuLabels.revertCommit, unavailable.revertRootCommit, true),
     menuItem(COMMIT_ACTION_IDS.drop, menuLabels.dropCommit, true),
     menuItem(COMMIT_ACTION_IDS.moveDown, menuLabels.moveCommitDown),
-    menuItem(COMMIT_ACTION_IDS.rebaseInteractive, menuLabels.rebaseInteractiveFromHere),
+    conditionalItem(rebaseAvailability.reason.value === null, COMMIT_ACTION_IDS.rebaseInteractive,
+      menuLabels.rebaseInteractiveFromHere, rebaseAvailability.reason.value ?? unavailable.rebaseChecking),
     menuItem(COMMIT_ACTION_IDS.applyPatch, menuLabels.applyPatch),
     menuItem(COMMIT_ACTION_IDS.createPatch, menuLabels.createPatchFromCommit),
     menuSeparator('separator-review'),
@@ -293,9 +298,9 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 </script>
 
 <template>
-  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" :data-hover-origin="hoverOrigin === true" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :draggable="reorderModifierHeld"
+  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" :data-hover-origin="hoverOrigin === true" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :data-range-member="rangeMember || undefined" :draggable="reorderModifierHeld"
     :actions="commitActions()" :label="commit.summary" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
-    @open="startPullRequest.check()" @close="startPullRequest.close()"
+    @open="startPullRequest.check(); rebaseAvailability.check()" @close="startPullRequest.close(); rebaseAvailability.close()"
     class="commit-row graph-hover-row grid items-center border-b text-gc-12"
     :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px` }"
     @mouseenter="emit('hover', commit.sha)" @mouseleave="emit('hover', null); issueText?.leave($event)" @click="onRowClick" @contextmenu="issueText?.dismiss()" @select="chooseCommitAction">
@@ -311,7 +316,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
       </button>
     </span>
     <button v-bind="selectionAttrs()" type="button" :[COMMIT_ROW_SELECT_ATTRIBUTE]="commit.sha"
-      ref="selectButton" :aria-label="accessibleName" :aria-pressed="selected" :aria-current="selected ? 'true' : undefined" aria-haspopup="dialog" :aria-expanded="commitCardOpen === true" :aria-controls="commitCardOpen ? commitHovercardId(commit.sha) : undefined" :aria-keyshortcuts="COMMIT_HOVER_KEYS.shortcut"
+      ref="selectButton" :aria-label="accessibleName" :aria-pressed="selected" :aria-current="isCurrent ? 'true' : undefined" aria-haspopup="dialog" :aria-expanded="commitCardOpen === true" :aria-controls="commitCardOpen ? commitHovercardId(commit.sha) : undefined" :aria-keyshortcuts="COMMIT_HOVER_KEYS.shortcut"
       @mouseenter="onCommitEnter" @focus="onCommitEnter" @mouseleave="emit('commitHover', null)" @blur="emit('commitHover', null)" @keydown="onCommitCardKeydown"
       class="row-start-1 col-start-2 -col-end-1 grid h-full items-center text-left focus-visible:outline focus-visible:outline-ac"
       :style="{ gridTemplateColumns: selectionTemplate }" @click="emit('select', commit.sha)">
@@ -336,4 +341,5 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 <style scoped>
 .commit-row { border-color: color-mix(in srgb, var(--gc-bd2) 45%, transparent); }
 .commit-row[data-selected="true"] { box-shadow: inset var(--gc-size-2) 0 0 var(--gc-ac); }
+.commit-row[data-range-member="true"] { background-color: var(--gc-elev); }
 </style>

@@ -10,6 +10,13 @@ import type {
 
 export class PreviewApiError extends IpcApiError {}
 
+let lastWebviewOwner = 0
+
+export function nextPreviewWebviewOwner(): number {
+  lastWebviewOwner = Math.max(Date.now(), lastWebviewOwner + 1)
+  return lastWebviewOwner
+}
+
 export async function resolvePreviewIdentity(
   repositoryPath: string, pullRequestId: string, revision: string,
 ): Promise<PreviewIdentityOutcome> {
@@ -49,20 +56,20 @@ export async function stopPreview(identity: PreviewIdentity, generation: number)
   return unwrapIpc(await commands.stopPreview(identity, generation), PreviewApiError)
 }
 
-export async function setPreviewViewport(sessionId: string, bounds: PreviewBounds): Promise<void> {
-  await unwrapIpc(await commands.setPreviewViewport(sessionId, bounds), PreviewApiError)
+export async function setPreviewViewport(sessionId: string, bounds: PreviewBounds, owner: number): Promise<void> {
+  await unwrapIpc(await commands.setPreviewViewport(sessionId, bounds, owner), PreviewApiError)
 }
 
-export async function openPreviewWebview(sessionId: string): Promise<void> {
-  await unwrapIpc(await commands.openPreviewWebview(sessionId), PreviewApiError)
+export async function openPreviewWebview(sessionId: string, owner: number): Promise<void> {
+  await unwrapIpc(await commands.openPreviewWebview(sessionId, owner), PreviewApiError)
 }
 
 export async function navigatePreview(sessionId: string, direction: PreviewNavigation): Promise<void> {
   await unwrapIpc(await commands.navigatePreview(sessionId, direction), PreviewApiError)
 }
 
-export async function closePreviewWebview(sessionId: string): Promise<void> {
-  await unwrapIpc(await commands.closePreviewWebview(sessionId), PreviewApiError)
+export async function closePreviewWebview(sessionId: string, owner: number): Promise<void> {
+  await unwrapIpc(await commands.closePreviewWebview(sessionId, owner), PreviewApiError)
 }
 
 export async function getPreviewAdapter(sessionId: string): Promise<PreviewAdapterSnapshot> {

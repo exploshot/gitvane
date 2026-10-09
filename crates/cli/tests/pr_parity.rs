@@ -29,6 +29,7 @@ use providers::contract::identity::{
     RepositoryIdentity, RepositoryLocator,
 };
 use providers::contract::time::Timestamp;
+use providers::token_scope::TokenWriteAccess;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{Page, PageCursor};
 use serde_json::Value;
@@ -99,9 +100,20 @@ impl ProviderCommandConnection for BrowseConnection {
         false
     }
 
+    fn token_write_access<'a>(&'a self) -> ProviderFuture<'a, TokenWriteAccess> {
+        Box::pin(async { Ok(TokenWriteAccess::Granted) })
+    }
+
     fn repository<'a>(
         &'a self,
         _: &'a RepositoryLocator,
+    ) -> ProviderFuture<'a, providers::contract::dto::RepositorySummary> {
+        unused()
+    }
+
+    fn repository_by_remote_id<'a>(
+        &'a self,
+        _: &'a RemoteRepositoryId,
     ) -> ProviderFuture<'a, providers::contract::dto::RepositorySummary> {
         unused()
     }

@@ -4,7 +4,7 @@ import type {
   PreviewIdentity, PreviewLocalAuthorization, PreviewProposalLayer, PreviewSession,
   PreviewIdentityOutcome, PreviewSessionOutcome,
   PreviewSettingsOutcome, PreviewStartOutcome, ResolutionContext, StartPreviewRequest,
-  PreviewBounds, PreviewNavigation,
+  PreviewBounds, PreviewNavigation, PreviewRouteAvailability,
 } from '@/types/generated/bindings'
 
 export class PreviewApiError extends IpcApiError {}
@@ -39,6 +39,10 @@ export async function authorizePreviewConfiguration(
   await unwrapIpc(await commands.authorizePreviewConfiguration(identity, authorization), PreviewApiError)
 }
 
+export async function revokePreviewAuthorization(identity: PreviewIdentity): Promise<void> {
+  await unwrapIpc(await commands.revokePreviewAuthorization(identity), PreviewApiError)
+}
+
 export async function getPreviewConfiguration(identity: PreviewIdentity): Promise<PreviewSettingsOutcome> {
   return unwrapIpc(await commands.getPreviewConfiguration(identity), PreviewApiError)
 }
@@ -55,7 +59,7 @@ export async function stopPreview(identity: PreviewIdentity, generation: number)
   return unwrapIpc(await commands.stopPreview(identity, generation), PreviewApiError)
 }
 
-export async function setPreviewViewport(sessionId: string, bounds: PreviewBounds, owner: number): Promise<void> {
+export async function setPreviewViewport(sessionId: string, bounds: PreviewBounds | null, owner: number): Promise<void> {
   await unwrapIpc(await commands.setPreviewViewport(sessionId, bounds, owner), PreviewApiError)
 }
 
@@ -63,8 +67,10 @@ export async function openPreviewWebview(sessionId: string, owner: number): Prom
   await unwrapIpc(await commands.openPreviewWebview(sessionId, owner), PreviewApiError)
 }
 
-export async function navigatePreview(sessionId: string, direction: PreviewNavigation): Promise<void> {
-  await unwrapIpc(await commands.navigatePreview(sessionId, direction), PreviewApiError)
+export type PreviewNavigationRequest = PreviewNavigation | { route: { path: string } }
+
+export async function navigatePreview(sessionId: string, direction: PreviewNavigationRequest): Promise<PreviewRouteAvailability> {
+  return unwrapIpc(await commands.navigatePreview(sessionId, direction as PreviewNavigation), PreviewApiError)
 }
 
 export async function closePreviewWebview(sessionId: string, owner: number): Promise<void> {

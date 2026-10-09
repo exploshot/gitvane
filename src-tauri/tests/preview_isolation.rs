@@ -3,7 +3,8 @@ use std::{fs, path::PathBuf};
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, PreviewWebviewOwner,
-    clamp_preview_bounds, preview_navigation_allowed, preview_session_is_live, preview_session_key,
+    clamp_preview_bounds, preview_navigation_allowed, preview_route_url, preview_session_is_live,
+    preview_session_key,
 };
 use shared_types::preview::{PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession};
 
@@ -113,6 +114,16 @@ fn preview_navigation_accepts_only_the_host_verified_loopback_origin() {
     check("http://127.0.0.2:45678/path", false);
     check("http://user@127.0.0.1:45678/path", false);
     check("http://127.0.0.1.evil.invalid:45678/path", false);
+}
+
+#[test]
+fn preview_route_navigation_rejects_unsafe_paths() {
+    let endpoint: tauri::Url = "http://127.0.0.1:45678/".parse().expect("endpoint");
+    let valid = preview_route_url(&endpoint, "/component").expect("route");
+    assert_eq!(valid.as_str(), "http://127.0.0.1:45678/component");
+    assert!(preview_route_url(&endpoint, "//evil.invalid/").is_err());
+    assert!(preview_route_url(&endpoint, "/../private").is_err());
+    assert!(preview_route_url(&endpoint, "/route?token=secret").is_err());
 }
 
 fn preview_bounds_are_clamped_to_the_main_window() {

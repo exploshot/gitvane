@@ -1,0 +1,261 @@
+<script setup lang="ts">
+import { computed, nextTick, onUnmounted, ref } from 'vue'
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
+import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
+import { authorizePreviewConfiguration, revokePreviewAuthorization, savePreviewProposal } from '@/api/preview'
+import {
+  PREVIEW_COMPARISON_CONCURRENT_SESSIONS, PREVIEW_COMPARISON_HOST_MEMORY_FRACTION,
+  PREVIEW_COMPARISON_ON_DEMAND_SESSIONS, PREVIEW_COMPARISON_VM_MEMORY_BYTES,
+  PREVIEW_COMPARISON_WIDTH_PX, PREVIEW_COPY as copy,
+} from '@/constants/preview'
+import { usePreviewStore } from '@/stores/preview'
+import type { PreviewProposalLayer, ResolutionContext } from '@/types/generated/bindings'
+
+const props = defineProps<{
+  tabId: string
+  repositoryPath: string | null
+  pullRequestId: string | null
+  baseRevision: string | null
+  headRevision: string
+}>()
+const emit = defineEmits<{ close: [] }>()
+const store = usePreviewStore()
+const closeButton = ref<InstanceType<typeof GcButton> | null>(null)
+const pair = ref({ tabId: props.tabId, repositoryPath: props.repositoryPath,
+  pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision })
+const baseId = computed(() => `${pair.value.tabId}:preview:before:${pair.value.baseRevision}`)
+const headId = computed(() => `${pair.value.tabId}:preview:after:${pair.value.headRevision}`)
+const identicalRevisions = computed(() => pair.value.baseRevision !== null
+  && pair.value.baseRevision === pair.value.headRevision)
+const baseState = computed(() => store.records[baseId.value] ?? null)
+const headState = computed(() => store.records[headId.value] ?? null)
+const basePane = ref<InstanceType<typeof GcPreviewPanel> | null>(null)
+const headPane = ref<InstanceType<typeof GcPreviewPanel> | null>(null)
+const view = ref<'sideBySide' | 'before' | 'after'>('sideBySide')
+const viewport = ref<'desktop' | 'tablet' | 'mobile'>('desktop')
+const route = ref('/')
+const copiedFrom = ref<string | null>(null)
+const configurationError = ref<string | null>(null)
+const copying = ref(false)
+const beforeSessionPending = computed(() => baseState.value?.loading === true
+  || (baseState.value?.sessionLookups ?? 0) > 0)
+const beforeSessionBlocked = computed(() => beforeSessionPending.value
+  || baseState.value?.unavailable != null || baseState.value?.error != null)
+const confirmingOverwrite = ref(false)
+const closing = ref(false)
+const stale = computed(() => pair.value.tabId !== props.tabId
+  || pair.value.repositoryPath !== props.repositoryPath
+  || pair.value.pullRequestId !== props.pullRequestId
+  || pair.value.baseRevision !== props.baseRevision
+  || pair.value.headRevision !== props.headRevision)
+const availableMemory = typeof navigator === 'undefined' ? undefined
+  : (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+const maxActive = availableMemory !== undefined
+  && availableMemory * PREVIEW_COMPARISON_VM_MEMORY_BYTES * PREVIEW_COMPARISON_HOST_MEMORY_FRACTION
+    >= PREVIEW_COMPARISON_CONCURRENT_SESSIONS * PREVIEW_COMPARISON_VM_MEMORY_BYTES
+  ? PREVIEW_COMPARISON_CONCURRENT_SESSIONS : PREVIEW_COMPARISON_ON_DEMAND_SESSIONS
+const onDemand = maxActive === PREVIEW_COMPARISON_ON_DEMAND_SESSIONS
+
+function active(state: typeof baseState.value): boolean {
+  return state?.starting === true || state?.stopping === true || state?.session?.guestRunning === true
+    || state?.session?.phase === 'running' || state?.session?.phase === 'ready'
+    || state?.session?.phase === 'stopping'
+}
+
+function canStart(side: 'base' | 'head'): boolean {
+  if (stale.value || closing.value) return false
+  if (side === 'base' && copying.value) return false
+  if (!onDemand) return true
+  return !active(side === 'base' ? headState.value : baseState.value)
+}
+
+const configurationMatch = computed(() => {
+  const before = baseState.value?.settings?.proposal
+  const after = headState.value?.settings?.proposal
+  if (before === undefined || after === undefined) return null
+  return JSON.stringify(before) === JSON.stringify(after)
+})
+const copySettingsMatch = computed(() => configurationMatch.value === true
+  && JSON.stringify(baseState.value?.settings?.localAuthorization)
+    === JSON.stringify(headState.value?.settings?.localAuthorization))
+const seedData = computed(() => [baseState.value?.settings?.proposal, headState.value?.settings?.proposal]
+  .some(proposal => proposal?.requirements.some(requirement => requirement.seedData)))
+
+async function stopBoth(): Promise<void> {
+  if (identicalRevisions.value) {
+    await store.stop(headId.value)
+    return
+  }
+  await Promise.allSettled([store.stop(baseId.value), store.stop(headId.value)])
+}
+
+async function closeComparison(): Promise<void> {
+  if (closing.value) return
+  closing.value = true
+  await stopBoth()
+  emit('close')
+}
+
+onUnmounted(() => { if (!closing.value) void stopBoth() })
+
+async function refreshPair(): Promise<void> {
+  if (closing.value) return
+  await stopBoth()
+  pair.value = { tabId: props.tabId, repositoryPath: props.repositoryPath,
+    pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision }
+  copiedFrom.value = null
+  configurationError.value = null
+  confirmingOverwrite.value = false
+}
+
+function requestCopyConfiguration(): void {
+  const before = baseState.value
+  if (stale.value || copying.value || beforeSessionBlocked.value || !before?.identity || !headState.value?.settings
+    || copySettingsMatch.value) return
+  if (before.settings !== null) {
+    confirmingOverwrite.value = true
+    return
+  }
+  void copyConfiguration()
+}
+
+async function copyConfiguration(): Promise<void> {
+  const identity = baseState.value?.identity
+  const source = headState.value?.settings
+  if (identity === undefined || identity === null || source === undefined || source === null
+    || stale.value || copying.value || beforeSessionBlocked.value || copySettingsMatch.value) return
+  confirmingOverwrite.value = false
+  copying.value = true
+  copiedFrom.value = null
+  configurationError.value = null
+  const layers: PreviewProposalLayer[] = [{ scope: { kind: 'repository' }, proposal: source.proposal }]
+  const context: ResolutionContext = { branchName: null, worktreeIdentity: null }
+  try {
+    if (active(baseState.value)) {
+      const stopped = await store.stop(baseId.value)
+      if (!stopped || active(baseState.value) || beforeSessionBlocked.value) {
+        configurationError.value = copy.copyConfigurationFailed
+        return
+      }
+    }
+    if (beforeSessionBlocked.value) { configurationError.value = copy.copyConfigurationFailed; return }
+    await savePreviewProposal(identity, layers, context)
+    if (beforeSessionBlocked.value || active(baseState.value)) {
+      configurationError.value = copy.copyConfigurationFailed
+      return
+    }
+    if (source.localAuthorization === null) await revokePreviewAuthorization(identity)
+    else await authorizePreviewConfiguration(identity, source.localAuthorization)
+    await store.open(baseId.value, pair.value.repositoryPath, pair.value.pullRequestId,
+      identity.revision, true)
+    const refreshed = baseState.value
+    if (refreshed === null || refreshed.identity === null || refreshed.settings === null
+      || refreshed.error !== null
+      || refreshed.unavailable !== null
+      || refreshed.identity.repositoryIdentity !== identity.repositoryIdentity
+      || refreshed.identity.providerRepositoryId !== identity.providerRepositoryId
+      || refreshed.identity.pullRequestId !== identity.pullRequestId
+      || refreshed.identity.revision !== identity.revision
+      || JSON.stringify(refreshed.settings.proposal) !== JSON.stringify(source.proposal)
+      || JSON.stringify(refreshed.settings.localAuthorization) !== JSON.stringify(source.localAuthorization)) {
+      configurationError.value = copy.copyConfigurationFailed
+      return
+    }
+    copiedFrom.value = pair.value.headRevision
+  } catch {
+    configurationError.value = copy.copyConfigurationFailed
+  } finally {
+    copying.value = false
+  }
+}
+
+async function syncRoute(): Promise<void> {
+  if (stale.value) return
+  await Promise.allSettled([
+    basePane.value?.openRoute(route.value),
+    headPane.value?.openRoute(route.value),
+  ])
+}
+
+defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus() } })
+</script>
+
+<template>
+  <aside class="comparison-panel" :style="{ width: `${PREVIEW_COMPARISON_WIDTH_PX}px` }" :aria-label="copy.compare" data-ui="preview.comparison">
+    <header class="comparison-header">
+      <h2>{{ copy.compare }}</h2>
+      <GcButton ref="closeButton" :aria-label="copy.close" @click="closeComparison">{{ copy.close }}</GcButton>
+    </header>
+    <div class="comparison-controls">
+      <template v-if="!identicalRevisions">
+        <GcButton :aria-pressed="view === 'sideBySide'" data-ui="preview.show-both" @click="view = 'sideBySide'">{{ copy.sideBySide }}</GcButton>
+        <GcButton :aria-pressed="view === 'before'" data-ui="preview.show-before" @click="view = 'before'">{{ copy.beforeOnly }}</GcButton>
+        <GcButton :aria-pressed="view === 'after'" data-ui="preview.show-after" @click="view = 'after'">{{ copy.afterOnly }}</GcButton>
+        <GcButton v-if="active(baseState)" @click="store.stop(baseId)">{{ copy.stopBefore }}</GcButton>
+        <GcButton v-if="active(headState)" @click="store.stop(headId)">{{ copy.stopAfter }}</GcButton>
+      </template>
+      <GcButton v-if="stale" data-ui="preview.refresh-pair" @click="refreshPair">{{ copy.refreshPair }}</GcButton>
+    </div>
+    <p v-if="stale" role="status" data-ui="preview.stale-pair">{{ copy.stalePair }}</p>
+    <p v-if="identicalRevisions" data-ui="preview.identical-revisions">{{ copy.sharedSession }}</p>
+    <p v-if="onDemand && !identicalRevisions" data-ui="preview.on-demand">{{ copy.onDemand }}</p>
+    <p v-if="!identicalRevisions && configurationMatch !== null" data-ui="preview.configuration-comparison">
+      {{ !configurationMatch ? copy.configurationDifference
+        : copySettingsMatch ? copy.configurationMatch : copy.configurationApprovalDifference }}
+    </p>
+    <p v-if="!identicalRevisions && seedData" data-ui="preview.data-difference">{{ copy.dataDifference }}</p>
+    <p v-if="!identicalRevisions">{{ copy.independentState }}</p>
+    <div v-if="!identicalRevisions" class="comparison-route">
+      <input v-model="route" :aria-label="copy.routeToSync" />
+      <GcButton :disabled="stale || pair.baseRevision === null || view !== 'sideBySide'" @click="syncRoute">{{ copy.syncRoute }}</GcButton>
+    </div>
+    <p v-if="copiedFrom !== null" data-ui="preview.configuration-source">{{ copy.configurationSource(copiedFrom) }}</p>
+    <p v-if="configurationError !== null" role="status">{{ configurationError }}</p>
+    <div class="comparison-sides" :class="{ 'comparison-sides--single': identicalRevisions || view !== 'sideBySide' }">
+      <section v-if="!identicalRevisions" v-show="view !== 'after'" class="comparison-side" :aria-label="copy.before" data-ui="preview.before">
+        <p v-if="pair.baseRevision === null" role="status">{{ copy.baseAbsent }}</p>
+        <template v-else>
+          <GcPreviewPanel ref="basePane" :key="baseId" :tab-id="baseId"
+            :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
+            :revision="pair.baseRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
+            :side-label="copy.before" :comparison-stale="stale" :start-allowed="canStart('base')"
+            :comparison-viewport="viewport" :browser-visible="view !== 'after'" @viewport-change="viewport = $event" @close="closeComparison" />
+          <GcButton v-if="baseState?.identity && headState?.settings && !copySettingsMatch && !stale && !beforeSessionBlocked"
+            :disabled="copying" data-ui="preview.copy-configuration" @click="requestCopyConfiguration">
+            {{ copy.copyConfiguration }}
+          </GcButton>
+        </template>
+      </section>
+      <section v-show="identicalRevisions || view !== 'before'" class="comparison-side" :aria-label="identicalRevisions ? copy.identicalRevisions : copy.after" data-ui="preview.after">
+        <GcPreviewPanel ref="headPane" :key="headId" :tab-id="headId"
+          :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
+          :revision="pair.headRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
+          :side-label="identicalRevisions ? copy.identicalRevisions : copy.after" :comparison-stale="stale" :start-allowed="canStart('head')"
+          :comparison-viewport="viewport" :browser-visible="identicalRevisions || view !== 'before'" @viewport-change="viewport = $event" @close="closeComparison" />
+      </section>
+    </div>
+    <GcModal v-if="confirmingOverwrite && !stale" open role="alertdialog" :title="copy.overwriteTitle" @close="confirmingOverwrite = false">
+      <p>{{ copy.overwriteDescription }}</p>
+      <div class="flex gap-gc-8">
+        <GcButton data-ui="preview.cancel-overwrite" variant="secondary" autofocus @click="confirmingOverwrite = false">{{ copy.cancelOverwrite }}</GcButton>
+        <GcButton data-ui="preview.confirm-overwrite" variant="primary" :disabled="copying || beforeSessionBlocked" @click="copyConfiguration">{{ copy.confirmOverwrite }}</GcButton>
+      </div>
+    </GcModal>
+  </aside>
+</template>
+
+<style scoped>
+.comparison-panel { position: absolute; z-index: 3; inset: 0 0 0 auto; display: flex; flex-direction: column; max-width: 95vw; min-width: 0; background: var(--gc-elev); border-left: 1px solid var(--gc-bd); overflow: auto; }
+.comparison-header, .comparison-controls, .comparison-route { display: flex; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-8); border-bottom: 1px solid var(--gc-bd); }
+.comparison-header h2 { flex: 1; font-weight: 650; }
+.comparison-panel > p { padding: var(--gc-size-4) var(--gc-size-8); }
+.comparison-route input { min-width: 0; flex: 1; }
+.comparison-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; min-height: 0; }
+.comparison-sides--single { grid-template-columns: minmax(0, 1fr); }
+.comparison-side { position: relative; min-width: 0; display: flex; flex-direction: column; }
+.comparison-side > p { padding: var(--gc-size-16); }
+.comparison-side :deep(.preview-panel) { position: relative; inset: auto; width: 100% !important; max-width: none; height: 100%; border-left: 0; }
+.comparison-side :deep(.preview-resize) { display: none; }
+@media (max-width: 900px) { .comparison-panel { inset: auto 0 0; width: 100% !important; max-width: none; height: 65%; } .comparison-sides { grid-template-columns: minmax(0, 1fr); } }
+</style>

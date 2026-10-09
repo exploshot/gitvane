@@ -1,9 +1,9 @@
-use std::path::Path;
 use std::sync::Arc;
 
 use clap::Subcommand;
 use gitvane_core::cli_provider::{
-    require_draft_comment_for_checkout_impl, require_draft_for_checkout_impl,
+    recover_interrupted_submission_for_checkout_impl, require_draft_comment_for_checkout_impl,
+    require_draft_for_checkout_impl,
 };
 use gitvane_core::review_drafts::{
     apply_review_draft_anchors, compute_anchor_context_hash_in_repository,
@@ -11,7 +11,7 @@ use gitvane_core::review_drafts::{
     plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl,
     resolve_planned_review_draft_anchors,
 };
-use providers::contract::time::{Clock, SystemClock};
+use providers::contract::time::SystemClock;
 use shared_errors::{Error, ErrorClass};
 use shared_types::review_draft_ipc::{
     AnchorContextHashRequest, ReviewDraftReconciliationStatus, SubmitReviewDraftRequest,
@@ -31,19 +31,6 @@ const INVALID_ANCHOR_HASH: &str = "review anchor hash request is invalid";
 const INVALID_REVIEW_PATH: &str = "repository path is not UTF-8";
 const INVALID_RECONCILIATION: &str = "review reconciliation payload is invalid";
 const RECONCILE_SUBMISSION_COMMAND: &str = "review.draft.reconcile-submission";
-
-async fn recover_interrupted_submission(
-    sql: &store::SqlStore,
-    common: &Path,
-    review_draft_id: &str,
-) -> Result<(), Error> {
-    let draft = require_draft_for_checkout_impl(sql, common, review_draft_id).await?;
-    if draft.state == store::ReviewDraftState::Submitting {
-        sql.recover_interrupted_review_draft_submission(draft.id, SystemClock.unix_seconds()?)
-            .await?;
-    }
-    Ok(())
-}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum DraftLifecycleCommand {
@@ -122,7 +109,13 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
                     context.checkpoint()?;
                     gitvane_core::stack_journal::block_on(async {
-                        recover_interrupted_submission(&sql, &common, &review_draft_id).await?;
+                        recover_interrupted_submission_for_checkout_impl(
+                            &sql,
+                            &common,
+                            &review_draft_id,
+                            &SystemClock,
+                        )
+                        .await?;
                         discard_review_draft_impl(&sql, review_draft_id, &SystemClock).await
                     })
                 })
@@ -135,7 +128,13 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
                     context.checkpoint()?;
                     gitvane_core::stack_journal::block_on(async {
-                        recover_interrupted_submission(&sql, &common, &review_draft_id).await?;
+                        recover_interrupted_submission_for_checkout_impl(
+                            &sql,
+                            &common,
+                            &review_draft_id,
+                            &SystemClock,
+                        )
+                        .await?;
                         confirm_review_draft_submission_impl(&sql, review_draft_id, &SystemClock)
                             .await
                     })
@@ -153,7 +152,13 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
                     context.checkpoint()?;
                     gitvane_core::stack_journal::block_on(async {
-                        recover_interrupted_submission(&sql, &common, &review_draft_id).await?;
+                        recover_interrupted_submission_for_checkout_impl(
+                            &sql,
+                            &common,
+                            &review_draft_id,
+                            &SystemClock,
+                        )
+                        .await?;
                         reopen_unconfirmed_review_draft_impl(&sql, review_draft_id, &SystemClock)
                             .await
                     })
@@ -182,8 +187,13 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
                     context.checkpoint()?;
                     gitvane_core::stack_journal::block_on(async {
-                        recover_interrupted_submission(&sql, &common, &request.review_draft_id)
-                            .await?;
+                        recover_interrupted_submission_for_checkout_impl(
+                            &sql,
+                            &common,
+                            &request.review_draft_id,
+                            &SystemClock,
+                        )
+                        .await?;
                         linked.reconcile_draft(&connection, &sql, &common, request).await
                     })
                 })

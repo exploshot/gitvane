@@ -115,3 +115,46 @@ async fn peer_recovery_targets_one_interrupted_draft_only_when_the_gui_owner_is_
     assert_eq!(untouched.state, ReviewDraftState::Submitting);
     peer.close().await.expect("peer closed");
 }
+
+#[tokio::test]
+async fn gui_owner_recovers_selected_interrupted_draft_while_peer_remains_blocked() {
+    let directory = tempfile::TempDir::new().expect("temporary directory");
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let head = seeded_oid(HEAD_SEED);
+    let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
+    seed_chain_async(&owner, &head).await;
+    let selected = review_draft(&head, ReviewDraftState::Drafting);
+    let mut other = review_draft(&head, ReviewDraftState::Drafting);
+    other.id = seeded_id("f7");
+    owner.save_review_draft(selected.clone(), Vec::new()).await.expect("selected draft written");
+    owner.save_review_draft(other.clone(), Vec::new()).await.expect("other draft written");
+    for id in [selected.id.clone(), other.id.clone()] {
+        owner
+            .transition_review_draft_state(
+                id,
+                ReviewDraftState::Drafting,
+                ReviewDraftState::Submitting,
+                SUBMITTING_AT,
+            )
+            .await
+            .expect("draft entered submitting");
+    }
+
+    let peer = store::open_peer_sql_store(&app_data_dir).expect("peer store opened");
+    owner
+        .recover_interrupted_review_draft_submission(selected.id.clone(), SUBMITTING_AT + 1)
+        .await
+        .expect("owner recovered selected draft");
+    let selected_state = owner.find_review_draft(selected.id).await.expect("selected lookup");
+    assert_eq!(selected_state.expect("selected exists").state, ReviewDraftState::Unconfirmed);
+    let other_state = owner.find_review_draft(other.id.clone()).await.expect("other lookup");
+    assert_eq!(other_state.expect("other exists").state, ReviewDraftState::Submitting);
+    let peer_attempt =
+        peer.recover_interrupted_review_draft_submission(other.id, SUBMITTING_AT + 2).await;
+    assert!(matches!(
+        peer_attempt,
+        Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
+    ));
+    peer.close().await.expect("peer closed");
+    owner.close().await.expect("owner closed");
+}

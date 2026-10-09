@@ -567,6 +567,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         if (preceding !== undefined) await preceding
         if (this.records[id] !== record || record.draft?.id !== draft.id) return false
         record.saveGeneration += 1
+        record.error = null
         try {
           const result = await commands.discardReviewDraft(draft.id)
           if (result.status === 'error') { record.error = result.error.message; return false }
@@ -660,6 +661,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const record = this.records[id]
       const draft = record?.draft
       if (record === undefined || draft === undefined || draft === null) return false
+      record.error = null
       const repository = resolveProviderRepository(record.context)
       if (repository === null) {
         record.submitError = REVIEW_DRAFT_COPY.unavailable
@@ -686,6 +688,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           record.submitError = null
           return true
         }
+        if (draft.state === 'submitting') record.draft = { ...draft, state: 'unconfirmed' }
         if (outcome.status === 'partial') {
           record.submitError = REVIEW_DRAFT_COPY.reconcilePartial(outcome.posted, outcome.expected)
         } else if (outcome.status === 'staged') {

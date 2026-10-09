@@ -1,5 +1,7 @@
+use std::path::Path;
 use std::sync::Arc;
 
+use gitvane_core::cli_provider::recover_interrupted_submission_for_checkout_impl;
 use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
 use gitvane_core::provider_service::{
     reconcile_review_with_provider, server_clock_seconds_from_provider,
@@ -24,9 +26,13 @@ use tauri::State;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
-    GitOperationKind, run_repository_operation, run_repository_workdir_operation,
+    self, GitOperationKind, run_repository_operation, run_repository_workdir_operation,
 };
 use crate::provider_commands::{ProviderService, submit_review_to_provider};
+
+const RECOVERY_DRAFT_MISSING: &str = "review draft was not found";
+const RECOVERY_REPOSITORY_MISSING: &str = "review draft repository was not found";
+const RECOVERY_PATH_NOT_UTF8: &str = "review draft repository path is not UTF-8";
 
 impl ReviewDraftProvider for ProviderService {
     fn connected_account_identity<'a>(
@@ -68,6 +74,34 @@ fn review_draft_error(error: Error) -> IpcError {
     }
 }
 
+pub(crate) async fn interrupted_submission_path(
+    store: &store::SqlStore,
+    review_draft_id: &str,
+) -> Result<Option<String>, IpcError> {
+    let id = store::RecordId::parse(review_draft_id).map_err(review_draft_error)?;
+    let draft = store
+        .find_review_draft(id)
+        .await
+        .map_err(review_draft_error)?
+        .ok_or_else(|| IpcError::not_found(RECOVERY_DRAFT_MISSING.to_owned()))?;
+    if draft.state != store::ReviewDraftState::Submitting {
+        return Ok(None);
+    }
+    let repository = store
+        .find_repository(draft.local_repository_id)
+        .await
+        .map_err(review_draft_error)?
+        .ok_or_else(|| IpcError::repository_path_unavailable(RECOVERY_REPOSITORY_MISSING))?;
+    let path = dispatch::admitted_worktree_for_common_directory(Path::new(
+        repository.canonical_git_dir.as_str(),
+    ))
+    .map_err(review_draft_error)?;
+    let path = path
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: RECOVERY_PATH_NOT_UTF8.to_owned() })?;
+    Ok(Some(path.to_owned()))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn save_review_draft(
@@ -92,6 +126,29 @@ pub async fn discard_review_draft(
     store: State<'_, Arc<store::SqlStore>>,
     review_draft_id: String,
 ) -> Result<(), IpcError> {
+    if let Some(repo_path) = interrupted_submission_path(&store, &review_draft_id).await? {
+        let store = Arc::clone(&store);
+        return dispatch::run_repository_stack_mutation(
+            None,
+            repo_path,
+            None,
+            move |canonical, context| {
+                context.checkpoint()?;
+                let common = dispatch::repository_scope().admit(&canonical)?.common().to_path_buf();
+                gitvane_core::stack_journal::block_on(async {
+                    recover_interrupted_submission_for_checkout_impl(
+                        &store,
+                        &common,
+                        &review_draft_id,
+                        &SystemClock,
+                    )
+                    .await?;
+                    discard_review_draft_impl(&store, review_draft_id, &SystemClock).await
+                })
+            },
+        )
+        .await;
+    }
     discard_review_draft_impl(&store, review_draft_id, &SystemClock).await.map_err(IpcError::from)
 }
 
@@ -136,6 +193,36 @@ pub async fn reconcile_review_draft_submission(
     provider: State<'_, Arc<ProviderService>>,
     request: SubmitReviewDraftRequest,
 ) -> Result<ReconcileReviewDraftSubmissionOutcome, IpcError> {
+    if let Some(repo_path) = interrupted_submission_path(&store, &request.review_draft_id).await? {
+        let store = Arc::clone(&store);
+        let provider = Arc::clone(&provider);
+        return dispatch::run_repository_stack_mutation(
+            None,
+            repo_path,
+            None,
+            move |canonical, context| {
+                context.checkpoint()?;
+                let common = dispatch::repository_scope().admit(&canonical)?.common().to_path_buf();
+                gitvane_core::stack_journal::block_on(async {
+                    recover_interrupted_submission_for_checkout_impl(
+                        &store,
+                        &common,
+                        &request.review_draft_id,
+                        &SystemClock,
+                    )
+                    .await?;
+                    reconcile_review_draft_submission_impl(
+                        &store,
+                        provider.as_ref(),
+                        &SystemClock,
+                        request,
+                    )
+                    .await
+                })
+            },
+        )
+        .await;
+    }
     reconcile_review_draft_submission_impl(&store, provider.inner().as_ref(), &SystemClock, request)
         .await
         .map_err(review_draft_error)

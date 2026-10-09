@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use super::*;
 
 use crate::error::IpcErrorCode;
+use gitvane_core::cli_provider::recover_interrupted_submission_for_checkout_impl;
 use gitvane_core::provider_adapter::Adapter;
 use gitvane_core::review_drafts::{
     AnchorReconciliationPlan, apply_review_draft_anchors, confirm_review_draft_submission_impl,
@@ -38,6 +39,7 @@ use shared_types::review_draft_ipc::{
 use store::{RecordId, SqlStore};
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SEEDED_COMMON: &str = "/workspace/ngg/.git";
 const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
@@ -263,7 +265,7 @@ async fn seeded_store_for_provider(
 
     sql.upsert_repository(store::RepositoryRecord {
         id: repository_id.clone(),
-        canonical_git_dir: store::LocalDirectoryPath::parse("/workspace/ngg/.git").unwrap(),
+        canonical_git_dir: store::LocalDirectoryPath::parse(SEEDED_COMMON).unwrap(),
         display_name: "ngg".to_string(),
         last_opened_at: BASE_TIMESTAMP,
         pinned_rank: None,
@@ -567,6 +569,55 @@ async fn discarding_a_draft_is_refused_once_it_is_submitting() {
     );
     let still = sql.find_review_draft(in_flight_id).await.unwrap().unwrap();
     assert_eq!(still.state, store::ReviewDraftState::Submitting);
+}
+
+#[tokio::test]
+async fn gui_owner_recovers_an_interrupted_cli_draft_before_discarding() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let saved = save_review_draft_impl(
+        &sql,
+        draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Commented, Vec::new()),
+    )
+    .await
+    .expect("draft saved");
+    let id = RecordId::parse(&saved.id).expect("draft id");
+    sql.transition_review_draft_state(
+        id.clone(),
+        store::ReviewDraftState::Drafting,
+        store::ReviewDraftState::Submitting,
+        BASE_TIMESTAMP,
+    )
+    .await
+    .expect("submission started");
+
+    let unavailable =
+        crate::review_draft_commands::interrupted_submission_path(&sql, &saved.id).await;
+    assert!(matches!(
+        unavailable,
+        Err(crate::error::IpcError { code: IpcErrorCode::RepositoryNotInSession, .. })
+    ));
+    let unchanged = sql.find_review_draft(id.clone()).await.expect("unchanged lookup");
+    assert_eq!(unchanged.expect("draft exists").state, store::ReviewDraftState::Submitting);
+
+    recover_interrupted_submission_for_checkout_impl(
+        &sql,
+        Path::new(SEEDED_COMMON),
+        &saved.id,
+        &TestClock::new(BASE_TIMESTAMP),
+    )
+    .await
+    .expect("owner recovered draft");
+    let recovered = sql.find_review_draft(id.clone()).await.expect("draft lookup");
+    assert_eq!(recovered.expect("draft exists").state, store::ReviewDraftState::Unconfirmed);
+    discard_review_draft_impl(&sql, saved.id, &TestClock::new(BASE_TIMESTAMP))
+        .await
+        .expect("draft discarded");
+    let discarded = sql.find_review_draft(id).await.expect("discarded lookup");
+    assert_eq!(
+        discarded.expect("discarded draft exists").state,
+        store::ReviewDraftState::Discarded
+    );
 }
 
 #[tokio::test]

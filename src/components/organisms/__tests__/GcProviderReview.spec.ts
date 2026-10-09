@@ -327,6 +327,93 @@ describe('GcProviderReview finish review guard (NGG-232 m8)', () => {
 })
 
 describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () => {
+  it('keeps recovery actions hidden while this tab is actively submitting', () => {
+    seedRecord({ submitting: true, draft: {
+      id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), state: 'submitting', verdict: 'commented', body: 'summary', updatedAt: 0,
+      comments: [],
+    } })
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitLab', busy: false, submitting: false, receipt: null },
+    })
+
+    expect(wrapper.find('[data-ui="review-draft.check-interrupted"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="review-draft.discard-interrupted"]').exists()).toBe(false)
+    const buttons = wrapper.findAll('button')
+    expect(buttons.length).toBeGreaterThan(0)
+    const finish = buttons.find(button => button.text().startsWith(draftCopy.finishReview))
+    expect(finish).toBeDefined()
+    expect(finish?.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('offers discard directly for an interrupted CLI submission', async () => {
+    seedRecord({ draft: {
+      id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), state: 'submitting', verdict: 'commented', body: 'summary', updatedAt: 0,
+      comments: [],
+    } })
+    commands.discardReviewDraft
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'repository_not_found', message: 'Repository is unavailable' } })
+      .mockResolvedValueOnce({ status: 'ok', data: null })
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitLab', busy: false, submitting: false, receipt: null },
+    })
+
+    await wrapper.get('[data-ui="review-draft.discard-interrupted"]').trigger('click')
+    const buttons = wrapper.get('[role="alertdialog"]').findAll('button')
+    expect(buttons.length).toBeGreaterThan(0)
+    const confirm = buttons.find(button => button.text() === draftCopy.discardReviewConfirm)
+    expect(confirm).toBeDefined()
+    await confirm!.trigger('click')
+    await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toContain('Repository is unavailable'))
+    expect(useReviewDraftsStore().records['tab-1']?.draft?.state).toBe('submitting')
+    await wrapper.get('[data-ui="review-draft.discard-interrupted"]').trigger('click')
+    const retryButtons = wrapper.get('[role="alertdialog"]').findAll('button')
+    expect(retryButtons.length).toBeGreaterThan(0)
+    const retry = retryButtons.find(button => button.text() === draftCopy.discardReviewConfirm)
+    expect(retry).toBeDefined()
+    await retry!.trigger('click')
+    await vi.waitFor(() => expect(commands.discardReviewDraft).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(useReviewDraftsStore().records['tab-1']?.draft).toBeNull())
+    wrapper.unmount()
+  })
+
+  it('checks a CLI submission stranded while the GUI owns the store and then discards it', async () => {
+    seedProviderRepository()
+    seedRecord({ repoPath: '/repository', draft: {
+      id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), state: 'submitting', verdict: 'commented', body: 'summary', updatedAt: 0,
+      comments: [],
+    } })
+    commands.reconcileReviewDraftSubmission.mockResolvedValue({ status: 'ok', data: {
+      status: 'partial', posted: 1, expected: 2, detail: 'partial',
+    } })
+    commands.discardReviewDraft.mockResolvedValue({ status: 'ok', data: null })
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitLab', busy: false, submitting: false, receipt: null },
+    })
+
+    expect(wrapper.get('[role="alert"]').text()).toContain(draftCopy.interruptedTitle)
+    await wrapper.get('[data-ui="review-draft.check-interrupted"]').trigger('click')
+    await vi.waitFor(() => expect(commands.reconcileReviewDraftSubmission).toHaveBeenCalledWith(expect.objectContaining({ reviewDraftId: 'draft-1' })))
+    await vi.waitFor(() => expect(useReviewDraftsStore().records['tab-1']?.draft?.state).toBe('unconfirmed'))
+    expect(wrapper.get('[role="alert"]').text()).toContain(draftCopy.unconfirmedTitle)
+    const buttons = wrapper.get('[role="alert"]').findAll('button')
+    expect(buttons.length).toBeGreaterThan(0)
+    const discard = buttons.find(button => button.text() === draftCopy.discardReview)
+    expect(discard).toBeDefined()
+    await discard!.trigger('click')
+    const confirmationButtons = wrapper.get('[role="alertdialog"]').findAll('button')
+    expect(confirmationButtons.length).toBeGreaterThan(0)
+    const confirm = confirmationButtons.find(button => button.text() === draftCopy.discardReviewConfirm)
+    expect(confirm).toBeDefined()
+    await confirm!.trigger('click')
+    await vi.waitFor(() => expect(commands.discardReviewDraft).toHaveBeenCalledWith('draft-1'))
+    await vi.waitFor(() => expect(useReviewDraftsStore().records['tab-1']?.draft).toBeNull())
+    wrapper.unmount()
+  })
+
   it('checks a partial submission and discards the stranded draft', async () => {
     seedProviderRepository()
     seedRecord({ draft: {

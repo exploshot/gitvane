@@ -814,6 +814,22 @@ describe('useReviewDraftsStore confirmSubmission / reopenDraft (NGG-232 M2)', ()
 })
 
 describe('useReviewDraftsStore partial submission and reconcileSubmission (NGG-1643)', () => {
+  it('moves an interrupted draft to unconfirmed after a partial provider check and clears stale errors', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      draft: { ...draft(), state: 'submitting' }, error: 'Repository is unavailable',
+    })
+    seedProviderRepository()
+    commands.reconcileReviewDraftSubmission.mockResolvedValue({ status: 'ok', data: {
+      status: 'partial', posted: 1, expected: 2, detail: 'partial',
+    } })
+
+    expect(await store.reconcileSubmission(TAB_ID)).toBe(false)
+    expect(store.records[TAB_ID]?.draft?.state).toBe('unconfirmed')
+    expect(store.records[TAB_ID]?.error).toBeNull()
+    expect(store.records[TAB_ID]?.submitError).toBe(REVIEW_DRAFT_COPY.reconcilePartial(1, 2))
+  })
+
   type Outcome = { status: string, posted: number, expected: number, detail: string }
 
   function outcome(status: string, posted: number, expected: number): { status: 'ok', data: Outcome } {

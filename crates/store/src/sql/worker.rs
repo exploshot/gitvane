@@ -1840,7 +1840,11 @@ impl SqlStore {
         recovered_at: i64,
     ) -> Result<()> {
         self.with_state(move |state| {
-            let _owner = acquire_gui_owner_lock(&state.path)?;
+            let _owner = if state.gui_owner_lock.is_some() {
+                None
+            } else {
+                Some(acquire_gui_owner_lock(&state.path)?)
+            };
             store::transition_review_draft_state(
                 state.connection()?,
                 &id,

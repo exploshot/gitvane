@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import * as providerMappingCache from '@/composables/providerRepositoryMappingCache'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useToastStore } from '@/stores/toasts'
@@ -75,6 +76,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
 })
+afterEach(() => { vi.restoreAllMocks() })
 
 describe('pull request dashboard store', () => {
   it('loads an account-wide saved view before a repository mounts', async () => {
@@ -185,9 +187,12 @@ describe('pull request dashboard store', () => {
     store.setRepository(repository)
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
 
+    const invalidate = vi.spyOn(providerMappingCache, 'invalidateProviderMapping')
     api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 2, status: 'partial', providerAccountId: ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
     await store.refresh()
 
+    expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+    expect(invalidate).toHaveBeenCalledWith(undefined)
     expect(store.syncStatus).toBe('partial')
     expect(store.syncUnsupported).toBe(false)
   })

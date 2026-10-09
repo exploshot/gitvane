@@ -1,6 +1,3 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use gitvane_core::provider_commands::{
     LinkedRepositoryRequest, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
     RENAMED_REPOSITORY_STATUS_CODES, get_provider_review_impl, load_provider_review_page_impl,
@@ -26,7 +23,12 @@ use shared_types::provider::{
     ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderIssue, ProviderRepository,
     ProviderReviewReceipt, ProviderReviewSection,
 };
-use store::{RecordId, open_app_sql_store};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use store::{
+    CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, RecordId,
+    StoredDeployment, StoredProviderKind, open_app_sql_store,
+};
 use tempfile::TempDir;
 
 const REQUESTED_NUMBER: u64 = 17;
@@ -37,6 +39,14 @@ const REQUESTED_REPOSITORY: &str = "example/project";
 const RETURNED_REPOSITORY: &str = "other/project";
 const REQUESTED_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NEXT_CURSOR: &str = "https://api.github.com/page?cursor=next";
+const GITHUB_HOST: &str = "github.com";
+const GITHUB_ORIGIN: &str = "https://github.com:443";
+const GITHUB_PROVIDER_NAME: &str = "github";
+const TEST_REMOTE_ACCOUNT_ID: &str = "fixture";
+const REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
+const TEST_CREDENTIAL_REFERENCE: &str =
+    "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const NOT_FOUND_STATUS_CODE: u16 = 404;
 
 fn unavailable<'a, T>() -> ProviderFuture<'a, T> {
     Box::pin(async { Err(Error::Validation { reason: UNAVAILABLE.to_string() }) })
@@ -64,10 +74,14 @@ async fn provider_review_detail_rejects_a_different_request_number() {
             InstanceOrigin::parse("https://api.github.com").unwrap(),
             InstanceOrigin::parse("https://github.com").unwrap(),
         ),
-        AccountId::new("fixture").unwrap(),
+        AccountId::new(TEST_REMOTE_ACCOUNT_ID).unwrap(),
     );
     let source = FakeSource {
-        connection: Arc::new(FakeConnection { scope, repository_path: REQUESTED_REPOSITORY }),
+        connection: Arc::new(FakeConnection {
+            scope,
+            repository_identity: Some((REQUESTED_REPOSITORY, CACHED_REMOTE_ID)),
+            repository_calls: AtomicUsize::new(0),
+        }),
         registered_account: None,
     };
     let repository = ProviderRepository {
@@ -89,7 +103,11 @@ async fn provider_review_detail_rejects_a_different_request_number() {
 async fn provider_review_read_rejects_a_repository_changed_by_the_account() {
     let scope = test_scope();
     let source = FakeSource {
-        connection: Arc::new(FakeConnection { scope, repository_path: RETURNED_REPOSITORY }),
+        connection: Arc::new(FakeConnection {
+            scope,
+            repository_identity: Some((RETURNED_REPOSITORY, CACHED_REMOTE_ID)),
+            repository_calls: AtomicUsize::new(0),
+        }),
         registered_account: None,
     };
     let repository = ProviderRepository {
@@ -110,7 +128,11 @@ async fn provider_review_read_rejects_a_repository_changed_by_the_account() {
 async fn provider_repository_lookup_rejects_a_different_repository_path() {
     let scope = test_scope();
     let source = FakeSource {
-        connection: Arc::new(FakeConnection { scope, repository_path: RETURNED_REPOSITORY }),
+        connection: Arc::new(FakeConnection {
+            scope,
+            repository_identity: Some((RETURNED_REPOSITORY, CACHED_REMOTE_ID)),
+            repository_calls: AtomicUsize::new(0),
+        }),
         registered_account: None,
     };
     let result = map_provider_repository_impl(
@@ -129,7 +151,11 @@ async fn provider_repository_lookup_rejects_a_different_repository_path() {
 async fn review_pagination_rejects_a_different_request_number_with_the_same_head() {
     let scope = test_scope();
     let source = FakeSource {
-        connection: Arc::new(FakeConnection { scope, repository_path: REQUESTED_REPOSITORY }),
+        connection: Arc::new(FakeConnection {
+            scope,
+            repository_identity: Some((REQUESTED_REPOSITORY, CACHED_REMOTE_ID)),
+            repository_calls: AtomicUsize::new(0),
+        }),
         registered_account: None,
     };
     let repository = ProviderRepository {
@@ -425,7 +451,8 @@ async fn linked_mapping_rejects_an_account_that_does_not_belong_to_the_connectio
     let source = FakeSource {
         connection: Arc::new(FakeConnection {
             scope: test_scope(),
-            repository_path: REQUESTED_REPOSITORY,
+            repository_identity: Some((REQUESTED_REPOSITORY, CACHED_REMOTE_ID)),
+            repository_calls: AtomicUsize::new(0),
         }),
         registered_account: Some(registered.as_str().to_owned()),
     };
@@ -460,6 +487,91 @@ async fn linked_mapping_rejects_an_account_that_does_not_belong_to_the_connectio
     assert_eq!(accepted.stale_remote_url, None);
 }
 
+#[tokio::test]
+async fn linked_mapping_rechecks_provider_identity_availability_and_account_changes() {
+    let root = TempDir::new().unwrap();
+    let sql = open_app_sql_store(root.path()).unwrap();
+    let registered = RecordId::generate().unwrap();
+    sql.upsert_provider_account(ProviderAccountRecord {
+        id: registered.clone(),
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: ProviderHost::parse(GITHUB_HOST).unwrap(),
+        origin: GITHUB_ORIGIN.to_owned(),
+        remote_account_id: TEST_REMOTE_ACCOUNT_ID.to_owned(),
+        credential_reference: CredentialReference::parse(TEST_CREDENTIAL_REFERENCE).unwrap(),
+        login: None,
+    })
+    .await
+    .unwrap();
+    sql.upsert_provider_repository(ProviderRepositoryRecord {
+        id: RecordId::generate().unwrap(),
+        provider_account_id: registered.clone(),
+        remote_repository_id: CACHED_REMOTE_ID.to_owned(),
+        display_name: REQUESTED_REPOSITORY.to_owned(),
+        full_path: REQUESTED_REPOSITORY.to_owned(),
+    })
+    .await
+    .unwrap();
+    let source = FakeSource {
+        connection: Arc::new(FakeConnection {
+            scope: test_scope(),
+            repository_identity: Some((REQUESTED_REPOSITORY, CACHED_REMOTE_ID)),
+            repository_calls: AtomicUsize::new(0),
+        }),
+        registered_account: Some(registered.as_str().to_owned()),
+    };
+    let request = || LinkedRepositoryRequest {
+        connection_id: source.connection.scope().id(),
+        provider_account_id: registered.as_str().to_owned(),
+        full_path: REQUESTED_REPOSITORY.to_owned(),
+        linked_remote_id: None,
+    };
+
+    let first = map_linked_provider_repository_impl(&source, &sql, request()).await.unwrap();
+    assert_eq!(first.repository.remote_id, CACHED_REMOTE_ID);
+    assert_eq!(source.connection.repository_calls.load(Ordering::SeqCst), 1);
+
+    let disconnected =
+        FakeSource { connection: Arc::clone(&source.connection), registered_account: None };
+    let rejected = map_linked_provider_repository_impl(&disconnected, &sql, request()).await;
+    assert!(matches!(
+        rejected,
+        Err(Error::Validation { reason }) if reason == PROVIDER_ACCOUNT_NOT_CONNECTED
+    ));
+    assert_eq!(source.connection.repository_calls.load(Ordering::SeqCst), 1);
+
+    let replaced = FakeSource {
+        connection: Arc::new(FakeConnection {
+            scope: test_scope(),
+            repository_identity: Some((REQUESTED_REPOSITORY, OTHER_REMOTE_ID)),
+            repository_calls: AtomicUsize::new(0),
+        }),
+        registered_account: Some(registered.as_str().to_owned()),
+    };
+    let changed = map_linked_provider_repository_impl(&replaced, &sql, request()).await;
+    assert!(matches!(
+        changed,
+        Err(Error::ProviderRepositoryIdentityChanged { full_path }) if full_path == REQUESTED_REPOSITORY
+    ));
+    assert_eq!(replaced.connection.repository_calls.load(Ordering::SeqCst), 1);
+
+    let unavailable = FakeSource {
+        connection: Arc::new(FakeConnection {
+            scope: test_scope(),
+            repository_identity: None,
+            repository_calls: AtomicUsize::new(0),
+        }),
+        registered_account: Some(registered.as_str().to_owned()),
+    };
+    let missing = map_linked_provider_repository_impl(&unavailable, &sql, request()).await;
+    assert!(matches!(
+        missing,
+        Err(Error::ProviderResponse { status_code: NOT_FOUND_STATUS_CODE, .. })
+    ));
+    assert_eq!(unavailable.connection.repository_calls.load(Ordering::SeqCst), 1);
+}
+
 fn test_scope() -> AccountScope {
     AccountScope::new(
         ProviderInstance::new(
@@ -468,13 +580,14 @@ fn test_scope() -> AccountScope {
             InstanceOrigin::parse("https://api.github.com").unwrap(),
             InstanceOrigin::parse("https://github.com").unwrap(),
         ),
-        AccountId::new("fixture").unwrap(),
+        AccountId::new(TEST_REMOTE_ACCOUNT_ID).unwrap(),
     )
 }
 
 struct FakeConnection {
     scope: AccountScope,
-    repository_path: &'static str,
+    repository_identity: Option<(&'static str, &'static str)>,
+    repository_calls: AtomicUsize,
 }
 
 impl FakeConnection {
@@ -530,9 +643,16 @@ impl ProviderCommandConnection for FakeConnection {
         _locator: &'a RepositoryLocator,
     ) -> ProviderFuture<'a, providers::contract::dto::RepositorySummary> {
         Box::pin(async move {
+            self.repository_calls.fetch_add(1, Ordering::SeqCst);
+            let (path, remote_id) =
+                self.repository_identity.ok_or_else(|| Error::ProviderResponse {
+                    provider: GITHUB_PROVIDER_NAME.to_string(),
+                    status_code: NOT_FOUND_STATUS_CODE,
+                    detail: REPOSITORY_UNAVAILABLE.to_string(),
+                })?;
             Ok(RepositorySummary {
-                remote_id: RemoteRepositoryId::new("42")?,
-                full_path: self.repository_path.to_string(),
+                remote_id: RemoteRepositoryId::new(remote_id)?,
+                full_path: path.to_string(),
                 default_branch: None,
                 is_fork: false,
                 upstream: None,

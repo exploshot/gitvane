@@ -191,7 +191,7 @@ function unavailableRepository(): void {
   trackerError.value = null
   selectedKey.value = null
   menuKey.value = null
-  state.value = { kind: 'notLinked', reason: 'unavailable' }
+  state.value = { kind: 'unavailable', scope: 'repository', message: copy.unavailable }
 }
 
 function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure, automatic = false): void {
@@ -549,7 +549,7 @@ async function resolve(path: string | null): Promise<void> {
   branchLinks.value = new Map()
   nextSyncAt = Date.now() + ISSUE_SYNC_INTERVAL_MS
   clearSyncTimer()
-  if (path === null) { trackerRequest += 1; mentionRequest += 1; trackerIssues.value = []; trackerLoading.value = false; state.value = { kind: 'notLinked', reason: 'noRepository' }; return }
+  if (path === null) { trackerRequest += 1; mentionRequest += 1; trackerIssues.value = []; trackerLoading.value = false; state.value = { kind: 'unavailable', scope: 'repository', message: copy.noRepository }; return }
   state.value = { kind: 'loading' }
   trackerIssues.value = []
   trackerOffsets.value = new Map()
@@ -561,7 +561,7 @@ async function resolve(path: string | null): Promise<void> {
     const link = await resolveRepositoryIssueProviderLink(path)
     if (owner !== generation) return
     if (link.kind !== 'connected') {
-      if (link.kind === 'notLinked' && link.reason === 'unavailable') { unavailableRepository(); return }
+      if (link.kind === 'unavailable') { unavailableRepository(); return }
       state.value = link
       if (link.kind === 'error') failure(path)
       providerListReady.value = true
@@ -852,7 +852,8 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
     <div class="issue-content">
       <GcCard class="issue-card">
         <div class="issue-main">
-          <div v-if="state.kind === 'notLinked'" class="issue-message">
+          <div v-if="state.kind === 'unavailable'" class="issue-message" role="status">{{ state.message }}</div>
+          <div v-else-if="state.kind === 'notLinked'" class="issue-message">
             <GcEmptyState icon="warning" :line="copy[state.reason]" />
             <button v-if="state.reason === 'unconnectedHost' || state.reason === 'unconnectedAccount'" type="button" class="issue-link-button" @click="shell.openSettings('accounts')">{{ copy.connect }}</button>
           </div>

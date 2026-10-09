@@ -58,6 +58,39 @@ describe('preview store', () => {
     expect(store.records[TAB]?.session?.generation).toBe(1)
   })
 
+  it('tracks the Before session lookup until its running guest is known', async () => {
+    const lookup = deferred<{ kind: 'session'; value: PreviewSession }>()
+    api.getPreviewSession.mockReturnValueOnce(lookup.promise)
+    const store = usePreviewStore()
+    const pending = store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    await vi.waitFor(() => expect(api.getPreviewSession).toHaveBeenCalledTimes(1))
+    expect(store.records[TAB]?.settings?.identity).toEqual(identity)
+    expect(store.records[TAB]?.loading).toBe(true)
+    expect(store.records[TAB]?.sessionLookups).toBe(1)
+    lookup.resolve({ kind: 'session', value: session(1) })
+    await pending
+    expect(store.records[TAB]?.sessionLookups).toBe(0)
+    expect(store.records[TAB]?.session?.guestRunning).toBe(true)
+  })
+
+  it('keeps Before pending until every overlapping session lookup settles', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const first = deferred<{ kind: 'unavailable'; value: 'session' }>()
+    const second = deferred<{ kind: 'session'; value: PreviewSession }>()
+    api.getPreviewSession.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const firstPending = store.refresh(TAB)
+    const secondPending = store.refresh(TAB)
+    expect(store.records[TAB]?.sessionLookups).toBe(2)
+    first.resolve({ kind: 'unavailable', value: 'session' })
+    await firstPending
+    expect(store.records[TAB]?.sessionLookups).toBe(1)
+    second.resolve({ kind: 'session', value: session(1) })
+    await secondPending
+    expect(store.records[TAB]?.sessionLookups).toBe(0)
+    expect(store.records[TAB]?.session?.guestRunning).toBe(true)
+  })
+
   it('reports a missing repository as unavailable without an IPC request', async () => {
     const store = usePreviewStore()
     await store.open(TAB, null, PULL_REQUEST, REVISION)

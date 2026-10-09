@@ -15,6 +15,7 @@ export interface PreviewState {
   unavailable: PreviewUnavailable | null
   error: string | null
   loading: boolean
+  sessionLookups: number
   starting: boolean
   stopping: boolean
   cancelRequested: boolean
@@ -41,7 +42,8 @@ export const usePreviewStore = defineStore('preview', () => {
     const state = reactive<PreviewState>({
       key, revision, identity: null, settings: null, session: null,
       staleRevision: force ? null : prior?.session?.identity.revision ?? prior?.staleRevision ?? null,
-      unavailable: null, error: null, loading: false, starting: false, stopping: false, cancelRequested: false,
+      unavailable: null, error: null, loading: false, sessionLookups: 0,
+      starting: false, stopping: false, cancelRequested: false,
     })
     records.value[tabId] = state
     if (repositoryPath === null) { state.unavailable = 'repository'; return }
@@ -80,6 +82,7 @@ export const usePreviewStore = defineStore('preview', () => {
     if (state === undefined || identity === null) return
     const observed = state.session
     const generation = state.session?.generation ?? null
+    state.sessionLookups += 1
     try {
       const outcome = await getPreviewSession(identity)
       if (!current(tabId, state) || state.identity !== identity || state.session !== observed) return
@@ -94,6 +97,8 @@ export const usePreviewStore = defineStore('preview', () => {
       }
     } catch {
       if (current(tabId, state) && state.session === observed) { state.session = null; state.unavailable = 'session' }
+    } finally {
+      state.sessionLookups -= 1
     }
   }
 

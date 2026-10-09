@@ -476,7 +476,7 @@ pub struct DaemonReadBinding {
     transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
     agent_runs: Option<Arc<RunServices>>,
     conflict_host: Option<(Arc<RunServices>, Arc<SqlStore>)>,
-    preview_mapping_store: Option<Arc<SqlStore>>,
+    preview_mapping_store: Option<Result<Arc<SqlStore>>>,
 }
 
 struct JobOwner {
@@ -679,7 +679,7 @@ impl DaemonReadBinding {
         self
     }
 
-    pub fn with_preview_mapping_store(mut self, store: Arc<SqlStore>) -> Self {
+    pub fn with_preview_mapping_storage(mut self, store: Result<Arc<SqlStore>>) -> Self {
         self.preview_mapping_store = Some(store);
         self
     }
@@ -2165,10 +2165,11 @@ impl ReadHandler for DaemonReadBinding {
                     operation_guard.checkpoint()?;
                     stop.checkpoint()?;
                     let outcome = match self.preview_mapping_store.as_ref() {
-                        Some(store) => workspace_runtime::preview_mapping::read_repository(
+                        Some(Ok(store)) => workspace_runtime::preview_mapping::read_repository(
                             store,
                             grant.admission.local(),
                         ),
+                        Some(Err(error)) => return Err(error.clone()),
                         None => shared_types::preview::PreviewMappingOutcome::Unavailable(
                             shared_types::preview::PreviewMappingUnavailable::Storage,
                         ),

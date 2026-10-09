@@ -227,10 +227,12 @@ pub enum PreviewMappingSessionResult {
 #[serde(rename_all = "camelCase")]
 pub enum PreviewMappingUnavailable {
     Repository,
+    Initialization,
     Worktree,
     StoppedPreview,
     Session,
     RemoteSession,
+    RemoteAuthorization,
     Storage,
 }
 

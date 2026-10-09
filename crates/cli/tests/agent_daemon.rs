@@ -59,6 +59,10 @@ fn launch() -> RunLaunchConfig {
 }
 
 async fn fixture() -> Fixture {
+    fixture_with_mapping_error(None).await
+}
+
+async fn fixture_with_mapping_error(mapping_error: Option<shared_errors::Error>) -> Fixture {
     let repository = common::repository();
     let runtime_base = repository.temp.path().join("runtime-base");
     std::fs::create_dir(&runtime_base).unwrap();
@@ -97,6 +101,10 @@ async fn fixture() -> Fixture {
     )));
     services.reconcile().await.unwrap();
     let services = Arc::new(services);
+    let mapping_storage = match mapping_error {
+        Some(error) => Err(error),
+        None => Ok(Arc::clone(&store)),
+    };
     let binding = DaemonReadBinding::with_repositories(
         scope,
         scheduler,
@@ -106,7 +114,7 @@ async fn fixture() -> Fixture {
     )
     .unwrap()
     .with_agent_runs(Arc::clone(&services))
-    .with_preview_mapping_store(Arc::clone(&store));
+    .with_preview_mapping_storage(mapping_storage);
     let server = Arc::new(
         RemoteServer::new(
             binding,
@@ -181,6 +189,61 @@ async fn daemon_preview_mapping_read_returns_a_typed_unavailable_session() {
     let result: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("remote preview response");
     assert_eq!(result["result"], serde_json::json!({"kind": "unavailable", "value": "session"}));
+    fixture.server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn daemon_preview_mapping_refused_authorization_is_typed_unavailable() {
+    let fixture = fixture().await;
+    std::fs::write(fixture.runtime.path().join("token"), [88; 32])
+        .expect("replace local client token");
+    let runtime = fixture.runtime.path().to_path_buf();
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime)
+            .args(["--grant", LABEL, "preview", "mapping", "--json"])
+            .output()
+            .expect("remote preview CLI")
+    })
+    .await
+    .expect("remote preview join");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let result: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("remote preview response");
+    assert_eq!(
+        result["result"],
+        serde_json::json!({"kind": "unavailable", "value": "remoteAuthorization"})
+    );
+    fixture.server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn daemon_preview_mapping_storage_failure_keeps_its_typed_error_in_gv() {
+    let fixture = fixture_with_mapping_error(Some(shared_errors::Error::Store {
+        operation: "open_preview_store",
+        table: "preview".to_owned(),
+        detail: "initialization failed".to_owned(),
+    }))
+    .await;
+    let runtime = fixture.runtime.path().to_path_buf();
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime)
+            .args(["--grant", LABEL, "preview", "mapping", "--json"])
+            .output()
+            .expect("remote preview CLI")
+    })
+    .await
+    .expect("remote preview join");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty());
+    let reply: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("remote preview failure");
+    assert_eq!(reply["code"], "store");
+    assert_eq!(reply["class"], "internal");
     fixture.server.abort();
 }
 

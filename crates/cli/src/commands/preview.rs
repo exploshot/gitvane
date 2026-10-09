@@ -1,4 +1,5 @@
 use clap::Subcommand;
+use shared_errors::{Error, ErrorClass};
 use shared_types::preview::{
     PreviewMappingOutcome, PreviewMappingSessionResult, PreviewMappingUnavailable,
 };
@@ -17,7 +18,7 @@ pub enum PreviewCommand {
 
 pub async fn run(command: PreviewCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        PreviewCommand::Mapping => output(target.preview_mapping().await),
+        PreviewCommand::Mapping => output(target.preview_mapping().await?),
     }
 }
 
@@ -29,9 +30,10 @@ pub fn output(outcome: PreviewMappingOutcome) -> Result<Output, Failure> {
                 match &session.result {
                     PreviewMappingSessionResult::Available { files, .. } => {
                         for file in files {
+                            let path = escaped_path(&file.path);
                             text.push_str(&format!(
                                 "{}  {:?}  {}\n",
-                                file.path, file.status, file.rendered_instances
+                                path, file.status, file.rendered_instances
                             ));
                         }
                     }
@@ -53,13 +55,46 @@ pub fn output(outcome: PreviewMappingOutcome) -> Result<Output, Failure> {
     Output::new(COMMAND, &outcome, text)
 }
 
+pub fn open_unavailable(error: &Failure, remote: bool) -> PreviewMappingUnavailable {
+    match (remote, error) {
+        (
+            false,
+            Failure::Local(
+                Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. },
+            ),
+        ) => PreviewMappingUnavailable::Repository,
+        (
+            true,
+            Failure::Local(Error::Authentication { .. } | Error::RepositoryNotInSession { .. }),
+        ) => PreviewMappingUnavailable::RemoteAuthorization,
+        (true, _) if matches!(error.class(), ErrorClass::Transport | ErrorClass::Unavailable) => {
+            PreviewMappingUnavailable::RemoteSession
+        }
+        _ => PreviewMappingUnavailable::Initialization,
+    }
+}
+
+fn escaped_path(path: &str) -> String {
+    let mut escaped = String::with_capacity(path.len());
+    for character in path.chars() {
+        if character.is_control() {
+            escaped.extend(character.escape_default());
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped
+}
+
 fn unavailable_name(reason: PreviewMappingUnavailable) -> &'static str {
     match reason {
         PreviewMappingUnavailable::Repository => "repository",
+        PreviewMappingUnavailable::Initialization => "preview initialization",
         PreviewMappingUnavailable::Worktree => "worktree",
         PreviewMappingUnavailable::StoppedPreview => "preview",
         PreviewMappingUnavailable::Session => "preview mapping",
         PreviewMappingUnavailable::RemoteSession => "remote session",
+        PreviewMappingUnavailable::RemoteAuthorization => "remote authorization",
         PreviewMappingUnavailable::Storage => "storage",
     }
 }

@@ -567,12 +567,8 @@ pub(crate) async fn run_with_placement(
     }
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
-        Err(_) if matches!(&command, Command::Preview { .. }) => {
-            let reason = if global.remote.is_some() {
-                shared_types::preview::PreviewMappingUnavailable::RemoteSession
-            } else {
-                shared_types::preview::PreviewMappingUnavailable::Repository
-            };
+        Err(error) if matches!(&command, Command::Preview { .. }) => {
+            let reason = preview::open_unavailable(&error, global.remote.is_some());
             return preview::output(shared_types::preview::PreviewMappingOutcome::Unavailable(
                 reason,
             ));

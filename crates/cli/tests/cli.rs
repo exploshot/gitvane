@@ -4,12 +4,16 @@ use clap::{Parser, error::ErrorKind};
 use common::{assert_failure, gv};
 use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel::{Connection, RunQueryDsl};
+use gitvane_cli::commands::preview;
 use gitvane_cli::commands::worktree::WorktreeCommand;
+use gitvane_cli::reply::Failure;
 use gitvane_cli::{Cli, Command, GlobalArgs};
 use serde_json::{Value, json};
 use shared_types::preview::{
-    PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewIdentity, PreviewMappingEvidence,
-    PreviewRenderedInstance, PreviewSourceLocation,
+    PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewFileMapping, PreviewFileMappingStatus,
+    PreviewIdentity, PreviewMappingEvidence, PreviewMappingOutcome, PreviewMappingSession,
+    PreviewMappingSessionResult, PreviewMappingUnavailable, PreviewRenderedInstance,
+    PreviewSourceLocation,
 };
 use std::ffi::OsString;
 use std::path::Path;
@@ -87,6 +91,56 @@ fn preview_mapping_missing_repository_is_typed_unavailable() {
     let directory = tempfile::tempdir().expect("preview directory");
     let result = preview_json(&directory.path().join("missing"), directory.path());
     assert_eq!(result["result"], json!({"kind": "unavailable", "value": "repository"}));
+}
+
+#[test]
+fn preview_mapping_open_failure_keeps_initialization_and_remote_authorization_distinct() {
+    let initialization = Failure::Local(shared_errors::Error::Store {
+        operation: "open_preview_store",
+        table: "preview".to_owned(),
+        detail: "unavailable".to_owned(),
+    });
+    assert_eq!(
+        preview::open_unavailable(&initialization, false),
+        PreviewMappingUnavailable::Initialization
+    );
+    let authorization = Failure::Local(shared_errors::Error::Authentication {
+        host: "GitVane daemon".to_owned(),
+        username: None,
+    });
+    assert_eq!(
+        preview::open_unavailable(&authorization, true),
+        PreviewMappingUnavailable::RemoteAuthorization
+    );
+    let session = Failure::Local(shared_errors::Error::RemotePeerClosed);
+    assert_eq!(preview::open_unavailable(&session, true), PreviewMappingUnavailable::RemoteSession);
+}
+
+#[test]
+fn preview_mapping_text_escapes_control_characters_even_for_untrusted_snapshots() {
+    let path = "src/real.tsx\nforged  Mapped  1";
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: PREVIEW_TEST_PROVIDER.to_owned(),
+        pull_request_id: PREVIEW_TEST_PULL_REQUEST.to_owned(),
+        revision: PREVIEW_TEST_REVISION.to_owned(),
+    };
+    let outcome = PreviewMappingOutcome::Available(vec![PreviewMappingSession {
+        identity,
+        generation: PREVIEW_TEST_GENERATION as u64,
+        result: PreviewMappingSessionResult::Available {
+            adapter_status: PreviewAdapterStatus::Available,
+            files: vec![PreviewFileMapping {
+                path: path.to_owned(),
+                status: PreviewFileMappingStatus::Mapped,
+                rendered_instances: 1,
+            }],
+        },
+    }]);
+    let output = preview::output(outcome).expect("preview mapping output");
+    assert_eq!(output.text.lines().count(), 1);
+    assert!(output.text.contains("src/real.tsx\\nforged"));
+    assert_eq!(output.result["value"][0]["result"]["value"]["files"][0]["path"], path);
 }
 
 #[test]
@@ -408,7 +462,15 @@ fn preview_mapping_accepts_changed_paths_with_spaces_and_unicode() {
     assert_eq!(files.len(), 2);
     assert_eq!(files[0]["status"], "mapped");
     assert_eq!(files[1]["status"], "mapped");
-    let invalid = ["../escape.tsx", "/absolute.tsx", "src/\0hidden.tsx"];
+    let invalid = [
+        "../escape.tsx",
+        "/absolute.tsx",
+        "src/\0hidden.tsx",
+        "src/real.tsx\nforged  Mapped  1",
+        "src/real.tsx\rforged.tsx",
+        "src/real.tsx\tforged.tsx",
+    ];
+    let expected = invalid.len();
     let mut rejected = 0;
     for path in invalid {
         assert!(
@@ -426,7 +488,7 @@ fn preview_mapping_accepts_changed_paths_with_spaces_and_unicode() {
         rejected += 1;
     }
     assert!(rejected >= 1);
-    assert_eq!(rejected, 3);
+    assert_eq!(rejected, expected);
 }
 
 #[test]

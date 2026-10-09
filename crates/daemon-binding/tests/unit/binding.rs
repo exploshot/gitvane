@@ -320,6 +320,29 @@ fn enroll(scope: &RepositoryScope, path: &Path) {
 }
 
 #[tokio::test]
+async fn preview_mapping_preserves_storage_initialization_failure_on_repeated_reads() {
+    let (root, _, _, binding) = fixture();
+    let binding = binding.with_preview_mapping_storage(Err(Error::Store {
+        operation: "open_preview_store",
+        table: "preview".to_owned(),
+        detail: "initialization failed".to_owned(),
+    }));
+    let session = welcome("session-preview-storage-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let mut first = request(&session, grant.clone(), 1);
+    first.params = RepositoryOperation::PreviewMapping;
+    let first_error = binding.execute(first, Cancellation::default()).await.unwrap_err();
+    assert_eq!(first_error.code(), "store");
+    assert!(first_error.to_string().contains("initialization failed"));
+    let mut second = request(&session, grant, 2);
+    second.params = RepositoryOperation::PreviewMapping;
+    let second_error = binding.execute(second, Cancellation::default()).await.unwrap_err();
+    assert_eq!(second_error.code(), first_error.code());
+    assert_eq!(second_error.to_string(), first_error.to_string());
+}
+
+#[tokio::test]
 async fn conflict_dispatch_uses_the_authenticated_persistent_host() {
     let (root, scope, scheduler, binding) = fixture();
     let session = welcome("session-conflict-host-0001");

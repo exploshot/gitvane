@@ -43,7 +43,7 @@ pub fn publish(
 pub(crate) fn valid_repository_path(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= MAX_PREVIEW_PATH_BYTES
-        && !path.contains('\0')
+        && !path.chars().any(char::is_control)
         && !Path::new(path).is_absolute()
         && path
             .split('/')

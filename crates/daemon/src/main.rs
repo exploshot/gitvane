@@ -298,11 +298,10 @@ async fn serve_claimed(
         Ok(binding) => {
             let mut binding =
                 binding.with_worker_host(workers).with_transport_credentials(credentials);
-            if let Ok(data_dir) = workspace_runtime::app_data::app_data_dir()
-                && let Ok(store) = store::open_peer_sql_store(&data_dir)
-            {
-                binding = binding.with_preview_mapping_store(Arc::new(store));
-            }
+            let mapping_store = workspace_runtime::app_data::app_data_dir()
+                .and_then(|data_dir| store::open_peer_sql_store(&data_dir))
+                .map(Arc::new);
+            binding = binding.with_preview_mapping_storage(mapping_store);
             match run_host {
                 Some((services, store)) => binding
                     .with_agent_runs(Arc::clone(&services))

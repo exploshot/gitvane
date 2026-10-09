@@ -35,6 +35,9 @@ fn settings_and_mixed_workspace_session_survive_sql_reopen() {
         appearance: shared_types::AppearanceSettings {
             density: SurfaceDensity::Compact,
             theme: shared_types::AppearanceTheme::System,
+            accent: shared_types::AppearanceAccent::Teal,
+            font_size_px: 18,
+            content_width: shared_types::ContentWidth::Readable,
         },
         review_order: shared_types::ReviewOrderRules::default(),
         dependency_insights: shared_types::DependencyInsightSettings::default(),
@@ -92,6 +95,7 @@ fn app_settings_round_trips_populated_review_order_rules_and_overrides() {
         appearance: shared_types::AppearanceSettings {
             density: SurfaceDensity::Comfortable,
             theme: shared_types::AppearanceTheme::System,
+            ..shared_types::AppearanceSettings::default()
         },
         review_order: populated_review_order_rules(),
         dependency_insights: shared_types::DependencyInsightSettings::default(),

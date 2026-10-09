@@ -134,7 +134,7 @@ function inconsistentBindingLabel(binding: StackProviderBinding): string {
       </ol>
     </div>
     <div class="flex gap-gc-8">
-      <button data-stack-submission-confirm type="button" :disabled="busy" class="rounded-gc-6 bg-ac px-gc-10 py-gc-6 text-gc-12 text-tx" @click="$emit('confirm')">
+      <button data-stack-submission-confirm type="button" :disabled="busy" class="rounded-gc-6 bg-ac px-gc-10 py-gc-6 text-gc-12 text-on-accent" @click="$emit('confirm')">
         {{ busy ? STACK_COPY.submissionConfirming : STACK_COPY.submissionConfirm }}
       </button>
       <button data-stack-submission-cancel type="button" :disabled="busy" class="rounded-gc-6 border border-bd px-gc-10 py-gc-6 text-gc-12 text-tx2" @click="$emit('cancel')">

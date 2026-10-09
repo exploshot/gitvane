@@ -43,6 +43,26 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('clear_idle_read_timeout(output.as_ref(), &description.session_id, MicroVmStage::Handshake)?;', compact_session)
         self.assertIn('clear_idle_read_timeout(stream.as_ref(), session, MicroVmStage::Egress)?;', compact_session)
 
+    def test_guest_init_reports_each_boot_stage_and_execs_busybox_init(self):
+        image = DEFINITION.read_text()
+        init = image.split('init = pkgs.writeScript "gitvane-guest-init"', 1)[1].split("  '';", 1)[0]
+        steps = re.findall(r'^    step ([a-z-]+)$', init, re.MULTILINE)
+        self.assertEqual(steps, [
+            'devtmpfs', 'proc', 'root-read-only', 'sysfs', 'cgroup', 'loopback', 'scratch-format',
+            'scratch-mount', 'scratch-permissions', 'run-tmpfs', 'tmp-tmpfs',
+            'runtime-directory', 'worktree-virtiofs', 'services',
+        ])
+        self.assertIn('set -eu', init)
+        self.assertIn('trap \'status=$?;', init)
+        self.assertIn('failed at %s (exit %s)', init)
+        self.assertIn('exec </dev/console >/dev/console 2>&1', init)
+        self.assertLess(init.index('mount -t devtmpfs devtmpfs /dev'), init.index('exec </dev/console'))
+        self.assertLess(init.index('mount -t tmpfs tmpfs /run'), init.index('mkdir -p /run/gitvane'))
+        self.assertIn('root/run root/tmp root/worktree root/scratch', image)
+        self.assertIn('exec ${busybox}/sbin/init', init)
+        self.assertNotIn('exec ${busybox}/bin/init', init)
+        self.assertIn('::once:/bin/gitvane-task-service', image)
+
     def test_nix_source_mounts_cover_local_flake_references(self):
         required = {'flake.nix', 'flake.lock'}
         pending = [FLAKE]

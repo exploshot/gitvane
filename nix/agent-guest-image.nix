@@ -217,26 +217,47 @@ let
   init = pkgs.writeScript "gitvane-guest-init" ''
     #!${busybox}/bin/sh
     set -eu
+    stage=devtmpfs
+    trap 'status=$?; if [ "$status" -ne 0 ]; then printf "gitvane-init: failed at %s (exit %s)\n" "$stage" "$status" >&2; fi' EXIT
+    ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
+    exec </dev/console >/dev/console 2>&1
+    step() {
+      stage="$1"
+      printf 'gitvane-init: %s\n' "$stage"
+    }
+    step devtmpfs
+    step proc
     ${busybox}/bin/mount -t proc proc /proc
+    step root-read-only
     ${busybox}/bin/mount -o remount,ro /
+    step sysfs
     ${busybox}/bin/mount -t sysfs sysfs /sys
+    step cgroup
     ${busybox}/bin/mkdir -p /sys/fs/cgroup
     ${busybox}/bin/mount -t cgroup2 none /sys/fs/cgroup
     printf '+pids' > /sys/fs/cgroup/cgroup.subtree_control
-    ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
+    step loopback
     ${busybox}/bin/ip link set lo up
+    step scratch-format
     ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb
+    step scratch-mount
     ${busybox}/bin/mount -t ext4 /dev/vdb /scratch
+    step scratch-permissions
     ${busybox}/bin/chown ${toString previewUid}:${toString previewGid} /scratch
     ${busybox}/bin/chmod ${previewScratchMode} /scratch
+    step run-tmpfs
     ${busybox}/bin/mount -t tmpfs tmpfs /run
+    step tmp-tmpfs
     ${busybox}/bin/mount -t tmpfs tmpfs /tmp
     ${busybox}/bin/chmod ${temporaryMode} /tmp
+    step runtime-directory
     ${busybox}/bin/mkdir -p /run/gitvane
+    step worktree-virtiofs
     ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree
     export HOME=/run/gitvane
     export PATH=/bin
-    exec ${busybox}/bin/init
+    step services
+    exec ${busybox}/sbin/init
   '';
 in
 pkgs.stdenvNoCC.mkDerivation {

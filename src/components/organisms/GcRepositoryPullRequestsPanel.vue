@@ -3,32 +3,53 @@ import { ref, watch } from 'vue'
 
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
+import {
+  cachedProviderMapping, invalidateProviderMapping, providerMappingDue,
+  providerMappingInvalidationRevision, providerMappingKey, revalidateProviderMapping,
+} from '@/composables/providerRepositoryMappingCache'
+import type { ProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
-import { commands } from '@/types/generated/bindings'
-import type { IpcError, MappedProviderRepository, ProviderRepository, Result, StaleRemoteUrl } from '@/types/generated/bindings'
+import { useRepositoryStore } from '@/stores/repository'
+import type { ProviderRepository, StaleRemoteUrl } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null }>()
+const repository = useRepositoryStore()
+const remoteSignature = (): string | null => repository.remoteEntriesLoaded
+  ? JSON.stringify(repository.remoteEntries.map(remote => [remote.name, remote.sanitizedUrl])) : null
 
 type PanelState =
   | { kind: 'loading' }
   | Exclude<RepositoryProviderLink, { kind: 'connected' }>
-  | { kind: 'unavailable'; message: string }
+  | Extract<ProviderMapping, { kind: 'unavailable' }>
   | { kind: 'resolved'; repository: ProviderRepository; staleRemoteUrl?: StaleRemoteUrl | null }
 
 const state = ref<PanelState>({ kind: 'loading' })
+const revalidating = ref(false)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => COPY.loading,
   failure: () => state.value.kind === 'error' || state.value.kind === 'unavailable' ? state.value.message : null })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => revalidating.value,
+  repoPath: () => props.repoPath, subject: () => COPY.revalidating,
+  failure: () => state.value.kind === 'unavailable' ? state.value.message : null })
 let generation = 0
+
+function showMapping(value: ProviderMapping): void {
+  state.value = value.kind === 'resolved'
+    ? { kind: 'resolved', repository: value.mapped.repository, staleRemoteUrl: value.mapped.staleRemoteUrl }
+    : value
+}
 
 async function load(repoPath: string | null): Promise<void> {
   const owner = ++generation
-  if (repoPath === null) { state.value = { kind: 'notLinked', reason: 'noRepository' }; return }
-  state.value = { kind: 'loading' }
+  revalidating.value = false
+  if (repoPath === null) { state.value = { kind: 'unavailable', scope: 'repository', message: COPY.noRepository }; return }
+  const warm = cachedProviderMapping(repoPath, undefined, remoteSignature())
+  if (warm !== null) showMapping(warm.value)
+  else state.value = { kind: 'loading' }
   let link: RepositoryProviderLink
   try {
     link = await resolveRepositoryProviderLink(repoPath)
@@ -37,19 +58,36 @@ async function load(repoPath: string | null): Promise<void> {
     return
   }
   if (owner !== generation) return
-  if (link.kind !== 'connected') { state.value = link; return }
-  let result: Result<MappedProviderRepository, IpcError>
-  try {
-    result = await commands.mapLinkedProviderRepository(link.connectionId, link.repository.providerAccountId, link.repository.fullPath, link.linkedRemoteId ?? null)
-  } catch (reason: unknown) {
-    if (owner === generation) state.value = { kind: 'unavailable', message: errorMessage(reason, COPY.unavailableHeading) }
+  if (link.kind !== 'connected') {
+    if (warm !== null) invalidateProviderMapping(repoPath, false)
+    state.value = link
     return
   }
+  const key = providerMappingKey(link.connectionId, link.repository, link.linkedRemoteId)
+  const signature = remoteSignature()
+  const cached = cachedProviderMapping(repoPath, key, signature)
+  if (cached !== null) {
+    showMapping(cached.value)
+    if (!providerMappingDue(repoPath, key, signature)) return
+    revalidating.value = true
+  } else if (warm !== null) {
+    state.value = { kind: 'loading' }
+    invalidateProviderMapping(repoPath, false)
+  }
+  const value = await revalidateProviderMapping(repoPath, key, link.connectionId, link.repository, link.linkedRemoteId, signature)
   if (owner !== generation) return
-  state.value = result.status === 'error' ? { kind: 'unavailable', message: result.error.message } : { kind: 'resolved', repository: result.data.repository, staleRemoteUrl: result.data.staleRemoteUrl }
+  revalidating.value = false
+  if (cachedProviderMapping(repoPath, key, signature) !== null) showMapping(value)
 }
 
 watch(() => props.repoPath, path => { void load(path) }, { immediate: true })
+watch(providerMappingInvalidationRevision, () => {
+  if (props.repoPath !== null) void load(props.repoPath)
+})
+watch(() => [props.repoPath, remoteSignature()] as const,
+  ([path, signature], [previousPath, previousSignature]) => {
+    if (path !== null && path === previousPath && signature !== previousSignature) invalidateProviderMapping(path)
+  })
 </script>
 
 <template>
@@ -63,7 +101,7 @@ watch(() => props.repoPath, path => { void load(path) }, { immediate: true })
     </div>
     <GcEmptyState v-else-if="state.kind === 'notLinked'" icon="pullRequests" :line="COPY.notLinkedHeading" :detail="COPY.notLinkedReason[state.reason]" />
     <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousRepositoriesDetail}${state.candidates.map(candidate => candidate.fullPath).join(COPY.ambiguousListSeparator)}`" />
-    <GcEmptyState v-else-if="state.kind === 'unavailable'" icon="pullRequests" :line="COPY.unavailableHeading" :detail="state.message" />
+    <GcEmptyState v-else-if="state.kind === 'unavailable'" icon="pullRequests" :line="state.scope === 'repository' ? COPY.repositoryUnavailableHeading : COPY.unavailableHeading" :detail="state.message" />
     <GcEmptyState v-else-if="state.kind === 'error'" icon="pullRequests" :line="COPY.errorHeading" :detail="state.message" />
   </div>
 </template>

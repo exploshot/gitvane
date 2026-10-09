@@ -4,8 +4,9 @@ import { effectScope, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryProviderAccount } from '@/composables/repositoryProviderLink'
-import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
+import { bootstrapProviderAccounts, resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import type {
   ForwardRepositoryLinkOutcome, IpcError, LinkedProviderRepository, ProviderAccountView, Result,
 } from '@/types/generated/bindings'
@@ -60,17 +61,18 @@ describe('useRepositoryProviderAccount', () => {
     expect(failure.value).toBeNull()
   })
 
-  it('refreshes accounts when switching checkouts and drops an externally disconnected account', async () => {
+  it('restores accounts once across repeated checkout switches', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
     const first = setup()
     await flushPromises()
-    bindings.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [] }))
     const second = setup(OTHER_REPO_PATH)
     await flushPromises()
+    second.repoPath.value = REPO_PATH
+    await flushPromises()
     expect(first.accountId.value).toBe(linked.providerAccountId)
-    expect(second.accountId.value).toBeNull()
+    expect(second.accountId.value).toBe(linked.providerAccountId)
     expect(second.failure.value).toBeNull()
-    expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(2)
+    expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(1)
   })
 
   it('reuses a successful account load within the same checkout', async () => {
@@ -84,7 +86,7 @@ describe('useRepositoryProviderAccount', () => {
     expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(1)
   })
 
-  it('refreshes accounts after visiting a checkout without a provider link', async () => {
+  it('keeps session accounts after visiting a checkout without a provider link', async () => {
     bindings.resolveRepositoryProviderLink
       .mockResolvedValueOnce(ok(outcome({ kind: 'resolved', repository: linked })))
       .mockResolvedValueOnce(ok(outcome({ kind: 'noRemote' })))
@@ -95,19 +97,19 @@ describe('useRepositoryProviderAccount', () => {
 
     repoPath.value = OTHER_REPO_PATH
     await flushPromises()
-    bindings.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [] }))
     repoPath.value = REPO_PATH
     await flushPromises()
 
-    expect(accountId.value).toBeNull()
-    expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(2)
+    expect(accountId.value).toBe(linked.providerAccountId)
+    expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(1)
   })
 
-  it('reports a restore failure after switching checkouts instead of using stale accounts', async () => {
+  it('reports a restore failure after an explicit account refresh instead of using stale accounts', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
     const first = setup()
     await flushPromises()
     bindings.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'credential unavailable' } })
+    await bootstrapProviderAccounts(true)
     const second = setup(OTHER_REPO_PATH)
     await flushPromises()
 
@@ -135,12 +137,25 @@ describe('useRepositoryProviderAccount', () => {
     expect(failure.value).toBe('account store unavailable')
   })
 
-  it('keeps account lookup idle when the repository session is unavailable', async () => {
+  it('keeps a failed restoration to one attempt across checkout switches', async () => {
+    bindings.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'account store unavailable' } })
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    const first = setup()
+    await flushPromises()
+    const second = setup(OTHER_REPO_PATH)
+    await flushPromises()
+
+    expect(first.failure.value).toBe('account store unavailable')
+    expect(second.failure.value).toBe('account store unavailable')
+    expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports typed unavailable while keeping account lookup idle for a lost session', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'unavailable' })))
     const { accountId, failure } = setup('remote://session/grant')
     await flushPromises()
     expect(accountId.value).toBeNull()
-    expect(failure.value).toBeNull()
+    expect(failure.value).toBe(REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable)
     expect(bindings.listProviderAccounts).not.toHaveBeenCalled()
   })
 

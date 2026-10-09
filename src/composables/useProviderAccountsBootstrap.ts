@@ -3,36 +3,40 @@ import { onMounted } from 'vue'
 import { useProvidersStore } from '@/stores/providers'
 
 let inFlight: Promise<void> | null = null
-let inFlightPath: string | null = null
-let loadedPath: string | null = null
-let observedPath: string | null = null
-
-export function observeProviderCheckout(repoPath: string): void {
-  if (observedPath === repoPath) return
-  observedPath = repoPath
-  loadedPath = null
-}
+let refreshAfterFlight: Promise<void> | null = null
+let attempted = false
 
 export function resetProviderAccountsBootstrap(): void {
   inFlight = null
-  inFlightPath = null
-  loadedPath = null
-  observedPath = null
+  refreshAfterFlight = null
+  attempted = false
 }
 
-export function bootstrapProviderAccounts(repoPath?: string): Promise<void> {
-  if (inFlight !== null && (repoPath === undefined || repoPath === inFlightPath)) return inFlight
+export function bootstrapProviderAccounts(refresh = false): Promise<void> {
+  if (inFlight !== null) {
+    if (!refresh) return inFlight
+    if (refreshAfterFlight !== null) return refreshAfterFlight
+    const followUp = inFlight.then(() => {
+      if (refreshAfterFlight === followUp) refreshAfterFlight = null
+      return bootstrapProviderAccounts(true)
+    }).finally(() => {
+      if (refreshAfterFlight === followUp) refreshAfterFlight = null
+    })
+    refreshAfterFlight = followUp
+    return followUp
+  }
   const providers = useProvidersStore()
-  if (providers.accountsLoaded && (repoPath === undefined || repoPath === loadedPath)) return Promise.resolve()
+  if (!refresh && (attempted || providers.accountsLoaded)) {
+    attempted = true
+    return Promise.resolve()
+  }
+  attempted = true
   const request = providers.loadAccounts().finally(() => {
     if (inFlight === request) {
-      if (providers.accountsLoaded && repoPath !== undefined && observedPath === repoPath) loadedPath = repoPath
       inFlight = null
-      inFlightPath = null
     }
   })
   inFlight = request
-  inFlightPath = repoPath ?? null
   return request
 }
 

@@ -18,6 +18,7 @@ import App from '@/App.vue'
 import { VIEW_SHORTCUTS } from '@/constants/keyboardShortcuts'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { useRepositoryStore } from '@/stores/repository'
+import { useProvidersStore } from '@/stores/providers'
 import { useShellStore } from '@/stores/shell'
 
 const EXPECTED_STARTUP_ACCOUNT_READS = 1
@@ -41,6 +42,19 @@ it('loads provider accounts once on shell mount and not on navigation', async ()
   await flushPromises()
 
   expect(commands.listProviderAccounts).toHaveBeenCalledTimes(EXPECTED_STARTUP_ACCOUNT_READS)
+  wrapper.unmount()
+})
+
+it('reruns account restoration when an account change event arrives', async () => {
+  const pinia = createPinia()
+  const providers = useProvidersStore(pinia)
+  const wrapper = shallowMount(App, { global: { plugins: [pinia] } })
+  await flushPromises()
+  expect(commands.listProviderAccounts).toHaveBeenCalledTimes(EXPECTED_STARTUP_ACCOUNT_READS)
+
+  providers.accountChangeRevision += 1
+  await flushPromises()
+  expect(commands.listProviderAccounts).toHaveBeenCalledTimes(EXPECTED_STARTUP_ACCOUNT_READS + 1)
   wrapper.unmount()
 })
 

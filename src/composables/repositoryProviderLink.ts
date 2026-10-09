@@ -1,7 +1,9 @@
 import { ref, watch } from 'vue'
 
-import { bootstrapProviderAccounts, observeProviderCheckout } from '@/composables/useProviderAccountsBootstrap'
+import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
 import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
+import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/types/generated/bindings'
@@ -10,12 +12,13 @@ import { errorMessage } from '@/utils/ipcError'
 
 export type RepositoryProviderLink =
   | { kind: 'notLinked'; reason: NotLinkedReason }
+  | { kind: 'unavailable'; scope: 'repository'; message: string }
   | { kind: 'ambiguousRepositories'; candidates: LinkedProviderRepository[] }
   | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string; linkedRemoteId?: string }
   | { kind: 'error'; message: string }
 
-async function connectedLink(repoPath: string, linked: LinkedProviderRepository, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
-  await bootstrapProviderAccounts(repoPath)
+async function connectedLink(linked: LinkedProviderRepository, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
+  await bootstrapProviderAccounts()
   const providers = useProvidersStore()
   if (!providers.accountsLoaded && providers.error !== null) return { kind: 'error', message: providers.accountLoadDetails ?? providers.error }
   const match = providers.accounts.find(account => account.providerAccountId === linked.providerAccountId)
@@ -26,32 +29,39 @@ async function connectedLink(repoPath: string, linked: LinkedProviderRepository,
 }
 
 async function resolveProviderLink(repoPath: string, allowUnverified: boolean): Promise<RepositoryProviderLink> {
-  observeProviderCheckout(repoPath)
-  const outcome = await commands.resolveRepositoryProviderLink(repoPath)
-  if (outcome.status === 'error') return { kind: 'error', message: outcome.error.message }
+  let outcome: Awaited<ReturnType<typeof commands.resolveRepositoryProviderLink>>
+  try {
+    outcome = await commands.resolveRepositoryProviderLink(repoPath)
+  } catch (reason: unknown) {
+    if (typeof reason === 'object' && reason !== null && 'code' in reason
+      && typeof reason.code === 'string' && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(reason.code)) {
+      return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
+    }
+    throw reason
+  }
+  if (outcome.status === 'error') return REPOSITORY_UNAVAILABLE_ERROR_CODES.has(outcome.error.code)
+    ? { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
+    : { kind: 'error', message: outcome.error.message }
   const resolution = outcome.data.resolution
   switch (resolution.kind) {
-    case 'unavailable': return { kind: 'notLinked', reason: 'unavailable' }
+    case 'unavailable': return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
     case 'noRemote': return { kind: 'notLinked', reason: 'noRemote' }
     case 'unrecognizedRemotes': return { kind: 'notLinked', reason: 'unrecognizedRemotes' }
     case 'unconnectedHost': return { kind: 'notLinked', reason: 'unconnectedHost' }
     case 'ambiguous': return { kind: 'ambiguousRepositories', candidates: resolution.candidates }
     // see NGG-347: an unconfirmed single candidate stays unresolved.
-    // see NGG-1642: a persisted numeric project id still reaches the by-id
-    // check after a rename.
+    // see NGG-1642
     case 'unverified': {
       const linkedRemoteId = resolution.linkedRemoteId ?? undefined
       return allowUnverified || linkedRemoteId !== undefined
-        ? connectedLink(repoPath, resolution.repository, linkedRemoteId)
+        ? connectedLink(resolution.repository, linkedRemoteId)
         : { kind: 'notLinked', reason: 'unverifiedCandidate' }
     }
-    // see NGG-330 review: both only arise after the same cache confirmation
-    // as `resolved` (repository_provider_link_commands.rs:196-199,113-119);
-    // the conflict is local link bookkeeping, not remote identity.
+    // see NGG-330
     case 'resolved':
     case 'alreadyLinkedElsewhere':
     case 'providerRepositoryAlreadyLinked':
-      return connectedLink(repoPath, resolution.repository)
+      return connectedLink(resolution.repository)
   }
 }
 
@@ -77,7 +87,7 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
       const link = await resolveRepositoryProviderLink(path)
       if (owner !== generation) return
       if (link.kind === 'connected') accountId.value = link.repository.providerAccountId
-      else if (link.kind === 'error') failure.value = link.message
+      else if (link.kind === 'error' || link.kind === 'unavailable') failure.value = link.message
     } catch (reason: unknown) {
       if (owner === generation) failure.value = errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed)
     }

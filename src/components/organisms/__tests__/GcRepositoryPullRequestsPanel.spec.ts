@@ -1,9 +1,14 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
+import {
+  cachedProviderMapping, invalidateProviderMapping, providerMappingKey, PROVIDER_REPOSITORY_REVALIDATION_TTL_MS,
+  resetProviderMappingCache, revalidateProviderMapping,
+} from '@/composables/providerRepositoryMappingCache'
 import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPullRequestsPanel.vue'
+import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -35,6 +40,7 @@ const api = vi.hoisted(() => {
 vi.mock('@/api/pullRequests', () => api)
 
 enableAutoUnmount(afterEach)
+afterEach(() => { vi.restoreAllMocks() })
 
 const linked: LinkedProviderRepository = {
   providerAccountId: 'provider_account:1', host: 'github.com', fullPath: 'group/project',
@@ -97,6 +103,7 @@ function mountPanel(repoPath: string | null) {
 beforeEach(() => {
   vi.resetAllMocks()
   resetProviderAccountsBootstrap()
+  resetProviderMappingCache()
   bindings.listProviderAccounts.mockResolvedValue(ok(accountListing([account])))
 })
 
@@ -152,6 +159,109 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(rows[0]?.text()).toContain('Ship the panel')
   })
 
+  it('renders a warm mapping before any provider call on a repeat visit', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.mapLinkedProviderRepository.mockResolvedValue(ok({ repository: providerRepository }))
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const first = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
+    await vi.waitFor(() => expect(first.attributes('data-pr-panel-state')).toBe('resolved'))
+    first.unmount()
+    bindings.mapLinkedProviderRepository.mockClear()
+
+    const second = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
+    expect(second.attributes('data-pr-panel-state')).toBe('resolved')
+    expect(bindings.resolveRepositoryProviderLink.mock.calls.length).toBeGreaterThan(0)
+    expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
+    await flushPromises()
+    expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
+  })
+
+  it('starts exactly one background revalidation after the mapping TTL expires', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.mapLinkedProviderRepository.mockResolvedValueOnce(ok({ repository: providerRepository }))
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const first = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
+    await vi.waitFor(() => expect(first.attributes('data-pr-panel-state')).toBe('resolved'))
+    first.unmount()
+    now.mockReturnValue(1_000 + PROVIDER_REPOSITORY_REVALIDATION_TTL_MS)
+    let finish!: (value: Result<MappedProviderRepository, IpcError>) => void
+    bindings.mapLinkedProviderRepository.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+
+    const second = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
+    expect(second.attributes('data-pr-panel-state')).toBe('resolved')
+    await vi.waitFor(() => expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2))
+    expect(second.text()).not.toContain(COPY.revalidating)
+    const tasks = useBackgroundTasksStore(pinia)
+    const revalidationTasks = tasks.tasks.filter(task => task.subject === COPY.revalidating)
+    expect(revalidationTasks.length).toBeGreaterThan(0)
+    expect(revalidationTasks).toHaveLength(1)
+    const third = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(third.attributes('data-pr-panel-state')).toBe('resolved')
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2)
+    finish(ok({ repository: providerRepository }))
+    await vi.waitFor(() => expect(revalidationTasks.filter(task => tasks.tasks.some(active => active.id === task.id))).toHaveLength(0))
+  })
+
+  it('replaces a warm mapping with unavailable when background revalidation returns 404', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.mapLinkedProviderRepository.mockResolvedValueOnce(ok({ repository: providerRepository }))
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const first = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
+    await vi.waitFor(() => expect(first.attributes('data-pr-panel-state')).toBe('resolved'))
+    first.unmount()
+    now.mockReturnValue(1_000 + PROVIDER_REPOSITORY_REVALIDATION_TTL_MS)
+    bindings.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Repository not found (404)' } })
+
+    const second = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
+    expect(second.attributes('data-pr-panel-state')).toBe('resolved')
+    await vi.waitFor(() => expect(second.attributes('data-pr-panel-state')).toBe('unavailable'))
+    expect(second.text()).toContain(COPY.unavailableHeading)
+    expect(second.text()).toContain('Repository not found (404)')
+  })
+
+  it('invalidates a warm mapping when the resolved remote URL changes', async () => {
+    const movedLink = { ...linked, fullPath: 'group/moved' }
+    const movedRepository = { ...providerRepository, fullPath: movedLink.fullPath, remoteId: '43' }
+    bindings.resolveRepositoryProviderLink.mockResolvedValueOnce(ok(outcome({ kind: 'resolved', repository: linked })))
+      .mockResolvedValue(ok(outcome({ kind: 'resolved', repository: movedLink })))
+    bindings.mapLinkedProviderRepository.mockResolvedValueOnce(ok({ repository: providerRepository }))
+      .mockResolvedValue(ok({ repository: movedRepository }))
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const first = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
+    await vi.waitFor(() => expect(first.attributes('data-pr-panel-state')).toBe('resolved'))
+    first.unmount()
+
+    const second = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: '/repos/group/project' }, global: { plugins: [pinia] } })
+    expect(second.attributes('data-pr-panel-state')).toBe('resolved')
+    await vi.waitFor(() => expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledWith(
+      account.connectionId, movedLink.providerAccountId, movedLink.fullPath, null,
+    ))
+    await vi.waitFor(() => expect(second.findComponent(GcPullRequestDashboard).props('repository')).toEqual(movedRepository))
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects a warm mapping when the loaded remote fingerprint changes', async () => {
+    bindings.mapLinkedProviderRepository.mockResolvedValue(ok({ repository: providerRepository }))
+    const path = '/repos/group/project'
+    const key = providerMappingKey(account.connectionId, linked)
+    await revalidateProviderMapping(path, key, account.connectionId, linked, undefined, 'origin:old')
+
+    expect(cachedProviderMapping(path, key, 'origin:old')).not.toBeNull()
+    expect(cachedProviderMapping(path, key, 'origin:new')).toBeNull()
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(1)
+  })
+
   it('renders an unavailable state when provider repository mapping rejects', async () => {
     const message = 'Provider repository mapping failed'
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
@@ -186,6 +296,19 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(wrapper.text()).toContain(message)
   })
 
+  it.each(['error result', 'IPC rejection'] as const)('renders unavailable when link resolution reports a missing repository by %s', async failure => {
+    const refused = { code: 'repository_path_unavailable' as const, message: 'path vanished' }
+    if (failure === 'error result') bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: refused })
+    else bindings.resolveRepositoryProviderLink.mockRejectedValue(refused)
+
+    const { wrapper } = mountPanel('/repos/missing')
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('unavailable'))
+    expect(wrapper.text()).toContain(COPY.repositoryUnavailableHeading)
+    expect(wrapper.text()).toContain(COPY.repositoryUnavailable)
+    expect(wrapper.text()).not.toContain(COPY.notLinkedHeading)
+    expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
+  })
+
   it('opens the review tab with the resolved scope when a row is clicked', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
     bindings.mapLinkedProviderRepository.mockResolvedValue(ok({ repository: providerRepository }))
@@ -210,12 +333,13 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(navigateSpy).toHaveBeenCalledWith({ view: 'review', surface: shell.repositorySurface })
   })
 
-  it('renders the not-linked state honestly when no repository is open', async () => {
+  it('renders an unavailable state when no repository is open', async () => {
     const { wrapper } = mountPanel(null)
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('notLinked')
-    expect(wrapper.text()).toContain(COPY.notLinkedReason.noRepository)
+    expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('unavailable')
+    expect(wrapper.text()).toContain(COPY.repositoryUnavailableHeading)
+    expect(wrapper.text()).toContain(COPY.noRepository)
     expect(bindings.resolveRepositoryProviderLink).not.toHaveBeenCalled()
   })
 
@@ -227,12 +351,26 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(wrapper.text()).toContain(COPY.notLinkedReason.unconnectedHost)
   })
 
+  it('rechecks a previously unconnected host after an account change event', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValueOnce(ok(outcome({ kind: 'unconnectedHost' })))
+      .mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.mapLinkedProviderRepository.mockResolvedValue(ok({ repository: providerRepository }))
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const { wrapper } = mountPanel('/repos/unlinked')
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('notLinked'))
+
+    invalidateProviderMapping()
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('resolved'))
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(1)
+  })
+
   it('renders an unavailable remote session without mapping a provider repository', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'unavailable' })))
 
     const { wrapper } = mountPanel('remote://session/grant')
-    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('notLinked'))
-    expect(wrapper.text()).toContain(COPY.notLinkedReason.unavailable)
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('unavailable'))
+    expect(wrapper.text()).toContain(COPY.repositoryUnavailableHeading)
+    expect(wrapper.text()).toContain(COPY.repositoryUnavailable)
     expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
   })
 

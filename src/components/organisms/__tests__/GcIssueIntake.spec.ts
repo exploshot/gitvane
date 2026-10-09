@@ -161,7 +161,16 @@ it('offers an action to connect the matching account when no account is connecte
   expect(shell.settingsSection).toBe('accounts')
 })
 
-it('shows an unavailable remote session without a provider error toast', async () => {
+it('shows typed unavailable when no repository is open', async () => {
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: null } })
+  await flushPromises()
+
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
+  expect(wrapper.text()).toContain(copy.noRepository)
+  expect(ipc.resolveRepositoryProviderLink).not.toHaveBeenCalled()
+})
+
+it('shows a typed unavailable remote session without a provider error toast', async () => {
   ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
     resolution: { kind: 'unavailable' }, unrecognizedRemotes: [], unconnectedHosts: [],
   } })
@@ -173,7 +182,7 @@ it('shows an unavailable remote session without a provider error toast', async (
   await flushPromises()
 
   expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledWith(endpoint)
-  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
   expect(wrapper.text()).toContain(copy.unavailable)
   expect(useToastStore().items).toEqual([])
   expect(ipc.listBranches).not.toHaveBeenCalled()
@@ -190,7 +199,7 @@ it('suppresses a rejected unavailable remote branch session', async () => {
   await flushPromises()
 
   expect(ipc.listBranches).toHaveBeenCalledWith(endpoint)
-  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
   expect(wrapper.text()).toContain(copy.unavailable)
   expect(useToastStore().items).toEqual([])
 })
@@ -215,7 +224,7 @@ it('shows unavailable without a toast when a remote branch path vanishes', async
   const wrapper = mount(GcIssueIntake, { props: { repoPath: endpoint } })
   await flushPromises()
 
-  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
   expect(wrapper.text()).toContain(copy.unavailable)
   expect(useToastStore().items).toEqual([])
 })
@@ -1112,7 +1121,7 @@ it('shows an unavailable state and clears old rows when automatic provider sync 
     await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
     await flushPromises()
 
-    expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+    expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
     expect(wrapper.text()).toContain(copy.unavailable)
     expect(wrapper.findAll('.issue-row')).toHaveLength(0)
     expect(wrapper.find('.issue-detail').exists()).toBe(false)

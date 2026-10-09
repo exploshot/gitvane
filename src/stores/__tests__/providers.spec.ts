@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import * as providerMappingCache from '@/composables/providerRepositoryMappingCache'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import { useToastStore } from '@/stores/toasts'
@@ -21,6 +22,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
 })
+afterEach(() => { vi.restoreAllMocks() })
 
 describe('provider accounts', () => {
   it('routes provider issue lookup through the generated IPC command', async () => {
@@ -129,10 +131,13 @@ describe('provider accounts', () => {
 
   it('connects an account through IPC and never stores access tokens in Pinia', async () => {
     const store = useProvidersStore()
+    const invalidate = vi.spyOn(providerMappingCache, 'invalidateProviderMapping')
     commands.connectProvider.mockResolvedValue({ status: 'ok', data: account })
     expect(await store.connect(connectRequest)).toBe(true)
     expect(commands.connectProvider).toHaveBeenCalledTimes(1)
     expect(store.accounts).toHaveLength(1)
+    expect(store.accountChangeRevision).toBe(1)
+    expect(invalidate).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(store.$state)).not.toContain(connectRequest.token)
   })
 
@@ -255,6 +260,7 @@ describe('provider accounts', () => {
     await disconnecting
 
     expect(store.accounts).toEqual([])
+    expect(store.accountChangeRevision).toBe(1)
   })
 
   it('discards an account load that arrives after disconnect', async () => {

@@ -77,6 +77,7 @@ describe('preview webview WebRTC isolation', () => {
         peer: typeof RTCPeerConnection,
         prefixed: typeof webkitRTCPeerConnection,
       }))
+      assert.equal(mainBefore.peer, 'function')
       label = await browser.execute((url, command) => window.__TAURI_INTERNALS__.invoke(command, { url }),
         `http://${LOOPBACK_HOST}:${address.port}${TOP_PATH}`, OPEN_FIXTURE_COMMAND)
       await browser.waitUntil(async () => reports.size === EXPECTED_REPORTS)

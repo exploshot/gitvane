@@ -48,8 +48,8 @@ class IpcBindingsContractTests(unittest.TestCase):
         contract = json.loads(
             (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()
         )
-        self.assertEqual(contract["commandCount"], BASELINE_COMMAND_COUNT)
-        self.assertEqual(len(contract["commands"]), BASELINE_COMMAND_COUNT)
+        self.assertEqual(contract["commandCount"], COMMAND_COUNT)
+        self.assertEqual(len(contract["commands"]), COMMAND_COUNT)
         self.assertIn("list_provider_issues", contract["commands"])
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"
@@ -70,15 +70,16 @@ class IpcBindingsContractTests(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
-        self.assertEqual(len(expected), BASELINE_COMMAND_COUNT)
-        self.assertEqual(len(IN_FLIGHT_COMMANDS), COMMAND_COUNT - BASELINE_COMMAND_COUNT)
-        self.assertIn("approvePreviewConfiguration", IN_FLIGHT_COMMANDS)
-        approval_index = IN_FLIGHT_COMMANDS.index("approvePreviewConfiguration")
-        position = expected.index("savePreviewProposal") + 1
-        expected[position:position] = IN_FLIGHT_COMMANDS[:approval_index]
-        position = expected.index("authorizePreviewConfiguration") + 1
-        expected[position:position] = IN_FLIGHT_COMMANDS[approval_index:]
         self.assertEqual(len(expected), COMMAND_COUNT)
+        self.assertEqual(len(IN_FLIGHT_COMMANDS), COMMAND_COUNT - BASELINE_COMMAND_COUNT)
+        self.assertEqual(
+            expected.index("readPreviewConfigurationSource"),
+            expected.index("savePreviewProposal") + 1,
+        )
+        self.assertEqual(
+            expected.index("approvePreviewConfiguration"),
+            expected.index("authorizePreviewConfiguration") + 1,
+        )
         self.assertEqual(COMMAND_COUNT, BASELINE_COMMAND_COUNT + len(IN_FLIGHT_COMMANDS))
         for name in IN_FLIGHT_COMMANDS + EXISTING_POOL_HISTORY_COMMANDS:
             self.assertEqual(names.count(name), 1)

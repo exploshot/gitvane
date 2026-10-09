@@ -380,7 +380,7 @@ async fn review_submission_account_mismatch_is_a_credential_error() {
     let transport =
         ScriptedTransport::new(vec![ok(json!({"id": OTHER_ACCOUNT_ID, "username": "someone"}))]);
 
-    let error = adapter(transport).authenticated_user().await.unwrap_err();
+    let error = adapter(transport).authenticated_user().await.err().expect("account mismatch");
 
     assert!(matches!(error, Error::ProviderAccountMismatch { .. }), "{error:?}");
     assert!(error.to_string().contains("different account than the linked connection"));

@@ -313,7 +313,7 @@ fn hovercard_absent_optional_fields_are_omitted() {
 #[test]
 fn hovercard_malformed_and_over_limit_fields_report_paths() {
     let cases = [
-        ("description", json!("x".repeat(providers::wire::MAX_PROSE_BYTES + 1))),
+        ("description", json!("x".repeat(providers::MAX_PROSE_BYTES + 1))),
         ("reporter.login", json!({"fullName": "Missing login"})),
         ("created", json!(false)),
         ("updated", json!(i64::MAX)),

@@ -1670,9 +1670,9 @@ async fn admitted_run_origin_survives_get_and_list() {
     assert_eq!(read, admitted);
     let path = fixture.path.to_str().expect("repository path").to_owned();
     let page = fixture.services.list(path, None, LIST_LIMIT).await.expect("list runs");
-    assert!(page.rows.iter().any(|run| run.run_id == admitted.run_id));
-    assert_eq!(page.rows.len(), 1);
-    assert_eq!(page.rows[0], admitted);
+    assert!(page.rows().iter().any(|run| run.run_id == admitted.run_id));
+    assert_eq!(page.rows().len(), 1);
+    assert_eq!(page.rows()[0], admitted);
 }
 
 fn hold_run_lease(fixture: &Fixture, run_id: AgentRunId) -> RepositoryLocalLeasePermit {

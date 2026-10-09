@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useToastStore } from '@/stores/toasts'
-import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
+import { PR_DASHBOARD_COPY, PR_PAGE_SIZE } from '@/constants/pullRequestDashboard'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { customView, matchPreview } from '@/tests/support/savedPrViewFixtures'
@@ -42,6 +42,7 @@ const otherRepository: ProviderRepository = {
 const ACCOUNT_ID = 'account-1'
 const OTHER_ACCOUNT_ID = 'account-2'
 const LONG_PROVIDER_INTERVAL_MS = PR_AUTO_SYNC.failureBackoffMs * 2
+const MANY_OPEN_PR_COUNT = 600
 
 function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullRequest {
   return {
@@ -428,6 +429,32 @@ describe('pull request dashboard store', () => {
     expect(store.hasMore).toBe(false)
   })
 
+  it('loads all 600 open pull requests through one unfiltered page stream', async () => {
+    const rows = Array.from({ length: MANY_OPEN_PR_COUNT }, (_, index) => pr({ number: index + 1 }))
+    api.listCachedPullRequests.mockImplementation((_repository: ProviderRepository, state: string | null, pageIndex: number, limit: number) => {
+      const items = state === null || state === 'open' ? rows.slice(pageIndex * limit, (pageIndex + 1) * limit) : []
+      return Promise.resolve(page({ items, page: pageIndex, limit, returned: items.length }))
+    })
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    store.setFilter('all')
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    for (let pageIndex = 1; pageIndex < MANY_OPEN_PR_COUNT / PR_PAGE_SIZE; pageIndex++) {
+      expect(store.hasMore).toBe(true)
+      await store.loadMore()
+    }
+
+    expect(store.items.length).toBe(MANY_OPEN_PR_COUNT)
+    expect(store.items.map(item => item.number)).toEqual(rows.map(item => item.number))
+    expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, null, MANY_OPEN_PR_COUNT / PR_PAGE_SIZE - 1, PR_PAGE_SIZE)
+    expect(store.hasMore).toBe(true)
+    await store.loadMore()
+    expect(store.items.length).toBe(MANY_OPEN_PR_COUNT)
+    expect(store.hasMore).toBe(false)
+  })
+
   it('resets sync state when the repository changes', async () => {
     const items = [pr({ number: 1 })]
     api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length }))
@@ -599,6 +626,8 @@ describe('pull request dashboard store', () => {
 
       await store.autoRefresh()
       expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+      expect(store.syncState).toBe('error')
+      expect(store.syncError).toBe(PR_DASHBOARD_COPY.syncError)
       expect(store.nextAutomaticSyncAt()).toBe(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
       await store.autoRefresh()
       await Promise.resolve()
@@ -608,6 +637,8 @@ describe('pull request dashboard store', () => {
       vi.setSystemTime(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
       await store.autoRefresh()
       expect(api.syncPullRequests).toHaveBeenCalledTimes(2)
+      expect(store.syncState).toBe('idle')
+      expect(store.syncError).toBeNull()
       expect(useBackgroundTasksStore().failures).toHaveLength(0)
     } finally { vi.useRealTimers() }
   })

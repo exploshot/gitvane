@@ -11,23 +11,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
 COMMAND_COUNT = 332
-BASELINE_COMMAND_COUNT = 319
-CURRENT_NEW_COMMAND = "adoptStackCandidate"
-PRIOR_COMMAND_COUNT = 315
+BASELINE_COMMAND_COUNT = 330
+PRIOR_COMMAND_COUNT = 319
 NEW_COMMANDS = (
-    "pickCloneDestination",
-    "mapLinkedProviderRepository",
-    "reconcileReviewDraftSubmission",
-    "getRebaseAvailability",
-)
-EXISTING_POOL_HISTORY_COMMANDS = (
-    "getPoolHistoryRetention",
-    "setPoolHistoryRetention",
-)
-IN_FLIGHT_COMMANDS = (
     "savePreviewProposal",
     "authorizePreviewConfiguration",
-    "revokePreviewAuthorization",
     "getPreviewConfiguration",
     "resolvePreviewIdentity",
     "startPreview",
@@ -37,6 +25,14 @@ IN_FLIGHT_COMMANDS = (
     "setPreviewViewport",
     "navigatePreview",
     "closePreviewWebview",
+)
+EXISTING_POOL_HISTORY_COMMANDS = (
+    "getPoolHistoryRetention",
+    "setPoolHistoryRetention",
+)
+IN_FLIGHT_COMMANDS = (
+    "revokePreviewAuthorization",
+    "adoptStackCandidate",
 )
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
@@ -84,19 +80,16 @@ class IpcBindingsContractTests(unittest.TestCase):
             for command in contract["commands"]
             for parts in [command.split("_")]
         ]
-        expected.insert(expected.index("listStacksForRepository") + 1, CURRENT_NEW_COMMAND)
+        expected.insert(expected.index("authorizePreviewConfiguration") + 1, "revokePreviewAuthorization")
+        expected.insert(expected.index("listStacksForRepository") + 1, "adoptStackCandidate")
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
         self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)
-        self.assertEqual(
-            COMMAND_COUNT,
-            BASELINE_COMMAND_COUNT + 1 + len(IN_FLIGHT_COMMANDS),
-        )
-        self.assertEqual(names.count(CURRENT_NEW_COMMAND), 1)
+        self.assertEqual(COMMAND_COUNT, BASELINE_COMMAND_COUNT + len(IN_FLIGHT_COMMANDS))
         for name in NEW_COMMANDS + EXISTING_POOL_HISTORY_COMMANDS + IN_FLIGHT_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
-        self.assertEqual([name for name in names if name not in IN_FLIGHT_COMMANDS], expected)
+        self.assertEqual(names, expected)
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

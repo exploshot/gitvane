@@ -1,15 +1,17 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestList from '@/components/organisms/GcPullRequestList.vue'
-import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
+import { PR_DASHBOARD_COPY, PR_DASHBOARD_ROW_HEIGHT_PX, PR_STATE_COPY } from '@/constants/pullRequestDashboard'
 import type { PrEmptyStateKind } from '@/constants/pullRequestDashboard'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { PullRequestDashboardState } from '@/stores/pullRequestDashboard'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useSettingsStore } from '@/stores/settings'
 import type { NormalizedPullRequest, ProviderRepository } from '@/types/generated/bindings'
 
 vi.mock('@/types/generated/bindings', () => ({ commands: {} }))
@@ -95,6 +97,31 @@ describe('GcPullRequestList', () => {
     expect(navigateSpy).toHaveBeenCalledWith({ view: 'review', surface: shell.repositorySurface })
   })
 
+  it('moves the preview with ArrowDown and ArrowUp', async () => {
+    const { wrapper, store } = mountList()
+    store.$patch({
+      repository,
+      items: [pr({ id: 'pr-2', number: 2, title: 'Second review' }), pr({ id: 'pr-1', number: 1, title: 'First review' })],
+      loadState: 'ready',
+    })
+    await wrapper.vm.$nextTick()
+
+    const rows = wrapper.findAll('[data-pr-id]')
+    expect(rows.length).toBe(2)
+    expect(wrapper.find('[data-ui="pull-request-preview"]').exists()).toBe(false)
+    const scroll = wrapper.get('[data-ui="pull-request-scroll"]')
+
+    await scroll.trigger('keydown', { key: 'ArrowDown' })
+    expect(store.selectedIndex).toBe(1)
+    expect(wrapper.get('[data-ui="pull-request-preview"]').text()).toContain('First review')
+    expect(wrapper.get('[data-pr-id="pr-1"]').attributes('aria-selected')).toBe('true')
+
+    await scroll.trigger('keydown', { key: 'ArrowUp' })
+    expect(store.selectedIndex).toBe(0)
+    expect(wrapper.get('[data-ui="pull-request-preview"]').text()).toContain('Second review')
+    expect(wrapper.get('[data-pr-id="pr-2"]').attributes('aria-selected')).toBe('true')
+  })
+
   type EmptyStateRow = [kind: PrEmptyStateKind, patch: Partial<PullRequestDashboardState>, expectedText: string]
 
   const emptyStateCases: EmptyStateRow[] = [
@@ -153,5 +180,96 @@ describe('GcPullRequestList', () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]?.text()).not.toContain('Approved')
     expect(rows[1]?.text()).toContain('Approved')
+  })
+
+  it.each(['open', 'merged', 'closed', 'locked'] as const)('renders the %s state from the cached row', async state => {
+    const { wrapper, store } = mountList()
+    store.$patch({ repository, items: [pr({ state, labels: ['maintenance'], providerUpdatedAt: null })], loadState: 'ready' })
+    await wrapper.vm.$nextTick()
+
+    const rows = wrapper.findAll('[data-pr-id]')
+    const population = rows.length
+    expect(population).toBe(1)
+    expect(rows[0]?.text()).toContain(PR_STATE_COPY[state])
+    expect(rows[0]?.text()).toContain('octocat')
+    expect(rows[0]?.text()).toContain('maintenance')
+    expect(rows[0]?.text()).toContain(PR_DASHBOARD_COPY.activityUnavailable)
+    expect(rows[0]?.text()).toContain(PR_DASHBOARD_COPY.branchUnavailable)
+    expect(rows[0]?.text()).not.toContain('aaaaaaa')
+  })
+
+  it.each([['approved', 'Approved'], ['changesRequested', 'Changes requested'], ['reviewRequired', 'Review required']] as const)(
+    'renders the %s review decision without inventing reviewer identities', async (decision, label) => {
+      const { wrapper, store } = mountList()
+      store.$patch({ repository, items: [pr({ reviewDecision: decision })], loadState: 'ready' })
+      await wrapper.vm.$nextTick()
+      const rows = wrapper.findAll('[data-pr-id]')
+      expect(rows.length).toBe(1)
+      expect(rows[0]?.text()).toContain(label)
+      expect(rows[0]?.text()).toContain(PR_DASHBOARD_COPY.checksUnavailable)
+    },
+  )
+
+  it('keeps commit OIDs in the branch tooltip and out of the row text', async () => {
+    const { wrapper, store } = mountList()
+    store.$patch({ repository, items: [pr()], loadState: 'ready' })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-pr-id]').text()).not.toContain('a'.repeat(40))
+    const tooltips = wrapper.findAllComponents(GcTooltip)
+    expect(tooltips.length).toBe(1)
+    await tooltips[0]?.get('span').trigger('mouseenter')
+    await flushPromises()
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('a'.repeat(40))
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('b'.repeat(40))
+  })
+
+  it('opens a cached preview on selection and opens the review only on request', async () => {
+    const { wrapper, store } = mountList()
+    store.$patch({ repository, items: [pr()], loadState: 'ready' })
+    const workspace = useWorkspaceStore()
+    const openReview = vi.spyOn(workspace, 'openReviewTab').mockReturnValue('review-tab-1')
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('[data-pr-id]').trigger('click')
+    expect(wrapper.get('[data-ui="pull-request-preview"]').text()).toContain(PR_DASHBOARD_COPY.descriptionUnavailable)
+    expect(wrapper.get('[data-ui="pull-request-preview"]').text()).toContain(PR_DASHBOARD_COPY.reviewerUnavailable)
+    expect(openReview).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="pull-request-preview.open-review"]').trigger('click')
+    expect(openReview).toHaveBeenCalledOnce()
+  })
+
+  it('clears a selected preview when the repository changes', async () => {
+    const { wrapper, store } = mountList()
+    store.$patch({ repository, items: [pr()], loadState: 'ready' })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-pr-id]').trigger('click')
+    expect(wrapper.find('[data-ui="pull-request-preview"]').exists()).toBe(true)
+
+    store.$patch({ repository: { ...repository, remoteId: 'another-repository' }, items: [pr()], loadState: 'ready' })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-ui="pull-request-preview"]').exists()).toBe(false)
+  })
+
+  it('uses appearance density for the fixed row window', async () => {
+    const { wrapper, store } = mountList()
+    store.$patch({ repository, items: [pr()], loadState: 'ready' })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-pr-id]').attributes('style')).toContain(`${PR_DASHBOARD_ROW_HEIGHT_PX.comfortable}px`)
+    useSettingsStore().settings.appearance.density = 'compact'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-pr-id]').attributes('style')).toContain(`${PR_DASHBOARD_ROW_HEIGHT_PX.compact}px`)
+    useSettingsStore().settings.appearance.density = 'spacious'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-pr-id]').attributes('style')).toContain(`${PR_DASHBOARD_ROW_HEIGHT_PX.spacious}px`)
+  })
+
+  it('names the empty filter and offers all cached states', async () => {
+    const { wrapper, store } = mountList()
+    store.$patch({ repository, items: [], loadState: 'ready', filter: 'closed' })
+    const setFilter = vi.spyOn(store, 'setFilter').mockImplementation(() => {})
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.noOpenPrsDetail('Closed'))
+    await wrapper.get('[data-ui="pull-request-list.show-all"]').trigger('click')
+    expect(setFilter).toHaveBeenCalledWith('all')
   })
 })

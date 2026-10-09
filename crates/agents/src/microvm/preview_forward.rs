@@ -61,6 +61,13 @@ struct ConnectionSlot {
     established: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClientState {
+    Open,
+    HalfClosed,
+    Closed,
+}
+
 #[derive(Clone, Copy)]
 enum RequestBody {
     None,
@@ -151,8 +158,7 @@ impl PreviewForwarder {
                                         let _ = forward(
                                             client,
                                             &connection_backend,
-                                            guest_port,
-                                            address,
+                                            ForwardTarget { guest_port, address },
                                             &connection_capability,
                                             &connection_stop,
                                             &active,
@@ -312,8 +318,13 @@ fn record_activity(
 fn admit_authenticated_connection(
     connections: &Mutex<BTreeMap<usize, ConnectionSlot>>,
     id: usize,
+    client: &TcpStream,
 ) -> Result<()> {
     let mut connections = connections.lock().map_err(|_| failure())?;
+    let state = client_socket_state(client)?;
+    if state == ClientState::Closed {
+        return Err(failure());
+    }
     if connections.len() > MAX_CONNECTIONS {
         let oldest = connections
             .iter()
@@ -339,8 +350,14 @@ fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Option<Duration>) -> R
             return Err(failure());
         };
     let value = libc::timeval {
-        tv_sec: timeout.map_or(0, |duration| duration.as_secs() as libc::time_t),
-        tv_usec: timeout.map_or(0, |duration| duration.subsec_micros().max(1) as libc::suseconds_t),
+        tv_sec: timeout
+            .map_or(0, |duration| duration.as_secs())
+            .try_into()
+            .map_err(|_| failure())?,
+        tv_usec: timeout
+            .map_or(0, |duration| u64::from(duration.subsec_micros().max(1)))
+            .try_into()
+            .map_err(|_| failure())?,
     };
     let result = unsafe {
         libc::setsockopt(
@@ -365,21 +382,52 @@ fn shutdown_guest_stream(stream: &dyn VmStream) -> Result<()> {
     }
 }
 
-fn client_socket_events(client: &TcpStream) -> Result<libc::c_short> {
+fn client_socket_state(client: &TcpStream) -> Result<ClientState> {
+    #[cfg(target_os = "linux")]
+    let read_closed = libc::POLLRDHUP;
+    #[cfg(target_os = "macos")]
+    let read_closed = libc::POLLHUP;
     let mut descriptor = libc::pollfd {
         fd: client.as_raw_fd(),
-        events: (libc::POLLERR | libc::POLLHUP) as libc::c_short,
+        events: (libc::POLLERR | libc::POLLHUP | read_closed) as libc::c_short,
         revents: 0,
     };
     loop {
         let ready = unsafe { libc::poll(&mut descriptor, 1, 0) };
         if ready >= 0 {
             let socket_error = client.take_error().map_err(|_| failure())?;
-            return Ok(if socket_error.is_some() {
-                descriptor.revents | libc::POLLERR as libc::c_short
-            } else {
-                descriptor.revents
-            });
+            if socket_error.is_some()
+                || descriptor.revents & (libc::POLLERR | libc::POLLNVAL) as libc::c_short != 0
+            {
+                return Ok(ClientState::Closed);
+            }
+            #[cfg(target_os = "linux")]
+            if descriptor.revents & libc::POLLHUP as libc::c_short != 0 {
+                return Ok(ClientState::Closed);
+            }
+            if descriptor.revents & read_closed as libc::c_short == 0 {
+                return Ok(ClientState::Open);
+            }
+            let mut byte = [0_u8];
+            let peeked = unsafe {
+                libc::recv(
+                    client.as_raw_fd(),
+                    byte.as_mut_ptr().cast(),
+                    byte.len(),
+                    libc::MSG_PEEK | libc::MSG_DONTWAIT,
+                )
+            };
+            if peeked >= 0 {
+                return Ok(ClientState::HalfClosed);
+            }
+            let error = std::io::Error::last_os_error();
+            if error.kind() == ErrorKind::Interrupted {
+                continue;
+            }
+            if error.kind() == ErrorKind::WouldBlock {
+                return Ok(ClientState::Open);
+            }
+            return Ok(ClientState::Closed);
         }
         if std::io::Error::last_os_error().kind() != ErrorKind::Interrupted {
             return Err(failure());
@@ -663,7 +711,6 @@ fn transfer_upgrade(
 fn transfer_response(
     source: &mut dyn VmStream,
     client: &mut TcpStream,
-    initial_hangup: bool,
     stopping: &AtomicBool,
     connections: &Mutex<BTreeMap<usize, ConnectionSlot>>,
     id: usize,
@@ -691,10 +738,7 @@ fn transfer_response(
                     shutdown_guest_stream(source)?;
                     return Ok(());
                 }
-                let events = client_socket_events(client)?;
-                if events & (libc::POLLERR | libc::POLLNVAL) as libc::c_short != 0
-                    || (!initial_hangup && events & libc::POLLHUP as libc::c_short != 0)
-                {
+                if client_socket_state(client)? == ClientState::Closed {
                     shutdown_guest_stream(source)?;
                     return Ok(());
                 }
@@ -708,11 +752,16 @@ fn transfer_response(
     }
 }
 
+#[derive(Clone, Copy)]
+struct ForwardTarget {
+    guest_port: u16,
+    address: SocketAddrV4,
+}
+
 fn forward(
     mut client: TcpStream,
     backend: &BackendHandle,
-    guest_port: u16,
-    address: SocketAddrV4,
+    target: ForwardTarget,
     capability: &Capability,
     stopping: &AtomicBool,
     connections: &Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
@@ -754,7 +803,7 @@ fn forward(
             return Err(error);
         }
     };
-    if guest.write_all(&guest_port.to_be_bytes()).is_err()
+    if guest.write_all(&target.guest_port.to_be_bytes()).is_err()
         || guest.write_all(request_head.as_bytes()).is_err()
     {
         client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
@@ -795,14 +844,14 @@ fn forward(
                 .map_err(|_| failure())?,
         );
     }
-    let origin = format!("http://{address}");
-    let websocket_origin = format!("ws://{address}");
+    let origin = format!("http://{}", target.address);
+    let websocket_origin = format!("ws://{}", target.address);
     let csp = format!(
         "default-src 'self' {origin} data: blob:; connect-src 'self' {origin} {websocket_origin} data: blob:; img-src 'self' {origin} data: blob:; script-src 'self' {origin} 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'self' {origin} 'unsafe-inline' data: blob:; font-src 'self' {origin} data: blob:; media-src 'self' {origin} data: blob:; frame-src 'self' {origin} data: blob:; worker-src 'self' {origin} data: blob:; form-action 'self'"
     );
     let response_result = (|| -> Result<()> {
         let mut informational_heads = 0;
-        let initial_hangup = loop {
+        loop {
             let response_head = match read_head(&mut guest_reader, |stream, remaining| {
                 set_guest_read_timeout(&**stream, Some(remaining))
             }) {
@@ -812,7 +861,7 @@ fn forward(
                     return Err(failure());
                 }
             };
-            let (status_line, _) = parse_head(&response_head, true)?;
+            let (status_line, headers) = parse_head(&response_head, true)?;
             let code = status_line
                 .split(' ')
                 .nth(1)
@@ -832,38 +881,30 @@ fn forward(
                     return Err(failure());
                 }
             }
-            let response_hangup = if informational {
-                None
-            } else {
-                let events = client_socket_events(&client)?;
-                if events & (libc::POLLERR | libc::POLLNVAL) as libc::c_short != 0 {
-                    return Err(failure());
-                }
-                if let Err(error) = admit_authenticated_connection(connections, id) {
-                    client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
-                    return Err(error);
-                }
-                Some(events & libc::POLLHUP as libc::c_short != 0)
-            };
-            let response = format!(
-                "{}Content-Security-Policy: {csp}\r\n\r\n",
-                &response_head[..response_head.len() - 2]
-            );
-            client.write_all(response.as_bytes()).map_err(|_| failure())?;
-            if let Some(initial_hangup) = response_hangup {
-                record_activity(connections, id, true)?;
-                break initial_hangup;
+            if !informational
+                && let Err(error) = admit_authenticated_connection(connections, id, &client)
+            {
+                client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+                return Err(error);
             }
-        };
+            let mut response = format!("{status_line}\r\n");
+            for (name, value) in headers {
+                if !name.eq_ignore_ascii_case("content-security-policy") {
+                    response.push_str(name);
+                    response.push_str(": ");
+                    response.push_str(value);
+                    response.push_str("\r\n");
+                }
+            }
+            response.push_str(&format!("Content-Security-Policy: {csp}\r\n\r\n"));
+            client.write_all(response.as_bytes()).map_err(|_| failure())?;
+            if !informational {
+                record_activity(connections, id, true)?;
+                break;
+            }
+        }
         set_guest_read_timeout(&*guest_reader, Some(RESPONSE_READ_TIMEOUT))?;
-        transfer_response(
-            &mut *guest_reader,
-            &mut client,
-            initial_hangup,
-            stopping,
-            connections,
-            id,
-        )
+        transfer_response(&mut *guest_reader, &mut client, stopping, connections, id)
     })();
     let _ = shutdown_guest_stream(&*guest_reader);
     let shutdown = client.shutdown(Shutdown::Read).map_err(|_| failure());

@@ -1,5 +1,5 @@
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import type { ComputedRef, Ref } from 'vue'
+import { computed, onBeforeUnmount, ref, unref, watch } from 'vue'
+import type { ComputedRef, MaybeRef, Ref } from 'vue'
 
 export interface FixedRowRange { first: number; last: number }
 
@@ -16,7 +16,7 @@ export interface FixedRowVirtualizer<T> {
 
 export function useFixedRowVirtualizer<T>(
   items: ComputedRef<readonly T[]>,
-  rowHeightPx: number,
+  rowHeightPx: MaybeRef<number>,
   overscanRows: number,
   options: FixedRowVirtualizerOptions = {},
 ): FixedRowVirtualizer<T> {
@@ -58,7 +58,7 @@ export function useFixedRowVirtualizer<T>(
     scrollTop.value = (event.target as HTMLElement).scrollTop
   }
 
-  const totalHeightPx = computed(() => items.value.length * rowHeightPx)
+  const totalHeightPx = computed(() => items.value.length * unref(rowHeightPx))
 
   function scrollTo(topPx: number): void {
     const container = containerRef.value
@@ -69,13 +69,14 @@ export function useFixedRowVirtualizer<T>(
   }
 
   const range = computed<FixedRowRange>(() => {
-    const first = Math.max(0, Math.floor(scrollTop.value / rowHeightPx) - overscanRows)
-    const visibleCount = Math.ceil(viewportHeight.value / rowHeightPx) + 1 + overscanRows * 2
+    const height = unref(rowHeightPx)
+    const first = Math.max(0, Math.floor(scrollTop.value / height) - overscanRows)
+    const visibleCount = Math.ceil(viewportHeight.value / height) + 1 + overscanRows * 2
     return { first, last: Math.min(items.value.length, first + visibleCount) }
   })
   const visibleItems = computed(() => items.value.slice(range.value.first, range.value.last))
 
-  if (options.clampScroll !== false) watch([items, viewportHeight], () => {
+  if (options.clampScroll !== false) watch([items, viewportHeight, totalHeightPx], () => {
     const maxScrollTop = Math.max(0, totalHeightPx.value - viewportHeight.value)
     scrollTop.value = Math.min(scrollTop.value, maxScrollTop)
     if (containerRef.value !== null) containerRef.value.scrollTop = scrollTop.value

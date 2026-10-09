@@ -151,6 +151,7 @@ enum PreviewWorkspace {
     Live {
         snapshot: git_engine::PreviewSnapshot,
         guest: Arc<dyn PreviewGuest>,
+        guest_running: bool,
         last_activity: Instant,
     },
 }
@@ -584,9 +585,11 @@ impl PreviewService {
             Err(_) => return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)),
         };
         let mut terminal = None;
-        if let Some(PreviewWorkspace::Live { guest, last_activity, .. }) = live.get_mut(&identity) {
+        if let Some(PreviewWorkspace::Live { guest, guest_running, last_activity, .. }) =
+            live.get_mut(&identity)
+        {
             let chunks = guest.logs();
-            let exit = guest.wait();
+            let exit = if *guest_running { guest.wait() } else { Ok(None) };
             if let Ok(chunks) = &chunks {
                 let mut logs = match self.logs.lock() {
                     Ok(logs) => logs,
@@ -609,8 +612,9 @@ impl PreviewService {
             }
             if chunks.is_err() || exit.is_err() || matches!(exit, Ok(Some(()))) {
                 terminal = Some((PreviewStopReason::Completed, Some(PreviewFailure::Guest)));
-            } else if self.clock.now().saturating_duration_since(*last_activity)
-                >= PREVIEW_IDLE_TIMEOUT
+            } else if *guest_running
+                && self.clock.now().saturating_duration_since(*last_activity)
+                    >= PREVIEW_IDLE_TIMEOUT
             {
                 terminal = Some((PreviewStopReason::Completed, None));
             } else if activity {
@@ -645,8 +649,8 @@ impl PreviewService {
             Ok(live) => live,
             Err(_) => return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)),
         };
-        if let Some(PreviewWorkspace::Live { guest, .. }) = live.get(&identity) {
-            session.guest_running = Some(true);
+        if let Some(PreviewWorkspace::Live { guest, guest_running, .. }) = live.get(&identity) {
+            session.guest_running = Some(*guest_running);
             session.snapshot_residue = session.cleanup_error.then_some(true);
             if matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready) {
                 session.endpoint = guest.endpoint();
@@ -1028,7 +1032,12 @@ impl PreviewService {
         let missing_endpoint = endpoint.is_none();
         live.insert(
             session.identity.clone(),
-            PreviewWorkspace::Live { snapshot: workspace, guest, last_activity: self.clock.now() },
+            PreviewWorkspace::Live {
+                snapshot: workspace,
+                guest,
+                guest_running: true,
+                last_activity: self.clock.now(),
+            },
         );
         if !cancelled && !guest_exited && !missing_endpoint {
             let monitor_identity = session.identity.clone();
@@ -1111,7 +1120,12 @@ impl PreviewService {
         if let PreviewGuestStop::Residue { guest_running } = stopped {
             live.insert(
                 identity.clone(),
-                PreviewWorkspace::Live { snapshot, guest, last_activity: self.clock.now() },
+                PreviewWorkspace::Live {
+                    snapshot,
+                    guest,
+                    guest_running,
+                    last_activity: self.clock.now(),
+                },
             );
             let mut failed = self.store.advance_preview_session(
                 identity.clone(),

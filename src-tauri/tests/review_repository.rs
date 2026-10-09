@@ -60,6 +60,7 @@ fn ipc_inventory_matches_registered_commands() {
         "get_worktree_overlaps",
         "read_stack_branch_summaries",
         "update_stack",
+        "adopt_stack_candidate",
         "load_recent_repositories",
         "replace_recent_repositories",
         "get_model_provider_snapshot",

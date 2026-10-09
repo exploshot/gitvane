@@ -1,19 +1,13 @@
 <script setup lang="ts">
 import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcIssueText from '@/components/molecules/GcIssueText.vue'
+import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
-import { relativeLong } from '@/composables/useRelativeTime'
-import type { IssueReference } from '@/composables/issueReferences'
-import { ISSUE_ASSETS } from '@/constants/issueAssets'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import type { TrackerColor } from '@/types/generated/bindings'
 import type { IssueHoverTarget } from '@/composables/useIssueHovercard'
 import type { IssueHoverOutcome } from '@/composables/useIssueHovercard'
 import { ISSUE_HOVER, ISSUE_HOVER_COPY as copy } from '@/constants/issueHover'
 import { REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
-import { UI_LOCALE } from '@/constants/locale'
-import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
 import { hovercardPosition } from '@/composables/hovercardPosition'
 
 const props = defineProps<{ id: string; target: IssueHoverTarget; loading: boolean; outcome: IssueHoverOutcome | null }>()
@@ -28,24 +22,6 @@ const issue = computed(() => props.outcome?.kind === 'found' ? props.outcome.iss
 const issueReference = computed(() => issue.value === null ? props.target.reference : { connectionId: issue.value.connectionId, issueId: issue.value.issueId })
 const providerIssue = computed(() => props.outcome?.kind === 'provider' ? props.outcome.issue : null)
 const status = computed(() => props.outcome?.kind === 'notFound' ? copy.notFound : props.outcome?.kind === 'signInRequired' ? copy.signInRequired : copy.unavailable)
-const fields = computed(() => issue.value === null ? [] : [
-  { label: copy.type, value: issue.value.issueType }, { label: copy.state, value: issue.value.state }, { label: copy.priority, value: issue.value.priority },
-])
-function color(value: TrackerColor | null): string | undefined {
-  if (value === null || ![value.red, value.green, value.blue].every(channel => Number.isInteger(channel) && channel >= 0 && channel <= 255)) return undefined
-  return `rgb(${value.red}, ${value.green}, ${value.blue})`
-}
-function date(value: number): string {
-  const date = new Date(value)
-  if (!Number.isSafeInteger(value) || !Number.isFinite(date.getTime())) return copy.invalidDate
-  return new Intl.DateTimeFormat(UI_LOCALE, { dateStyle: 'medium', timeZone: 'UTC' }).format(date)
-}
-function age(value: number): string {
-  return relativeLong(Math.floor(value / MILLISECONDS_PER_SECOND), Date.now())
-}
-function linkedReference(issueId: string): IssueReference {
-  return { kind: 'tracker', issueId, connectionId: issueReference.value.connectionId, repository: null, start: 0, end: issueId.length }
-}
 let positioning = 0
 async function position(): Promise<void> {
   const run = ++positioning
@@ -86,39 +62,13 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
       <div v-if="issue && !loading" class="space-y-gc-12 p-gc-14">
         <h3 class="text-gc-14 font-semibold leading-relaxed">{{ issue.summary }}</h3>
         <div v-if="issue.descriptionExcerpt" class="space-y-gc-4"><p class="text-gc-10 text-tx3">{{ copy.description }}</p><div data-issue-description class="text-gc-11 text-tx2" v-html="renderSafeMarkdown(issue.descriptionExcerpt)" /></div>
-        <dl class="grid grid-cols-2 gap-gc-8">
-          <template v-for="field in fields" :key="field.label">
-            <div v-if="field.value" class="space-y-gc-4"><dt class="text-gc-10 text-tx3">{{ field.label }}</dt><dd class="flex items-center gap-gc-5"><span v-if="color(field.value.color)" class="h-2 w-2 rounded-full" :style="{ backgroundColor: color(field.value.color) }" aria-hidden="true" />{{ field.value.name }}</dd></div>
-          </template>
-        </dl>
-        <div><p class="mb-gc-6 text-gc-10 text-tx3">{{ copy.assignees }}</p><p v-if="issue.assignees.length === 0" class="text-tx2">{{ copy.unassigned }}</p>
-          <ul v-else class="flex flex-wrap gap-gc-8"><li v-for="(assignee, index) in issue.assignees" :key="assignee.login" class="flex items-center gap-gc-5"><span aria-hidden="true" class="flex h-6 w-6 items-center justify-center rounded-full bg-elev text-gc-10 text-ac2"><GcIssueTrackerAvatar :reference="issueReference" :asset="index < ISSUE_ASSETS.assigneeAvatars ? assignee.avatar : null" :label="assignee.name ?? assignee.login" /></span><span>{{ assignee.name ?? assignee.login }}</span></li></ul>
-        </div>
-        <dl v-if="issue.dueDateMillis !== null || issue.resolvedAtMillis !== null" class="flex flex-wrap gap-gc-12 text-gc-11 text-tx2">
-          <div v-if="issue.dueDateMillis !== null"><dt class="text-tx3">{{ copy.due }}</dt><dd>{{ date(issue.dueDateMillis) }}</dd></div>
-          <div v-if="issue.resolvedAtMillis !== null"><dt class="text-tx3">{{ copy.resolved }}</dt><dd>{{ date(issue.resolvedAtMillis) }}</dd></div>
-        </dl>
-        <dl v-if="issue.reporter || issue.createdAtMillis !== null || issue.updatedAtMillis !== null" class="grid grid-cols-2 gap-gc-8 text-gc-11 text-tx2">
-          <div v-if="issue.reporter"><dt class="text-tx3">{{ copy.reporter }}</dt><dd>{{ issue.reporter.name ?? issue.reporter.login }}</dd></div>
-          <div v-if="issue.createdAtMillis !== null"><dt class="text-tx3">{{ copy.created }}</dt><dd>{{ age(issue.createdAtMillis) }}</dd></div>
-          <div v-if="issue.updatedAtMillis !== null"><dt class="text-tx3">{{ copy.updated }}</dt><dd>{{ age(issue.updatedAtMillis) }}</dd></div>
-        </dl>
-        <div v-if="issue.labels.length"><p class="mb-gc-4 text-gc-10 text-tx3">{{ copy.tags }}</p><ul class="flex flex-wrap gap-gc-5"><li v-for="tag in issue.labels" :key="tag" class="rounded-gc-3 bg-elev px-gc-6 py-gc-2 text-gc-11">{{ tag }}</li></ul></div>
-        <div v-if="issue.linkedIssues.length"><p class="mb-gc-4 text-gc-10 text-tx3">{{ copy.linkedIssues }}</p><ul class="space-y-gc-4"><li v-for="linked in issue.linkedIssues" :key="`${linked.linkType}:${linked.issueId}`" class="text-gc-11"><span class="text-tx3">{{ linked.linkType }} · </span><GcIssueText :text="linked.issueId" :reference="linkedReference(linked.issueId)" /> {{ linked.summary }}<span v-if="linked.state" class="text-tx3"> · {{ linked.state.name }}</span><span v-else-if="linked.resolvedAtMillis !== null" class="text-tx3"> · {{ copy.resolved }}</span></li></ul></div>
-        <dl v-if="issue.subtaskProgress || issue.estimateMinutes !== null || issue.spentMinutes !== null || issue.commentCount !== null || issue.latestComment" class="grid grid-cols-2 gap-gc-8 text-gc-11 text-tx2">
-          <div v-if="issue.subtaskProgress"><dt class="text-tx3">{{ copy.subtasks }}</dt><dd>{{ copy.progress(issue.subtaskProgress.resolved, issue.subtaskProgress.total) }}</dd></div>
-          <div v-if="issue.estimateMinutes !== null"><dt class="text-tx3">{{ copy.estimate }}</dt><dd>{{ copy.minutes(issue.estimateMinutes) }}</dd></div>
-          <div v-if="issue.spentMinutes !== null"><dt class="text-tx3">{{ copy.spent }}</dt><dd>{{ copy.minutes(issue.spentMinutes) }}</dd></div>
-          <div v-if="issue.commentCount !== null"><dt class="text-tx3">{{ copy.comments }}</dt><dd>{{ issue.commentCount }}</dd></div>
-          <div v-if="issue.latestComment"><dt class="text-tx3">{{ copy.latestComment }}</dt><dd><template v-if="issue.latestComment.author">{{ issue.latestComment.author.name ?? issue.latestComment.author.login }} · </template>{{ age(issue.latestComment.createdAtMillis) }}</dd></div>
-        </dl>
+        <GcIssueFields :issue="issue" />
         <button type="button" data-ui="issue-hover.open" class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev" @click="emit('open', issueReference)"><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></button>
       </div>
       <div v-else-if="providerIssue && !loading" class="space-y-gc-12 p-gc-14">
         <h3 class="text-gc-14 font-semibold">{{ providerIssue.title }}</h3>
-        <p>{{ providerIssue.source === 'gitHub' ? REPOSITORY_ISSUES_COPY.github : REPOSITORY_ISSUES_COPY.gitlab }} · {{ providerIssue.state }}</p>
-        <p>{{ providerIssue.assignees.join(', ') }}</p>
-        <p>{{ providerIssue.labels.join(', ') }}</p>
+        <p>{{ providerIssue.source === 'gitHub' ? REPOSITORY_ISSUES_COPY.github : REPOSITORY_ISSUES_COPY.gitlab }}</p>
+        <GcIssueFields :issue="providerIssue" />
         <button type="button" data-ui="issue-hover.open" @click="emit('open', target.reference)">{{ copy.open }}</button>
       </div>
       <div v-else-if="outcome?.kind === 'providerLink' && !loading" class="p-gc-14">

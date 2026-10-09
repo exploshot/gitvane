@@ -26,6 +26,7 @@ const REGISTRATION_REFUSED: &str = "registration refused";
 const MONITOR_TEST_DEADLINE: Duration = Duration::from_secs(3);
 const LOG_OVERFLOW_BYTES: usize = 17;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+const SCRATCH_DIRECTORY_MODE: u32 = 0o700;
 const STOP_QUEUED_OUTPUT: &[u8] = b"queued preview output";
 const STOP_FINAL_OUTPUT: &[u8] = b"final preview output";
 const HTTP_PROBE_OK: u16 = 200;
@@ -186,6 +187,8 @@ fn preview_snapshot_is_registered_before_revision_bytes_are_written() {
             stop_reason: Some(PreviewStopReason::Restarted),
             cleanup_error: false,
             connection: shared_types::preview::PreviewConnection::Disconnected,
+            guest_running: Some(false),
+            snapshot_residue: Some(false),
             ..session
         })
     );
@@ -552,6 +555,8 @@ async fn missing_recovery_repository_does_not_block_other_preview_sessions_or_st
         PreviewSessionOutcome::Session(PreviewSession {
             phase: PreviewPhase::Stopped,
             stop_reason: Some(PreviewStopReason::Restarted),
+            guest_running: Some(false),
+            snapshot_residue: Some(false),
             ..healthy_session
         })
     );
@@ -637,6 +642,8 @@ fn startup_recovers_the_registered_preview_snapshot() {
             stop_reason: Some(PreviewStopReason::Restarted),
             cleanup_error: false,
             connection: shared_types::preview::PreviewConnection::Disconnected,
+            guest_running: Some(false),
+            snapshot_residue: Some(false),
             ..session
         })
     );
@@ -690,6 +697,8 @@ fn missing_snapshot_on_restart_is_cleanly_recovered() {
             stop_reason: Some(PreviewStopReason::Restarted),
             cleanup_error: false,
             connection: shared_types::preview::PreviewConnection::Disconnected,
+            guest_running: Some(false),
+            snapshot_residue: Some(false),
             ..session
         })
     );
@@ -744,6 +753,8 @@ fn invalid_snapshot_recovery_keeps_ownership_without_blocking_healthy_session() 
         PreviewSessionOutcome::Session(PreviewSession {
             phase: PreviewPhase::Stopped,
             stop_reason: Some(PreviewStopReason::Restarted),
+            guest_running: Some(false),
+            snapshot_residue: Some(false),
             ..healthy_session
         })
     );
@@ -786,7 +797,14 @@ fn failed_preview_without_cleanup_error_keeps_its_failure_state() {
             false,
         )
         .expect("fail");
-    assert_eq!(service.session(identity).expect("outcome"), PreviewSessionOutcome::Session(failed));
+    assert_eq!(
+        service.session(identity).expect("outcome"),
+        PreviewSessionOutcome::Session(PreviewSession {
+            guest_running: Some(false),
+            snapshot_residue: Some(false),
+            ..failed
+        })
+    );
 }
 
 #[tokio::test]
@@ -1134,6 +1152,7 @@ impl PreviewClock for FakeClock {
 struct LaunchFixture {
     _repository: tempfile::TempDir,
     _data: tempfile::TempDir,
+    store: Arc<store::SqlStore>,
     service: Arc<PreviewService>,
     identity: PreviewIdentity,
     request: shared_types::preview::StartPreviewRequest,
@@ -1221,7 +1240,8 @@ fn launch_fixture_with_proposal(
         revision: revision.to_string(),
     };
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
-    let service = Arc::new(PreviewService::with_launcher_and_clock(store, launcher, clock));
+    let service =
+        Arc::new(PreviewService::with_launcher_and_clock(Arc::clone(&store), launcher, clock));
     service
         .save_proposals(
             identity.clone(),
@@ -1256,7 +1276,7 @@ fn launch_fixture_with_proposal(
         repository_path: directory.path().to_str().expect("path").to_owned(),
         identity: identity.clone(),
     };
-    LaunchFixture { _repository: directory, _data: data, service, identity, request }
+    LaunchFixture { _repository: directory, _data: data, store, service, identity, request }
 }
 
 #[test]
@@ -1412,9 +1432,11 @@ async fn preview_ownership_record_failure_returns_storage_unavailable() {
         outcome,
         shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage)
     );
-    let store = open_app_sql_store(fixture._data.path()).expect("store");
-    let session =
-        store.get_preview_session(fixture.identity).expect("stored session").expect("session");
+    let session = fixture
+        .store
+        .get_preview_session(fixture.identity)
+        .expect("stored session")
+        .expect("session");
     assert_eq!(session.phase, PreviewPhase::Failed);
 }
 
@@ -1615,7 +1637,7 @@ async fn completed_preview_logs_are_evicted_and_active_logs_share_budget() {
 #[test]
 fn startup_reconciles_registered_vm_share_before_preview_session() {
     let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
-    let store = open_app_sql_store(fixture._data.path()).expect("store");
+    let store = Arc::clone(&fixture.store);
     let session = store.begin_preview_session(fixture.identity.clone()).expect("session");
     store
         .advance_preview_session(
@@ -1628,9 +1650,12 @@ fn startup_reconciles_registered_vm_share_before_preview_session() {
         )
         .expect("starting");
     let root = tempfile::tempdir().expect("scratch root");
-    let share = root.path().join(format!("gitvane-preview-{VM_SESSION_ID}"));
+    let root_path = root.path().canonicalize().expect("scratch root path");
+    std::fs::set_permissions(&root_path, std::fs::Permissions::from_mode(SCRATCH_DIRECTORY_MODE))
+        .expect("scratch root permissions");
+    let share = root_path.join(format!("gitvane-preview-{VM_SESSION_ID}"));
     std::fs::create_dir(&share).expect("share");
-    std::fs::set_permissions(&share, std::fs::Permissions::from_mode(0o700))
+    std::fs::set_permissions(&share, std::fs::Permissions::from_mode(SCRATCH_DIRECTORY_MODE))
         .expect("share permissions");
     std::fs::write(share.join("index.html"), b"snapshot").expect("share contents");
     store
@@ -1639,7 +1664,7 @@ fn startup_reconciles_registered_vm_share_before_preview_session() {
             session.generation,
             VM_SESSION_ID.to_owned(),
             share.to_str().expect("share path").to_owned(),
-            root.path()
+            root_path
                 .join(VM_SESSION_ID)
                 .join("scratch.raw")
                 .to_str()
@@ -1650,6 +1675,8 @@ fn startup_reconciles_registered_vm_share_before_preview_session() {
     let pending = store.list_preview_recovery_vms().expect("pending ownership");
     assert_eq!(pending.len(), 1);
     drop(store);
+    drop(fixture.service);
+    drop(fixture.store);
     let reopened = Arc::new(open_app_sql_store(fixture._data.path()).expect("reopen"));
     let service = PreviewService::with_launcher_and_clock(
         Arc::clone(&reopened),
@@ -1715,18 +1742,26 @@ fn failed_vm_recovery_keeps_ownership_without_blocking_healthy_session() {
         )
         .expect("record missing VM");
     let healthy_root = tempfile::tempdir().expect("healthy scratch root");
-    let healthy_share = healthy_root.path().join(format!("gitvane-preview-{VM_SESSION_ID}"));
+    let healthy_root_path = healthy_root.path().canonicalize().expect("healthy root");
+    std::fs::set_permissions(
+        &healthy_root_path,
+        std::fs::Permissions::from_mode(SCRATCH_DIRECTORY_MODE),
+    )
+    .expect("healthy scratch root permissions");
+    let healthy_share = healthy_root_path.join(format!("gitvane-preview-{VM_SESSION_ID}"));
     std::fs::create_dir(&healthy_share).expect("healthy share");
-    std::fs::set_permissions(&healthy_share, std::fs::Permissions::from_mode(0o700))
-        .expect("share permissions");
+    std::fs::set_permissions(
+        &healthy_share,
+        std::fs::Permissions::from_mode(SCRATCH_DIRECTORY_MODE),
+    )
+    .expect("share permissions");
     store
         .record_preview_vm(
             healthy_identity.clone(),
             healthy_session.generation,
             VM_SESSION_ID.to_owned(),
             healthy_share.to_str().expect("share").to_owned(),
-            healthy_root
-                .path()
+            healthy_root_path
                 .join(VM_SESSION_ID)
                 .join("scratch.raw")
                 .to_str()
@@ -1835,6 +1870,14 @@ async fn refused_guest_stop_reports_running_guest_and_snapshot_residue() {
     assert_eq!(residue.guest_running, Some(false));
     assert_eq!(residue.snapshot_residue, Some(true));
     assert!(snapshot.exists());
+    let PreviewSessionOutcome::Session(polled) =
+        fixture.service.session(fixture.identity.clone()).expect("poll after residue")
+    else {
+        panic!("poll unavailable");
+    };
+    assert_eq!(polled.guest_running, Some(false));
+    assert_eq!(polled.snapshot_residue, Some(true));
+    assert_eq!(polled.phase, PreviewPhase::Failed);
     launcher.guest.state.lock().expect("guest").refuse_stop = false;
     fixture.service.stop(fixture.identity, generation).expect("retry stop");
     assert!(!snapshot.exists());

@@ -2,8 +2,9 @@ use std::{fs, path::PathBuf};
 
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
-    PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, clamp_preview_bounds,
-    preview_navigation_allowed, preview_route_url, preview_session_is_live, preview_session_key,
+    PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, PreviewWebviewOwner,
+    clamp_preview_bounds, preview_navigation_allowed, preview_route_url, preview_session_is_live,
+    preview_session_key,
 };
 use shared_types::preview::{PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession};
 
@@ -177,4 +178,15 @@ fn preview_session_key_refuses_stale_generation_and_missing_endpoint() {
     let mut unavailable = session;
     unavailable.endpoint = None;
     assert!(!preview_session_is_live(&key, &unavailable));
+}
+
+#[test]
+fn reopened_panel_owns_webview_after_stale_attach_finishes() {
+    const STALE_PANEL: u64 = 1;
+    const REOPENED_PANEL: u64 = 2;
+    let mut owner = PreviewWebviewOwner::new(STALE_PANEL);
+    assert!(owner.claim(REOPENED_PANEL));
+    assert!(!owner.owns(STALE_PANEL));
+    assert!(!owner.claim(STALE_PANEL));
+    assert!(owner.owns(REOPENED_PANEL));
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import { closePreviewWebview, navigatePreview, openPreviewWebview, setPreviewViewport } from '@/api/preview'
+import { closePreviewWebview, navigatePreview, nextPreviewWebviewOwner, openPreviewWebview, setPreviewViewport } from '@/api/preview'
 import {
   PREVIEW_COPY as copy, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_MAX_VIEWPORT_FRACTION,
   PREVIEW_PANEL_MIN_WIDTH_PX, PREVIEW_POLL_MS, PREVIEW_RESIZE_STEP_PX,
@@ -34,6 +34,7 @@ const browserUnavailable = ref(false)
 const route = ref('/')
 type RouteAvailability = 'available' | 'notFoundByProbe' | 'unknown' | 'unavailable'
 const routeResult = ref<{ route: string; sessionId: string | null; revision: string; availability: RouteAvailability } | null>(null)
+const webviewOwner = nextPreviewWebviewOwner()
 const logs = computed(() => {
   const bytes = state.value?.session?.logs
   if (bytes === undefined) return ''
@@ -102,9 +103,9 @@ async function updateViewport(id: string): Promise<boolean> {
   if (bounds === null) { waitingForBounds = true; browserUnavailable.value = true; return false }
   waitingForBounds = false
   try {
-    await setPreviewViewport(id, bounds)
+    await setPreviewViewport(id, bounds, webviewOwner)
     if (props.browserVisible === false) {
-      await setPreviewViewport(id, null)
+      await setPreviewViewport(id, null, webviewOwner)
       return false
     }
     return true
@@ -115,7 +116,7 @@ async function updateViewport(id: string): Promise<boolean> {
       void store.refresh(props.tabId)
       if (attachedSessionId === id) {
         attachedSessionId = null
-        void closePreviewWebview(id).catch(() => undefined)
+        void closePreviewWebview(id, webviewOwner).catch(() => undefined)
       }
     }
     return false
@@ -125,15 +126,15 @@ async function updateViewport(id: string): Promise<boolean> {
 async function attachBrowser(id: string, epoch: number): Promise<void> {
   await nextTick()
   if (epoch !== browserEpoch || sessionId.value !== id || !await updateViewport(id)) return
-  if (epoch !== browserEpoch || sessionId.value !== id) return
+  if (epoch !== browserEpoch || sessionId.value !== id || props.browserVisible === false) return
   try {
-    await openPreviewWebview(id)
+    await openPreviewWebview(id, webviewOwner)
     if (epoch !== browserEpoch || sessionId.value !== id) {
-      await closePreviewWebview(id)
+      await closePreviewWebview(id, webviewOwner)
       return
     }
     attachedSessionId = id
-    if (props.browserVisible === false) await setPreviewViewport(id, null)
+    if (props.browserVisible === false) await setPreviewViewport(id, null, webviewOwner)
     browserReady.value = true
     browserUnavailable.value = false
   } catch {
@@ -165,7 +166,7 @@ watch(sessionId, (id) => {
   waitingForBounds = false
   const previous = attachedSessionId
   attachedSessionId = null
-  if (previous !== null) void closePreviewWebview(previous).catch(() => {
+  if (previous !== null) void closePreviewWebview(previous, webviewOwner).catch(() => {
     if (sessionId.value === previous) browserUnavailable.value = true
   })
   if (id !== null && props.browserVisible !== false) void attachBrowser(id, browserEpoch)
@@ -177,7 +178,7 @@ watch(() => props.browserVisible, async visible => {
   if (id === null) return
   if (visible === false) {
     if (attachedSessionId === id) {
-      try { await setPreviewViewport(id, null) } catch { browserUnavailable.value = true }
+      try { await setPreviewViewport(id, null, webviewOwner) } catch { browserUnavailable.value = true }
     }
     return
   }
@@ -231,7 +232,7 @@ onUnmounted(() => {
   if (viewportTimer !== undefined) clearTimeout(viewportTimer)
   observer?.disconnect()
   const id = panelClosing ? null : attachedSessionId ?? sessionId.value
-  if (id !== null) void closePreviewWebview(id).catch(() => undefined)
+  if (id !== null) void closePreviewWebview(id, webviewOwner).catch(() => undefined)
 })
 
 async function closePanel(): Promise<void> {
@@ -240,7 +241,7 @@ async function closePanel(): Promise<void> {
   const id = attachedSessionId ?? sessionId.value
   attachedSessionId = null
   if (id !== null) {
-    try { await closePreviewWebview(id) } catch { browserUnavailable.value = true }
+    try { await closePreviewWebview(id, webviewOwner) } catch { browserUnavailable.value = true }
   }
   emit('close')
 }

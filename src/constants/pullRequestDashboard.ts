@@ -1,24 +1,29 @@
-import type { PrReviewDecision, PrStaleReason, PrSyncStatus } from '@/types/generated/bindings'
+import type { PrQueryState, PrReviewDecision, PrStaleReason, PrSyncStatus, SurfaceDensity } from '@/types/generated/bindings'
 import type { StatusTone } from '@/constants/shell'
 
 // see NGG-228
 export const PR_ROW_HEIGHT_PX = 40
+export const PR_DASHBOARD_ROW_HEIGHT_PX = { comfortable: 112, compact: 88, spacious: 136 } as const satisfies Record<SurfaceDensity, number>
 export const PR_LIST_OVERSCAN_ROWS = 6
 export const PR_PAGE_SIZE = 50
 export const PR_LIST_WINDOW_LIMIT = 2000 // see NGG-227
 export const PR_SEARCH_DEBOUNCE_MS = 200
 export const PR_SEARCH_MAX_PAGES = 8
-export const PR_SHORT_OID_LENGTH = 7
 export const PR_UNKNOWN_AUTHOR_INITIALS = '?'
 export const PR_UNKNOWN_AUTHOR_LABEL = 'Unknown author'
 
-export type PrFilterPillId = 'open' | 'closed' | 'merged'
+export type PrFilterPillId = 'open' | 'closed' | 'merged' | 'all'
+
+export const PR_FILTER_LABEL: Record<PrFilterPillId, string> = {
+  open: 'Open', closed: 'Closed', merged: 'Merged', all: 'All states',
+}
 
 // see NGG-228: no backend draft state; draft pull requests are not filterable.
 export const PR_FILTER_PILLS: readonly { id: PrFilterPillId; label: string }[] = [
-  { id: 'open', label: 'Open' },
-  { id: 'closed', label: 'Closed' },
-  { id: 'merged', label: 'Merged' },
+  { id: 'open', label: PR_FILTER_LABEL.open },
+  { id: 'closed', label: PR_FILTER_LABEL.closed },
+  { id: 'merged', label: PR_FILTER_LABEL.merged },
+  { id: 'all', label: PR_FILTER_LABEL.all },
 ] as const
 
 export const DEFAULT_PR_FILTER: PrFilterPillId = 'open'
@@ -43,6 +48,11 @@ export const PR_REVIEW_DECISION_TONE: Record<PrReviewDecision, StatusTone> = {
   approved: 'passed',
   changesRequested: 'failed',
   reviewRequired: 'running',
+}
+
+export const PR_STATE_COPY: Record<PrQueryState, string> = { open: 'Open', merged: 'Merged', closed: 'Closed', locked: 'Locked' }
+export const PR_STATE_TONE: Record<PrQueryState, StatusTone> = {
+  open: 'passed', merged: 'draft', closed: 'neutral', locked: 'neutral',
 }
 
 export const PR_STALE_REASON_COPY: Record<PrStaleReason, string> = {
@@ -78,9 +88,14 @@ export const PR_DASHBOARD_COPY = {
   sortLabel: 'Sort pull requests',
   filterLabel: 'Filter pull requests by state',
   sync: 'Sync',
+  notSynced: 'Not synced yet',
+  syncing: 'Syncing pull requests',
   loading: 'Loading pull requests…',
   noOpenPrs: 'No pull requests match this filter.',
-  noOpenPrsDetail: 'Sync this repository or choose another state.',
+  noOpenPrsDetail: (filter: string) => filter === PR_FILTER_LABEL.all
+    ? 'No pull requests are cached. Sync this repository to load them.'
+    : `No ${filter.toLowerCase()} pull requests are cached. Sync this repository or show all states.`,
+  showAllStates: 'Show all states',
   filteredOut: 'No pull requests match your search.',
   filteredOutDetail: 'Clear the search field or choose a different filter.',
   offline: 'Pull request data is offline.',
@@ -98,6 +113,21 @@ export const PR_DASHBOARD_COPY = {
   syncUnsupported: 'Pull request sync is not supported for this account.',
   syncUnsupportedDetail: 'The provider cannot sync change requests. Cached pull requests may be stale.',
   operationFailed: 'Pull request operation failed.',
+  branchUnavailable: 'Branch names unavailable',
+  commitOids: (head: string, base: string | null) => base === null ? `Head ${head}` : `Head ${head} → base ${base}`,
+  checksUnavailable: 'Checks unavailable',
+  reviewUnavailable: 'Review decision unavailable',
+  reviewerUnavailable: 'Reviewers unavailable',
+  descriptionUnavailable: 'Description unavailable',
+  activityUnavailable: 'Update time unavailable',
+  detailsUnavailable: 'Comments, diff statistics, files, and stack position unavailable',
+  preview: 'Pull request preview',
+  description: 'Description',
+  checks: 'Checks',
+  reviewers: 'Reviewers',
+  openReview: 'Open review',
+  closePreview: 'Close preview',
+  updated: (time: string) => `Updated ${time}`,
   fresh: (relative: string) => `Synced ${relative}`,
   stale: (relative: string, reason: string) => `Stale since ${relative} (${reason})`,
   staleUnknown: (reason: string) => `Stale: ${reason}`,

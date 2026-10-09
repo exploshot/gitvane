@@ -9,6 +9,13 @@ import type {
 
 export class PreviewApiError extends IpcApiError {}
 
+let lastWebviewOwner = 0
+
+export function nextPreviewWebviewOwner(): number {
+  lastWebviewOwner = Math.max(Date.now(), lastWebviewOwner + 1)
+  return lastWebviewOwner
+}
+
 export async function resolvePreviewIdentity(
   repositoryPath: string, pullRequestId: string, revision: string,
 ): Promise<PreviewIdentityOutcome> {
@@ -52,12 +59,12 @@ export async function stopPreview(identity: PreviewIdentity, generation: number)
   return unwrapIpc(await commands.stopPreview(identity, generation), PreviewApiError)
 }
 
-export async function setPreviewViewport(sessionId: string, bounds: PreviewBounds | null): Promise<void> {
-  await unwrapIpc(await commands.setPreviewViewport(sessionId, bounds), PreviewApiError)
+export async function setPreviewViewport(sessionId: string, bounds: PreviewBounds | null, owner: number): Promise<void> {
+  await unwrapIpc(await commands.setPreviewViewport(sessionId, bounds, owner), PreviewApiError)
 }
 
-export async function openPreviewWebview(sessionId: string): Promise<void> {
-  await unwrapIpc(await commands.openPreviewWebview(sessionId), PreviewApiError)
+export async function openPreviewWebview(sessionId: string, owner: number): Promise<void> {
+  await unwrapIpc(await commands.openPreviewWebview(sessionId, owner), PreviewApiError)
 }
 
 export type PreviewNavigationRequest = PreviewNavigation | { route: { path: string } }
@@ -66,6 +73,6 @@ export async function navigatePreview(sessionId: string, direction: PreviewNavig
   return unwrapIpc(await commands.navigatePreview(sessionId, direction as PreviewNavigation), PreviewApiError)
 }
 
-export async function closePreviewWebview(sessionId: string): Promise<void> {
-  await unwrapIpc(await commands.closePreviewWebview(sessionId), PreviewApiError)
+export async function closePreviewWebview(sessionId: string, owner: number): Promise<void> {
+  await unwrapIpc(await commands.closePreviewWebview(sessionId, owner), PreviewApiError)
 }

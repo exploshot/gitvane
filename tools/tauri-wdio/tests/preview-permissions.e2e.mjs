@@ -7,11 +7,14 @@ if (!sessionId || !endpoint) throw new Error('A live preview session and endpoin
 const PREVIEW_VIEWPORT_FRACTION = 0.5
 const WINDOW_COUNT_WITH_PREVIEW = 2
 const GEOLOCATION_DENIED_CODE = 1
+const PERMISSION_NAMES = ['camera', 'microphone', 'geolocation', 'notification']
+const CAPTURE_KINDS = { camera: 'video', microphone: 'audio' }
 const origin = new URL(endpoint).origin
 
 describe('preview child permission requests', () => {
   let mainHandle
   let childHandle
+  const completed = new Set()
 
   before(async () => {
     mainHandle = await browser.getWindowHandle()
@@ -43,23 +46,34 @@ describe('preview child permission requests', () => {
     })
     assert.ok((await browser.getWindowHandles()).length >= WINDOW_COUNT_WITH_PREVIEW)
     assert.ok(childHandle)
+    await browser.$('[data-ui="preview-guest"]').waitForExist()
   })
 
   after(async () => {
-    await browser.switchToWindow(mainHandle)
-    await browser.execute((id) => window.__TAURI_INTERNALS__.invoke('close_preview_webview', {
-      sessionId: id,
-    }), sessionId)
+    if (mainHandle) {
+      await browser.switchToWindow(mainHandle)
+      await browser.execute((id) => window.__TAURI_INTERNALS__.invoke('close_preview_webview', {
+        sessionId: id,
+      }), sessionId)
+    }
+    assert.equal(PERMISSION_NAMES.length, 4)
+    assert.equal(completed.size, PERMISSION_NAMES.length)
+    assert.deepEqual([...completed].sort(), [...PERMISSION_NAMES].sort())
   })
 
-  for (const kind of ['audio', 'video']) {
-    it(`denies ${kind} capture in the preview child`, async () => {
+  for (const name of PERMISSION_NAMES.filter(name => name in CAPTURE_KINDS)) {
+    it(`denies ${name} capture in the preview child`, async () => {
       await browser.switchToWindow(childHandle)
       const result = await browser.executeAsync((capture, done) => {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          done('unsupported')
+          return
+        }
         navigator.mediaDevices.getUserMedia({ [capture]: true })
           .then(() => done('granted'), error => done(error.name))
-      }, kind)
+      }, CAPTURE_KINDS[name])
       assert.equal(result, 'NotAllowedError')
+      completed.add(name)
     })
   }
 
@@ -72,6 +86,7 @@ describe('preview child permission requests', () => {
       )
     })
     assert.equal(result, GEOLOCATION_DENIED_CODE)
+    completed.add('geolocation')
   })
 
   it('denies notifications in the preview child', async () => {
@@ -83,6 +98,7 @@ describe('preview child permission requests', () => {
       }
       Notification.requestPermission().then(done)
     })
-    assert.ok(result === 'denied' || result === 'unsupported')
+    assert.equal(result, 'denied')
+    completed.add('notification')
   })
 })

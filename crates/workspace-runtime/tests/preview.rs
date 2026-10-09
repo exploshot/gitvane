@@ -28,6 +28,56 @@ const LOG_OVERFLOW_BYTES: usize = 17;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const STOP_QUEUED_OUTPUT: &[u8] = b"queued preview output";
 const STOP_FINAL_OUTPUT: &[u8] = b"final preview output";
+const WDIO_FIXTURE_ENDPOINT: &str = "http://127.0.0.1:41237/";
+
+#[test]
+fn wdio_preview_fixture_exposes_only_a_valid_loopback_session() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let mut service = PreviewService::new(store);
+    let identity = PreviewIdentity {
+        repository_identity: "directory:wdio:preview".to_owned(),
+        provider_repository_id: "provider:wdio".to_owned(),
+        pull_request_id: "pull:wdio".to_owned(),
+        revision: "a".repeat(PREVIEW_OID_BYTES),
+    };
+    assert!(
+        service
+            .configure_wdio_fixture(identity.clone(), 1, "https://example.invalid/".to_owned())
+            .is_err()
+    );
+    assert!(
+        service
+            .configure_wdio_fixture(identity.clone(), 1, "http://example.invalid:41237/".to_owned())
+            .is_err()
+    );
+    assert!(
+        service
+            .configure_wdio_fixture(identity.clone(), 0, WDIO_FIXTURE_ENDPOINT.to_owned())
+            .is_err()
+    );
+    assert_eq!(
+        service.session(identity.clone()).expect("unavailable session"),
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session)
+    );
+    service
+        .configure_wdio_fixture(identity.clone(), 1, WDIO_FIXTURE_ENDPOINT.to_owned())
+        .expect("loopback fixture");
+    let outcome = service.session(identity.clone()).expect("fixture session");
+    let PreviewSessionOutcome::Session(session) = outcome else {
+        panic!("fixture session unavailable")
+    };
+    assert_eq!(session.identity, identity);
+    assert_eq!(session.generation, 1);
+    assert_eq!(session.phase, PreviewPhase::Running);
+    assert_eq!(session.connection, shared_types::preview::PreviewConnection::Connected);
+    assert_eq!(session.endpoint.as_deref(), Some(WDIO_FIXTURE_ENDPOINT));
+    assert_eq!(
+        service.bootstrap_url(&identity, 1).expect("fixture bootstrap"),
+        Some(WDIO_FIXTURE_ENDPOINT.to_owned())
+    );
+    assert_eq!(service.bootstrap_url(&identity, 2).expect("stale bootstrap"), None);
+}
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");

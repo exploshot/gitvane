@@ -63,6 +63,10 @@ const NORMAL_EXIT_CODE: i32 = 0;
 const FATAL_EXIT_CODE: i32 = 1;
 const E2E_PROFILE_ENV: &str = "GITVANE_E2E_PROFILE";
 const E2E_PROFILE_ENABLED: &str = "1";
+#[cfg(feature = "wdio-webdriver")]
+const E2E_PREVIEW_SESSION_ID_ENV: &str = "GITVANE_E2E_PREVIEW_SESSION_ID";
+#[cfg(feature = "wdio-webdriver")]
+const E2E_PREVIEW_ENDPOINT_ENV: &str = "GITVANE_E2E_PREVIEW_ENDPOINT";
 const E2E_MCP_QA_PROFILE: bool = cfg!(feature = "mcp-bridge");
 const E2E_PROFILE_SCRIPT: &str = ";window.__GITVANE_E2E_PROFILE__ = true;";
 const RELEASE_PROFILE_SCRIPT: &str = ";window.__GITVANE_E2E_PROFILE__ = false;";
@@ -471,11 +475,33 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
                 },
             )),
         };
-    app.manage(Arc::new(workspace_runtime::preview::PreviewService::with_launcher_and_clock(
+    let preview_service = workspace_runtime::preview::PreviewService::with_launcher_and_clock(
         Arc::clone(&sql_store),
         preview_launcher,
         Arc::new(workspace_runtime::preview::SystemPreviewClock),
-    )));
+    );
+    #[cfg(feature = "wdio-webdriver")]
+    let mut preview_service = preview_service;
+    #[cfg(feature = "wdio-webdriver")]
+    match (std::env::var(E2E_PREVIEW_SESSION_ID_ENV), std::env::var(E2E_PREVIEW_ENDPOINT_ENV)) {
+        (Ok(session_id), Ok(endpoint)) => {
+            match serde_json::from_str::<ngg::preview_commands::PreviewSessionKey>(&session_id) {
+                Ok(key) => {
+                    if let Err(error) = preview_service.configure_wdio_fixture(
+                        key.identity,
+                        key.generation,
+                        endpoint,
+                    ) {
+                        eprintln!("WDIO preview fixture is unavailable: {error}");
+                    }
+                }
+                Err(error) => eprintln!("WDIO preview fixture is unavailable: {error}"),
+            }
+        }
+        (Err(std::env::VarError::NotPresent), Err(std::env::VarError::NotPresent)) => {}
+        _ => eprintln!("WDIO preview fixture is unavailable"),
+    }
+    app.manage(Arc::new(preview_service));
     app.manage(ngg::preview_commands::PreviewWebviews::default());
     let tooling_service = ngg::agent_tooling_commands::initialize(Arc::clone(&sql_store));
     let mcp_host = Arc::new(ngg::agent_tooling_commands::initialize_mcp_host(

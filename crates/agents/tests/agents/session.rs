@@ -4795,6 +4795,8 @@ const LIVE_GUEST_SCRIPT: &str = include_str!("../../../../tools/benchmarks/micro
 const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
 const LIVE_MEMORY_STEP_BYTES: u64 = 16 * 1024 * 1024;
 const LIVE_MEMORY_OVERHEAD_ALLOWANCE_BYTES: u64 = 64 * 1024 * 1024;
+const LIVE_MEMORY_MIN_RESERVE_BYTES: u64 = 128 * 1024 * 1024;
+const LIVE_MEMORY_RESERVE_DIVISOR: u64 = 4;
 const LIVE_STDOUT_BYTES: usize = 512 * 1024;
 const LIVE_STDOUT_SEED: u8 = b'Z';
 const LIVE_READER_DELAY: Duration = Duration::from_millis(400);
@@ -5052,8 +5054,11 @@ async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() 
         .parse()
         .expect("finite memory limit");
     assert!(limit > LIVE_MEMORY_STEP_BYTES);
-    assert!(limit <= MEMORY_BYTES);
-    assert!(limit >= MEMORY_BYTES - LIVE_MEMORY_OVERHEAD_ALLOWANCE_BYTES);
+    assert!(limit <= MEMORY_BYTES - MEMORY_BYTES / LIVE_MEMORY_RESERVE_DIVISOR);
+    let minimum_guest_memory = MEMORY_BYTES - LIVE_MEMORY_OVERHEAD_ALLOWANCE_BYTES;
+    let minimum_reserve =
+        (minimum_guest_memory / LIVE_MEMORY_RESERVE_DIVISOR).max(LIVE_MEMORY_MIN_RESERVE_BYTES);
+    assert!(limit >= minimum_guest_memory - minimum_reserve);
     let result = result.expect("guest memory limit exit");
     assert_ne!(result.exit_code, 0);
     assert_eq!(recovery.expect("guest survived memory pressure").exit_code, 0);

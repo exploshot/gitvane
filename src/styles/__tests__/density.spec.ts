@@ -9,7 +9,14 @@ const TOKENS_PATH = 'src/styles/tokens.css'
 const SHELL_PATH = 'src/components/templates/GcAppShell.vue'
 const ROOT_SELECTOR = ':root'
 const COMPACT_SELECTOR = "[data-gc-density='compact']"
-const MINIMUM_SHELL_TOKEN_POPULATION = 10
+const REQUIRED_SHELL_TOKENS = new Set([
+  '--gc-shell-topbar-padding-x',
+  '--gc-shell-statusbar-padding-x',
+  '--gc-shell-rail-item-padding-y',
+  '--gc-shell-rail-bottom-padding',
+  '--gc-shell-tab-padding-x',
+  '--gc-shell-tab-member-padding-x',
+])
 const TOPBAR_HEIGHT = '--gc-shell-topbar-height'
 const NATIVE_INSET = '--gc-shell-native-controls-inset'
 const TOPBAR_PADDING = '--gc-shell-topbar-padding-x'
@@ -54,7 +61,8 @@ describe('shell density tokens', () => {
   it('shrinks compact shell spacing while retaining the native toolbar dimensions', () => {
     const { comfortable, overrides, compact } = densityTokens()
     const shellOverrides = [...overrides.keys()].filter((name) => name.startsWith('--gc-shell-'))
-    expect(shellOverrides.length).toBeGreaterThanOrEqual(MINIMUM_SHELL_TOKEN_POPULATION)
+    expect(shellOverrides.length).toBeGreaterThanOrEqual(REQUIRED_SHELL_TOKENS.size)
+    expect(shellOverrides).toEqual(expect.arrayContaining([...REQUIRED_SHELL_TOKENS]))
     for (const name of shellOverrides) {
       if (name === TOPBAR_PADDING) expect(pixels(compact, name)).toBe(pixels(comfortable, name))
       else expect(pixels(compact, name)).toBeLessThan(pixels(comfortable, name))

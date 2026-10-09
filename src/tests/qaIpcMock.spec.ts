@@ -144,6 +144,13 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     expect(await internals.invoke('open_repository')).toBeNull()
   })
 
+  it('returns a picked clone folder or typed cancel without opening a repository', async () => {
+    control.dialogPath = '/qa/clone-parent'
+    expect(await internals.invoke('pick_clone_destination')).toBe('/qa/clone-parent')
+    control.dialogPath = null
+    expect(await internals.invoke('pick_clone_destination')).toBeNull()
+  })
+
   it('models a private bounded worker channel and cumulative ACKs without retaining task input', async () => {
     control.reset()
     const received: unknown[] = []

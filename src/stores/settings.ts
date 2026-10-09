@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import { defaultReviewOrderRules } from '@/constants/reviewOrder'
-import { DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, SETTINGS_COPY, SETTINGS_TOAST_KEYS, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE } from '@/constants/settings'
+import { ACCENT_DOCUMENT_ATTRIBUTE, CONTENT_WIDTH_DOCUMENT_ATTRIBUTE, DEFAULT_UI_FONT_SIZE_PX, DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, MAX_UI_FONT_SIZE_PX, MIN_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_TOAST_KEYS, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
 import type { AppSettings, ApplicationIdentity, AppearanceTheme, BranchIntegrationDefault, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
 import { commands } from '@/types/generated/bindings'
 import { useToastStore } from '@/stores/toasts'
@@ -31,7 +31,7 @@ let systemThemeQuery: MediaQueryList | null = null
 function defaultSettings(): AppSettings {
   return {
     general: { restoreSessionOnLaunch: false },
-    appearance: { density: 'comfortable', theme: 'system' },
+    appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: DEFAULT_UI_FONT_SIZE_PX, contentWidth: 'fluid' },
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
     branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },
@@ -60,6 +60,18 @@ function applyTheme(theme: AppearanceTheme): void {
     : theme
 }
 
+function applyAppearance(appearance: AppSettings['appearance']): void {
+  applyDensity(appearance.density)
+  applyTheme(appearance.theme)
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  root.dataset[ACCENT_DOCUMENT_ATTRIBUTE] = appearance.accent
+  root.dataset[CONTENT_WIDTH_DOCUMENT_ATTRIBUTE] = appearance.contentWidth
+  const fontSizePx = appearance.fontSizePx ?? DEFAULT_UI_FONT_SIZE_PX
+  root.style.setProperty(UI_FONT_SIZE_TOKEN, `${fontSizePx}px`)
+  root.style.setProperty(UI_FONT_OFFSET_TOKEN, `${fontSizePx - DEFAULT_UI_FONT_SIZE_PX}px`)
+}
+
 export const useSettingsStore = defineStore('settings', {
   state: (): SettingsStoreState => ({
     settings: defaultSettings(),
@@ -84,6 +96,15 @@ export const useSettingsStore = defineStore('settings', {
     theme(state): AppearanceTheme {
       return state.settings.appearance.theme
     },
+    accent(state): AppSettings['appearance']['accent'] {
+      return state.settings.appearance.accent
+    },
+    fontSizePx(state): number {
+      return state.settings.appearance.fontSizePx ?? DEFAULT_UI_FONT_SIZE_PX
+    },
+    contentWidth(state): AppSettings['appearance']['contentWidth'] {
+      return state.settings.appearance.contentWidth
+    },
     restoreSessionOnLaunch(state): boolean {
       return state.settings.general.restoreSessionOnLaunch
     },
@@ -93,8 +114,7 @@ export const useSettingsStore = defineStore('settings', {
   },
   actions: {
     initializeAppearance(): void {
-      applyDensity(this.density)
-      applyTheme(this.theme)
+      applyAppearance(this.settings.appearance)
     },
     load(): Promise<boolean> {
       const inFlight = settingsLoads.get(this)
@@ -113,8 +133,7 @@ export const useSettingsStore = defineStore('settings', {
           this.loaded = true
           this.error = null
           toasts.remove(SETTINGS_TOAST_KEYS.load)
-          applyDensity(this.density)
-          applyTheme(this.theme)
+          applyAppearance(this.settings.appearance)
           return true
         } catch {
           this.error = SETTINGS_COPY.loadFailed
@@ -173,8 +192,7 @@ export const useSettingsStore = defineStore('settings', {
       const previous = this.settings
       const generation = ++this.persistGeneration
       this.settings = next
-      applyDensity(next.appearance.density)
-      applyTheme(next.appearance.theme)
+      applyAppearance(next.appearance)
       this.saving = true
       const toasts = useToastStore()
       try {
@@ -199,8 +217,7 @@ export const useSettingsStore = defineStore('settings', {
       this.error = message
       if (generation !== this.persistGeneration) return
       this.settings = previous
-      applyDensity(previous.appearance.density)
-      applyTheme(previous.appearance.theme)
+      applyAppearance(previous.appearance)
     },
     persist(mutate: (current: AppSettings) => AppSettings): Promise<boolean> {
       const queued = persistChain.then(() => this.writeSettings(mutate(this.settings)))
@@ -221,6 +238,16 @@ export const useSettingsStore = defineStore('settings', {
     },
     setTheme(theme: AppearanceTheme): Promise<boolean> {
       return this.persist((current) => ({ ...current, appearance: { ...current.appearance, theme } }))
+    },
+    setAccent(accent: AppSettings['appearance']['accent']): Promise<boolean> {
+      return this.persist(current => ({ ...current, appearance: { ...current.appearance, accent } }))
+    },
+    setFontSizePx(fontSizePx: number): Promise<boolean> {
+      if (!Number.isInteger(fontSizePx) || fontSizePx < MIN_UI_FONT_SIZE_PX || fontSizePx > MAX_UI_FONT_SIZE_PX) return Promise.resolve(false)
+      return this.persist(current => ({ ...current, appearance: { ...current.appearance, fontSizePx } }))
+    },
+    setContentWidth(contentWidth: AppSettings['appearance']['contentWidth']): Promise<boolean> {
+      return this.persist(current => ({ ...current, appearance: { ...current.appearance, contentWidth } }))
     },
     setRestoreSessionOnLaunch(restoreSessionOnLaunch: boolean): Promise<boolean> {
       return this.persist((current) => ({ ...current, general: { ...current.general, restoreSessionOnLaunch } }))

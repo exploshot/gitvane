@@ -57,6 +57,9 @@
 :root {
   --gc-settings-nav-width: 14rem;
   --gc-settings-content-width: 52rem;
+  --gc-content-max-width: none;
+  --gc-ui-font-size: var(--gc-size-13);
+  --gc-ui-font-offset: 0px;
   color-scheme: dark;
   --gc-bg: #0b0d12;
   --gc-panel: #12141b;
@@ -67,9 +70,14 @@
   --gc-tx: #e6e8ee;
   --gc-tx2: #98a1b1;
   --gc-tx3: #8b95a5;
-  --gc-ac: #7c6cf5;
-  --gc-ac2: #a394ff;
-  --gc-acbg: rgba(124,108,245,0.14);
+  --gc-palette-violet: #ad9cff;
+  --gc-palette-blue: #80b8ff;
+  --gc-palette-teal: #67d5bd;
+  --gc-palette-rose: #ffa3bc;
+  --gc-palette-amber: #ecc56d;
+  --gc-ac: var(--gc-palette-violet);
+  --gc-ac2: var(--gc-palette-violet);
+  --gc-acbg: rgba(173,156,255,0.08);
   --gc-green: #3fb950;
   --gc-red: #f85149;
   --gc-amber: #d6a032;
@@ -83,22 +91,22 @@
   --gc-scrollbar: #4a4f5d;
   --gc-scrollbar-hover: #606978;
   --gc-scrollbar-active: #98a1b1;
-  --gc-on-accent: #fff;
+  --gc-on-accent: #0b0d12;
   --gc-agent-feature: #6d4bd1;
   --gc-agent-reviewer: #2f7d55;
   --gc-agent-conflict: #b06a2e;
   --gc-running: rgba(214,160,50,0.12);
   --gc-passed: rgba(63,185,80,0.12);
   --gc-failed: rgba(248,81,73,0.12);
-  --gc-repo-card-border: rgba(124,108,245,0.45);
-  --gc-dispatch-border: rgba(124,108,245,0.3);
-  --gc-dispatch-button-border: rgba(124,108,245,0.5);
+  --gc-repo-card-border: color-mix(in srgb, var(--gc-ac) 45%, transparent);
+  --gc-dispatch-border: color-mix(in srgb, var(--gc-ac) 30%, transparent);
+  --gc-dispatch-button-border: color-mix(in srgb, var(--gc-ac) 50%, transparent);
   --gc-ref-green: rgba(63,185,80,0.14);
   --gc-ref-green-edge: rgba(63,185,80,0.3);
   --gc-ref-teal: rgba(45,212,191,0.16);
   --gc-ref-teal-edge: rgba(45,212,191,0.4);
-  --gc-ref-accent: rgba(124,108,245,0.16);
-  --gc-ref-accent-edge: rgba(124,108,245,0.35);
+  --gc-ref-accent: color-mix(in srgb, var(--gc-ac) 16%, transparent);
+  --gc-ref-accent-edge: color-mix(in srgb, var(--gc-ac) 35%, transparent);
   --gc-ref-blue: rgba(76,141,255,0.14);
   --gc-ref-blue-edge: rgba(76,141,255,0.35);
   --gc-ref-pink: rgba(244,114,182,0.14);
@@ -227,8 +235,8 @@
   --gc-size-392: 392px;
   --gc-font-sans: 'IBM Plex Sans', system-ui, sans-serif;
   --gc-font-mono: 'IBM Plex Mono', ui-monospace, monospace;
-  --gc-avatar-gradient: linear-gradient(135deg, #7c6cf5, #4c8dff);
-  --gc-repo-card-active: linear-gradient(180deg, rgba(124,108,245,0.08), var(--gc-panel));
+  --gc-avatar-gradient: linear-gradient(135deg, var(--gc-ac), var(--gc-blue));
+  --gc-repo-card-active: linear-gradient(180deg, var(--gc-acbg), var(--gc-panel));
   --gc-presence-ring: 0 0 0 2.5px var(--gc-rail);
   --gc-round: 50%;
   --gc-dimmed: .55;
@@ -270,10 +278,14 @@
   --gc-bd2: #e3e5ea;
   --gc-tx: #20232b;
   --gc-tx2: #555d6b;
-  --gc-tx3: #6b7381;
-  --gc-ac: #6554d9;
-  --gc-ac2: #5948c8;
-  --gc-acbg: rgba(101,84,217,0.12);
+  --gc-tx3: #515966;
+  --gc-palette-violet: #5942bd;
+  --gc-palette-blue: #1259ae;
+  --gc-palette-teal: #0b705c;
+  --gc-palette-rose: #aa355c;
+  --gc-palette-amber: #815000;
+  --gc-acbg: rgba(89,66,189,0.10);
+  --gc-on-accent: #ffffff;
   --gc-green: #218739;
   --gc-red: #c9362b;
   --gc-amber: #9c6900;
@@ -293,15 +305,10 @@
   --gc-running: rgba(156,105,0,0.12);
   --gc-passed: rgba(33,135,57,0.12);
   --gc-failed: rgba(201,54,43,0.1);
-  --gc-repo-card-border: rgba(101,84,217,0.4);
-  --gc-dispatch-border: rgba(101,84,217,0.28);
-  --gc-dispatch-button-border: rgba(101,84,217,0.45);
   --gc-ref-green: rgba(33,135,57,0.12);
   --gc-ref-green-edge: rgba(33,135,57,0.28);
   --gc-ref-teal: rgba(8,127,115,0.12);
   --gc-ref-teal-edge: rgba(8,127,115,0.3);
-  --gc-ref-accent: rgba(101,84,217,0.12);
-  --gc-ref-accent-edge: rgba(101,84,217,0.3);
   --gc-ref-blue: rgba(35,103,201,0.1);
   --gc-ref-blue-edge: rgba(35,103,201,0.3);
   --gc-ref-pink: rgba(193,62,131,0.1);
@@ -331,20 +338,32 @@
   color-scheme: dark;
 }
 
+:root[data-gc-accent='blue'] { --gc-ac: var(--gc-palette-blue); --gc-ac2: var(--gc-palette-blue); --gc-acbg: rgba(128,184,255,0.08); }
+:root[data-gc-accent='teal'] { --gc-ac: var(--gc-palette-teal); --gc-ac2: var(--gc-palette-teal); --gc-acbg: rgba(103,213,189,0.08); }
+:root[data-gc-accent='rose'] { --gc-ac: var(--gc-palette-rose); --gc-ac2: var(--gc-palette-rose); --gc-acbg: rgba(255,163,188,0.08); }
+:root[data-gc-accent='amber'] { --gc-ac: var(--gc-palette-amber); --gc-ac2: var(--gc-palette-amber); --gc-acbg: rgba(236,197,109,0.08); }
+:root[data-gc-theme='light'][data-gc-accent='blue'] { --gc-acbg: rgba(18,89,174,0.10); }
+:root[data-gc-theme='light'][data-gc-accent='teal'] { --gc-acbg: rgba(11,112,92,0.10); }
+:root[data-gc-theme='light'][data-gc-accent='rose'] { --gc-acbg: rgba(170,53,92,0.10); }
+:root[data-gc-theme='light'][data-gc-accent='amber'] { --gc-acbg: rgba(129,80,0,0.10); }
+:root[data-gc-content-width='readable'] { --gc-content-max-width: 42rem; }
+
 [data-gc-density='compact'] {
-  --gc-shell-topbar-gap: var(--gc-size-7);
   --gc-shell-topbar-padding-x: var(--gc-size-16);
-  --gc-shell-statusbar-height: var(--gc-size-20);
-  --gc-shell-statusbar-gap: var(--gc-size-7);
   --gc-shell-statusbar-padding-x: var(--gc-size-7);
-  --gc-shell-rail-gap: var(--gc-size-2);
   --gc-shell-rail-item-padding-y: var(--gc-size-4);
   --gc-shell-rail-bottom-padding: var(--gc-size-4);
-  --gc-shell-rail-bottom-gap: var(--gc-size-7);
-  --gc-shell-tab-gap: var(--gc-size-4);
   --gc-shell-tab-padding-x: var(--gc-size-8);
   --gc-shell-tab-member-padding-x: var(--gc-size-4);
-  --gc-shell-tab-close-inset: var(--gc-size-5);
+}
+
+[data-gc-density='spacious'] {
+  --gc-shell-topbar-padding-x: var(--gc-size-24);
+  --gc-shell-statusbar-padding-x: var(--gc-size-22);
+  --gc-shell-rail-item-padding-y: var(--gc-size-14);
+  --gc-shell-rail-bottom-padding: var(--gc-size-16);
+  --gc-shell-tab-padding-x: var(--gc-size-24);
+  --gc-shell-tab-member-padding-x: var(--gc-size-12);
 }
 
 html,
@@ -361,7 +380,7 @@ body {
   background: var(--gc-bg);
   color: var(--gc-tx);
   font-family: var(--gc-font-sans);
-  font-size: var(--gc-size-13);
+  font-size: var(--gc-ui-font-size);
   line-height: var(--gc-line-body);
   -webkit-font-smoothing: antialiased;
 }

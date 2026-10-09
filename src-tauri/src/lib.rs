@@ -363,6 +363,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::get_store_identity,
             ipc::get_application_identity,
             ipc::open_repository,
+            ipc::pick_clone_destination,
             ipc::canonicalize_repository_path,
             ipc::probe_repository_path,
             ipc::list_repository_grants,

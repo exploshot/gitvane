@@ -304,9 +304,9 @@ pub use branch_integration::{
 };
 
 pub use durable::{
-    AppSettings, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
-    BranchIntegrationDefault, BranchIntegrationSettings, GeneralSettings, StoreIdentity,
-    SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
+    AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
+    BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, GeneralSettings,
+    StoreIdentity, SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

@@ -43,6 +43,7 @@ use crate::repository_watch::{
 
 const APPLICATION_NAME: &str = "GitVane";
 const REPOSITORY_PICKER_TITLE: &str = "Open repository";
+const CLONE_DESTINATION_PICKER_TITLE: &str = "Choose clone parent folder";
 const REPOSITORY_PICKER_CHANNEL_CLOSED: &str = "the directory chooser closed without a result";
 const REPOSITORY_PICKER_REPLY_AFTER_CANCELLATION: &str =
     "repository picker reply arrived after command cancellation";
@@ -2123,10 +2124,10 @@ pub async fn open_repository(
     let path = if let Some(path) = fixture_path {
         Some(std::path::PathBuf::from(path))
     } else {
-        pick_repository_directory(&app).await?
+        pick_repository_directory(&app, REPOSITORY_PICKER_TITLE).await?
     };
     #[cfg(not(all(any(feature = "wdio-webdriver", feature = "mcp-bridge"), debug_assertions)))]
-    let path = pick_repository_directory(&app).await?;
+    let path = pick_repository_directory(&app, REPOSITORY_PICKER_TITLE).await?;
     let path = match path {
         Some(path) => path,
         None => return Ok(None),
@@ -2143,11 +2144,28 @@ pub async fn open_repository(
     Ok(Some(RepositoryEndpoint::Local { path: canonical }))
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn pick_clone_destination(app: tauri::AppHandle) -> Result<Option<String>, IpcError> {
+    let selection = pick_repository_directory(&app, CLONE_DESTINATION_PICKER_TITLE).await?;
+    clone_destination_from_selection(selection).await
+}
+
+pub async fn clone_destination_from_selection(
+    selection: Option<std::path::PathBuf>,
+) -> Result<Option<String>, IpcError> {
+    let Some(path) = selection else { return Ok(None) };
+    blocking_ipc(move || workspace_runtime::path_probe::canonicalize_picked_directory(&path))
+        .await
+        .map(Some)
+}
+
 async fn pick_repository_directory(
     app: &tauri::AppHandle,
+    title: &str,
 ) -> Result<Option<std::path::PathBuf>, IpcError> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    app.dialog().file().set_title(REPOSITORY_PICKER_TITLE).pick_folder(move |selection| {
+    app.dialog().file().set_title(title).pick_folder(move |selection| {
         if sender.send(selection).is_err() {
             eprintln!("{REPOSITORY_PICKER_REPLY_AFTER_CANCELLATION}");
         }

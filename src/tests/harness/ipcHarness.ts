@@ -313,6 +313,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getStoreIdentity: notFixtured('getStoreIdentity'),
   getApplicationIdentity: notFixtured('getApplicationIdentity'),
   openRepository: notFixtured('openRepository'),
+  pickCloneDestination: async () => ({ status: 'ok', data: null }),
   canonicalizeRepositoryPath: notFixtured('canonicalizeRepositoryPath'),
   probeRepositoryPath: notFixtured('probeRepositoryPath'),
   listRepositoryGrants: notFixtured('listRepositoryGrants'),

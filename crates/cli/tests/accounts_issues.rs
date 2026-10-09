@@ -297,7 +297,7 @@ fn oauth_callback_cli(directory: &std::path::Path, url: &str) -> std::process::O
 }
 
 #[test]
-fn borrowed_tracker_failure_keeps_typed_credential_exit() {
+fn borrowed_credential_failures_keep_typed_exit() {
     let error = shared_errors::Error::MissingCredential {
         host: "tracker.example".to_owned(),
         username: None,
@@ -305,6 +305,17 @@ fn borrowed_tracker_failure_keeps_typed_credential_exit() {
     let failure = gitvane_cli::Failure::from(&error);
     assert_eq!(failure.code(), "missing_credential");
     assert_eq!(failure.exit_code(), 7);
+
+    let mismatch = shared_errors::Error::ProviderAccountMismatch { provider: "gitlab".to_owned() };
+    let failure = gitvane_cli::Failure::from(&mismatch);
+    let reply = serde_json::to_value(gitvane_cli::Reply::failure(&failure)).unwrap();
+    assert_eq!(failure.code(), "provider_account_mismatch");
+    assert_eq!(failure.class(), shared_errors::ErrorClass::Credential);
+    assert_eq!(failure.exit_code(), gitvane_cli::reply::EXIT_CREDENTIAL);
+    assert!(failure.message().contains("different account than the linked connection"));
+    assert_eq!(reply["status"], "failure");
+    assert_eq!(reply["code"], "provider_account_mismatch");
+    assert_eq!(reply["class"], "credential");
 }
 
 #[test]

@@ -8,7 +8,7 @@ use providers::contract::identity::{
     RepositoryLocator,
 };
 use providers::gitlab::{GitlabAdapter, parse_changed_file};
-use providers::token_scope::{ACCOUNT_MISMATCH, TokenWriteAccess};
+use providers::token_scope::TokenWriteAccess;
 use providers::transport::diagnostics::CredentialSource;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::resource::{repository_noun, resource_noun};
@@ -366,11 +366,25 @@ async fn an_account_mismatch_names_the_linked_connection() {
 
     let error = adapter(transport).verify_account().await.unwrap_err();
 
-    let Error::Provider { detail, .. } = &error else {
-        panic!("expected a provider error, got {error:?}");
-    };
-    assert_eq!(detail, ACCOUNT_MISMATCH);
-    assert!(detail.contains("different account"));
+    assert!(matches!(error, Error::ProviderAccountMismatch { .. }), "{error:?}");
+    assert!(error.to_string().contains("different account"));
+    assert_eq!(error.class(), shared_errors::ErrorClass::Credential);
+
+    let github = providers::token_scope::account_mismatch(ProviderKind::GitHub);
+    assert!(matches!(github, Error::ProviderAccountMismatch { .. }));
+    assert_eq!(github.class(), shared_errors::ErrorClass::Credential);
+}
+
+#[tokio::test]
+async fn review_submission_account_mismatch_is_a_credential_error() {
+    let transport =
+        ScriptedTransport::new(vec![ok(json!({"id": OTHER_ACCOUNT_ID, "username": "someone"}))]);
+
+    let error = adapter(transport).authenticated_user().await.unwrap_err();
+
+    assert!(matches!(error, Error::ProviderAccountMismatch { .. }), "{error:?}");
+    assert!(error.to_string().contains("different account than the linked connection"));
+    assert_eq!(error.class(), shared_errors::ErrorClass::Credential);
 }
 
 #[test]

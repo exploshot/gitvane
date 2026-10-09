@@ -585,7 +585,7 @@ impl GitlabAdapter {
         let (value, server_unix_seconds) = self.client.get_with_server_date(&["user"]).await?;
         let account = AccountId::new(&wire::count(&value, "id")?.to_string())?;
         if &account != self.scope().account() {
-            return Err(wire::rejected("authenticated account"));
+            return Err(account_mismatch(self.scope().instance().kind()));
         }
         Ok(AuthenticatedUser { username: wire::text(&value, "username")?, server_unix_seconds })
     }

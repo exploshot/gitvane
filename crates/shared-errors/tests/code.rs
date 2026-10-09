@@ -6,7 +6,7 @@ use shared_errors::{
     PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 279;
+const EXPECTED_ERROR_CODE_COUNT: usize = 280;
 const EXPECTED_CLASS_COUNT: usize = 9;
 const PROVIDER_RESPONSE_CODE: &str = "provider_response";
 const HELPER_MISSING: &str = "missing";
@@ -45,6 +45,11 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Unavailable,
         ),
         (Error::Validation { reason: "bad".into() }, "validation", ErrorClass::InvalidInput),
+        (
+            Error::ProviderAccountMismatch { provider: "gitlab".into() },
+            "provider_account_mismatch",
+            ErrorClass::Credential,
+        ),
         (
             Error::ProviderResponse {
                 provider: "gitlab".into(),

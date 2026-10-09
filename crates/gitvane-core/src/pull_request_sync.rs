@@ -156,6 +156,7 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
             provider_failure(err, PROVIDER_RESPONSE_FAILURE_CODE, Some(*status_code))
         }
         Error::Provider { .. } => provider_failure(err, PROVIDER_FAILURE_CODE, None),
+        Error::ProviderAccountMismatch { .. } => provider_failure(err, err.code(), None),
         _ => unclassified_failure(err.code()),
     }
 }

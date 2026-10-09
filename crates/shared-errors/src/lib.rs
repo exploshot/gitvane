@@ -344,6 +344,11 @@ pub enum Error {
     #[error("provider '{provider}' request failed: {detail}")]
     Provider { provider: String, detail: String },
 
+    #[error(
+        "provider '{provider}': the token belongs to a different account than the linked connection"
+    )]
+    ProviderAccountMismatch { provider: String },
+
     #[error("provider '{provider}' returned HTTP {status_code}: {detail}")]
     ProviderResponse { provider: String, status_code: u16, detail: String },
 

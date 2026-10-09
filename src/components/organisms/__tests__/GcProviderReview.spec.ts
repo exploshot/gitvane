@@ -23,6 +23,7 @@ const commands = vi.hoisted(() => ({
   submitReviewDraft: vi.fn(),
   confirmReviewDraftSubmission: vi.fn(),
   reopenUnconfirmedReviewDraft: vi.fn(),
+  reconcileReviewDraftSubmission: vi.fn(),
   computeAnchorContextHash: vi.fn(),
   getProviderJobLog: vi.fn(),
   bridgeReviewBusComment: vi.fn(),
@@ -326,6 +327,37 @@ describe('GcProviderReview finish review guard (NGG-232 m8)', () => {
 })
 
 describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () => {
+  it('checks a partial submission and discards the stranded draft', async () => {
+    seedProviderRepository()
+    seedRecord({ draft: {
+      id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), state: 'unconfirmed', verdict: 'commented', body: 'summary', updatedAt: 0,
+      comments: [],
+    } })
+    commands.reconcileReviewDraftSubmission.mockResolvedValue({ status: 'ok', data: {
+      status: 'partial', posted: 1, expected: 2, detail: 'partial',
+    } })
+    commands.discardReviewDraft.mockResolvedValue({ status: 'ok', data: null })
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitLab', busy: false, submitting: false, receipt: null },
+    })
+
+    const banner = wrapper.get('[role="alert"]')
+    const check = banner.findAll('button').find(button => button.text() === draftCopy.reconcileSubmission)!
+    await check.trigger('click')
+    await vi.waitFor(() => expect(commands.reconcileReviewDraftSubmission).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(banner.text()).toContain(draftCopy.reconcilePartial(1, 2)))
+
+    const discard = banner.findAll('button').find(button => button.text() === draftCopy.discardReview)!
+    await discard.trigger('click')
+    const confirmation = wrapper.get('[role="alertdialog"]')
+    const confirm = confirmation.findAll('button').find(button => button.text() === draftCopy.discardReviewConfirm)!
+    await confirm.trigger('click')
+    await vi.waitFor(() => expect(commands.discardReviewDraft).toHaveBeenCalledWith('draft-1'))
+    await vi.waitFor(() => expect(useReviewDraftsStore().records['tab-1']?.draft).toBeNull())
+    wrapper.unmount()
+  })
+
   it('shows the unconfirmed banner and reopens the draft for editing', async () => {
     seedRecord({ draft: {
       id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,

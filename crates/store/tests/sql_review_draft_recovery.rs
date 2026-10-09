@@ -1,8 +1,9 @@
+use shared_errors::{AgentBusRejection, Error};
 use store::{CommitOid, ReviewDraftState};
 
 use crate::sql_support::{
     BASE_TIMESTAMP, provider_account, provider_repository, pull_request, repository, review_draft,
-    seeded_oid, worktree,
+    seeded_id, seeded_oid, worktree,
 };
 
 const APP_DATA_CHILD: &str = "gitvane";
@@ -55,7 +56,7 @@ async fn a_draft_found_submitting_at_store_open_is_swept_to_unconfirmed() {
 }
 
 #[tokio::test]
-async fn a_peer_open_leaves_a_submitting_draft_untouched() {
+async fn peer_recovery_targets_one_interrupted_draft_only_when_the_gui_owner_is_gone() {
     let directory = tempfile::TempDir::new().expect("temporary directory");
     let app_data_dir = directory.path().join(APP_DATA_CHILD);
     let head = seeded_oid(HEAD_SEED);
@@ -63,7 +64,10 @@ async fn a_peer_open_leaves_a_submitting_draft_untouched() {
     let sql_store = store::open_app_sql_store(&app_data_dir).expect("sql store opened");
     seed_chain_async(&sql_store, &head).await;
     let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let mut other = review_draft(&head, ReviewDraftState::Drafting);
+    other.id = seeded_id("f7");
     sql_store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
+    sql_store.save_review_draft(other.clone(), Vec::new()).await.expect("other draft written");
     sql_store
         .transition_review_draft_state(
             draft.id.clone(),
@@ -73,6 +77,15 @@ async fn a_peer_open_leaves_a_submitting_draft_untouched() {
         )
         .await
         .expect("drafting to submitting");
+    sql_store
+        .transition_review_draft_state(
+            other.id.clone(),
+            ReviewDraftState::Drafting,
+            ReviewDraftState::Submitting,
+            SUBMITTING_AT,
+        )
+        .await
+        .expect("other drafting to submitting");
 
     let peer = store::open_peer_sql_store(&app_data_dir).expect("peer store opened");
     let observed = peer
@@ -81,6 +94,24 @@ async fn a_peer_open_leaves_a_submitting_draft_untouched() {
         .expect("draft lookup")
         .expect("draft present for the peer");
     assert_eq!(observed.state, ReviewDraftState::Submitting);
+    let busy =
+        peer.recover_interrupted_review_draft_submission(draft.id.clone(), SUBMITTING_AT + 1).await;
+    assert!(matches!(busy, Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })));
+    sql_store.close().await.expect("owner store closed");
+    peer.recover_interrupted_review_draft_submission(draft.id.clone(), SUBMITTING_AT + 2)
+        .await
+        .expect("targeted recovery");
+    let recovered = peer
+        .find_review_draft(draft.id)
+        .await
+        .expect("recovered draft lookup")
+        .expect("recovered draft present");
+    assert_eq!(recovered.state, ReviewDraftState::Unconfirmed);
+    let untouched = peer
+        .find_review_draft(other.id)
+        .await
+        .expect("other draft lookup")
+        .expect("other draft present");
+    assert_eq!(untouched.state, ReviewDraftState::Submitting);
     peer.close().await.expect("peer closed");
-    sql_store.close().await.expect("store closed");
 }

@@ -1834,6 +1834,24 @@ impl SqlStore {
         .await
     }
 
+    pub async fn recover_interrupted_review_draft_submission(
+        &self,
+        id: RecordId,
+        recovered_at: i64,
+    ) -> Result<()> {
+        self.with_state(move |state| {
+            let _owner = acquire_gui_owner_lock(&state.path)?;
+            store::transition_review_draft_state(
+                state.connection()?,
+                &id,
+                ReviewDraftState::Submitting,
+                ReviewDraftState::Unconfirmed,
+                recovered_at,
+            )
+        })
+        .await
+    }
+
     pub async fn begin_review_draft_submission(
         &self,
         id: RecordId,

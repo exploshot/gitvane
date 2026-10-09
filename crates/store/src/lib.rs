@@ -17,6 +17,7 @@ mod authorized_repository;
 mod cache_compaction;
 mod cache_retention;
 mod cache_roles;
+mod ci_insights;
 mod commit_graph;
 mod commit_nodes;
 mod db;
@@ -94,6 +95,7 @@ pub use cache_roles::{
     CacheInstance, CacheRole, cache_aggregate_logical_budget_bytes, open_cache_store,
     open_cache_store_report, open_gui_cache_store, open_gui_cache_store_report,
 };
+pub use ci_insights::{get_ci_check_attempts, merge_ci_check_attempts};
 pub use commit_graph::{
     GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES, get_commit_graph, put_commit_graph,
 };
@@ -119,7 +121,7 @@ pub use redb_sqlite_migration::{
 pub use schema::{
     APP_SETTINGS_CURRENT_KEY, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE,
     CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE, CACHE_TOTAL_BYTES_TABLE,
-    COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE, SCHEMA_VERSION,
+    COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, CI_INSIGHTS_CACHE_TABLE, META_TABLE, SCHEMA_VERSION,
     SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT, WORKSPACE_SESSION_TABLE,
     WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key, durable_table_registry,
     worktree_view_state_key,

@@ -10,6 +10,8 @@ mod authorized_repository;
 mod cache_budget;
 #[path = "../cache_roles.rs"]
 mod cache_roles;
+#[path = "../ci_insights_cache.rs"]
+mod ci_insights_cache;
 #[path = "../commit_graph_cache.rs"]
 mod commit_graph_cache;
 #[path = "../commit_index.rs"]

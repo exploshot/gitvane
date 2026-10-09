@@ -12,6 +12,7 @@ use providers::contract::dto as domain;
 use providers::oauth::secret::OAuthCredentialStore;
 use providers::transport::HttpTransport;
 use shared_errors::Error;
+use shared_types::CiInsights;
 use shared_types::provider::*;
 use shared_types::{MappedProviderRepository, ResolveRemoteBranchReviewRequest};
 use tauri::{AppHandle, Emitter, State};
@@ -375,6 +376,18 @@ pub async fn get_provider_review(
     number: u64,
 ) -> Result<ProviderReviewDetail, IpcError> {
     core::get_provider_review_impl(&**state, repository, number).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_ci_insights(
+    state: State<'_, Arc<ProviderService>>,
+    cache: State<'_, Arc<store::StoreHandle>>,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<CiInsights, IpcError> {
+    Ok(gitvane_core::ci_insights::collect(&**state, cache.inner().as_ref(), repository, number)
+        .await)
 }
 
 #[tauri::command]

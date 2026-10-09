@@ -486,6 +486,22 @@ impl Adapter {
         })
     }
 
+    pub async fn change_request_commit_oids(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> Result<providers::transport::pagination::Page<String>, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                adapter.change_request_commit_oids(repository, number, cursor).await
+            }
+            Self::GitLab(adapter) => {
+                adapter.change_request_commit_oids(repository, number, cursor).await
+            }
+        }
+    }
+
     pub async fn approvals(
         &self,
         repository: &identity::RepositoryIdentity,
@@ -535,7 +551,7 @@ fn gitlab_unsupported() -> Error {
     .with_dispatch_phase(shared_errors::DispatchPhase::PreSend)
 }
 
-fn source_repository(
+pub(crate) fn source_repository(
     scope: &identity::AccountScope,
     repository: &identity::RepositoryIdentity,
     request: &domain::ChangeRequest,

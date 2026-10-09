@@ -6,6 +6,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
+import GcCiInsights from '@/components/organisms/GcCiInsights.vue'
 import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
 import { groupProviderComments, toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -142,6 +143,13 @@ function closeReviewComposer(): void {
 function stepFile(delta: number): void { diffViewer.value?.stepFile(delta) }
 defineExpose({ showSection, focusReview, stepFile })
 const checks = computed(() => [...props.detail.checks.items, ...props.detail.statuses.items])
+const ciRepository = computed(() => {
+  const context = reviews.records[props.id]?.context
+  return context === undefined ? null : {
+    connectionId: context.connectionId, remoteId: context.remoteId,
+    fullPath: context.fullPath, webUrl: '', canWrite: false,
+  }
+})
 function canOpenJobLog(check: ProviderCheck, index: number): boolean {
   return index < props.detail.checks.items.length && (check.conclusion !== null
     || (PROVIDER_TERMINAL_CHECK_STATUSES as readonly string[]).includes(check.status))
@@ -225,6 +233,7 @@ function updateAction(event: Event): void {
       <p v-if="!detail.comments.items.length" class="review-empty">{{ copy.noComments }}</p>
     </div>
     <div v-else class="review-checks">
+      <GcCiInsights :repository="ciRepository" :number="detail.request.number" :repo-path="linkedRepositoryPath ?? null" />
       <article v-for="(check, index) in checks" :key="`${check.id}:${index}`">
         <strong>{{ check.name }}</strong><span>{{ check.conclusion ?? check.status }}</span>
         <span v-if="check.headOid !== detail.request.headOid">{{ copy.outdated }}</span>

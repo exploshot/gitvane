@@ -82,6 +82,7 @@ pub mod local_review;
 pub mod local_review_threads;
 pub mod recent_repositories;
 pub mod repository_unavailable;
+pub mod repository_insights;
 pub mod review_marks;
 
 pub use endpoint::{RepositoryEndpoint, parse_repository_endpoint, repository_endpoint_uri};
@@ -112,6 +113,10 @@ pub mod identity;
 
 pub use identity::{RepositoryIdentity, RepositoryIdentityError};
 pub use repository_unavailable::RepositoryUnavailableReason;
+pub use repository_insights::{
+    CiCheckAttempt, CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport,
+    CiInsightsUnavailableReason, CiSlowJob,
+};
 
 pub mod pr_query;
 pub mod provider;

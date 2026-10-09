@@ -1828,6 +1828,87 @@ fn provider_checks_reject_stale_heads_and_preserve_native_states() {
 }
 
 #[tokio::test]
+async fn github_check_runs_request_all_reruns() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(json!({"total_count":2,"check_runs":[
+            {"id":1,"name":"build","head_sha":HEAD,"status":"completed","conclusion":"failure"},
+            {"id":2,"name":"build","head_sha":HEAD,"status":"completed","conclusion":"success"}
+        ]})),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let page =
+        adapter.check_run_attempts(&identity(&scope), HEAD, PageCursor::First).await.unwrap();
+    assert_eq!(page.items.len(), 2);
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[1].url().query_pairs().any(|(name, value)| name == "filter" && value == "all")
+    );
+}
+
+#[tokio::test]
+async fn gitlab_jobs_request_retried_attempts() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![response(json!([
+        {"id":1,"name":"build","status":"failed","commit":{"id":HEAD},
+         "started_at":"2026-10-08T10:00:00Z","finished_at":"2026-10-08T10:01:00Z"},
+        {"id":2,"name":"build","status":"success","commit":{"id":HEAD},
+         "started_at":"2026-10-08T10:02:00Z","finished_at":"2026-10-08T10:03:00Z"}
+    ]))]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let page = adapter.job_attempts(&identity(&scope), 7, HEAD, PageCursor::First).await.unwrap();
+    assert_eq!(page.items.len(), 2);
+    transport.assert_exhausted(1);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(
+        requests[0]
+            .url()
+            .query_pairs()
+            .any(|(name, value)| name == "include_retried" && value == "true")
+    );
+}
+
+#[tokio::test]
+async fn change_request_commit_history_is_validated_for_both_providers() {
+    let github_scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let github_transport = ScriptedTransport::new(vec![
+        response(github_repository(github_scope.instance())),
+        response(json!([{"sha":BASE},{"sha":HEAD}])),
+    ]);
+    let github =
+        GithubAdapter::new(client(github_scope.clone(), github_transport.clone())).unwrap();
+    let github_history = github
+        .change_request_commit_oids(&identity(&github_scope), 7, PageCursor::First)
+        .await
+        .unwrap();
+    assert_eq!(github_history.items.len(), 2);
+    assert_eq!(github_history.items, vec![BASE.to_owned(), HEAD.to_owned()]);
+    github_transport.assert_exhausted(2);
+    let github_requests = github_transport.requests.lock().unwrap();
+    assert_eq!(github_requests.len(), 2);
+    assert_eq!(github_requests[1].url().path(), "/repos/group/project/pulls/7/commits");
+
+    let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let gitlab_transport = ScriptedTransport::new(vec![response(json!([{"id":BASE},{"id":HEAD}]))]);
+    let gitlab =
+        GitlabAdapter::new(client(gitlab_scope.clone(), gitlab_transport.clone())).unwrap();
+    let gitlab_history = gitlab
+        .change_request_commit_oids(&identity(&gitlab_scope), 7, PageCursor::First)
+        .await
+        .unwrap();
+    assert_eq!(gitlab_history.items.len(), 2);
+    assert_eq!(gitlab_history.items, vec![BASE.to_owned(), HEAD.to_owned()]);
+    gitlab_transport.assert_exhausted(1);
+    let gitlab_requests = gitlab_transport.requests.lock().unwrap();
+    assert_eq!(gitlab_requests.len(), 1);
+    assert_eq!(gitlab_requests[0].url().path(), "/api/v4/projects/42/merge_requests/7/commits");
+}
+
+#[tokio::test]
 async fn gitlab_pipeline_history_keeps_current_head_across_pages() {
     let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
     let next =

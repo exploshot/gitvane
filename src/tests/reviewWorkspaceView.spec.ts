@@ -48,6 +48,11 @@ const commands = vi.hoisted(() => ({
   listReviewMarks: vi.fn(),
   setReviewMark: vi.fn(),
   clearReviewMark: vi.fn(),
+  resolvePreviewIdentity: vi.fn(),
+  getPreviewConfiguration: vi.fn(),
+  getPreviewSession: vi.fn(),
+  startPreview: vi.fn(),
+  stopPreview: vi.fn(),
 }))
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() }, isTauri: () => false }))
 enableAutoUnmount(afterEach)
@@ -174,6 +179,7 @@ beforeEach(() => {
   commands.getReviewPrecomputeProgress.mockResolvedValue({ status: 'ok', data: null })
   commands.getReviewNodeExpansions.mockResolvedValue({ status: 'ok', data: [] })
   commands.listReviewMarks.mockResolvedValue({ status: 'ok', data: { current: [], olderHead: [] } })
+  commands.resolvePreviewIdentity.mockResolvedValue({ status: 'ok', data: { kind: 'unavailable', value: 'configuration' } })
 })
 
 function mountWorkspace() {
@@ -203,6 +209,29 @@ async function mountConstellationWorkspace() {
 }
 
 describe('GcReviewWorkspaceView', () => {
+  it('opens preview explicitly without starting execution or changing file selection', async () => {
+    const id = openReviewWorkspace()
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { attachTo: document.body, global: { plugins: [pinia] } })
+    await flushPromises()
+    const record = useReviewTabsStore().records[id]
+    if (record === undefined) throw new Error('Review fixture did not load')
+    record.selectedPath = 'src/request.ts'
+    const trigger = wrapper.get('[data-ui="preview.action"]')
+    const button = trigger.element as HTMLButtonElement
+    button.focus()
+    await trigger.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="preview.panel"]').exists()).toBe(true)
+    expect(record.selectedPath).toBe('src/request.ts')
+    expect(commands.startPreview).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="preview.panel"] button[aria-label="Close preview"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="preview.panel"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(trigger.element)
+  })
+
   it('reconciles pending drafts when the provider head moves and shows orphaned locations', async () => {
     const initial = review()
     initial.request.baseOid = baseOid

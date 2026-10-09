@@ -525,7 +525,25 @@ pub fn validate_worker_mount(
     Ok(())
 }
 
-fn connect_worker_stream(
+pub fn validate_preview_snapshot_mount(directory: &std::fs::File, snapshot: &Path) -> Result<()> {
+    let held = directory
+        .metadata()
+        .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    let current = std::fs::symlink_metadata(snapshot)
+        .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    if !held.is_dir()
+        || !current.is_dir()
+        || current.file_type().is_symlink()
+        || held.dev() != current.dev()
+        || held.ino() != current.ino()
+    {
+        return Err(refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+    }
+    scan_held_tree(directory, held.dev(), MicroVmStage::Mount)?;
+    Ok(())
+}
+
+pub(crate) fn connect_worker_stream(
     backend: &BackendHandle,
     id: &MicroVmSessionId,
 ) -> Result<Box<dyn VmStream>> {
@@ -641,6 +659,34 @@ pub struct SessionArtifacts {
 }
 
 impl SessionArtifacts {
+    pub(crate) fn preview_base_image(&self) -> BaseImage {
+        BaseImage::new(self.base_disk.clone(), self.base_disk_sha256)
+    }
+
+    pub(crate) fn preview_artifacts(&self, scratch_disk: PathBuf) -> GuestArtifacts {
+        GuestArtifacts {
+            kernel: self.kernel.clone(),
+            kernel_sha256: self.kernel_sha256,
+            base_disk: self.base_disk.clone(),
+            base_disk_sha256: self.base_disk_sha256,
+            scratch_disk,
+        }
+    }
+
+    pub(crate) fn image_digest(&self) -> [u8; SHA256_BYTES] {
+        self.base_disk_sha256
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn sidecar_directory(&self) -> Option<&Path> {
+        self.sidecar_directory.as_deref()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn runtime_directory(&self) -> &Path {
+        &self.runtime_directory
+    }
+
     pub fn new(
         manifest: PathBuf,
         kernel: PathBuf,

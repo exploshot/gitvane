@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcStackReviewNavigation from '@/components/molecules/GcStackReviewNavigation.vue'
@@ -12,6 +12,7 @@ import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcReviewShortcutSheet from '@/components/organisms/GcReviewShortcutSheet.vue'
+import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { isReviewKeyboardTargetEditable, useReviewKeyboard } from '@/composables/useReviewKeyboard'
 import { reviewComposerOpen } from '@/composables/useReviewLineComments'
 import { useProvidersStore } from '@/stores/providers'
@@ -32,6 +33,7 @@ import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { BACKGROUND_TASK_PERCENT } from '@/constants/backgroundTasks'
+import { PREVIEW_PANEL_DEFAULT_WIDTH_PX } from '@/constants/preview'
 import { reviewProgressFraction, reviewProgressTaskDetail, REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
@@ -66,6 +68,10 @@ const shortcutSheetOpen = ref(false)
 const constellation = ref<InstanceType<typeof GcReviewConstellation> | null>(null)
 const providerReview = ref<InstanceType<typeof GcProviderReview> | null>(null)
 const detailPane = ref<InstanceType<typeof GcReviewDetailPane> | null>(null)
+const previewPane = ref<InstanceType<typeof GcPreviewPanel> | null>(null)
+const previewOpen = ref(false)
+const previewWidth = ref(PREVIEW_PANEL_DEFAULT_WIDTH_PX)
+const previewReturnFocus = ref<HTMLElement | null>(null)
 const showAnalysis = computed(() => analysis.active.analysis !== null)
 const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
 const providerTab = computed(() => tab.value?.reviewSource === 'provider' ? tab.value : null)
@@ -131,6 +137,16 @@ const expansionKeysByStackId = computed(() => {
   return keysByStackId
 })
 function back(): void { shell.navigate({ view: 'pullRequests', surface: shell.repositorySurface }) }
+function togglePreview(): void {
+  if (previewOpen.value) { closePreview(); return }
+  previewReturnFocus.value = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  previewOpen.value = true
+  void nextTick(() => previewPane.value?.focus())
+}
+function closePreview(): void {
+  previewOpen.value = false
+  void nextTick(() => previewReturnFocus.value?.isConnected && previewReturnFocus.value.focus({ preventScroll: true }))
+}
 function load(): void {
   if (providerTab.value) void reviews.load(providerTab.value.id)
   else if (localTab.value) void localPullRequests.loadReview(localTab.value.id)
@@ -400,6 +416,7 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
 watch(() => localTab.value?.id, () => {
   if (localTab.value && localReview.value?.record === null && !localReview.value.loading) load()
 }, { immediate: true })
+watch(() => tab.value?.id, () => { previewOpen.value = false })
 watch(() => providerTab.value?.id, (id) => {
   if (id !== undefined && drafts.records[id]?.syncState === 'unavailable') void drafts.refreshRepository(id)
 }, { immediate: true })
@@ -521,6 +538,7 @@ watch(mode, (next) => {
           @analyze="analyze"
           @link-repository="linkRepository"
           @recover="recover"
+          @preview="togglePreview"
           @update:mode="setMode"
         />
         <p v-if="drafts.anchorErrors[providerTab.id]" role="alert" data-ui="review-draft.anchor-error">{{ drafts.anchorErrors[providerTab.id] }}</p>
@@ -532,7 +550,7 @@ watch(mode, (next) => {
         </p>
         <div
           class="review-workspace-main"
-          :style="{ gridTemplateColumns: mainGrid }"
+          :style="{ gridTemplateColumns: mainGrid, paddingRight: previewOpen ? `${previewWidth}px` : undefined }"
         >
           <GcProviderReview
             ref="providerReview"
@@ -678,6 +696,17 @@ watch(mode, (next) => {
             @request-ordinal="requestStack"
             @select-stack="selectStack"
           />
+          <GcPreviewPanel
+            v-if="previewOpen"
+            ref="previewPane"
+            :tab-id="providerTab.id"
+            :repository-path="drafts.records[providerTab.id]?.repoPath ?? null"
+            :pull-request-id="drafts.records[providerTab.id]?.pullRequestId ?? null"
+            :revision="record.detail.request.headOid"
+            :width="previewWidth"
+            @close="closePreview"
+            @resize="previewWidth = $event"
+          />
         </div>
       </template>
       </template>
@@ -697,7 +726,7 @@ watch(mode, (next) => {
 .review-workspace { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .page-heading { position: absolute; width: var(--gc-size-1); height: var(--gc-size-1); overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .review-content { min-height: 0; overflow: hidden; display: flex; flex: 1; flex-direction: column; gap: var(--gc-island-gap); }
-.review-workspace-main { display: grid; min-width: 0; min-height: 0; flex: 1; gap: var(--gc-island-gap); overflow: hidden; }
+.review-workspace-main { position: relative; display: grid; min-width: 0; min-height: 0; flex: 1; gap: var(--gc-island-gap); overflow: hidden; }
 .recovery { padding: var(--gc-size-16); }
-@media (max-width: 900px) { .review-workspace-main { grid-template-columns: minmax(0, 1fr) !important; overflow: auto; } }
+@media (max-width: 900px) { .review-workspace-main { grid-template-columns: minmax(0, 1fr) !important; overflow: auto; padding-right: 0 !important; } }
 </style>

@@ -14,6 +14,7 @@ import { REVIEW_ANALYSIS_COPY, REVIEW_RECOVERY_COPY } from '@/constants/reviewAn
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import { LOCAL_PULL_REQUEST_COPY, shortLocalOid } from '@/constants/localPullRequests'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
+import { PREVIEW_COPY } from '@/constants/preview'
 import type { LocalPullRequestRecord, ProviderReviewDetail } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -46,7 +47,7 @@ const props = withDefaults(defineProps<{
   recovering: false,
   canRecover: false,
 })
-const emit = defineEmits<{ refresh: []; analyze: []; recover: []; linkRepository: []; 'update:mode': [mode: ReviewMode] }>()
+const emit = defineEmits<{ refresh: []; analyze: []; recover: []; preview: []; linkRepository: []; 'update:mode': [mode: ReviewMode] }>()
 
 const issueRepository = inject(REVIEW_ISSUE_REPOSITORY_CONTEXT, null)
 const title = computed(() => props.localRecord?.title ?? props.detail?.request.title ?? '')
@@ -68,6 +69,7 @@ const selectedIssueRepository = computed({
       </h2>
       <div class="review-header-actions">
         <GcReviewModeTabs v-if="detail" :mode="mode" :plan-ready="planReady" :working="working" @update:mode="emit('update:mode', $event)" />
+        <GcButton v-if="detail" data-ui="preview.action" @click="emit('preview')">{{ PREVIEW_COPY.action }}</GcButton>
         <GcMenuButton :label="REVIEW_DIFF_COPY.actions" :disabled="busy || submitting" trigger-class="rounded-gc-4 border border-bd p-gc-6 text-tx3 hover:bg-elev hover:text-tx">
           <GcIcon name="moreHorizontal" />
           <template #panel>

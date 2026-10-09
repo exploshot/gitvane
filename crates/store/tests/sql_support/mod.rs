@@ -22,11 +22,15 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 93;
+pub const EMBEDDED_MIGRATION_COUNT: usize = 97;
 const CONTIGUOUS_MIGRATION_COUNT: usize = 89;
 const PROCESS_IDENTITY_MIGRATION_VERSION: &str = "00000000000091";
 const RETENTION_SWEEP_STATUS_MIGRATION_VERSION: &str = "00000000000092";
 const BUS_MAILBOX_REVISION_MIGRATION_VERSION: &str = "00000000000093";
+const PREVIEW_MIGRATION_VERSION: &str = "00000000000095";
+const PREVIEW_SCOPE_RECOVERY_MIGRATION_VERSION: &str = "00000000000096";
+const PREVIEW_SNAPSHOT_MIGRATION_VERSION: &str = "00000000000097";
+const PREVIEW_VM_OWNERSHIP_MIGRATION_VERSION: &str = "00000000000098";
 const REVIEW_DRAFT_SUBMISSION_STARTED_MIGRATION_VERSION: &str = "00000000000094";
 
 pub fn expected_migration_versions() -> Vec<String> {
@@ -36,6 +40,10 @@ pub fn expected_migration_versions() -> Vec<String> {
     versions.push(RETENTION_SWEEP_STATUS_MIGRATION_VERSION.to_owned());
     versions.push(BUS_MAILBOX_REVISION_MIGRATION_VERSION.to_owned());
     versions.push(REVIEW_DRAFT_SUBMISSION_STARTED_MIGRATION_VERSION.to_owned());
+    versions.push(PREVIEW_MIGRATION_VERSION.to_owned());
+    versions.push(PREVIEW_SCOPE_RECOVERY_MIGRATION_VERSION.to_owned());
+    versions.push(PREVIEW_SNAPSHOT_MIGRATION_VERSION.to_owned());
+    versions.push(PREVIEW_VM_OWNERSHIP_MIGRATION_VERSION.to_owned());
     versions
 }
 pub const WORKTREE_ID_SEED: &str = "b2";

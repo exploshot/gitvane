@@ -231,6 +231,8 @@ pub enum RawOutputUpdate {
 
 pub struct GuestTask {
     launch: WorkerProcessLaunch,
+    max_processes: u16,
+    preview: bool,
 }
 
 pub struct ContainedVmLaunch {
@@ -264,7 +266,30 @@ pub type ContainedFuture<'a, T> =
 impl GuestTask {
     pub fn new(launch: WorkerProcessLaunch) -> WorkerResult<Self> {
         launch.limits.validate()?;
-        Ok(Self { launch })
+        Ok(Self {
+            launch,
+            max_processes: crate::microvm::task_protocol::DEFAULT_PROCESS_CAP,
+            preview: false,
+        })
+    }
+
+    pub fn with_process_cap(mut self, max_processes: u16) -> shared_errors::Result<Self> {
+        crate::microvm::task_protocol::validate_process_cap(max_processes)?;
+        self.max_processes = max_processes;
+        Ok(self)
+    }
+
+    pub fn max_processes(&self) -> u16 {
+        self.max_processes
+    }
+
+    pub fn for_preview(mut self) -> Self {
+        self.preview = true;
+        self
+    }
+
+    pub fn is_preview(&self) -> bool {
+        self.preview
     }
 
     pub fn profile(&self) -> &WorkerProcessProfile {

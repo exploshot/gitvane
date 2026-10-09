@@ -1,0 +1,200 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
+import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, PREVIEW_RESIZE_STEP_PX, PREVIEW_VIEWPORT_THROTTLE_MS } from '@/constants/preview'
+
+const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn() }))
+const browser = vi.hoisted(() => ({
+  openPreviewWebview: vi.fn().mockResolvedValue(undefined),
+  setPreviewViewport: vi.fn().mockResolvedValue(undefined),
+  navigatePreview: vi.fn().mockResolvedValue(undefined),
+  closePreviewWebview: vi.fn().mockResolvedValue(undefined),
+}))
+vi.mock('@/stores/preview', () => ({ usePreviewStore: () => preview }))
+vi.mock('@/api/preview', () => browser)
+
+const OID_LENGTH = 40
+const REVISION = 'a'.repeat(OID_LENGTH)
+const props = { tabId: 'review', repositoryPath: '/repo', pullRequestId: 'pull:1', revision: REVISION, width: PREVIEW_PANEL_DEFAULT_WIDTH_PX }
+enableAutoUnmount(afterEach)
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  preview.records = {}
+})
+
+function runningSession(revision = REVISION): void {
+  preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
+    staleRevision: null, unavailable: null, error: null, loading: false, starting: false, stopping: false,
+    session: { identity: { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+      pullRequestId: 'pull:1', revision }, generation: 2, phase: 'running', connection: 'connected',
+    endpoint: 'http://127.0.0.1:45678', logs: [], droppedLogBytes: 0 } }
+}
+
+function measuredSurface(): void {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    left: 50, top: 100, width: 500, height: 300, right: 550, bottom: 400,
+  } as DOMRect)
+}
+
+describe('GcPreviewPanel', () => {
+  it('keeps transient preparation progress out of the panel', () => {
+    preview.records.review = { loading: true, session: null, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe('')
+  })
+
+  it('shows a typed unavailable state and keeps execution behind the Start action', async () => {
+    preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null, session: null,
+      staleRevision: null, unavailable: 'repository', error: null, loading: false, starting: false, stopping: false }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.unavailableReason('repository'))
+    expect(preview.start).not.toHaveBeenCalled()
+    expect(wrapper.find('iframe').exists()).toBe(false)
+    await wrapper.get('[role="separator"]').trigger('keydown', { key: 'ArrowLeft' })
+    expect(wrapper.emitted('resize')?.[0]).toEqual([PREVIEW_PANEL_DEFAULT_WIDTH_PX + PREVIEW_RESIZE_STEP_PX])
+  })
+
+  it('disables browser execution when the configuration does not support it', () => {
+    preview.records.review = { key: 'review', revision: REVISION, identity: null, session: null,
+      staleRevision: null, unavailable: null, error: null, loading: false, starting: false, stopping: false,
+      settings: { localAuthorization: { proposalSha256: 'digest' }, proposal: { capabilities: { browser: false }, image: 'image', toolchain: 'toolchain', projectRoot: '.' } } }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.unsupported)
+    expect(wrapper.get('[data-ui="preview.start"]').attributes('disabled')).toBeDefined()
+    expect(preview.start).not.toHaveBeenCalled()
+  })
+
+  it('shows the exact stale revision and bounded logs', () => {
+    const oldRevision = 'b'.repeat(OID_LENGTH)
+    preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
+      staleRevision: oldRevision, unavailable: null, error: null, loading: false, starting: false, stopping: false,
+      session: { identity: { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1', pullRequestId: 'pull:1', revision: oldRevision },
+        generation: 1, phase: 'stopped', failure: null, logs: Array(PREVIEW_LOG_CHAR_LIMIT + 5).fill(65), droppedLogBytes: 5 } }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.text()).toContain(oldRevision)
+    expect(wrapper.text()).toContain(PREVIEW_COPY.stale)
+    expect(wrapper.get('pre').text()).toHaveLength(PREVIEW_LOG_CHAR_LIMIT)
+  })
+
+  it('restores control to the workspace when Close is chosen', async () => {
+    const wrapper = mount(GcPreviewPanel, { props })
+    await wrapper.get('button[aria-label="Close preview"]').trigger('click')
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('shows the forwarded endpoint while the embedded browser is unavailable', async () => {
+    preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
+      staleRevision: null, unavailable: null, error: null, loading: false, starting: false, stopping: false,
+      session: { identity: { revision: REVISION }, generation: 2, phase: 'running', connection: 'connected',
+        endpoint: 'http://127.0.0.1:45678', logs: [], droppedLogBytes: 0 } }
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect((wrapper.get('input[readonly]').element as HTMLInputElement).value).toBe('http://127.0.0.1:45678')
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.browserUnavailable)
+  })
+
+  it('hides a forwarded endpoint after the review revision changes', () => {
+    preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
+      staleRevision: null, unavailable: null, error: null, loading: false, starting: false, stopping: false,
+      session: { identity: { revision: 'b'.repeat(OID_LENGTH) }, generation: 2, phase: 'running',
+        connection: 'connected', endpoint: 'http://127.0.0.1:45678', logs: [], droppedLogBytes: 0 } }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect((wrapper.get('input[readonly]').element as HTMLInputElement).value).toBe(PREVIEW_COPY.browserUnavailable)
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.endpointUnavailable)
+  })
+
+  it('opens the child at measured panel bounds and wires browser navigation', async () => {
+    runningSession()
+    measuredSurface()
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(browser.setPreviewViewport).toHaveBeenCalledWith(expect.any(String),
+      { x: 50, y: 100, width: 500, height: 300 })
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(1)
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.back}"]`).trigger('click')
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.forward}"]`).trigger('click')
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).trigger('click')
+    expect(browser.navigatePreview.mock.calls.map(call => call[1])).toEqual(['back', 'forward', 'reload'])
+    wrapper.unmount()
+    expect(browser.closePreviewWebview).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes the child before returning focus to the workspace', async () => {
+    runningSession()
+    measuredSurface()
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    let finishClose: (() => void) | undefined
+    browser.closePreviewWebview.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      finishClose = () => resolve()
+    }))
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
+    expect(browser.closePreviewWebview).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(finishClose).toBeDefined()
+    finishClose?.()
+    await flushPromises()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('closes the child when the review revision changes', async () => {
+    runningSession()
+    measuredSurface()
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    const opened = browser.openPreviewWebview.mock.calls[0]?.[0]
+    await wrapper.setProps({ revision: 'b'.repeat(OID_LENGTH) })
+    await flushPromises()
+    expect(browser.closePreviewWebview).toHaveBeenCalledWith(opened)
+    expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeDefined()
+  })
+
+  it('repositions the child to the selected mobile viewport', async () => {
+    runningSession()
+    measuredSurface()
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    await wrapper.get('select').setValue('mobile')
+    await new Promise(resolve => setTimeout(resolve, PREVIEW_VIEWPORT_THROTTLE_MS + 1))
+    expect(browser.setPreviewViewport).toHaveBeenLastCalledWith(expect.any(String),
+      { x: 105, y: 100, width: 390, height: 300 })
+  })
+
+  it('opens the child after the panel gains measurable bounds', async () => {
+    runningSession()
+    let resized: ResizeObserverCallback | undefined
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) { resized = callback }
+      observe(): void {}
+      disconnect(): void {}
+    })
+    let width = 0
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({
+      left: 50, top: 100, width, height: 300, right: 50 + width, bottom: 400,
+    } as DOMRect))
+    mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(browser.openPreviewWebview).not.toHaveBeenCalled()
+    width = 500
+    expect(resized).toBeDefined()
+    resized?.([], {} as ResizeObserver)
+    resized?.([], {} as ResizeObserver)
+    await new Promise(resolve => setTimeout(resolve, PREVIEW_VIEWPORT_THROTTLE_MS + 1))
+    await flushPromises()
+    expect(browser.setPreviewViewport).toHaveBeenCalledTimes(1)
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows browser unavailability when the child cannot open', async () => {
+    runningSession()
+    measuredSurface()
+    browser.openPreviewWebview.mockRejectedValueOnce(new Error('unavailable'))
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.browserUnavailable)
+    expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeDefined()
+    expect(preview.refresh).toHaveBeenCalledWith(props.tabId)
+  })
+})

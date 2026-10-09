@@ -98,6 +98,39 @@ fn insights_size_json_audits_each_explicit_ref() {
 }
 
 #[test]
+fn insights_size_text_marks_scoped_blob_retained_at_another_head_path() {
+    let fixture = repository();
+    std::fs::write(fixture.path.join("old.bin"), b"shared retained blob").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("old.bin")).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let scoped = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "scoped path", &tree, &[&parent])
+        .unwrap();
+    fixture.repo.reference("refs/custom/audit", scoped, false, "fixture").unwrap();
+    std::fs::remove_file(fixture.path.join("old.bin")).unwrap();
+    index.remove_path(Path::new("old.bin")).unwrap();
+    std::fs::write(fixture.path.join("new.bin"), b"shared retained blob").unwrap();
+    index.add_path(Path::new("new.bin")).unwrap();
+    let head_tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let scoped_commit = fixture.repo.find_commit(scoped).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "head path", &head_tree, &[&scoped_commit])
+        .unwrap();
+
+    let output = gv_in(&fixture.path, ["insights", "size", "--ref", "refs/custom/audit"]);
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("old.bin\t"));
+    assert!(text.contains("retained at HEAD under another path"));
+    assert!(text.contains("Estimated recoverable bytes for listed unique blobs: 0"));
+}
+
+#[test]
 fn insights_size_json_marks_a_missing_repository_unavailable() {
     let fixture = repository();
     let missing = fixture.path.join("missing");

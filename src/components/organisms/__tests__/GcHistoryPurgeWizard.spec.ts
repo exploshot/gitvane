@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcHistoryPurgeWizard from '@/components/organisms/GcHistoryPurgeWizard.vue'
-import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
+import { HISTORY_PURGE_COPY, HISTORY_SIZE_SCHEMA_VERSION } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useRepositoryStore } from '@/stores/repository'
 import type { JobId } from '@/types/generated/bindings'
@@ -47,9 +47,9 @@ function mountWizard() {
 describe('GcHistoryPurgeWizard', () => {
   it('hands selected large history paths to the purge input', async () => {
     commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'ready', data: {
-      schemaVersion: 1, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 12,
+      schemaVersion: HISTORY_SIZE_SCHEMA_VERSION, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 12,
       blobs: [{ path: 'big.bin', oid: 'a'.repeat(40), sizeBytes: 12, firstCommit: 'b'.repeat(40),
-        lastCommit: 'c'.repeat(40), atHead: false }],
+        lastCommit: 'c'.repeat(40), atHead: false, retainedAtHead: false }],
     } } })
     const { wrapper, store } = mountWizard()
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
@@ -65,11 +65,42 @@ describe('GcHistoryPurgeWizard', () => {
     expect(commands.getHistorySize).toHaveBeenCalledWith(REPO, { kind: 'all' }, expect.objectContaining({ queryKey: expect.stringMatching(/^history-size:/u) }))
   })
 
+  it('shows a scoped blob retained at another HEAD path without claiming recoverable bytes', async () => {
+    commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'ready', data: {
+      schemaVersion: HISTORY_SIZE_SCHEMA_VERSION, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 0,
+      blobs: [{ path: 'old.bin', oid: 'a'.repeat(40), sizeBytes: 12, firstCommit: 'b'.repeat(40),
+        lastCommit: 'c'.repeat(40), atHead: false, retainedAtHead: true }],
+    } } })
+    const { wrapper, store } = mountWizard()
+    store.allRefs = false
+    store.refsText = 'refs/custom/audit'
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    const results = wrapper.get('[data-ui="history-purge.size-results"]').text()
+    expect(results).toContain('old.bin')
+    expect(results).toContain('retained at HEAD under another path')
+    expect(results).toContain('up to 0 bytes')
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
+  })
+
+  it('rejects a history size row without HEAD retention metadata', async () => {
+    commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'ready', data: {
+      schemaVersion: HISTORY_SIZE_SCHEMA_VERSION, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 0,
+      blobs: [{ path: 'old.bin', oid: 'a'.repeat(40), sizeBytes: 12, firstCommit: 'b'.repeat(40),
+        lastCommit: 'c'.repeat(40), atHead: false }],
+    } } })
+    const { wrapper } = mountWizard()
+    await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="history-purge.size-results"]').exists()).toBe(false)
+  })
+
   it('audits the selected purge refs and clears results when the scope changes', async () => {
     commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'ready', data: {
-      schemaVersion: 1, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 12,
+      schemaVersion: HISTORY_SIZE_SCHEMA_VERSION, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 12,
       blobs: [{ path: 'remote.bin', oid: 'a'.repeat(40), sizeBytes: 12, firstCommit: 'b'.repeat(40),
-        lastCommit: 'c'.repeat(40), atHead: false }],
+        lastCommit: 'c'.repeat(40), atHead: false, retainedAtHead: false }],
     } } })
     const { wrapper, store } = mountWizard()
     store.allRefs = false
@@ -156,7 +187,7 @@ describe('GcHistoryPurgeWizard', () => {
 
   it('explains an empty reachable history audit', async () => {
     commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'ready', data: {
-      schemaVersion: 1, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 0, blobs: [],
+      schemaVersion: HISTORY_SIZE_SCHEMA_VERSION, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 0, blobs: [],
     } } })
     const { wrapper } = mountWizard()
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')
@@ -187,9 +218,9 @@ describe('GcHistoryPurgeWizard', () => {
 
   it('rejects malformed history size rows before offering purge selections', async () => {
     commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'ready', data: {
-      schemaVersion: 1, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 8,
+      schemaVersion: HISTORY_SIZE_SCHEMA_VERSION, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 8,
       blobs: [{ path: '../escape', oid: 'b'.repeat(40), sizeBytes: 8,
-        firstCommit: 'c'.repeat(40), lastCommit: 'd'.repeat(40), atHead: false }],
+        firstCommit: 'c'.repeat(40), lastCommit: 'd'.repeat(40), atHead: false, retainedAtHead: false }],
     } } })
     const { wrapper } = mountWizard()
     await wrapper.get('[data-ui="history-purge.size-audit"]').trigger('click')

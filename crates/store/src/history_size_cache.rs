@@ -6,7 +6,8 @@ use crate::error::store_err;
 use crate::schema::HISTORY_SIZE_CACHE_TABLE;
 
 const VALUE_LIMIT_BYTES: usize = 1024 * 1024;
-const ENCODING_VERSION: u8 = 1;
+const ENCODING_VERSION: u8 = 2;
+const PREVIOUS_ENCODING_VERSION: u8 = 1;
 
 pub fn get_history_size_report(
     database: &Database,
@@ -24,11 +25,20 @@ pub fn get_history_size_report(
         return Ok(None);
     };
     let bytes = value.value();
-    if bytes.len() > VALUE_LIMIT_BYTES || bytes.first().copied() != Some(ENCODING_VERSION) {
+    if bytes.len() > VALUE_LIMIT_BYTES {
+        return Err(cache_error("decode", "history size cache encoding is invalid"));
+    }
+    if bytes.first().copied() == Some(PREVIOUS_ENCODING_VERSION) {
+        return Ok(None);
+    }
+    if bytes.first().copied() != Some(ENCODING_VERSION) {
         return Err(cache_error("decode", "history size cache encoding is invalid"));
     }
     let report: HistorySizeReport = serde_json::from_slice(&bytes[1..])
         .map_err(store_err("decode", HISTORY_SIZE_CACHE_TABLE.name()))?;
+    if report.schema_version != shared_types::repository_insights::SIZE_INSIGHT_SCHEMA_VERSION {
+        return Ok(None);
+    }
     if report.snapshot != snapshot {
         return Ok(None);
     }

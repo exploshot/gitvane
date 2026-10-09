@@ -77,7 +77,7 @@ impl MessageInsights {
 }
 pub const SIZE_INSIGHT_LIMIT: usize = 20;
 pub const SIZE_INSIGHT_PATH_BYTES: usize = 4_096;
-pub const SIZE_INSIGHT_SCHEMA_VERSION: u32 = 1;
+pub const SIZE_INSIGHT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -88,6 +88,7 @@ pub struct LargeHistoryBlob {
     pub first_commit: String,
     pub last_commit: String,
     pub at_head: bool,
+    pub retained_at_head: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

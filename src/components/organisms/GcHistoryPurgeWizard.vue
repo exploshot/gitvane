@@ -64,7 +64,9 @@ function isHistorySizeOutcome(value: unknown): value is HistorySizeOutcome {
     && isHex(blob.firstCommit, HISTORY_SIZE_OID_HEX_LENGTH)
     && isHex(blob.lastCommit, HISTORY_SIZE_OID_HEX_LENGTH)
     && Number.isSafeInteger(blob.sizeBytes) && Number(blob.sizeBytes) >= 0
-    && typeof blob.atHead === 'boolean')
+    && typeof blob.atHead === 'boolean'
+    && typeof blob.retainedAtHead === 'boolean'
+    && (!blob.atHead || blob.retainedAtHead))
 }
 
 watch(sessionId, () => {
@@ -175,7 +177,7 @@ function addSelectedAuditPaths(): void {
           <p>{{ copy.sizeAuditEstimate(readySizeAudit.estimatedReclaimableBytes) }}</p>
           <label v-for="blob in readySizeAudit.blobs" :key="`${blob.path}:${blob.oid}`" class="flex gap-gc-6">
             <input v-model="selectedAuditPaths" type="checkbox" :value="blob.path" data-ui="history-purge.size-select">
-            <span class="min-w-0 break-all font-mono">{{ blob.path }}<br><span class="font-sans text-tx3">{{ copy.sizeAuditRow(blob.sizeBytes, blob.atHead) }} · {{ copy.sizeAuditFirst }} {{ blob.firstCommit }} · {{ copy.sizeAuditLast }} {{ blob.lastCommit }}</span></span>
+            <span class="min-w-0 break-all font-mono">{{ blob.path }}<br><span class="font-sans text-tx3">{{ copy.sizeAuditRow(blob.sizeBytes, blob.atHead, blob.retainedAtHead) }} · {{ copy.sizeAuditFirst }} {{ blob.firstCommit }} · {{ copy.sizeAuditLast }} {{ blob.lastCommit }}</span></span>
           </label>
           <button type="button" data-ui="history-purge.size-apply" :disabled="selectedAuditPaths.length === 0" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="addSelectedAuditPaths">{{ copy.sizeAuditApply }}</button>
         </section>

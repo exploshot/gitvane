@@ -57,6 +57,7 @@ pub fn audit(
             {
                 existing.last_commit = header.commit_oid.to_string();
                 existing.at_head |= header.at_head;
+                existing.retained_at_head |= header.reachable_at_head;
                 return Ok(());
             }
             let candidate = LargeHistoryBlob {
@@ -66,6 +67,7 @@ pub fn audit(
                 first_commit: header.commit_oid.to_string(),
                 last_commit: header.commit_oid.to_string(),
                 at_head: header.at_head,
+                retained_at_head: header.reachable_at_head,
             };
             if blobs.len() < SIZE_INSIGHT_LIMIT {
                 blobs.push(candidate);

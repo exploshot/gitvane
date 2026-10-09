@@ -7,7 +7,8 @@ export const HISTORY_PURGE_COPY = {
   sizeAuditEmpty: 'No blobs were found in reachable history.',
   sizeAuditUnavailable: 'History size audit is unavailable for this repository.',
   sizeAuditEstimate: (bytes: number) => `Listed unique blobs could recover up to ${bytes.toLocaleString()} bytes before compression and retained references.`,
-  sizeAuditRow: (bytes: number, atHead: boolean) => `${bytes.toLocaleString()} bytes · ${atHead ? 'at HEAD' : 'history only'}`,
+  sizeAuditRow: (bytes: number, atHead: boolean, retainedAtHead: boolean) =>
+    `${bytes.toLocaleString()} bytes · ${atHead ? 'at HEAD' : retainedAtHead ? 'retained at HEAD under another path' : 'history only'}`,
   sizeAuditFirst: 'First commit',
   sizeAuditLast: 'Last commit',
   sizeAuditApply: 'Add selected paths',
@@ -68,7 +69,7 @@ export const HISTORY_PURGE_COPY = {
 } as const
 
 export const HISTORY_PURGE_STEPS = ['paths', 'preview', 'confirm', 'result'] as const
-export const HISTORY_SIZE_SCHEMA_VERSION = 1
+export const HISTORY_SIZE_SCHEMA_VERSION = 2
 export const HISTORY_SIZE_RESULT_LIMIT = 20
 export const HISTORY_SIZE_PATH_LIMIT = 4_096
 export const HISTORY_SIZE_OID_HEX_LENGTH = 40

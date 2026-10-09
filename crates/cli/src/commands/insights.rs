@@ -23,6 +23,7 @@ const SIZE_TITLE: &str = "Largest history blobs";
 const SIZE_UNAVAILABLE: &str = "History size audit is unavailable.\n";
 const SIZE_ESTIMATE: &str = "Estimated recoverable bytes for listed unique blobs: ";
 const HEAD_STATE: &str = "HEAD";
+const RETAINED_STATE: &str = "retained at HEAD under another path";
 const HISTORICAL_STATE: &str = "history";
 
 #[derive(Clone, Copy)]
@@ -192,7 +193,13 @@ fn output(outcome: &HistorySizeOutcome) -> Result<Output, Failure> {
                     sanitize(&blob.path),
                     blob.first_commit,
                     blob.last_commit,
-                    if blob.at_head { HEAD_STATE } else { HISTORICAL_STATE },
+                    if blob.at_head {
+                        HEAD_STATE
+                    } else if blob.retained_at_head {
+                        RETAINED_STATE
+                    } else {
+                        HISTORICAL_STATE
+                    },
                 ));
             }
             text.push_str(&format!("{SIZE_ESTIMATE}{}\n", report.estimated_reclaimable_bytes));

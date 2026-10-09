@@ -71,7 +71,9 @@ fn known_blob_sizes_rank_with_first_last_and_head_membership() {
     assert_eq!(report.blobs[1].first_commit, first.to_string());
     assert_eq!(report.blobs[1].last_commit, last.to_string());
     assert!(report.blobs[1].at_head);
+    assert!(report.blobs[1].retained_at_head);
     assert!(!report.blobs[2].at_head);
+    assert!(!report.blobs[2].retained_at_head);
     assert_eq!(report.estimated_reclaimable_bytes, 6);
 }
 
@@ -119,6 +121,36 @@ fn scoped_audit_checks_blob_path_membership_in_the_head_tree() {
         report.blobs.iter().filter(|blob| blob.path == "shared.bin").collect();
     assert!(!shared_rows.is_empty());
     assert!(shared_rows.iter().all(|blob| blob.at_head));
+    assert!(shared_rows.iter().all(|blob| blob.retained_at_head));
+}
+
+#[test]
+fn scoped_audit_validates_blob_retained_under_another_head_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(directory.path()).unwrap();
+    add(&repo, "old.bin", b"shared retained blob");
+    let scoped = commit(&repo, "scoped path");
+    remove(&repo, "old.bin");
+    add(&repo, "new.bin", b"shared retained blob");
+    commit(&repo, "head path");
+    repo.reference("refs/custom/audit", scoped, false, "fixture ref").unwrap();
+
+    let scope = RefScope::Explicit { refs: vec!["refs/custom/audit".to_owned()] };
+    let report =
+        ready(audit(directory.path().to_str().unwrap(), &scope, None, &|| Ok(())).unwrap());
+    assert_eq!(report.blobs.len(), 1);
+    assert_eq!(report.blobs[0].path, "old.bin");
+    assert!(!report.blobs[0].at_head);
+    assert!(report.blobs[0].retained_at_head);
+    assert_eq!(report.estimated_reclaimable_bytes, 0);
+    let request = ReadOperation::HistorySize { scope };
+    let result = ReadResult::HistorySize(HistorySizeOutcome::Ready(report.clone()));
+    assert!(result.validate_indexed_history(&request).is_ok());
+
+    let mut forged = report;
+    forged.blobs[0].retained_at_head = false;
+    let invalid = ReadResult::HistorySize(HistorySizeOutcome::Ready(forged));
+    assert!(invalid.validate_indexed_history(&request).is_err());
 }
 
 #[test]
@@ -140,6 +172,8 @@ fn reclaimable_bytes_exclude_blobs_retained_at_another_head_path() {
     assert!(!removed_rows.is_empty());
     assert!(!retained_rows.is_empty());
     assert_eq!(removed_rows[0].oid, retained_rows[0].oid);
+    assert!(removed_rows[0].retained_at_head);
+    assert!(retained_rows[0].retained_at_head);
     assert_eq!(report.estimated_reclaimable_bytes, 0);
 }
 
@@ -338,7 +372,7 @@ fn backslash_history_path_is_typed_unavailable() {
 #[test]
 fn untrusted_history_size_paths_cannot_escape_the_repository() {
     let report = shared_types::repository_insights::HistorySizeReport {
-        schema_version: 1,
+        schema_version: shared_types::repository_insights::SIZE_INSIGHT_SCHEMA_VERSION,
         snapshot: "a".repeat(64),
         blobs: vec![shared_types::repository_insights::LargeHistoryBlob {
             path: "../escape".to_owned(),
@@ -347,6 +381,7 @@ fn untrusted_history_size_paths_cannot_escape_the_repository() {
             first_commit: "c".repeat(40),
             last_commit: "d".repeat(40),
             at_head: false,
+            retained_at_head: false,
         }],
         estimated_reclaimable_bytes: 8,
     };

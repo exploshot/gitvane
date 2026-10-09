@@ -1055,10 +1055,12 @@ impl SqlStore {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
             let changed = diesel::sql_query(
-                "UPDATE preview_sessions SET phase = ?, connection = ?, failure = NULL, stop_reason = ?, cleanup_error = 0, owner_process_identity = NULL WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND owner_process_identity = ? AND worktree_name IS NULL AND snapshot_path IS NULL AND NOT EXISTS (SELECT 1 FROM preview_vm_ownership AS vm WHERE vm.repository_identity = preview_sessions.repository_identity AND vm.provider_repository_id = preview_sessions.provider_repository_id AND vm.pull_request_id = preview_sessions.pull_request_id AND vm.revision = preview_sessions.revision AND vm.generation = preview_sessions.generation)",
+                "UPDATE preview_sessions SET phase = CASE WHEN phase = ? THEN phase ELSE ? END, connection = ?, stop_reason = CASE WHEN phase = ? THEN stop_reason ELSE ? END, cleanup_error = 0, owner_process_identity = NULL WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND owner_process_identity = ? AND worktree_name IS NULL AND snapshot_path IS NULL AND NOT EXISTS (SELECT 1 FROM preview_vm_ownership AS vm WHERE vm.repository_identity = preview_sessions.repository_identity AND vm.provider_repository_id = preview_sessions.provider_repository_id AND vm.pull_request_id = preview_sessions.pull_request_id AND vm.revision = preview_sessions.revision AND vm.generation = preview_sessions.generation)",
             )
+            .bind::<Text, _>(enum_text(&PreviewPhase::Failed)?)
             .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
             .bind::<Text, _>(enum_text(&PreviewConnection::Disconnected)?)
+            .bind::<Text, _>(enum_text(&PreviewPhase::Failed)?)
             .bind::<Text, _>(enum_text(&PreviewStopReason::Restarted)?)
             .bind::<Text, _>(&identity.repository_identity)
             .bind::<Text, _>(&identity.provider_repository_id)
@@ -1172,12 +1174,13 @@ impl SqlStore {
     pub fn recover_preview_sessions(&self) -> Result<usize> {
         self.call_blocking(|connection| {
             diesel::sql_query(
-                "UPDATE preview_sessions SET phase = ?, connection = ?, stop_reason = ?, cleanup_error = 1 WHERE phase <> ? AND worktree_name IS NULL AND snapshot_path IS NULL AND owner_process_identity IS NULL AND NOT EXISTS (SELECT 1 FROM preview_vm_ownership AS vm WHERE vm.repository_identity = preview_sessions.repository_identity AND vm.provider_repository_id = preview_sessions.provider_repository_id AND vm.pull_request_id = preview_sessions.pull_request_id AND vm.revision = preview_sessions.revision AND vm.generation = preview_sessions.generation)",
+                "UPDATE preview_sessions SET phase = ?, connection = ?, stop_reason = ?, cleanup_error = 1 WHERE phase NOT IN (?, ?) AND worktree_name IS NULL AND snapshot_path IS NULL AND owner_process_identity IS NULL AND NOT EXISTS (SELECT 1 FROM preview_vm_ownership AS vm WHERE vm.repository_identity = preview_sessions.repository_identity AND vm.provider_repository_id = preview_sessions.provider_repository_id AND vm.pull_request_id = preview_sessions.pull_request_id AND vm.revision = preview_sessions.revision AND vm.generation = preview_sessions.generation)",
             )
             .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
             .bind::<Text, _>(enum_text(&PreviewConnection::Disconnected)?)
             .bind::<Text, _>(enum_text(&PreviewStopReason::Restarted)?)
             .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
+            .bind::<Text, _>(enum_text(&PreviewPhase::Failed)?)
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))
         })

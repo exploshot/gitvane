@@ -1345,15 +1345,19 @@ impl PreviewService {
             tokio::spawn(async move {
                 loop {
                     tokio::time::sleep(PREVIEW_MONITOR_INTERVAL).await;
-                    let active = matches!(
-                        monitor.poll_session(monitor_identity.clone(), false),
-                        Ok(PreviewSessionOutcome::Session(ref current))
-                            if current.generation == monitor_generation
+                    let active = match monitor.poll_session(monitor_identity.clone(), false) {
+                        Ok(PreviewSessionOutcome::Session(current)) => {
+                            current.generation == monitor_generation
                                 && (matches!(
                                     current.phase,
                                     PreviewPhase::Running | PreviewPhase::Stopping
-                                ) || cleanup_pending(current))
-                    );
+                                ) || cleanup_pending(&current))
+                        }
+                        Ok(PreviewSessionOutcome::Unavailable(_)) | Err(_) => monitor
+                            .live
+                            .lock()
+                            .is_ok_and(|live| live.contains_key(&monitor_identity)),
+                    };
                     if !active {
                         break;
                     }

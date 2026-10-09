@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use diesel::prelude::*;
 use git2::{Repository, Signature};
 use shared_types::preview::{
     GuestLiveness, PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
@@ -913,7 +914,7 @@ fn invalid_snapshot_recovery_keeps_ownership_without_blocking_healthy_session() 
 }
 
 #[test]
-fn failed_preview_without_cleanup_error_keeps_its_failure_state() {
+fn failed_preview_keeps_its_failure_after_owner_restart() {
     let data = tempfile::tempdir().expect("app data");
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let identity = PreviewIdentity {
@@ -934,8 +935,17 @@ fn failed_preview_without_cleanup_error_keeps_its_failure_state() {
             },
         )
         .expect("authorize");
-    let service = PreviewService::new(Arc::clone(&store));
     let session = store.begin_preview_session(identity.clone()).expect("begin");
+    assert!(
+        store
+            .claim_preview_session_owner(
+                identity.clone(),
+                session.generation,
+                None,
+                DEAD_PROCESS_IDENTITY.to_owned(),
+            )
+            .expect("stale owner")
+    );
     let failed = store
         .advance_preview_session(
             identity.clone(),
@@ -946,13 +956,24 @@ fn failed_preview_without_cleanup_error_keeps_its_failure_state() {
             false,
         )
         .expect("fail");
+    drop(store);
+    let reopened = Arc::new(open_app_sql_store(data.path()).expect("reopen"));
+    let service = PreviewService::new(Arc::clone(&reopened));
     assert_eq!(
-        service.session(identity).expect("outcome"),
+        service.session(identity.clone()).expect("outcome"),
         PreviewSessionOutcome::Session(PreviewSession {
             guest_running: Some(false),
             snapshot_residue: Some(false),
             ..failed
         })
+    );
+    assert_eq!(
+        reopened
+            .get_durable_preview_session(identity)
+            .expect("durable")
+            .expect("record")
+            .owner_process_identity,
+        None
     );
 }
 
@@ -2147,6 +2168,53 @@ async fn peer_retries_failed_guest_cleanup_after_owner_monitor_observes_failure(
     assert!(!stopped.cleanup_error);
     assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 2);
     assert!(!snapshot.exists());
+}
+
+#[tokio::test]
+async fn owner_monitor_recovers_from_transient_storage_failure_and_services_peer_stop() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.record_ownership.store(true, Ordering::SeqCst);
+    let (fixture, generation) =
+        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    let mut connection =
+        store::open_migrated(&store::sql_database_path(fixture._data.path())).expect("database");
+    diesel::sql_query("ALTER TABLE preview_sessions RENAME TO preview_sessions_unavailable")
+        .execute(&mut connection)
+        .expect("interrupt session storage");
+    assert_eq!(
+        fixture.service.session(fixture.identity.clone()).expect("unavailable poll"),
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)
+    );
+    tokio::time::sleep(MONITOR_TEST_DEADLINE / 2).await;
+    diesel::sql_query("ALTER TABLE preview_sessions_unavailable RENAME TO preview_sessions")
+        .execute(&mut connection)
+        .expect("restore session storage");
+    drop(connection);
+    let peer_store =
+        Arc::new(store::open_peer_sql_store(fixture._data.path()).expect("peer store"));
+    let peer = PreviewService::peer(Arc::clone(&peer_store));
+    let PreviewSessionOutcome::Session(requested) =
+        peer.stop_by_session_id(VM_SESSION_ID).expect("peer stop request")
+    else {
+        panic!("peer stop unavailable");
+    };
+    assert_eq!(requested.generation, generation);
+    let stopped = tokio::time::timeout(MONITOR_TEST_DEADLINE, async {
+        loop {
+            let current = peer_store
+                .get_preview_session(fixture.identity.clone())
+                .expect("session")
+                .expect("record");
+            if current.phase == PreviewPhase::Stopped {
+                break current;
+            }
+            tokio::time::sleep(MONITOR_TEST_POLL).await;
+        }
+    })
+    .await
+    .expect("owner handled stop after storage recovered");
+    assert_eq!(stopped.generation, generation);
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
 }
 
 #[tokio::test]

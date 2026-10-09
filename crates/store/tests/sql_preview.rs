@@ -526,7 +526,7 @@ fn preview_recovery_does_not_stop_session_with_vm_residue() {
 }
 
 #[test]
-fn preview_owner_recovery_clears_failure_after_vm_record_is_drained() {
+fn preview_owner_recovery_preserves_failure_after_vm_record_is_drained() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
@@ -583,9 +583,34 @@ fn preview_owner_recovery_clears_failure_after_vm_record_is_drained() {
             .expect("finish recovery")
     );
     let settled = store.get_preview_session(identity).expect("session").expect("record");
-    assert_eq!(settled.phase, PreviewPhase::Stopped);
-    assert_eq!(settled.failure, None);
+    assert_eq!(settled.phase, PreviewPhase::Failed);
+    assert_eq!(settled.failure, Some(PreviewFailure::Cleanup));
+    assert_eq!(settled.stop_reason, Some(PreviewStopReason::CleanupFailed));
     assert!(!settled.cleanup_error);
+}
+
+#[test]
+fn preview_recovery_preserves_unowned_failure_without_residue() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    put_proposal(&store, identity.clone(), proposal()).expect("proposal");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Readiness),
+            None,
+            false,
+        )
+        .expect("failed session");
+    assert_eq!(store.recover_preview_sessions().expect("recover"), 0);
+    let recovered = store.get_preview_session(identity).expect("session").expect("record");
+    assert_eq!(recovered.phase, PreviewPhase::Failed);
+    assert_eq!(recovered.failure, Some(PreviewFailure::Readiness));
+    assert_eq!(recovered.stop_reason, None);
 }
 
 #[test]

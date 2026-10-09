@@ -2222,7 +2222,9 @@ fn worker_error(error: WorkerError) -> Error {
         error @ WorkerError::StoppingFailed { .. } if contains_advisory_lock_timeout(&error) => {
             Error::AgentLeaseAdvisoryBusy
         }
-        error @ WorkerError::ReleaseFailed { .. } if contains_advisory_lock_timeout(&error) => {
+        error @ WorkerError::ReleaseFailed { .. }
+            if contains_only_advisory_lock_timeouts(&error) =>
+        {
             Error::AgentLeaseAdvisoryBusy
         }
         WorkerError::StoppingFailed { cause, completion }
@@ -2246,6 +2248,18 @@ fn contains_advisory_lock_timeout(error: &WorkerError) -> bool {
         }
         WorkerError::ReleaseFailed { cause, release } => {
             contains_advisory_lock_timeout(cause) || contains_advisory_lock_timeout(release)
+        }
+        _ => false,
+    }
+}
+
+fn contains_only_advisory_lock_timeouts(error: &WorkerError) -> bool {
+    match error {
+        WorkerError::AdvisoryLockTimedOut => true,
+        WorkerError::StoppingFailed { cause, completion }
+        | WorkerError::ReleaseFailed { cause, release: completion } => {
+            contains_only_advisory_lock_timeouts(cause)
+                && contains_only_advisory_lock_timeouts(completion)
         }
         _ => false,
     }

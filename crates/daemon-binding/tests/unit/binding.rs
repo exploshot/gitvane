@@ -153,6 +153,43 @@ fn nested_advisory_release_timeout_maps_to_retryable_busy_error() {
     assert!(matches!(worker_error(other_failure), Error::Agent { .. }));
 }
 
+#[test]
+fn nested_advisory_timeout_preserves_release_failure_in_both_orders() {
+    let teardown = || {
+        WorkerError::Operation(Error::MicroVmTeardown {
+            session_id: shared_errors::MicroVmSessionId::try_from(
+                "session-teardown-failure-123".to_owned(),
+            )
+            .unwrap(),
+            residue: vec![shared_errors::TeardownResidue {
+                kind: shared_errors::ResidueKind::VmProcess,
+                identifier: "vm-process".to_owned(),
+            }],
+        })
+    };
+    let failures = [
+        WorkerError::ReleaseFailed {
+            cause: Box::new(WorkerError::AdvisoryLockTimedOut),
+            release: Box::new(teardown()),
+        },
+        WorkerError::ReleaseFailed {
+            cause: Box::new(teardown()),
+            release: Box::new(WorkerError::AdvisoryLockTimedOut),
+        },
+    ];
+    let expected = failures.len();
+    assert!(expected >= 2);
+    let actual = failures
+        .into_iter()
+        .map(worker_error)
+        .filter(|error| {
+            matches!(error, Error::Agent { detail, .. }
+                if detail.contains("microVM teardown failed"))
+        })
+        .count();
+    assert_eq!(actual, expected);
+}
+
 fn leases() -> Arc<agents::LeaseService> {
     Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default())).unwrap())
 }

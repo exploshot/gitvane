@@ -11,7 +11,7 @@ use std::{
 use agents::microvm::backend::{
     BackendDriver, BackendHandle, BackendSpec, Device, DevicePlan, EGRESS_PORT, GuestArtifacts,
     GuestExitFuture, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
-    MIN_MEMORY_BYTES, MIN_VCPUS, PREVIEW_PORT, RELAY_PORT, VmStream,
+    MIN_MEMORY_BYTES, MIN_VCPUS, PREVIEW_PORT, RELAY_PORT, SHARE_TAG, VmStream,
 };
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::preview::{
@@ -110,6 +110,36 @@ fn preview_share_is_read_only_in_device_plan() {
         .collect();
     assert_eq!(shares.len(), 1);
     assert_eq!(shares, vec![true]);
+}
+
+#[test]
+fn guest_boot_contract_matches_native_device_plan() {
+    let (_root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec).expect("device plan");
+    let share_tags: Vec<_> = plan
+        .devices()
+        .iter()
+        .filter_map(|device| match device {
+            Device::Share { guest_tag, .. } => Some(*guest_tag),
+            _ => None,
+        })
+        .collect();
+    let relay_ports: Vec<_> = plan
+        .devices()
+        .iter()
+        .filter_map(|device| match device {
+            Device::Vsock { relay_port, .. } => Some(*relay_port),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(share_tags, vec![SHARE_TAG]);
+    assert_eq!(relay_ports, vec![RELAY_PORT]);
+
+    let image = include_str!("../../../../nix/agent-guest-image.nix");
+    let task_service = include_str!("../../../../nix/guest-task-service.c");
+    assert!(image.contains(&format!("mount -t virtiofs {SHARE_TAG} /worktree")));
+    assert!(image.contains("exec ${busybox}/sbin/init"));
+    assert!(task_service.lines().any(|line| line == format!("#define TASK_PORT {RELAY_PORT}")));
 }
 
 #[test]

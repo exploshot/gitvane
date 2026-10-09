@@ -151,7 +151,7 @@ fn macos_staged_scratch_keeps_validated_inode_after_path_replacement() {
             _ => None,
         })
         .expect("scratch device");
-    let (stage, devices) =
+    let (_artifacts, stage, devices) =
         agents::microvm::backend::stage_macos_artifacts_for_test(&plan).expect("staged plan");
     let staged = devices
         .iter()
@@ -174,6 +174,51 @@ fn macos_staged_scratch_keeps_validated_inode_after_path_replacement() {
         .expect("release staged path");
     assert!(!staged.exists());
     assert_eq!(fs::metadata(&held).expect("validated metadata").nlink(), SINGLE_SCRATCH_LINK);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_stages_scratch_in_the_source_directory() {
+    let (_root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec).expect("validated plan");
+    let source_paths: Vec<_> = plan
+        .devices()
+        .iter()
+        .filter_map(|device| match device {
+            Device::ScratchDisk { path, .. } => Some(path.as_path()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(source_paths.len(), 1);
+    let source = source_paths[0];
+    let (artifacts, scratch_stage, devices) =
+        agents::microvm::backend::stage_macos_artifacts_for_test(&plan).expect("staged plan");
+    let staged_paths: Vec<_> = devices
+        .iter()
+        .filter_map(|device| match device {
+            Device::ScratchDisk { path, .. } => Some(path.as_path()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(staged_paths.len(), 1);
+    let staged = staged_paths[0];
+    assert_eq!(scratch_stage.path().parent(), source.parent());
+    assert_eq!(staged.parent(), Some(scratch_stage.path()));
+    assert_eq!(
+        fs::metadata(staged).expect("staged metadata").dev(),
+        fs::metadata(source).expect("source metadata").dev()
+    );
+    assert_ne!(artifacts.path(), scratch_stage.path());
+    agents::microvm::backend::release_macos_staged_scratch_for_test(
+        &scratch_stage,
+        plan.session_id(),
+    )
+    .expect("release staged scratch");
+    let stage_path = scratch_stage.path().to_path_buf();
+    drop(scratch_stage);
+    assert!(!stage_path.exists());
+    assert!(!staged.exists());
+    assert!(source.is_file());
 }
 
 #[test]

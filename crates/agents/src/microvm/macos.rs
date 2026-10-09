@@ -49,12 +49,13 @@ pub struct VzActor {
     session_id: MicroVmSessionId,
     console_output: UnixStream,
     staged_artifacts: Option<TempDir>,
+    staged_scratch: Option<TempDir>,
 }
 
 impl VzActor {
     pub fn start(plan: &DevicePlan) -> Result<BackendHandle> {
         let queue = DispatchQueue::new(QUEUE_LABEL, None);
-        let (staged_artifacts, devices) = stage_artifacts(plan)?;
+        let (staged_artifacts, staged_scratch, devices) = stage_artifacts(plan)?;
         let vcpus = plan.vcpus();
         let memory_bytes = plan.memory_bytes();
         let session_id = plan.session_id().clone();
@@ -90,12 +91,13 @@ impl VzActor {
         });
         let (pointer, mut console_input, console_output) =
             build_rx.recv().map_err(|_| failure(MicroVmStage::Boot, &session_id))??;
-        let actor = Self {
+        let mut actor = Self {
             queue,
             machine: pointer,
             session_id: session_id.clone(),
             console_output,
             staged_artifacts: Some(staged_artifacts),
+            staged_scratch: Some(staged_scratch),
         };
         let _ = std::thread::Builder::new()
             .name(CONSOLE_READER_NAME.to_owned())
@@ -118,10 +120,11 @@ impl VzActor {
             return Err(failure(MicroVmStage::Boot, &session_id));
         }
         let staged = actor
-            .staged_artifacts
+            .staged_scratch
             .as_ref()
             .ok_or_else(|| failure(MicroVmStage::Mount, &session_id))?;
         release_staged_scratch(staged, &session_id)?;
+        actor.staged_scratch = None;
         Ok(BackendHandle::from_driver(Box::new(actor)))
     }
 
@@ -279,6 +282,9 @@ impl Drop for VzActor {
             if let Some(artifacts) = self.staged_artifacts.take() {
                 std::mem::forget(artifacts);
             }
+            if let Some(scratch) = self.staged_scratch.take() {
+                std::mem::forget(scratch);
+            }
             return;
         }
         self.queue.exec_sync(move || {
@@ -287,7 +293,7 @@ impl Drop for VzActor {
     }
 }
 
-pub(crate) fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, Vec<Device>)> {
+pub(crate) fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, TempDir, Vec<Device>)> {
     let stage = MicroVmStage::Artifact;
     let session_id = plan.session_id();
     let directory = tempfile::tempdir().map_err(|_| failure(stage, session_id))?;
@@ -295,7 +301,6 @@ pub(crate) fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, Vec<Device>
     let (kernel_digest, base_digest) = plan.artifact_digests();
     let kernel_path = directory.path().join(KERNEL_NAME);
     let base_path = directory.path().join(BASE_DISK_NAME);
-    let scratch_path = directory.path().join(SCRATCH_DISK_NAME);
     stage_file(kernel, &kernel_path, kernel_digest, session_id)?;
     stage_file(base, &base_path, base_digest, session_id)?;
     let original_scratch_path = plan
@@ -306,6 +311,11 @@ pub(crate) fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, Vec<Device>
             _ => None,
         })
         .ok_or_else(|| failure(MicroVmStage::Mount, session_id))?;
+    let scratch_parent =
+        original_scratch_path.parent().ok_or_else(|| failure(MicroVmStage::Mount, session_id))?;
+    let scratch_directory = tempfile::tempdir_in(scratch_parent)
+        .map_err(|_| failure(MicroVmStage::Mount, session_id))?;
+    let scratch_path = scratch_directory.path().join(SCRATCH_DISK_NAME);
     stage_scratch_file(scratch, original_scratch_path, &scratch_path, session_id)?;
     let mut devices = plan.devices().to_vec();
     for device in &mut devices {
@@ -316,7 +326,7 @@ pub(crate) fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, Vec<Device>
             _ => {}
         }
     }
-    Ok((directory, devices))
+    Ok((directory, scratch_directory, devices))
 }
 
 fn stage_scratch_file(

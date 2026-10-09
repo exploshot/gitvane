@@ -410,7 +410,7 @@ pub fn start_macos(plan: &DevicePlan) -> Result<BackendHandle> {
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn stage_macos_artifacts_for_test(
     plan: &DevicePlan,
-) -> Result<(tempfile::TempDir, Vec<Device>)> {
+) -> Result<(tempfile::TempDir, tempfile::TempDir, Vec<Device>)> {
     super::macos::stage_artifacts(plan)
 }
 

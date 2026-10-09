@@ -2925,6 +2925,7 @@ async fn challenge_cleanup_failure_on_mount_refusal_is_typed() {
         })
     ));
     assert!(!fixture.log.lock().expect("log").contains(&"issue"));
+    assert_mount_cleanup_residue(&fixture.records);
     remove_replaced_challenge(&worktree);
 }
 
@@ -2941,6 +2942,7 @@ async fn challenge_cleanup_failure_on_handshake_timeout_is_typed() {
         })
     ));
     assert!(!fixture.log.lock().expect("log").contains(&"issue"));
+    assert_mount_cleanup_residue(&fixture.records);
     remove_replaced_challenge(&worktree);
 }
 
@@ -2976,8 +2978,16 @@ async fn challenge_cleanup_failure_on_start_cancellation_records_mount_residue()
     })
     .await
     .expect("mount cleanup residue");
+    assert_mount_cleanup_residue(&records);
     assert!(!log.lock().expect("log").contains(&"issue"));
     remove_replaced_challenge(&worktree);
+}
+
+fn assert_mount_cleanup_residue(records: &Arc<Mutex<Vec<MicroVmRecord>>>) {
+    let records = records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].session.state, MicroVmState::Failed);
+    assert!(records[0].residue.iter().any(|item| item.kind == ResidueKind::Mount));
 }
 
 fn remove_replaced_challenge(path: &Path) {

@@ -1545,10 +1545,11 @@ impl MicroVmSession {
             }
             Ok(())
         });
-        if let Some(mut challenge) = guard.challenge.take() {
+        if let Some(challenge) = guard.challenge.as_mut() {
             if let Err(error) = challenge.remove() {
                 return guard.abort(error).await;
             }
+            guard.challenge = None;
         }
         if let Err(error) = handshake {
             return guard.abort(error).await;

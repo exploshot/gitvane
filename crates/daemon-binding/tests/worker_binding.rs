@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 
@@ -176,6 +176,42 @@ impl ContainedWorkerBackend for DelayedVmBackend {
             request: Vec::new(),
         };
         Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
+    }
+
+    fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
+        Box::pin(async { Ok(clean_vm_report()) })
+    }
+
+    fn force_stop(&self, _id: &MicroVmSessionId) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+struct RefusingStartBackend {
+    starts: AtomicUsize,
+}
+
+impl ContainedWorkerBackend for RefusingStartBackend {
+    fn preflight(&self, _task: &GuestTask) -> WorkerResult<()> {
+        Ok(())
+    }
+
+    fn session_id(&self) -> Result<MicroVmSessionId, Error> {
+        Ok(fake_vm_id())
+    }
+
+    fn start(
+        &self,
+        _id: MicroVmSessionId,
+        _launch: agents::ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        self.starts.fetch_add(1, Ordering::AcqRel);
+        Box::pin(async {
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Boot,
+                reason: MicroVmRefusal::InsufficientIsolation,
+            })
+        })
     }
 
     fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
@@ -730,6 +766,60 @@ async fn revocation_between_start_check_and_worker_thread_never_spawns_child() -
     timeout(WAIT, tokio::task::spawn_blocking(move || released.wait())).await??;
     assert!(matches!(timeout(WAIT, task).await??, Err(Error::RemoteGrantRevoked)));
     assert!(timeout(WAIT, revocation).await???);
+    assert_eq!(daemon.binding.pending_workers(&daemon.session())?, 0);
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
+    assert!(daemon.leases.snapshot()?.is_empty());
+    assert!(!daemon.markers.path().join(REVOKED_AFTER_CHECK_MARKER).exists());
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn revocation_immediately_before_backend_start_never_starts_vm() -> TestResult {
+    let backend = Arc::new(RefusingStartBackend { starts: AtomicUsize::new(0) });
+    let daemon = daemon_with_backend(Some(backend.clone())).await?;
+    let entered = Arc::new(Barrier::new(2));
+    let released = Arc::new(Barrier::new(2));
+    let observe_entered = Arc::clone(&entered);
+    let observe_released = Arc::clone(&released);
+    daemon.leases.observe_contained_before_start(Arc::new(move || {
+        observe_entered.wait();
+        observe_released.wait();
+    }))?;
+    let agent = daemon.agent(0)?;
+    let launching = request(
+        daemon.client.welcome(),
+        agent.clone(),
+        1,
+        launch(SLEEPER, "task-revoked-before-vm-start", REVOKED_AFTER_CHECK_MARKER)?,
+    )?;
+    let binding = daemon.binding.clone();
+    let task =
+        tokio::spawn(async move { binding.execute(launching, Cancellation::default()).await });
+    timeout(WAIT, tokio::task::spawn_blocking(move || entered.wait())).await??;
+    assert_eq!(
+        daemon.binding.pending_workers(&daemon.session())?
+            + daemon.binding.active_workers(&daemon.session())?,
+        1
+    );
+    assert_eq!(daemon.leases.snapshot()?.len(), 1);
+    let binding = daemon.binding.clone();
+    let session = daemon.session();
+    let grant = agent.clone();
+    let revocation = tokio::spawn(async move { binding.revoke_grant(&session, &grant).await });
+    timeout(WAIT, async {
+        while daemon
+            .binding
+            .capture_grant(&daemon.session(), &daemon.client.welcome().incarnation, &agent)
+            .is_ok()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    timeout(WAIT, tokio::task::spawn_blocking(move || released.wait())).await??;
+    assert!(matches!(timeout(WAIT, task).await??, Err(Error::RemoteGrantRevoked)));
+    assert!(timeout(WAIT, revocation).await???);
+    assert_eq!(backend.starts.load(Ordering::Acquire), 0);
     assert_eq!(daemon.binding.pending_workers(&daemon.session())?, 0);
     assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
     assert!(daemon.leases.snapshot()?.is_empty());

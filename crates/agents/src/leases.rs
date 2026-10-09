@@ -173,6 +173,10 @@ pub struct LeaseService {
     #[cfg(feature = "test-support")]
     worker_thread_start: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     #[cfg(feature = "test-support")]
+    contained_before_start: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    #[cfg(feature = "test-support")]
+    process_after_spawn: Mutex<Option<Arc<dyn Fn(u32) + Send + Sync>>>,
+    #[cfg(feature = "test-support")]
     advisory_publication: Mutex<
         Option<Arc<dyn Fn(crate::AdvisoryPublicationStep) -> std::io::Result<()> + Send + Sync>>,
     >,
@@ -194,6 +198,44 @@ impl LeaseService {
             self.worker_thread_start.lock().map_err(|_| LeaseError::InvalidInput)?.clone();
         if let Some(observer) = observer {
             observer();
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn observe_contained_before_start(
+        &self,
+        observer: Arc<dyn Fn() + Send + Sync>,
+    ) -> LeaseResult<()> {
+        *self.contained_before_start.lock().map_err(|_| LeaseError::InvalidInput)? = Some(observer);
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn notify_contained_before_start(&self) -> LeaseResult<()> {
+        let observer =
+            self.contained_before_start.lock().map_err(|_| LeaseError::InvalidInput)?.clone();
+        if let Some(observer) = observer {
+            observer();
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn observe_process_after_spawn(
+        &self,
+        observer: Arc<dyn Fn(u32) + Send + Sync>,
+    ) -> LeaseResult<()> {
+        *self.process_after_spawn.lock().map_err(|_| LeaseError::InvalidInput)? = Some(observer);
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn notify_process_after_spawn(&self, pid: u32) -> LeaseResult<()> {
+        let observer =
+            self.process_after_spawn.lock().map_err(|_| LeaseError::InvalidInput)?.clone();
+        if let Some(observer) = observer {
+            observer(pid);
         }
         Ok(())
     }
@@ -265,6 +307,10 @@ impl LeaseService {
             advisory_attempt: Mutex::new(None),
             #[cfg(feature = "test-support")]
             worker_thread_start: Mutex::new(None),
+            #[cfg(feature = "test-support")]
+            contained_before_start: Mutex::new(None),
+            #[cfg(feature = "test-support")]
+            process_after_spawn: Mutex::new(None),
             #[cfg(feature = "test-support")]
             advisory_publication: Mutex::new(None),
         })

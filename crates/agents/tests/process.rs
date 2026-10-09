@@ -4,7 +4,8 @@ use agents::{
     MIN_WORKER_OUTPUT_UPDATES, OwnedProcess, SystemLeaseClock, WORKER_PROCESS_OUTPUT_OPERATION,
     WORKER_PROCESS_RUNTIME_OPERATION, WorkerOutputReceiver, WorkerProcessLaunch,
     WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority, WorktreeHandle,
-    start_owned_contained_worker, start_owned_process, start_owned_process_with_recorder_for_test,
+    start_owned_contained_worker, start_owned_contained_worker_with_start_check,
+    start_owned_process, start_owned_process_with_recorder_for_test,
     start_owned_process_with_start_check,
 };
 use rustix::io::Errno;
@@ -24,9 +25,9 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::time::{Duration, Instant};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 
 const WAIT: Duration = Duration::from_secs(20);
 const TTL: Duration = Duration::from_secs(20);
@@ -153,6 +154,124 @@ impl ContainedWorkerBackend for EscapedBackend {
     }
 }
 
+enum StartupGate {
+    SessionId { entered: mpsc::Sender<()>, release: Mutex<mpsc::Receiver<()>> },
+    Start { entered: Mutex<Option<oneshot::Sender<()>>>, release: Arc<Notify>, fail: bool },
+    Open,
+}
+
+struct StartupBackend {
+    gate: StartupGate,
+    starts: AtomicUsize,
+    stops: Arc<AtomicUsize>,
+    acknowledgements: Arc<AtomicUsize>,
+}
+
+struct StartupSession {
+    stops: Arc<AtomicUsize>,
+    acknowledgements: Arc<AtomicUsize>,
+}
+
+impl ContainedWorkerSession for StartupSession {
+    fn session_id(&self) -> MicroVmSessionId {
+        escaped_session_id()
+    }
+
+    fn acknowledge(&mut self, _task: &GuestTask) -> ContainedFuture<'_, ()> {
+        self.acknowledgements.fetch_add(1, Ordering::AcqRel);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
+        Box::pin(async { std::future::pending().await })
+    }
+
+    fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
+        self.stops.fetch_add(1, Ordering::AcqRel);
+        Box::pin(async { Ok(escaped_report()) })
+    }
+}
+
+impl ContainedWorkerBackend for StartupBackend {
+    fn preflight(&self, _task: &GuestTask) -> WorkerResult<()> {
+        Ok(())
+    }
+
+    fn session_id(&self) -> Result<MicroVmSessionId, Error> {
+        if let StartupGate::SessionId { entered, release } = &self.gate {
+            entered.send(()).expect("session id entered");
+            release.lock().expect("session id gate").recv().expect("session id released");
+        }
+        Ok(escaped_session_id())
+    }
+
+    fn start(
+        &self,
+        _id: MicroVmSessionId,
+        _launch: agents::ContainedVmLaunch,
+    ) -> ContainedFuture<'_, Box<dyn ContainedWorkerSession>> {
+        self.starts.fetch_add(1, Ordering::AcqRel);
+        let session = StartupSession {
+            stops: Arc::clone(&self.stops),
+            acknowledgements: Arc::clone(&self.acknowledgements),
+        };
+        match &self.gate {
+            StartupGate::Start { entered, release, fail } => {
+                entered
+                    .lock()
+                    .expect("start gate")
+                    .take()
+                    .expect("start entered")
+                    .send(())
+                    .expect("start observed");
+                let release = Arc::clone(release);
+                let fail = *fail;
+                Box::pin(async move {
+                    release.notified().await;
+                    if fail {
+                        Err(Error::MicroVmRefused {
+                            stage: shared_errors::MicroVmStage::Boot,
+                            reason: shared_errors::MicroVmRefusal::InsufficientIsolation,
+                        })
+                    } else {
+                        Ok(Box::new(session) as Box<dyn ContainedWorkerSession>)
+                    }
+                })
+            }
+            StartupGate::SessionId { .. } | StartupGate::Open => {
+                Box::pin(async move { Ok(Box::new(session) as Box<dyn ContainedWorkerSession>) })
+            }
+        }
+    }
+
+    fn stop_start(&self, _id: MicroVmSessionId) -> ContainedFuture<'_, TeardownReport> {
+        self.stops.fetch_add(1, Ordering::AcqRel);
+        Box::pin(async { Ok(escaped_report()) })
+    }
+
+    fn force_stop(&self, _id: &MicroVmSessionId) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+fn startup_task() -> GuestTask {
+    GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(shell("exit 0")),
+        input: None,
+        limits: limits(),
+    })
+    .expect("startup task")
+}
+
+fn startup_backend(gate: StartupGate) -> Arc<StartupBackend> {
+    Arc::new(StartupBackend {
+        gate,
+        starts: AtomicUsize::new(0),
+        stops: Arc::new(AtomicUsize::new(0)),
+        acknowledgements: Arc::new(AtomicUsize::new(0)),
+    })
+}
+
 struct Authority(PathBuf, Option<std::fs::File>);
 impl WorktreeAuthority for Authority {
     fn canonical_path(&self) -> &Path {
@@ -270,6 +389,198 @@ fn cancelled_start_check_after_advisory_publication_prevents_process_spawn() {
     assert!(!fixture.root.path().join(LAUNCH_MARKER).exists());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn cancellation_after_begin_mutation_before_process_spawn_never_starts_child() {
+    let root = tempfile::tempdir().expect("root");
+    let (entered, observed) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let authority = Arc::new(PausingDirectoryAuthority {
+        path: root.path().canonicalize().expect("path"),
+        entered,
+        release: Mutex::new(held),
+    });
+    let service = Arc::new(
+        LeaseService::new(1, Arc::new(SystemLeaseClock::default())).expect("lease service"),
+    );
+    let worktree = service.register_worktree(authority).expect("worktree");
+    let (process, _output) = start_owned_process(
+        Arc::clone(&service),
+        worktree,
+        "fixture-owner",
+        "before-child-spawn",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        WorkerProcessLaunch {
+            profile: Arc::new(shell(&format!(": > {LAUNCH_MARKER}"))),
+            input: None,
+            limits: limits(),
+        },
+    )
+    .expect("process");
+    tokio::time::timeout(WAIT, tokio::task::spawn_blocking(move || observed.recv_timeout(WAIT)))
+        .await
+        .expect("directory validation entered")
+        .expect("directory validation task")
+        .expect("directory validation signal");
+    assert_eq!(service.snapshot().expect("lease snapshot").len(), 1);
+    process.cancel();
+    release.send(()).expect("directory validation released");
+    let error = tokio::time::timeout(WAIT, process.wait())
+        .await
+        .expect("process completion")
+        .expect_err("cancelled process");
+    assert!(cancelled(&error.error));
+    assert!(!root.path().join(LAUNCH_MARKER).exists());
+    assert!(service.snapshot().expect("released lease").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancellation_after_process_spawn_reaps_child_before_launch_result() {
+    let fixture = Fixture::new();
+    let (entered, observed) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let held = Arc::new(Mutex::new(held));
+    fixture
+        .service
+        .observe_process_after_spawn(Arc::new(move |pid| {
+            entered.send(pid).expect("spawn observed");
+            held.lock().expect("spawn gate").recv().expect("spawn released");
+        }))
+        .expect("spawn observer");
+    let (process, _output) =
+        fixture.launch(shell(UNRELATED_PROCESS_SCRIPT), None, limits()).expect("process launch");
+    let pid = tokio::time::timeout(
+        WAIT,
+        tokio::task::spawn_blocking(move || observed.recv_timeout(WAIT)),
+    )
+    .await
+    .expect("spawn entered")
+    .expect("spawn entry task")
+    .expect("spawn signal");
+    process.cancel();
+    release.send(()).expect("spawn released");
+    let error = tokio::time::timeout(WAIT, process.wait())
+        .await
+        .expect("process completion")
+        .expect_err("cancelled process");
+    assert!(cancelled(&error.error));
+    let pid = Pid::from_raw(i32::try_from(pid).expect("pid range")).expect("pid");
+    assert!(test_kill_process(pid).is_err());
+    assert!(fixture.service.snapshot().expect("released lease").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancellation_during_worker_start_never_starts_vm() {
+    let fixture = Fixture::new();
+    let backend = startup_backend(StartupGate::Open);
+    let entered = Arc::new(Barrier::new(2));
+    let released = Arc::new(Barrier::new(2));
+    let worker_entered = Arc::clone(&entered);
+    let worker_released = Arc::clone(&released);
+    let armed = AtomicBool::new(true);
+    let (worker, _output) = start_owned_contained_worker_with_start_check(
+        Arc::clone(&fixture.service),
+        fixture.worktree(),
+        "fixture-owner",
+        "worker-start-gate",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        startup_task(),
+        backend.clone(),
+        &|| Ok(()),
+        Arc::new(move || {
+            if armed.swap(false, Ordering::AcqRel) {
+                worker_entered.wait();
+                worker_released.wait();
+            }
+            Ok(())
+        }),
+    )
+    .expect("contained worker");
+    tokio::time::timeout(WAIT, tokio::task::spawn_blocking(move || entered.wait()))
+        .await
+        .expect("worker entered")
+        .expect("worker entry task");
+    worker.cancel();
+    tokio::time::timeout(WAIT, tokio::task::spawn_blocking(move || released.wait()))
+        .await
+        .expect("worker released")
+        .expect("worker release task");
+    let completion = tokio::time::timeout(WAIT, worker.wait()).await.expect("worker completion");
+    assert!(matches!(completion.outcome, Err(error) if cancelled(&error.error)));
+    assert_eq!(backend.starts.load(Ordering::Acquire), 0);
+    assert!(fixture.service.snapshot().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancellation_after_begin_mutation_before_backend_start_never_starts_vm() {
+    let fixture = Fixture::new();
+    let (entered, observed) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let backend = startup_backend(StartupGate::SessionId { entered, release: Mutex::new(held) });
+    let (worker, _output) = start_owned_contained_worker(
+        Arc::clone(&fixture.service),
+        fixture.worktree(),
+        "fixture-owner",
+        "before-vm-start",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        startup_task(),
+        backend.clone(),
+    )
+    .expect("contained worker");
+    tokio::time::timeout(WAIT, tokio::task::spawn_blocking(move || observed.recv_timeout(WAIT)))
+        .await
+        .expect("session id entered")
+        .expect("session id entry task")
+        .expect("session id signal");
+    assert_eq!(fixture.service.snapshot().unwrap().len(), 1);
+    worker.cancel();
+    release.send(()).expect("session id released");
+    let completion = tokio::time::timeout(WAIT, worker.wait()).await.expect("worker completion");
+    assert!(matches!(completion.outcome, Err(error) if cancelled(&error.error)));
+    assert_eq!(backend.starts.load(Ordering::Acquire), 0);
+    assert_eq!(backend.stops.load(Ordering::Acquire), 0);
+    assert!(fixture.service.snapshot().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancellation_during_backend_start_stops_vm_with_typed_result() {
+    let failures = [false, true];
+    let expected = failures.len();
+    let mut observed = 0;
+    for fail in failures {
+        let fixture = Fixture::new();
+        let (entered, started) = oneshot::channel();
+        let release = Arc::new(Notify::new());
+        let backend = startup_backend(StartupGate::Start {
+            entered: Mutex::new(Some(entered)),
+            release: Arc::clone(&release),
+            fail,
+        });
+        let (worker, _output) = start_owned_contained_worker(
+            Arc::clone(&fixture.service),
+            fixture.worktree(),
+            "fixture-owner",
+            "in-vm-start",
+            WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+            startup_task(),
+            backend.clone(),
+        )
+        .expect("contained worker");
+        tokio::time::timeout(WAIT, started).await.expect("start entered").expect("start signal");
+        worker.cancel();
+        release.notify_one();
+        let completion =
+            tokio::time::timeout(WAIT, worker.wait()).await.expect("worker completion");
+        assert!(matches!(completion.outcome, Err(error) if cancelled(&error.error)));
+        assert!(completion.teardown_confirmed);
+        assert_eq!(backend.starts.load(Ordering::Acquire), 1);
+        assert_eq!(backend.stops.load(Ordering::Acquire), 1);
+        assert_eq!(backend.acknowledgements.load(Ordering::Acquire), 0);
+        assert!(fixture.service.snapshot().unwrap().is_empty());
+        observed += 1;
+    }
+    assert_eq!(observed, expected);
+}
+
 enum Gate {
     Hold(Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>),
     Refuse,
@@ -307,6 +618,42 @@ impl WorktreeAuthority for GatedAuthority {
             Ok(())
         } else {
             Err(agents::LeaseError::AuthorityRefused)
+        }
+    }
+}
+
+struct PausingDirectoryAuthority {
+    path: PathBuf,
+    entered: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl WorktreeAuthority for PausingDirectoryAuthority {
+    fn canonical_path(&self) -> &Path {
+        &self.path
+    }
+
+    fn common_repository_path(&self) -> &Path {
+        &self.path
+    }
+
+    fn validate(&self) -> LeaseResult<()> {
+        Ok(())
+    }
+
+    fn validate_directory(&self, directory: &File) -> LeaseResult<()> {
+        if std::thread::current().name() == Some(MONITOR_THREAD) {
+            self.entered.send(()).expect("directory validation entered");
+            self.release
+                .lock()
+                .expect("directory gate")
+                .recv()
+                .expect("directory validation released");
+        }
+        if directory.metadata().map_err(|_| LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(LeaseError::AuthorityRefused)
         }
     }
 }

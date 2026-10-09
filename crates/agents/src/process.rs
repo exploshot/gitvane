@@ -428,6 +428,9 @@ pub fn start_owned_contained_worker_with_start_check(
     let recorded = Arc::clone(&outcome);
     let confirmed = Arc::clone(&teardown_confirmed);
     let finished = Arc::clone(&outcome);
+    let launch_state = Arc::clone(&worker_start);
+    #[cfg(feature = "test-support")]
+    let start_observer = Arc::clone(&service);
     let worker = spawn_owned(
         service,
         worktree,
@@ -448,6 +451,9 @@ pub fn start_owned_contained_worker_with_start_check(
                     launch_directory,
                     started_sender,
                     teardown_confirmed: confirmed,
+                    launch_state,
+                    #[cfg(feature = "test-support")]
+                    start_observer,
                 },
             )
         },
@@ -481,6 +487,9 @@ struct ContainedRun {
     launch_directory: Arc<File>,
     started_sender: std::sync::mpsc::SyncSender<()>,
     teardown_confirmed: Arc<AtomicBool>,
+    launch_state: Arc<dyn Fn() -> WorkerResult<()> + Send + Sync>,
+    #[cfg(feature = "test-support")]
+    start_observer: Arc<LeaseService>,
 }
 
 fn contained_run(context: WorkerContext, run: ContainedRun) -> WorkerResult<()> {
@@ -521,6 +530,9 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
         launch_directory,
         started_sender,
         teardown_confirmed,
+        launch_state,
+        #[cfg(feature = "test-support")]
+        start_observer,
     } = run;
     let mut permit = ContainedMutationGuard {
         context,
@@ -534,6 +546,12 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
         directory: launch_directory,
         fence: permit._permit.fence(),
     };
+    #[cfg(feature = "test-support")]
+    start_observer.notify_contained_before_start()?;
+    if let Err(error) = launch_state().and_then(|()| context.checkpoint()) {
+        permit.teardown_verified = true;
+        return Err(error);
+    }
     let start = runtime.block_on(async {
         tokio::time::timeout(
             task.limits().max_runtime.min(CONTAINED_VM_START_DEADLINE),
@@ -541,6 +559,7 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
         )
         .await
     });
+    let post_start = launch_state().and_then(|()| context.checkpoint());
     let (session, start_error) = match start {
         Ok(Ok(session)) => (Some(session), None),
         Ok(Err(error)) => (None, Some(WorkerError::Operation(error))),
@@ -562,17 +581,22 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
         )?;
         teardown_confirmed.store(true, Ordering::Release);
         permit.teardown_verified = true;
-        return Err(error);
+        return Err(match post_start {
+            Ok(()) => error,
+            Err(error) => error,
+        });
     }
     let mut session = session.ok_or(WorkerError::JoinFailed)?;
-    let mut result = if session.session_id() == id {
-        context.checkpoint()
-    } else {
-        Err(WorkerError::Operation(Error::MicroVmRefused {
-            stage: MicroVmStage::Boot,
-            reason: MicroVmRefusal::InvalidGuestProtocol,
-        }))
-    };
+    let mut result = post_start.and_then(|()| {
+        if session.session_id() == id {
+            Ok(())
+        } else {
+            Err(WorkerError::Operation(Error::MicroVmRefused {
+                stage: MicroVmStage::Boot,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            }))
+        }
+    });
     let mut acknowledgement_timed_out = false;
     if result.is_ok() {
         result = match runtime.block_on(async {
@@ -1102,6 +1126,7 @@ fn start_owned_process_inner(
     let admitted = Arc::clone(&entered);
     let (ready_sender, ready_receiver) = watch::channel(LaunchStatus::Pending);
     let pinned = worktree.directory();
+    let after_spawn = Arc::clone(&service);
     let worker = spawn_owned(
         service,
         worktree,
@@ -1110,7 +1135,16 @@ fn start_owned_process_inner(
         Supervision { timing, shutdown: ShutdownPolicy::ProcessDrain },
         move |context| {
             admitted.store(true, Ordering::Release);
-            run(context, launch, pinned, sink, recorded, ready_sender, recording.recorders)
+            run(
+                context,
+                launch,
+                pinned,
+                sink,
+                recorded,
+                ready_sender,
+                recording.recorders,
+                after_spawn,
+            )
         },
         move || {
             if let Some(outcome) = final_outcome(&finished, &entered) {
@@ -1144,12 +1178,22 @@ fn run(
     outcome: Arc<OnceLock<WorkerOutcome>>,
     readiness: watch::Sender<LaunchStatus>,
     recorders: ProcessRecorders,
+    after_spawn: Arc<LeaseService>,
 ) -> WorkerResult<()> {
     let (report, reported) = sync_channel(1);
     let recorded = Arc::clone(&outcome);
     let spawned = thread::Builder::new().name(MONITOR_NAME.to_owned()).spawn(move || {
         let result = match catch_unwind(AssertUnwindSafe(|| {
-            monitor_inner(context, &launch, &pinned, sink, &recorded, &readiness, &recorders)
+            monitor_inner(
+                context,
+                &launch,
+                &pinned,
+                sink,
+                &recorded,
+                &readiness,
+                &recorders,
+                &after_spawn,
+            )
         })) {
             Ok(result) => result,
             Err(_) => {
@@ -1173,6 +1217,7 @@ fn monitor_inner(
     outcome: &OnceLock<WorkerOutcome>,
     readiness: &watch::Sender<LaunchStatus>,
     recorders: &ProcessRecorders,
+    after_spawn: &LeaseService,
 ) -> WorkerResult<()> {
     let started = context.begin_mutation().and_then(|permit| {
         let validated_directory = permit.validated_directory()?;
@@ -1188,11 +1233,50 @@ fn monitor_inner(
         {
             return Err(WorkerError::Lease(LeaseError::AuthorityRefused));
         }
+        context.checkpoint()?;
         Ok((permit, spawn(&launch.profile, pinned)?))
     });
     match started {
         Ok((permit, (child, input_pipe))) => {
+            #[cfg(feature = "test-support")]
+            let pid = child.id();
             let mut child = ProcessGuard::new(child);
+            #[cfg(feature = "test-support")]
+            let startup_check = after_spawn
+                .notify_process_after_spawn(pid)
+                .map_err(WorkerError::Lease)
+                .and_then(|()| context.checkpoint());
+            #[cfg(not(feature = "test-support"))]
+            let startup_check = {
+                let _ = after_spawn;
+                context.checkpoint()
+            };
+            if let Err(error) = startup_check {
+                let cleanup = child.cleanup(CLEANUP_DEADLINE).and_then(|()| {
+                    if group_alive(child.group)? {
+                        return Err(WorkerError::ProcessGroupRetentionTimedOut);
+                    }
+                    child.confirm_group_gone();
+                    Ok(())
+                });
+                let quarantine = if cleanup.is_err() { context.quarantine() } else { Ok(()) };
+                readiness.send_replace(if cleanup.is_ok() {
+                    LaunchStatus::FailedStopped
+                } else {
+                    LaunchStatus::Failed
+                });
+                let failure = match cleanup {
+                    Ok(()) => error,
+                    Err(cleanup) => chain(error, cleanup),
+                };
+                return launch_failed(
+                    outcome,
+                    match quarantine {
+                        Ok(()) => failure,
+                        Err(quarantine) => chain(failure, quarantine),
+                    },
+                );
+            }
             if let Some(recorder) = recorders.identity.as_ref() {
                 let recorded = process_identity(child.child_mut()?.id())
                     .and_then(|identity| recorder(identity));

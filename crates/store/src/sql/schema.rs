@@ -663,7 +663,6 @@ diesel::table! {
         facts_refreshed_at -> Nullable<BigInt>,
         head_ref_name -> Nullable<Text>,
         base_ref_name -> Nullable<Text>,
-        display_json -> Nullable<Text>,
         provider_is_stacked -> Nullable<Bool>,
         change_size_head_oid -> Nullable<Text>,
         change_size_base_oid -> Nullable<Text>,
@@ -671,6 +670,7 @@ diesel::table! {
         conflict_retry_after -> Nullable<BigInt>,
         conflict_target_oid -> Nullable<Text>,
         change_size_status -> Nullable<Text>,
+        display_json -> Nullable<Text>,
     }
 }
 

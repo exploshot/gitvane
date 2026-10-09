@@ -1629,7 +1629,7 @@ async fn gitlab_sync_populates_cached_display_and_preserves_unavailable_counts()
     mr["source_branch"] = json!("feature/cache");
     mr["target_branch"] = json!("main");
     mr["user_notes_count"] = json!(4);
-    mr["changes_count"] = json!(2);
+    mr["changes_count"] = json!("2");
     mr["head_pipeline"] = json!({ "status": "success" });
     mr["labels"] = json!([{ "name": "ready", "color": "#abcdef" }]);
     mr["reviewers"] =
@@ -2804,7 +2804,7 @@ async fn a_gitlab_link_header_advances_to_the_next_page() {
         json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", Some("author1"), &[])]);
     let page2_items =
         json!([make_gitlab_mr_node(902, 2, 42, "MR 2", "opened", Some("author2"), &[])]);
-    let next_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true>; rel=\"next\"";
+    let next_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true>; rel=\"next\"";
     let replies = vec![
         gitlab_ok_response(page1_items, Some(next_link), &[]),
         gitlab_ok_response(page2_items, None, &[]),
@@ -2823,7 +2823,7 @@ async fn a_gitlab_link_header_advances_to_the_next_page() {
     assert_eq!(
         cursor2.checkpoint(),
         Some(
-            "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true"
+            "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true"
         )
     );
 
@@ -2840,7 +2840,7 @@ async fn a_gitlab_next_page_link_preserves_the_merge_status_recheck_query() {
     let repo = test_repository(&scope, 42);
     let first = json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", None, &[])]);
     let second = json!([make_gitlab_mr_node(902, 2, 42, "MR 2", "opened", None, &[])]);
-    let link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true>; rel=\"next\"";
+    let link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true>; rel=\"next\"";
     let transport = ScriptedTransport::new(vec![
         gitlab_ok_response(first, Some(link), &[]),
         gitlab_ok_response(second, None, &[]),
@@ -2940,7 +2940,7 @@ async fn a_resumed_gitlab_walk_observes_a_stable_non_duplicating_order() {
         make_gitlab_mr_node(20, 2, 42, "MR 20", "opened", None, &[]),
         make_gitlab_mr_node(10, 1, 42, "MR 10", "opened", None, &[]),
     ]);
-    let next_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true>; rel=\"next\"";
+    let next_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true>; rel=\"next\"";
     let transport1 =
         ScriptedTransport::new(vec![gitlab_ok_response(page1_items, Some(next_link), &[])]);
     let clock1 = TestClock::new();
@@ -3058,7 +3058,7 @@ async fn a_gitlab_link_header_repeating_a_fetched_page_is_rejected() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
     let items = json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", None, &[])]);
-    let repeated_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=1&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true>; rel=\"next\"";
+    let repeated_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=1&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true>; rel=\"next\"";
     let transport =
         ScriptedTransport::new(vec![gitlab_ok_response(items, Some(repeated_link), &[])]);
     let clock = TestClock::new();
@@ -3080,7 +3080,7 @@ async fn a_gitlab_link_header_changing_query_filters_is_rejected() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
     let items = json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", None, &[])]);
-    let modified_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=opened&order_by=created_at&sort=asc&with_merge_status_recheck=true>; rel=\"next\"";
+    let modified_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=opened&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true>; rel=\"next\"";
     let transport =
         ScriptedTransport::new(vec![gitlab_ok_response(items, Some(modified_link), &[])]);
     let clock = TestClock::new();

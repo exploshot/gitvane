@@ -1,11 +1,10 @@
 import { PR_DISPLAY_UNAVAILABLE } from '@/constants/pullRequestDashboard'
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestList from '@/components/organisms/GcPullRequestList.vue'
-import GcTooltip from '@/components/atoms/GcTooltip.vue'
-import { PR_DASHBOARD_COPY, PR_DASHBOARD_ROW_HEIGHT_PX, PR_STATE_COPY } from '@/constants/pullRequestDashboard'
+import { PR_BRANCH_OID_LENGTH, PR_DASHBOARD_COPY, PR_DASHBOARD_ROW_HEIGHT_PX, PR_STATE_COPY } from '@/constants/pullRequestDashboard'
 import type { PrEmptyStateKind } from '@/constants/pullRequestDashboard'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { PullRequestDashboardState } from '@/stores/pullRequestDashboard'
@@ -217,8 +216,7 @@ describe('GcPullRequestList', () => {
     expect(rows[0]?.text()).toContain('octocat')
     expect(rows[0]?.text()).toContain('maintenance')
     expect(rows[0]?.text()).toContain(PR_DASHBOARD_COPY.activityUnavailable)
-    expect(rows[0]?.text()).toContain(PR_DASHBOARD_COPY.branchUnavailable)
-    expect(rows[0]?.text()).not.toContain('aaaaaaa')
+    expect(rows[0]?.text()).toContain('aaaaaaa')
   })
 
   it.each([['approved', 'Approved'], ['changesRequested', 'Changes requested'], ['reviewRequired', 'Review required']] as const)(
@@ -233,17 +231,25 @@ describe('GcPullRequestList', () => {
     },
   )
 
-  it('keeps commit OIDs in the branch tooltip and out of the row text', async () => {
+  it('uses each commit OID when its cached branch name is missing', async () => {
     const { wrapper, store } = mountList()
-    store.$patch({ repository, items: [pr()], loadState: 'ready' })
+    const headOid = 'a'.repeat(40)
+    const baseOid = 'b'.repeat(40)
+    store.$patch({ repository, items: [
+      pr({ id: 'both-missing', headOid, baseOid }),
+      pr({ id: 'base-missing', headOid, baseOid, display: { ...PR_DISPLAY_UNAVAILABLE, headBranch: 'feature' } }),
+    ], loadState: 'ready' })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('[data-pr-id]').text()).not.toContain('a'.repeat(40))
-    const tooltips = wrapper.findAllComponents(GcTooltip)
-    expect(tooltips.length).toBe(1)
-    await tooltips[0]?.get('span').trigger('mouseenter')
-    await flushPromises()
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('a'.repeat(40))
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('b'.repeat(40))
+    const expectedRows = 2
+    const rows = wrapper.findAll('[data-pr-id]')
+    expect(rows.length).toBe(expectedRows)
+    expect(rows[0]?.text()).toContain(headOid.slice(0, PR_BRANCH_OID_LENGTH))
+    expect(rows[0]?.text()).toContain(baseOid.slice(0, PR_BRANCH_OID_LENGTH))
+    expect(rows[0]?.find(`code[title="${headOid}"]`).exists()).toBe(true)
+    expect(rows[0]?.find(`code[title="${baseOid}"]`).exists()).toBe(true)
+    expect(rows[1]?.text()).toContain('feature')
+    expect(rows[1]?.text()).toContain(baseOid.slice(0, PR_BRANCH_OID_LENGTH))
+    expect(rows[1]?.find(`code[title="${baseOid}"]`).exists()).toBe(true)
   })
 
   it('opens a cached preview on selection and opens the review only on request', async () => {
@@ -259,6 +265,29 @@ describe('GcPullRequestList', () => {
     expect(openReview).not.toHaveBeenCalled()
     await wrapper.get('[data-ui="pull-request-preview.open-review"]').trigger('click')
     expect(openReview).toHaveBeenCalledOnce()
+  })
+
+  it('renders synchronized display fields in a merged pull request preview', async () => {
+    const { wrapper, store } = mountList()
+    store.$patch({ repository, items: [pr({
+      state: 'merged',
+      display: {
+        ...PR_DISPLAY_UNAVAILABLE,
+        description: 'Ship the finished feature',
+        ciRollup: 'All checks passed',
+        reviewers: [{ kind: 'user', login: 'octocat-reviewer', avatarUrl: null }],
+      },
+    })], loadState: 'ready' })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-pr-id]').trigger('click')
+
+    const preview = wrapper.get('[data-ui="pull-request-preview"]')
+    expect(preview.text()).toContain('Ship the finished feature')
+    expect(preview.text()).toContain('All checks passed')
+    expect(preview.text()).toContain('octocat-reviewer')
+    expect(preview.text()).not.toContain(PR_DASHBOARD_COPY.descriptionUnavailable)
+    expect(preview.text()).not.toContain(PR_DASHBOARD_COPY.checksUnavailable)
+    expect(preview.text()).not.toContain(PR_DASHBOARD_COPY.reviewerUnavailable)
   })
 
   it('clears a selected preview when the repository changes', async () => {

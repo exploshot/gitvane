@@ -1136,7 +1136,12 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
     assert_eq!(page.rows()[0].display_name.as_deref(), Some(ORIGIN_DISPLAY_NAME));
     assert_eq!(page.rows()[0].provider.as_deref(), Some(ORIGIN_PROVIDER));
     assert_eq!(page.rows()[0].ticket_ref.as_deref(), Some(ORIGIN_TICKET_REF));
+    assert_injected_run_access(&fixture, &run).await;
+    assert_injected_run_artifact(&fixture, &run).await;
+    assert_injected_run_controls(&fixture, &run).await;
+}
 
+async fn assert_injected_run_access(fixture: &RunFixture, run: &AgentRun) {
     let author = run_with_services(
         RunCommand::Author { run_id: run.run_id.to_hex() },
         &fixture.local,
@@ -1157,7 +1162,7 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
     .await
     .unwrap_err();
     assert_eq!(session.code(), "agent_run_isolation_unavailable");
-    let owners = run_command(&fixture, RunCommand::Owners { cursor: None }).await;
+    let owners = run_command(fixture, RunCommand::Owners { cursor: None }).await;
     assert_bounded(&owners);
     let owners: OwnershipPage = serde_json::from_value(owners.result).unwrap();
     let OwnershipPage::AvailablePage { rows, .. } = owners else {
@@ -1169,7 +1174,7 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
         .find(|row| row.ownership.owner.as_ref().is_some_and(|owner| owner.run_id == run.run_id))
         .unwrap();
     let field = run_command(
-        &fixture,
+        fixture,
         RunCommand::OwnerField {
             cursor: owned.path_cursor.clone(),
             field: OwnershipField::Path,
@@ -1192,7 +1197,9 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
     assert_bounded(&pool);
     let pool: ModelPoolObservability = serde_json::from_value(pool.result).unwrap();
     assert!(matches!(pool, ModelPoolObservability::Unavailable));
+}
 
+async fn assert_injected_run_artifact(fixture: &RunFixture, run: &AgentRun) {
     let history = AgentHistoryService::new(Arc::clone(&fixture.store), fixture.root.clone());
     let artifact = history
         .record_artifact(
@@ -1205,7 +1212,7 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
         .await
         .unwrap();
     let detail = run_command(
-        &fixture,
+        fixture,
         RunCommand::Detail {
             run_id: run.run_id.to_hex(),
             after_step_sequence: None,
@@ -1220,7 +1227,7 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
     assert!(detail.artifacts.iter().any(|row| row.id == artifact.id));
 
     let chunk = run_command(
-        &fixture,
+        fixture,
         RunCommand::Artifact {
             run_id: run.run_id.to_hex(),
             artifact_id: artifact.id,
@@ -1236,7 +1243,7 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
 
     let other = fixture
         .services
-        .admit_queued_for_test(request_for(&fixture, AgentRunId::from_bytes([2; 16])))
+        .admit_queued_for_test(request_for(fixture, AgentRunId::from_bytes([2; 16])))
         .await
         .unwrap();
     let scoped = run_with_services(
@@ -1270,8 +1277,10 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
     .unwrap_err();
     assert_eq!(too_large.code(), "agent_history_invalid_request");
     fixture.services.cancel(other.run_id, other.revision).await.unwrap();
+}
 
-    let replay = run_command(&fixture, RunCommand::Replay { since_sequence: 0 }).await;
+async fn assert_injected_run_controls(fixture: &RunFixture, run: &AgentRun) {
+    let replay = run_command(fixture, RunCommand::Replay { since_sequence: 0 }).await;
     assert_bounded(&replay);
     let replay: AgentRunReplay = serde_json::from_value(replay.result).unwrap();
     assert!(!replay.events.is_empty());
@@ -1291,7 +1300,7 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
     let paused = tokio::time::timeout(
         TEST_DEADLINE,
         run_command(
-            &fixture,
+            fixture,
             RunCommand::Pause { run_id: run.run_id.to_hex(), revision: run.revision },
         ),
     )
@@ -1301,7 +1310,7 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
     assert_eq!(paused.state, RunState::Paused);
     fixture.services.read_validated_output(run.run_id).await.unwrap();
     let resumed = run_command(
-        &fixture,
+        fixture,
         RunCommand::Resume { run_id: run.run_id.to_hex(), revision: paused.revision },
     )
     .await;
@@ -1310,7 +1319,7 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
     let cancelled = tokio::time::timeout(
         TEST_DEADLINE,
         run_command(
-            &fixture,
+            fixture,
             RunCommand::Cancel { run_id: run.run_id.to_hex(), revision: resumed.revision },
         ),
     )

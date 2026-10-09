@@ -270,13 +270,12 @@ fn process_identity_migration_91_is_additive_and_reversible() {
     let applied = connection.run_next_migration(MIGRATIONS).expect("process identity migration");
     assert_eq!(applied.to_string(), PROCESS_IDENTITY_VERSION);
     assert_eq!(user_table_names(&mut connection).len(), before_tables.len() + 1);
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survives"),
-        run
-    );
+    assert_input_schema_run(&mut connection, &run);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert process identity");
     assert_eq!(reverted.to_string(), PROCESS_IDENTITY_VERSION);
     assert_eq!(user_table_names(&mut connection), before_tables);
+    assert_input_schema_run(&mut connection, &run);
+    connection.run_pending_migrations(MIGRATIONS).expect("restore current schema");
     assert_eq!(AgentRunRepository::get(&mut connection, run.run.run_id).expect("run remains"), run);
 }
 
@@ -291,14 +290,16 @@ fn waiting_migration_83_is_additive_and_reversible() {
     let applied = connection.run_next_migration(MIGRATIONS).expect("waiting migration");
     assert_eq!(applied.to_string(), WAITING_VERSION);
     assert_eq!(user_table_names(&mut connection), before_tables);
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, run.run.run_id).expect("preserved run"),
-        run
-    );
+    assert_input_schema_run(&mut connection, &run);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("waiting rollback");
     assert_eq!(reverted.to_string(), WAITING_VERSION);
     assert_eq!(user_table_names(&mut connection), before_tables);
     assert_input_schema_run(&mut connection, &run);
+    connection.run_pending_migrations(MIGRATIONS).expect("restore current schema");
+    assert_eq!(
+        AgentRunRepository::get(&mut connection, run.run.run_id).expect("preserved run"),
+        run
+    );
 }
 
 #[test]

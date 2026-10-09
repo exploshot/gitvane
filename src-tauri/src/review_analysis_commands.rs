@@ -41,7 +41,7 @@ use crate::review_repository::{
     ResolvedReviewRepository, ReviewRepositoryService, linked_repository, managed_identity,
     progress as send_review_progress, refused as repository_refused,
 };
-use gitvane_core::review_hotspots::analyze_with_repository_hotspots;
+use gitvane_core::review_hotspots::{ReviewHotspotWindow, analyze_with_repository_hotspots};
 use workspace_runtime::review_inventory::{
     ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot,
     select_review_inventory,
@@ -749,12 +749,14 @@ async fn publish_captured_review(
                 &workdir,
                 &inventory,
                 ReviewOrderRuleInput { table: &table, source: &table_source },
-                saved_at,
-                &|| {
-                    if let Some(cancellation) = &worker_cancellation {
-                        cancellation.checkpoint()?;
-                    }
-                    Ok(())
+                ReviewHotspotWindow {
+                    analyzed_at: saved_at,
+                    checkpoint: &|| {
+                        if let Some(cancellation) = &worker_cancellation {
+                            cancellation.checkpoint()?;
+                        }
+                        Ok(())
+                    },
                 },
                 &mut report,
                 &mut begin,

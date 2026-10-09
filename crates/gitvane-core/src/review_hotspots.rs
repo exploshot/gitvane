@@ -20,16 +20,22 @@ fn hotspot_error(error: Error) -> Result<ReviewHotspotInput> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct ReviewHotspotWindow<'a> {
+    pub analyzed_at: i64,
+    pub checkpoint: &'a dyn Fn() -> Result<()>,
+}
+
 pub fn analyze_with_repository_hotspots(
     repo_path: &str,
     inventory: &ReviewAnalysisInventory,
     rules: ReviewOrderRuleInput<'_>,
-    analyzed_at: i64,
-    checkpoint: &dyn Fn() -> Result<()>,
+    window: ReviewHotspotWindow<'_>,
     progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
     begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
     publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
+    let ReviewHotspotWindow { analyzed_at, checkpoint } = window;
     let since = analyzed_at.checked_sub(REVIEW_HOTSPOT_WINDOW_SECONDS).ok_or_else(|| {
         shared_errors::Error::Validation { reason: REVIEW_HOTSPOT_TIME_OUT_OF_RANGE.to_owned() }
     })?;

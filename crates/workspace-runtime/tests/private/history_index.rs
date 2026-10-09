@@ -68,7 +68,7 @@ async fn current_hotspots_report_building_when_index_entries_are_at_capacity() {
     }
     let outcome = service.current_file_hotspots(&repo, &admission, 0, &|| Ok(()));
     release.store(true, Ordering::Release);
-    service.shutdown().expect("shutdown");
+    service.shutdown();
     assert_eq!(
         outcome.expect("capacity is a typed read"),
         crate::file_hotspots::FileHotspots::IndexBuilding

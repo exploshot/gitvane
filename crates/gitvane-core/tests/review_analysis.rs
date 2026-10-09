@@ -7,7 +7,7 @@ use gitvane_core::review_analysis::{
     get_review_precompute_progress, project_review_file, rank_pull_request_inbox,
     resolve_review_file_repository, resolve_review_pull_request_id,
 };
-use gitvane_core::review_hotspots::analyze_with_repository_hotspots;
+use gitvane_core::review_hotspots::{ReviewHotspotWindow, analyze_with_repository_hotspots};
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     identity::{AccountId, AccountScope, Deployment, ProviderInstance},
@@ -144,8 +144,7 @@ fn repository_hotspots_change_order_and_broken_history_records_unavailability() 
             table: &ReviewOrderRuleTable::default(),
             source: &ReviewOrderRuleSource::Global,
         },
-        HOTSPOT_REVIEW_TIME,
-        &|| Ok(()),
+        ReviewHotspotWindow { analyzed_at: HOTSPOT_REVIEW_TIME, checkpoint: &|| Ok(()) },
         &mut |_, _, _, _| Ok(()),
         &mut |_| Ok("generation".to_owned()),
         &mut |page| {
@@ -178,8 +177,7 @@ fn repository_hotspots_change_order_and_broken_history_records_unavailability() 
             table: &ReviewOrderRuleTable::default(),
             source: &ReviewOrderRuleSource::Global,
         },
-        HOTSPOT_REVIEW_TIME,
-        &|| Ok(()),
+        ReviewHotspotWindow { analyzed_at: HOTSPOT_REVIEW_TIME, checkpoint: &|| Ok(()) },
         &mut |_, _, _, _| Ok(()),
         &mut |partition| {
             published_summary = Some(partition.summary.clone());

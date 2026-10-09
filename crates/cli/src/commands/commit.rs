@@ -100,15 +100,15 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
     }
     text.push_str(&views::commit(amend, outcome));
     let mut output = Output::new(COMMAND, &result, text)?;
-    if let Some(report) = lint {
-        if !report.warnings.is_empty() {
-            let warning = format!(
-                "Commit message: {}",
-                report.warnings.iter().map(warning_text).collect::<Vec<_>>().join("; ")
-            );
-            output = output.with_warning(Some(warning.clone()));
-            output.text.push_str(&format!("{warning}\n"));
-        }
+    if let Some(report) = lint
+        && !report.warnings.is_empty()
+    {
+        let warning = format!(
+            "Commit message: {}",
+            report.warnings.iter().map(warning_text).collect::<Vec<_>>().join("; ")
+        );
+        output = output.with_warning(Some(warning.clone()));
+        output.text.push_str(&format!("{warning}\n"));
     }
     if let Some(warning) = lint_failure {
         output = output.with_warning(Some(warning.clone()));

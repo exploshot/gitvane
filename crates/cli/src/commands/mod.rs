@@ -679,21 +679,22 @@ async fn dispatch(
         Command::Submodule { command } => submodule::run(command, target, mcp).await,
         Command::Subtree { command } => subtree::run(command, target, mcp).await,
         Command::Log { limit, cursor, graph, author, since, until, oneline, follow, refs } => {
-            if let Some(path) = follow {
-                if limit.is_some()
+            if follow.is_some()
+                && (limit.is_some()
                     || cursor.is_some()
                     || graph
                     || author.is_some()
                     || since.is_some()
                     || until.is_some()
                     || oneline
-                    || !refs.is_empty()
-                {
-                    return Err(shared_errors::Error::Validation {
-                        reason: LOG_FOLLOW_OPTIONS_ERROR.to_owned(),
-                    }
-                    .into());
+                    || !refs.is_empty())
+            {
+                return Err(shared_errors::Error::Validation {
+                    reason: LOG_FOLLOW_OPTIONS_ERROR.to_owned(),
                 }
+                .into());
+            }
+            if let Some(path) = follow {
                 return log::follow(target, &path).await;
             }
             log::run(

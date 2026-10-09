@@ -61,31 +61,109 @@ let
   egressClient = pkgs.writeShellScriptBin "gitvane-egress" ''
     exec /bin/python3 /etc/gitvane/egress.py request "$@"
   '';
-  kernel = pkgs.linux.override {
-    structuredExtraConfig = with lib.kernel; {
-      DEVTMPFS = yes;
-      EXT4_FS = yes;
-      PCI = yes;
-      PROC_FS = yes;
-      SYSFS = yes;
-      TMPFS = yes;
-      VIRTIO = yes;
-      VIRTIO_BLK = yes;
-      VIRTIO_CONSOLE = yes;
-      FUSE_FS = yes;
-      VIRTIO_FS = yes;
-      VIRTIO_MMIO = yes;
-      VIRTIO_PCI = yes;
-      VSOCKETS = yes;
-      VIRTIO_VSOCKETS = yes;
-      CGROUPS = yes;
-      CGROUP_PIDS = yes;
-    } // lib.optionalAttrs (system == "x86_64-linux") {
-      PVH = yes;
-    };
+  kernelCommonConfig = pkgs.writeText "gitvane-guest-kernel-common.config" ''
+    CONFIG_64BIT=y
+    CONFIG_PRINTK=y
+    CONFIG_TTY=y
+    CONFIG_UNIX98_PTYS=y
+    CONFIG_BLK_DEV=y
+    CONFIG_BLOCK=y
+    CONFIG_EXT4_FS=y
+    CONFIG_DEVTMPFS=y
+    CONFIG_PROC_FS=y
+    CONFIG_SYSFS=y
+    CONFIG_TMPFS=y
+    CONFIG_FUSE_FS=y
+    CONFIG_VIRTIO_FS=y
+    CONFIG_PCI=y
+    CONFIG_VIRTIO=y
+    CONFIG_VIRTIO_BLK=y
+    CONFIG_VIRTIO_CONSOLE=y
+    CONFIG_VIRTIO_MMIO=y
+    CONFIG_VIRTIO_PCI=y
+    CONFIG_VSOCKETS=y
+    CONFIG_VIRTIO_VSOCKETS=y
+    CONFIG_CGROUPS=y
+    CONFIG_CGROUP_PIDS=y
+    CONFIG_BINFMT_ELF=y
+    CONFIG_BINFMT_SCRIPT=y
+    CONFIG_NET=y
+    CONFIG_UNIX=y
+    CONFIG_INET=y
+    CONFIG_NETDEVICES=y
+    CONFIG_FUTEX=y
+    CONFIG_EPOLL=y
+    CONFIG_EVENTFD=y
+    CONFIG_TIMERFD=y
+    CONFIG_SIGNALFD=y
+    CONFIG_INOTIFY_USER=y
+    CONFIG_MEMFD_CREATE=y
+    CONFIG_FILE_LOCKING=y
+    CONFIG_MULTIUSER=y
+    CONFIG_POSIX_TIMERS=y
+    # CONFIG_MODULES is not set
+  '';
+  kernelArchConfig = pkgs.writeText "gitvane-guest-kernel-arch.config" (
+    if system == "x86_64-linux" then ''
+      CONFIG_PVH=y
+      CONFIG_SERIAL_8250=y
+      CONFIG_SERIAL_8250_CONSOLE=y
+    '' else ''
+      CONFIG_OF=y
+      CONFIG_ARM_GIC=y
+      CONFIG_ARM_GIC_V3=y
+      CONFIG_ARM_PSCI_FW=y
+      CONFIG_PCI_HOST_GENERIC=y
+      CONFIG_SERIAL_AMBA_PL011=y
+      CONFIG_SERIAL_AMBA_PL011_CONSOLE=y
+    ''
+  );
+  kernelConfig = pkgs.stdenvNoCC.mkDerivation {
+    name = "gitvane-guest-kernel.config";
+    src = pkgs.linux.src;
+    depsBuildBuild = [ pkgs.buildPackages.stdenv.cc pkgs.buildPackages.bison pkgs.buildPackages.flex ];
+    postPatch = ''
+      patchShebangs scripts/
+    '';
+    buildPhase = ''
+      make ARCH=${pkgs.stdenv.hostPlatform.linuxArch} HOSTCC=${pkgs.buildPackages.stdenv.cc.targetPrefix}gcc allnoconfig
+      for fragment in ${kernelCommonConfig} ${kernelArchConfig}; do
+        while IFS= read -r option; do
+          case "$option" in
+            CONFIG_*=y)
+              name="''${option#CONFIG_}"
+              scripts/config --file .config --enable "''${name%=y}"
+              ;;
+          esac
+        done < "$fragment"
+      done
+      scripts/config --file .config --disable MODULES
+      make ARCH=${pkgs.stdenv.hostPlatform.linuxArch} HOSTCC=${pkgs.buildPackages.stdenv.cc.targetPrefix}gcc olddefconfig
+      for fragment in ${kernelCommonConfig} ${kernelArchConfig}; do
+        while IFS= read -r option; do
+          case "$option" in
+            CONFIG_*=y) grep -Fqx "$option" .config ;;
+          esac
+        done < "$fragment"
+      done
+      grep -Fqx '# CONFIG_MODULES is not set' .config
+    '';
+    installPhase = ''
+      cp .config "$out"
+    '';
   };
+  kernelBase = pkgs.linuxManualConfig {
+    inherit (pkgs.linux) version src modDirVersion;
+    configfile = kernelConfig;
+    config = { CONFIG_MODULES = "n"; };
+  };
+  kernel = kernelBase.overrideAttrs (previous: {
+    postInstall = (previous.postInstall or "") + lib.optionalString (system == "x86_64-linux") ''
+      cp vmlinux "$out/vmlinux"
+    '';
+  });
   kernelImage =
-    if system == "x86_64-linux" then "${kernel.dev}/vmlinux" else "${kernel}/Image";
+    if system == "x86_64-linux" then "${kernel}/vmlinux" else "${kernel}/Image";
   filesystemUuid = "8c564dfb-f19d-4ea1-9c39-72c95a2c1e2d";
   sourceDateEpoch = "1";
   filesystemBlockBytes = 4096;
@@ -156,6 +234,7 @@ pkgs.stdenvNoCC.mkDerivation {
       for option in CGROUPS CGROUP_PIDS DEVTMPFS EXT4_FS FUSE_FS PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
         grep -qx "CONFIG_$option=y" ${kernel.configfile}
       done
+      grep -qx '# CONFIG_MODULES is not set' ${kernel.configfile}
       ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_PVH=y" ${kernel.configfile}''}
       python3 - ${manifest} ${kernelImage} <<'PY' > guest-manifest.json
 import hashlib

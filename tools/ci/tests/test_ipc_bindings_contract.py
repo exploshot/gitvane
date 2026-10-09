@@ -11,7 +11,6 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = len(contract_module().registered_command_names())
 FLOW_COMMANDS = (
     "listFlows", "getFlow", "createFlow", "duplicateFlow", "archiveFlow",
     "restoreFlow", "saveFlowDraft", "saveFlowVersion", "importFlowYaml",

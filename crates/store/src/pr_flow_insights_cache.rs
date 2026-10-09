@@ -1,4 +1,4 @@
-use redb::{Database, ReadableTable, TableHandle};
+use redb::{Database, TableHandle};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::RepositoryPrInsights;

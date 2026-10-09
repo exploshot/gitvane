@@ -209,6 +209,12 @@ pub enum Command {
     },
     #[command(about = LOG_ABOUT)]
     Log {
+        #[arg(short = 'S', value_name = "STRING", conflicts_with = "pickaxe_regex", value_parser = crate::parse_text)]
+        pickaxe_string: Option<String>,
+        #[arg(short = 'G', value_name = "REGEX", conflicts_with = "pickaxe_string", value_parser = crate::parse_text)]
+        pickaxe_regex: Option<String>,
+        #[arg(long, value_name = "PATH", value_parser = crate::parse_text)]
+        path: Option<String>,
         #[arg(
             long,
             value_name = "N",
@@ -424,8 +430,19 @@ pub async fn stream_log(
     global: &GlobalArgs,
     emit: impl FnMut(&str) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    let Command::Log { limit: None, cursor: None, graph, author, since, until, oneline, refs } =
-        command
+    let Command::Log {
+        limit: None,
+        cursor: None,
+        graph,
+        author,
+        since,
+        until,
+        oneline,
+        refs,
+        pickaxe_string: None,
+        pickaxe_regex: None,
+        path: None,
+    } = command
     else {
         return Err(shared_errors::Error::Validation {
             reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
@@ -451,8 +468,19 @@ pub async fn stream_log_json(
     global: &GlobalArgs,
     emit: impl FnMut(&Output) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    let Command::Log { limit: None, cursor: None, graph, author, since, until, oneline, refs } =
-        command
+    let Command::Log {
+        limit: None,
+        cursor: None,
+        graph,
+        author,
+        since,
+        until,
+        oneline,
+        refs,
+        pickaxe_string: None,
+        pickaxe_regex: None,
+        path: None,
+    } = command
     else {
         return Err(shared_errors::Error::Validation {
             reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
@@ -599,7 +627,52 @@ async fn dispatch(
         Command::Worktree { command } => worktree::run(command, target, placement).await,
         Command::Submodule { command } => submodule::run(command, target, mcp).await,
         Command::Subtree { command } => subtree::run(command, target, mcp).await,
-        Command::Log { limit, cursor, graph, author, since, until, oneline, refs } => {
+        Command::Log {
+            limit,
+            cursor,
+            graph,
+            author,
+            since,
+            until,
+            oneline,
+            refs,
+            pickaxe_string,
+            pickaxe_regex,
+            path,
+        } => {
+            if let Some(pattern) = pickaxe_string.or(pickaxe_regex.clone()) {
+                if limit.is_some()
+                    || cursor.is_some()
+                    || graph
+                    || author.is_some()
+                    || since.is_some()
+                    || until.is_some()
+                    || !refs.is_empty()
+                {
+                    return Err(shared_errors::Error::Validation {
+                        reason: "pickaxe search cannot be combined with log filters or pagination"
+                            .to_owned(),
+                    }
+                    .into());
+                }
+                let mode = if pickaxe_regex.is_some() {
+                    shared_types::HistorySearchMode::ChangedLines
+                } else {
+                    shared_types::HistorySearchMode::Occurrences
+                };
+                return log::search(
+                    target,
+                    shared_types::HistorySearchRequest { mode, pattern, path },
+                    oneline,
+                )
+                .await;
+            }
+            if path.is_some() {
+                return Err(shared_errors::Error::Validation {
+                    reason: "--path requires -S or -G".to_owned(),
+                }
+                .into());
+            }
             log::run(
                 target,
                 limit,

@@ -27,6 +27,33 @@ const GRAPH_HIDDEN_REF_BUDGET: usize = 10_000;
 const NEAR_CAP_GRAPH_HIDDEN_REFS: usize = GRAPH_HIDDEN_REF_BUDGET - 1;
 const DEFAULT_LOG_HISTORY_COMMITS: usize = 51;
 const BROKEN_PIPE_HISTORY_COMMITS: usize = 2_048;
+const PICKAXE_SHORT_SHA_CHARS: usize = 7;
+
+#[test]
+fn pickaxe_log_json_reports_matching_commits_and_path_filter() {
+    let fixture = common::repository();
+    let first = fixture.head.to_string();
+    let (exit, reply) = json_in(&fixture.path, ["log", "-S", "one", "--path", TRACKED]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "log", "historySearch");
+    let hits = reply["result"]["data"]["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["sha"], first);
+    let (exit, reply) = json_in(&fixture.path, ["log", "-G", "^one", "--path", TRACKED]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "log", "historySearch");
+    assert_eq!(reply["result"]["data"]["hits"].as_array().unwrap().len(), 1);
+    let (exit, reply) = json_in(&fixture.path, ["log", "-S", "one", "--path", "missing.txt"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "log", "historySearch");
+    assert_eq!(reply["result"]["data"]["examined"], 1);
+    assert_eq!(reply["result"]["data"]["hits"].as_array().unwrap().len(), 0);
+    let human = gv_in(&fixture.path, ["log", "-S", "one", "--oneline"]);
+    assert!(human.status.success());
+    assert!(
+        String::from_utf8(human.stdout).unwrap().starts_with(&first[..PICKAXE_SHORT_SHA_CHARS])
+    );
+}
 
 fn test_limits() -> git_engine::GraphPageLimits {
     git_engine::GraphPageLimits {

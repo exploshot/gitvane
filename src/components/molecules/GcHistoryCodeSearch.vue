@@ -1,0 +1,131 @@
+<script setup lang="ts">
+import { onBeforeUnmount, ref, watch } from 'vue'
+
+import { searchHistory } from '@/api/historySearch'
+import { HISTORY_SEARCH_COPY as copy, HISTORY_SEARCH_JOB_KEY, HISTORY_SEARCH_MAX_EXAMINED, HISTORY_SEARCH_MAX_HITS, HISTORY_SEARCH_MAX_PATTERN_BYTES, HISTORY_SEARCH_POLL_MS, HISTORY_SEARCH_SHORT_SHA_CHARS } from '@/constants/historySearch'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { commands } from '@/types/generated/bindings'
+import type { HistorySearchHit, HistorySearchOutcome, JobId } from '@/types/generated/bindings'
+import { issueJobId } from '@/utils/jobId'
+
+const props = defineProps<{ repoPath: string | null; available: boolean }>()
+const emit = defineEmits<{ reveal: [sha: string] }>()
+const tasks = useBackgroundTasksStore()
+const mode = ref<'occurrences' | 'changedLines'>('occurrences')
+const pattern = ref('')
+const path = ref('')
+const hits = ref<HistorySearchHit[]>([])
+const state = ref<'idle' | 'running' | 'ready' | 'unavailable' | 'invalid'>('idle')
+const truncated = ref(false)
+let generation = 0
+let activeJob: JobId | null = null
+let timer: ReturnType<typeof setInterval> | null = null
+let taskId: number | null = null
+
+function valid(value: unknown): value is HistorySearchOutcome {
+  if (typeof value !== 'object' || value === null || !('hits' in value) || !('examined' in value) || !('truncated' in value)) return false
+  return Array.isArray(value.hits) && value.hits.length <= HISTORY_SEARCH_MAX_HITS
+    && typeof value.examined === 'number' && Number.isSafeInteger(value.examined) && value.examined >= 0 && value.examined <= HISTORY_SEARCH_MAX_EXAMINED
+    && typeof value.truncated === 'boolean'
+    && value.hits.every((hit: unknown) => typeof hit === 'object' && hit !== null && 'sha' in hit && 'summary' in hit
+      && typeof hit.sha === 'string' && /^[a-f0-9]{40}$/.test(hit.sha) && typeof hit.summary === 'string')
+}
+
+function clear(): void {
+  if (timer !== null) clearInterval(timer)
+  timer = null
+  if (taskId !== null) tasks.abandon(taskId)
+  taskId = null
+  const job = activeJob
+  activeJob = null
+  if (job !== null) void commands.cancelJob({ job, reason: 'requestedByUser' }).catch(() => undefined)
+}
+
+watch(() => [props.repoPath, props.available] as const, () => {
+  generation += 1
+  clear()
+  hits.value = []
+  truncated.value = false
+  state.value = props.repoPath === null || !props.available ? 'unavailable' : 'idle'
+}, { immediate: true })
+onBeforeUnmount(() => { generation += 1; clear() })
+
+async function poll(job: JobId, task: number, run: number): Promise<void> {
+  try {
+    const result = await commands.getJobProgress(job)
+    if (generation !== run) return
+    if (result.status === 'error') { if (timer !== null) clearInterval(timer); timer = null; return }
+    tasks.report(task, result.data.completedUnits, result.data.totalUnits)
+  } catch {
+    if (generation === run && timer !== null) { clearInterval(timer); timer = null }
+  }
+}
+
+async function submit(): Promise<void> {
+  if (props.repoPath === null || !props.available) { state.value = 'unavailable'; return }
+  const input = pattern.value
+  if (input.trim().length === 0 || new TextEncoder().encode(input).length > HISTORY_SEARCH_MAX_PATTERN_BYTES) {
+    hits.value = []
+    truncated.value = false
+    state.value = 'invalid'; return
+  }
+  generation += 1
+  clear()
+  const run = generation
+  const repoPath = props.repoPath
+  const searchMode = mode.value
+  const searchPath = path.value.trim() || null
+  hits.value = []
+  truncated.value = false
+  state.value = 'running'
+  try {
+    const job = await issueJobId(HISTORY_SEARCH_JOB_KEY)
+    if (generation !== run) { void commands.cancelJob({ job, reason: 'requestedByUser' }).catch(() => undefined); return }
+    activeJob = job
+    const task = tasks.begin({ kind: 'history-search', repoPath, cancel: () => { generation += 1; clear(); state.value = 'idle' } })
+    taskId = task
+    timer = setInterval(() => { void poll(job, task, run) }, HISTORY_SEARCH_POLL_MS)
+    const result = await searchHistory(repoPath, { mode: searchMode, pattern: input, path: searchPath }, job)
+    if (generation !== run) return
+    if (result.status === 'error' || !valid(result.data)) {
+      state.value = 'unavailable'
+      tasks.fail(task, result.status === 'error' ? result.error.message : copy.invalidResult, null)
+      taskId = null
+      return
+    }
+    hits.value = result.data.hits
+    truncated.value = result.data.truncated
+    state.value = 'ready'
+    tasks.settle(task)
+    taskId = null
+  } catch {
+    if (generation === run) { state.value = 'unavailable'; if (taskId !== null) tasks.fail(taskId, copy.failed, null); taskId = null }
+  } finally {
+    if (generation === run) {
+      if (timer !== null) clearInterval(timer)
+      timer = null
+      if (state.value === 'unavailable' && activeJob !== null) void commands.cancelJob({ job: activeJob, reason: 'requestedByUser' }).catch(() => undefined)
+      activeJob = null
+    }
+  }
+}
+</script>
+
+<template>
+  <section class="shrink-0 border-b border-bd p-gc-6 text-gc-12" data-ui="history-search">
+    <form class="flex flex-wrap items-center gap-gc-4" @submit.prevent="submit">
+      <strong>{{ copy.heading }}</strong>
+      <select v-model="mode" data-ui="history-search.mode" :aria-label="copy.heading"><option value="occurrences">{{ copy.stringMode }}</option><option value="changedLines">{{ copy.regexMode }}</option></select>
+      <input v-model="pattern" data-ui="history-search.pattern" :aria-label="copy.pattern" :placeholder="copy.pattern">
+      <input v-model="path" data-ui="history-search.path" :aria-label="copy.path" :placeholder="copy.path">
+      <button type="submit" data-ui="history-search.submit" :disabled="!available || repoPath === null || state === 'running'">{{ copy.search }}</button>
+    </form>
+    <p v-if="state === 'unavailable'" role="status">{{ copy.unavailable }}</p>
+    <p v-else-if="state === 'invalid'" role="status">{{ copy.invalid }}</p>
+    <p v-else-if="state === 'ready' && hits.length === 0" role="status">{{ copy.empty }}</p>
+    <p v-if="truncated" role="status">{{ copy.truncated }}</p>
+    <ol v-if="hits.length > 0" class="max-h-40 overflow-y-auto">
+      <li v-for="hit in hits" :key="hit.sha"><button type="button" :data-history-hit="hit.sha" @click="emit('reveal', hit.sha)"><code>{{ hit.sha.slice(0, HISTORY_SEARCH_SHORT_SHA_CHARS) }}</code> {{ hit.summary }}</button></li>
+    </ol>
+  </section>
+</template>

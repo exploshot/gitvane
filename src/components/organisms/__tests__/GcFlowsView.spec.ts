@@ -102,6 +102,28 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('GcFlowsView', () => {
+  it('drops the latest execution when its refresh becomes unavailable', async () => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    mocks.listFlowExecutions.mockResolvedValueOnce([executionFixture()]).mockRejectedValueOnce(new Error('repository unavailable'))
+    mocks.startFlowExecution.mockResolvedValue(executionFixture())
+    const wrapper = mount(GcFlowsView, { props: {
+      repositoryPath: '/tmp/example', targetBranch: 'main',
+    } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="flow.latest-execution"]').text()).toContain('execution-1')
+    await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
+    await wrapper.get('textarea[aria-label="Package brief"]').setValue('Change code')
+    await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.overview"]').trigger('click')
+    expect(wrapper.find('[data-ui="flow.latest-execution"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Execution history unavailable.')
+  })
+
   it('opens a Workbench run on its pinned flow execution', async () => {
     mocks.getFlowExecutionForRun.mockResolvedValue(executionFixture())
     mocks.listFlowExecutions.mockResolvedValue([executionFixture()])

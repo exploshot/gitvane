@@ -28,6 +28,9 @@ type FlowTab = 'overview' | 'designer' | 'runs' | 'simulations' | 'versions'
 type FlowNode = FlowDefinition['nodes'][number]
 type FlowEdge = FlowDefinition['edges'][number]
 type Phase = 'loading' | 'ready' | 'unavailable'
+type ExecutionListState = { phase: 'loading' }
+  | { phase: 'available'; executions: FlowExecution[] }
+  | { phase: 'unavailable'; reason: string }
 
 const props = defineProps<{
   runId?: AgentRunId | null
@@ -64,9 +67,8 @@ const pending = ref(false)
 const versionYaml = ref<Record<number, string>>({})
 const choices = ref<Record<string, string>>({})
 const simulation = ref<FlowSimulation | null>(null)
-const executions = ref<FlowExecution[]>([])
+const executionList = ref<ExecutionListState>({ phase: 'loading' })
 const selectedExecutionId = ref<string | null>(null)
-const executionUnavailable = ref(false)
 const packageTitle = ref('')
 const packageBrief = ref('')
 const packagePlan = ref('')
@@ -95,7 +97,10 @@ const branchingNodes = computed(() => draft.value?.nodes.filter(node => (nodeTyp
 const canSaveVersion = computed(() => draft.value !== null && !validating.value && validationError.value === null && !pending.value)
 const simulationEvents = computed(() => simulation.value?.events ?? [])
 const currentEvent = computed(() => simulationEvents.value[simulationStep.value] ?? null)
-const selectedExecution = computed(() => executions.value.find(item => item.id === selectedExecutionId.value) ?? null)
+const availableExecutions = computed(() => executionList.value.phase === 'available' ? executionList.value.executions : [])
+const latestExecution = computed(() => executionList.value.phase === 'available'
+  ? executionList.value.executions[0] ?? null : null)
+const selectedExecution = computed(() => availableExecutions.value.find(item => item.id === selectedExecutionId.value) ?? null)
 const selectedExecutionNode = computed(() => selectedExecution.value?.nodes.find(node => node.nodeId === selectedNodeId.value) ?? null)
 const selectedExecutionEvents = computed(() => selectedExecution.value?.events.filter(event => event.nodeId === selectedNodeId.value) ?? [])
 function canResumeExecution(execution: FlowExecution): boolean {
@@ -250,16 +255,17 @@ async function openFlow(id: string): Promise<void> {
     const loaded = await getFlow(id)
     if (generation !== selectionGeneration) return
     record.value = loaded
-    executions.value = []
+    executionList.value = { phase: 'loading' }
     selectedExecutionId.value = null
-    executionUnavailable.value = false
     try {
-      executions.value = await listFlowExecutions(id)
+      const loaded = await listFlowExecutions(id)
       if (generation !== selectionGeneration) return
-      const linked = executions.value.find(execution => execution.nodes.some(node => node.agentRunIds.includes(props.runId ?? '')))
-      selectedExecutionId.value = linked?.id ?? executions.value[0]?.id ?? null
+      executionList.value = { phase: 'available', executions: loaded }
+      const linked = loaded.find(execution => execution.nodes.some(node => node.agentRunIds.includes(props.runId ?? '')))
+      selectedExecutionId.value = linked?.id ?? loaded[0]?.id ?? null
     } catch {
-      executionUnavailable.value = true
+      if (generation !== selectionGeneration) return
+      executionList.value = { phase: 'unavailable', reason: FLOW_COPY.executionUnavailable }
     }
     draft.value = clone(loaded.draft)
     selectedNodeId.value = null
@@ -288,7 +294,7 @@ function back(): void {
   selectionGeneration += 1
   record.value = null
   draft.value = null
-  executions.value = []
+  executionList.value = { phase: 'loading' }
   selectedExecutionId.value = null
   operationError.value = null
   tab.value = 'overview'
@@ -304,13 +310,15 @@ async function refreshExecutions(flowId: string): Promise<void> {
   try {
     const loaded = await listFlowExecutions(flowId)
     if (record.value?.summary.id !== flowId) return
-    executions.value = loaded
-    executionUnavailable.value = false
+    executionList.value = { phase: 'available', executions: loaded }
     if (selectedExecutionId.value === null || !loaded.some(item => item.id === selectedExecutionId.value)) {
       selectedExecutionId.value = loaded[0]?.id ?? null
     }
   } catch {
-    if (record.value?.summary.id === flowId) executionUnavailable.value = true
+    if (record.value?.summary.id === flowId) {
+      executionList.value = { phase: 'unavailable', reason: FLOW_COPY.executionUnavailable }
+      selectedExecutionId.value = null
+    }
   }
 }
 
@@ -349,7 +357,12 @@ function actOnCheckpoint(action: 'approve' | 'reject' | 'stop', nodeId: string):
     : action === 'reject' ? rejectFlowExecution : stopFlowExecution
   void backgroundTasks.track({ kind: 'flows', repoPath: execution.package.repositoryPath, subject: execution.definition.name },
     () => run(execution.id, execution.revision)).then(updated => {
-      executions.value = executions.value.map(item => item.id === updated.id ? updated : item)
+      if (executionList.value.phase === 'available') {
+        executionList.value = {
+          phase: 'available',
+          executions: executionList.value.executions.map(item => item.id === updated.id ? updated : item),
+        }
+      }
       return refreshExecutions(execution.flowId)
     }).catch(() => {}).finally(() => {
       checkpointPending.value = false
@@ -739,14 +752,16 @@ onMounted(() => {
       if (linked === null) return
       await openFlow(linked.flowId)
       if (record.value?.summary.id !== linked.flowId) return
-      if (!executions.value.some(execution => execution.id === linked.id)) {
-        executions.value = [linked, ...executions.value]
+      executionList.value = {
+        phase: 'available',
+        executions: availableExecutions.value.some(execution => execution.id === linked.id)
+          ? availableExecutions.value : [linked, ...availableExecutions.value],
       }
       selectedExecutionId.value = linked.id
-      executionUnavailable.value = false
       tab.value = 'runs'
     } catch {
-      executionUnavailable.value = true
+      executionList.value = { phase: 'unavailable', reason: FLOW_COPY.executionUnavailable }
+      selectedExecutionId.value = null
     }
   })()
 })
@@ -846,16 +861,16 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
             @click="startExecution">{{ FLOW_COPY.startExecution }}</GcButton>
         </div>
         <h3>{{ FLOW_COPY.latestExecution }}</h3>
-        <GcButton v-if="executions[0]" data-ui="flow.latest-execution" @click="openExecution(executions[0].id)">{{ executions[0].id }} · {{ executions[0].state }}</GcButton>
-        <GcEmptyState v-else icon="agents" :line="executionUnavailable ? FLOW_COPY.executionUnavailable : FLOW_COPY.noExecution" />
+        <GcButton v-if="latestExecution" data-ui="flow.latest-execution" @click="openExecution(latestExecution.id)">{{ latestExecution.id }} · {{ latestExecution.state }}</GcButton>
+        <GcEmptyState v-else icon="agents" :line="executionList.phase === 'unavailable' ? executionList.reason : FLOW_COPY.noExecution" />
       </div>
       <div v-else-if="tab === 'runs'" class="flows-page">
         <h3>{{ FLOW_COPY.executions }}</h3>
-        <GcEmptyState v-if="executionUnavailable" icon="warning" :line="FLOW_COPY.executionUnavailable" />
-        <GcEmptyState v-else-if="executions.length === 0" icon="agents" :line="FLOW_COPY.noExecution" />
+        <GcEmptyState v-if="executionList.phase === 'unavailable'" icon="warning" :line="executionList.reason" />
+        <GcEmptyState v-else-if="availableExecutions.length === 0" icon="agents" :line="FLOW_COPY.noExecution" />
         <div v-else class="flows-executions" data-ui="flow.executions">
           <nav class="flows-execution-list">
-            <button v-for="execution in executions" :key="execution.id" type="button" :data-execution="execution.id"
+            <button v-for="execution in availableExecutions" :key="execution.id" type="button" :data-execution="execution.id"
               :aria-current="selectedExecutionId === execution.id ? 'true' : undefined" @click="openExecution(execution.id)">
               {{ execution.id }} · {{ FLOW_COPY.version }} {{ execution.version }} · {{ execution.state }}
             </button>

@@ -1287,13 +1287,13 @@ enum Mode {
     UncertainStop,
 }
 
-struct FakeGuest {
+pub(super) struct FakeGuest {
     program: Option<PathBuf>,
     mode: Mode,
     launches: Arc<Mutex<Vec<Vec<OsString>>>>,
-    stopping: Arc<AtomicBool>,
-    stop_gate: Arc<Notify>,
-    attempted: Arc<AtomicBool>,
+    pub(super) stopping: Arc<AtomicBool>,
+    pub(super) stop_gate: Arc<Notify>,
+    pub(super) attempted: Arc<AtomicBool>,
     staged_cargo: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
     staged_npm: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
 }
@@ -1310,6 +1310,10 @@ impl FakeGuest {
             staged_cargo: Arc::new(Mutex::new(Vec::new())),
             staged_npm: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    pub(super) fn hanging() -> Self {
+        Self::new(Some(GUEST_PROGRAM), Mode::Hang)
     }
 }
 

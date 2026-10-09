@@ -199,7 +199,7 @@ export function useRepositoryCommands() {
   }
   function deleteBranch(branchName: string): Promise<boolean> {
     if (!deletableBranches.value.some(branch => branch.name === branchName)) return invalid()
-    return execute(path => commands.deleteBranch(path, { branchName }), data => data === null)
+    return execute(path => commands.deleteBranch(path, { branchName, expectedTipOid: null }), data => data === null)
   }
   function fetch(remoteName: string, prune: boolean, downloadTags: boolean): Promise<boolean> {
     const remote = remotes.value.find(item => item.name === remoteName)

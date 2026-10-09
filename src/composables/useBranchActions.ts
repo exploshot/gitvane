@@ -12,6 +12,7 @@ import type { RemoteDeleteOperation } from '@/constants/destructiveConfirmation'
 import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { BRANCH_ACTION_COPY as copy } from '@/constants/branchActions'
+import { DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import type { BranchActionPrompt, BranchActionPromptKind } from '@/constants/branchActions'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import type { MainlineCandidate } from '@/constants/destructiveConfirmation'
@@ -27,7 +28,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/api/ipcCommands'
 import type {
-  BranchRef, BranchRemovalRequest, DestructiveOperation, IpcError, IpcErrorCode, PatchApplyOutcome, Result,
+  BranchRef, BranchRemovalRequest, ContextTargetState, DestructiveOperation, IpcError, IpcErrorCode, PatchApplyOutcome, Result,
   TagCreateOutcome,
 } from '@/types/generated/bindings'
 
@@ -59,6 +60,10 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   const warnings = ref<string[]>([])
   const prompt = ref<BranchActionPrompt | null>(null)
   const remoteDelete = ref<RemoteDeleteOperation | null>(null)
+  const localDelete = ref<{
+    branchName: string; targetOid: string; merged: boolean; path: string
+    tabId: string | null; tabEpoch: number; loadGeneration: number
+  } | null>(null)
   const branchRemoval = ref<{ baseRef: string; request: BranchRemovalRequest; worktreePath: string } | null>(null)
   let epoch = 0
   let confirmedOwner: {
@@ -83,7 +88,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     }))
   })
 
-  const busy = computed(() => pending.value || repoPath.value === null || confirmation.state.value !== null || remoteDelete.value !== null)
+  const busy = computed(() => pending.value || repoPath.value === null || confirmation.state.value !== null || remoteDelete.value !== null || localDelete.value !== null)
   const busyReason = computed(() => repoPath.value === null ? history.refusals.noRepository : copy.unavailable.busy)
   const resetReason = computed(() => busy.value ? busyReason.value
     : currentBranchName.value === null ? history.refusals.detachedHead : null)
@@ -112,6 +117,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     prompt.value = null
     confirmation.cancel()
     remoteDelete.value = null
+    localDelete.value = null
     branchRemoval.value = null
   })
   onScopeDispose(() => { epoch += 1 })
@@ -244,6 +250,53 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     if (remoteDelete.value === opened) remoteDelete.value = null
   }
 
+  function requestLocalDelete(target: ContextTargetState | null): void {
+    const path = repoPath.value
+    if (path === null || branch.value.kind !== 'localBranch' || branch.value.isHead
+      || target === null || typeof target.branchMerged !== 'boolean'
+      || target.branchCheckedOut !== false || pending.value) {
+      error.value = copy.deleteLocalBranchChanged
+      return
+    }
+    error.value = null
+    notice.value = null
+    localDelete.value = {
+      branchName: branch.value.name, targetOid: branch.value.targetSha, merged: target.branchMerged,
+      path, tabId: repository.activeTabId, tabEpoch: repository.activeTabEpoch, loadGeneration: loadGeneration.value,
+    }
+  }
+
+  function cancelLocalDelete(): void { if (!pending.value) localDelete.value = null }
+
+  async function confirmLocalDelete(): Promise<void> {
+    const opened = localDelete.value
+    if (opened === null || pending.value) return
+    if (opened.path !== repoPath.value || opened.tabId !== repository.activeTabId
+      || opened.tabEpoch !== repository.activeTabEpoch || opened.loadGeneration !== loadGeneration.value) {
+      localDelete.value = null
+      error.value = copy.deleteLocalBranchChanged
+      return
+    }
+    await run(async path => {
+      const checked = await commands.inspectContextTarget(path, opened.targetOid, opened.branchName)
+      if (opened.path !== repoPath.value || opened.tabId !== repository.activeTabId
+        || opened.tabEpoch !== repository.activeTabEpoch || opened.loadGeneration !== loadGeneration.value) {
+        if (localDelete.value === opened) localDelete.value = null
+        epoch += 1
+        pending.value = false
+        throw new BranchActionFailure({ code: 'validation', message: copy.deleteLocalBranchChanged })
+      }
+      if (checked.status === 'error') return checked
+      if (checked.data.branchMerged !== opened.merged || checked.data.branchCheckedOut !== false) {
+        throw new BranchActionFailure({ code: 'validation', message: copy.deleteLocalBranchChanged })
+      }
+      return commands.deleteBranch(path, {
+        branchName: opened.branchName, force: !opened.merged, expectedTipOid: opened.targetOid,
+      })
+    }, () => copy.deleteLocalBranchSucceeded(opened.branchName))
+    if (localDelete.value === opened && error.value === null) localDelete.value = null
+  }
+
   async function prepareBranchRemoval(worktreePath: string): Promise<void> {
     const path = repoPath.value
     const baseRef = repository.currentBranch?.fullName
@@ -255,7 +308,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     pending.value = true
     error.value = null
     try {
-      const result = await commands.classifyBranchHygiene(path, baseRef)
+      const result = await commands.classifyBranchHygiene(path, baseRef, DEFAULT_STALE_AFTER_DAYS)
       if (attempt !== epoch) return
       if (result.status === 'error') { error.value = result.error.message; return }
       const entry = result.data.entries.find(candidate => candidate.branchName === branch.value.name)
@@ -408,8 +461,9 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   }
 
   return {
-    pending, error, notice, warnings, prompt, remoteDelete, remoteDeleteReason, branchRemoval,
+    pending, error, notice, warnings, prompt, remoteDelete, remoteDeleteReason, localDelete, branchRemoval,
     requestRemoteDelete, cancelRemoteDelete, confirmRemoteDelete,
+    requestLocalDelete, cancelLocalDelete, confirmLocalDelete,
     prepareBranchRemoval, cancelBranchRemoval, confirmBranchRemoval,
     confirmation,
     resetReason, revertReason, mutationReason, upstreamTargets, upstreamReason,

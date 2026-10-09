@@ -1614,6 +1614,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "working_file_unsupported" => Ok(IpcErrorCode::WorkingFileUnsupported),
         "working_file_published" => Ok(IpcErrorCode::WorkingFilePublished),
         "working_file" => Ok(IpcErrorCode::WorkingFile),
+        "file_inspection_refused" => Ok(IpcErrorCode::FileInspectionRefused),
         "reset_refused" => Ok(IpcErrorCode::ResetRefused),
         "branch_upstream_refused" => Ok(IpcErrorCode::BranchUpstreamRefused),
         "branch_rename_refused" => Ok(IpcErrorCode::BranchRenameRefused),

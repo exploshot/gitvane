@@ -3,7 +3,9 @@ use crate::common;
 use std::collections::BTreeSet;
 
 use common::{scratch_repo_path, test_signature};
-use git_engine::{BranchHygieneLimits, classify_local_branches};
+use git_engine::{
+    BranchHygieneLimits, branch_divergences, branch_tip_activity, classify_local_branches,
+};
 use git2::{Oid, Repository, build::CheckoutBuilder};
 use shared_errors::{BranchHygieneRejection, Error, StackRejection};
 use shared_types::{
@@ -175,6 +177,28 @@ fn limits() -> BranchHygieneLimits {
 
 fn classify(scratch: &ScratchRepo) -> BranchHygieneReport {
     classify_local_branches(scratch.path(), BASE_BRANCH, limits()).unwrap()
+}
+
+#[test]
+fn branch_divergences_count_ahead_and_behind_against_selected_base() {
+    let scratch = init_repo("branch-health-divergence");
+    let root = root_commit(&scratch.repo);
+    let base =
+        commit_with_files(&scratch.repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    let feature =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let counts = branch_divergences(
+        scratch.path(),
+        &base.to_string(),
+        &[feature.to_string(), base.to_string()],
+    )
+    .unwrap();
+    assert_eq!(counts.len(), 2);
+    assert_eq!(counts, [(1, 1), (0, 0)]);
+    assert_eq!(
+        branch_tip_activity(scratch.path(), &base.to_string()).unwrap(),
+        scratch.repo.find_commit(base).unwrap().time().seconds()
+    );
 }
 
 fn entry<'a>(report: &'a BranchHygieneReport, branch_name: &str) -> &'a BranchHygieneEntry {

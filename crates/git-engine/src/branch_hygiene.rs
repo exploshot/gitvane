@@ -152,7 +152,31 @@ pub fn classify_local_branches(
         base_ref_name,
         base_tip_oid: base_tip.to_string(),
         entries,
+        health: None,
     })
+}
+
+pub fn branch_divergences(
+    repo_path: &str,
+    base_tip_oid: &str,
+    tip_oids: &[String],
+) -> Result<Vec<(usize, usize)>, Error> {
+    let repository = open_repository(repo_path)?;
+    let base = Oid::from_str(base_tip_oid).map_err(|error| git_err(OPERATION, error))?;
+    tip_oids
+        .iter()
+        .map(|tip_oid| {
+            let tip = Oid::from_str(tip_oid).map_err(|error| git_err(OPERATION, error))?;
+            repository.graph_ahead_behind(tip, base).map_err(|error| git_err(OPERATION, error))
+        })
+        .collect()
+}
+
+pub fn branch_tip_activity(repo_path: &str, tip_oid: &str) -> Result<i64, Error> {
+    let repository = open_repository(repo_path)?;
+    let tip = Oid::from_str(tip_oid).map_err(|error| git_err(OPERATION, error))?;
+    let commit = repository.find_commit(tip).map_err(|error| git_err(OPERATION, error))?;
+    Ok(commit.time().seconds())
 }
 
 // see NGG-444

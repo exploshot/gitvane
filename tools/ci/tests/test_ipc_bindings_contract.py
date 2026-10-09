@@ -10,21 +10,13 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 330
-BASELINE_COMMAND_COUNT = 330
-PRIOR_COMMAND_COUNT = 319
+COMMAND_COUNT = 333
+BASELINE_COMMAND_COUNT = 333
+PRIOR_COMMAND_COUNT = 330
 NEW_COMMANDS = (
-    "savePreviewProposal",
-    "authorizePreviewConfiguration",
-    "getPreviewConfiguration",
-    "resolvePreviewIdentity",
-    "startPreview",
-    "getPreviewSession",
-    "stopPreview",
-    "openPreviewWebview",
-    "setPreviewViewport",
-    "navigatePreview",
-    "closePreviewWebview",
+    "inspectContextTarget",
+    "getFileHistory",
+    "getFileBlame",
 )
 EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
@@ -77,7 +69,8 @@ class IpcBindingsContractTests(unittest.TestCase):
             for command in contract["commands"]
             for parts in [command.split("_")]
         ]
-        expected.extend(IN_FLIGHT_COMMANDS)
+        for preceding, command in IN_FLIGHT_COMMANDS:
+            expected.insert(expected.index(preceding) + 1, command)
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
         self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)

@@ -17,16 +17,17 @@ use shared_types::{
     CommitGraph, CommitIdentity, CommitOutcome, CommitRange, CommitRequest, ConflictResolution,
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, DestructiveOperation, DiffContextRequest,
     DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, FetchOutcome, FetchRequest,
-    GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit, HistoryIndexStatus, HunkSelection,
-    JobCancelRequest, JobId, JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome,
-    PatchApplyRequest, PullOutcome, PullRequest, PushOutcome, PushRefspecRequest, PushRequest,
-    RebaseAvailability, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
-    RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositoryStatus, ResetRequest,
-    RevertRequest, StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
-    StashSaveRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing, SubtreeAddRequest,
-    SubtreeEntry, SubtreeListing, SubtreePullRequest, TagCreateOutcome, TagCreateRequest,
-    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree,
-    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
+    FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit,
+    HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
+    OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
+    PushOutcome, PushRefspecRequest, PushRequest, RebaseAvailability, RebaseExecution, RebasePause,
+    RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint,
+    RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest, StashDropRequest, StashEntry,
+    StashListing, StashPopRequest, StashSaveRequest, StoreIdentity, SubmoduleInspection,
+    SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
+    TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    WorkspaceSession, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
+    WorktreeState, WorktreeStateRead,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -346,6 +347,58 @@ pub async fn get_diff_file(
     )
     .await?
     .into_diff_file()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_file_history(
+    repo_path: String,
+    path: String,
+    revision: Option<String>,
+    graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Vec<FileHistoryEntry>, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::FileHistory { path, revision },
+        ReadServices {
+            graph_cache: Some(Arc::clone(graph_cache.inner())),
+            ..ReadServices::default()
+        },
+        None,
+    )
+    .await?
+    .into_file_history()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_file_blame(
+    repo_path: String,
+    path: String,
+    revision: Option<String>,
+    graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<FileBlame, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::FileBlame { path, revision },
+        ReadServices {
+            graph_cache: Some(Arc::clone(graph_cache.inner())),
+            ..ReadServices::default()
+        },
+        None,
+    )
+    .await?
+    .into_file_blame()
     .map_err(IpcError::from)
 }
 
@@ -1154,6 +1207,28 @@ pub async fn preview_destructive_operation(
     )
     .await?
     .into_preview_destructive_operation()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn inspect_context_target(
+    repo_path: String,
+    commit_oid: String,
+    branch_name: Option<String>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<shared_types::ContextTargetState, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::ContextTarget { commit_oid, branch_name },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_context_target()
     .map_err(IpcError::from)
 }
 

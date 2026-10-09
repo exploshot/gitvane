@@ -336,6 +336,12 @@ fn detect_similar(diff: &mut Diff<'_>) -> Result<(), Error> {
     diff.find_similar(Some(&mut options)).map_err(|err| git_err("diff_find_similar", err))
 }
 
+pub(crate) fn detect_tree_renames(diff: &mut Diff<'_>) -> Result<(), Error> {
+    let mut options = DiffFindOptions::new();
+    options.renames(true);
+    diff.find_similar(Some(&mut options)).map_err(|err| git_err("diff_find_similar", err))
+}
+
 pub fn diff_workdir_to_index(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
     selectable_diff(repo_path, false, &|| Ok(()))
 }
@@ -456,7 +462,7 @@ pub(crate) fn tree_diff<'repo>(
     let mut diff = repo
         .diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), Some(&mut options))
         .map_err(|err| git_err("diff_tree_to_tree", err))?;
-    detect_similar(&mut diff)?;
+    detect_tree_renames(&mut diff)?;
     Ok(diff)
 }
 
@@ -1105,7 +1111,11 @@ fn pathspec_diff<'repo>(
                 .map_err(|err| git_err(TREE_TO_WORKDIR_OPERATION, err))?
         }
     };
-    detect_similar(&mut diff)?;
+    if matches!(target, DiffTarget::TreeToTree { .. } | DiffTarget::EmptyTreeToTree { .. }) {
+        detect_tree_renames(&mut diff)?;
+    } else {
+        detect_similar(&mut diff)?;
+    }
     Ok(diff)
 }
 

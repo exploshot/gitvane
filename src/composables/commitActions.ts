@@ -4,7 +4,7 @@ import type { Ref } from 'vue'
 import { errorMessage } from '@/utils/ipcError'
 import { COMMIT_ACTION_COPY } from '@/constants/commitActions'
 import { HISTORY_ACTION_COPY, historyEditSummary, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { IpcError, ResetMode, Result, TagAnnotation } from '@/types/generated/bindings'
 
 export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Promise<void>) {

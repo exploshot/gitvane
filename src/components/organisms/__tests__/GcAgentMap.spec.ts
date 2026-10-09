@@ -47,7 +47,7 @@ describe('GcAgentMap', () => {
     await wrapper.setProps({ selectedRunId: run.runId, selectedRun: run,
       detail: { run, worktreeAvailability: 'missing', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null } })
     expect(wrapper.get('.agents-map-inspector').text()).toContain(run.runId)
-    expect(wrapper.get('.agents-map-inspector').text()).toContain(AGENT_MAP_COPY.ticketUnavailable)
+    expect(wrapper.get('.agents-map-inspector').text()).toContain(`${AGENT_WORKBENCH_COPY.ticket}: ${AGENT_WORKBENCH_COPY.unknown}`)
     expect(wrapper.get('.agents-map-inspector').text()).toContain(AGENT_MAP_COPY.unavailableWorktree)
     await wrapper.get('.agents-map-inspector button').trigger('click')
     expect(wrapper.emitted('openWorkbench')).toHaveLength(1)

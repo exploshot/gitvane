@@ -6,7 +6,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { useRepositoryModes } from '@/composables/useRepositoryModes'
 import { REBASE_COPY } from '@/constants/rebase'
-import { REPOSITORY_HEADER_COPY as copy } from '@/constants/repositoryHeader'
+import { REBASE_MODE_ICON, REPOSITORY_HEADER_COPY as copy } from '@/constants/repositoryHeader'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
@@ -59,7 +59,7 @@ onMounted(() => {
 
 <template>
   <div ref="root" role="region" tabindex="-1" :aria-label="copy.rebaseMode" data-ui="repo.mode" class="rebase-mode">
-    <GcIcon name="branch" size="status" class="mode-icon" />
+    <GcIcon :name="REBASE_MODE_ICON" size="status" class="mode-icon" />
     <strong>{{ copy.rebaseMode }}</strong>
     <span aria-hidden="true" class="mode-dot">·</span>
     <template v-if="replacement !== null">

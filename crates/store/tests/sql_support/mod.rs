@@ -33,8 +33,10 @@ const PREVIEW_SNAPSHOT_MIGRATION_VERSION: &str = "00000000000097";
 const PREVIEW_VM_OWNERSHIP_MIGRATION_VERSION: &str = "00000000000098";
 const PREVIEW_RUNNING_MIGRATION_VERSION: &str = "00000000000099";
 const REVIEW_DRAFT_SUBMISSION_STARTED_MIGRATION_VERSION: &str = "00000000000094";
-const STACK_DISPLAY_NAME_MIGRATION_VERSION: &str = "00000000000101";
-const FLOWS_MIGRATION_VERSION: &str = "00000000000100";
+const PULL_REQUEST_DISPLAY_MIGRATION_VERSION: &str = "00000000000100";
+const AGENT_RUN_ORIGIN_MIGRATION_VERSION: &str = "00000000000101";
+const FLOWS_MIGRATION_VERSION: &str = "00000000000102";
+const STACK_DISPLAY_NAME_MIGRATION_VERSION: &str = "00000000000103";
 
 pub fn expected_migration_versions() -> Vec<String> {
     let mut versions: Vec<String> =
@@ -48,6 +50,8 @@ pub fn expected_migration_versions() -> Vec<String> {
     versions.push(PREVIEW_SNAPSHOT_MIGRATION_VERSION.to_owned());
     versions.push(PREVIEW_VM_OWNERSHIP_MIGRATION_VERSION.to_owned());
     versions.push(PREVIEW_RUNNING_MIGRATION_VERSION.to_owned());
+    versions.push(PULL_REQUEST_DISPLAY_MIGRATION_VERSION.to_owned());
+    versions.push(AGENT_RUN_ORIGIN_MIGRATION_VERSION.to_owned());
     versions.push(FLOWS_MIGRATION_VERSION.to_owned());
     versions.push(STACK_DISPLAY_NAME_MIGRATION_VERSION.to_owned());
     versions
@@ -298,6 +302,8 @@ pub fn pull_request(head: &CommitOid) -> PullRequestRecord {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     }
 }
 

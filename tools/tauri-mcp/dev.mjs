@@ -7,6 +7,7 @@ import {
 } from './port-guard.mjs';
 import { superviseChild } from './supervised-child.mjs';
 import { runRestartLoop } from './restart-loop.mjs';
+import { ensureBindingsFresh } from './vite-dev.mjs';
 
 const DEV_PORT = 5173;
 const LOOPBACK_HOSTS = ['::1', '127.0.0.1'];
@@ -121,8 +122,9 @@ for (const signal of STOP_SIGNALS) {
 process.on('uncaughtException', abandonLaunch);
 process.on('unhandledRejection', abandonLaunch);
 
-await ensurePortFree();
 try {
+  ensureBindingsFresh();
+  await ensurePortFree();
   const result = await runRestartLoop(spawnDevServer, () => stopping);
   if (result) process.exitCode = result.code ?? (result.signal ? 1 : 0);
 } catch (error) {

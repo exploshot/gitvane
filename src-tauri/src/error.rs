@@ -374,6 +374,7 @@ define_ipc_error_codes! {
     shared_errors::Error::ProviderResponseField { .. } => Provider,
     shared_errors::Error::ProviderRepositoryIdentityChanged { .. } => Provider,
     shared_errors::Error::Provider { .. } => Provider,
+    shared_errors::Error::ProviderAccountMismatch { .. } => Credential,
     shared_errors::Error::ProviderRepositoryNotAdmitted { .. } => RepositoryNotInSession,
     shared_errors::Error::ProviderAccountInUse { .. } => AccountRegistry,
     shared_errors::Error::WorktreeOccupiedByAgent { .. } => WorktreeOccupiedByAgent,

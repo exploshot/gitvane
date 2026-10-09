@@ -6,7 +6,7 @@ import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { graphPinFor } from '@/composables/graphPin'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { isGraphLayout, useRepositoryStore } from '@/stores/repository'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { GraphCursor, GraphPage, JobId } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
 

@@ -20,8 +20,9 @@ import {
   AGENT_AUTHOR_TASK_PREFIX, AGENT_DATE_KEY_LENGTH, AGENT_DETAIL_TABS, AGENT_RAIL_GROUPS, AGENT_RUN_COPY,
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_MAX_ARTIFACT_BYTES, AGENT_LOG_ARTIFACT_KIND,
   AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX,
+  AGENT_RUN_SHORT_ID_LENGTH,
   AGENT_WORKSPACE_COPY, AGENT_WORKSPACE_SURFACES,
-  AGENT_WORKBENCH_COPY, AGENT_MAP_LAYOUT, agentRunGroup, AGENT_METRICS_DAY_LIMIT,
+  AGENT_WORKBENCH_COPY, agentRunGroup, AGENT_METRICS_DAY_LIMIT,
 } from '@/constants/agentRuns'
 import type { AgentWorkspaceSurface } from '@/constants/agentRuns'
 import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
@@ -34,7 +35,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { AgentRun, AgentRunDetail, AgentRunId, BusPrincipalId } from '@/types/generated/bindings'
 import type { AgentRunAction } from '@/stores/agentRuns'
 
@@ -93,7 +94,8 @@ const runList = computed(() => agentRuns.phase === 'ready'
 const matchingRuns = computed(() => {
   const query = runQuery.value.trim().toLocaleLowerCase()
   return query.length === 0 ? runList.value : runList.value.filter(run =>
-    [run.runId, run.kind, run.state, run.worktreePath].some(value => value?.toLocaleLowerCase().includes(query)))
+    [runTitle(run), run.runId, run.kind, run.state, run.worktreePath, run.provider, run.ticketRef]
+      .some(value => value?.toLocaleLowerCase().includes(query)))
 })
 const runningCount = computed(() => agentRuns.groupedRuns.running.length)
 const queuedCount = computed(() => agentRuns.groupedRuns.queued.length)
@@ -225,7 +227,8 @@ function openSelectedInWorkbench(): void {
 }
 
 function runTitle(run: AgentRun): string {
-  return `${AGENT_WORKBENCH_COPY.runKinds[run.kind]} · ${run.runId.slice(0, AGENT_MAP_LAYOUT.shortId)}`
+  return run.displayName ?? AGENT_WORKBENCH_COPY.runTitle(
+    AGENT_WORKBENCH_COPY.runKinds[run.kind], run.runId.slice(0, AGENT_RUN_SHORT_ID_LENGTH))
 }
 
 function runGroup(run: AgentRun): string {
@@ -286,6 +289,9 @@ async function startAuthor(): Promise<void> {
       repositoryPath: path,
       kind: 'author',
       taskRef: `${AGENT_AUTHOR_TASK_PREFIX}${branch.targetSha}:${title}`,
+      displayName: null,
+      provider: null,
+      ticketRef: null,
       requiredIsolation: 'microVm',
       input: { instructions: task, contextRefs: [], providerModel: null, accountPin: null },
     })
@@ -656,7 +662,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                       {{ AGENT_WORKBENCH_COPY.provider }}
                     </small>
                     <strong>
-                      {{ AGENT_WORKBENCH_COPY.unknown }}
+                      {{ selectedRun.provider ?? AGENT_WORKBENCH_COPY.unknown }}
                     </strong>
                   </div>
                   <div>
@@ -686,7 +692,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 </div>
                 <div class="agents-detail-actions">
                   <span class="agents-ticket">
-                    {{ AGENT_WORKBENCH_COPY.ticketUnavailable }}
+                    {{ selectedRun?.ticketRef ?? AGENT_WORKBENCH_COPY.ticketUnavailable }}
                   </span>
                   <GcButton
                     size="row"
@@ -1261,21 +1267,13 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
 .agents-timeline-dot { width: var(--gc-size-8); height: var(--gc-size-8); border-radius: 50%; background: var(--gc-ac); margin-left: calc(-1 * var(--gc-size-13)); }
 .agents-timeline li span:last-child { color: var(--gc-tx3); }
 .agents-flows { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
-.agents-console { flex: 0 0 var(--gc-size-210); min-height: 0; border-top: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-diff-surface); display: flex; flex-direction: column; }
-.agents-console-tabs { padding: 0 var(--gc-size-8); }
-.agents-console-tabs span { margin-left: auto; color: var(--gc-tx3); }
-.agents-console-filter { display: flex; align-items: center; gap: var(--gc-size-12); padding: var(--gc-size-8) var(--gc-size-12); }
-.agents-console-filter input { max-width: var(--gc-size-260); }
-.agents-console-filter small { color: var(--gc-tx3); }
-.agents-console pre { overflow: auto; flex: 1; min-height: 0; padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); font-size: calc(var(--gc-size-11) + var(--gc-ui-font-offset)); white-space: pre-wrap; }
-.agents-map, .agents-flows { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
 .agents-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-14) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .agents-panel-head h3 { font-size: calc(var(--gc-size-15) + var(--gc-ui-font-offset)); font-weight: 650; }
 .agents-panel-head p { color: var(--gc-tx3); }
 .agents-flows-body { display: flex; flex: 1; min-height: 0; }
 .agents-map-tools { display: flex; align-items: center; gap: var(--gc-size-8); }
 .agents-map-tools button { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-4) var(--gc-size-8); }
-.agents-map-layout { display: flex; flex: 1; min-height: 0; }
+.agents-map-layout, .agents-flows-body { display: flex; flex: 1; min-height: 0; }
 .agents-map-canvas { position: relative; flex: 1; min-width: 0; overflow: hidden; cursor: grab; background-image: radial-gradient(var(--gc-bd) var(--gc-size-1), transparent var(--gc-size-1)); background-size: var(--gc-size-16) var(--gc-size-16); }
 .agents-map-plane { position: absolute; inset: 0; transform-origin: top left; pointer-events: none; }
 .agents-map-wires { position: absolute; inset: 0; fill: none; stroke: var(--gc-bd); stroke-width: var(--gc-size-2); }

@@ -37,6 +37,8 @@ fn item(number: u32) -> PullRequestInboxItem {
             reviewers: None,
             updated_at: Timestamp::from_epoch_seconds(1_700_000_000).unwrap(),
             facts: Default::default(),
+
+            display: Default::default(),
         },
         is_draft: false,
     }

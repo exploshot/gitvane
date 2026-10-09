@@ -40,6 +40,8 @@ fn sample_row(number: i32) -> PrInboxRow {
             labels: None,
             review_decision: None,
             provider_updated_at: Some(1_700_000_100),
+
+            display: Default::default(),
         },
         is_draft: number % 2 == 0,
         connection_id: CONNECTION_ID.to_string(),

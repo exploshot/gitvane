@@ -45,9 +45,10 @@ const tone = computed<StatusTone>(() => {
     <GcEmptyState v-if="runUnavailable" icon="warning" :line="AGENT_WORKSPACE_COPY.selectedRunUnavailable" />
     <template v-else-if="run !== null">
       <GcStatusPill :tone="tone" :label="run.state" />
-      <h3>{{ AGENT_WORKBENCH_COPY.runKinds[run.kind] }} · {{ run.runId.slice(0, AGENT_MAP_LAYOUT.shortId) }}</h3>
-      <p>{{ AGENT_MAP_COPY.providerUnavailable }} · {{ run.runId }}</p>
-      <p v-if="visibleDetail !== null" data-ui="agent-workspace.map.current-step">{{ AGENT_MAP_COPY.ticketUnavailable }} · {{ currentStepLabel }}:
+      <h3>{{ run.displayName ?? AGENT_WORKBENCH_COPY.runTitle(AGENT_WORKBENCH_COPY.runKinds[run.kind], run.runId.slice(0, AGENT_MAP_LAYOUT.shortId)) }}</h3>
+      <p>{{ AGENT_WORKBENCH_COPY.provider }}: {{ run.provider ?? AGENT_WORKBENCH_COPY.unknown }} · {{ run.runId }}</p>
+      <p>{{ AGENT_WORKBENCH_COPY.ticket }}: {{ run.ticketRef ?? AGENT_WORKBENCH_COPY.unknown }}</p>
+      <p v-if="visibleDetail !== null" data-ui="agent-workspace.map.current-step">{{ currentStepLabel }}:
         {{ latestStep?.kind ?? AGENT_WORKBENCH_COPY.unknown }}</p>
       <h5 v-if="visibleDetail !== null">{{ latestEventLabel }}</h5>
       <GcEmptyState v-if="historyPhase === 'unavailable' || historyPhase === 'error' || (historyPhase === 'ready' && visibleDetail === null)" icon="warning" :line="AGENT_WORKSPACE_COPY.unavailable" />

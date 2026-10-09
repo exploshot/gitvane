@@ -49,7 +49,7 @@ import { STACK_VIEW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BR
 import { useRepositoryStore } from '@/stores/repository'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useToastStore } from '@/stores/toasts'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type {
   ForeignStackTool,
   IpcError,

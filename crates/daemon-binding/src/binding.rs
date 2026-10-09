@@ -2219,16 +2219,14 @@ fn worker_error(error: WorkerError) -> Error {
         }
         WorkerError::Operation(error) => error,
         WorkerError::AdvisoryLockTimedOut => Error::AgentLeaseAdvisoryBusy,
-        error @ WorkerError::StoppingFailed { .. } if contains_advisory_lock_timeout(&error) => {
-            Error::AgentLeaseAdvisoryBusy
-        }
-        error @ WorkerError::ReleaseFailed { .. }
+        error @ (WorkerError::StoppingFailed { .. } | WorkerError::ReleaseFailed { .. })
             if contains_only_advisory_lock_timeouts(&error) =>
         {
             Error::AgentLeaseAdvisoryBusy
         }
         WorkerError::StoppingFailed { cause, completion }
-            if agents::cancellation_refusal(&cause) =>
+            if agents::cancellation_refusal(&cause)
+                && !contains_advisory_lock_timeout(&completion) =>
         {
             worker_error(*completion)
         }

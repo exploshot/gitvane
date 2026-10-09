@@ -139,22 +139,18 @@ fn recorded_exit_does_not_hide_worker_failure() {
 }
 
 #[test]
-fn nested_advisory_release_timeout_maps_to_retryable_busy_error() {
-    let timeout = WorkerError::ReleaseFailed {
-        cause: Box::new(WorkerError::AdvisoryLockTimedOut),
-        release: Box::new(WorkerError::AdvisoryLockTimedOut),
-    };
-    assert!(matches!(worker_error(timeout), Error::AgentLeaseAdvisoryBusy));
-
-    let other_failure = WorkerError::ReleaseFailed {
-        cause: Box::new(WorkerError::JoinFailed),
-        release: Box::new(WorkerError::Cancelled),
-    };
-    assert!(matches!(worker_error(other_failure), Error::Agent { .. }));
-}
-
-#[test]
-fn nested_advisory_timeout_preserves_release_failure_in_both_orders() {
+fn nested_advisory_timeout_is_busy_only_when_every_leaf_times_out() {
+    type Wrap = fn(WorkerError, WorkerError) -> WorkerError;
+    let wrappers: [(&str, Wrap); 2] = [
+        ("stopping", |cause, completion| WorkerError::StoppingFailed {
+            cause: Box::new(cause),
+            completion: Box::new(completion),
+        }),
+        ("release", |cause, release| WorkerError::ReleaseFailed {
+            cause: Box::new(cause),
+            release: Box::new(release),
+        }),
+    ];
     let teardown = || {
         WorkerError::Operation(Error::MicroVmTeardown {
             session_id: shared_errors::MicroVmSessionId::try_from(
@@ -167,27 +163,50 @@ fn nested_advisory_timeout_preserves_release_failure_in_both_orders() {
             }],
         })
     };
-    let failures = [
-        WorkerError::ReleaseFailed {
-            cause: Box::new(WorkerError::AdvisoryLockTimedOut),
-            release: Box::new(teardown()),
-        },
-        WorkerError::ReleaseFailed {
-            cause: Box::new(teardown()),
-            release: Box::new(WorkerError::AdvisoryLockTimedOut),
-        },
-    ];
-    let expected = failures.len();
-    assert!(expected >= 2);
-    let actual = failures
-        .into_iter()
-        .map(worker_error)
-        .filter(|error| {
-            matches!(error, Error::Agent { detail, .. }
-                if detail.contains("microVM teardown failed"))
-        })
-        .count();
-    assert_eq!(actual, expected);
+    let mut mixed = Vec::new();
+    let mut timeout_only = Vec::new();
+    for (name, wrap) in wrappers.iter().copied() {
+        mixed.push((name.to_owned(), wrap(WorkerError::AdvisoryLockTimedOut, teardown())));
+        mixed.push((name.to_owned(), wrap(teardown(), WorkerError::AdvisoryLockTimedOut)));
+        for (inner_name, inner) in wrappers.iter().copied() {
+            mixed.push((
+                format!("{name}/{inner_name}"),
+                wrap(
+                    WorkerError::AdvisoryLockTimedOut,
+                    inner(WorkerError::AdvisoryLockTimedOut, teardown()),
+                ),
+            ));
+            mixed.push((
+                format!("{inner_name}/{name}"),
+                wrap(
+                    inner(teardown(), WorkerError::AdvisoryLockTimedOut),
+                    WorkerError::AdvisoryLockTimedOut,
+                ),
+            ));
+        }
+        timeout_only.push((
+            name,
+            wrap(WorkerError::AdvisoryLockTimedOut, WorkerError::AdvisoryLockTimedOut),
+        ));
+    }
+    assert_eq!(mixed.len(), 12);
+    assert_eq!(timeout_only.len(), 2);
+    for (name, error) in mixed {
+        assert!(
+            matches!(worker_error(error), Error::Agent { detail, .. }
+                if detail.contains("microVM teardown failed")),
+            "{name} hid VM teardown"
+        );
+    }
+    for (name, error) in timeout_only {
+        assert!(matches!(worker_error(error), Error::AgentLeaseAdvisoryBusy), "{name}");
+    }
+
+    let cancelled_with_timeout = WorkerError::StoppingFailed {
+        cause: Box::new(WorkerError::Cancelled),
+        completion: Box::new(WorkerError::AdvisoryLockTimedOut),
+    };
+    assert!(matches!(worker_error(cancelled_with_timeout), Error::Agent { .. }));
 }
 
 fn leases() -> Arc<agents::LeaseService> {

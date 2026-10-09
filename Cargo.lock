@@ -2134,6 +2134,7 @@ dependencies = [
  "agents",
  "clap",
  "daemon-binding",
+ "futures-util",
  "getrandom 0.3.4",
  "git-engine",
  "git2",
@@ -2153,6 +2154,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "workspace-runtime",
 ]
 
@@ -4510,6 +4512,7 @@ dependencies = [
  "sha2",
  "shared-errors",
  "shared-types",
+ "store",
  "syn 2.0.119",
  "tempfile",
  "tokio",

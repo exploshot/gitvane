@@ -1,28 +1,38 @@
 import { REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
+import type { IconName } from '@/constants/shell'
 import { pluralize } from '@/utils/pluralize'
 
-function surfaceTitle(id: RepositorySurface): string {
+function surfaceEntry(id: RepositorySurface): typeof REPOSITORY_SURFACES[number] {
   const surface = REPOSITORY_SURFACES.find(entry => entry.id === id)
   if (surface === undefined) throw new Error(`Unknown repository surface ${id}`)
-  return surface.label
+  return surface
+}
+
+function surfaceTitle(id: RepositorySurface): string {
+  return surfaceEntry(id).label
+}
+
+function surfaceIcon(id: RepositorySurface): IconName {
+  return surfaceEntry(id).icon
 }
 
 export interface RepositoryViewTab {
   id: RepositorySurface
   label: string
   title: string
+  icon: IconName
 }
 
 export const REPOSITORY_VIEW_TABS: readonly RepositoryViewTab[] = [
-  { id: 'graph', label: 'History', title: surfaceTitle('graph') },
-  { id: 'pullRequests', label: 'PRs', title: surfaceTitle('pullRequests') },
-  { id: 'stacks', label: 'Stacks', title: surfaceTitle('stacks') },
-  { id: 'issues', label: 'Issues', title: surfaceTitle('issues') },
+  { id: 'graph', label: 'History', title: surfaceTitle('graph'), icon: surfaceIcon('graph') },
+  { id: 'pullRequests', label: 'PRs', title: surfaceTitle('pullRequests'), icon: surfaceIcon('pullRequests') },
+  { id: 'stacks', label: 'Stacks', title: surfaceTitle('stacks'), icon: surfaceIcon('stacks') },
+  { id: 'issues', label: 'Issues', title: surfaceTitle('issues'), icon: surfaceIcon('issues') },
 ]
 
-export const CONFLICTS_VIEW_TAB: RepositoryViewTab = { id: 'conflicts', label: 'Conflicts', title: surfaceTitle('conflicts') }
-export const COMPARE_VIEW_TAB: RepositoryViewTab = { id: 'compare', label: 'Compare', title: surfaceTitle('compare') }
+export const CONFLICTS_VIEW_TAB: RepositoryViewTab = { id: 'conflicts', label: 'Conflicts', title: surfaceTitle('conflicts'), icon: surfaceIcon('conflicts') }
+export const COMPARE_VIEW_TAB: RepositoryViewTab = { id: 'compare', label: 'Compare', title: surfaceTitle('compare'), icon: surfaceIcon('compare') }
 export const REBASE_MODE_SURFACE: RepositorySurface = 'rebase'
 export const REPOSITORY_HEADER_COMPACT_BELOW_PX = 1100
 

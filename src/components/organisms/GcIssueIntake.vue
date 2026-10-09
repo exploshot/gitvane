@@ -4,7 +4,9 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcIssueFields from '@/components/molecules/GcIssueFields.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { relativeShort } from '@/composables/useRelativeTime'
@@ -19,6 +21,7 @@ import {
   trackerFailureDetail,
 } from '@/composables/issueErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
+import { ISSUE_OPEN_IN_PROVIDER_SHORTCUT, ISSUE_START_WORK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
@@ -99,11 +102,59 @@ const displayIssues = computed(() => visibleIssues.value.filter(entry => {
   return (entryTime(right) ?? 0) - (entryTime(left) ?? 0) || entryId(right).localeCompare(entryId(left))
 }))
 const selected = computed(() => displayIssues.value.find(entry => entry.key === selectedKey.value) ?? null)
+type IssueCommentState = { kind: 'empty' } | { kind: 'unavailable'; reason: string; count: number | null }
+function commentState(count: number | null): IssueCommentState {
+  return count === 0 ? { kind: 'empty' } : { kind: 'unavailable', reason: copy.commentsUnsupported, count }
+}
+type TrackerDetail = { kind: 'loading' } | { kind: 'ready'; issue: TrackerIssuePreview } | { kind: 'unavailable'; reason: string }
+const trackerDetail = ref<TrackerDetail>({ kind: 'loading' })
+const selectedComments = computed(() => {
+  if (selected.value?.kind === 'provider') return commentState(selected.value.issue.commentCount)
+  return trackerDetail.value.kind === 'ready' ? commentState(trackerDetail.value.issue.commentCount) : null
+})
+let detailRequest = 0
+async function loadTrackerDetail(): Promise<void> {
+  const entry = selected.value
+  const path = props.repoPath
+  const request = ++detailRequest
+  trackerDetail.value = { kind: 'loading' }
+  if (entry?.kind !== 'tracker') return
+  if (path === null) { trackerDetail.value = { kind: 'unavailable', reason: copy.unavailable }; return }
+  try {
+    const result = await commands.getIssueTrackerPreview(path, entry.issue.connectionId, entry.issue.issueId)
+    if (request !== detailRequest || path !== props.repoPath || selected.value?.key !== entry.key) return
+    if (result.status === 'error') {
+      if (isUnavailableRepositoryError(result.error)) { unavailableRepository(); return }
+      trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
+      return
+    }
+    const outcome = result.data
+    const identity = outcome.kind === 'found' ? outcome.issue : outcome
+    if (identity.connectionId !== entry.issue.connectionId || identity.issueId !== entry.issue.issueId) {
+      trackerDetail.value = { kind: 'unavailable', reason: copy.invalidResponse }
+    } else if (outcome.kind === 'found') trackerDetail.value = { kind: 'ready', issue: outcome.issue }
+    else trackerDetail.value = { kind: 'unavailable', reason: outcome.kind === 'notFound' ? copy.issueNotFound
+      : outcome.kind === 'signInRequired' ? copy.signInRequired : trackerFailureDetail(outcome.reason) }
+  } catch (error) {
+    if (request === detailRequest && path === props.repoPath && selected.value?.key === entry.key) {
+      if (isUnavailableRepositoryError(error)) { unavailableRepository(); return }
+      trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
+    }
+  }
+}
+watch([selectedKey, () => props.repoPath, () => selected.value?.issue], () => { void loadTrackerDetail() }, { flush: 'sync' })
+useBackgroundStatusTask({ kind: 'component-progress', active: () => selected.value?.kind === 'tracker' && trackerDetail.value.kind === 'loading',
+  repoPath: () => props.repoPath, subject: () => copy.detailLoading,
+  identityKey: () => JSON.stringify([props.repoPath, selectedKey.value, detailRequest]),
+  failure: () => selected.value?.kind === 'tracker' && trackerDetail.value.kind === 'unavailable' ? trackerDetail.value.reason : null })
 const syncedLabel = computed(() => {
   if (lastSyncedAt.value === null) return copy.notSynced
   const age = relativeShort(Math.floor(lastSyncedAt.value / ISSUE_TIME_UNIT_MS), now.value)
   return loadError.value !== null || trackerError.value !== null ? copy.partialSync(age) : copy.synced(age)
 })
+const syncTooltip = computed(() => [syncedLabel.value, loadError.value, trackerError.value].filter(value => value !== null).join('\n'))
+const syncIndicator = computed(() => loadError.value !== null || trackerError.value !== null ? 'error'
+  : lastSyncedAt.value !== null && now.value - lastSyncedAt.value >= ISSUE_SYNC_INTERVAL_MS ? 'stale' : 'idle')
 const hasTrackerPages = computed(() => [...trackerOffsets.value.values()].some(offset => offset !== null))
 const nextCursor = ref<string | null>(null)
 const cursor = ref<string | null>(null)
@@ -725,6 +776,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   active = false
+  detailRequest += 1
   generation += 1
   trackerRequest += 1
   mentionRequest += 1
@@ -800,8 +852,8 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
     }
   } else if (event.key === 'Enter') { event.preventDefault(); selectEntry(entry) }
   else if (event.key === 'Escape') { selectedKey.value = null; menuKey.value = null }
-  else if (event.key.toLowerCase() === 's') { event.preventDefault(); startEntry(entry) }
-  else if (event.key.toLowerCase() === 'o') { event.preventDefault(); openEntry(entry) }
+  else if (matchesKeyboardShortcut(event, ISSUE_START_WORK_SHORTCUT)) { event.preventDefault(); startEntry(entry) }
+  else if (matchesKeyboardShortcut(event, ISSUE_OPEN_IN_PROVIDER_SHORTCUT)) { event.preventDefault(); openEntry(entry) }
 }
 </script>
 
@@ -841,11 +893,13 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
         </select>
       </label>
       <div class="issue-sync">
-        <span data-ui="issues.synced" class="text-gc-11 text-tx3">{{ syncedLabel }}</span>
-        <button v-if="repoPath !== null" data-ui="issues.refresh" type="button" class="issue-sync-button" :disabled="loading || trackerLoading" @click="refresh()">
-          <GcIcon name="spinner" size="control" :class="loading || trackerLoading ? 'issue-spin' : ''" />
-          {{ copy.refresh }}
-        </button>
+        <GcTooltip v-if="repoPath !== null" v-slot="{ describedBy }" :text="syncTooltip">
+          <button data-ui="issues.refresh" type="button" class="issue-sync-button" :disabled="loading || trackerLoading" :aria-busy="loading || trackerLoading" :aria-describedby="describedBy" @click="refresh()">
+            <GcIcon v-if="loading || trackerLoading" name="spinner" size="control" class="issue-spin" />
+            <span v-else-if="syncIndicator !== 'idle'" data-ui="issues.sync-indicator" class="issue-sync-dot" :class="syncIndicator === 'error' ? 'bg-red' : 'bg-amber'" />
+            {{ copy.refresh }}
+          </button>
+        </GcTooltip>
       </div>
     </GcWorkspaceToolbar>
     <div class="issue-content">
@@ -907,11 +961,26 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
           </header>
           <div class="issue-detail-body">
             <div class="issue-detail-meta"><span>{{ entryStateLabel(selected) }}</span><span>{{ copy[selected.source] }}{{ selected.kind === 'tracker' ? ` · ${trackerHosts.get(selected.issue.connectionId) ?? selected.issue.connectionId}` : '' }}</span></div>
-            <section><h3>{{ copy.description }}</h3><div v-if="selected.kind === 'tracker' && selected.issue.descriptionExcerpt" v-html="renderSafeMarkdown(selected.issue.descriptionExcerpt)" /><div v-else-if="selected.kind === 'provider' && selected.issue.description" v-html="renderSafeMarkdown(selected.issue.description)" /><p v-else>{{ copy.noDescription }}</p></section>
-            <section><h3>{{ copy.comments }}</h3><p>{{ selected.issue.commentCount ?? copy.noComments }}</p></section>
+            <div v-if="selected.kind === 'tracker' && trackerDetail.kind === 'unavailable'" role="alert" class="space-y-gc-8">
+              <p>{{ copy.detailUnavailable }} · {{ trackerDetail.reason }}</p>
+              <button type="button" class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev" @click="loadTrackerDetail">{{ copy.retryDetail }}</button>
+            </div>
+            <template v-if="selected.kind === 'provider' || trackerDetail.kind === 'ready'">
+              <GcIssueFields v-if="selected.kind === 'provider'" :issue="selected.issue" />
+              <GcIssueFields v-if="selected.kind === 'tracker' && trackerDetail.kind === 'ready'" :issue="trackerDetail.issue" />
+              <section><h3>{{ copy.description }}</h3>
+                <div v-if="selected.kind === 'tracker' && trackerDetail.kind === 'ready' && trackerDetail.issue.descriptionExcerpt" data-issue-description v-html="renderSafeMarkdown(trackerDetail.issue.descriptionExcerpt)" />
+                <div v-else-if="selected.kind === 'provider' && selected.issue.description" data-issue-description v-html="renderSafeMarkdown(selected.issue.description)" />
+                <p v-else>{{ copy.noDescription }}</p>
+                <p v-if="selected.kind === 'tracker' && trackerDetail.kind === 'ready' && trackerDetail.issue.descriptionExcerpt" class="text-gc-10 text-tx3">{{ copy.descriptionExcerpt }}</p>
+              </section>
+              <section v-if="selectedComments"><h3>{{ copy.comments }}</h3>
+                <p v-if="selectedComments.kind === 'empty'">{{ copy.noComments }}</p>
+                <p v-else><span v-if="selectedComments.count !== null">{{ selectedComments.count }} · </span>{{ copy.commentsUnavailable }} · {{ selectedComments.reason }}</p>
+              </section>
+            </template>
             <section><h3>{{ copy.branches }}</h3><ul v-if="linkedBranches(selected).length"><li v-for="branch in linkedBranches(selected)" :key="branch" class="issue-branch"><GcIcon name="branch" size="utility" />{{ branch }}</li></ul><p v-else>{{ copy.noBranches }}</p></section>
             <section><h3>{{ copy.linkedPullRequests }}</h3><ul v-if="linkedPullRequests(selected).length"><li v-for="pullRequest in linkedPullRequests(selected)" :key="pullRequest.key">{{ pullRequest.label }}</li></ul><p v-else>{{ copy.noLinkedPullRequests }}</p></section>
-            <section v-if="selected.kind === 'tracker' && selected.issue.linkedIssues.length"><h3>{{ copy.linkedIssues }}</h3><ul><li v-for="link in selected.issue.linkedIssues" :key="`${link.linkType}:${link.issueId}`">{{ link.linkType }} · {{ link.issueId }} {{ link.summary }}</li></ul></section>
             <div class="issue-detail-actions"><button type="button" :disabled="starting" @click="startEntry(selected)">{{ copy.startWork }}</button><button type="button" :disabled="opening" @click="openEntry(selected)">{{ copy.open }}</button></div>
           </div>
         </aside>
@@ -973,6 +1042,7 @@ function onRowKeydown(event: KeyboardEvent, entry: VisibleIssue, index: number):
 .issue-shortcuts { padding: 0 12px; color: var(--gc-tx3); font-size: 11px; }
 button:disabled { opacity: .5; }
 .issue-spin { animation: issue-spin 1s linear infinite; }
+.issue-sync-dot { width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @keyframes issue-spin { to { transform: rotate(360deg); } }
 </style>

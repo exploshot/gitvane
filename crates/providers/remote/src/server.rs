@@ -39,6 +39,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant, timeout, timeout_at};
 use tokio_tungstenite::accept_hdr_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::error::{Error as WebSocketError, ProtocolError};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
@@ -305,7 +306,9 @@ impl<H: ReadHandler> RemoteServer<H> {
         )
         .await
         .map_err(|_| transport("HTTP handshake timed out"))?
-        .map_err(|_| transport("HTTP authentication or upgrade failed"))?;
+        .map_err(|error| {
+            connection::socket_failure(error, "HTTP authentication or upgrade failed")
+        })?;
         let hello = decode_hello(&connection::text(&mut socket).await?)?;
         let session_text = AuthSecret::generate()?.identifier();
         let welcome = ServerWelcome {
@@ -465,7 +468,18 @@ impl<H: ReadHandler> RemoteServer<H> {
                             }
                             Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; None }
                             Some(Ok(Message::Pong(payload))) => { heartbeat.pong(&payload)?; None }
-                            Some(Ok(Message::Close(_))) | None => return Ok(()),
+                            Some(Ok(Message::Close(_)))
+                            | Some(Err(WebSocketError::ConnectionClosed))
+                            | Some(Err(WebSocketError::Protocol(ProtocolError::ResetWithoutClosingHandshake)))
+                            | None => return Ok(()),
+                            Some(Err(WebSocketError::Io(error)))
+                                if matches!(
+                                    error.kind(),
+                                    std::io::ErrorKind::ConnectionReset
+                                        | std::io::ErrorKind::ConnectionAborted
+                                        | std::io::ErrorKind::BrokenPipe
+                                        | std::io::ErrorKind::UnexpectedEof
+                                ) => return Ok(()),
                             _ => return Err(transport("unsupported or failed WebSocket frame")),
                         };
                         if let Some((message, request_size, chunk_permit)) = message {

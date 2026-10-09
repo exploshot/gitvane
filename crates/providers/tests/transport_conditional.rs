@@ -604,7 +604,7 @@ fn github_secondary_rate_limits_classify_as_rate_limited() {
     );
     assert_eq!(
         classify_response(StatusCode::NOT_FOUND, &with_budget, SECONDARY_LIMIT_BODY.as_bytes()),
-        Some(ConnectionFailure::Protocol)
+        Some(ConnectionFailure::NotFound)
     );
 }
 

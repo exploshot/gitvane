@@ -19,7 +19,7 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000096";
+const LATEST_VERSION: &str = "00000000000103";
 const SESSION_INBOX_PREVIOUS_VERSION: &str = "00000000000087";
 const SESSION_INBOX_VERSION: &str = "00000000000088";
 const PROCESS_IDENTITY_PREVIOUS_VERSION: &str = "00000000000089";

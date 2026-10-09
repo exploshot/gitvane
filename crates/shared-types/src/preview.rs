@@ -431,6 +431,13 @@ pub enum PreviewSettingsOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewIdentityOutcome {
+    Identity(PreviewIdentity),
+    Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum PreviewSessionOutcome {
     Session(PreviewSession),
     Unavailable(PreviewUnavailable),
@@ -501,6 +508,7 @@ pub struct PreviewSession {
     pub failure: Option<PreviewFailure>,
     pub stop_reason: Option<PreviewStopReason>,
     pub cleanup_error: bool,
+    pub endpoint: Option<String>,
     pub logs: Vec<u8>,
     pub dropped_log_bytes: u64,
     pub guest_running: Option<bool>,
@@ -527,6 +535,7 @@ impl PreviewSession {
             self.connection = PreviewConnection::Connected;
         } else {
             self.connection = PreviewConnection::Disconnected;
+            self.endpoint = None;
         }
         if next == PreviewPhase::Failed && self.failure.is_none() {
             self.failure = Some(PreviewFailure::Unknown);
@@ -558,6 +567,7 @@ impl PreviewSession {
             self.stop_reason = Some(PreviewStopReason::Restarted);
         }
         self.connection = PreviewConnection::Disconnected;
+        self.endpoint = None;
         self
     }
 }

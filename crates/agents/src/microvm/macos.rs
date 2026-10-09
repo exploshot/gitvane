@@ -193,7 +193,7 @@ impl BackendDriver for VzActor {
     }
 
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
-        if port != RELAY_PORT && port != EGRESS_PORT {
+        if port != RELAY_PORT && port != EGRESS_PORT && port != super::backend::PREVIEW_PORT {
             return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         let (tx, rx) = mpsc::sync_channel(1);

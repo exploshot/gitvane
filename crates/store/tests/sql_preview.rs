@@ -18,8 +18,18 @@ const REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET_VALUE: &str = "not-a-persisted-secret";
 const PREVIEW_CONFIGURATION_MIGRATION: &str = "00000000000095";
-const PREVIEW_STOP_REQUEST_MIGRATION: &str = "00000000000100";
+const PREVIEW_STOP_REQUEST_MIGRATION: &str = "00000000000101";
 const CONFIRMED_STOP_AT: u64 = 1_700_000_000_000;
+const PREVIEW_RUNNING_MIGRATION: &str = "00000000000099";
+const PREVIEW_RUNNING_REPOSITORY: &str = "preview-running";
+const PREVIEW_READY_REPOSITORY: &str = "preview-ready";
+const PREVIEW_RUNNING_WORKTREE: &str = "/tmp/preview-running-worktree";
+const PREVIEW_PROVIDER_REPOSITORY: &str = "preview-provider";
+const PREVIEW_PULL_REQUEST: &str = "preview-pull-request";
+const PREVIEW_GENERATION: i64 = 1;
+const PREVIEW_CLEANUP_ERROR: i32 = 0;
+const PREVIEW_ENDPOINT: &str = "http://127.0.0.1:32001";
+const UNTRUSTED_ENDPOINT: &str = "http://example.invalid:32001";
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const VM_PROVIDER_ID: &str = "11111111111111111111111111111111";
 const VM_PULL_ID: &str = "22222222222222222222222222222222";
@@ -148,6 +158,71 @@ fn preview_stop_request_is_fenced_and_cleared_on_new_generation() {
 }
 
 #[test]
+fn preview_endpoint_is_local_fenced_and_cleared_when_stopping() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    put_proposal(&store, identity.clone(), proposal()).expect("proposal");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Running,
+            None,
+            None,
+            false,
+        )
+        .expect("running");
+    assert!(
+        store
+            .set_preview_endpoint(
+                identity.clone(),
+                session.generation,
+                UNTRUSTED_ENDPOINT.to_owned()
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .set_preview_endpoint(
+                identity.clone(),
+                session.generation + 1,
+                PREVIEW_ENDPOINT.to_owned()
+            )
+            .is_err()
+    );
+    store
+        .set_preview_endpoint(identity.clone(), session.generation, PREVIEW_ENDPOINT.to_owned())
+        .expect("endpoint");
+    assert_eq!(
+        store.get_preview_session(identity.clone()).expect("read").expect("record").endpoint,
+        Some(PREVIEW_ENDPOINT.to_owned())
+    );
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Stopping,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("stopping");
+    assert_eq!(store.get_preview_session(identity).expect("read").expect("record").endpoint, None);
+}
+
+#[test]
 fn cleanup_failed_preview_stop_can_be_requested_again_for_the_same_owner() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
@@ -240,6 +315,71 @@ fn cleanup_failed_preview_stop_can_be_requested_again_for_the_same_owner() {
         .expect("failed without residue");
     assert!(
         !store.request_preview_stop(identity, next.generation, owner).expect("no cleanup request")
+    );
+}
+
+#[test]
+fn running_phase_migration_rollback_preserves_sessions_as_starting() {
+    use store::sql_schema::preview_sessions::dsl;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, PREVIEW_RUNNING_MIGRATION);
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert running migration");
+    assert_eq!(reverted.to_string(), PREVIEW_RUNNING_MIGRATION);
+    let applied =
+        connection.run_next_migration(store::MIGRATIONS).expect("apply running migration");
+    assert_eq!(applied.to_string(), PREVIEW_RUNNING_MIGRATION);
+
+    let sessions = [
+        (PREVIEW_RUNNING_REPOSITORY, "running", Some(PREVIEW_RUNNING_WORKTREE)),
+        (PREVIEW_READY_REPOSITORY, "ready", None),
+    ];
+    for (repository, phase, worktree_path) in sessions {
+        let inserted = diesel::insert_into(dsl::preview_sessions)
+            .values((
+                dsl::repository_identity.eq(repository),
+                dsl::provider_repository_id.eq(PREVIEW_PROVIDER_REPOSITORY),
+                dsl::pull_request_id.eq(PREVIEW_PULL_REQUEST),
+                dsl::revision.eq(REVISION),
+                dsl::generation.eq(PREVIEW_GENERATION),
+                dsl::phase.eq(phase),
+                dsl::connection.eq("connected"),
+                dsl::cleanup_error.eq(PREVIEW_CLEANUP_ERROR),
+                dsl::worktree_path.eq(worktree_path),
+            ))
+            .execute(&mut connection)
+            .expect("seed preview session");
+        assert_eq!(inserted, 1);
+    }
+
+    let before: Vec<(String, String, Option<String>)> = dsl::preview_sessions
+        .order(dsl::repository_identity.asc())
+        .select((dsl::repository_identity, dsl::phase, dsl::worktree_path))
+        .load(&mut connection)
+        .expect("sessions before rollback");
+    assert_eq!(before.len(), sessions.len());
+
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("rollback running phase");
+    assert_eq!(reverted.to_string(), PREVIEW_RUNNING_MIGRATION);
+    let after: Vec<(String, String, Option<String>)> = dsl::preview_sessions
+        .order(dsl::repository_identity.asc())
+        .select((dsl::repository_identity, dsl::phase, dsl::worktree_path))
+        .load(&mut connection)
+        .expect("sessions after rollback");
+    assert_eq!(after.len(), before.len());
+    assert_eq!(
+        after,
+        [
+            (PREVIEW_READY_REPOSITORY.to_owned(), "ready".to_owned(), None),
+            (
+                PREVIEW_RUNNING_REPOSITORY.to_owned(),
+                "starting".to_owned(),
+                Some(PREVIEW_RUNNING_WORKTREE.to_owned()),
+            ),
+        ]
     );
 }
 

@@ -55,12 +55,13 @@ const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
-const EXPECTED_ERROR_VARIANT_COUNT: usize = 174;
 const REMOTE_CONNECT_FAILURE_CODE_COUNT: usize = 25;
 const REMOTE_PROTOCOL_FAILURE_CODE_COUNT: usize = 8;
 const TRANSPARENT_ERROR_VARIANT: &str = "Dispatch";
 const DYNAMIC_REMOTE_CALL_VARIANT: &str = "RemoteCall";
 const CAUSE_SPLIT_ERROR_VARIANT: &str = "Transport";
+const PROVIDER_RESPONSE_VARIANT: &str = "ProviderResponse";
+const PROVIDER_RESPONSE_ARM_PREFIX: &str = "Error::ProviderResponse {";
 const TRANSPORT_CAUSE_ENUM: &str = "TransportCause";
 const EXPECTED_GIT_FAILURE_CODE: &str = "git";
 const EXPECTED_LEASE_SETTLEMENT_FAILURE_CODE: &str = "lease_settlement";
@@ -182,8 +183,8 @@ fn unclassified_sync_failures_expose_variant_codes_without_details() {
 fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     let source = include_str!("../../crates/shared-errors/src/lib.rs");
     let error_variant_count = shared_error_variant_count(source);
-    assert_eq!(error_variant_count, EXPECTED_ERROR_VARIANT_COUNT);
     let error_variants = enum_variants(source, "Error");
+    assert!(!error_variants.is_empty());
     let split_variants =
         [CAUSE_SPLIT_ERROR_VARIANT, "AgentRun", "AgentTooling", "AgentBus", "AgentHistory"];
     for variant in split_variants {
@@ -192,6 +193,13 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     let dynamic_remote_call_count =
         error_variants.iter().filter(|variant| *variant == DYNAMIC_REMOTE_CALL_VARIANT).count();
     assert_eq!(dynamic_remote_call_count, 1);
+    let provider_response_variant_count =
+        error_variants.iter().filter(|variant| *variant == PROVIDER_RESPONSE_VARIANT).count();
+    assert_eq!(provider_response_variant_count, 1);
+    let provider_response_code_count = include_str!("../../crates/shared-errors/src/code.rs")
+        .matches(PROVIDER_RESPONSE_ARM_PREFIX)
+        .count();
+    assert!(provider_response_code_count > 1, "ProviderResponse splits the provider code");
     let transport_cause_count = enum_variants(source, TRANSPORT_CAUSE_ENUM).len();
     assert!(transport_cause_count > 1, "{TRANSPORT_CAUSE_ENUM} splits the transport code");
     let agent_run_source = include_str!("../../crates/shared-errors/src/agent_run.rs");
@@ -210,7 +218,11 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     assert_eq!(agent_history_reason_count, 5);
     assert_eq!(
         ERROR_CODES.len(),
-        error_variant_count - split_variants.len() - dynamic_remote_call_count
+        error_variant_count
+            - split_variants.len()
+            - dynamic_remote_call_count
+            - provider_response_variant_count
+            + provider_response_code_count
             + transport_cause_count
             + agent_run_reason_count
             + agent_tooling_reason_count

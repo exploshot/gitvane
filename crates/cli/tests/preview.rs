@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PORT: u16 = 3000;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+const ENDPOINT: &str = "http://127.0.0.1:43174";
 const STOP_REQUEST_DEADLINE: Duration = Duration::from_secs(3);
 const STOP_REQUEST_POLL: Duration = Duration::from_millis(20);
 const STOP_RETRY_SETTLE_DELAY: Duration = Duration::from_millis(200);
@@ -677,6 +678,138 @@ fn preview_start_status_stop_and_logs_refuse_missing_sessions_with_typed_outcome
 }
 
 #[test]
+fn preview_identity_refuses_unlinked_repository_with_typed_outcome() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (code, reply) = run(
+        data.path(),
+        &fixture.path,
+        &["identity", "missing-pull-request", &fixture.head.to_string()],
+    );
+    assert_ne!(code, 0, "{reply}");
+    assert_eq!(reply["command"], "preview.identity");
+    assert_eq!(reply["result"], json!({"kind":"unavailable","value":"repository"}));
+}
+
+#[test]
+fn preview_identity_resolves_linked_pull_request() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let sql = store::open_app_sql_store(data.path()).expect("store");
+    let local_id = store::RecordId::generate().expect("local id");
+    let account_id = store::RecordId::generate().expect("account id");
+    let provider_id = store::RecordId::generate().expect("provider id");
+    let pull_id = store::RecordId::generate().expect("pull id");
+    let common = git_engine::repository_identity(fixture.path.to_str().expect("repository path"))
+        .expect("common directory");
+    let provider = store::ProviderRepositoryRecord {
+        id: provider_id.clone(),
+        provider_account_id: account_id.clone(),
+        remote_repository_id: "remote-id".to_owned(),
+        display_name: "preview fixture".to_owned(),
+        full_path: "fixture/preview".to_owned(),
+    };
+    tokio::runtime::Runtime::new().expect("runtime").block_on(async {
+        sql.upsert_provider_account(store::ProviderAccountRecord {
+            id: account_id,
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").expect("host"),
+            origin: "https://github.com:443".to_owned(),
+            remote_account_id: "fixture".to_owned(),
+            credential_reference: store::CredentialReference::parse("keychain:fixture")
+                .expect("reference"),
+            login: Some("fixture".to_owned()),
+        })
+        .await
+        .expect("account");
+        sql.upsert_provider_repository(provider.clone()).await.expect("provider");
+        sql.persist_repository_provider_link(
+            store::RepositoryRecord {
+                id: local_id,
+                canonical_git_dir: store::LocalDirectoryPath::parse(
+                    common.to_str().expect("common path"),
+                )
+                .expect("local path"),
+                display_name: "preview fixture".to_owned(),
+                last_opened_at: 1,
+                pinned_rank: None,
+            },
+            provider,
+            1,
+        )
+        .await
+        .expect("link");
+        sql.upsert_pull_request(store::PullRequestRecord {
+            id: pull_id.clone(),
+            provider_repository_id: provider_id.clone(),
+            remote_pull_request_id: "preview-pr".to_owned(),
+            number: 1,
+            title: "preview fixture".to_owned(),
+            state: store::PullRequestState::Open,
+            head_oid: store::CommitOid::parse(&fixture.head.to_string()).expect("head"),
+            fetched_at: 1,
+            base_oid: None,
+            author: None,
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+            facts: Default::default(),
+        })
+        .await
+        .expect("pull request");
+    });
+    let revision = fixture.head.to_string();
+    let (code, reply) = run(data.path(), &fixture.path, &["identity", pull_id.as_str(), &revision]);
+    assert_eq!(code, 0, "{reply}");
+    assert_eq!(reply["command"], "preview.identity");
+    assert_eq!(reply["result"]["kind"], "identity");
+    assert_eq!(reply["result"]["value"]["providerRepositoryId"], provider_id.as_str());
+    assert_eq!(reply["result"]["value"]["pullRequestId"], pull_id.as_str());
+    assert_eq!(reply["result"]["value"]["revision"], revision);
+}
+
+#[test]
+fn preview_endpoint_returns_live_owner_url() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, _share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    let owner = agents::current_process_identity_json().expect("owner");
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), generation, None, owner)
+            .expect("claim owner")
+    );
+    store
+        .advance_preview_session(
+            identity.clone(),
+            generation,
+            PreviewPhase::Running,
+            None,
+            None,
+            false,
+        )
+        .expect("running");
+    store.set_preview_endpoint(identity, generation, ENDPOINT.to_owned()).expect("endpoint");
+    let (code, reply) = run(data.path(), &fixture.path, &["endpoint", VM_SESSION_ID]);
+    assert_eq!(code, 0, "{reply}");
+    assert_eq!(reply["command"], "preview.endpoint");
+    assert_eq!(reply["result"]["kind"], "session");
+    assert_eq!(reply["result"]["value"]["endpoint"], ENDPOINT);
+}
+
+#[test]
+fn preview_endpoint_refuses_missing_session_with_typed_outcome() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (code, reply) = run(data.path(), &fixture.path, &["endpoint", VM_SESSION_ID]);
+    assert_ne!(code, 0, "{reply}");
+    assert_eq!(reply["command"], "preview.endpoint");
+    assert_eq!(reply["result"], json!({"kind":"unavailable","value":"session"}));
+}
+
+#[test]
 fn missing_repository_refuses_every_preview_verb_without_creating_store() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
@@ -692,7 +825,9 @@ fn missing_repository_refuses_every_preview_verb_without_creating_store() {
         secret_refs: Vec::new(),
         allowed_requirements: Vec::new(),
     });
-    let commands: [&[&str]; 7] = [
+    let revision = fixture.head.to_string();
+    let commands: [&[&str]; 9] = [
+        &["identity", "missing-pull-request", &revision],
         &["config", "show", &identity_json],
         &["config", "propose", &identity_json, &layers, &context],
         &["config", "authorize", &identity_json, &authorization],
@@ -700,6 +835,7 @@ fn missing_repository_refuses_every_preview_verb_without_creating_store() {
         &["status", &identity_json],
         &["stop", VM_SESSION_ID],
         &["logs", VM_SESSION_ID],
+        &["endpoint", VM_SESSION_ID],
     ];
     assert!(commands.len() > 0);
     for command in commands {
@@ -737,10 +873,12 @@ fn mcp_advertises_preview_verbs_and_returns_typed_unavailable_status() {
     for name in [
         "preview.config.show",
         "preview.config.propose",
+        "preview.identity",
         "preview.start",
         "preview.status",
         "preview.stop",
         "preview.logs",
+        "preview.endpoint",
     ] {
         assert!(names.contains(&name), "missing {name}");
     }

@@ -124,7 +124,7 @@ describe('appearance theme tokens', () => {
       const stylesheet = parseCss(readFileSync(resolve(file), 'utf8'))
       stylesheet.walkRules(rule => {
         if (!/data-gc-density='(compact|spacious)'/.test(rule.selector)) return
-        rule.walkDecls(declaration => overrides.push(declaration.prop))
+        rule.walkDecls(declaration => { overrides.push(declaration.prop) })
       })
     }
     expect(overrides.length).toBeGreaterThanOrEqual(14)

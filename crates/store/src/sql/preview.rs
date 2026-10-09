@@ -27,6 +27,7 @@ const MAX_PREVIEW_LAYERS_JSON_BYTES: usize =
 const INITIAL_GENERATION: u64 = 1;
 const BOOLEAN_FALSE: i32 = 0;
 const BOOLEAN_TRUE: i32 = 1;
+const PREVIEW_ENDPOINT_HOST: &str = "127.0.0.1";
 pub const PREVIEW_LOG_CAPACITY_BYTES: usize = 1024 * 1024;
 
 #[derive(QueryableByName)]
@@ -174,6 +175,8 @@ struct SessionRow {
     dropped_log_bytes: i64,
     #[diesel(sql_type = Integer)]
     stop_requested: i32,
+    #[diesel(sql_type = Nullable<Text>)]
+    endpoint: Option<String>,
 }
 
 #[derive(QueryableByName)]
@@ -200,6 +203,20 @@ fn sql_error(operation: &'static str, table: &str, error: diesel::result::Error)
 
 fn valid_identity(identity: &PreviewIdentity) -> Result<()> {
     identity.validate().map_err(|_| invalid_input())
+}
+
+fn valid_endpoint(endpoint: &str) -> bool {
+    let Ok(url) = url::Url::parse(endpoint) else {
+        return false;
+    };
+    url.scheme() == "http"
+        && url.host_str() == Some(PREVIEW_ENDPOINT_HOST)
+        && url.port().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
 }
 
 fn encode<T: serde::Serialize>(value: &T) -> Result<String> {
@@ -292,7 +309,7 @@ fn load_durable_session(
 ) -> Result<Option<DurablePreviewSession>> {
     valid_identity(identity)?;
     let row: Option<SessionRow> = diesel::sql_query(
-        "SELECT generation, phase, connection, failure, stop_reason, cleanup_error, owner_process_identity, session_id, logs, dropped_log_bytes, stop_requested FROM preview_sessions WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
+        "SELECT generation, phase, connection, failure, stop_reason, cleanup_error, owner_process_identity, session_id, logs, dropped_log_bytes, stop_requested, endpoint FROM preview_sessions WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
     )
     .bind::<Text, _>(&identity.repository_identity)
     .bind::<Text, _>(&identity.provider_repository_id)
@@ -307,6 +324,7 @@ fn load_durable_session(
             || row.logs.len() > PREVIEW_LOG_CAPACITY_BYTES
             || !matches!(row.cleanup_error, BOOLEAN_FALSE | BOOLEAN_TRUE)
             || !matches!(row.stop_requested, BOOLEAN_FALSE | BOOLEAN_TRUE)
+            || row.endpoint.as_deref().is_some_and(|endpoint| !valid_endpoint(endpoint))
         {
             return Err(corrupt(SESSIONS_TABLE));
         }
@@ -318,6 +336,7 @@ fn load_durable_session(
             failure: row.failure.map(parse_enum::<PreviewFailure>).transpose()?,
             stop_reason: row.stop_reason.map(parse_enum::<PreviewStopReason>).transpose()?,
             cleanup_error: row.cleanup_error == BOOLEAN_TRUE,
+            endpoint: row.endpoint,
             logs: row.logs,
             dropped_log_bytes: u64::try_from(row.dropped_log_bytes)
                 .map_err(|_| corrupt(SESSIONS_TABLE))?,
@@ -342,7 +361,7 @@ fn load_durable_session(
 
 fn write_session(connection: &mut SqliteConnection, session: &PreviewSession) -> Result<()> {
     let changed = diesel::sql_query(
-        "INSERT INTO preview_sessions (repository_identity, provider_repository_id, pull_request_id, revision, generation, phase, connection, failure, stop_reason, cleanup_error, logs, dropped_log_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(repository_identity, provider_repository_id, pull_request_id, revision) DO UPDATE SET generation = excluded.generation, phase = excluded.phase, connection = excluded.connection, failure = excluded.failure, stop_reason = excluded.stop_reason, cleanup_error = excluded.cleanup_error, logs = excluded.logs, dropped_log_bytes = excluded.dropped_log_bytes",
+        "INSERT INTO preview_sessions (repository_identity, provider_repository_id, pull_request_id, revision, generation, phase, connection, failure, stop_reason, cleanup_error, logs, dropped_log_bytes, endpoint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(repository_identity, provider_repository_id, pull_request_id, revision) DO UPDATE SET generation = excluded.generation, phase = excluded.phase, connection = excluded.connection, failure = excluded.failure, stop_reason = excluded.stop_reason, cleanup_error = excluded.cleanup_error, logs = excluded.logs, dropped_log_bytes = excluded.dropped_log_bytes, endpoint = excluded.endpoint",
     )
     .bind::<Text, _>(&session.identity.repository_identity)
     .bind::<Text, _>(&session.identity.provider_repository_id)
@@ -356,6 +375,7 @@ fn write_session(connection: &mut SqliteConnection, session: &PreviewSession) ->
     .bind::<Integer, _>(if session.cleanup_error { BOOLEAN_TRUE } else { BOOLEAN_FALSE })
     .bind::<Binary, _>(&session.logs)
     .bind::<BigInt, _>(i64::try_from(session.dropped_log_bytes).map_err(|_| invalid_input())?)
+    .bind::<Nullable<Text>, _>(&session.endpoint)
     .execute(connection)
     .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
     if changed != EXPECTED_ROWS {
@@ -662,6 +682,37 @@ impl SqlStore {
                 }
                 Ok(session)
             })
+        })
+    }
+
+    pub fn set_preview_endpoint(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+        endpoint: String,
+    ) -> Result<()> {
+        valid_identity(&identity)?;
+        if !valid_endpoint(&endpoint) {
+            return Err(invalid_input());
+        }
+        self.call_blocking(move |connection| {
+            let changed = diesel::sql_query(
+                "UPDATE preview_sessions SET endpoint = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND phase IN (?, ?)",
+            )
+            .bind::<Text, _>(endpoint)
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .bind::<Text, _>(enum_text(&PreviewPhase::Running)?)
+            .bind::<Text, _>(enum_text(&PreviewPhase::Ready)?)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            if changed != EXPECTED_ROWS {
+                return Err(invalid_input());
+            }
+            Ok(())
         })
     }
 
@@ -1155,6 +1206,7 @@ fn begin_on_connection(
         failure: None,
         stop_reason: None,
         cleanup_error: false,
+        endpoint: None,
         logs: Vec::new(),
         dropped_log_bytes: 0,
         guest_running: None,

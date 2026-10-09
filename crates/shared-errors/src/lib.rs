@@ -160,6 +160,12 @@ pub enum Error {
         #[source]
         source: Box<Error>,
     },
+    #[error("review draft cleanup incomplete: {detail}: {source}")]
+    ReviewDraftCleanupIncomplete {
+        #[source]
+        source: Box<Error>,
+        detail: String,
+    },
     #[error("worktree {worktree_path} is occupied by agent {owner} on task {task_id}")]
     WorktreeOccupiedByAgent { worktree_path: String, owner: String, task_id: String },
     #[error("repository lease handoff refused")]
@@ -196,6 +202,8 @@ pub enum Error {
     AgentLeaseNotFound { lease_id: String },
     #[error("remote transport refused: {reason}")]
     RemoteTransport { reason: &'static str },
+    #[error("remote peer closed the connection")]
+    RemotePeerClosed,
     #[error("{message}")]
     RemoteConnection { message: String },
     #[error("{message}")]
@@ -279,6 +287,9 @@ pub enum Error {
     #[error("rebase plan illegally reorders commits around merge: {merge_oid}")]
     RebasePlanIllegalReorder { merge_oid: String },
 
+    #[error("rebase range contains merge commit {merge_oid}, which cannot be replayed")]
+    RebaseRangeContainsMerge { merge_oid: String },
+
     #[error("rebase conflict while applying {commit_oid} in {sequencer_path:?}: {paths:?}")]
     RebaseConflict { commit_oid: String, paths: Vec<String>, sequencer_path: PathBuf },
 
@@ -340,6 +351,12 @@ pub enum Error {
 
     #[error("provider '{provider}' refused HTTP {status_code}: {detail}")]
     ProviderRefused { provider: String, status_code: u16, detail: String },
+
+    #[error("provider '{provider}' version {release} is below the supported minimum {minimum}")]
+    ProviderVersionBelowMinimum { provider: String, release: String, minimum: String },
+
+    #[error("the linked provider project no longer matches the origin remote '{full_path}'")]
+    ProviderRepositoryIdentityChanged { full_path: String },
 
     #[error("provider '{provider}' rate limit exceeded: {detail}")]
     RateLimited { provider: String, detail: String },
@@ -762,6 +779,7 @@ pub use agent_lease::AgentLeaseAdvisoryError;
 
 mod code;
 pub use code::{
-    ERROR_CODES, ErrorClass, PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE,
-    canonical_error_code, error_class_for_code,
+    ERROR_CODES, ErrorClass, PROVIDER_FAILURE_CODE, PROVIDER_NOT_FOUND_CODE,
+    PROVIDER_NOT_FOUND_STATUS, PROVIDER_RESPONSE_FAILURE_CODE, canonical_error_code,
+    error_class_for_code,
 };

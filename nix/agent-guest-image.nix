@@ -50,10 +50,12 @@ let
     dontUnpack = true;
     buildPhase = ''
       $CC -O2 -Wall -Wextra -Werror -static -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} ${./guest-task-service.c} -o gitvane-task-service
+      $CC -O2 -Wall -Wextra -Werror -static ${./guest-preview-proxy.c} -o gitvane-preview-proxy
     '';
     installPhase = ''
       mkdir -p "$out/bin"
       cp gitvane-task-service "$out/bin/"
+      cp gitvane-preview-proxy "$out/bin/"
     '';
   };
   egressClient = pkgs.writeShellScriptBin "gitvane-egress" ''
@@ -129,6 +131,7 @@ let
     ${busybox}/bin/mount -t cgroup2 none /sys/fs/cgroup
     printf '+pids' > /sys/fs/cgroup/cgroup.subtree_control
     ${busybox}/bin/mount -t devtmpfs devtmpfs /dev
+    ${busybox}/bin/ip link set lo up
     ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb
     ${busybox}/bin/mount -t ext4 /dev/vdb /scratch
     ${busybox}/bin/chown ${toString previewUid}:${toString previewGid} /scratch
@@ -173,7 +176,7 @@ PY
       cp ${./guest-egress.py} root/etc/gitvane/egress.py
       cp ${init} root/init
       chmod 0555 root/init
-      printf '::once:/bin/python3 /etc/gitvane/egress.py service\n::once:/bin/gitvane-task-service\n' > root/etc/inittab
+      printf '::once:/bin/python3 /etc/gitvane/egress.py service\n::once:/bin/gitvane-task-service\n::once:/bin/gitvane-preview-proxy\n' > root/etc/inittab
       ln -s /init root/sbin/init
       ln -s ${busybox}/bin/busybox root/bin/true
       ln -s ${busybox}/bin/chown root/bin/chown
@@ -182,6 +185,7 @@ PY
       ) guestCommands}
       ln -s ${mcpRelay}/bin/gitvane-mcp-relay root/bin/gitvane-mcp-relay
       ln -s ${taskService}/bin/gitvane-task-service root/bin/gitvane-task-service
+      ln -s ${taskService}/bin/gitvane-preview-proxy root/bin/gitvane-preview-proxy
       ln -s ${rustToolchain}/bin/cargo-clippy root/bin/cargo-clippy
       ln -s ${rustToolchain}/bin/clippy-driver root/bin/clippy-driver
       ln -s ${rustToolchain}/bin/rustc root/bin/rustc

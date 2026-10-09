@@ -2,15 +2,29 @@ import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { commands } from '@/types/generated/bindings'
 import type {
   PreviewIdentity, PreviewLocalAuthorization, PreviewProposalLayer, PreviewSession,
-  PreviewSessionOutcome,
+  PreviewIdentityOutcome, PreviewSessionOutcome,
   PreviewSettingsOutcome, PreviewStartOutcome, ResolutionContext, StartPreviewRequest,
+  PreviewBounds, PreviewNavigation,
 } from '@/types/generated/bindings'
 
 export class PreviewApiError extends IpcApiError {}
 
+let lastWebviewOwner = 0
+
+export function nextPreviewWebviewOwner(): number {
+  lastWebviewOwner = Math.max(Date.now(), lastWebviewOwner + 1)
+  return lastWebviewOwner
+}
+
+export async function resolvePreviewIdentity(
+  repositoryPath: string, pullRequestId: string, revision: string,
+): Promise<PreviewIdentityOutcome> {
+  return unwrapIpc(await commands.resolvePreviewIdentity(repositoryPath, pullRequestId, revision), PreviewApiError)
+}
+
 export type PreviewSessionTelemetry = Pick<
   PreviewSession,
-  'logs' | 'droppedLogBytes' | 'guestRunning' | 'snapshotResidue'
+  'endpoint' | 'logs' | 'droppedLogBytes' | 'guestRunning' | 'snapshotResidue'
 >
 
 export async function savePreviewProposal(
@@ -39,4 +53,20 @@ export async function getPreviewSession(identity: PreviewIdentity): Promise<Prev
 
 export async function stopPreview(identity: PreviewIdentity, generation: number): Promise<PreviewSessionOutcome> {
   return unwrapIpc(await commands.stopPreview(identity, generation), PreviewApiError)
+}
+
+export async function setPreviewViewport(sessionId: string, bounds: PreviewBounds, owner: number): Promise<void> {
+  await unwrapIpc(await commands.setPreviewViewport(sessionId, bounds, owner), PreviewApiError)
+}
+
+export async function openPreviewWebview(sessionId: string, owner: number): Promise<void> {
+  await unwrapIpc(await commands.openPreviewWebview(sessionId, owner), PreviewApiError)
+}
+
+export async function navigatePreview(sessionId: string, direction: PreviewNavigation): Promise<void> {
+  await unwrapIpc(await commands.navigatePreview(sessionId, direction), PreviewApiError)
+}
+
+export async function closePreviewWebview(sessionId: string, owner: number): Promise<void> {
+  await unwrapIpc(await commands.closePreviewWebview(sessionId, owner), PreviewApiError)
 }

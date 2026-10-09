@@ -187,7 +187,7 @@ function authorRankedAggregates(dtos: Dto[]): string[] {
 
 describe('insights DTO privacy', () => {
   it('keeps author-ranked aggregates out of insights DTOs', () => {
-    const files = readdirSync(DTO_DIRECTORY).filter(name => name.endsWith('insights.rs'))
+    const files = readdirSync(DTO_DIRECTORY).filter(name => name.includes('insights') && name.endsWith('.rs'))
     expect(files.length).toBeGreaterThanOrEqual(MIN_INSIGHTS_MODULES)
     const dtos = files.flatMap(name => publicDtos(readFileSync(resolve(DTO_DIRECTORY, name), 'utf8')))
     expect(dtos.length).toBeGreaterThanOrEqual(MIN_INSIGHTS_DTOS)

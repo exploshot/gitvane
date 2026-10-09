@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 
 use git2::{Repository, Signature};
 use shared_types::preview::{
-    GuestLiveness, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewIdentity,
-    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSession,
-    PreviewSessionOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
-    PreviewUnavailable, StartPreviewRequest,
+    GuestLiveness, PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
+    PreviewFailure, PreviewIdentity, PreviewIdentityOutcome, PreviewPhase, PreviewProposal,
+    PreviewProposalLayer, PreviewReadiness, PreviewSession, PreviewSessionOutcome,
+    PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
+    StartPreviewRequest,
 };
 use shared_types::repository_configuration::ConfigurationScope;
 use store::open_app_sql_store;
@@ -27,11 +28,13 @@ const MONITOR_TEST_DEADLINE: Duration = Duration::from_secs(3);
 const MONITOR_TEST_POLL: Duration = Duration::from_millis(20);
 const LOG_OVERFLOW_BYTES: usize = 17;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+const SCRATCH_DIRECTORY_MODE: u32 = 0o700;
 const STOP_QUEUED_OUTPUT: &[u8] = b"queued preview output";
 const STOP_FINAL_OUTPUT: &[u8] = b"final preview output";
 const BLOCKED_SNAPSHOT_MODE: u32 = 0o000;
 const RESTORED_SNAPSHOT_MODE: u32 = 0o700;
 const DEAD_PROCESS_IDENTITY: &str = "{\"pid\":4294967295,\"start_time\":1,\"boot_id\":\"absent\"}";
+const PREVIEW_TEST_ENDPOINT: &str = "http://127.0.0.1:3000";
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");
@@ -333,6 +336,8 @@ fn preview_snapshot_is_registered_before_revision_bytes_are_written() {
             stop_reason: Some(PreviewStopReason::Restarted),
             cleanup_error: false,
             connection: shared_types::preview::PreviewConnection::Disconnected,
+            guest_running: Some(false),
+            snapshot_residue: Some(false),
             ..session
         })
     );
@@ -699,6 +704,8 @@ async fn missing_recovery_repository_does_not_block_other_preview_sessions_or_st
         PreviewSessionOutcome::Session(PreviewSession {
             phase: PreviewPhase::Stopped,
             stop_reason: Some(PreviewStopReason::Restarted),
+            guest_running: Some(false),
+            snapshot_residue: Some(false),
             ..healthy_session
         })
     );
@@ -784,6 +791,8 @@ fn startup_recovers_the_registered_preview_snapshot() {
             stop_reason: Some(PreviewStopReason::Restarted),
             cleanup_error: false,
             connection: shared_types::preview::PreviewConnection::Disconnected,
+            guest_running: Some(false),
+            snapshot_residue: Some(false),
             ..session
         })
     );
@@ -837,6 +846,8 @@ fn missing_snapshot_on_restart_is_cleanly_recovered() {
             stop_reason: Some(PreviewStopReason::Restarted),
             cleanup_error: false,
             connection: shared_types::preview::PreviewConnection::Disconnected,
+            guest_running: Some(false),
+            snapshot_residue: Some(false),
             ..session
         })
     );
@@ -891,6 +902,8 @@ fn invalid_snapshot_recovery_keeps_ownership_without_blocking_healthy_session() 
         PreviewSessionOutcome::Session(PreviewSession {
             phase: PreviewPhase::Stopped,
             stop_reason: Some(PreviewStopReason::Restarted),
+            guest_running: Some(false),
+            snapshot_residue: Some(false),
             ..healthy_session
         })
     );
@@ -933,11 +946,18 @@ fn failed_preview_without_cleanup_error_keeps_its_failure_state() {
             false,
         )
         .expect("fail");
-    assert_eq!(service.session(identity).expect("outcome"), PreviewSessionOutcome::Session(failed));
+    assert_eq!(
+        service.session(identity).expect("outcome"),
+        PreviewSessionOutcome::Session(PreviewSession {
+            guest_running: Some(false),
+            snapshot_residue: Some(false),
+            ..failed
+        })
+    );
 }
 
 #[tokio::test]
-async fn another_worktree_cannot_start_with_the_first_worktrees_scoped_proposal() {
+async fn preview_identity_tracks_the_current_revision_and_scoped_proposal() {
     let directory = tempfile::tempdir().expect("directory");
     let repository = Repository::init(directory.path()).expect("repository");
     let revision = commit(&repository, directory.path(), FIRST_CONTENT);
@@ -1015,6 +1035,14 @@ async fn another_worktree_cannot_start_with_the_first_worktrees_scoped_proposal(
     };
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let service = PreviewService::new(Arc::clone(&store));
+    assert_eq!(
+        service.resolve_identity(&common, pull_id.as_str(), &revision.to_string()).await,
+        PreviewIdentityOutcome::Identity(identity.clone())
+    );
+    assert_eq!(
+        service.resolve_identity(&common, pull_id.as_str(), &"b".repeat(PREVIEW_OID_BYTES)).await,
+        PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision)
+    );
     let first_context = shared_types::repository_configuration::ResolutionContext {
         branch_name: Some(repository.head().expect("head").shorthand().expect("branch").to_owned()),
         worktree_identity: Some(
@@ -1075,11 +1103,13 @@ struct FakeGuestState {
 
 struct FakeGuest {
     state: Mutex<FakeGuestState>,
+    endpoint_available: AtomicBool,
 }
 
 impl FakeGuest {
     fn new() -> Self {
         Self {
+            endpoint_available: AtomicBool::new(true),
             state: Mutex::new(FakeGuestState {
                 stopped: 0,
                 refuse_stop: false,
@@ -1093,6 +1123,14 @@ impl FakeGuest {
 }
 
 impl PreviewGuest for FakeGuest {
+    fn endpoint(&self) -> Option<String> {
+        self.endpoint_available.load(Ordering::SeqCst).then(|| PREVIEW_TEST_ENDPOINT.to_owned())
+    }
+
+    fn bootstrap_url(&self) -> shared_errors::Result<Option<String>> {
+        Ok(None)
+    }
+
     fn stop(&self) -> PreviewGuestStop {
         let mut state = self.state.lock().expect("guest state");
         state.stopped += 1;
@@ -1141,6 +1179,7 @@ struct PreviewLaunchRecord {
     toolchain: String,
     install: PreviewCommand,
     start: PreviewCommand,
+    readiness: PreviewReadiness,
     limits: PreviewGuestLimits,
 }
 
@@ -1152,6 +1191,7 @@ struct FakeLauncher {
     refuse_recovery: AtomicBool,
     fail_recovery_once: AtomicBool,
     recovered_with_snapshot: Mutex<Vec<bool>>,
+    readiness_refused: AtomicBool,
     double_record: AtomicBool,
     record_ownership: AtomicBool,
     gate: Option<Arc<LaunchGate>>,
@@ -1167,6 +1207,7 @@ impl FakeLauncher {
             refuse_recovery: AtomicBool::new(false),
             fail_recovery_once: AtomicBool::new(false),
             recovered_with_snapshot: Mutex::new(Vec::new()),
+            readiness_refused: AtomicBool::new(false),
             double_record: AtomicBool::new(false),
             record_ownership: AtomicBool::new(false),
             gate: None,
@@ -1181,7 +1222,14 @@ impl PreviewGuestLauncher for FakeLauncher {
         record: &dyn Fn(agents::microvm::preview::PreviewVmOwnership) -> shared_errors::Result<()>,
     ) -> shared_errors::Result<Arc<dyn PreviewGuest>> {
         let PreviewLaunchRequest {
-            snapshot_path, image, toolchain, install, start, limits, ..
+            snapshot_path,
+            image,
+            toolchain,
+            install,
+            start,
+            readiness,
+            limits,
+            ..
         } = request;
         if self.record_ownership.load(Ordering::SeqCst) || self.double_record.load(Ordering::SeqCst)
         {
@@ -1213,6 +1261,7 @@ impl PreviewGuestLauncher for FakeLauncher {
             toolchain: toolchain.to_owned(),
             install: install.clone(),
             start: start.clone(),
+            readiness: readiness.clone(),
             limits,
         });
         if let Some(gate) = &self.gate {
@@ -1235,6 +1284,12 @@ impl PreviewGuestLauncher for FakeLauncher {
                     kind: shared_errors::microvm::ResidueKind::VmProcess,
                     identifier: VM_SESSION_ID.to_owned(),
                 }],
+            });
+        }
+        if self.readiness_refused.load(Ordering::SeqCst) {
+            return Err(shared_errors::Error::MicroVmRefused {
+                stage: shared_errors::MicroVmStage::Stream,
+                reason: shared_errors::MicroVmRefusal::PreviewNotReady,
             });
         }
         Ok(Arc::clone(&self.guest) as Arc<dyn PreviewGuest>)
@@ -1291,6 +1346,7 @@ impl PreviewClock for FakeClock {
 struct LaunchFixture {
     _repository: tempfile::TempDir,
     _data: tempfile::TempDir,
+    store: Arc<store::SqlStore>,
     service: Arc<PreviewService>,
     identity: PreviewIdentity,
     request: shared_types::preview::StartPreviewRequest,
@@ -1378,7 +1434,8 @@ fn launch_fixture_with_proposal(
         revision: revision.to_string(),
     };
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
-    let service = Arc::new(PreviewService::with_launcher_and_clock(store, launcher, clock));
+    let service =
+        Arc::new(PreviewService::with_launcher_and_clock(Arc::clone(&store), launcher, clock));
     service
         .save_proposals(
             identity.clone(),
@@ -1413,7 +1470,7 @@ fn launch_fixture_with_proposal(
         repository_path: directory.path().to_str().expect("path").to_owned(),
         identity: identity.clone(),
     };
-    LaunchFixture { _repository: directory, _data: data, service, identity, request }
+    LaunchFixture { _repository: directory, _data: data, store, service, identity, request }
 }
 
 async fn running_fixture(
@@ -1426,6 +1483,7 @@ async fn running_fixture(
         panic!("expected running session");
     };
     assert_eq!(session.phase, PreviewPhase::Running);
+    assert_eq!(session.endpoint.as_deref(), Some("http://127.0.0.1:3000"));
     (fixture, session.generation)
 }
 
@@ -1441,6 +1499,7 @@ async fn preview_launch_receives_authorized_image_toolchain_commands_and_limits(
         assert_eq!(launches[0].toolchain, proposal().toolchain);
         assert_eq!(launches[0].install, proposal().install);
         assert_eq!(launches[0].start, proposal().start);
+        assert_eq!(launches[0].readiness, proposal().readiness);
         assert_eq!(launches[0].limits, PreviewGuestLimits::default());
     }
     fixture.service.stop(fixture.identity, generation).expect("stop");
@@ -1461,6 +1520,34 @@ async fn preview_launch_receives_authorized_image_toolchain_commands_and_limits(
 }
 
 #[tokio::test]
+async fn host_readiness_failure_never_reports_running() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.readiness_refused.store(true, Ordering::SeqCst);
+    let fixture = launch_fixture(launcher, Arc::new(FakeClock::new()));
+    let outcome = fixture.service.start(fixture.request.clone()).await.expect("start outcome");
+    assert_eq!(outcome, PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest));
+    let stored = fixture.service.session(fixture.identity).expect("session");
+    let PreviewSessionOutcome::Session(session) = stored else { panic!("session missing") };
+    assert_eq!(session.phase, PreviewPhase::Failed);
+    assert_eq!(session.failure, Some(PreviewFailure::Readiness));
+    assert_eq!(session.endpoint, None);
+}
+
+#[tokio::test]
+async fn guest_without_a_forwarded_endpoint_is_unavailable() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.guest.endpoint_available.store(false, Ordering::SeqCst);
+    let fixture = launch_fixture(launcher, Arc::new(FakeClock::new()));
+    let outcome = fixture.service.start(fixture.request.clone()).await.expect("start outcome");
+    assert_eq!(outcome, PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest));
+    let stored = fixture.service.session(fixture.identity).expect("session");
+    let PreviewSessionOutcome::Session(session) = stored else { panic!("session missing") };
+    assert_eq!(session.phase, PreviewPhase::Failed);
+    assert_eq!(session.failure, Some(PreviewFailure::Readiness));
+    assert_eq!(session.endpoint, None);
+}
+
+#[tokio::test]
 async fn preview_ownership_record_failure_returns_storage_unavailable() {
     let launcher = Arc::new(FakeLauncher::new());
     launcher.double_record.store(true, Ordering::SeqCst);
@@ -1470,9 +1557,11 @@ async fn preview_ownership_record_failure_returns_storage_unavailable() {
         outcome,
         shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage)
     );
-    let store = open_app_sql_store(fixture._data.path()).expect("store");
-    let session =
-        store.get_preview_session(fixture.identity).expect("stored session").expect("session");
+    let session = fixture
+        .store
+        .get_preview_session(fixture.identity)
+        .expect("stored session")
+        .expect("session");
     assert_eq!(session.phase, PreviewPhase::Failed);
 }
 
@@ -1517,9 +1606,35 @@ async fn explicit_preview_stop_stops_guest_before_snapshot_removal() {
     };
     assert_eq!(stopped.phase, PreviewPhase::Stopped);
     assert_eq!(stopped.guest_running, Some(false));
+    assert_eq!(stopped.endpoint, None);
     assert_eq!(stopped.snapshot_residue, Some(false));
     assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
     assert!(!snapshot.exists());
+}
+
+#[tokio::test]
+async fn peer_preview_endpoint_tracks_live_owner_and_clears_after_stop() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.record_ownership.store(true, Ordering::SeqCst);
+    let (fixture, generation) =
+        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    let store = Arc::new(store::open_peer_sql_store(fixture._data.path()).expect("peer store"));
+    let peer = PreviewService::peer(store);
+    let PreviewSessionOutcome::Session(running) =
+        peer.session(fixture.identity.clone()).expect("running session")
+    else {
+        panic!("running session unavailable");
+    };
+    assert_eq!(running.phase, PreviewPhase::Running);
+    assert_eq!(running.endpoint.as_deref(), Some(PREVIEW_TEST_ENDPOINT));
+    fixture.service.stop(fixture.identity.clone(), generation).expect("stop");
+    let PreviewSessionOutcome::Session(stopped) =
+        peer.session(fixture.identity).expect("stopped session")
+    else {
+        panic!("stopped session unavailable");
+    };
+    assert_eq!(stopped.phase, PreviewPhase::Stopped);
+    assert_eq!(stopped.endpoint, None);
 }
 
 #[tokio::test]
@@ -1731,7 +1846,7 @@ async fn completed_preview_logs_are_evicted_and_active_logs_share_budget() {
 #[test]
 fn startup_reconciles_registered_vm_share_before_preview_session() {
     let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
-    let store = open_app_sql_store(fixture._data.path()).expect("store");
+    let store = Arc::clone(&fixture.store);
     let session = store.begin_preview_session(fixture.identity.clone()).expect("session");
     store
         .advance_preview_session(
@@ -1744,9 +1859,12 @@ fn startup_reconciles_registered_vm_share_before_preview_session() {
         )
         .expect("starting");
     let root = tempfile::tempdir().expect("scratch root");
-    let share = root.path().join(format!("gitvane-preview-{VM_SESSION_ID}"));
+    let root_path = root.path().canonicalize().expect("scratch root path");
+    std::fs::set_permissions(&root_path, std::fs::Permissions::from_mode(SCRATCH_DIRECTORY_MODE))
+        .expect("scratch root permissions");
+    let share = root_path.join(format!("gitvane-preview-{VM_SESSION_ID}"));
     std::fs::create_dir(&share).expect("share");
-    std::fs::set_permissions(&share, std::fs::Permissions::from_mode(0o700))
+    std::fs::set_permissions(&share, std::fs::Permissions::from_mode(SCRATCH_DIRECTORY_MODE))
         .expect("share permissions");
     std::fs::write(share.join("index.html"), b"snapshot").expect("share contents");
     store
@@ -1755,7 +1873,7 @@ fn startup_reconciles_registered_vm_share_before_preview_session() {
             session.generation,
             VM_SESSION_ID.to_owned(),
             share.to_str().expect("share path").to_owned(),
-            root.path()
+            root_path
                 .join(VM_SESSION_ID)
                 .join("scratch.raw")
                 .to_str()
@@ -1766,6 +1884,8 @@ fn startup_reconciles_registered_vm_share_before_preview_session() {
     let pending = store.list_preview_recovery_vms().expect("pending ownership");
     assert_eq!(pending.len(), 1);
     drop(store);
+    drop(fixture.service);
+    drop(fixture.store);
     let reopened = Arc::new(open_app_sql_store(fixture._data.path()).expect("reopen"));
     let service = PreviewService::with_launcher_and_clock(
         Arc::clone(&reopened),
@@ -1831,18 +1951,26 @@ fn failed_vm_recovery_keeps_ownership_without_blocking_healthy_session() {
         )
         .expect("record missing VM");
     let healthy_root = tempfile::tempdir().expect("healthy scratch root");
-    let healthy_share = healthy_root.path().join(format!("gitvane-preview-{VM_SESSION_ID}"));
+    let healthy_root_path = healthy_root.path().canonicalize().expect("healthy root");
+    std::fs::set_permissions(
+        &healthy_root_path,
+        std::fs::Permissions::from_mode(SCRATCH_DIRECTORY_MODE),
+    )
+    .expect("healthy scratch root permissions");
+    let healthy_share = healthy_root_path.join(format!("gitvane-preview-{VM_SESSION_ID}"));
     std::fs::create_dir(&healthy_share).expect("healthy share");
-    std::fs::set_permissions(&healthy_share, std::fs::Permissions::from_mode(0o700))
-        .expect("share permissions");
+    std::fs::set_permissions(
+        &healthy_share,
+        std::fs::Permissions::from_mode(SCRATCH_DIRECTORY_MODE),
+    )
+    .expect("share permissions");
     store
         .record_preview_vm(
             healthy_identity.clone(),
             healthy_session.generation,
             VM_SESSION_ID.to_owned(),
             healthy_share.to_str().expect("share").to_owned(),
-            healthy_root
-                .path()
+            healthy_root_path
                 .join(VM_SESSION_ID)
                 .join("scratch.raw")
                 .to_str()
@@ -1951,6 +2079,14 @@ async fn refused_guest_stop_reports_running_guest_and_snapshot_residue() {
     assert_eq!(residue.guest_running, Some(false));
     assert_eq!(residue.snapshot_residue, Some(true));
     assert!(snapshot.exists());
+    let PreviewSessionOutcome::Session(polled) =
+        fixture.service.session(fixture.identity.clone()).expect("poll after residue")
+    else {
+        panic!("poll unavailable");
+    };
+    assert_eq!(polled.guest_running, Some(false));
+    assert_eq!(polled.snapshot_residue, Some(true));
+    assert_eq!(polled.phase, PreviewPhase::Failed);
     launcher.guest.state.lock().expect("guest").refuse_stop = false;
     fixture.service.stop(fixture.identity, generation).expect("retry stop");
     assert!(!snapshot.exists());
@@ -2217,7 +2353,7 @@ async fn guest_exit_before_running_fails_and_removes_snapshot() {
     let outcome = fixture.service.start(fixture.request).await.expect("start outcome");
     assert_eq!(
         outcome,
-        shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Session)
+        shared_types::preview::PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
     );
     let PreviewSessionOutcome::Session(failed) =
         fixture.service.session(fixture.identity).expect("session")

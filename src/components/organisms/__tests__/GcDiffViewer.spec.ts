@@ -9,10 +9,11 @@ import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
-import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
+import { DIFF_COPY, DIFF_REF_LIST_ID, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import type { BranchRef } from '@/types/generated/bindings'
 
 const { listDiffFiles, getDiffFile, listBranchIntegrationSessions } = vi.hoisted(() => ({
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
@@ -162,6 +163,26 @@ describe('GcDiffViewer', () => {
     expect(wrapper.get('[data-diff-binary]').text()).toBe(DIFF_COPY.binary)
     expect(wrapper.findComponent(GcVirtualDiff).exists()).toBe(false)
     expect(wrapper.find('[data-diff-empty]').exists()).toBe(false)
+  })
+
+  it('offers the repository refs as suggestions for the commit pickers and labels the target without a stray space', async () => {
+    const { store, wrapper } = mountViewer()
+    const refs: BranchRef[] = [
+      { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: 'a'.repeat(40), isHead: true, upstream: null, ahead: 0, behind: 0 },
+      { name: 'v1', fullName: 'refs/tags/v1', kind: 'tag', remoteName: null, targetSha: 'b'.repeat(40), isHead: false, upstream: null, ahead: 0, behind: 0 },
+    ]
+    store.branches = refs
+    store.setDiffTarget({ kind: 'treeToTree', oldSha: '', newSha: '' })
+    await nextTick()
+    const options = wrapper.findAll(`datalist#${DIFF_REF_LIST_ID} option`)
+    expect(options).toHaveLength(refs.length)
+    expect(options.map((option) => option.attributes('value'))).toEqual(refs.map((ref) => ref.targetSha))
+    expect(options.map((option) => option.text())).toEqual(refs.map((ref) => ref.name))
+    const inputs = wrapper.findAll('input[list]')
+    expect(inputs).toHaveLength(2)
+    for (const input of inputs) expect(input.attributes('list')).toBe(DIFF_REF_LIST_ID)
+    expect(wrapper.get('label span').text()).toBe(DIFF_COPY.target)
+    expect(wrapper.get('label').text().startsWith(`${DIFF_COPY.target} `)).toBe(false)
   })
 
   it('starts idle with loading disabled until a repository is open', () => {

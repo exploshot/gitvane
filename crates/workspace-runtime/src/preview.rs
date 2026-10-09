@@ -15,10 +15,11 @@ use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
-    GuestLiveness, PreviewFailure, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase,
-    PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
-    PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
-    PreviewUnavailable, StartPreviewRequest, resolve_preview_proposal,
+    GuestLiveness, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
+    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession,
+    PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome, PreviewStartAuthorization,
+    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
+    resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
@@ -157,6 +158,7 @@ enum PreviewWorkspace {
     Live {
         snapshot: git_engine::PreviewSnapshot,
         guest: Arc<dyn PreviewGuest>,
+        guest_running: bool,
         last_activity: Instant,
     },
 }
@@ -649,6 +651,64 @@ impl PreviewService {
         }
     }
 
+    pub async fn resolve_identity(
+        &self,
+        common: &Path,
+        pull_request_id: &str,
+        revision: &str,
+    ) -> PreviewIdentityOutcome {
+        let repository_identity = match RepositoryIdentity::from_directory(common) {
+            Ok(identity) => identity,
+            Err(_) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository),
+        };
+        let Some(common_path) = common.to_str() else {
+            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository);
+        };
+        let Ok(common_path) = LocalDirectoryPath::parse(common_path) else {
+            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository);
+        };
+        let repository = match self.store.find_repository_by_canonical_git_dir(common_path).await {
+            Ok(Some(repository)) => repository,
+            Ok(None) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository),
+            Err(_) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Storage),
+        };
+        let link = match self
+            .store
+            .find_repository_provider_link_by_local_repository(repository.id)
+            .await
+        {
+            Ok(Some(link)) => link,
+            Ok(None) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Repository),
+            Err(_) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Storage),
+        };
+        let Ok(id) = RecordId::parse(pull_request_id) else {
+            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest);
+        };
+        let pull_request = match self.store.find_pull_request(id).await {
+            Ok(Some(pull_request)) => pull_request,
+            Ok(None) => {
+                return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest);
+            }
+            Err(_) => return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Storage),
+        };
+        if pull_request.provider_repository_id != link.provider_repository_id {
+            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest);
+        }
+        if pull_request.head_oid.as_str() != revision {
+            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision);
+        }
+        let identity = PreviewIdentity {
+            repository_identity: repository_identity.as_str().to_owned(),
+            provider_repository_id: link.provider_repository_id.as_str().to_owned(),
+            pull_request_id: pull_request.id.as_str().to_owned(),
+            revision: revision.to_owned(),
+        };
+        if identity.validate().is_err() {
+            return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision);
+        }
+        PreviewIdentityOutcome::Identity(identity)
+    }
+
     pub fn session(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
         if self.peer {
             return Ok(match self.store.get_durable_preview_session(identity) {
@@ -693,6 +753,26 @@ impl PreviewService {
             });
         }
         self.poll_session(identity, true)
+    }
+
+    pub fn bootstrap_url(
+        &self,
+        identity: &PreviewIdentity,
+        generation: u64,
+    ) -> Result<Option<String>> {
+        let PreviewSessionOutcome::Session(session) = self.session(identity.clone())? else {
+            return Ok(None);
+        };
+        if session.generation != generation
+            || !matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
+        {
+            return Ok(None);
+        }
+        let live = self.live.lock().map_err(|_| state_error())?;
+        match live.get(identity) {
+            Some(PreviewWorkspace::Live { guest, .. }) => guest.bootstrap_url(),
+            _ => Ok(None),
+        }
     }
 
     fn poll_session(
@@ -751,9 +831,11 @@ impl PreviewService {
             return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest));
         }
         let mut terminal = None;
-        if let Some(PreviewWorkspace::Live { guest, last_activity, .. }) = live.get_mut(&identity) {
+        if let Some(PreviewWorkspace::Live { guest, guest_running, last_activity, .. }) =
+            live.get_mut(&identity)
+        {
             let chunks = guest.logs();
-            let exit = guest.wait();
+            let exit = if *guest_running { guest.wait() } else { Ok(None) };
             if let Ok(chunks) = &chunks {
                 let mut logs = match self.logs.lock() {
                     Ok(logs) => logs,
@@ -776,8 +858,9 @@ impl PreviewService {
             }
             if chunks.is_err() || exit.is_err() || matches!(exit, Ok(Some(()))) {
                 terminal = Some((PreviewStopReason::Completed, Some(PreviewFailure::Guest)));
-            } else if self.clock.now().saturating_duration_since(*last_activity)
-                >= PREVIEW_IDLE_TIMEOUT
+            } else if *guest_running
+                && self.clock.now().saturating_duration_since(*last_activity)
+                    >= PREVIEW_IDLE_TIMEOUT
             {
                 terminal = Some((PreviewStopReason::Completed, None));
             } else if activity {
@@ -828,9 +911,12 @@ impl PreviewService {
             Ok(live) => live,
             Err(_) => return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)),
         };
-        if matches!(live.get(&identity), Some(PreviewWorkspace::Live { .. })) {
-            session.guest_running = Some(true);
+        if let Some(PreviewWorkspace::Live { guest, guest_running, .. }) = live.get(&identity) {
+            session.guest_running = Some(*guest_running);
             session.snapshot_residue = session.cleanup_error.then_some(true);
+            if matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready) {
+                session.endpoint = guest.endpoint();
+            }
         } else if !session.cleanup_error {
             session.guest_running = Some(false);
             session.snapshot_residue = Some(false);
@@ -1107,6 +1193,7 @@ impl PreviewService {
                     toolchain: &launch_proposal.toolchain,
                     install: &launch_proposal.install,
                     start: &launch_proposal.start,
+                    readiness: &launch_proposal.readiness,
                     limits: PreviewGuestLimits::default(),
                 },
                 &|ownership| {
@@ -1140,6 +1227,13 @@ impl PreviewService {
             Err(_) => (Err(state_error()), false),
         };
         let launch_residue = matches!(&launch_result, Err(Error::MicroVmTeardown { .. }));
+        let readiness_failed = matches!(
+            &launch_result,
+            Err(Error::MicroVmRefused {
+                reason: shared_errors::MicroVmRefusal::PreviewNotReady,
+                ..
+            })
+        );
         let guest = match launch_result {
             Ok(guest) => guest,
             Err(_) => {
@@ -1175,7 +1269,11 @@ impl PreviewService {
                         Some(if cleanup_failed {
                             PreviewFailure::Cleanup
                         } else {
-                            PreviewFailure::Start
+                            if readiness_failed {
+                                PreviewFailure::Readiness
+                            } else {
+                                PreviewFailure::Start
+                            }
                         })
                     } else {
                         None
@@ -1195,14 +1293,21 @@ impl PreviewService {
             PreviewWorkspace::Starting { cancelled } => cancelled,
             _ => return Err(state_error()),
         };
-        let early_exit = !matches!(guest.wait(), Ok(None));
+        let endpoint = guest.endpoint();
+        let guest_exited = !matches!(guest.wait(), Ok(None));
+        let missing_endpoint = endpoint.is_none();
         live.insert(
             session.identity.clone(),
-            PreviewWorkspace::Live { snapshot: workspace, guest, last_activity: self.clock.now() },
+            PreviewWorkspace::Live {
+                snapshot: workspace,
+                guest,
+                guest_running: true,
+                last_activity: self.clock.now(),
+            },
         );
-        if !cancelled && !early_exit {
+        if !cancelled && !guest_exited && !missing_endpoint {
             let monitor_identity = session.identity.clone();
-            let running = self.store.advance_preview_session(
+            let mut running = self.store.advance_preview_session(
                 session.identity,
                 session.generation,
                 PreviewPhase::Running,
@@ -1210,6 +1315,31 @@ impl PreviewService {
                 None,
                 false,
             )?;
+            let endpoint = endpoint.ok_or_else(state_error)?;
+            if self
+                .store
+                .set_preview_endpoint(
+                    running.identity.clone(),
+                    running.generation,
+                    endpoint.clone(),
+                )
+                .is_err()
+            {
+                drop(live);
+                if self
+                    .stop_live(
+                        running.identity,
+                        running.generation,
+                        PreviewStopReason::Cancelled,
+                        Some(PreviewFailure::Unknown),
+                    )
+                    .is_err()
+                {
+                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Workspace));
+                }
+                return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage));
+            }
+            running.endpoint = Some(endpoint);
             let monitor_generation = running.generation;
             let monitor = self.clone();
             tokio::spawn(async move {
@@ -1236,9 +1366,17 @@ impl PreviewService {
             session.identity,
             session.generation,
             PreviewStopReason::Cancelled,
-            early_exit.then_some(PreviewFailure::Guest),
+            if missing_endpoint {
+                Some(PreviewFailure::Readiness)
+            } else {
+                guest_exited.then_some(PreviewFailure::Guest)
+            },
         )?;
-        Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session))
+        Ok(PreviewStartOutcome::Unavailable(if missing_endpoint || guest_exited {
+            PreviewUnavailable::Guest
+        } else {
+            PreviewUnavailable::Session
+        }))
     }
 
     fn stop_live(
@@ -1288,7 +1426,12 @@ impl PreviewService {
         if matches!(stopped, PreviewGuestStop::Residue { .. }) || proof_failed {
             live.insert(
                 identity.clone(),
-                PreviewWorkspace::Live { snapshot, guest, last_activity: self.clock.now() },
+                PreviewWorkspace::Live {
+                    snapshot,
+                    guest,
+                    guest_running,
+                    last_activity: self.clock.now(),
+                },
             );
             let mut failed = self.store.advance_preview_session(
                 identity.clone(),

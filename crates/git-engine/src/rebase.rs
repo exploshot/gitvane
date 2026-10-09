@@ -17,8 +17,8 @@ use git2::{Commit, Oid, Repository, Sort};
 use rustix::{fs::Access, io::Errno};
 use shared_errors::Error;
 use shared_types::{
-    RebaseAction, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryEntry,
-    RebaseRecoveryListing, RebaseRecoveryPhase, RebaseRecoveryUnavailable,
+    RebaseAction, RebaseAvailability, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
+    RebaseRecoveryEntry, RebaseRecoveryListing, RebaseRecoveryPhase, RebaseRecoveryUnavailable,
     RebaseRecoveryUnavailableReason, RebaseStep,
 };
 
@@ -32,6 +32,7 @@ use crate::{
 
 const DETACHED_HEAD_REF: &str = "HEAD";
 const REBASE_BUILD_STEP: &str = "build_plan";
+const REBASE_AVAILABILITY_STEP: &str = "availability";
 const REBASE_PARSE_STEP: &str = "parse_plan";
 const REBASE_EXECUTE_STEP: &str = "execute_plan";
 const REBASE_CHERRY_PICK_STEP: &str = "cherry_pick";
@@ -43,7 +44,6 @@ const PRIVATE_SEQUENCER_MARKER_FILE: &str = ".git/.ngg-rebase-sequencer";
 const SEQUENCER_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v1";
 const SQUASH_MESSAGE_SEPARATOR: &str = "\n\n";
 const EMPTY_RANGE_DETAIL: &str = "the selected commit range contains no commits";
-const MERGE_ACTION_DETAIL: &str = "merge commit replay is unsupported";
 const DETACHED_HEAD_DETAIL: &str = "rebasing detached HEAD is unsupported";
 const SOURCE_CHANGED_DETAIL: &str = "the source branch or tip changed during rebase";
 const DIRTY_SOURCE_DETAIL: &str = "the source index or worktree has local changes";
@@ -2100,6 +2100,47 @@ fn validate_rebase_plan(repository: &Repository, plan: &RebasePlan) -> Result<Oi
     Ok(upstream)
 }
 
+fn range_walk<'repository>(
+    repository: &'repository Repository,
+    upstream: Oid,
+    head: Oid,
+    operation: &'static str,
+) -> Result<git2::Revwalk<'repository>, Error> {
+    let mut walk = repository.revwalk().map_err(|err| rebase_git_error(operation, err))?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
+        .map_err(|err| rebase_git_error(operation, err))?;
+    walk.push(head).map_err(|err| rebase_git_error(operation, err))?;
+    walk.hide(upstream).map_err(|err| rebase_git_error(operation, err))?;
+    Ok(walk)
+}
+
+pub fn rebase_availability(
+    repo_path: &str,
+    upstream_oid: &str,
+    head_oid: &str,
+) -> Result<RebaseAvailability, Error> {
+    let repository = open_repository(repo_path)?;
+    let upstream = parse_oid(upstream_oid)?;
+    let head = parse_oid(head_oid)?;
+    repository
+        .find_commit(upstream)
+        .map_err(|err| rebase_git_error(REBASE_AVAILABILITY_STEP, err))?;
+    repository.find_commit(head).map_err(|err| rebase_git_error(REBASE_AVAILABILITY_STEP, err))?;
+    repository
+        .merge_base(head, upstream)
+        .map_err(|err| rebase_git_error(REBASE_AVAILABILITY_STEP, err))?;
+    for oid in range_walk(&repository, upstream, head, REBASE_AVAILABILITY_STEP)? {
+        let oid = oid.map_err(|err| rebase_git_error(REBASE_AVAILABILITY_STEP, err))?;
+        let commit = repository
+            .find_commit(oid)
+            .map_err(|err| rebase_git_error(REBASE_AVAILABILITY_STEP, err))?;
+        if commit.parent_count() > MERGE_PARENT_THRESHOLD {
+            return Ok(RebaseAvailability::BlockedByMergeCommit { merge_oid: oid.to_string() });
+        }
+    }
+    Ok(RebaseAvailability::Available)
+}
+
 fn commit_range(
     repository: &Repository,
     upstream: Oid,
@@ -2110,18 +2151,13 @@ fn commit_range(
     repository.find_commit(head).map_err(|err| rebase_git_error(operation, err))?;
     repository.merge_base(head, upstream).map_err(|err| rebase_git_error(operation, err))?;
 
-    let mut walk = repository.revwalk().map_err(|err| rebase_git_error(operation, err))?;
-    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
-        .map_err(|err| rebase_git_error(operation, err))?;
-    walk.push(head).map_err(|err| rebase_git_error(operation, err))?;
-    walk.hide(upstream).map_err(|err| rebase_git_error(operation, err))?;
-
+    let walk = range_walk(repository, upstream, head, operation)?;
     let mut range = Vec::new();
     for oid in walk {
         let oid = oid.map_err(|err| rebase_git_error(operation, err))?;
         let commit = repository.find_commit(oid).map_err(|err| rebase_git_error(operation, err))?;
         if commit.parent_count() > MERGE_PARENT_THRESHOLD {
-            return Err(rebase_error(operation, format!("{MERGE_ACTION_DETAIL}: {oid}")));
+            return Err(Error::RebaseRangeContainsMerge { merge_oid: oid.to_string() });
         }
         let subject =
             commit.summary_bytes().map(|bytes| String::from_utf8_lossy(bytes).into_owned());

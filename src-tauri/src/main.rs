@@ -456,6 +456,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         &app_data_dir,
         agent_resource_dir.as_deref(),
     )));
+    app.manage(ngg::preview_commands::PreviewWebviews::default());
     let tooling_service = ngg::agent_tooling_commands::initialize(Arc::clone(&sql_store));
     let mcp_host = Arc::new(ngg::agent_tooling_commands::initialize_mcp_host(
         tooling_service.as_ref(),

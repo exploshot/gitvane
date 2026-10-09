@@ -8,9 +8,9 @@ use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::RepositoryIdentity;
 use shared_types::preview::{
-    PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposalLayer, PreviewSession,
-    PreviewSessionOutcome, PreviewSettingsOutcome, PreviewStartOutcome, PreviewUnavailable,
-    StartPreviewRequest,
+    PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase,
+    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettingsOutcome,
+    PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use workspace_runtime::preview::{PreviewService, cleanup_pending};
@@ -21,10 +21,12 @@ use crate::reply::{Failure, Output};
 const CONFIG_SHOW: &str = "preview.config.show";
 const CONFIG_PROPOSE: &str = "preview.config.propose";
 const CONFIG_AUTHORIZE: &str = "preview.config.authorize";
+const IDENTITY: &str = "preview.identity";
 const START: &str = "preview.start";
 const STATUS: &str = "preview.status";
 const STOP: &str = "preview.stop";
 const LOGS: &str = "preview.logs";
+const ENDPOINT: &str = "preview.endpoint";
 const INVALID_IDENTITY: &str = "identity must be a PreviewIdentity JSON object";
 const INVALID_LAYERS: &str = "layers must be a PreviewProposalLayer JSON array";
 const INVALID_CONTEXT: &str = "context must be a ResolutionContext JSON object";
@@ -180,15 +182,12 @@ pub async fn run_foreground_start(
         }
     };
     let generation = session.generation;
+    let endpoint = session.endpoint.clone();
+    let text = format!("{session_id}\n{}\n", endpoint_text(endpoint.as_deref()));
     emit(Output::new(
         START,
-        &RunningEvent {
-            event: RUNNING_EVENT,
-            session_id: session_id.clone(),
-            endpoint: None,
-            session,
-        },
-        format!("{session_id}\n{ENDPOINT_UNAVAILABLE}\n"),
+        &RunningEvent { event: RUNNING_EVENT, session_id: session_id.clone(), endpoint, session },
+        text,
     )?)?;
     let mut seen = 0_u64;
     let mut interval = tokio::time::interval(PREVIEW_STREAM_INTERVAL);
@@ -237,6 +236,13 @@ pub async fn run_foreground_start(
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum PreviewCommand {
+    #[command(about = "Resolve a pull request preview identity")]
+    Identity {
+        #[arg(value_parser = crate::parse_text)]
+        pull_request_id: String,
+        #[arg(value_parser = crate::parse_text)]
+        revision: String,
+    },
     #[command(about = "Inspect and configure preview proposals")]
     Config {
         #[command(subcommand)]
@@ -259,6 +265,11 @@ pub enum PreviewCommand {
     },
     #[command(about = "Show preview session logs")]
     Logs {
+        #[arg(value_parser = crate::parse_text)]
+        session_id: String,
+    },
+    #[command(about = "Show the live preview endpoint")]
+    Endpoint {
         #[arg(value_parser = crate::parse_text)]
         session_id: String,
     },
@@ -294,7 +305,17 @@ fn parse<T: DeserializeOwned>(value: &str, reason: &'static str) -> Result<T, Fa
 }
 
 fn selected_repository(global: &GlobalArgs, identity: &PreviewIdentity) -> Option<String> {
-    if global.remote.is_some() || identity.validate().is_err() {
+    if identity.validate().is_err() {
+        return None;
+    }
+    let (path, common) = repository_location(global)?;
+    git_engine::preview_source_context(&path).ok()?;
+    let actual = RepositoryIdentity::from_directory(&common).ok()?;
+    (actual.as_str() == identity.repository_identity).then_some(path)
+}
+
+fn repository_location(global: &GlobalArgs) -> Option<(String, PathBuf)> {
+    if global.remote.is_some() {
         return None;
     }
     let path = match &global.repo {
@@ -304,9 +325,43 @@ fn selected_repository(global: &GlobalArgs, identity: &PreviewIdentity) -> Optio
     let path = path.canonicalize().ok()?;
     let path = path.to_str()?.to_owned();
     let common = git_engine::repository_identity(&path).ok()?;
-    git_engine::preview_source_context(&path).ok()?;
-    let actual = RepositoryIdentity::from_directory(&common).ok()?;
-    (actual.as_str() == identity.repository_identity).then_some(path)
+    Some((path, common))
+}
+
+fn endpoint_text(endpoint: Option<&str>) -> &str {
+    match endpoint {
+        Some(endpoint) => endpoint,
+        None => ENDPOINT_UNAVAILABLE,
+    }
+}
+
+async fn run_identity(
+    global: &GlobalArgs,
+    pull_request_id: &str,
+    revision: &str,
+) -> Result<Output, Failure> {
+    let Some((_, common)) = repository_location(global) else {
+        return unavailable_for(IDENTITY, PreviewUnavailable::Repository);
+    };
+    let directory = match crate::data_dir::app_data_dir() {
+        Ok(directory) => directory,
+        Err(_) => return unavailable_for(IDENTITY, PreviewUnavailable::Storage),
+    };
+    let store = match store::open_peer_sql_store(&directory) {
+        Ok(store) => Arc::new(store),
+        Err(_) => return unavailable_for(IDENTITY, PreviewUnavailable::Storage),
+    };
+    let outcome =
+        PreviewService::peer(store).resolve_identity(&common, pull_request_id, revision).await;
+    match outcome {
+        PreviewIdentityOutcome::Identity(identity) => {
+            let text = format!("{} {}\n", identity.pull_request_id, identity.revision);
+            Output::new(IDENTITY, &PreviewIdentityOutcome::Identity(identity), text)
+        }
+        PreviewIdentityOutcome::Unavailable(reason) => {
+            unavailable(IDENTITY, &PreviewIdentityOutcome::Unavailable(reason), reason)
+        }
+    }
 }
 
 fn unavailable<T: serde::Serialize>(
@@ -360,11 +415,17 @@ fn session_output(
 }
 
 pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    if let PreviewCommand::Identity { pull_request_id, revision } = &command {
+        return run_identity(global, pull_request_id, revision).await;
+    }
     if let PreviewCommand::Stop { session_id } = &command {
         return run_session_command(STOP, session_id, global).await;
     }
     if let PreviewCommand::Logs { session_id } = &command {
         return run_session_command(LOGS, session_id, global).await;
+    }
+    if let PreviewCommand::Endpoint { session_id } = &command {
+        return run_session_command(ENDPOINT, session_id, global).await;
     }
     let (name, identity_text) = match &command {
         PreviewCommand::Config { command } => match command {
@@ -374,7 +435,10 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         },
         PreviewCommand::Start { identity } => (START, identity),
         PreviewCommand::Status { identity } => (STATUS, identity),
-        PreviewCommand::Stop { .. } | PreviewCommand::Logs { .. } => {
+        PreviewCommand::Identity { .. }
+        | PreviewCommand::Stop { .. }
+        | PreviewCommand::Logs { .. }
+        | PreviewCommand::Endpoint { .. } => {
             return unavailable_for(STATUS, PreviewUnavailable::Session);
         }
     };
@@ -441,15 +505,17 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                     let Some(session_id) = record.session_id else {
                         return unavailable_for(name, PreviewUnavailable::Session);
                     };
+                    let endpoint = session.endpoint.clone();
+                    let text = format!("{session_id}\n{}\n", endpoint_text(endpoint.as_deref()));
                     Output::new(
                         name,
                         &RunningEvent {
                             event: RUNNING_EVENT,
                             session_id: session_id.clone(),
-                            endpoint: None,
+                            endpoint,
                             session,
                         },
-                        format!("{session_id}\n{ENDPOINT_UNAVAILABLE}\n"),
+                        text,
                     )
                 }
                 PreviewStartOutcome::Unavailable(reason) => {
@@ -458,9 +524,10 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             }
         }
         PreviewCommand::Status { .. } => session_output(name, service.session(identity)?, false),
-        PreviewCommand::Stop { .. } | PreviewCommand::Logs { .. } => {
-            unavailable_for(name, PreviewUnavailable::Session)
-        }
+        PreviewCommand::Identity { .. }
+        | PreviewCommand::Stop { .. }
+        | PreviewCommand::Logs { .. }
+        | PreviewCommand::Endpoint { .. } => unavailable_for(name, PreviewUnavailable::Session),
     }
 }
 
@@ -469,12 +536,10 @@ async fn run_session_command(
     session_id: &str,
     global: &GlobalArgs,
 ) -> Result<Output, Failure> {
-    if global.remote.is_some()
-        || match &global.repo {
-            Some(path) => path.canonicalize().is_err(),
-            None => std::env::current_dir().is_err(),
-        }
-    {
+    let Some((path, _)) = repository_location(global) else {
+        return unavailable_for(name, PreviewUnavailable::Repository);
+    };
+    if git_engine::preview_source_context(&path).is_err() {
         return unavailable_for(name, PreviewUnavailable::Repository);
     }
     let directory = match crate::data_dir::app_data_dir() {
@@ -530,6 +595,27 @@ async fn run_session_command(
                 );
             }
         }
+    } else if name == ENDPOINT {
+        let outcome = service.session(record.session.identity)?;
+        match outcome {
+            PreviewSessionOutcome::Session(session)
+                if matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
+                    && session.connection
+                        == shared_types::preview::PreviewConnection::Connected
+                    && session.guest_running != Some(false) =>
+            {
+                match session.endpoint.clone() {
+                    Some(endpoint) => Output::new(
+                        name,
+                        &PreviewSessionOutcome::Session(session),
+                        format!("{endpoint}\n"),
+                    ),
+                    None => unavailable_for(name, PreviewUnavailable::Guest),
+                }
+            }
+            PreviewSessionOutcome::Session(_) => unavailable_for(name, PreviewUnavailable::Guest),
+            PreviewSessionOutcome::Unavailable(reason) => unavailable_for(name, reason),
+        }
     } else {
         session_output(name, service.session(record.session.identity)?, true)
     }
@@ -540,6 +626,7 @@ fn unavailable_for(command: &'static str, reason: PreviewUnavailable) -> Result<
         CONFIG_SHOW | CONFIG_PROPOSE | CONFIG_AUTHORIZE => {
             unavailable(command, &PreviewSettingsOutcome::Unavailable(reason), reason)
         }
+        IDENTITY => unavailable(command, &PreviewIdentityOutcome::Unavailable(reason), reason),
         START => unavailable(command, &PreviewStartOutcome::Unavailable(reason), reason),
         _ => unavailable(command, &PreviewSessionOutcome::Unavailable(reason), reason),
     }

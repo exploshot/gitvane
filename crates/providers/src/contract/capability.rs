@@ -27,28 +27,7 @@ pub enum Capability {
 
 impl Capability {
     pub fn label(self) -> &'static str {
-        match self {
-            Self::RepositoryDiscovery => "repository discovery",
-            Self::ChangeRequestList => "pull or merge request listing",
-            Self::ChangeRequestSync => "pull or merge request cloud sync page",
-            Self::ChangeRequestDetail => "pull or merge request detail",
-            Self::ChangeRequestDiff => "pull or merge request diff",
-            Self::ForkRelationship => "fork relationship",
-            Self::DraftChangeRequest => "draft pull or merge request",
-            Self::ReviewThreads => "inline review threads",
-            Self::ReviewSummaries => "review summaries",
-            Self::ReviewSubmission => "review submission",
-            Self::InlineComment => "inline comment",
-            Self::Approvals => "approval rules",
-            Self::CheckRuns => "check runs",
-            Self::CommitStatuses => "commit statuses",
-            Self::Pipelines => "pipelines",
-            Self::ServerVersionReport => "server version report",
-            Self::JobLogs => "job logs",
-            Self::TeamMembership => "viewer team membership",
-            // see NGG-377: GitHub native Stacks REST API (public preview).
-            Self::NativeStacks => "native stacked pull request API",
-        }
+        shared_types::provider::ProviderCapability::from(self).label()
     }
 }
 
@@ -193,4 +172,30 @@ fn version_at_least(version: &semver::Version, minimum: &[u32]) -> bool {
 
 fn is_stable_or_gitlab_edition(version: &semver::Version) -> bool {
     version.pre.is_empty() || GITLAB_EDITION_SUFFIXES.contains(&version.pre.as_str())
+}
+
+impl From<Capability> for shared_types::provider::ProviderCapability {
+    fn from(capability: Capability) -> Self {
+        match capability {
+            Capability::RepositoryDiscovery => Self::RepositoryDiscovery,
+            Capability::ChangeRequestList => Self::ChangeRequestList,
+            Capability::ChangeRequestSync => Self::ChangeRequestSync,
+            Capability::ChangeRequestDetail => Self::ChangeRequestDetail,
+            Capability::ChangeRequestDiff => Self::ChangeRequestDiff,
+            Capability::ForkRelationship => Self::ForkRelationship,
+            Capability::DraftChangeRequest => Self::DraftChangeRequest,
+            Capability::ReviewThreads => Self::ReviewThreads,
+            Capability::ReviewSummaries => Self::ReviewSummaries,
+            Capability::ReviewSubmission => Self::ReviewSubmission,
+            Capability::InlineComment => Self::InlineComment,
+            Capability::Approvals => Self::Approvals,
+            Capability::CheckRuns => Self::CheckRuns,
+            Capability::CommitStatuses => Self::CommitStatuses,
+            Capability::Pipelines => Self::Pipelines,
+            Capability::ServerVersionReport => Self::ServerVersionReport,
+            Capability::JobLogs => Self::JobLogs,
+            Capability::TeamMembership => Self::TeamMembership,
+            Capability::NativeStacks => Self::NativeStacks,
+        }
+    }
 }

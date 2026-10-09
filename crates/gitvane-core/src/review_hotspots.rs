@@ -1,10 +1,9 @@
 use review_analysis::{
-    ReviewAnalysisPhaseDurations, ReviewHotspotInput, analyze_pull_request_with_rules_and_hotspots,
+    ReviewAnalysisPhaseDurations, ReviewHotspotInput, ReviewOrderRuleInput,
+    analyze_pull_request_with_rules_and_hotspots,
 };
-use shared_errors::{Error, Result, ReviewOrderRuleSource, ReviewRepositoryRejection};
-use shared_types::{
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewOrderRuleTable,
-};
+use shared_errors::{Error, Result, ReviewRepositoryRejection};
+use shared_types::{ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage};
 use workspace_runtime::file_hotspots::{FileHotspots, from_indexed_commits};
 
 const REVIEW_HOTSPOT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
@@ -24,8 +23,7 @@ fn hotspot_error(error: Error) -> Result<ReviewHotspotInput> {
 pub fn analyze_with_repository_hotspots(
     repo_path: &str,
     inventory: &ReviewAnalysisInventory,
-    rule_table: &ReviewOrderRuleTable,
-    table_source: &ReviewOrderRuleSource,
+    rules: ReviewOrderRuleInput<'_>,
     analyzed_at: i64,
     checkpoint: &dyn Fn() -> Result<()>,
     progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
@@ -44,8 +42,7 @@ pub fn analyze_with_repository_hotspots(
             return analyze_pull_request_with_rules_and_hotspots(
                 repo_path,
                 inventory,
-                rule_table,
-                table_source,
+                rules,
                 &availability,
                 progress,
                 begin,
@@ -78,8 +75,7 @@ pub fn analyze_with_repository_hotspots(
     analyze_pull_request_with_rules_and_hotspots(
         repo_path,
         inventory,
-        rule_table,
-        table_source,
+        rules,
         &availability,
         progress,
         begin,

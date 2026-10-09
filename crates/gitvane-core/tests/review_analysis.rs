@@ -15,6 +15,7 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::transport::{ApiClient, HttpTransport, ResponseFuture, origin::InstanceOrigin};
 use reqwest::Request;
+use review_analysis::ReviewOrderRuleInput;
 use shared_errors::Error;
 use shared_errors::ReviewOrderRuleSource;
 use shared_types::{
@@ -139,8 +140,10 @@ fn repository_hotspots_change_order_and_broken_history_records_unavailability() 
     let (analysis, _) = analyze_with_repository_hotspots(
         path,
         &inventory,
-        &ReviewOrderRuleTable::default(),
-        &ReviewOrderRuleSource::Global,
+        ReviewOrderRuleInput {
+            table: &ReviewOrderRuleTable::default(),
+            source: &ReviewOrderRuleSource::Global,
+        },
         HOTSPOT_REVIEW_TIME,
         &|| Ok(()),
         &mut |_, _, _, _| Ok(()),
@@ -171,8 +174,10 @@ fn repository_hotspots_change_order_and_broken_history_records_unavailability() 
     let (degraded, _) = analyze_with_repository_hotspots(
         path,
         &inventory,
-        &ReviewOrderRuleTable::default(),
-        &ReviewOrderRuleSource::Global,
+        ReviewOrderRuleInput {
+            table: &ReviewOrderRuleTable::default(),
+            source: &ReviewOrderRuleSource::Global,
+        },
         HOTSPOT_REVIEW_TIME,
         &|| Ok(()),
         &mut |_, _, _, _| Ok(()),

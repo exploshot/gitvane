@@ -4,8 +4,8 @@ use std::path::Path;
 
 use git2::{IndexAddOption, Repository, Signature};
 use review_analysis::{
-    ReviewHotspotInput, analyze_pull_request, analyze_pull_request_with_rules,
-    analyze_pull_request_with_rules_and_hotspots,
+    ReviewHotspotInput, ReviewOrderRuleInput, analyze_pull_request,
+    analyze_pull_request_with_rules, analyze_pull_request_with_rules_and_hotspots,
     analyze_pull_request_with_rules_and_phase_durations, validate_review_analysis,
     validate_review_analysis_with_rules,
 };
@@ -2118,8 +2118,10 @@ fn hotspot_file_precedes_tied_unrelated_file_in_review_order() {
     let (analysis, _) = analyze_pull_request_with_rules_and_hotspots(
         &repository_path(&fixture),
         &fixture.inventory,
-        &ReviewOrderRuleTable::default(),
-        &ReviewOrderRuleSource::Global,
+        ReviewOrderRuleInput {
+            table: &ReviewOrderRuleTable::default(),
+            source: &ReviewOrderRuleSource::Global,
+        },
         &ReviewHotspotInput::Available(hotspots),
         &mut |_, _, _, _| Ok(()),
         &mut |_| Ok("generation".to_owned()),
@@ -2140,8 +2142,10 @@ fn unavailable_hotspot_history_is_recorded_before_review_publication() {
     let (analysis, _) = analyze_pull_request_with_rules_and_hotspots(
         &repository_path(&fixture),
         &fixture.inventory,
-        &ReviewOrderRuleTable::default(),
-        &ReviewOrderRuleSource::Global,
+        ReviewOrderRuleInput {
+            table: &ReviewOrderRuleTable::default(),
+            source: &ReviewOrderRuleSource::Global,
+        },
         &ReviewHotspotInput::Unavailable { reason: "broken unrelated ref".to_owned() },
         &mut |_, _, _, _| Ok(()),
         &mut |partition| {

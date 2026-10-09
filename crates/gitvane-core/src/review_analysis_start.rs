@@ -12,7 +12,8 @@ use providers::review_capture::{
 };
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
-    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, reconcile_review_capture,
+    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReviewOrderRuleInput,
+    reconcile_review_capture,
 };
 use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
@@ -581,8 +582,7 @@ async fn publish(
             let (analysis, _) = analyze_with_repository_hotspots(
                 workdir,
                 &inventory,
-                &table,
-                &table_source,
+                ReviewOrderRuleInput { table: &table, source: &table_source },
                 saved_at,
                 &|| checkpoint(worker_cancellation.as_ref()),
                 &mut report,

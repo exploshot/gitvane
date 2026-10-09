@@ -12,7 +12,7 @@ use providers::review_capture::{
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
     ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
-    ReviewAnalysisPhaseDurations, reconcile_review_capture,
+    ReviewAnalysisPhaseDurations, ReviewOrderRuleInput, reconcile_review_capture,
 };
 use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
@@ -748,8 +748,7 @@ async fn publish_captured_review(
             let (analysis, durations) = analyze_with_repository_hotspots(
                 &workdir,
                 &inventory,
-                &table,
-                &table_source,
+                ReviewOrderRuleInput { table: &table, source: &table_source },
                 saved_at,
                 &|| {
                     if let Some(cancellation) = &worker_cancellation {

@@ -194,6 +194,18 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn(f'actual digest {actual}', str(caught.exception))
         self.assertIn('discovered count 1', str(caught.exception))
 
+    def test_macos_preview_inventory_uses_macos_count_and_digest(self):
+        source = ROOT / 'src-tauri/tests/ngg/main.rs'
+        names = repin.target_tests(source, 'aarch64-apple-darwin')
+        self.assertGreater(len(names), 0)
+        output = '\n'.join(f'{name}: test' for name in names)
+        output += f'\n{len(names)} tests, 0 benchmarks\n'
+        target, linux_count = population.CONSOLIDATED_TESTS['ngg']
+        self.assertEqual(target, 'ngg_integration')
+        with patch.object(population.sys, 'platform', 'darwin'):
+            with patch.object(population, 'cargo', return_value=output):
+                population.assert_discovered('ngg', target, linux_count)
+
     def test_runtime_population_is_wired_into_workspace_gate(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
         self.assertEqual(source.count(".withExec([...LANE_POPULATION, 'consolidated'])"), 2)

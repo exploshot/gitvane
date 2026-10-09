@@ -2,8 +2,8 @@ use std::{fs, path::PathBuf};
 
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
-    PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, clamp_preview_bounds,
-    preview_navigation_allowed, preview_session_is_live, preview_session_key,
+    PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewOpenRegistry, PreviewSessionKey,
+    clamp_preview_bounds, preview_navigation_allowed, preview_session_is_live, preview_session_key,
 };
 use shared_types::preview::{PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession};
 
@@ -53,6 +53,36 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
     assert!(webview_source.contains("install_preview_permission_handler(platform)"));
     assert!(webview_source.contains("let installed = match receiver.await"));
     assert!(webview_source.contains("webview.navigate(bootstrap)"));
+    #[cfg(target_os = "macos")]
+    assert!(
+        webview_source
+            .contains("builder.initialization_script_for_all_frames(PREVIEW_PERMISSION_SCRIPT)")
+    );
+}
+
+#[test]
+fn preview_reopened_child_survives_stale_installation_and_cleanup() {
+    let key = PreviewSessionKey {
+        identity: PreviewIdentity {
+            repository_identity: "directory:1:2".into(),
+            provider_repository_id: "provider:1".into(),
+            pull_request_id: "pull:1".into(),
+            revision: "a".repeat(40),
+        },
+        generation: 2,
+    };
+    let mut registry = PreviewOpenRegistry::default();
+    registry.register(key.clone(), "first".into(), "first child");
+    assert!(registry.is_current(&key, "first"));
+    assert_eq!(registry.take_current(&key, None), Some(("first".into(), "first child")));
+    registry.register(key.clone(), "second".into(), "replacement child");
+    assert!(!registry.is_current(&key, "first"));
+    assert_eq!(registry.take_current(&key, Some("first")), None);
+    assert!(registry.is_current(&key, "second"));
+    assert_eq!(
+        registry.take_current(&key, Some("second")),
+        Some(("second".into(), "replacement child"))
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -73,6 +103,9 @@ fn preview_media_capture_permission_callback_returns_deny() {
     deny_preview_permission(&decision_handler);
     assert_eq!(observed.get(), Some(WKPermissionDecision::Deny));
     let source = include_str!("../src/preview_commands.rs");
+    assert!(
+        source.contains("requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:")
+    );
     assert!(source.contains("view.setUIDelegate(Some(protocol));"));
     assert!(source.contains("OBJC_ASSOCIATION_RETAIN_NONATOMIC"));
 }

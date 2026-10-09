@@ -23,7 +23,7 @@ TRIPLE_OS = 2
 TRIPLE_ENV = 3
 APPLE_OS = 'darwin'
 platform = dict(DEFAULT_PLATFORM)
-PIN_NAMES = ('CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
+PIN_NAMES = ('CONSOLIDATED_TESTS', 'MACOS_CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'MACOS_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
 DOC_COUNT_PATTERNS = {
     'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^|\n]*?\b(\d+) registered typed IPC commands\b',
     'Diesel migrations': r'(?m)^\| `store/` — Diesel/SQLite \|[^|\n]*?\b(\d+) Diesel migrations\b',
@@ -294,8 +294,10 @@ def dev_features(crate):
 
 def populate(lane):
     consolidated = {}
+    macos_consolidated = {}
     additional = []
     digests = {}
+    macos_digests = {}
     all_names = {}
     for package, (target, _) in lane.CONSOLIDATED_TESTS.items():
         if package == 'ngg':
@@ -318,6 +320,12 @@ def populate(lane):
         consolidated[package] = (target, len(names))
         digests[package] = digest(names, package)
         all_names[package] = names
+        if package == 'ngg':
+            macos_names = target_tests(source, 'aarch64-apple-darwin', features)
+            if not macos_names or len(set(macos_names)) != len(macos_names):
+                raise ValueError('ngg/macos: empty or duplicate test names')
+            macos_consolidated[package] = len(macos_names)
+            macos_digests[package] = digest(macos_names, package)
     for package, target, _ in lane.ADDITIONAL_TESTS:
         crate = {'gitvane-daemon': 'daemon'}.get(package, package)
         names = source_tests(ROOT / 'crates' / crate / 'tests' / f'{target}.rs')
@@ -349,7 +357,7 @@ def populate(lane):
     python_names = sorted(node.name for path in paths for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('test_'))
     if not python_names:
         raise ValueError('tools/ci/tests: empty population')
-    return consolidated, tuple(additional), feature_tests, digests, filtered, len(python_names), hashlib.sha256('\n'.join(python_names).encode()).hexdigest(), restored
+    return consolidated, macos_consolidated, tuple(additional), feature_tests, digests, macos_digests, filtered, len(python_names), hashlib.sha256('\n'.join(python_names).encode()).hexdigest(), restored
 
 
 def replace_assignment(source, name, value):

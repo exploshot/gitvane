@@ -45,6 +45,50 @@ const PREVIEW_WEBVIEW_FAILED: &str = "preview webview operation failed";
 const PREVIEW_BLANK_URL: &str = "about:blank";
 const PREVIEW_HISTORY_BACK: &str = "history.back()";
 const PREVIEW_HISTORY_FORWARD: &str = "history.forward()";
+#[cfg(target_os = "macos")]
+const PREVIEW_PERMISSION_SCRIPT: &str = r#"(() => {
+  const denied = 'denied';
+  if (typeof Notification !== 'undefined') {
+    const reject = callback => {
+      if (typeof callback === 'function') callback(denied);
+      return Promise.resolve(denied);
+    };
+    const DeniedNotification = function () {
+      throw new DOMException('', 'NotAllowedError');
+    };
+    Object.defineProperties(DeniedNotification, {
+      permission: { value: denied },
+      requestPermission: { value: reject }
+    });
+    Object.defineProperty(window, 'Notification', {
+      value: DeniedNotification, configurable: false, writable: false
+    });
+  }
+  const geolocation = navigator.geolocation;
+  if (geolocation) {
+    const permissionDenied = 1;
+    const deniedPosition = Object.freeze({ code: permissionDenied, message: '' });
+    const reject = (_success, failure) => {
+      if (typeof failure === 'function') failure(deniedPosition);
+    };
+    Object.defineProperties(Object.getPrototypeOf(geolocation), {
+      getCurrentPosition: { value: reject, configurable: false, writable: false },
+      watchPosition: { value: reject, configurable: false, writable: false }
+    });
+  }
+  if (typeof ServiceWorkerRegistration !== 'undefined') {
+    Object.defineProperty(ServiceWorkerRegistration.prototype, 'showNotification', {
+      value: () => Promise.reject(new DOMException('', 'NotAllowedError')),
+      configurable: false, writable: false
+    });
+  }
+  if (typeof PushManager !== 'undefined') {
+    Object.defineProperty(PushManager.prototype, 'subscribe', {
+      value: () => Promise.reject(new DOMException('', 'NotAllowedError')),
+      configurable: false, writable: false
+    });
+  }
+})();"#;
 
 #[cfg(target_os = "macos")]
 static PREVIEW_PERMISSION_DELEGATE_KEY: u8 = 0;
@@ -56,6 +100,19 @@ define_class!(
     struct PreviewPermissionDelegate;
 
     unsafe impl NSObjectProtocol for PreviewPermissionDelegate {}
+
+    impl PreviewPermissionDelegate {
+        #[unsafe(method(webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:))]
+        fn request_geolocation_permission(
+            &self,
+            _webview: &WKWebView,
+            _origin: &WKSecurityOrigin,
+            _frame: &WKFrameInfo,
+            decision_handler: &Block<dyn Fn(WKPermissionDecision)>,
+        ) {
+            deny_preview_permission(decision_handler);
+        }
+    }
 
     unsafe impl WKUIDelegate for PreviewPermissionDelegate {
         #[unsafe(method(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:))]
@@ -172,12 +229,55 @@ pub struct PreviewWebviews {
 #[derive(Default)]
 struct PreviewWebviewState {
     pending: BTreeMap<PreviewSessionKey, PreviewBounds>,
-    open: BTreeMap<PreviewSessionKey, PreviewWebview>,
+    open: PreviewOpenRegistry<PreviewWebview>,
 }
 
 struct PreviewWebview {
     webview: tauri::Webview,
     data_directory: PathBuf,
+}
+
+pub struct PreviewOpenRegistry<T> {
+    entries: BTreeMap<PreviewSessionKey, (String, T)>,
+}
+
+impl<T> Default for PreviewOpenRegistry<T> {
+    fn default() -> Self {
+        Self { entries: BTreeMap::new() }
+    }
+}
+
+impl<T> PreviewOpenRegistry<T> {
+    pub fn register(&mut self, key: PreviewSessionKey, label: String, entry: T) {
+        self.entries.insert(key, (label, entry));
+    }
+
+    pub fn is_current(&self, key: &PreviewSessionKey, label: &str) -> bool {
+        self.entries.get(key).is_some_and(|(current, _)| current == label)
+    }
+
+    pub fn take_current(
+        &mut self,
+        key: &PreviewSessionKey,
+        label: Option<&str>,
+    ) -> Option<(String, T)> {
+        if label.is_some_and(|expected| !self.is_current(key, expected)) {
+            return None;
+        }
+        self.entries.remove(key)
+    }
+
+    fn contains_key(&self, key: &PreviewSessionKey) -> bool {
+        self.entries.contains_key(key)
+    }
+
+    fn get(&self, key: &PreviewSessionKey) -> Option<&T> {
+        self.entries.get(key).map(|(_, entry)| entry)
+    }
+
+    fn keys(&self) -> impl Iterator<Item = &PreviewSessionKey> {
+        self.entries.keys()
+    }
 }
 
 impl Default for PreviewWebviews {
@@ -294,13 +394,19 @@ fn window_bounds(app: &tauri::AppHandle, bounds: PreviewBounds) -> Result<Previe
 fn close_registered(
     state: &mut PreviewWebviewState,
     key: &PreviewSessionKey,
+    label: Option<&str>,
 ) -> Result<bool, IpcError> {
-    state.pending.remove(key);
-    let Some(entry) = state.open.remove(key) else { return Ok(false) };
+    let Some((registered_label, entry)) = state.open.take_current(key, label) else {
+        if label.is_none() {
+            state.pending.remove(key);
+        }
+        return Ok(false);
+    };
     if entry.webview.close().is_err() {
-        state.open.insert(key.clone(), entry);
+        state.open.register(key.clone(), registered_label, entry);
         return Err(failed());
     }
+    state.pending.remove(key);
     match std::fs::remove_dir_all(&entry.data_directory) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
@@ -324,7 +430,7 @@ fn close_other_revisions(
         .cloned()
         .collect();
     for key in keys {
-        close_registered(&mut state, &key)?;
+        close_registered(&mut state, &key, None)?;
     }
     Ok(())
 }
@@ -350,7 +456,7 @@ pub async fn set_preview_viewport(
 ) -> Result<(), IpcError> {
     let key = preview_session_key(&session_id)?;
     if let Err(error) = live_endpoint(&key, &service) {
-        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key)?;
+        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key, None)?;
         return Err(error);
     }
     let bounds = window_bounds(&app, bounds)?;
@@ -380,7 +486,7 @@ pub async fn open_preview_webview(
     let endpoint = live_endpoint(&key, &service)?;
     let expected_endpoint = endpoint.clone();
     let window = main_window(&app)?;
-    let (webview, bootstrap) = {
+    let (webview, bootstrap, registration) = {
         let mut state = webviews.inner.lock().map_err(|_| failed())?;
         if state.open.contains_key(&key) {
             return Ok(());
@@ -405,7 +511,7 @@ pub async fn open_preview_webview(
         let navigation_origin = endpoint.clone();
         let blank = PREVIEW_BLANK_URL.parse::<tauri::Url>().map_err(|_| failed())?;
         std::fs::create_dir_all(&data_directory).map_err(|_| failed())?;
-        let builder = WebviewBuilder::new(label, WebviewUrl::External(blank))
+        let builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(blank))
             .data_directory(data_directory.clone())
             .incognito(true)
             .on_navigation(move |url| {
@@ -414,6 +520,8 @@ pub async fn open_preview_webview(
             })
             .on_new_window(|_, _| NewWindowResponse::Deny)
             .on_download(|_, _| false);
+        #[cfg(target_os = "macos")]
+        let builder = builder.initialization_script_for_all_frames(PREVIEW_PERMISSION_SCRIPT);
         let result = window.add_child(
             builder,
             tauri::LogicalPosition::new(bounds.x, bounds.y),
@@ -426,8 +534,12 @@ pub async fn open_preview_webview(
                 return Err(failed());
             }
         };
-        state.open.insert(key.clone(), PreviewWebview { webview: webview.clone(), data_directory });
-        (webview, bootstrap)
+        state.open.register(
+            key.clone(),
+            label.clone(),
+            PreviewWebview { webview: webview.clone(), data_directory },
+        );
+        (webview, bootstrap, label)
     };
     let (sender, receiver) = tokio::sync::oneshot::channel();
     if webview
@@ -436,30 +548,46 @@ pub async fn open_preview_webview(
         })
         .is_err()
     {
-        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key)?;
+        close_registered(
+            &mut webviews.inner.lock().map_err(|_| failed())?,
+            &key,
+            Some(&registration),
+        )?;
         return Err(failed());
     }
     let installed = match receiver.await {
         Ok(installed) => installed,
         Err(_) => {
-            close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key)?;
+            close_registered(
+                &mut webviews.inner.lock().map_err(|_| failed())?,
+                &key,
+                Some(&registration),
+            )?;
             return Err(failed());
         }
     };
     if let Err(error) = installed {
-        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key)?;
+        close_registered(
+            &mut webviews.inner.lock().map_err(|_| failed())?,
+            &key,
+            Some(&registration),
+        )?;
         return Err(error);
     }
     let mut state = webviews.inner.lock().map_err(|_| failed())?;
-    if !state.open.contains_key(&key) {
+    if !state.open.is_current(&key, &registration) {
+        return Err(refused());
+    }
+    if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
+        close_registered(&mut state, &key, Some(&registration))?;
         return Err(refused());
     }
     if webview.navigate(bootstrap).is_err() {
-        close_registered(&mut state, &key)?;
+        close_registered(&mut state, &key, Some(&registration))?;
         return Err(failed());
     }
     if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
-        close_registered(&mut state, &key)?;
+        close_registered(&mut state, &key, Some(&registration))?;
         return Err(refused());
     }
     Ok(())
@@ -475,7 +603,7 @@ pub async fn navigate_preview(
 ) -> Result<(), IpcError> {
     let key = preview_session_key(&session_id)?;
     if let Err(error) = live_endpoint(&key, &service) {
-        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key)?;
+        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key, None)?;
         return Err(error);
     }
     let state = webviews.inner.lock().map_err(|_| failed())?;
@@ -498,7 +626,7 @@ pub async fn close_preview_webview(
     let key = preview_session_key(&session_id)?;
     let live = live_endpoint(&key, &service);
     let mut state = webviews.inner.lock().map_err(|_| failed())?;
-    if close_registered(&mut state, &key)? { live.map(|_| ()) } else { Err(refused()) }
+    if close_registered(&mut state, &key, None)? { live.map(|_| ()) } else { Err(refused()) }
 }
 
 #[tauri::command]

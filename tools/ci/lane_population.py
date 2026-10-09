@@ -29,13 +29,14 @@ CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 217),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 868),
-    'ngg': ('ngg_integration', 520),
+    'ngg': ('ngg_integration', 521),
     'providers': ('providers_integration', 800),
     'shared-errors': ('shared_errors_integration', 23),
     'shared-types': ('shared_types_integration', 404),
     'workspace-runtime': ('workspace_runtime_integration', 777),
     'gitvane-cli': ('gitvane_cli_integration', 1026),
 }
+MACOS_CONSOLIDATED_TESTS = {'ngg': 519}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
     ('gitvane-core', 'stack_import_binding', 23),
@@ -47,8 +48,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-daemon', 'daemon_unit', 29),
     ('gitvane-daemon', 'owned_process', 19),
 )
-TOOLS_CI_TEST_COUNT = 228
-TOOLS_CI_TEST_DIGEST = '76bfdb99892423c27f8ba97f829fac245f16c9ee4b14c77eb9a9e8ee5f95aeab'
+TOOLS_CI_TEST_COUNT = 229
+TOOLS_CI_TEST_DIGEST = 'a56006459c1c779aa82d0fee5fb37f7b16d4247e986df84213eb246f95178142'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -71,7 +72,7 @@ EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': 'df8a8b28a148147b6f655e626be3b5d8b278307a9e8e737df0af3200c168a241',
     'agents': '6a0196f0a947bdc4d8199f3c33e7b5c54312e0934eb7368c00c064ed6069fa03',
-    'ngg': '9587cbb750affde46eb10cd2ad9c0f78df000c3215b321cc5b02b095ffd9a6a4',
+    'ngg': 'ac5b5fd9cc4e19d1ac20bf44bf38b93df96fd28a7e2f137b99930f50668c71de',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
     'gitvane-core/stack_import_binding': '74fbd6048733c71e398f8e9adc448a3b880f6ed85f6a8c93509f71603ef963f7',
@@ -90,6 +91,7 @@ EXPECTED_NAME_DIGESTS = {
     'workspace-runtime+lease-test-support': '60b5c752efef61b2c00216b84dab540ddb5502bcf7d965c8d0ca561aacdcfa37',
     'gitvane-cli': '63c45a1d1c4b9fd0951b567d876bfb1bba0c1cf99f136635b41212f57492381a',
 }
+MACOS_NAME_DIGESTS = {'ngg': '3bc8734ee06b7c8d9b9469162ecd3a342d42ff967cfd44b1302c75baa2b3537a'}
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2103),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 867),
@@ -285,6 +287,8 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
     arguments.extend(['--test', target, '--', '--list'])
     if skip is not None:
         arguments.extend(['--skip', skip])
+    if sys.platform == 'darwin':
+        expected = MACOS_CONSOLIDATED_TESTS.get(package, expected)
     output = cargo(arguments, launcher)
     names = DISCOVERED_TEST.findall(output)
     summaries = DISCOVERED_SUMMARY.findall(output)
@@ -310,6 +314,8 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         if features is not None:
             identity = f'{identity}+{features}'
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
+        if sys.platform == 'darwin':
+            expected_digest = MACOS_NAME_DIGESTS.get(identity, expected_digest)
         if expected_digest is None:
             raise ValueError(f'{identity}: no approved test inventory')
         baseline_names = (name for name in names if package != 'git-engine' or not name.startswith('commit_row_actions::'))

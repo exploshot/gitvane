@@ -1621,6 +1621,7 @@ struct FakeBackend {
     worktree_path: PathBuf,
     checkout_path: PathBuf,
     mounted_root: Arc<Mutex<Option<MountReport>>>,
+    mounted_path: Arc<Mutex<Option<PathBuf>>>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
     blocked_guest_read: Arc<AtomicBool>,
@@ -1668,15 +1669,18 @@ impl SessionBackend for FakeBackend {
         }
         if self.failure == Some(Failure::MountSwapped) {
             let moved = self.worktree_path.with_extension("held");
+            let attached = self.worktree_path.with_extension("attached");
             fs::rename(&self.worktree_path, &moved).expect("move held worktree");
             fs::create_dir(&self.worktree_path).expect("replacement share");
             *self.mounted_root.lock().expect("mounted root") = Some(MountReport {
                 mount_point: SHARE_MOUNT_POINT.to_owned(),
                 filesystem: SHARE_FILESYSTEM.to_owned(),
-                tag: "wrong-share".to_owned(),
+                tag: SHARE_TAG.to_owned(),
+                challenge: String::new(),
             });
-            fs::remove_dir(&self.worktree_path).expect("remove replacement");
+            fs::rename(&self.worktree_path, &attached).expect("retain attached share");
             fs::rename(&moved, &self.worktree_path).expect("restore held worktree");
+            *self.mounted_path.lock().expect("mounted path") = Some(attached);
         }
         if self.failure == Some(Failure::MountMatching) {
             share.mount_identity()?;
@@ -1684,7 +1688,9 @@ impl SessionBackend for FakeBackend {
                 mount_point: SHARE_MOUNT_POINT.to_owned(),
                 filesystem: SHARE_FILESYSTEM.to_owned(),
                 tag: SHARE_TAG.to_owned(),
+                challenge: String::new(),
             });
+            *self.mounted_path.lock().expect("mounted path") = Some(self.worktree_path.clone());
         }
         self.refuse(Failure::Launch, MicroVmStage::Boot)?;
         Ok(BackendHandle::from_driver(Box::new(FakeDriver {
@@ -2131,6 +2137,7 @@ struct FakeTransport {
     frames_drained: Arc<Notify>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     mounted_root: Arc<Mutex<Option<MountReport>>>,
+    mounted_path: Arc<Mutex<Option<PathBuf>>>,
     exchange_active: Arc<AtomicBool>,
 }
 
@@ -2153,12 +2160,24 @@ impl GuestTransport for FakeTransport {
         nonce: &[u8; HOST_NONCE_BYTES],
     ) -> Result<GuestHandshake> {
         self.log.lock().expect("log").push("handshake");
+        let mut mount_root = self.mounted_root.lock().expect("mounted root").clone();
+        if let Some(report) = mount_root.as_mut() {
+            if let Some(path) = self.mounted_path.lock().expect("mounted path").as_ref() {
+                let name = format!(
+                    ".gitvane-share-{}",
+                    nonce.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+                );
+                if let Ok(bytes) = fs::read(path.join(name)) {
+                    report.challenge = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+                }
+            }
+        }
         let mut accepted = GuestHandshake {
             version: PROTOCOL_VERSION,
             session_id: description.session_id.clone(),
             nonce: nonce.to_vec(),
             manifest_digest: MANIFEST_DIGEST.to_owned(),
-            mount_root: self.mounted_root.lock().expect("mounted root").clone(),
+            mount_root,
         };
         if matches!(
             self.failure,
@@ -2606,6 +2625,7 @@ impl Fixture {
         let exit_notify = Arc::new(Notify::new());
         let exchange_active = Arc::new(AtomicBool::new(false));
         let mounted_root = Arc::new(Mutex::new(None));
+        let mounted_path = Arc::new(Mutex::new(None));
         let backend_service: Arc<dyn SessionBackend> = Arc::new(FakeBackend {
             log: Arc::clone(&log),
             failure,
@@ -2617,6 +2637,7 @@ impl Fixture {
             worktree_path: worktree.canonical_path.clone(),
             checkout_path: checkout.clone(),
             mounted_root: Arc::clone(&mounted_root),
+            mounted_path: Arc::clone(&mounted_path),
             doorbell_requests: Arc::clone(&doorbell_requests),
             doorbell_reply: Arc::clone(&doorbell_reply),
             blocked_guest_read: Arc::clone(&blocked_guest_read),
@@ -2640,6 +2661,7 @@ impl Fixture {
             frames_drained: Arc::clone(&frames_drained),
             profile_frames: Arc::clone(&profile_frames),
             mounted_root,
+            mounted_path,
             exchange_active: Arc::clone(&exchange_active),
         });
         let clock_service: Arc<dyn SessionClock> = Arc::new(FakeClock);
@@ -2817,8 +2839,9 @@ async fn hardlink_added_during_mount_refuses_before_guest_task() {
 }
 
 #[tokio::test]
-async fn swapped_mount_root_is_refused_before_guest_task() {
+async fn swapped_attached_share_is_refused_and_challenge_removed() {
     let fixture = Fixture::new(Some(Failure::MountSwapped));
+    let worktree = fixture.worktree.canonical_path.clone();
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
     assert!(matches!(
         result,
@@ -2832,20 +2855,37 @@ async fn swapped_mount_root_is_refused_before_guest_task() {
     assert!(log.contains(&"handshake"));
     assert!(log.contains(&"backend_stop"));
     assert!(!log.contains(&"issue"));
+    assert_no_share_challenge(&worktree);
+    assert_no_share_challenge(&worktree.with_extension("attached"));
 }
 
 #[tokio::test]
-async fn matching_mount_root_is_accepted() {
+async fn matching_attached_share_is_accepted_and_challenge_removed() {
     let fixture = Fixture::new(Some(Failure::MountMatching));
+    let worktree = fixture.worktree.canonical_path.clone();
     let (session, _events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("matching mount");
     assert!(fixture.log.lock().expect("log").contains(&"issue"));
+    assert_no_share_challenge(&worktree);
     session.stop(STOP_GRACE).await.expect("stop");
+}
+
+fn assert_no_share_challenge(path: &Path) {
+    let entries: Vec<_> = fs::read_dir(path).expect("share directory").collect();
+    assert!(entries.iter().all(|entry| {
+        !entry
+            .as_ref()
+            .expect("share entry")
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".gitvane-share-")
+    }));
 }
 
 #[tokio::test]
 async fn missing_mount_attestation_is_refused_before_guest_task() {
     let fixture = Fixture::new(Some(Failure::MountMissing));
+    let worktree = fixture.worktree.canonical_path.clone();
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
     assert!(matches!(
         result,
@@ -2858,6 +2898,7 @@ async fn missing_mount_attestation_is_refused_before_guest_task() {
     assert!(log.contains(&"handshake"));
     assert!(log.contains(&"backend_stop"));
     assert!(!log.contains(&"issue"));
+    assert_no_share_challenge(&worktree);
 }
 
 #[tokio::test]

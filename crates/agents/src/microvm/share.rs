@@ -1,12 +1,13 @@
 use crate::RepositoryLeaseFence;
 use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
-use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::fs::{AtFlags, Mode, OFlags, open, openat, unlinkat};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use std::collections::BTreeMap;
 #[cfg(target_os = "linux")]
 use std::fs;
 use std::fs::File;
 use std::io::Read;
+use std::io::Write;
 #[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::MetadataExt;
@@ -15,6 +16,7 @@ use std::time::SystemTime;
 
 mod scan;
 
+use super::protocol::HOST_NONCE_BYTES;
 use super::protocol::MountIdentity;
 pub(crate) use scan::scan_held_tree;
 
@@ -22,6 +24,35 @@ const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 const FILE_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
+const CHALLENGE_FILE_PREFIX: &str = ".gitvane-share-";
+
+pub struct ShareChallenge {
+    directory: File,
+    name: String,
+    expected: String,
+    removed: bool,
+}
+
+impl ShareChallenge {
+    pub fn expected(&self) -> &str {
+        &self.expected
+    }
+
+    pub fn remove(mut self) -> Result<()> {
+        unlinkat(&self.directory, self.name.as_str(), AtFlags::empty())
+            .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        self.removed = true;
+        Ok(())
+    }
+}
+
+impl Drop for ShareChallenge {
+    fn drop(&mut self) {
+        if !self.removed {
+            let _ = unlinkat(&self.directory, self.name.as_str(), AtFlags::empty());
+        }
+    }
+}
 pub const MAX_ANCHORED_FILE_BYTES: u64 = 16 * 1024 * 1024;
 #[cfg(target_os = "linux")]
 const MOUNTINFO_PATH: &str = "/proc/self/mountinfo";
@@ -139,10 +170,41 @@ impl WorktreeShare {
         Ok(MountIdentity { device: metadata.dev(), inode: metadata.ino() })
     }
 
+    pub fn challenge(&self, session_nonce: &[u8; HOST_NONCE_BYTES]) -> Result<ShareChallenge> {
+        let mut contents = [0_u8; HOST_NONCE_BYTES];
+        getrandom::fill(&mut contents).map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        let name = format!("{CHALLENGE_FILE_PREFIX}{}", hex_bytes(session_nonce));
+        let directory =
+            self.directory.try_clone().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        let file = openat(
+            &directory,
+            name.as_str(),
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o600),
+        )
+        .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        let challenge =
+            ShareChallenge { directory, name, expected: hex_bytes(&contents), removed: false };
+        let mut file = File::from(file);
+        file.write_all(&contents).map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        file.sync_all().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        Ok(challenge)
+    }
+
     pub(crate) fn directory(&self) -> Result<&File> {
         self.revalidate()?;
         Ok(&self.directory)
     }
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        hex.push(DIGITS[(byte >> 4) as usize] as char);
+        hex.push(DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    hex
 }
 
 fn validate_contents(

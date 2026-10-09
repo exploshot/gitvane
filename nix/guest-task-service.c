@@ -92,6 +92,8 @@
 #define SESSION_FILESYSTEM "virtiofs"
 #define SESSION_SHARE_TAG "gitvane-worktree"
 #define SESSION_MOUNTINFO_LINE_BYTES 4096
+#define SESSION_CHALLENGE_PREFIX ".gitvane-share-"
+#define SESSION_CHALLENGE_HEX_BYTES (SESSION_NONCE_BYTES * 2)
 
 struct task {
     const char *program;
@@ -294,10 +296,54 @@ static int session_mount_report(const char *mountinfo_path)
     return !failed && matches == 1 ? 0 : -1;
 }
 
+static void session_challenge(const uint8_t *identity, const char *share_root,
+    char challenge[SESSION_CHALLENGE_HEX_BYTES + 1])
+{
+    static const char digits[] = "0123456789abcdef";
+    char name[sizeof(SESSION_CHALLENGE_PREFIX) + SESSION_CHALLENGE_HEX_BYTES];
+    char *name_hex = name + sizeof(SESSION_CHALLENGE_PREFIX) - 1;
+    memcpy(name, SESSION_CHALLENGE_PREFIX, sizeof(SESSION_CHALLENGE_PREFIX) - 1);
+    for (size_t index = 0; index < SESSION_NONCE_BYTES; index++) {
+        uint8_t byte = identity[SESSION_ID_BYTES + index];
+        name_hex[index * 2] = digits[byte >> 4];
+        name_hex[index * 2 + 1] = digits[byte & 15];
+    }
+    name_hex[SESSION_CHALLENGE_HEX_BYTES] = '\0';
+    challenge[0] = '\0';
+    int directory = open(share_root, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (directory < 0) { return; }
+    int file = openat(directory, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    close(directory);
+    if (file < 0) { return; }
+    struct stat metadata;
+    if (fstat(file, &metadata) != 0 || !S_ISREG(metadata.st_mode)
+        || metadata.st_size != SESSION_NONCE_BYTES) {
+        close(file); return;
+    }
+    uint8_t bytes[SESSION_NONCE_BYTES];
+    size_t count = 0;
+    while (count < sizeof(bytes)) {
+        ssize_t received = read(file, bytes + count, sizeof(bytes) - count);
+        if (received <= 0) { close(file); return; }
+        count += (size_t)received;
+    }
+    uint8_t extra;
+    ssize_t excess = read(file, &extra, 1);
+    close(file);
+    if (excess != 0) { return; }
+    for (size_t index = 0; index < SESSION_NONCE_BYTES; index++) {
+        challenge[index * 2] = digits[bytes[index] >> 4];
+        challenge[index * 2 + 1] = digits[bytes[index] & 15];
+    }
+    challenge[SESSION_CHALLENGE_HEX_BYTES] = '\0';
+}
+
 static int send_session_handshake(int channel, const uint8_t *identity,
-    const uint8_t *digest, const char *mountinfo_path)
+    const uint8_t *digest, const char *mountinfo_path, const char *share_root)
 {
     if (session_mount_report(mountinfo_path) != 0) { return -1; }
+    char challenge[SESSION_CHALLENGE_HEX_BYTES + 1];
+    session_challenge(identity, share_root, challenge);
     int console = open("/dev/console", O_WRONLY | O_CLOEXEC);
     if (console >= 0) {
         dprintf(console, "gitvane-service: task mount report tag=%s mount_point=%s filesystem=%s\n",
@@ -316,9 +362,9 @@ static int send_session_handshake(int channel, const uint8_t *identity,
         length += written;
     }
     int written = snprintf(response + length, sizeof(response) - (size_t)length,
-        "],\"manifest_digest\":\"%.*s\",\"mount_root\":{\"mount_point\":\"%s\",\"filesystem\":\"%s\",\"tag\":\"%s\"}}",
+        "],\"manifest_digest\":\"%.*s\",\"mount_root\":{\"mount_point\":\"%s\",\"filesystem\":\"%s\",\"tag\":\"%s\",\"challenge\":\"%s\"}}",
         SESSION_DIGEST_BYTES, (const char *)digest,
-        SESSION_ROOT, SESSION_FILESYSTEM, SESSION_SHARE_TAG);
+        SESSION_ROOT, SESSION_FILESYSTEM, SESSION_SHARE_TAG, challenge);
     if (written < 0 || (size_t)written >= sizeof(response) - (size_t)length) { return -1; }
     return send_session_frame(channel, SESSION_CONTROL_CHANNEL, identity, 2,
         (const uint8_t *)response,
@@ -326,11 +372,11 @@ static int send_session_handshake(int channel, const uint8_t *identity,
 }
 
 static int serve_session(int listener, int channel, const uint8_t *identity,
-    const uint8_t *digest, const char *root)
+    const uint8_t *digest, const char *root, const char *share_root)
 {
     close(listener);
     report_step("session hello received");
-    if (send_session_handshake(channel, identity, digest, root) != 0) {
+    if (send_session_handshake(channel, identity, digest, root, share_root) != 0) {
         report_step("session handshake failed");
         close(channel);
         return 1;
@@ -1058,7 +1104,8 @@ int main(int argc, char **argv)
                         pid_t child = fork();
                         if (child == 0) {
                             _exit(serve_session(listener, channel, bytes + 2,
-                                payload + sizeof(SESSION_HELLO) - 1, SESSION_MOUNTINFO));
+                                payload + sizeof(SESSION_HELLO) - 1, SESSION_MOUNTINFO,
+                                SESSION_ROOT));
                         }
                         if (child > 0) { session = child; result = 1; }
                         else { result = -1; }

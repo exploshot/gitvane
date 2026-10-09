@@ -51,6 +51,7 @@ fn mount_report() -> MountReport {
         mount_point: SHARE_MOUNT_POINT.to_owned(),
         filesystem: SHARE_FILESYSTEM.to_owned(),
         tag: SHARE_TAG.to_owned(),
+        challenge: "a5".repeat(HOST_NONCE_BYTES),
     }
 }
 
@@ -219,7 +220,7 @@ fn malformed_mount_root_report_is_mount_mismatch() {
     let missing = GuestHandshake::decode(&serde_json::to_vec(&missing).expect("missing root"))
         .expect("handshake without root");
     assert!(matches!(
-        missing.verify_mount_root(),
+        missing.verify_mount_root(&"a5".repeat(HOST_NONCE_BYTES)),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Mount,
             reason: MicroVmRefusal::ShareMountMismatch,
@@ -228,27 +229,34 @@ fn malformed_mount_root_report_is_mount_mismatch() {
 }
 
 #[test]
-fn guest_mount_report_fixture_accepts_only_matching_tag_point_and_filesystem() {
+fn guest_mount_report_fixture_requires_matching_challenge_and_mount_fields() {
     let expected: MountReport =
         serde_json::from_str(include_str!("../fixtures/guest_mount_report.json"))
             .expect("mount report fixture");
     assert_eq!(expected, mount_report());
     let mut proof = handshake();
     proof.mount_root = Some(expected);
-    assert!(proof.verify_mount_root().is_ok());
-    for field in ["mount_point", "filesystem", "tag"] {
+    assert!(proof.verify_mount_root(&"a5".repeat(HOST_NONCE_BYTES)).is_ok());
+    for field in ["mount_point", "filesystem", "tag", "challenge"] {
         let mut payload = serde_json::to_value(&proof).expect("handshake value");
         payload["mount_root"][field] = serde_json::json!("wrong");
         let changed = GuestHandshake::decode(&serde_json::to_vec(&payload).expect("payload"))
             .expect("changed report");
         assert!(matches!(
-            changed.verify_mount_root(),
+            changed.verify_mount_root(&"a5".repeat(HOST_NONCE_BYTES)),
             Err(Error::MicroVmRefused {
                 stage: MicroVmStage::Mount,
                 reason: MicroVmRefusal::ShareMountMismatch,
             })
         ));
     }
+    assert!(matches!(
+        proof.verify_mount_root(&"5a".repeat(HOST_NONCE_BYTES)),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::ShareMountMismatch,
+        })
+    ));
 }
 
 #[test]

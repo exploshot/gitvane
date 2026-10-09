@@ -67,6 +67,7 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "store",
+ "subtle",
  "tempfile",
  "tokio",
  "url",

@@ -1494,6 +1494,19 @@ impl MicroVmSession {
             return guard.abort(error).await;
         }
         let binding = backend.share_binding();
+        let challenge = if binding == ShareBinding::GuestAttestation {
+            match guard
+                .share
+                .as_ref()
+                .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch))
+                .and_then(|share| share.challenge(&nonce))
+            {
+                Ok(challenge) => Some(challenge),
+                Err(error) => return guard.abort(error).await,
+            }
+        } else {
+            None
+        };
         let handshake = tokio::task::spawn_blocking(move || {
             handshake_transport.handshake(&handshake_backend, &handshake_description, &nonce)
         })
@@ -1507,7 +1520,13 @@ impl MicroVmSession {
                 spec.description.guest_manifest_sha256(),
             )?;
             if binding == ShareBinding::GuestAttestation {
-                handshake.verify_mount_root()?;
+                let expected = challenge.as_ref().ok_or_else(|| {
+                    refused(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch)
+                })?;
+                handshake.verify_mount_root(expected.expected())?;
+            }
+            if let Some(challenge) = challenge {
+                challenge.remove()?;
             }
             Ok(())
         });

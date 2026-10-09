@@ -3,6 +3,7 @@ use std::{collections::VecDeque, io::Read};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::MAX_SESSION_EVENT_BYTES;
+use subtle::ConstantTimeEq;
 
 pub const PROTOCOL_VERSION: u8 = 1;
 pub const FRAME_LENGTH_PREFIX_BYTES: usize = 4;
@@ -17,6 +18,7 @@ pub const FRAME_METADATA_BYTES: usize = FRAME_VERSION_BYTES
     + FRAME_SEQUENCE_BYTES;
 pub const MAX_FRAME_PAYLOAD_BYTES: usize = MAX_SESSION_EVENT_BYTES;
 pub const HOST_NONCE_BYTES: usize = 32;
+pub const SHARE_CHALLENGE_HEX_BYTES: usize = HOST_NONCE_BYTES * 2;
 pub const MANIFEST_DIGEST_HEX_BYTES: usize = 64;
 pub const SHARE_MOUNT_POINT: &str = "/worktree";
 pub const SHARE_FILESYSTEM: &str = "virtiofs";
@@ -281,6 +283,7 @@ pub struct MountReport {
     pub mount_point: String,
     pub filesystem: String,
     pub tag: String,
+    pub challenge: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,11 +313,14 @@ impl GuestHandshake {
         })
     }
 
-    pub fn verify_mount_root(&self) -> Result<()> {
+    pub fn verify_mount_root(&self, expected_challenge: &str) -> Result<()> {
         if !matches!(&self.mount_root, Some(report)
             if report.mount_point == SHARE_MOUNT_POINT
                 && report.filesystem == SHARE_FILESYSTEM
-                && report.tag == SHARE_TAG)
+                && report.tag == SHARE_TAG
+                && report.challenge.len() == SHARE_CHALLENGE_HEX_BYTES
+                && expected_challenge.len() == SHARE_CHALLENGE_HEX_BYTES
+                && bool::from(report.challenge.as_bytes().ct_eq(expected_challenge.as_bytes())))
         {
             return Err(Error::MicroVmRefused {
                 stage: MicroVmStage::Mount,

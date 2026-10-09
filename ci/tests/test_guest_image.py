@@ -51,6 +51,10 @@ class GuestImageDefinitionTests(unittest.TestCase):
             include = temporary
             mountinfo = temporary / 'mountinfo'
             mountinfo.write_text('42 1 0:42 / /worktree rw - virtiofs gitvane-worktree rw\n')
+            share = temporary / 'share'
+            share.mkdir()
+            challenge = share / ('.gitvane-share-' + '5a' * 32)
+            challenge.write_bytes(bytes([0xa5] * 32))
             if sys.platform == 'darwin':
                 (include / 'sys').mkdir()
                 (include / 'linux').mkdir()
@@ -72,7 +76,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
                 f'#include "{TASK_SERVICE}"\n'
                 '#undef main\n'
                 'int main(int argc, char **argv) {\n'
-                'if (argc != 5) return 2;\n'
+                'if (argc != 6) return 2;\n'
                 'FILE *file = fopen(argv[1], "rb"); if (!file) return 3;\n'
                 'uint8_t prefix[4]; if (fread(prefix, 1, 4, file) != 4) return 4;\n'
                 'uint32_t length = number32(prefix); if (length != SESSION_FRAME_HEADER_BYTES + SESSION_HELLO_BYTES) return 5;\n'
@@ -106,7 +110,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
                 'int channels[2]; if (socketpair(AF_UNIX, SOCK_STREAM, 0, channels) != 0) return 12;\n'
                 'pid_t child = fork(); if (child < 0) return 13;\n'
                 'if (child == 0) { close(channels[0]); int listener = open("/dev/null", O_RDONLY);'
-                ' _exit(serve_session(listener, channels[1], bytes + 2, bytes + 80, argv[4])); }\n'
+                ' _exit(serve_session(listener, channels[1], bytes + 2, bytes + 80, argv[4], argv[5])); }\n'
                 'close(channels[1]); if (read(channels[0], prefix, 4) != 4) return 14;\n'
                 'length = number32(prefix); if (length < 74 || length > 512) return 15;\n'
                 'uint8_t reply[512]; if (read_all_until(channels[0], reply, length, UINT64_MAX) != 0) return 16;\n'
@@ -130,7 +134,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
             ], capture_output=True)
             self.assertEqual(compiled.returncode, 0, compiled.stderr.decode())
             result = subprocess.run([
-                str(executable), str(SESSION_HELLO), str(SESSION_OUTPUT), str(TASK_START), str(mountinfo),
+                str(executable), str(SESSION_HELLO), str(SESSION_OUTPUT), str(TASK_START), str(mountinfo), str(share),
             ], check=True, capture_output=True)
             reply = json.loads(result.stdout)
             self.assertEqual(reply['version'], 1)
@@ -138,6 +142,18 @@ class GuestImageDefinitionTests(unittest.TestCase):
             self.assertEqual(reply['nonce'], [0x5a] * 32)
             self.assertEqual(reply['manifest_digest'], 'a' * 64)
             self.assertEqual(reply['mount_root'], json.loads(MOUNT_REPORT.read_text()))
+            challenge.unlink()
+            absent = subprocess.run([
+                str(executable), str(SESSION_HELLO), str(SESSION_OUTPUT),
+                str(TASK_START), str(mountinfo), str(share),
+            ], check=True, capture_output=True)
+            self.assertEqual(json.loads(absent.stdout)['mount_root']['challenge'], '')
+            challenge.write_bytes(bytes([0x5a] * 32))
+            wrong = subprocess.run([
+                str(executable), str(SESSION_HELLO), str(SESSION_OUTPUT),
+                str(TASK_START), str(mountinfo), str(share),
+            ], check=True, capture_output=True)
+            self.assertEqual(json.loads(wrong.stdout)['mount_root']['challenge'], '5a' * 32)
             invalid_mounts = [
                 '42 1 0:42 / /other rw - virtiofs gitvane-worktree rw\n',
                 '42 1 0:42 / /worktree rw - ext4 gitvane-worktree rw\n',
@@ -150,7 +166,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
                     mountinfo.write_text(mount_lines)
                     rejected = subprocess.run([
                         str(executable), str(SESSION_HELLO), str(SESSION_OUTPUT),
-                        str(TASK_START), str(mountinfo),
+                        str(TASK_START), str(mountinfo), str(share),
                     ], capture_output=True)
                     self.assertNotEqual(rejected.returncode, 0)
 

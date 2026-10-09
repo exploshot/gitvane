@@ -91,7 +91,14 @@ pub async fn run(command: FlowCommand) -> Result<Output, Failure> {
             let rows = sql.list_flows().await?;
             let text = rows
                 .iter()
-                .map(|row| format!("{}\t{}\tv{}\n", row.id, row.name, row.latest_version))
+                .map(|row| {
+                    format!(
+                        "{}\t{}\tv{}\n",
+                        crate::output::terminal_safe_field(&row.id),
+                        crate::output::terminal_safe_field(&row.name),
+                        row.latest_version
+                    )
+                })
                 .collect::<String>();
             Output::new(FLOW_LIST, &rows, text)
         }

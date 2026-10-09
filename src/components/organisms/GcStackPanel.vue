@@ -59,7 +59,8 @@ const providers = useProvidersStore()
 const state = computed(() => stacks.stateFor(props.repoPath))
 const repositoryReady = computed(() => props.repoPath !== null && repository.repoPath === props.repoPath && repository.loadState === 'ready'
   && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.value.createError?.code ?? '')
-  && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.value.loadError?.code ?? ''))
+  && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.value.loadError?.code ?? '')
+  && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.value.renameError?.code ?? ''))
 const repositoryUnavailableCopy = computed(() => {
   if (props.repoPath === null) return STACK_COPY.idle
   if (repository.repoPath === props.repoPath && repository.loadState === 'loading') return STACK_ROW_COPY.unavailable

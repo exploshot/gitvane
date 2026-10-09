@@ -53,6 +53,13 @@ fn validation_rejects_invalid_identity() {
 }
 
 #[test]
+fn validation_rejects_control_characters_in_flow_names() {
+    let mut definition = built_in_definition();
+    definition.name = "Delivery\u{001b}[31m".to_owned();
+    rejects(&definition, FlowRejection::Identity);
+}
+
+#[test]
 fn validation_rejects_invalid_limits() {
     let mut definition = built_in_definition();
     definition.limits.max_parallel_agents = 0;
@@ -228,6 +235,18 @@ fn validation_rejects_cycle_without_retry() {
         to: "harvest".to_owned(),
     });
     assert_eq!(definition.edges.len(), 12);
+    rejects(&definition, FlowRejection::UnboundedCycle);
+}
+
+#[test]
+fn validation_rejects_exhausted_retry_cycle() {
+    let mut definition = built_in_definition();
+    let exhausted = definition
+        .edges
+        .iter_mut()
+        .find(|edge| edge.from == "repair" && edge.outcome == "exhausted")
+        .expect("repair exhausted edge");
+    exhausted.to = "repair".to_owned();
     rejects(&definition, FlowRejection::UnboundedCycle);
 }
 

@@ -42,7 +42,9 @@ pub fn outcomes(kind: FlowNodeType) -> &'static [&'static str] {
 }
 
 fn valid_text(value: &str) -> bool {
-    !value.trim().is_empty() && value.chars().count() <= MAX_FLOW_TEXT_CHARS
+    !value.trim().is_empty()
+        && value.chars().count() <= MAX_FLOW_TEXT_CHARS
+        && value.chars().all(|character| !character.is_control())
 }
 
 fn valid_id(value: &str) -> bool {
@@ -82,14 +84,10 @@ fn validate_settings(node: &FlowNode, max_parallel_agents: u32) -> Result<()> {
 
 fn visit_cycle(
     id: &str,
-    nodes: &HashMap<&str, &FlowNode>,
     edges: &HashMap<&str, Vec<&str>>,
     visiting: &mut HashSet<String>,
     visited: &mut HashSet<String>,
 ) -> Result<()> {
-    if nodes.get(id).is_some_and(|node| node.kind == FlowNodeType::ControlRetry) {
-        return Ok(());
-    }
     if visiting.contains(id) {
         return Err(rejected(FlowRejection::UnboundedCycle));
     }
@@ -99,7 +97,7 @@ fn visit_cycle(
     visiting.insert(id.to_owned());
     if let Some(targets) = edges.get(id) {
         for target in targets {
-            visit_cycle(target, nodes, edges, visiting, visited)?;
+            visit_cycle(target, edges, visiting, visited)?;
         }
     }
     visiting.remove(id);
@@ -196,10 +194,23 @@ pub fn validate(definition: &FlowDefinition) -> Result<()> {
     if reached.len() != nodes.len() {
         return Err(rejected(FlowRejection::Unreachable));
     }
+    let cycle_adjacency: HashMap<_, _> = definition
+        .edges
+        .iter()
+        .filter(|edge| {
+            edge.outcome != "retry"
+                || nodes
+                    .get(edge.from.as_str())
+                    .is_none_or(|node| node.kind != FlowNodeType::ControlRetry)
+        })
+        .fold(HashMap::<&str, Vec<&str>>::new(), |mut adjacency, edge| {
+            adjacency.entry(&edge.from).or_default().push(&edge.to);
+            adjacency
+        });
     let mut visiting = HashSet::new();
     let mut visited = HashSet::new();
     for id in nodes.keys() {
-        visit_cycle(id, &nodes, &adjacency, &mut visiting, &mut visited)?;
+        visit_cycle(id, &cycle_adjacency, &mut visiting, &mut visited)?;
     }
     Ok(())
 }

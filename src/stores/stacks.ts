@@ -717,6 +717,7 @@ export const useStacksStore = defineStore('stacks', {
         state.stacks = result.data
         state.loadState = 'ready'
         if (state.createError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.createError.code)) state.createError = null
+        if (state.renameError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.renameError.code)) state.renameError = null
         if (!result.data.some((stack) => stack.id === state.selectedStackId)) this.selectStack(repoPath, result.data[0]?.id ?? null)
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== generation) return

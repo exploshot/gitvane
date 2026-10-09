@@ -71,6 +71,14 @@ fn terminal_output_escapes_bidirectional_formatting_characters() {
 }
 
 #[test]
+fn terminal_output_escapes_flow_name_line_breaks() {
+    assert_eq!(
+        gitvane_cli::output::terminal_safe_field("deploy\nforged-row\u{001b}[31m"),
+        "deploy\\nforged-row\\u{1b}[31m"
+    );
+}
+
+#[test]
 fn global_options_parse_before_or_after_the_subcommand() {
     let expected = Cli {
         global: GlobalArgs {

@@ -185,6 +185,12 @@ struct HeadRow {
     head_oid: String,
 }
 
+#[derive(QueryableByName)]
+struct RestartResidueRow {
+    #[diesel(sql_type = BigInt)]
+    _generation: i64,
+}
+
 fn invalid_input() -> Error {
     Error::Validation { reason: INVALID_INPUT.to_owned() }
 }
@@ -1196,9 +1202,31 @@ fn begin_on_connection(
     if settings.local_authorization.is_none() {
         return Err(invalid_input());
     }
-    let next = match load_session(connection, &identity)? {
-        Some(prior) if prior.phase != PreviewPhase::Stopped => return Err(invalid_input()),
-        Some(prior) => prior.generation.checked_add(1).ok_or_else(invalid_input)?,
+    let next = match load_durable_session(connection, &identity)? {
+        Some(prior) if prior.session.phase == PreviewPhase::Stopped => {
+            prior.session.generation.checked_add(1).ok_or_else(invalid_input)?
+        }
+        Some(prior)
+            if prior.session.phase == PreviewPhase::Failed
+                && !prior.session.cleanup_error
+                && prior.owner_process_identity.is_none() =>
+        {
+            let residue: Option<RestartResidueRow> = diesel::sql_query(
+                "SELECT generation AS _generation FROM preview_sessions WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND (worktree_name IS NOT NULL OR snapshot_path IS NOT NULL OR EXISTS (SELECT 1 FROM preview_vm_ownership AS vm WHERE vm.repository_identity = preview_sessions.repository_identity AND vm.provider_repository_id = preview_sessions.provider_repository_id AND vm.pull_request_id = preview_sessions.pull_request_id AND vm.revision = preview_sessions.revision AND vm.generation = preview_sessions.generation))",
+            )
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .get_result(connection)
+            .optional()
+            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            if residue.is_some() {
+                return Err(invalid_input());
+            }
+            prior.session.generation.checked_add(1).ok_or_else(invalid_input)?
+        }
+        Some(_) => return Err(invalid_input()),
         None => INITIAL_GENERATION,
     };
     let session = PreviewSession {

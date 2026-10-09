@@ -526,7 +526,7 @@ fn preview_recovery_does_not_stop_session_with_vm_residue() {
 }
 
 #[test]
-fn preview_owner_recovery_preserves_failure_after_vm_record_is_drained() {
+fn preview_owner_recovery_preserves_failure_and_allows_restart_after_vm_is_drained() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
@@ -565,6 +565,9 @@ fn preview_owner_recovery_preserves_failure_after_vm_record_is_drained() {
             true,
         )
         .expect("failed cleanup");
+    let pending = store.list_preview_recovery_vms().expect("pending VM");
+    assert_eq!(pending.len(), 1);
+    assert!(store.begin_preview_session(identity.clone()).is_err());
     let owner = "recovery-owner".to_owned();
     assert!(
         store
@@ -582,19 +585,29 @@ fn preview_owner_recovery_preserves_failure_after_vm_record_is_drained() {
             .finish_preview_session_recovery(identity.clone(), session.generation, owner)
             .expect("finish recovery")
     );
-    let settled = store.get_preview_session(identity).expect("session").expect("record");
+    let settled = store.get_preview_session(identity.clone()).expect("session").expect("record");
     assert_eq!(settled.phase, PreviewPhase::Failed);
     assert_eq!(settled.failure, Some(PreviewFailure::Cleanup));
     assert_eq!(settled.stop_reason, Some(PreviewStopReason::CleanupFailed));
     assert!(!settled.cleanup_error);
+    drop(store);
+    let reopened = open_app_sql_store(directory.path()).expect("reopened store");
+    let restarted = reopened.begin_preview_session(identity).expect("restart failed preview");
+    assert_eq!(restarted.generation, session.generation + 1);
+    assert_eq!(restarted.phase, PreviewPhase::Preparing);
+    assert_eq!(restarted.failure, None);
 }
 
 #[test]
-fn preview_recovery_preserves_unowned_failure_without_residue() {
+fn preview_recovery_preserves_unowned_failure_and_allows_restart_without_residue() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
     let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
-    put_proposal(&store, identity.clone(), proposal()).expect("proposal");
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
     let session = store.begin_preview_session(identity.clone()).expect("session");
     store
         .advance_preview_session(
@@ -607,10 +620,79 @@ fn preview_recovery_preserves_unowned_failure_without_residue() {
         )
         .expect("failed session");
     assert_eq!(store.recover_preview_sessions().expect("recover"), 0);
-    let recovered = store.get_preview_session(identity).expect("session").expect("record");
+    let recovered = store.get_preview_session(identity.clone()).expect("session").expect("record");
     assert_eq!(recovered.phase, PreviewPhase::Failed);
     assert_eq!(recovered.failure, Some(PreviewFailure::Readiness));
     assert_eq!(recovered.stop_reason, None);
+    drop(store);
+    let reopened = open_app_sql_store(directory.path()).expect("reopened store");
+    let restarted = reopened.begin_preview_session(identity).expect("restart failed preview");
+    assert_eq!(restarted.generation, session.generation + 1);
+    assert_eq!(restarted.phase, PreviewPhase::Preparing);
+    assert_eq!(restarted.failure, None);
+}
+
+#[test]
+fn failed_preview_with_vm_residue_cannot_restart_until_record_is_cleared() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    store
+        .record_preview_vm(
+            identity.clone(),
+            session.generation,
+            VM_SESSION_ID.to_owned(),
+            directory.path().join("share").to_str().expect("share").to_owned(),
+            directory.path().join("scratch").to_str().expect("scratch").to_owned(),
+        )
+        .expect("VM record");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Guest),
+            None,
+            false,
+        )
+        .expect("failed session");
+    let pending = store.list_preview_recovery_vms().expect("pending VM");
+    assert_eq!(pending.len(), 1);
+    assert!(store.begin_preview_session(identity.clone()).is_err());
+    let failed = store.get_preview_session(identity.clone()).expect("session").expect("record");
+    assert_eq!(failed.generation, session.generation);
+    assert_eq!(failed.phase, PreviewPhase::Failed);
+    store.clear_preview_vm(identity.clone(), session.generation).expect("clear VM");
+    let owner = "recovery-owner".to_owned();
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), session.generation, None, owner.clone())
+            .expect("claim")
+    );
+    assert!(store.begin_preview_session(identity.clone()).is_err());
+    assert!(
+        store
+            .finish_preview_session_recovery(identity.clone(), session.generation, owner)
+            .expect("finish recovery")
+    );
+    let restarted = store.begin_preview_session(identity).expect("restart after VM cleanup");
+    assert_eq!(restarted.generation, session.generation + 1);
 }
 
 #[test]

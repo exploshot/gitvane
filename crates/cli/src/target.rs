@@ -52,7 +52,6 @@ const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
 const DAEMON_UNREACHABLE: &str = "gitvane-daemon runtime directory is unreachable";
 const NONCE_OPERATION: &str = "cli_handshake_nonce";
-const REPOSITORY_UNREADABLE: &str = "repository directory is not accessible";
 const REMOTE_REQUEST_EXCEEDS_LIMIT: &str = "remote request exceeds the negotiated transfer limit";
 const TOKEN_INVALID: &str = "daemon token must be exactly 32 bytes";
 const GRANT_MISSING: &str = "the daemon grants no repository with this label";
@@ -604,9 +603,9 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBu
     })?;
     match &global.repo {
         Some(path) => {
-            let selected = path.canonicalize().map_err(|error| Error::Validation {
-                reason: format!("{REPOSITORY_UNREADABLE}: {error}"),
-            })?;
+            let selected = path
+                .canonicalize()
+                .map_err(|_| Error::RepositoryPathUnavailable { path: path.clone() })?;
             let root = git_engine::discover_repository_root(&selected, false)?;
             Ok((root, selected, current))
         }
@@ -632,9 +631,8 @@ impl Local {
         honor_repository_environment: bool,
         lease: Option<Arc<RepositoryLeaseHandoff>>,
     ) -> Result<Self, Failure> {
-        let canonical = std::fs::canonicalize(&repository).map_err(|error| Error::Validation {
-            reason: format!("{REPOSITORY_UNREADABLE}: {error}"),
-        })?;
+        let canonical = std::fs::canonicalize(&repository)
+            .map_err(|_| Error::RepositoryPathUnavailable { path: repository.clone() })?;
         git_engine::configure_repository_selection(&canonical, honor_repository_environment)?;
         let identity = repository_identity_from_directory(&canonical)?;
         let scope = Arc::new(RepositoryScope::default());

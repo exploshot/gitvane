@@ -326,6 +326,29 @@ fn global_options_parse_before_or_after_the_subcommand() {
 }
 
 #[test]
+fn coupling_missing_explicit_repository_is_typed_unavailable() {
+    let fixture = common::repository();
+    let directory = tempfile::tempdir().expect("directory");
+    let missing = directory.path().join("missing-repository");
+    let output = gv_in(
+        &fixture.path,
+        [
+            "insights",
+            "coupling",
+            common::TRACKED,
+            "--repo",
+            missing.to_str().expect("repository path"),
+            "--json",
+        ],
+    );
+    assert!(output.status.success());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json reply");
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"]["status"], "unavailable");
+    assert_eq!(reply["result"]["reason"], "repository");
+}
+
+#[test]
 fn coupling_text_derives_percent_from_recomputed_counts() {
     const COMPANION: &str = "companion.txt";
     const SHARED_COMMITS: usize = 3;

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use shared_errors::Error;
 use shared_types::repository_insights::CouplingReport;
 use tauri::State;
 use workspace_runtime::graph_cache::GraphCacheService;
@@ -17,7 +18,23 @@ pub fn validate_coupling_read(
     result: Result<workspace_runtime::reads::ReadResult, IpcError>,
     selected: &[String],
 ) -> Result<CouplingReport, IpcError> {
-    result?.coupling_report(selected).map_err(IpcError::from)
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => match error.into_shared_error() {
+            Error::RepositoryPathUnavailable { .. } => return Ok(coupling_unavailable()),
+            Error::RepositoryNotInSession { path: Some(path) } if path.metadata().is_err() => {
+                return Ok(coupling_unavailable());
+            }
+            error => return Err(IpcError::from(error)),
+        },
+    };
+    result.coupling_report(selected).map_err(IpcError::from)
+}
+
+fn coupling_unavailable() -> CouplingReport {
+    CouplingReport::Unavailable {
+        reason: shared_types::repository_insights::CouplingUnavailableReason::Repository,
+    }
 }
 
 #[tauri::command]

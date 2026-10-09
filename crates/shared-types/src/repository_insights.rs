@@ -1,0 +1,50 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GraphHeatMetric {
+    Churn,
+    FilesChanged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphHeatPoint {
+    pub position: u64,
+    pub value: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphHeatRange {
+    pub snapshot: String,
+    pub start: u64,
+    pub metric: GraphHeatMetric,
+    pub points: Vec<GraphHeatPoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphDateBin {
+    pub start_timestamp: i64,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphDateMap {
+    pub snapshot: String,
+    pub indexed_count: u64,
+    pub earliest_timestamp: i64,
+    pub latest_timestamp: i64,
+    pub bins: Vec<GraphDateBin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphDateSelection {
+    pub snapshot: String,
+    pub indexed_count: u64,
+    pub from_timestamp: i64,
+    pub to_timestamp: i64,
+    pub first_position: Option<u64>,
+    pub last_position: Option<u64>,
+}

@@ -15,6 +15,8 @@ mod clone_process;
 mod command_failure;
 mod commit;
 mod commit_graph;
+mod commit_heat;
+pub use commit_heat::{CommitHeat, commit_heat_batch};
 mod conflicts;
 mod consequences;
 mod credentials;

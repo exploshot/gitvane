@@ -3,7 +3,10 @@ use shared_types::SubtreeListing;
 use shared_types::history_purge::PurgeManifest;
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
 use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
-use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
+use shared_types::{
+    CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange,
+    HistoryIndexStatus, RemoteEntry,
+};
 use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing};
 use shared_types::{
     SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
@@ -57,6 +60,20 @@ pub enum ReadOperation {
     CommitPosition {
         snapshot: String,
         sha: String,
+    },
+    GraphDateMap {
+        snapshot: String,
+    },
+    GraphDateSelection {
+        snapshot: String,
+        from_timestamp: i64,
+        to_timestamp: i64,
+    },
+    GraphHeatRange {
+        snapshot: String,
+        start: u64,
+        count: u32,
+        metric: GraphHeatMetric,
     },
     Remotes {},
     ResolveRepositoryProviderLink {},
@@ -205,6 +222,9 @@ pub enum ReadResult {
     CommitIndexProgress(HistoryIndexStatus),
     CommitRange(CommitRange),
     CommitPosition(Option<u64>),
+    GraphDateMap(GraphDateMap),
+    GraphDateSelection(GraphDateSelection),
+    GraphHeatRange(GraphHeatRange),
     Remotes(Vec<RemoteEntry>),
     ResolveRepositoryProviderLink(Vec<RemoteEntry>),
     RemoteShow(git_engine::RemoteShowOutcome),
@@ -271,6 +291,9 @@ impl ReadOperation {
             Self::CommitIndexProgress { .. } => "get_commit_index_progress",
             Self::CommitRange { .. } => "get_commit_range",
             Self::CommitPosition { .. } => "get_commit_position",
+            Self::GraphDateMap { .. } => "get_graph_date_map",
+            Self::GraphDateSelection { .. } => "get_graph_date_selection",
+            Self::GraphHeatRange { .. } => "get_graph_heat_range",
             Self::Remotes { .. } => "list_remotes",
             Self::ResolveRepositoryProviderLink { .. } => "resolve_repository_provider_link",
             Self::RemoteShow { .. } => "show_remote",
@@ -326,9 +349,11 @@ impl ReadOperation {
     fn kind(&self) -> GitOperationKind {
         match self {
             Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
-            Self::CommitIndexProgress { .. } | Self::CommitRange { .. } => {
-                GitOperationKind::IndexedRead
-            }
+            Self::CommitIndexProgress { .. }
+            | Self::CommitRange { .. }
+            | Self::GraphDateMap { .. }
+            | Self::GraphDateSelection { .. }
+            | Self::GraphHeatRange { .. } => GitOperationKind::IndexedRead,
             Self::Remotes { .. } | Self::ResolveRepositoryProviderLink { .. } => {
                 GitOperationKind::Read
             }
@@ -390,6 +415,9 @@ impl ReadResult {
         into_commit_index_progress => CommitIndexProgress: HistoryIndexStatus,
         into_commit_range => CommitRange: CommitRange,
         into_commit_position => CommitPosition: Option<u64>,
+        into_graph_date_map => GraphDateMap: GraphDateMap,
+        into_graph_date_selection => GraphDateSelection: GraphDateSelection,
+        into_graph_heat_range => GraphHeatRange: GraphHeatRange,
         into_list_remotes => Remotes: Vec<RemoteEntry>,
         into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
@@ -443,6 +471,9 @@ impl ReadResult {
                 | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
                 | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
+                | (Self::GraphDateMap(_), ReadOperation::GraphDateMap { .. })
+                | (Self::GraphDateSelection(_), ReadOperation::GraphDateSelection { .. })
+                | (Self::GraphHeatRange(_), ReadOperation::GraphHeatRange { .. })
                 | (Self::Remotes(_), ReadOperation::Remotes {})
                 | (
                     Self::ResolveRepositoryProviderLink(_),
@@ -751,6 +782,39 @@ fn dispatch_read(
                 checkpoint,
             )?;
             validated(ReadResult::CommitPosition(position), &request)
+        }
+        ReadOperation::GraphDateMap { snapshot } => {
+            let request = ReadOperation::GraphDateMap { snapshot: snapshot.clone() };
+            let map = history_index(services)?
+                .graph_date_map(&authority.history_admission()?, &snapshot)?;
+            validated(ReadResult::GraphDateMap(map), &request)
+        }
+        ReadOperation::GraphDateSelection { snapshot, from_timestamp, to_timestamp } => {
+            let request = ReadOperation::GraphDateSelection {
+                snapshot: snapshot.clone(),
+                from_timestamp,
+                to_timestamp,
+            };
+            let selection = history_index(services)?.graph_date_selection(
+                &authority.history_admission()?,
+                &snapshot,
+                from_timestamp,
+                to_timestamp,
+            )?;
+            validated(ReadResult::GraphDateSelection(selection), &request)
+        }
+        ReadOperation::GraphHeatRange { snapshot, start, count, metric } => {
+            let request =
+                ReadOperation::GraphHeatRange { snapshot: snapshot.clone(), start, count, metric };
+            let range = history_index(services)?.graph_heat_range(
+                &authority.history_admission()?,
+                &snapshot,
+                start,
+                count,
+                metric,
+                checkpoint,
+            )?;
+            validated(ReadResult::GraphHeatRange(range), &request)
         }
         ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
         ReadOperation::ResolveRepositoryProviderLink {} => {

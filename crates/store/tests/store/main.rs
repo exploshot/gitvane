@@ -22,6 +22,8 @@ mod commit_node_cache;
 mod durable_payload_limit;
 #[path = "../durable_workspace.rs"]
 mod durable_workspace;
+#[path = "../graph_insights.rs"]
+mod graph_insights;
 #[path = "../issue_tracker.rs"]
 mod issue_tracker;
 #[path = "../job_sequence_ledger.rs"]

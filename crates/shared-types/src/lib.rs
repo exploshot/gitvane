@@ -48,6 +48,10 @@ pub use dropped_entity_change::{DroppedEntityChange, NewDroppedEntityChange};
 
 mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
+pub mod repository_insights;
+pub use repository_insights::{
+    GraphDateBin, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatPoint, GraphHeatRange,
+};
 pub mod overlap;
 pub use overlap::{
     ChangedFileRanges, ChangedLineRange, OverlapRelation, OverlapTruncated, OverlapUnavailable,

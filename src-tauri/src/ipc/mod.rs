@@ -20,14 +20,14 @@ use shared_types::{
     FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit,
     HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
     OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
-    PushOutcome, PushRefspecRequest, PushRequest, RebaseAvailability, RebaseExecution,
-    RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry,
-    RepositoryEndpoint, RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest,
-    StashDropRequest, StashEntry, StashListing, StashPopRequest, StashSaveRequest, StoreIdentity,
-    SubmoduleInspection, SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
-    SubtreePullRequest, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
-    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
+    PushOutcome, PushRefspecRequest, PushRequest, RebaseAvailability, RebaseExecution, RebasePause,
+    RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint,
+    RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest, StashDropRequest, StashEntry,
+    StashListing, StashPopRequest, StashSaveRequest, StoreIdentity, SubmoduleInspection,
+    SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
+    TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    WorkspaceSession, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
+    WorktreeState, WorktreeStateRead,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;

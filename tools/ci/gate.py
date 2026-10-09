@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import copy
 import fcntl
 import os
 from pathlib import Path
@@ -8,6 +9,8 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
 import uuid
@@ -323,8 +326,27 @@ def run(args):
 
 
 def git(*arguments):
-    result = subprocess.run(['git', *arguments], capture_output=True, text=True, check=True)
+    result = subprocess.run(['git', *arguments], cwd=ROOT,
+                            capture_output=True, text=True, check=True)
     return result.stdout.strip()
+
+
+def export_revision(revision, source):
+    archive = source.parent / 'source.tar'
+    with archive.open('wb') as output:
+        subprocess.run(['git', 'archive', '--format=tar', revision], cwd=ROOT,
+                       stdout=output, check=True)
+    with tarfile.open(archive) as contents:
+        contents.extractall(source, filter='data')
+
+
+def command_with_source(command, source):
+    positions = [index for index, argument in enumerate(command) if argument.startswith('--source=')]
+    if len(positions) != 1 or command[positions[0]] != '--source=.':
+        raise ValueError('verify requires exactly one --source=. argument')
+    result = command.copy()
+    result[positions[0]] = f'--source={source}'
+    return result
 
 
 def verify(args):
@@ -342,7 +364,18 @@ def verify(args):
         print(f'verify: {error}', file=sys.stderr)
         return 1
 
-    status = run(args)
+    try:
+        with tempfile.TemporaryDirectory(prefix='gitvane-gate-source-') as temporary:
+            source = Path(temporary) / 'source'
+            source.mkdir()
+            export_revision(revision, source)
+            gated = copy.copy(args)
+            gated.command = command_with_source(args.command, source)
+            status = run(gated)
+    except (OSError, subprocess.CalledProcessError, tarfile.TarError, ValueError) as error:
+        verdict(log, RED, f'Cannot export gated revision ({error})')
+        print(f'verify: {error}', file=sys.stderr)
+        return 1
     if status:
         if log.exists() and log.read_text().startswith(STALLED):
             return status

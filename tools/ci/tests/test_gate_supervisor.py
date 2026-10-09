@@ -8,6 +8,7 @@ from unittest import mock
 import subprocess
 import signal
 import os
+import tarfile
 import time
 import shutil
 import threading
@@ -59,7 +60,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha')
+                             stamp=root / 'gate.sha', command=['dagger', 'verify', '--source=.'])
             def stalled(_args):
                 args.raw.write_text('partial output\n')
                 gate.verdict(args.log, gate.STALLED, 'fixture timeout')
@@ -67,8 +68,9 @@ class GateSupervisorTests(unittest.TestCase):
             def git(*arguments):
                 return '' if arguments[0] == 'status' else 'fixture-revision'
             with mock.patch.object(gate, 'git', side_effect=git):
-                with mock.patch.object(gate, 'run', side_effect=stalled):
-                    self.assertEqual(gate.verify(args), 1)
+                with mock.patch.object(gate, 'export_revision'):
+                    with mock.patch.object(gate, 'run', side_effect=stalled):
+                        self.assertEqual(gate.verify(args), 1)
             self.assertEqual(args.raw.read_text(), 'partial output\n')
             self.assertEqual(args.log.read_text().splitlines()[0], gate.STALLED)
             self.assertFalse(args.stamp.exists())
@@ -77,7 +79,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha')
+                             stamp=root / 'gate.sha', command=['dagger', 'verify', '--source=.'])
             args.stamp.write_text('stale-revision\n')
             head = ['first-revision']
             queries = []
@@ -93,19 +95,86 @@ class GateSupervisorTests(unittest.TestCase):
                 head[0] = 'second-revision'
                 return 0
             with mock.patch.object(gate, 'git', side_effect=git):
-                with mock.patch.object(gate, 'run', side_effect=moved) as runner:
-                    self.assertEqual(gate.verify(args), 1)
-            runner.assert_called_once_with(args)
+                with mock.patch.object(gate, 'export_revision'):
+                    with mock.patch.object(gate, 'run', side_effect=moved) as runner:
+                        self.assertEqual(gate.verify(args), 1)
+            runner.assert_called_once()
             self.assertEqual(queries[0], ('rev-parse', '--verify', 'HEAD^{commit}'))
             self.assertEqual(queries[2], ('status', '--porcelain', '--untracked-files=all'))
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.stamp.exists())
 
+    def test_head_move_away_and_back_gates_captured_export(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             stamp=root / 'gate.sha', command=['dagger', 'verify', '--source=.'])
+            head = ['first-revision']
+            exports = []
+
+            def git(*arguments):
+                if arguments[0] == 'status':
+                    return ''
+                return head[0] if arguments[-1] == 'HEAD^{commit}' else 'first-tree'
+
+            def export(revision, source):
+                exports.append((revision, source))
+                (source / 'revision.txt').write_text(revision)
+
+            def completed(gate_args):
+                head[0] = 'second-revision'
+                sources = [argument for argument in gate_args.command
+                           if argument.startswith('--source=')]
+                self.assertEqual(len(sources), 1)
+                self.assertEqual(len(exports), 1)
+                source = Path(sources[0].split('=', 1)[1])
+                self.assertEqual(source, exports[0][1])
+                self.assertEqual((source / 'revision.txt').read_text(), 'first-revision')
+                head[0] = 'first-revision'
+                args.raw.write_text('fixture passed\n')
+                return 0
+
+            with mock.patch.object(gate, 'git', side_effect=git):
+                with mock.patch.object(gate, 'export_revision', side_effect=export):
+                    with mock.patch.object(gate, 'run', side_effect=completed):
+                        self.assertEqual(gate.verify(args), 0)
+            self.assertEqual(len(exports), 1)
+            self.assertEqual(exports[0][0], 'first-revision')
+            self.assertFalse(exports[0][1].exists())
+            self.assertEqual(args.stamp.read_text(), 'first-revision\n')
+
+    def test_export_revision_archives_exact_commit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / 'source'
+            source.mkdir()
+
+            def archive(command, **options):
+                self.assertEqual(command, ['git', 'archive', '--format=tar', 'captured-revision'])
+                self.assertEqual(options['cwd'], gate.ROOT)
+                self.assertTrue(options['check'])
+                content = b'captured tree'
+                entry = tarfile.TarInfo('revision.txt')
+                entry.size = len(content)
+                with tarfile.open(fileobj=options['stdout'], mode='w') as output:
+                    output.addfile(entry, io.BytesIO(content))
+
+            with mock.patch.object(gate.subprocess, 'run', side_effect=archive) as runner:
+                gate.export_revision('captured-revision', source)
+            runner.assert_called_once()
+            self.assertEqual((source / 'revision.txt').read_bytes(), b'captured tree')
+
+    def test_git_queries_use_export_repository(self):
+        result = mock.Mock(stdout='captured-revision\n')
+        with mock.patch.object(gate.subprocess, 'run', return_value=result) as runner:
+            self.assertEqual(gate.git('rev-parse', 'HEAD'), 'captured-revision')
+        runner.assert_called_once_with(['git', 'rev-parse', 'HEAD'], cwd=gate.ROOT,
+                                       capture_output=True, text=True, check=True)
+
     def test_dirty_tree_after_gate_rejects_green_stamp(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha')
+                             stamp=root / 'gate.sha', command=['dagger', 'verify', '--source=.'])
             statuses = iter(('', ' M changed-file'))
             def git(*arguments):
                 if arguments[0] == 'status':
@@ -115,9 +184,10 @@ class GateSupervisorTests(unittest.TestCase):
                 args.raw.write_text('fixture passed\n')
                 return 0
             with mock.patch.object(gate, 'git', side_effect=git):
-                with mock.patch.object(gate, 'run', side_effect=completed) as runner:
-                    self.assertEqual(gate.verify(args), 1)
-            runner.assert_called_once_with(args)
+                with mock.patch.object(gate, 'export_revision'):
+                    with mock.patch.object(gate, 'run', side_effect=completed) as runner:
+                        self.assertEqual(gate.verify(args), 1)
+            runner.assert_called_once()
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.stamp.exists())
 
@@ -125,7 +195,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha')
+                             stamp=root / 'gate.sha', command=['dagger', 'verify', '--source=.'])
             args.stamp.write_text('stale-revision\n')
             def git(*arguments):
                 return ' M changed-file' if arguments[0] == 'status' else 'captured-revision'
@@ -140,7 +210,7 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             stamp=root / 'gate.sha')
+                             stamp=root / 'gate.sha', command=['dagger', 'verify', '--source=.'])
             def git(*arguments):
                 if arguments[0] == 'status':
                     return ''
@@ -149,9 +219,10 @@ class GateSupervisorTests(unittest.TestCase):
                 args.raw.write_text('fixture passed\n')
                 return 0
             with mock.patch.object(gate, 'git', side_effect=git):
-                with mock.patch.object(gate, 'run', side_effect=completed) as runner:
-                    self.assertEqual(gate.verify(args), 0)
-            runner.assert_called_once_with(args)
+                with mock.patch.object(gate, 'export_revision'):
+                    with mock.patch.object(gate, 'run', side_effect=completed) as runner:
+                        self.assertEqual(gate.verify(args), 0)
+            runner.assert_called_once()
             self.assertEqual(args.stamp.read_text(), 'captured-revision\n')
             self.assertTrue(args.log.read_text().startswith('GATE GREEN\n'))
             self.assertFalse(args.raw.exists())

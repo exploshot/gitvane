@@ -169,6 +169,7 @@ fn mac_external_scratch_decision_accepts_matching_external_device() {
     const INVALID_DEVICE: &str = "/dev/disk9s";
     const EXTERNAL_VALUE: &str = "false";
     const INTERNAL_VALUE: &str = "true";
+    let physical_devices = ["disk9".to_owned(), "disk9s1".to_owned()];
 
     assert!(
         verify_external_scratch_device(
@@ -177,6 +178,7 @@ fn mac_external_scratch_decision_accepts_matching_external_device() {
             MOUNTED_DEVICE,
             MOUNTED_DEVICE,
             EXTERNAL_VALUE,
+            &physical_devices,
         )
         .is_ok()
     );
@@ -186,6 +188,7 @@ fn mac_external_scratch_decision_accepts_matching_external_device() {
         MOUNTED_DEVICE,
         MOUNTED_DEVICE,
         EXTERNAL_VALUE,
+        &physical_devices,
     ));
     assert_refused(verify_external_scratch_device(
         APP_DEVICE,
@@ -193,6 +196,7 @@ fn mac_external_scratch_decision_accepts_matching_external_device() {
         MOUNTED_DEVICE,
         MOUNTED_DEVICE,
         INTERNAL_VALUE,
+        &physical_devices,
     ));
     assert_refused(verify_external_scratch_device(
         APP_DEVICE,
@@ -200,6 +204,7 @@ fn mac_external_scratch_decision_accepts_matching_external_device() {
         MOUNTED_DEVICE,
         OTHER_DEVICE,
         EXTERNAL_VALUE,
+        &physical_devices,
     ));
     assert_refused(verify_external_scratch_device(
         APP_DEVICE,
@@ -207,6 +212,34 @@ fn mac_external_scratch_decision_accepts_matching_external_device() {
         INVALID_DEVICE,
         INVALID_DEVICE,
         EXTERNAL_VALUE,
+        &physical_devices,
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_disk_image_scratch_is_refused_without_physical_backing_proof() {
+    use workspace_runtime::agent_run_microvm::verify_external_scratch_device;
+
+    const DISK_IMAGE_DEVICE: &str = "/dev/disk12s1";
+    const EXTERNAL_VALUE: &str = "false";
+    const APP_DEVICE: u64 = 1;
+    const SCRATCH_DEVICE: u64 = 2;
+    let physical_devices = ["disk9".to_owned(), "disk9s1".to_owned()];
+    assert!(!physical_devices.is_empty());
+    assert!(matches!(
+        verify_external_scratch_device(
+            APP_DEVICE,
+            SCRATCH_DEVICE,
+            DISK_IMAGE_DEVICE,
+            DISK_IMAGE_DEVICE,
+            EXTERNAL_VALUE,
+            &physical_devices,
+        ),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
     ));
 }
 

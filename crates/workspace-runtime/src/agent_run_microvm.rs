@@ -39,11 +39,21 @@ const PLUTIL_PATH: &str = "/usr/bin/plutil";
 #[cfg(target_os = "macos")]
 const EXTERNAL_DISK_VALUE: &str = "false";
 #[cfg(target_os = "macos")]
+const DISKUTIL_EXTERNAL_PHYSICAL_ARGS: [&str; 4] = ["list", "-plist", "external", "physical"];
+#[cfg(target_os = "macos")]
 const DISK_DEVICE_PREFIX: &str = "/dev/disk";
+#[cfg(target_os = "macos")]
+const DISK_DEVICE_DIRECTORY_PREFIX: &str = "/dev/";
 #[cfg(target_os = "macos")]
 const DISK_INTERNAL_KEY: &str = "Internal";
 #[cfg(target_os = "macos")]
 const DISK_DEVICE_KEY: &str = "DeviceNode";
+#[cfg(target_os = "macos")]
+const DISK_LIST_KEY: &str = "AllDisks";
+#[cfg(target_os = "macos")]
+const PLUTIL_RAW_FORMAT: &str = "raw";
+#[cfg(target_os = "macos")]
+const PLUTIL_JSON_FORMAT: &str = "json";
 const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
 const RUNTIME_DIRECTORY: &str = "microvm-runtime";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -354,7 +364,22 @@ fn verify_external_scratch(app_data_dir: &Path, root: &ScratchRoot) -> Result<()
     }
     let external = disk_property(&output.stdout, DISK_INTERNAL_KEY)?;
     let device = disk_property(&output.stdout, DISK_DEVICE_KEY)?;
-    verify_external_scratch_device(app_device, scratch_device, &mounted_device, &device, &external)
+    let physical = Command::new(DISKUTIL_PATH)
+        .args(DISKUTIL_EXTERNAL_PHYSICAL_ARGS)
+        .output()
+        .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    if !physical.status.success() {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    let physical_devices = disk_array_property(&physical.stdout, DISK_LIST_KEY)?;
+    verify_external_scratch_device(
+        app_device,
+        scratch_device,
+        &mounted_device,
+        &device,
+        &external,
+        &physical_devices,
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -364,11 +389,15 @@ pub fn verify_external_scratch_device(
     mounted_device: &str,
     reported_device: &str,
     internal: &str,
+    physical_devices: &[String],
 ) -> Result<()> {
+    let identifier = mounted_device.strip_prefix(DISK_DEVICE_DIRECTORY_PREFIX);
     if scratch_device == app_device
         || !valid_disk_device(mounted_device)
         || mounted_device != reported_device
         || internal != EXTERNAL_DISK_VALUE
+        || !identifier
+            .is_some_and(|identifier| physical_devices.iter().any(|device| device == identifier))
     {
         return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
     }
@@ -389,8 +418,22 @@ fn valid_disk_device(device: &str) -> bool {
 
 #[cfg(target_os = "macos")]
 fn disk_property(plist: &[u8], key: &str) -> Result<String> {
+    let output = plist_extract(plist, key, PLUTIL_RAW_FORMAT)?;
+    let value =
+        String::from_utf8(output).map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    Ok(value.trim().to_owned())
+}
+
+#[cfg(target_os = "macos")]
+fn disk_array_property(plist: &[u8], key: &str) -> Result<Vec<String>> {
+    let output = plist_extract(plist, key, PLUTIL_JSON_FORMAT)?;
+    serde_json::from_slice(&output).map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))
+}
+
+#[cfg(target_os = "macos")]
+fn plist_extract(plist: &[u8], key: &str, format: &str) -> Result<Vec<u8>> {
     let mut child = Command::new(PLUTIL_PATH)
-        .args(["-extract", key, "raw", "-o", "-", "-"])
+        .args(["-extract", key, format, "-o", "-", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -405,9 +448,7 @@ fn disk_property(plist: &[u8], key: &str) -> Result<String> {
     if !output.status.success() {
         return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
     }
-    let value = String::from_utf8(output.stdout)
-        .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
-    Ok(value.trim().to_owned())
+    Ok(output.stdout)
 }
 
 fn host_architecture() -> Result<GuestArchitecture> {

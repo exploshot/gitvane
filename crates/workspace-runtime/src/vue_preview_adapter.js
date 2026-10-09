@@ -16,6 +16,7 @@ function installVuePreviewAdapter(window, config) {
   const SOURCE_CAPABILITIES = ['sourceMapping', 'focus', 'multipleRoots']
   const revisionFiles = new Set(config.revisionFiles)
   const roots = new Map()
+  const unsupportedApps = new Set()
   const mounted = new Map()
   const pendingEvents = new Map()
   const listeners = new Map()
@@ -75,10 +76,16 @@ function installVuePreviewAdapter(window, config) {
   }
 
   const onAppInit = (app, version) => {
-    if (typeof version !== 'string') return
-    const parts = version.split('.').map(Number)
+    if (unsupportedApps.has(app)) return
+    const parts = typeof version === 'string' ? version.split('.').map(Number) : []
     if (parts.length < 2 || parts[0] !== 3 || !Number.isInteger(parts[1])
       || parts[1] < MIN_VUE_MINOR || !window.__VUE_HMR_RUNTIME__) {
+      unsupportedApps.add(app)
+      pendingEvents.delete(app)
+      if (metadataTimer !== null) {
+        window.clearTimeout(metadataTimer)
+        metadataTimer = null
+      }
       sendHandshake(false, false)
       return
     }
@@ -89,7 +96,7 @@ function installVuePreviewAdapter(window, config) {
   }
 
   const onComponent = (app, uid, instance) => {
-    if (failed) return
+    if (failed || unsupportedApps.has(app)) return
     if (uid !== instance?.uid) return
     if (sourcePath(instance?.type?.__file) === null) {
       onRemoved(app, uid)
@@ -142,13 +149,14 @@ function installVuePreviewAdapter(window, config) {
   }
 
   const onAppUnmount = (app) => {
+    unsupportedApps.delete(app)
+    pendingEvents.delete(app)
     const rootId = roots.get(app)
     if (rootId === undefined) return
     for (const [id, entry] of mounted) {
       if (entry.app === app) onRemoved(app, entry.instance.uid)
     }
     roots.delete(app)
-    pendingEvents.delete(app)
   }
 
   const handlers = {

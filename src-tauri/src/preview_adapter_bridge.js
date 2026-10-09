@@ -31,6 +31,29 @@ function installPreviewAdapterBridge(window, config) {
   }
   const send = (message) => {
     if (failed || window.location.origin !== config.origin) return
+    const instanceId = message?.value?.instanceId
+    if (typeof instanceId === 'string'
+      && (message.kind === 'mounted' || message.kind === 'reused' || message.kind === 'unmounted')) {
+      for (let index = pending.length - 1; index >= 0; index--) {
+        const queued = pending[index]
+        if (queued.value?.instanceId !== instanceId
+          || (queued.kind !== 'mounted' && queued.kind !== 'reused' && queued.kind !== 'unmounted')) continue
+        if (message.kind === 'unmounted') {
+          if (queued.kind === 'mounted') pending.splice(index, 1)
+          else pending[index] = message
+          return
+        }
+        if (message.kind === 'reused' && (queued.kind === 'mounted' || queued.kind === 'reused')) {
+          pending[index] = { kind: queued.kind, value: message.value }
+          return
+        }
+        if (message.kind === 'mounted' && queued.kind === 'unmounted') {
+          pending[index] = { kind: 'reused', value: message.value }
+          return
+        }
+        break
+      }
+    }
     const limit = config.pendingLimit + (pending.some((queued) => queued.kind === 'handshake') ? HANDSHAKE_SLOT : 0)
     if (pending.length >= limit) {
       fail()

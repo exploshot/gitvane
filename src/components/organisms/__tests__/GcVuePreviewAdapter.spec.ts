@@ -220,6 +220,39 @@ describe('Vue preview adapter', () => {
     expect(messages(sent, 'mounted')).toHaveLength(0)
   })
 
+  it.each([
+    { build: 'production', version: '3.4.0', hmr: false },
+    { build: 'old Vue', version: '3.3.0', hmr: true },
+    { build: 'missing version', version: null, hmr: true },
+  ])('ignores source events from an unsupported $build app beyond the instance limit', ({ version, hmr }) => {
+    vi.useFakeTimers()
+    const { page, sent, hook, Element } = fixture()
+    if (!hmr) Reflect.deleteProperty(page, '__VUE_HMR_RUNTIME__')
+    const unsupportedApp = {}
+    hook.emit('component:added', unsupportedApp, 0, undefined, {
+      uid: 0, type: { __file: '/scratch/src/Card.vue' }, subTree: { el: new Element() },
+    })
+    hook.emit('app:init', unsupportedApp, version)
+    const instances = Array.from({ length: ADAPTER_INSTANCE_LIMIT + 1 }, (_, index) => ({
+      uid: index + 1, type: { __file: '/scratch/src/Card.vue' }, subTree: { el: new Element() },
+    }))
+    expect(instances.length).toBeGreaterThan(ADAPTER_INSTANCE_LIMIT)
+    for (const instance of instances) hook.emit('component:added', unsupportedApp, instance.uid, undefined, instance)
+    vi.advanceTimersByTime(500)
+    expect(messages(sent, 'handshake').length).toBeGreaterThan(0)
+    expect(messages(sent, 'handshake').at(-1)).toMatchObject({ value: { buildMode: 'productionNoMetadata' } })
+    expect(messages(sent, 'mounted')).toHaveLength(0)
+    expect(messages(sent, 'error')).toHaveLength(0)
+    page.__VUE_HMR_RUNTIME__ = {}
+    const supportedApp = {}
+    hook.emit('app:init', supportedApp, '3.4.0')
+    hook.emit('component:added', supportedApp, 1, undefined, {
+      uid: 1, type: { __file: '/scratch/src/Card.vue' }, subTree: { el: new Element() },
+    })
+    expect(messages(sent, 'mounted')).toHaveLength(1)
+    expect(messages(sent, 'error')).toHaveLength(0)
+  })
+
   it('scopes Nuxt hydration mapping to client instances and recovers when metadata arrives later', () => {
     vi.useFakeTimers()
     const { sent, hook, Element } = fixture('', true)

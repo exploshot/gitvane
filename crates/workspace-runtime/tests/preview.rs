@@ -1267,8 +1267,11 @@ fn configured_preview_without_session_reports_absent() {
 }
 
 #[test]
-fn missing_session_record_does_not_hide_active_preparation() {
+fn preparation_without_session_record_changes_absent_to_unavailable() {
     let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
+    let before =
+        fixture.service.session(fixture.identity.clone()).expect("session before preparation");
+    assert_eq!(before, PreviewSessionOutcome::Absent);
     let session = PreviewSession {
         identity: fixture.identity.clone(),
         generation: 1,

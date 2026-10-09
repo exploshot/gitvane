@@ -13,6 +13,7 @@ export interface PreviewState {
   session: PreviewSession | null
   staleRevision: string | null
   unavailable: PreviewUnavailable | null
+  unavailableFromSessionLookup: boolean
   error: string | null
   loading: boolean
   sessionLookups: number
@@ -43,7 +44,8 @@ export const usePreviewStore = defineStore('preview', () => {
     const state = reactive<PreviewState>({
       key, revision, identity: null, settings: null, session: null,
       staleRevision: force ? null : prior?.session?.identity.revision ?? prior?.staleRevision ?? null,
-      unavailable: null, error: null, loading: false, sessionLookups: 0, sessionLookupGeneration: 0,
+      unavailable: null, unavailableFromSessionLookup: false, error: null, loading: false,
+      sessionLookups: 0, sessionLookupGeneration: 0,
       starting: false, stopping: false, cancelRequested: false,
     })
     records.value[tabId] = state
@@ -89,22 +91,28 @@ export const usePreviewStore = defineStore('preview', () => {
       const outcome = await getPreviewSession(identity)
       if (!current(tabId, state) || state.identity !== identity || state.session !== observed
         || state.sessionLookupGeneration !== lookupGeneration) return
+      if (state.unavailable !== null && !state.unavailableFromSessionLookup) return
       if (outcome.kind === 'session' && (!identityMatches(outcome.value.identity, identity)
         || (generation !== null && outcome.value.generation < generation))) return
       if (outcome.kind === 'session') {
         state.session = outcome.value
         state.unavailable = null
+        state.unavailableFromSessionLookup = false
       } else if (outcome.kind === 'absent') {
         state.session = null
         state.unavailable = null
+        state.unavailableFromSessionLookup = false
       } else {
         state.session = null
         state.unavailable = outcome.value
+        state.unavailableFromSessionLookup = true
       }
     } catch {
-      if (current(tabId, state) && state.session === observed && state.sessionLookupGeneration === lookupGeneration) {
+      if (current(tabId, state) && state.session === observed && state.sessionLookupGeneration === lookupGeneration
+        && (state.unavailable === null || state.unavailableFromSessionLookup)) {
         state.session = null
         state.unavailable = 'session'
+        state.unavailableFromSessionLookup = true
       }
     } finally {
       state.sessionLookups -= 1
@@ -118,6 +126,7 @@ export const usePreviewStore = defineStore('preview', () => {
     state.starting = true
     state.error = null
     state.unavailable = null
+    state.unavailableFromSessionLookup = false
     state.cancelRequested = false
     const tasks = useBackgroundTasksStore()
     const taskId = tasks.begin({ kind: 'preview', repoPath: repositoryPath, identityKey: state.key,
@@ -133,19 +142,30 @@ export const usePreviewStore = defineStore('preview', () => {
       }
       if (result.kind === 'unavailable') {
         state.unavailable = result.value
+        state.unavailableFromSessionLookup = false
         tasks.fail(taskId, PREVIEW_COPY.unavailableReason(result.value), null)
         return
       }
-      if (!identityMatches(result.value.identity, identity)) { state.unavailable = 'session'; tasks.abandon(taskId); return }
+      if (!identityMatches(result.value.identity, identity)) {
+        state.unavailable = 'session'
+        state.unavailableFromSessionLookup = false
+        tasks.abandon(taskId)
+        return
+      }
       state.session = result.value
+      state.unavailable = null
+      state.unavailableFromSessionLookup = false
       if (state.cancelRequested) {
         state.starting = false
         await stop(tabId)
       }
       tasks.settle(taskId)
     } catch {
-      if (current(tabId, state)) { state.unavailable = 'session'; tasks.fail(taskId, PREVIEW_COPY.error, null) }
-      else tasks.abandon(taskId)
+      if (current(tabId, state)) {
+        state.unavailable = 'session'
+        state.unavailableFromSessionLookup = false
+        tasks.fail(taskId, PREVIEW_COPY.error, null)
+      } else tasks.abandon(taskId)
     } finally {
       if (current(tabId, state)) state.starting = false
     }
@@ -169,11 +189,13 @@ export const usePreviewStore = defineStore('preview', () => {
       }
       state.session = null
       state.unavailable = outcome.kind === 'unavailable' ? outcome.value : 'session'
+      state.unavailableFromSessionLookup = false
       return false
     } catch {
       if (current(tabId, state) && state.session?.generation === generation) {
         state.session = null
         state.unavailable = 'session'
+        state.unavailableFromSessionLookup = false
       }
       return false
     } finally {

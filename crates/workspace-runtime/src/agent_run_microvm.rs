@@ -133,10 +133,6 @@ impl MicroVmBundle {
             manifest.rootfs_uncompressed_bytes(),
             &runtime_directory,
         )?;
-        let scratch_directory = scratch_directory(app_data_dir)?;
-        let scratch_root = ScratchRoot::new(scratch_directory.clone())?;
-        #[cfg(target_os = "macos")]
-        verify_external_scratch(&scratch_directory, app_data_dir, &scratch_root)?;
         let artifacts = SessionArtifacts::new(
             manifest_path,
             guest_dir.join(KERNEL_FILE),
@@ -147,6 +143,10 @@ impl MicroVmBundle {
             runtime_directory,
         )?;
         artifacts.verify(architecture, &manifest_digest)?;
+        let scratch_directory = scratch_directory(app_data_dir)?;
+        let scratch_root = ScratchRoot::new(scratch_directory)?;
+        #[cfg(target_os = "macos")]
+        verify_external_scratch(app_data_dir, &scratch_root)?;
         let limits = ResourceLimits::new(
             DEFAULT_VCPUS,
             DEFAULT_MEMORY_BYTES,
@@ -332,16 +332,21 @@ fn scratch_directory(app_data_dir: &Path) -> Result<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn verify_external_scratch(path: &Path, app_data_dir: &Path, root: &ScratchRoot) -> Result<()> {
+fn verify_external_scratch(app_data_dir: &Path, root: &ScratchRoot) -> Result<()> {
     let app_device = fs::metadata(app_data_dir)
         .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?
         .dev();
-    if root.device()? == app_device {
+    let scratch_device = root.device()?;
+    if scratch_device == app_device {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    let mounted_device = root.mounted_device()?;
+    if !valid_disk_device(&mounted_device) {
         return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
     }
     let output = Command::new(DISKUTIL_PATH)
         .args(["info", "-plist"])
-        .arg(path)
+        .arg(&mounted_device)
         .output()
         .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
     if !output.status.success() {
@@ -349,10 +354,37 @@ fn verify_external_scratch(path: &Path, app_data_dir: &Path, root: &ScratchRoot)
     }
     let external = disk_property(&output.stdout, DISK_INTERNAL_KEY)?;
     let device = disk_property(&output.stdout, DISK_DEVICE_KEY)?;
-    if external != EXTERNAL_DISK_VALUE || !device.starts_with(DISK_DEVICE_PREFIX) {
+    verify_external_scratch_device(app_device, scratch_device, &mounted_device, &device, &external)
+}
+
+#[cfg(target_os = "macos")]
+pub fn verify_external_scratch_device(
+    app_device: u64,
+    scratch_device: u64,
+    mounted_device: &str,
+    reported_device: &str,
+    internal: &str,
+) -> Result<()> {
+    if scratch_device == app_device
+        || !valid_disk_device(mounted_device)
+        || mounted_device != reported_device
+        || internal != EXTERNAL_DISK_VALUE
+    {
         return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn valid_disk_device(device: &str) -> bool {
+    let Some(suffix) = device.strip_prefix(DISK_DEVICE_PREFIX) else {
+        return false;
+    };
+    let mut sections = suffix.split('s');
+    sections.next().is_some_and(|section| {
+        !section.is_empty() && section.bytes().all(|byte| byte.is_ascii_digit())
+    }) && sections
+        .all(|section| !section.is_empty() && section.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 #[cfg(target_os = "macos")]

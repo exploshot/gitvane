@@ -63,6 +63,19 @@ fn scratch_root_reports_pinned_device() {
     assert_eq!(root.device().expect("pinned device after move"), device);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn scratch_root_reports_pinned_mount_after_path_move() {
+    let temp = temp();
+    let path = temp.path().join("scratch");
+    let root = root(&path);
+    let mounted_device = root.mounted_device().expect("pinned mount");
+    assert!(mounted_device.starts_with("/dev/disk"));
+    fs::rename(&path, temp.path().join("moved")).expect("move scratch root");
+    assert!(!path.exists());
+    assert_eq!(root.mounted_device().expect("pinned mount after move"), mounted_device);
+}
+
 #[test]
 fn create_discard_round_trip() {
     let temp = temp();

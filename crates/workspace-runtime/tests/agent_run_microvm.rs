@@ -1,7 +1,7 @@
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmStage};
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -147,6 +147,69 @@ fn mac_bundle_uses_configured_external_scratch_device() {
     println!("scratch volume/device: {} ({scratch_device})", name.trim());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_external_scratch_decision_accepts_matching_external_device() {
+    use workspace_runtime::agent_run_microvm::verify_external_scratch_device;
+
+    fn assert_refused(result: shared_errors::Result<()>) {
+        assert!(matches!(
+            result,
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::UnsafeWorktree,
+            })
+        ));
+    }
+
+    const APP_DEVICE: u64 = 1;
+    const SCRATCH_DEVICE: u64 = 2;
+    const MOUNTED_DEVICE: &str = "/dev/disk9s1";
+    const OTHER_DEVICE: &str = "/dev/disk3s5";
+    const INVALID_DEVICE: &str = "/dev/disk9s";
+    const EXTERNAL_VALUE: &str = "false";
+    const INTERNAL_VALUE: &str = "true";
+
+    assert!(
+        verify_external_scratch_device(
+            APP_DEVICE,
+            SCRATCH_DEVICE,
+            MOUNTED_DEVICE,
+            MOUNTED_DEVICE,
+            EXTERNAL_VALUE,
+        )
+        .is_ok()
+    );
+    assert_refused(verify_external_scratch_device(
+        APP_DEVICE,
+        APP_DEVICE,
+        MOUNTED_DEVICE,
+        MOUNTED_DEVICE,
+        EXTERNAL_VALUE,
+    ));
+    assert_refused(verify_external_scratch_device(
+        APP_DEVICE,
+        SCRATCH_DEVICE,
+        MOUNTED_DEVICE,
+        MOUNTED_DEVICE,
+        INTERNAL_VALUE,
+    ));
+    assert_refused(verify_external_scratch_device(
+        APP_DEVICE,
+        SCRATCH_DEVICE,
+        MOUNTED_DEVICE,
+        OTHER_DEVICE,
+        EXTERNAL_VALUE,
+    ));
+    assert_refused(verify_external_scratch_device(
+        APP_DEVICE,
+        SCRATCH_DEVICE,
+        INVALID_DEVICE,
+        INVALID_DEVICE,
+        EXTERNAL_VALUE,
+    ));
+}
+
 #[test]
 fn bundle_accepts_only_a_private_bounded_external_scratch_root() {
     const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
@@ -202,28 +265,49 @@ fn bundle_accepts_only_a_private_bounded_external_scratch_root() {
 
 #[test]
 fn bundle_refuses_missing_or_invalid_artifacts() {
+    #[cfg(target_os = "macos")]
+    {
+        const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+        const CHILD: &str = "GITVANE_MAC_ARTIFACT_CHILD";
+        const TEST_NAME: &str = "agent_run_microvm::bundle_refuses_missing_or_invalid_artifacts";
+        if std::env::var_os(CHILD).is_none() {
+            let output = Command::new(std::env::current_exe().expect("test executable"))
+                .arg(TEST_NAME)
+                .arg("--exact")
+                .arg("--nocapture")
+                .env_remove(SETTING)
+                .env(CHILD, "1")
+                .output()
+                .expect("child result");
+            assert!(output.status.success());
+            let stdout = String::from_utf8(output.stdout).expect("child output");
+            assert!(stdout.contains("1 passed; 0 failed"), "{stdout}");
+            return;
+        }
+        assert!(std::env::var_os(SETTING).is_none());
+    }
     let mut cases = vec![
-        "directory",
-        "manifest",
-        "unreadable_manifest",
-        "malformed_manifest",
-        "kernel",
-        "digest",
-        "wrong_arch",
-        "base_disk",
-        "compressed_digest",
-        "raw_digest",
-        "oversized_output",
-        "truncated_gzip",
-        "cached_disk",
+        ("directory", MicroVmRefusal::InvalidGuestDigest),
+        ("manifest", MicroVmRefusal::InvalidGuestDigest),
+        ("unreadable_manifest", MicroVmRefusal::InvalidGuestDigest),
+        ("malformed_manifest", MicroVmRefusal::InvalidGuestDigest),
+        ("kernel", MicroVmRefusal::InvalidGuestDigest),
+        ("digest", MicroVmRefusal::InvalidGuestDigest),
+        ("wrong_arch", MicroVmRefusal::WrongArchitecture),
+        ("base_disk", MicroVmRefusal::InvalidGuestDigest),
+        ("compressed_digest", MicroVmRefusal::InvalidGuestDigest),
+        ("raw_digest", MicroVmRefusal::InvalidGuestDigest),
+        ("oversized_output", MicroVmRefusal::InvalidGuestDigest),
+        ("truncated_gzip", MicroVmRefusal::InvalidGuestDigest),
+        ("cached_disk", MicroVmRefusal::InvalidGuestDigest),
     ];
     if cfg!(target_os = "linux") {
-        cases.push("sidecar");
+        cases.push(("sidecar", MicroVmRefusal::MissingSidecar));
     }
     let expected = if cfg!(target_os = "linux") { 14 } else { 13 };
     assert!(!cases.is_empty());
     assert_eq!(cases.len(), expected);
-    for case in cases {
+    for (case, expected_reason) in cases {
         let root = tempfile::tempdir().expect("root");
         let resource = root.path().canonicalize().expect("resource path");
         let app_data = resource.join("app-data");
@@ -295,7 +379,10 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
         assert!(
             matches!(
                 MicroVmBundle::locate(&resource, &app_data),
-                Err(Error::MicroVmRefused { stage: MicroVmStage::Artifact, .. })
+                Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Artifact,
+                    reason,
+                }) if reason == expected_reason
             ),
             "{case}"
         );

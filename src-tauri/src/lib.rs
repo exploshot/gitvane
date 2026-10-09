@@ -436,6 +436,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::history_purge::undo_history_purge,
             ipc::history_purge::finalize_history_purge,
             ipc::history_purge::list_history_purges,
+            ipc::history_purge::get_history_size,
             branch_integration_commands::preview_branch_integration,
             branch_integration_commands::list_branch_integration_sessions,
             branch_integration_commands::list_branch_integration_moved_commits,

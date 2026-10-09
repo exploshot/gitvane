@@ -3,14 +3,19 @@ import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import GcModal from '@/components/atoms/GcModal.vue'
-import { HISTORY_PURGE_COPY as copy } from '@/constants/historyPurge'
+import { isRecord } from '@/composables/validation'
+import { HISTORY_PURGE_COPY as copy, HISTORY_SIZE_CONTROL_MAX_CODE, HISTORY_SIZE_DELETE_CODE,
+  HISTORY_SIZE_JOB_PREFIX, HISTORY_SIZE_OID_HEX_LENGTH, HISTORY_SIZE_PATH_LIMIT,
+  HISTORY_SIZE_RESULT_LIMIT, HISTORY_SIZE_SCHEMA_VERSION, HISTORY_SIZE_SNAPSHOT_HEX_LENGTH,
+  HISTORY_SIZE_UNAVAILABLE_REASONS } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { commands } from '@/types/generated/bindings'
-import type { RemoteRef } from '@/types/generated/bindings'
+import type { HistorySizeOutcome, RemoteRef } from '@/types/generated/bindings'
 import { toIpcError } from '@/utils/ipcError'
+import { issueJobId } from '@/utils/jobId'
 
 const purge = useHistoryPurgeStore()
-const { sessionId, repoPath, step, pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
+const { sessionId, repoPath, step, pathsText, exactAuditPaths, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
   confirmationName, finalizeConfirmed, busy, purgeJob, progress, cancelling, error, previewReport, report, repositoryName,
   canConfirm, validInput, purges, existing } = storeToRefs(purge)
 const selectedRemote = ref<RemoteRef | null>(null)
@@ -18,7 +23,48 @@ const remoteConfirmed = ref(false)
 const pushPending = ref(false)
 const pushError = ref<string | null>(null)
 const pushedRefs = ref<string[]>([])
+const sizeAudit = ref<HistorySizeOutcome | null>(null)
+const sizeAuditBusy = ref(false)
+const selectedAuditPaths = ref<string[]>([])
+let auditScopeVersion = 0
 const activeReport = computed(() => step.value === 'result' ? report.value : previewReport.value)
+const readySizeAudit = computed(() => {
+  const outcome = sizeAudit.value
+  return outcome?.status === 'ready' ? outcome.data : null
+})
+const HEX = /^[0-9a-f]+$/u
+
+function isHex(value: unknown, length: number): boolean {
+  return typeof value === 'string' && value.length === length && HEX.test(value)
+}
+
+function isAuditPath(value: unknown): boolean {
+  return typeof value === 'string' && value.length > 0 && value.length <= HISTORY_SIZE_PATH_LIMIT
+    && value.trim() === value && ![...value].some(character => {
+      const code = character.codePointAt(0)
+      return code !== undefined && (code <= HISTORY_SIZE_CONTROL_MAX_CODE || code === HISTORY_SIZE_DELETE_CODE)
+    }) && !value.includes('\\')
+    && value.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..')
+}
+
+function isHistorySizeOutcome(value: unknown): value is HistorySizeOutcome {
+  if (!isRecord(value)) return false
+  if (value.status === 'unavailable') {
+    const data = value.data
+    return isRecord(data) && HISTORY_SIZE_UNAVAILABLE_REASONS.some(reason => reason === data.reason)
+  }
+  if (value.status !== 'ready' || !isRecord(value.data)) return false
+  const report = value.data
+  if (report.schemaVersion !== HISTORY_SIZE_SCHEMA_VERSION || !isHex(report.snapshot, HISTORY_SIZE_SNAPSHOT_HEX_LENGTH)
+    || !Number.isSafeInteger(report.estimatedReclaimableBytes) || Number(report.estimatedReclaimableBytes) < 0
+    || !Array.isArray(report.blobs) || report.blobs.length > HISTORY_SIZE_RESULT_LIMIT) return false
+  return report.blobs.every(blob => isRecord(blob) && isAuditPath(blob.path)
+    && isHex(blob.oid, HISTORY_SIZE_OID_HEX_LENGTH)
+    && isHex(blob.firstCommit, HISTORY_SIZE_OID_HEX_LENGTH)
+    && isHex(blob.lastCommit, HISTORY_SIZE_OID_HEX_LENGTH)
+    && Number.isSafeInteger(blob.sizeBytes) && Number(blob.sizeBytes) >= 0
+    && typeof blob.atHead === 'boolean')
+}
 
 watch(sessionId, () => {
   selectedRemote.value = null
@@ -26,7 +72,16 @@ watch(sessionId, () => {
   pushedRefs.value = []
   pushError.value = null
   pushPending.value = false
+  sizeAudit.value = null
+  sizeAuditBusy.value = false
+  selectedAuditPaths.value = []
 })
+watch([allRefs, refsText], () => {
+  auditScopeVersion += 1
+  sizeAudit.value = null
+  sizeAuditBusy.value = false
+  selectedAuditPaths.value = []
+}, { flush: 'sync' })
 watch(selectedRemote, () => { remoteConfirmed.value = false; pushError.value = null })
 
 async function pushRemote(): Promise<void> {
@@ -56,6 +111,35 @@ function back(): void {
   if (step.value === 'confirm') step.value = 'preview'
   else if (step.value === 'preview') step.value = 'paths'
 }
+
+async function loadSizeAudit(): Promise<void> {
+  const path = repoPath.value
+  if (path === null || sizeAuditBusy.value) return
+  const activeSession = sessionId.value
+  const activeScopeVersion = auditScopeVersion
+  const scope = purge.request(true).refs
+  sizeAuditBusy.value = true
+  try {
+    const job = await issueJobId(`${HISTORY_SIZE_JOB_PREFIX}${crypto.randomUUID()}`)
+    if (sessionId.value !== activeSession || auditScopeVersion !== activeScopeVersion) return
+    const result = await commands.getHistorySize(path, scope, job)
+    if (sessionId.value !== activeSession || auditScopeVersion !== activeScopeVersion) return
+    sizeAudit.value = result.status === 'ok' && isHistorySizeOutcome(result.data)
+      ? result.data : { status: 'unavailable', data: { reason: 'repository' } }
+  } catch {
+    if (sessionId.value === activeSession && auditScopeVersion === activeScopeVersion) sizeAudit.value = { status: 'unavailable', data: { reason: 'repository' } }
+  } finally {
+    if (sessionId.value === activeSession && auditScopeVersion === activeScopeVersion) sizeAuditBusy.value = false
+  }
+}
+
+function addSelectedAuditPaths(): void {
+  const selected = new Set(selectedAuditPaths.value)
+  if (selected.size === 0 || readySizeAudit.value === null) return
+  const available = new Set(readySizeAudit.value.blobs.map(blob => blob.path))
+  purge.addAuditedPaths([...selected].filter(path => available.has(path)))
+  selectedAuditPaths.value = []
+}
 </script>
 
 <template>
@@ -74,7 +158,26 @@ function back(): void {
         <label class="flex flex-col gap-gc-4 text-gc-12">{{ copy.paths }}
           <textarea v-model="pathsText" rows="4" data-ui="history-purge.paths" class="rounded-gc-6 border border-bd bg-elev p-gc-8 font-mono text-gc-12" />
         </label>
+        <section v-if="exactAuditPaths.length > 0" data-ui="history-purge.exact-paths" class="flex flex-col gap-gc-4 text-gc-12">
+          <h3>{{ copy.auditedPaths }}</h3>
+          <div v-for="path in exactAuditPaths" :key="path" class="flex items-center justify-between gap-gc-6">
+            <span class="min-w-0 break-all font-mono">{{ path }}</span>
+            <button type="button" :aria-label="`${copy.removeAuditedPath}: ${path}`" class="shrink-0 rounded-gc-6 border border-bd px-gc-8 py-gc-4" @click="purge.removeAuditedPath(path)">{{ copy.removeAuditedPath }}</button>
+          </div>
+        </section>
         <p class="text-gc-11 text-tx3">{{ copy.pathHelp }}</p>
+        <button type="button" data-ui="history-purge.size-audit" :disabled="sizeAuditBusy" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="loadSizeAudit">{{ copy.sizeAudit }}</button>
+        <p v-if="sizeAudit?.status === 'unavailable'" data-ui="history-purge.size-unavailable" class="text-gc-12 text-tx2">{{ copy.sizeAuditUnavailable }}</p>
+        <section v-if="readySizeAudit" data-ui="history-purge.size-results" class="flex max-h-gc-320 flex-col gap-gc-6 overflow-y-auto text-gc-12">
+          <h3>{{ copy.sizeAuditTitle }}</h3>
+          <p v-if="readySizeAudit.blobs.length === 0">{{ copy.sizeAuditEmpty }}</p>
+          <p>{{ copy.sizeAuditEstimate(readySizeAudit.estimatedReclaimableBytes) }}</p>
+          <label v-for="blob in readySizeAudit.blobs" :key="`${blob.path}:${blob.oid}`" class="flex gap-gc-6">
+            <input v-model="selectedAuditPaths" type="checkbox" :value="blob.path" data-ui="history-purge.size-select">
+            <span class="min-w-0 break-all font-mono">{{ blob.path }}<br><span class="font-sans text-tx3">{{ copy.sizeAuditRow(blob.sizeBytes, blob.atHead) }} · {{ copy.sizeAuditFirst }} {{ blob.firstCommit }} · {{ copy.sizeAuditLast }} {{ blob.lastCommit }}</span></span>
+          </label>
+          <button type="button" data-ui="history-purge.size-apply" :disabled="selectedAuditPaths.length === 0" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="addSelectedAuditPaths">{{ copy.sizeAuditApply }}</button>
+        </section>
         <fieldset class="flex flex-col gap-gc-4 text-gc-12">
           <legend>{{ copy.refs }}</legend>
           <label><input v-model="allRefs" type="radio" :value="true"> {{ copy.allRefs }}</label>

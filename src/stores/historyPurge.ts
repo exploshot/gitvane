@@ -51,6 +51,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   const repoPath = ref<string | null>(null)
   const step = ref<'paths' | 'preview' | 'confirm' | 'result'>('paths')
   const pathsText = ref('')
+  const exactAuditPaths = ref<string[]>([])
   const refsText = ref('')
   const allRefs = ref(true)
   const secretsText = ref('')
@@ -70,7 +71,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   const repositoryName = computed(() => repoPath.value === null ? null : repositoryPathSegment(repoPath.value))
   const canConfirm = computed(() => step.value === 'confirm' && previewReport.value !== null
     && repositoryName.value !== null && confirmationName.value === repositoryName.value)
-  const validInput = computed(() => (lines(pathsText.value).length > 0 || secretLines(secretsText.value).length > 0)
+  const validInput = computed(() => (lines(pathsText.value).length > 0 || exactAuditPaths.value.length > 0 || secretLines(secretsText.value).length > 0)
     && (allRefs.value || lines(refsText.value).length > 0))
 
   watch([pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore], () => {
@@ -78,6 +79,9 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     previewReport.value = null
     confirmationName.value = ''
     step.value = 'paths'
+  }, { flush: 'sync' })
+  watch([refsText, allRefs], () => {
+    exactAuditPaths.value = []
   }, { flush: 'sync' })
 
   function open(path: string, initialPaths: string[] = []): void {
@@ -87,6 +91,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     repoPath.value = path
     busy.value = false
     pathsText.value = initialPaths.join('\n')
+    exactAuditPaths.value = []
     refsText.value = ''
     allRefs.value = true
     secretsText.value = ''
@@ -111,6 +116,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     repoPath.value = null
     busy.value = false
     secretsText.value = ''
+    exactAuditPaths.value = []
     error.value = null
   }
 
@@ -127,11 +133,28 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     const refs: RefScope = allRefs.value ? { kind: 'all' } : { kind: 'explicit', refs: lines(refsText.value) }
     const replaceText: SecretPattern[] = secretLines(secretsText.value).map(secret => ({ kind: 'literal', bytes: Array.from(new TextEncoder().encode(secret)) }))
     return {
-      paths: lines(pathsText.value).map(pathMatcher), refs, replaceText,
+      paths: [
+        ...lines(pathsText.value).map(pathMatcher),
+        ...exactAuditPaths.value.map(path => ({ kind: 'exact' as const, path: Array.from(new TextEncoder().encode(path)) })),
+      ], refs, replaceText,
       pruneEmpty: keepEmpty.value ? 'keep' : 'drop', dryRun,
       addToGitignore: addToGitignore.value,
       expectedPlanFingerprint: null,
     }
+  }
+
+  function addAuditedPaths(paths: string[]): void {
+    exactAuditPaths.value = [...new Set([...exactAuditPaths.value, ...paths])]
+    previewReport.value = null
+    confirmationName.value = ''
+    step.value = 'paths'
+  }
+
+  function removeAuditedPath(path: string): void {
+    exactAuditPaths.value = exactAuditPaths.value.filter(entry => entry !== path)
+    previewReport.value = null
+    confirmationName.value = ''
+    step.value = 'paths'
   }
 
   function newJob(): Promise<JobId> {
@@ -309,8 +332,8 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     }
   }
 
-  return { sessionId, repoPath, step, pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
+  return { sessionId, repoPath, step, pathsText, exactAuditPaths, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
     confirmationName, finalizeConfirmed, busy, purgeJob, progress, cancelling, error, previewReport, report, purges, existing,
-    repositoryName, canConfirm, validInput, open, close, request, preview, continueToConfirmation,
+    repositoryName, canConfirm, validInput, open, close, request, addAuditedPaths, removeAuditedPath, preview, continueToConfirmation,
     purge, cancelPurge, undo, finalize, list, openExisting }
 })

@@ -1,6 +1,7 @@
 use shared_types::StashListing;
 use shared_types::SubtreeListing;
-use shared_types::history_purge::PurgeManifest;
+use shared_types::history_purge::{PurgeManifest, RefScope};
+use shared_types::repository_insights::HistorySizeOutcome;
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
 use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
 use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
@@ -128,6 +129,9 @@ pub enum ReadOperation {
     Subtrees {},
     Stashes {},
     HistoryPurges {},
+    HistorySize {
+        scope: RefScope,
+    },
     StashShowConfig {},
     StashShowPatch {
         old_sha: Option<String>,
@@ -239,6 +243,7 @@ pub enum ReadResult {
     Subtrees(SubtreeListing),
     Stashes(StashListing),
     HistoryPurges(Vec<PurgeManifest>),
+    HistorySize(HistorySizeOutcome),
     StashShowConfig(git_engine::StashShowConfig),
     StashShowPatch(String),
     CommitPatch(String),
@@ -306,6 +311,7 @@ impl ReadOperation {
             Self::Subtrees { .. } => "list_subtrees",
             Self::Stashes { .. } => "list_stashes",
             Self::HistoryPurges { .. } => "list_history_purges",
+            Self::HistorySize { .. } => "get_history_size",
             Self::StashShowConfig { .. } => "stash_show_config",
             Self::StashShowPatch { .. } => "stash_show_patch",
             Self::CommitIdentity { .. } => "get_commit_identity",
@@ -368,6 +374,7 @@ impl ReadOperation {
             Self::Subtrees { .. } => GitOperationKind::HeavyRead,
             Self::Stashes { .. } => GitOperationKind::Read,
             Self::HistoryPurges { .. } => GitOperationKind::Read,
+            Self::HistorySize { .. } => GitOperationKind::HeavyRead,
             Self::StashShowConfig { .. } => GitOperationKind::Read,
             Self::StashShowPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitPatch { .. } => GitOperationKind::HeavyRead,
@@ -426,6 +433,7 @@ impl ReadResult {
         into_list_subtrees => Subtrees: SubtreeListing,
         into_list_stashes => Stashes: StashListing,
         into_list_history_purges => HistoryPurges: Vec<PurgeManifest>,
+        into_history_size => HistorySize: HistorySizeOutcome,
         into_stash_show_config => StashShowConfig: git_engine::StashShowConfig,
         into_stash_show_patch => StashShowPatch: String,
         into_create_patch_from_commit => CommitPatch: String,
@@ -498,6 +506,7 @@ impl ReadResult {
                 | (Self::Subtrees(_), ReadOperation::Subtrees { .. })
                 | (Self::Stashes(_), ReadOperation::Stashes { .. })
                 | (Self::HistoryPurges(_), ReadOperation::HistoryPurges { .. })
+                | (Self::HistorySize(_), ReadOperation::HistorySize { .. })
                 | (Self::StashShowConfig(_), ReadOperation::StashShowConfig { .. })
                 | (Self::StashShowPatch(_), ReadOperation::StashShowPatch { .. })
                 | (Self::CommitPatch(_), ReadOperation::CommitPatch { .. })
@@ -914,6 +923,15 @@ fn dispatch_read(
         ReadOperation::HistoryPurges {} => {
             git_engine::history_purge::list_history_purges(Path::new(path))
                 .map(ReadResult::HistoryPurges)
+        }
+        ReadOperation::HistorySize { scope } => {
+            let outcome = crate::history_size::audit(
+                path,
+                &scope,
+                services.graph_cache.as_deref().map(GraphCacheService::database),
+                checkpoint,
+            )?;
+            validated(ReadResult::HistorySize(outcome), &ReadOperation::HistorySize { scope })
         }
         ReadOperation::StashShowConfig {} => {
             git_engine::stash_show_config(path).map(ReadResult::StashShowConfig)

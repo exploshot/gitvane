@@ -62,6 +62,7 @@ const SUBTREE_ABOUT: &str = "Inspect and manage subtrees";
 const LOG_ABOUT: &str = "Show commit history";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const HISTORY_ABOUT: &str = "Purge paths and secrets from repository history";
+const INSIGHTS_ABOUT: &str = "Inspect repository history and conventions";
 const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
 const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
 const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page; enables cursor paging";
@@ -92,7 +93,6 @@ const STASH_ABOUT: &str = "Inspect and manage stashes";
 const STAGE_ABOUT: &str = "Stage one or more paths";
 const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
 const COMMIT_ABOUT: &str = "Create or amend a commit from the staged tree";
-const INSIGHTS_ABOUT: &str = "Inspect repository conventions";
 const MERGE_ABOUT: &str = "Start, continue or abort a merge";
 const RESET_ABOUT: &str = "Reset a branch to a commit";
 const REVERT_ABOUT: &str = "Revert a commit onto HEAD";
@@ -565,23 +565,28 @@ pub(crate) async fn run_with_placement(
     {
         return agent_tool::scope(*set, global).await;
     }
+    let insights_kind = match &command {
+        Command::Insights { command } => Some(command.kind()),
+        _ => None,
+    };
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
-        Err(error) if matches!(&command, Command::Insights { .. }) => {
-            return insights::unavailable_open(&error, global);
+        Err(error) => {
+            if let Some(kind) = insights_kind {
+                return insights::unavailable_open(&error, global, kind);
+            }
+            if agent_run && error.class() == shared_errors::ErrorClass::Transport {
+                return Err(agent::host_unavailable());
+            }
+            return Err(error);
         }
-        Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
-            return Err(agent::host_unavailable());
-        }
-        Err(error) => return Err(error),
     };
-    let insights_command = matches!(&command, Command::Insights { .. });
     let output = dispatch(command, &target, global, placement, mcp, host_network_allowed).await;
     let closed = target.close().await;
-    if insights_command {
+    if let Some(kind) = insights_kind {
         return match closed {
             Ok(()) => output,
-            Err(error) => insights::unavailable_close(error),
+            Err(error) => insights::unavailable_close(error, global, kind),
         };
     }
     Failure::settle(output, closed)

@@ -317,7 +317,7 @@ fn plan_fingerprint(
     Ok(format!("{:x}", Sha256::digest(plan)))
 }
 
-fn commit_target(repo: &Repository, mut oid: Oid) -> Result<Option<Oid>, Error> {
+pub(crate) fn commit_target(repo: &Repository, mut oid: Oid) -> Result<Option<Oid>, Error> {
     loop {
         let object = repo.find_object(oid, None).map_err(|error| git_err(OPERATION, error))?;
         match object.kind() {
@@ -901,7 +901,10 @@ fn validate_worktree(repo: &Repository) -> Result<(), Error> {
     Ok(())
 }
 
-fn selected_refs(repo: &Repository, scope: &RefScope) -> Result<Vec<(String, Oid)>, Error> {
+pub(crate) fn selected_refs(
+    repo: &Repository,
+    scope: &RefScope,
+) -> Result<Vec<(String, Oid)>, Error> {
     let mut selected = Vec::new();
     match scope {
         RefScope::All => {

@@ -1,7 +1,7 @@
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use shared_errors::Error;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope, SecretPattern};
 use std::io::{self, BufRead, IsTerminal, Read, Write};
@@ -25,6 +25,19 @@ pub const CONFIRMATION_MAX_BYTES: usize = 1024;
 const REPLACE_REGEX_PREFIX: &[u8] = b"regex:";
 const REPLACE_TEXT_MAX_BYTES: u64 = 1_048_576;
 const REPLACE_TEXT_TOO_LARGE: &str = "history replace-text file exceeds the 1 MiB limit";
+const REF_SELECTION_HELP: &str = "Select this ref; repeat to select several refs";
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct RefSelection {
+    #[arg(long = "ref", help = REF_SELECTION_HELP, value_name = "REF", value_parser = crate::parse_text)]
+    refs: Vec<String>,
+}
+
+impl RefSelection {
+    pub fn into_scope(self) -> RefScope {
+        if self.refs.is_empty() { RefScope::All } else { RefScope::Explicit { refs: self.refs } }
+    }
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum HistoryCommand {
@@ -32,8 +45,8 @@ pub enum HistoryCommand {
     Purge {
         #[arg(help = "Repository-relative path or glob to purge")]
         paths: Vec<PathBuf>,
-        #[arg(long = "ref", help = "Rewrite this ref; repeat to select several refs", value_name = "REF", value_parser = crate::parse_text)]
-        refs: Vec<String>,
+        #[command(flatten)]
+        refs: RefSelection,
         #[arg(long, help = "Read literal or regex: patterns from this file", value_name = "FILE")]
         replace_text: Option<PathBuf>,
         #[arg(long, help = "Keep commits emptied by the purge")]
@@ -74,7 +87,7 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
         } => {
             let mut request = PurgeRequest {
                 paths: paths.iter().map(|path| matcher(path)).collect::<Result<_, _>>()?,
-                refs: if refs.is_empty() { RefScope::All } else { RefScope::Explicit { refs } },
+                refs: refs.into_scope(),
                 replace_text: match replace_text {
                     Some(path) => patterns(&path)?,
                     None => Vec::new(),

@@ -1,10 +1,11 @@
 use shared_types::JobId;
-use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest};
+use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
+use shared_types::repository_insights::{HistorySizeOutcome, HistorySizeUnavailable};
 use tauri::State;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
-use crate::error::IpcError;
+use crate::error::{IpcError, IpcErrorCode};
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::service::RemoteConnectionService;
 
@@ -90,4 +91,51 @@ pub async fn list_history_purges(
     .await?
     .into_list_history_purges()
     .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_history_size(
+    repo_path: String,
+    scope: RefScope,
+    job: JobId,
+    graph_cache: State<'_, std::sync::Arc<crate::graph_cache::GraphCacheService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<HistorySizeOutcome, IpcError> {
+    let read = run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::HistorySize { scope },
+        ReadServices {
+            graph_cache: Some(std::sync::Arc::clone(graph_cache.inner())),
+            ..ReadServices::default()
+        },
+        Some(job),
+    )
+    .await;
+    match read {
+        Ok(result) => result.into_history_size().map_err(IpcError::from),
+        Err(error) => match error.code {
+            IpcErrorCode::RepositoryNotFound
+            | IpcErrorCode::RepositoryPathUnavailable
+            | IpcErrorCode::RepositoryNotInSession
+            | IpcErrorCode::Repo
+            | IpcErrorCode::Git
+            | IpcErrorCode::Validation
+            | IpcErrorCode::WorktreeNotAWorkingTree
+            | IpcErrorCode::NotFound => {
+                Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Repository })
+            }
+            IpcErrorCode::RemoteProtocol
+            | IpcErrorCode::RemoteConnect
+            | IpcErrorCode::Transport
+            | IpcErrorCode::RemoteDaemonArtifactUnavailable
+            | IpcErrorCode::RemoteRequestCapacityBusy => Ok(HistorySizeOutcome::Unavailable {
+                reason: HistorySizeUnavailable::RemoteSession,
+            }),
+            _ => Err(error),
+        },
+    }
 }

@@ -25,6 +25,7 @@ mod git_directory_case;
 mod git_environment;
 mod graph_layout;
 mod graph_pages;
+pub mod history_blob_headers;
 mod history_edit;
 pub mod history_purge;
 mod incremental_graph_layout;

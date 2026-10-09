@@ -49,7 +49,7 @@ class DesktopBundleBinaryTests(unittest.TestCase):
         wdio = ('check_desktop_binaries.py /usr/bin/ngg '
                 '/usr/bin/${TAURI_STRUCTURAL_HELPER};')
         release = ('check_desktop_binaries.py /usr/bin/ngg '
-                   '/usr/bin/${TAURI_STRUCTURAL_HELPER} /usr/bin/cloud-hypervisor '
+                   '/usr/bin/${TAURI_STRUCTURAL_HELPER} /usr/bin/${CLI_BINARY} /usr/bin/cloud-hypervisor '
                    '/usr/bin/virtiofsd;')
         self.assertEqual(source.count(wdio), 1)
         self.assertEqual(source.count(release), 1)

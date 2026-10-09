@@ -444,6 +444,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(Arc::clone(&registry));
     register_oauth_deep_link(app, registry)?;
     seed_scope_and_recover_stacks(&sql_store)?;
+    #[cfg(not(target_os = "linux"))]
     let agent_resource_dir = match app.path().resource_dir() {
         Ok(path) => Some(path),
         Err(error) => {
@@ -451,6 +452,15 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
             None
         }
     };
+    #[cfg(target_os = "linux")]
+    let agent_resource_dir =
+        match gitvane_core::agent_run_setup::discover_packaged_gui_resource_directory() {
+            Ok(directory) => directory,
+            Err(error) => {
+                eprintln!("agent run isolation unavailable: {error}");
+                None
+            }
+        };
     let preview_launcher: Arc<dyn workspace_runtime::preview::PreviewGuestLauncher> =
         match agent_resource_dir.as_deref() {
             Some(resource_dir) => {
@@ -865,6 +875,31 @@ fn handle_run_event(
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(gitvane_core::agent_run_setup::PACKAGED_LINUX_PROBE_ARGUMENT))
+    {
+        let executable = match std::env::current_exe() {
+            Ok(executable) => executable,
+            Err(error) => {
+                eprintln!("packaged Linux probe: {error}");
+                std::process::exit(FATAL_EXIT_CODE);
+            }
+        };
+        match gitvane_core::agent_run_setup::run_packaged_linux_probe(&executable) {
+            Ok(report) => {
+                println!("app: {}", report.app_profile);
+                println!("vm: {}", report.vm_profile);
+                println!("virtiofsd: {}", report.virtio_profile);
+                println!("guest exit: {:?}", report.exit);
+                return;
+            }
+            Err(error) => {
+                eprintln!("packaged Linux probe: {error}");
+                std::process::exit(FATAL_EXIT_CODE);
+            }
+        }
+    }
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new(git_engine::structural_helper::HELPER_ARGUMENT))
     {

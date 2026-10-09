@@ -543,7 +543,7 @@ pub fn validate_preview_snapshot_mount(directory: &std::fs::File, snapshot: &Pat
     Ok(())
 }
 
-pub(crate) fn connect_worker_stream(
+pub fn connect_worker_stream(
     backend: &BackendHandle,
     id: &MicroVmSessionId,
 ) -> Result<Box<dyn VmStream>> {
@@ -663,7 +663,7 @@ impl SessionArtifacts {
         BaseImage::new(self.base_disk.clone(), self.base_disk_sha256)
     }
 
-    pub(crate) fn preview_artifacts(&self, scratch_disk: PathBuf) -> GuestArtifacts {
+    pub fn preview_artifacts(&self, scratch_disk: PathBuf) -> GuestArtifacts {
         GuestArtifacts {
             kernel: self.kernel.clone(),
             kernel_sha256: self.kernel_sha256,
@@ -678,12 +678,12 @@ impl SessionArtifacts {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn sidecar_directory(&self) -> Option<&Path> {
+    pub fn sidecar_directory(&self) -> Option<&Path> {
         self.sidecar_directory.as_deref()
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn runtime_directory(&self) -> &Path {
+    pub fn runtime_directory(&self) -> &Path {
         &self.runtime_directory
     }
 

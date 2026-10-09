@@ -56,6 +56,7 @@ const TAURI_LINUX_BUNDLES = 'deb,appimage'
 const TAURI_CLI = '/src/node_modules/@tauri-apps/cli/tauri.js'
 const TAURI_STRUCTURAL_HELPER = 'gitvane-structural-helper'
 const TAURI_STRUCTURAL_HELPER_BUNDLE = `/src/src-tauri/binaries/${TAURI_STRUCTURAL_HELPER}`
+const TAURI_CLI_BUNDLE = `/src/src-tauri/binaries/${CLI_BINARY}`
 const TAURI_CONFIG = 'src-tauri/tauri.conf.json'
 const TAURI_ICONS = 'src-tauri/icons'
 const TAURI_BUNDLE_OUTPUT = '/tauri-bundle'
@@ -1406,7 +1407,7 @@ export class Ci {
       .withEnvVariable('WEBKIT_DISABLE_COMPOSITING_MODE', '1')
       .withEnvVariable('APPIMAGE_EXTRACT_AND_RUN', '1')
       .withExec(['sh', '-ec', `cd /bundle && sha256sum -c SHA256SUMS`])
-      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); dpkg -L "$package" | python3 /src/tools/ci/check_desktop_binaries.py /usr/bin/ngg /usr/bin/${TAURI_STRUCTURAL_HELPER} /usr/bin/cloud-hypervisor /usr/bin/virtiofsd; ${smoke} /usr/bin/ngg`])
+      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); dpkg -L "$package" | python3 /src/tools/ci/check_desktop_binaries.py /usr/bin/ngg /usr/bin/${TAURI_STRUCTURAL_HELPER} /usr/bin/${CLI_BINARY} /usr/bin/cloud-hypervisor /usr/bin/virtiofsd; ${smoke} /usr/bin/ngg`])
       .withExec(['sh', '-ec', `mkdir -p /tmp/gitvane-deb && dpkg-deb --extract /bundle/*.deb /tmp/gitvane-deb && python3 /src/tools/ci/check_sidecar_bundle.py /tmp/gitvane-deb ${sidecarArch}`])
       .withExec(['sh', '-ec', 'package=$(dpkg-deb -f /bundle/*.deb Package); python3 /src/tools/ci/check_bundle_notices.py /expected --package "$package"'])
       .withExec(['sh', '-ec', `${smoke} /bundle/*.AppImage`])
@@ -1462,6 +1463,8 @@ export class Ci {
       .withExec(['install', '-D', '-m', '0755', `${CARGO_TARGET_PATH}/${target}/${profile}/${TAURI_STRUCTURAL_HELPER}`, `${TAURI_STRUCTURAL_HELPER_BUNDLE}-${target}`])
       .withExec(['rm', '-rf', `${CARGO_TARGET_PATH}/${target}/${profile}/bundle`])
     const packaged = sidecars === undefined ? builder : builder
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target, ...(profile === 'release' ? ['--release'] : [])])
+      .withExec(['install', '-D', '-m', '0755', `${CARGO_TARGET_PATH}/${target}/${profile}/${CLI_BINARY}`, `${TAURI_CLI_BUNDLE}-${target}`])
       .withFile(`/src/src-tauri/binaries/cloud-hypervisor-${target}`, sidecars.file('cloud-hypervisor'))
       .withFile(`/src/src-tauri/binaries/virtiofsd-${target}`, sidecars.file('virtiofsd'))
       .withFile('/src/src-tauri/resources/sidecar-manifest.json', sidecars.file('manifest.json'))

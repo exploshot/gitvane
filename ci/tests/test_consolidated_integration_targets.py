@@ -26,6 +26,7 @@ MIN_ACCOUNT_POOL_TESTS = 15
 MIN_PATH_MODULES = 500
 MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 23
+AGENTS_INTEGRATION_MODULE_FILES = 14
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')
@@ -143,6 +144,10 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
 
     def test_account_pool_acceptance_is_in_the_agents_lane(self):
         main = (ROOT / 'crates/agents/tests/agents/main.rs').read_text()
+        modules = re.findall(r'(?m)^mod ([a-z_][a-z_0-9]*);$', main)
+        self.assertGreater(len(modules), 0)
+        self.assertEqual(len(modules), AGENTS_INTEGRATION_MODULE_FILES)
+        self.assertIn('#[path = "live_linux.rs"]\nmod live_linux;', main)
         source = (ROOT / 'crates/agents/tests/account_pool.rs').read_text()
         names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
         self.assertGreaterEqual(len(names), MIN_ACCOUNT_POOL_TESTS)

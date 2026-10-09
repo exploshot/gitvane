@@ -89,8 +89,10 @@ tooling decisions, and conflict proposals through the same shared services as
 the GUI. Standalone conflict dispatch discovers a running daemon for the selected
 repository and returns the daemon-hosted run's typed state. `--remote` and
 `--grant` select a daemon explicitly. An authorized `gv mcp` session
-keeps a shared run host alive for conflict availability and dispatch. Set
-`GITVANE_RESOURCE_DIR` to the VM resource directory to locate isolation resources.
+keeps a shared run host alive for conflict availability and dispatch.
+Automatic VM resource discovery uses only the bundle adjacent to `gv`. Local
+review commands accept an explicit `--resource-dir`. The daemon accepts
+`GITVANE_RESOURCE_DIR` for an explicitly configured guest bundle.
 MCP advertises bus inbox/read/send/ack,
 tooling reads, and conflict reads. Starting `gv mcp` with
 `--authorize-conflict-operations` also advertises conflict dispatch and accept.

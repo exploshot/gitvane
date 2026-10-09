@@ -4,7 +4,9 @@ use std::{
     ffi::OsString,
     fs::{self, File},
     io::Read,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -32,6 +34,18 @@ const OUTPUT_UPDATES: usize = 8;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const DIGEST_BYTES: usize = 32;
 const SUCCESS_EXIT_CODE: i32 = 0;
+const PRIVATE_RUNTIME_MODE: u32 = 0o700;
+const PERMISSION_BITS: u32 = 0o777;
+const PACKAGED_APP: &str = "/usr/bin/ngg";
+const APP_PROFILE_NAME: &str = "gitvane";
+const APP_PROFILE: &str = "gitvane (enforce)";
+const UNCONFINED_PROFILE: &str = "unconfined";
+const APPARMOR_EXECUTABLE: &str = "aa-exec";
+const PROFILE_CHILD_ENV: &str = "NGG_MICROVM_PROFILE_CHILD";
+const PROFILE_CHILD_VALUE: &str = "1";
+const PROFILE_PROOF_ENV: &str = "NGG_MICROVM_PROFILE_PROOF";
+const PROFILE_PROOF_FILE: &str = "guest-probe-profile";
+const LIVE_TEST_NAME: &str = "live_linux::live_linux_packaged_profile_guest_true_and_device_probe";
 const GUEST_PROBE: &str = "set -- /sys/class/net/*; [ \"$#\" -eq 1 ] && [ \"$1\" = /sys/class/net/lo ] && [ -b /dev/vda ] && [ -b /dev/vdb ] && [ ! -e /dev/vdc ] && [ ! -e /dev/kvm ] && exec /bin/true";
 
 fn required(name: &str) -> PathBuf {
@@ -60,13 +74,74 @@ fn child_profile(identity: &serde_json::Value, child: &str) -> String {
         .to_owned()
 }
 
+fn private_runtime(root: &Path) -> PathBuf {
+    let runtime = root.join("runtime");
+    fs::create_dir(&runtime).expect("runtime");
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .expect("runtime mode");
+    runtime
+}
+
+fn current_profile(pid: u32) -> String {
+    fs::read_to_string(format!("/proc/{pid}/attr/current"))
+        .expect("AppArmor profile")
+        .trim_end()
+        .to_owned()
+}
+
+fn packaged_app_profile() -> String {
+    let mut app = Command::new(PACKAGED_APP)
+        .arg(git_engine::structural_helper::HELPER_ARGUMENT)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("packaged app launch");
+    let profile = fs::read_to_string(format!("/proc/{}/attr/current", app.id()));
+    app.kill().expect("stop packaged app probe");
+    app.wait().expect("reap packaged app probe");
+    profile.expect("packaged app AppArmor profile").trim_end().to_owned()
+}
+
+#[test]
+fn live_linux_runtime_fixture_uses_private_mode() {
+    let root = tempfile::tempdir().expect("fixture");
+    let runtime = private_runtime(root.path());
+    let mode = fs::metadata(runtime).expect("runtime metadata").mode() & PERMISSION_BITS;
+    assert_eq!(mode, PRIVATE_RUNTIME_MODE);
+}
+
 #[test]
 #[ignore]
-fn live_linux_guest_true_and_device_probe() {
+fn live_linux_packaged_profile_guest_true_and_device_probe() {
+    if std::env::var_os(PROFILE_CHILD_ENV).is_none() {
+        assert_eq!(current_profile(std::process::id()), UNCONFINED_PROFILE);
+        let app_profile = packaged_app_profile();
+        println!("packaged app AppArmor: {app_profile}");
+        assert_eq!(app_profile, APP_PROFILE);
+        let test_binary = std::env::current_exe().expect("integration test executable");
+        let root = tempfile::tempdir().expect("profile proof directory");
+        let proof = root.path().join(PROFILE_PROOF_FILE);
+        let status = Command::new(APPARMOR_EXECUTABLE)
+            .arg("-p")
+            .arg(APP_PROFILE_NAME)
+            .arg("--")
+            .arg(test_binary)
+            .args(["--ignored", "--exact", LIVE_TEST_NAME, "--nocapture"])
+            .env(PROFILE_CHILD_ENV, PROFILE_CHILD_VALUE)
+            .env(PROFILE_PROOF_ENV, &proof)
+            .status()
+            .expect("run smoke in packaged app profile");
+        assert!(status.success());
+        assert_eq!(fs::read_to_string(proof).expect("guest smoke proof"), APP_PROFILE);
+        return;
+    }
+    let profile = current_profile(std::process::id());
+    println!("guest smoke AppArmor: {profile}");
+    assert_eq!(profile, APP_PROFILE);
     let root = tempfile::tempdir().expect("fixture");
-    let runtime = root.path().join("runtime");
+    let runtime = private_runtime(root.path());
     let share = root.path().join("worktree");
-    fs::create_dir(&runtime).expect("runtime");
     fs::create_dir(&share).expect("worktree");
     let scratch = root.path().join("scratch.img");
     File::create(&scratch).expect("scratch").set_len(SCRATCH_BYTES).expect("scratch length");
@@ -151,4 +226,5 @@ fn live_linux_guest_true_and_device_probe() {
     assert_eq!(exit, GuestExit::Code { code: SUCCESS_EXIT_CODE });
     assert!(!residue);
     handle.stop(STOP_GRACE).expect("stop VM");
+    fs::write(required(PROFILE_PROOF_ENV), APP_PROFILE).expect("guest smoke proof");
 }

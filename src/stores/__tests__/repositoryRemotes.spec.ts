@@ -101,11 +101,32 @@ describe('repository remote entries', () => {
     expect(store.remoteEntries).toEqual([otherOrigin])
   })
 
+  it('ignores a stale binding failure after reopening the same repository', async () => {
+    let rejectOldListing!: (error: string) => void
+    commands.listRemotes.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectOldListing = reject
+    }))
+    const store = useRepositoryStore()
+    const first = store.loadRepository(repoPath)
+    await vi.waitFor(() => expect(commands.listRemotes).toHaveBeenCalledTimes(1))
+    await store.loadRepository(repoPath)
+    rejectOldListing('unknown command list_remotes')
+    await first
+    await flushPromises()
+
+    expect(store.loadState).toBe('ready')
+    expect(store.ipcContractState).toBe('current')
+    expect(store.remoteEntries.length).toBeGreaterThan(0)
+    expect(store.remoteEntries).toEqual([origin])
+  })
+
   it('reports a rejected listing for the current repository', async () => {
     commands.listRemotes.mockRejectedValue(new Error('remote config failed'))
     const store = useRepositoryStore()
     await store.loadRepository(repoPath)
     await vi.waitFor(() => expect(store.remoteEntriesError).toEqual({ code: 'ipc', message: 'remote config failed' }))
+    expect(store.loadState).toBe('ready')
+    expect(store.ipcContractState).toBe('current')
   })
 
   it('keeps a successful retry when the previous listing fails later', async () => {

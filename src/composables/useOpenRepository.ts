@@ -8,7 +8,7 @@ import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 
 export function useOpenRepository() {
   const { openPath } = useRepositoryNavigation()

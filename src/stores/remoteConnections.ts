@@ -10,7 +10,7 @@ import {
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type {
   InvalidationKind, RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog,
   RemoteDisconnectReason, RemoteHostSpecs, RemoteLossCause, RemoteRepositoryEvent,

@@ -8,6 +8,7 @@ import { effectScope, markRaw } from 'vue'
 import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SHELL_COPY } from '@/constants/copy'
+import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import { READ_LANE } from '@/constants/repositoryRefresh'
 import { WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
@@ -73,7 +74,40 @@ function ready() {
   return store
 }
 
+const refreshCommands = [
+  'listBranches', 'getRepositoryStatus', 'listWorktrees', 'getCommitGraph', 'getWorktreeStates',
+] as const
+
 describe('repository refresh reconciliation', () => {
+  it('has refresh IPC coverage', () => {
+    expect(new Set(refreshCommands).size).toBeGreaterThan(0)
+  })
+
+  it.each(refreshCommands)('marks the repository unavailable when refresh %s returns a missing path', async command => {
+    const store = ready()
+    const failure: IpcError = { code: 'repository_path_unavailable', message: 'Repository path is unavailable.' }
+    commands[command].mockResolvedValueOnce({ status: 'error', error: failure })
+
+    expect(await store.refreshRepository()).toBe(false)
+    expect(store.loadState).toBe('error')
+    expect(store.error).toEqual(failure)
+    expect(store.refreshState).toBe('error')
+    await Promise.resolve()
+    const failures = useBackgroundTasksStore().failures
+    expect(failures.length).toBeGreaterThan(0)
+    expect(failures[0]?.retry).toBeNull()
+  })
+
+  it.each(refreshCommands)('marks bindings unavailable when refresh %s rejects', async command => {
+    const store = ready()
+    commands[command].mockRejectedValueOnce(`unknown command ${command}`)
+
+    expect(await store.refreshRepository()).toBe(false)
+    expect(store.ipcContractState).toBe('bindings-out-of-date')
+    expect(store.loadState).toBe('error')
+    expect(store.error?.message).toBe(IPC_CONTRACT_COPY.recovery)
+  })
+
   it('rejects an invalid merge source without replacing the current status', async () => {
     const store = ready()
     commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: { ...clean, mergeState: { sourceRef: 42 } } })

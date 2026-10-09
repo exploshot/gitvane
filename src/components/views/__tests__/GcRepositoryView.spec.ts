@@ -29,6 +29,7 @@ import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
+import { useShellStore } from '@/stores/shell'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DIFF_COPY } from '@/constants/diff'
@@ -37,6 +38,8 @@ import { INDEX_COPY } from '@/constants/indexedHistory'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
+import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
+import { REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import * as worktreeLoadCache from '@/utils/worktreeLoadCache'
 import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
@@ -55,6 +58,9 @@ vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { c
 
 const { useRepositoryStore } = await import('@/stores/repository')
 const REMOTE_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+const repositorySurfaceCases = REPOSITORY_SURFACES.flatMap(({ id }) => id === 'graph'
+  ? [{ surface: id, tab: 'history' as const }, { surface: id, tab: 'changes' as const }]
+  : [{ surface: id, tab: 'panel' as const }])
 
 afterEach(async () => { await flushPromises() })
 enableAutoUnmount(afterEach)
@@ -88,6 +94,47 @@ function mountView(attach = false) {
 }
 
 describe('GcRepositoryView', () => {
+  it('covers every repository surface and graph tab', () => {
+    expect(REPOSITORY_SURFACES.length).toBe(7)
+    expect(repositorySurfaceCases.length).toBe(8)
+    expect(new Set(repositorySurfaceCases.map(({ surface }) => surface)).size).toBe(REPOSITORY_SURFACES.length)
+  })
+
+  it.each(repositorySurfaceCases)('hides $surface $tab when bindings are out of date', async ({ surface, tab }) => {
+    commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+      snapshot: 'indexed-repository', indexedCount: 0, totalCount: 0, isComplete: true,
+    } })
+    const { store, wrapper, pinia } = mountView()
+    useShellStore(pinia).navigate({ view: 'repository', surface })
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    await nextTick()
+    if (tab === 'changes') await wrapper.get('[data-ui="repo.changes"]').trigger('click')
+    expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(true)
+    if (tab === 'history') {
+      expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
+      store.commitIndexError = { code: 'ipc', message: IPC_CONTRACT_COPY.recovery }
+      await nextTick()
+      expect(useToastStore(pinia).items.length).toBeGreaterThan(0)
+      expect(useToastStore(pinia).items.some(toast => toast.key === 'history-index:/repo')).toBe(true)
+    }
+
+    store.ipcContractState = 'bindings-out-of-date'
+    await nextTick()
+
+    const unavailable = wrapper.get('[data-ui="repo.bindings-out-of-date"]')
+    expect(unavailable.attributes('role')).toBe('alert')
+    expect(unavailable.text()).toContain(IPC_CONTRACT_COPY.heading)
+    expect(unavailable.text()).toContain(IPC_CONTRACT_COPY.recovery)
+    expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(false)
+    expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(false)
+    expect(useToastStore(pinia).items.some(toast => toast.key === 'history-index:/repo')).toBe(false)
+
+    store.$patch({ loadState: 'error', error: { code: 'ipc', message: IPC_CONTRACT_COPY.recovery } })
+    await nextTick()
+    expect(wrapper.find('[data-ui="repo.bindings-out-of-date"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(false)
+  })
+
   it('shows remote session recovery as unavailable without an error banner', async () => {
     const remoteEndpoint = 'remote://17-session_a_1234567-incarnation_12345/grant_12345678901'
     const { store, wrapper } = mountView()

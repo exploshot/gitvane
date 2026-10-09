@@ -7,6 +7,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId,
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
+import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -1058,7 +1059,11 @@ watch(tab, async value => {
 </script>
 
 <template>
-  <div v-if="sessionGrantRequired && !remoteRepository" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
+  <div v-if="repository.ipcContractState === 'bindings-out-of-date'" data-ui="repo.bindings-out-of-date" role="alert" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
+    <h2>{{ IPC_CONTRACT_COPY.heading }}</h2>
+    <p>{{ IPC_CONTRACT_COPY.recovery }}</p>
+  </div>
+  <div v-else-if="sessionGrantRequired && !remoteRepository" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
     <h2>{{ REPOSITORY_COPY.unavailableHeading }}</h2>
     <p role="alert">{{ unavailableMessage }}</p>
     <p class="break-all" data-ui="repo.unavailable-path">{{ repoPath }}</p>

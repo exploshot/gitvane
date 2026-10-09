@@ -8,7 +8,7 @@ import { REBASE_COPY } from '@/constants/rebase'
 import { NO_TAB_INDEX, SINGLE_TAB_REMOVAL } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { IpcError, RebaseExecution, RebasePlan, RebasePause, RebaseRecovery, RebaseRecoveryUnavailable } from '@/types/generated/bindings'
 
 interface RebaseSession {

@@ -4,7 +4,7 @@ import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBoot
 import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { LinkedProviderRepository } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
 

@@ -9,8 +9,9 @@ import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { childCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
+import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 
-const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), listDiffFiles: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 afterEach(() => clearGraphPins())
@@ -20,6 +21,86 @@ const CHANGE_TOKEN = childCommit.sha
 
 beforeEach(() => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: null })
+  commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
+})
+
+const startupCommands = [
+  'getCommitIndexStatus', 'getRepositoryChangeToken', 'getCommitGraph',
+  'listBranches', 'getRepositoryStatus', 'listRemotes',
+] as const
+
+it('has startup IPC coverage', () => {
+  expect(new Set(startupCommands).size).toBeGreaterThan(0)
+})
+
+it.each(startupCommands)('marks bindings unavailable when startup %s rejects', async command => {
+  setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  commands[command].mockRejectedValueOnce(`unknown command ${command}`)
+  const store = useRepositoryStore()
+
+  await store.loadRepository('/repo')
+  await flushPromises()
+
+  expect(store.ipcContractState).toBe('bindings-out-of-date')
+  expect(store.loadState).toBe('error')
+  expect(store.error?.message).toBe(IPC_CONTRACT_COPY.recovery)
+})
+
+it('marks bindings unavailable when a background index result cannot be deserialized', async () => {
+  setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'Failed to deserialize result' } })
+  const store = useRepositoryStore()
+
+  await store.loadRepository('/repo')
+  await flushPromises()
+
+  expect(store.ipcContractState).toBe('bindings-out-of-date')
+  expect(store.loadState).toBe('error')
+  expect(store.error?.message).toBe(IPC_CONTRACT_COPY.recovery)
+})
+
+it.each([
+  ['status', 'unknown command get_repository_status'],
+  ['branches', 'unknown command list_branches'],
+  ['graph', 'unknown command get_commit_graph'],
+  ['graph', 'invalid args `repoPath` for command `get_commit_graph`: missing field `repoPath`'],
+] as const)('shows bindings out of date when startup %s rejects %s', async (source, failure) => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useRepositoryStore().registerTab(TEST_TAB_ID)
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+  if (source === 'status') commands.getRepositoryStatus.mockRejectedValueOnce(failure)
+  if (source === 'branches') commands.listBranches.mockRejectedValueOnce(failure)
+  if (source === 'graph') commands.getCommitGraph.mockRejectedValueOnce(failure)
+  const store = useRepositoryStore()
+  const graphView = mount(GcCommitGraphView, { global: { plugins: [pinia] } })
+  const statusPanel = mount(GcRepositoryStatusPanel, { global: { plugins: [pinia] } })
+
+  await store.loadRepository('/repo')
+  await flushPromises()
+
+  expect(store.ipcContractState).toBe('bindings-out-of-date')
+  expect(store.loadState).toBe('error')
+  expect(graphView.get('[role="alert"]').text()).toContain(IPC_CONTRACT_COPY.heading)
+  expect(graphView.get('[role="alert"]').text()).toContain(IPC_CONTRACT_COPY.recovery)
+  expect(statusPanel.get('[role="alert"]').text()).toContain(IPC_CONTRACT_COPY.heading)
+  expect(graphView.find('[data-ui="graph.retry"]').exists()).toBe(false)
+  graphView.unmount()
+  statusPanel.unmount()
 })
 
 it.each(['repository_not_in_session', 'repository_not_found', 'repository_path_unavailable'] as const)('keeps %s as a typed repository load error', async code => {

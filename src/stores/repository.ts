@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
-import { toIpcError } from '@/utils/ipcError'
+import { isBindingsOutOfDate, toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
 import { commitDiffTarget, workingListScope } from '@/composables/useDiffTarget'
 import { graphPinFor } from '@/composables/graphPin'
@@ -13,7 +13,7 @@ import { emptyFileStagingBatch, STAGING_COPY, stagingKey } from '@/constants/sta
 import { copyHunkLines, validHunkLines } from '@/constants/lineSelection'
 import type { HunkLineSelection } from '@/types/generated/bindings'
 import type { DiscardConfirmation, FileStagingBatch, StagingVerb } from '@/constants/staging'
-import { commands } from '@/types/generated/bindings'
+import { commands, setIpcFailureObserver } from '@/api/ipcCommands'
 import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktrees'
@@ -79,6 +79,7 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
 }
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
+export type IpcContractState = 'current' | 'bindings-out-of-date'
 export type RepositoryLoadResult =
   | { status: 'ready' }
   | { status: 'unavailable'; error: IpcError | null }
@@ -89,6 +90,23 @@ function repositoryIpcError(reason: unknown, fallback: string): IpcError {
     return { code: reason.code, message: reason.message }
   }
   return toIpcError(reason, fallback)
+}
+
+function markBindingsOutOfDate(state: RepositoryTabState, error: IpcError): boolean {
+  if (!isBindingsOutOfDate(error)) return false
+  transitionRepositoryUnavailable(state, error)
+  return true
+}
+
+function transitionRepositoryUnavailable(state: RepositoryTabState, error: IpcError): void {
+  if (state.ipcContractState === 'bindings-out-of-date') return
+  if (isBindingsOutOfDate(error)) state.ipcContractState = 'bindings-out-of-date'
+  state.error = error
+  state.loadState = 'error'
+  if (state.refreshState === 'loading') {
+    state.refreshError = error
+    state.refreshState = 'error'
+  }
 }
 
 function pinnedShaFor(path: string, branches: readonly BranchRef[]): string | null {
@@ -241,6 +259,7 @@ export interface RepositoryTabState {
   commitDiffError: IpcError | null
   repoPath: string | null
   loadState: RepositoryLoadState
+  ipcContractState: IpcContractState
   loadChangeToken: string | null
   error: IpcError | null
   branchLoadError: IpcError | null
@@ -336,6 +355,7 @@ function initialTabState(): RepositoryTabState {
     commitDiffError: null,
     repoPath: null,
     loadState: 'idle',
+    ipcContractState: 'current',
     loadChangeToken: null,
     error: null,
     branchLoadError: null,
@@ -411,6 +431,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     commitDiffError: source.commitDiffError,
     repoPath: source.repoPath,
     loadState: source.loadState,
+    ipcContractState: source.ipcContractState,
     loadChangeToken: source.loadChangeToken,
     error: source.error,
     branchLoadError: source.branchLoadError,
@@ -648,6 +669,25 @@ export const useRepositoryStore = defineStore('repository', {
       return true
     },
     registerTab(tabId: TabId): boolean {
+      setIpcFailureObserver(args => {
+        const requestedPath = typeof args[0] === 'string' ? args[0] : null
+        const tabIds = this.activeTabId === null ? Object.keys(this.tabStates) : [this.activeTabId, ...Object.keys(this.tabStates)]
+        const snapshots = tabIds.flatMap(id => {
+          const tab = this.resolveTab(id)
+          if (tab === null || tab.state.repoPath === null) return []
+          return [{ id, path: tab.state.repoPath, generation: tab.handles.loadGeneration }]
+        })
+        return error => {
+          const contractMismatch = isBindingsOutOfDate(error)
+          if (!contractMismatch && (requestedPath === null || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code))) return
+          for (const snapshot of snapshots) {
+            if (!contractMismatch && snapshot.path !== requestedPath) continue
+            const live = this.resolveTab(snapshot.id)
+            if (live !== null && live.state.repoPath === snapshot.path
+              && live.handles.loadGeneration === snapshot.generation) transitionRepositoryUnavailable(live.state, error)
+          }
+        }
+      })
       if (this.activeTabId === tabId || this.tabStates[tabId] !== undefined) return false
       if (this.activeTabId === null) {
         this.activeTabId = tabId
@@ -930,7 +970,9 @@ export const useRepositoryStore = defineStore('repository', {
         } catch (reason: unknown) {
           const failed = current()
           if (failed === null) return false
-          failed.state.refreshError = toIpcError(reason, SHELL_COPY.ipcFailed)
+          const error = toIpcError(reason, SHELL_COPY.ipcFailed)
+          failed.state.refreshError = error
+          markBindingsOutOfDate(failed.state, error)
           failed.state.refreshState = 'error'
           return false
         } finally {
@@ -946,7 +988,8 @@ export const useRepositoryStore = defineStore('repository', {
         const slice = this.resolveTab(scope)
         const failure = slice !== null && generation === slice.handles.refreshGeneration
           && slice.state.refreshState === 'error' ? slice.state.refreshError : null
-        if (failure !== null) tasks.fail(task, failure.message, retryAlways(() => { void this.refreshRepository(scope) }))
+        if (failure !== null) tasks.fail(task, failure.message, slice?.state.loadState === 'ready'
+          ? retryAlways(() => { void this.refreshRepository(scope) }) : null)
         else if (refreshed) tasks.settle(task)
         else tasks.abandon(task)
       })
@@ -1970,6 +2013,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (loaded?.state.repoPath === repoPath) {
           loaded.state.error = error
           loaded.state.loadState = 'error'
+          markBindingsOutOfDate(loaded.state, error)
         }
         tasks.fail(task, error.message, null)
         return { status: 'unavailable', error }
@@ -2005,6 +2049,7 @@ export const useRepositoryStore = defineStore('repository', {
       const generation = ++tab.handles.loadGeneration
       tab.state.repoPath = repoPath
       tab.state.loadState = 'loading'
+      tab.state.ipcContractState = 'current'
       tab.state.loadChangeToken = null
       tab.state.error = null
       tab.state.branchLoadError = null
@@ -2043,6 +2088,7 @@ export const useRepositoryStore = defineStore('repository', {
         const live = current()
         if (live === null || startupRefreshGeneration !== live.handles.refreshGeneration) return
         const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
+        if (markBindingsOutOfDate(live.state, error)) return
         if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
           live.state.error = error
           live.state.loadState = 'error'
@@ -2082,7 +2128,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (live !== null && startupStatusGeneration === live.handles.statusGeneration) {
           const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
           live.state.stagingError = error
-          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
+          if (!markBindingsOutOfDate(live.state, error) && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
             live.state.error = error
             live.state.loadState = 'error'
           }
@@ -2130,6 +2176,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (live === null) return
         const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
         live.state.graphLoadError = error
+        if (markBindingsOutOfDate(live.state, error)) return
         if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
           live.state.error = error
           live.state.loadState = 'error'
@@ -2140,6 +2187,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (live === null || startupRefreshGeneration !== live.handles.refreshGeneration) return
         if (result.status === 'error') {
           live.state.branchLoadError = result.error
+          if (markBindingsOutOfDate(live.state, result.error)) return
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) {
             live.state.error = result.error
             live.state.loadState = 'error'

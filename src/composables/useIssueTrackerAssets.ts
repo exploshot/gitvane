@@ -2,7 +2,7 @@ import { onScopeDispose, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 import { ISSUE_ASSETS, ISSUE_ASSET_PNG_SIGNATURE } from '@/constants/issueAssets'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 export type IssueTrackerAssetOutcome = { kind: 'loaded'; bytes: Uint8Array } | { kind: 'missing' } | { kind: 'error' }
 interface Request { reference: IssueHoverReference; assetId: string; path: string; generation: number; resolve: (value: IssueTrackerAssetOutcome) => void }
 export function useIssueTrackerAssets(context: Readonly<Ref<string>>, repoPath: Readonly<Ref<string | null>>) {

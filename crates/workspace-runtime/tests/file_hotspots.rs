@@ -118,6 +118,8 @@ fn missing_repository_with_no_recent_commits_returns_typed_unavailable_hotspots(
         .expect("typed outcome");
     assert!(matches!(result, FileHotspots::Unavailable { .. }));
     std::fs::remove_dir_all(path.join(".git")).expect("remove Git metadata");
+    let result = from_indexed_commits(repo, &[], SINCE, &|| Ok(())).expect("typed outcome");
+    assert!(matches!(result, FileHotspots::Unavailable { .. }));
     std::fs::write(path.join(".git"), "invalid Git metadata").expect("replace Git metadata");
     let result = from_indexed_commits(path.to_str().expect("UTF-8 path"), &[], SINCE, &|| Ok(()));
     assert!(matches!(result, Err(Error::Repo { .. })));
@@ -147,13 +149,11 @@ fn cancellation_during_diff_is_propagated() {
     let result = from_indexed_commits(repo, &commits, SINCE, &|| {
         if calls.fetch_add(1, Ordering::SeqCst) + 1 == DIFF_REPOSITORY_REMOVAL_CHECKPOINT {
             std::fs::remove_dir_all(path.join(".git")).expect("remove Git metadata");
-            std::fs::write(path.join(".git"), "invalid Git metadata")
-                .expect("replace Git metadata");
         }
         Ok(())
     });
     assert!(calls.load(Ordering::SeqCst) >= DIFF_REPOSITORY_REMOVAL_CHECKPOINT);
-    assert!(matches!(result, Err(Error::Repo { .. })));
+    assert!(matches!(result, Ok(FileHotspots::Unavailable { .. })));
 }
 
 #[test]

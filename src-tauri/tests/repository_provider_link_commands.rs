@@ -167,6 +167,33 @@ async fn ownership_remotes_preflight_reports_removed_repository() {
         .expect("removed repository must return typed unavailability");
     assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
     assert!(ngg::ipc::dispatch::remove_repository_grant(&recorded_identity).expect("remove grant"));
+    let source = include_str!("../src/ipc/mod.rs");
+    let command = source
+        .split_once("pub async fn get_ownership_gaps(")
+        .expect("ownership command")
+        .1
+        .split_once("pub async fn ownership_gaps_remotes_preflight(")
+        .expect("ownership preflight boundary")
+        .0;
+    let preflight = command
+        .split_once("let remotes = match ownership_gaps_remotes_preflight(")
+        .expect("remotes preflight")
+        .1
+        .split_once("let provider_kind =")
+        .expect("provider resolution")
+        .0;
+    let remote = command
+        .split_once("return match remote_routing::read(")
+        .expect("remote history read")
+        .1
+        .split_once("let query_path =")
+        .expect("local history read")
+        .0;
+    let local =
+        command.split_once("match dispatch::run_history_query(").expect("local history query").1;
+    assert!(preflight.contains("Err(error) => return ownership_gaps_read_error(error)"));
+    assert!(remote.contains("Err(error) => ownership_gaps_read_error(error)"));
+    assert!(local.contains("Err(error) => ownership_gaps_read_error(error)"));
 }
 
 #[test]

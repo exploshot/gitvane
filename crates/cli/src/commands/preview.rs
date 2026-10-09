@@ -484,7 +484,10 @@ async fn run_session_command(
         let PreviewSessionOutcome::Session(session) = &outcome else {
             return session_output(name, outcome, false);
         };
-        if matches!(session.phase, PreviewPhase::Stopped | PreviewPhase::Failed) {
+        let retrying_cleanup = session.phase == PreviewPhase::Failed && session.cleanup_error;
+        if matches!(session.phase, PreviewPhase::Stopped | PreviewPhase::Failed)
+            && !retrying_cleanup
+        {
             return session_output(name, outcome, false);
         }
         let deadline = tokio::time::Instant::now() + PREVIEW_STOP_TIMEOUT;
@@ -494,15 +497,22 @@ async fn run_session_command(
             }
             tokio::time::sleep(PREVIEW_STREAM_INTERVAL).await;
             let current = match store.get_durable_preview_session_by_id(session_id.to_owned()) {
-                Ok(Some(current)) => current.session,
+                Ok(Some(current)) => current,
                 Ok(None) => return unavailable_for(name, PreviewUnavailable::Session),
                 Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
             };
-            if current.generation != session.generation {
+            if current.session.generation != session.generation {
                 return unavailable_for(name, PreviewUnavailable::Session);
             }
-            if matches!(current.phase, PreviewPhase::Stopped | PreviewPhase::Failed) {
-                return session_output(name, PreviewSessionOutcome::Session(current), false);
+            if current.session.phase == PreviewPhase::Stopped
+                || (current.session.phase == PreviewPhase::Failed
+                    && (!retrying_cleanup || !current.stop_requested))
+            {
+                return session_output(
+                    name,
+                    PreviewSessionOutcome::Session(current.session),
+                    false,
+                );
             }
         }
     } else {

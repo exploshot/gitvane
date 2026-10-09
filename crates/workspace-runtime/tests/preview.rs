@@ -24,6 +24,7 @@ const FIRST_CONTENT: &str = "first revision\n";
 const SECOND_CONTENT: &str = "active revision\n";
 const REGISTRATION_REFUSED: &str = "registration refused";
 const MONITOR_TEST_DEADLINE: Duration = Duration::from_secs(3);
+const MONITOR_TEST_POLL: Duration = Duration::from_millis(20);
 const LOG_OVERFLOW_BYTES: usize = 17;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const STOP_QUEUED_OUTPUT: &[u8] = b"queued preview output";
@@ -1451,7 +1452,7 @@ async fn peer_stop_by_session_id_reaches_live_owner_and_stops_guest() {
             if current.phase == PreviewPhase::Stopped {
                 break current;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::sleep(MONITOR_TEST_POLL).await;
         }
     })
     .await
@@ -1839,6 +1840,63 @@ async fn refused_guest_stop_reports_running_guest_and_snapshot_residue() {
     assert!(snapshot.exists());
     launcher.guest.state.lock().expect("guest").refuse_stop = false;
     fixture.service.stop(fixture.identity, generation).expect("retry stop");
+    assert!(!snapshot.exists());
+}
+
+#[tokio::test]
+async fn peer_retries_failed_guest_cleanup_after_owner_monitor_observes_failure() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.record_ownership.store(true, Ordering::SeqCst);
+    let (fixture, generation) =
+        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    let snapshot = launcher.launches.lock().expect("launches")[0]
+        .snapshot_path
+        .parent()
+        .expect("snapshot")
+        .to_path_buf();
+    launcher.guest.state.lock().expect("guest").refuse_stop = true;
+    let PreviewSessionOutcome::Session(failed) =
+        fixture.service.stop(fixture.identity.clone(), generation).expect("first stop")
+    else {
+        panic!("failed session unavailable");
+    };
+    assert_eq!(failed.phase, PreviewPhase::Failed);
+    assert!(failed.cleanup_error);
+    assert!(snapshot.exists());
+    tokio::time::sleep(MONITOR_TEST_DEADLINE / 2).await;
+    launcher.guest.state.lock().expect("guest").refuse_stop = false;
+    let store = Arc::new(store::open_peer_sql_store(fixture._data.path()).expect("peer store"));
+    let peer = PreviewService::peer(Arc::clone(&store));
+    let PreviewSessionOutcome::Session(queued) =
+        peer.stop_by_session_id(VM_SESSION_ID).expect("retry request")
+    else {
+        panic!("retry request unavailable");
+    };
+    assert_eq!(queued.phase, PreviewPhase::Failed);
+    assert!(
+        store
+            .get_durable_preview_session(fixture.identity.clone())
+            .expect("requested session")
+            .expect("record")
+            .stop_requested
+    );
+    let stopped = tokio::time::timeout(MONITOR_TEST_DEADLINE, async {
+        loop {
+            let current = store
+                .get_preview_session(fixture.identity.clone())
+                .expect("session")
+                .expect("record");
+            if current.phase == PreviewPhase::Stopped {
+                break current;
+            }
+            tokio::time::sleep(MONITOR_TEST_POLL).await;
+        }
+    })
+    .await
+    .expect("owner retried cleanup");
+    assert_eq!(stopped.failure, None);
+    assert!(!stopped.cleanup_error);
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 2);
     assert!(!snapshot.exists());
 }
 

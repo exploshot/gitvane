@@ -505,7 +505,7 @@ impl SqlStore {
         valid_identity(&identity)?;
         self.call_blocking(move |connection| {
             let changed = diesel::sql_query(
-                "UPDATE preview_sessions SET stop_requested = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND owner_process_identity = ? AND phase NOT IN (?, ?)",
+                "UPDATE preview_sessions SET stop_requested = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND owner_process_identity = ? AND phase <> ? AND (phase <> ? OR cleanup_error = ?)",
             )
             .bind::<Integer, _>(BOOLEAN_TRUE)
             .bind::<Text, _>(&identity.repository_identity)
@@ -516,6 +516,7 @@ impl SqlStore {
             .bind::<Text, _>(owner_process_identity)
             .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
             .bind::<Text, _>(enum_text(&PreviewPhase::Failed)?)
+            .bind::<Integer, _>(BOOLEAN_TRUE)
             .execute(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
             Ok(changed == EXPECTED_ROWS)
@@ -640,10 +641,25 @@ impl SqlStore {
                     session.failure = Some(failure.ok_or_else(invalid_input)?);
                 } else if failure.is_some() {
                     return Err(invalid_input());
+                } else {
+                    session.failure = None;
                 }
                 session.stop_reason = stop_reason;
                 session.cleanup_error = cleanup_error;
                 write_session(connection, &session)?;
+                if phase == PreviewPhase::Stopping {
+                    diesel::sql_query(
+                        "UPDATE preview_sessions SET stop_requested = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+                    )
+                    .bind::<Integer, _>(BOOLEAN_FALSE)
+                    .bind::<Text, _>(&identity.repository_identity)
+                    .bind::<Text, _>(&identity.provider_repository_id)
+                    .bind::<Text, _>(&identity.pull_request_id)
+                    .bind::<Text, _>(&identity.revision)
+                    .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+                    .execute(connection)
+                    .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+                }
                 Ok(session)
             })
         })

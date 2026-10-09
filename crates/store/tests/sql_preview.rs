@@ -2,7 +2,7 @@ use diesel::prelude::*;
 use diesel::sql_types::{Nullable, Text};
 use diesel_migrations::MigrationHarness;
 use shared_types::preview::{
-    PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewIdentity,
+    PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure, PreviewIdentity,
     PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer,
     PreviewReadiness, PreviewStopReason, resolve_preview_proposal,
 };
@@ -142,6 +142,102 @@ fn preview_stop_request_is_fenced_and_cleared_on_new_generation() {
             .expect("read next")
             .expect("next record")
             .stop_requested
+    );
+}
+
+#[test]
+fn cleanup_failed_preview_stop_can_be_requested_again_for_the_same_owner() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    put_proposal(&store, identity.clone(), proposal()).expect("proposal");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    let owner = "owner".to_owned();
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), session.generation, None, owner.clone())
+            .expect("claim")
+    );
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Cleanup),
+            Some(PreviewStopReason::CleanupFailed),
+            true,
+        )
+        .expect("failed cleanup");
+    assert!(
+        !store
+            .request_preview_stop(identity.clone(), session.generation, "other".to_owned())
+            .expect("other owner")
+    );
+    assert!(
+        !store
+            .request_preview_stop(identity.clone(), session.generation + 1, owner.clone())
+            .expect("other generation")
+    );
+    assert!(
+        store
+            .request_preview_stop(identity.clone(), session.generation, owner.clone())
+            .expect("retry request")
+    );
+    assert!(
+        store
+            .get_durable_preview_session(identity.clone())
+            .expect("requested session")
+            .expect("record")
+            .stop_requested
+    );
+    let stopping = store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Stopping,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("retry stopping");
+    assert_eq!(stopping.failure, None);
+    assert!(
+        !store
+            .get_durable_preview_session(identity.clone())
+            .expect("accepted request")
+            .expect("record")
+            .stop_requested
+    );
+    let stopped = store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Stopped,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("retry stopped");
+    assert_eq!(stopped.failure, None);
+    assert!(!stopped.cleanup_error);
+    let next = store.begin_preview_session(identity.clone()).expect("next session");
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), next.generation, None, owner.clone())
+            .expect("claim next")
+    );
+    store
+        .advance_preview_session(
+            identity.clone(),
+            next.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Start),
+            None,
+            false,
+        )
+        .expect("failed without residue");
+    assert!(
+        !store.request_preview_stop(identity, next.generation, owner).expect("no cleanup request")
     );
 }
 

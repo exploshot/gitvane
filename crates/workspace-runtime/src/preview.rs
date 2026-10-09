@@ -680,7 +680,8 @@ impl PreviewService {
         };
         let mut session = record.session;
         if record.stop_requested
-            && !matches!(session.phase, PreviewPhase::Stopped | PreviewPhase::Failed)
+            && session.phase != PreviewPhase::Stopped
+            && (session.phase != PreviewPhase::Failed || session.cleanup_error)
         {
             return self.stop(identity, session.generation);
         }
@@ -1166,7 +1167,10 @@ impl PreviewService {
                         monitor.poll_session(monitor_identity.clone(), false),
                         Ok(PreviewSessionOutcome::Session(ref current))
                             if current.generation == monitor_generation
-                                && current.phase == PreviewPhase::Running
+                                && (current.phase == PreviewPhase::Running
+                                    || (current.phase == PreviewPhase::Failed
+                                        && current.cleanup_error
+                                        && current.guest_running == Some(true)))
                     );
                     if !active {
                         break;

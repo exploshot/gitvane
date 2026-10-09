@@ -25,6 +25,8 @@ CAPABILITY = [7] * 32
 ACCOUNT_ID = '101'
 HOST = 'api.example.test'
 SOCKET_TIMEOUT_SECONDS = 0.05
+ROUTING_DEADLINE_SECONDS = 1
+MAILBOX_CAPACITY = 2
 HTTP_OK = 200
 LARGE_REPLY_BYTES = 128 * 1024
 REPLY_CHUNK_BYTES = 64 * 1024 - module.STATUS_BYTES - module.LENGTH_BYTES
@@ -37,32 +39,55 @@ class GuestEgressTests(unittest.TestCase):
         threading.Thread(target=bridge.read_responses, daemon=True).start()
         return bridge
 
-    def test_slow_client_drains_full_reply_mailbox_without_losing_frames(self):
+    def test_full_reply_mailbox_reports_typed_overflow(self):
         mailbox = module.ReplyMailbox()
         frames = [b'first', b'second', b'third']
         self.assertGreater(len(frames), 0)
-        attempting_full_delivery = threading.Event()
-        delivered = threading.Event()
-
-        def produce():
-            for index, frame in enumerate(frames):
-                if index == len(frames) - 1:
-                    attempting_full_delivery.set()
+        with mock.patch.object(module, 'MAX_QUEUED_REPLY_FRAMES', len(frames) - 1), \
+                mock.patch.object(module, 'HOST_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS):
+            for frame in frames:
                 mailbox.deliver(frame)
-            delivered.set()
+            with self.assertRaises(ValueError) as failure:
+                mailbox.receive()
+            self.assertIsInstance(failure.exception, module.ReplyMailboxOverflow)
 
-        with mock.patch.object(module, 'MAX_QUEUED_REPLY_FRAMES', len(frames) - 1):
-            worker = threading.Thread(target=produce)
-            worker.start()
-            self.assertTrue(attempting_full_delivery.wait(1))
-            self.assertFalse(delivered.wait(SOCKET_TIMEOUT_SECONDS))
-            received = [mailbox.receive()]
-            self.assertTrue(delivered.wait(1))
-            received.extend(mailbox.receive() for _ in range(len(frames) - 1))
-            worker.join(1)
-        self.assertFalse(worker.is_alive())
-        self.assertEqual(received, frames)
-        self.assertFalse(mailbox.failed)
+    def test_full_mailbox_does_not_delay_another_clients_reply(self):
+        host, remote = socket.socketpair()
+        with host, remote:
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            first_id, first_mailbox = bridge.submit(b'{}')
+            second_id, second_mailbox = bridge.submit(b'{}')
+            first_request = module.read_message(remote)
+            second_request = module.read_message(remote)
+            self.assertEqual(first_request[66:module.HEADER_BYTES], struct.pack('>Q', first_id))
+            self.assertEqual(second_request[66:module.HEADER_BYTES], struct.pack('>Q', second_id))
+            header = first_request[:66]
+
+            def reply(sequence, request_id, payload):
+                module.write_message(remote, header + struct.pack('>Q', sequence) +
+                                     struct.pack('>Q', request_id) + payload)
+
+            with mock.patch.object(module, 'MAX_QUEUED_REPLY_FRAMES', MAILBOX_CAPACITY):
+                reader = threading.Thread(target=bridge.read_responses, daemon=True)
+                reader.start()
+                try:
+                    for sequence in range(1, MAILBOX_CAPACITY + 2):
+                        reply(sequence, first_id, b'stalled')
+                    reply(MAILBOX_CAPACITY + 2, second_id, b'healthy')
+                    with second_mailbox.condition:
+                        ready = second_mailbox.condition.wait_for(
+                            lambda: bool(second_mailbox.frames),
+                            timeout=ROUTING_DEADLINE_SECONDS,
+                        )
+                    self.assertTrue(ready)
+                    self.assertEqual(second_mailbox.receive(), b'healthy')
+                    with self.assertRaises(module.ReplyMailboxOverflow):
+                        first_mailbox.receive()
+                finally:
+                    bridge.fail()
+                    remote.shutdown(socket.SHUT_RDWR)
+                    reader.join(1)
+                self.assertFalse(reader.is_alive())
 
     def test_incomplete_client_times_out_and_next_client_is_forwarded(self):
         host, remote = socket.socketpair()

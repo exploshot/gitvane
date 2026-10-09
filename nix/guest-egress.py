@@ -86,44 +86,45 @@ def is_stream_request(body):
     return isinstance(request, dict) and request.get("stream") is True
 
 
+class ReplyMailboxOverflow(ValueError):
+    pass
+
+
 class ReplyMailbox:
     def __init__(self):
         self.condition = threading.Condition()
         self.frames = deque()
-        self.failed = False
+        self.failure = None
 
     def deliver(self, frame):
-        deadline = time.monotonic() + HOST_TIMEOUT_SECONDS
         with self.condition:
-            while len(self.frames) >= MAX_QUEUED_REPLY_FRAMES and not self.failed:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    self.failed = True
-                    self.condition.notify_all()
-                    return
-                self.condition.wait(remaining)
-            if not self.failed:
-                self.frames.append(frame)
-                self.condition.notify()
+            if self.failure is not None:
+                return
+            if len(self.frames) >= MAX_QUEUED_REPLY_FRAMES:
+                self.frames.clear()
+                self.failure = ReplyMailboxOverflow("egress reply mailbox full")
+                self.condition.notify_all()
+                return
+            self.frames.append(frame)
+            self.condition.notify()
 
     def fail(self):
         with self.condition:
-            self.failed = True
+            if self.failure is None:
+                self.failure = ValueError("egress host unavailable")
             self.condition.notify_all()
 
     def receive(self):
         deadline = time.monotonic() + HOST_TIMEOUT_SECONDS
         with self.condition:
-            while not self.frames and not self.failed:
+            while not self.frames and self.failure is None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError("egress response deadline elapsed")
                 self.condition.wait(remaining)
             if self.frames:
-                frame = self.frames.popleft()
-                self.condition.notify()
-                return frame
-            raise ValueError("egress host unavailable")
+                return self.frames.popleft()
+            raise self.failure
 
 
 class EgressBridge:

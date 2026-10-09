@@ -966,6 +966,49 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('.sp-title h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
   })
 
+  it('NGG-1721 hides every stack when a previously selected stack loses the repository during reconciliation', async () => {
+    const first = linearStackFixture()
+    const second = linearStackFixture({
+      id: 'stack-second', displayName: 'Second stack',
+      nodes: [stackNode('feature/b', NODE_B_SHA)],
+      edges: [stackEdge('feature/b', 'main', TRUNK_SHA)],
+    })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([first, second]))
+    const { wrapper, store, toasts } = panel(liveTips([first, second]))
+    await flushPromises()
+
+    let finishReconciliation: (result: { status: 'error'; error: IpcError }) => void = () => {
+      throw new Error('Reconciliation did not start')
+    }
+    mockCommands.reconcileStack.mockImplementationOnce(() => new Promise((resolve) => {
+      finishReconciliation = resolve
+    }))
+    const reconciliation = store.reconcile(repoPath, first)
+    expect(store.stateFor(repoPath).reconciliationPending[first.id]).toBe(true)
+    await wrapper.get(`[data-stack-id="${second.id}"]`).trigger('click')
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).selectedStackId).toBe(second.id)
+    expect(wrapper.get('.sp-title h2').text()).toBe(second.displayName)
+    expect(wrapper.findAll('.sp-stack-card')).toHaveLength(2)
+
+    finishReconciliation({
+      status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
+    })
+    await reconciliation
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).reconciliationErrors[first.id]?.code).toBe('repository_path_unavailable')
+    expect(store.stateFor(repoPath).selectedStackId).toBe(second.id)
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
+    expect(wrapper.find('.sp-title').exists()).toBe(false)
+    expect(wrapper.find('.sp-lanes').exists()).toBe(false)
+    expect(wrapper.find('.sp-inspector').exists()).toBe(false)
+    expect(wrapper.get('.sp-list-head').text()).toContain(STACK_ROW_COPY.unavailable)
+    expect(toasts.items).toHaveLength(0)
+  })
+
   it('NGG-1721 keeps restore operations on one row with relative time and expandable branch names', async () => {
     const stack = diamondStackFixture()
     const names = Array.from({ length: RESTORE_TEST_BRANCH_COUNT }, (_, index) => `feature/${index}`)

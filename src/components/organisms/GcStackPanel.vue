@@ -61,7 +61,7 @@ const repositoryReady = computed(() => props.repoPath !== null && repository.rep
   && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.value.createError?.code ?? '')
   && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.value.loadError?.code ?? '')
   && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.value.renameError?.code ?? '')
-  && !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.value.reconciliationErrors[state.value.selectedStackId ?? '']?.code ?? ''))
+  && !Object.values(state.value.reconciliationErrors).some((error) => REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)))
 const repositoryUnavailableCopy = computed(() => {
   if (props.repoPath === null) return STACK_COPY.idle
   if (repository.repoPath === props.repoPath && repository.loadState === 'loading') return STACK_ROW_COPY.unavailable

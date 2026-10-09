@@ -176,6 +176,22 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertNotIn('systemd', source)
         self.assertNotIn('network', source)
 
+    def test_memory_controller_is_required_in_the_built_kernel(self):
+        source = DEFINITION.read_text()
+        configurations = re.findall(
+            r'structuredExtraConfig = with lib\.kernel; \{(.*?)\} // lib\.optionalAttrs',
+            source, re.DOTALL)
+        self.assertEqual(len(configurations), 1)
+        self.assertIn('MEMCG = yes;', configurations[0])
+        checks = re.findall(
+            r'for option in ([A-Z0-9_ ]+); do\n\s*grep -qx "CONFIG_\$option=y" '
+            r'\$\{kernel\.configfile\}', source)
+        self.assertEqual(len(checks), 1)
+        options = checks[0].split()
+        self.assertGreater(len(options), 0)
+        self.assertIn('MEMCG', options)
+        self.assertIn("printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control", source)
+
     def test_lint_commands_execute_from_the_built_rootfs(self):
         source = DEFINITION.read_text()
         smoke = LINT_SMOKE.read_text()

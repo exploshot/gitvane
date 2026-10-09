@@ -80,6 +80,7 @@ let
       VIRTIO_VSOCKETS = yes;
       CGROUPS = yes;
       CGROUP_PIDS = yes;
+      MEMCG = yes;
     } // lib.optionalAttrs (system == "x86_64-linux") {
       PVH = yes;
     };
@@ -153,7 +154,7 @@ pkgs.stdenvNoCC.mkDerivation {
     nativeBuildInputs = [ pkgs.e2fsprogs pkgs.fakeroot pkgs.gzip pkgs.libfaketime pkgs.proot pkgs.python3 ];
     buildPhase = ''
       export LC_ALL=C
-      for option in CGROUPS CGROUP_PIDS DEVTMPFS EXT4_FS FUSE_FS PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
+      for option in CGROUPS CGROUP_PIDS MEMCG DEVTMPFS EXT4_FS FUSE_FS PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
         grep -qx "CONFIG_$option=y" ${kernel.configfile}
       done
       ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_PVH=y" ${kernel.configfile}''}

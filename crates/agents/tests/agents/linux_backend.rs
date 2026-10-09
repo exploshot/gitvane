@@ -28,6 +28,8 @@ const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
 const HELD_SHARE_DIR: &str = "held-share";
 const SHARE_ARG: &str = ".";
+const CLOUD_CHILD_PROFILE: &[u8] = b"exec gitvane-cloud-hypervisor";
+const VIRTIO_CHILD_PROFILE: &[u8] = b"exec gitvane-virtiofsd";
 const MISSING_CHILD_PROFILE: &[u8] = b"exec gitvane-missing-child-profile-test";
 const FAKE_PROCESS: &str = r##"#!/bin/sh
 exec python3 - "$@" <<'PY'
@@ -78,20 +80,20 @@ PY
 struct FakeHost {
     calls: Mutex<Vec<&'static str>>,
     fails_at: Option<&'static str>,
-    missing_child_profile: bool,
+    missing_child_profile: Option<&'static [u8]>,
 }
 
 impl FakeHost {
     fn new() -> Self {
-        Self { calls: Mutex::new(Vec::new()), fails_at: None, missing_child_profile: false }
+        Self { calls: Mutex::new(Vec::new()), fails_at: None, missing_child_profile: None }
     }
 
     fn failing(stage: &'static str) -> Self {
-        Self { calls: Mutex::new(Vec::new()), fails_at: Some(stage), missing_child_profile: false }
+        Self { calls: Mutex::new(Vec::new()), fails_at: Some(stage), missing_child_profile: None }
     }
 
-    fn missing_child_profile() -> Self {
-        Self { calls: Mutex::new(Vec::new()), fails_at: None, missing_child_profile: true }
+    fn missing_child_profile(profile: &'static [u8]) -> Self {
+        Self { calls: Mutex::new(Vec::new()), fails_at: None, missing_child_profile: Some(profile) }
     }
 }
 
@@ -129,11 +131,11 @@ impl LinuxHost for FakeHost {
     fn enter_user_namespace(&self) -> bool {
         false
     }
-    fn require_apparmor_profiles(&self) -> Result<bool> {
-        Ok(self.missing_child_profile)
+    fn require_apparmor_profile(&self, profile: &'static [u8]) -> Result<bool> {
+        Ok(self.missing_child_profile == Some(profile))
     }
     fn child_profile(&self, profile: &'static [u8]) -> &'static [u8] {
-        if self.missing_child_profile { MISSING_CHILD_PROFILE } else { profile }
+        if self.missing_child_profile == Some(profile) { MISSING_CHILD_PROFILE } else { profile }
     }
 }
 
@@ -299,7 +301,7 @@ fn missing_required_child_profile_refuses_and_cleans_runtime() {
     let fixture = fixture();
     let plan = fixture.plan();
     let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::missing_child_profile();
+    let host = FakeHost::missing_child_profile(VIRTIO_CHILD_PROFILE);
     let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
         .err()
         .expect("missing profile refusal");
@@ -315,6 +317,28 @@ fn missing_required_child_profile_refuses_and_cleans_runtime() {
     assert_eq!(calls.as_slice(), &["arch", "kvm", "userns"]);
     assert!(!fixture.runtime.join(SESSION_ID).exists());
     assert!(!fixture.root.path().join("virtiofsd.pid").exists());
+    assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
+}
+
+#[test]
+fn missing_vm_child_profile_reaps_virtiofsd_and_cleans_runtime() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::missing_child_profile(CLOUD_CHILD_PROFILE);
+    let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .err()
+        .expect("missing VM profile refusal");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        }
+    ));
+    let virtio_pid = pid(fixture.root.path(), "virtiofsd");
+    assert!(gone(virtio_pid));
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
     assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
 }
 

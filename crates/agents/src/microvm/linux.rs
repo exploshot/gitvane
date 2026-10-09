@@ -178,7 +178,7 @@ pub trait LinuxHost: Send + Sync {
     fn check_kvm(&self) -> Result<()>;
     fn check_user_namespace(&self) -> Result<()>;
     fn enter_user_namespace(&self) -> bool;
-    fn require_apparmor_profiles(&self) -> Result<bool>;
+    fn require_apparmor_profile(&self, profile: &'static [u8]) -> Result<bool>;
     fn child_profile(&self, profile: &'static [u8]) -> &'static [u8] {
         profile
     }
@@ -220,7 +220,7 @@ impl LinuxHost for RealLinuxHost {
         true
     }
 
-    fn require_apparmor_profiles(&self) -> Result<bool> {
+    fn require_apparmor_profile(&self, _profile: &'static [u8]) -> Result<bool> {
         match std::fs::read_to_string(APPARMOR_ENABLED) {
             Ok(value) => Ok(value.starts_with('Y')),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -252,7 +252,8 @@ impl LinuxBackend {
         host.check_architecture(plan)?;
         host.check_kvm()?;
         host.check_user_namespace()?;
-        let profiles_required = host.require_apparmor_profiles()?;
+        let virtio_profile_required = host.require_apparmor_profile(APPARMOR_VIRTIO)?;
+        let vm_profile_required = host.require_apparmor_profile(APPARMOR_CLOUD)?;
         let session_id = plan.session_id().clone();
         let directory = private_runtime_dir(runtime_dir, &session_id)?;
         let mut driver = LinuxDriver {
@@ -261,7 +262,8 @@ impl LinuxBackend {
             directory,
             state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
         };
-        let result = driver.launch(plan, sidecars, host, profiles_required);
+        let result =
+            driver.launch(plan, sidecars, host, virtio_profile_required, vm_profile_required);
         if let Err(error) = result {
             match driver.cleanup(Duration::ZERO, false) {
                 Ok(_) => return Err(error),
@@ -371,7 +373,8 @@ impl LinuxDriver {
         plan: &DevicePlan,
         sidecars: &LinuxSidecars,
         host: &dyn LinuxHost,
-        profiles_required: bool,
+        virtio_profile_required: bool,
+        vm_profile_required: bool,
     ) -> Result<()> {
         let share = plan.share_file();
         let mut virtio = verified_command(&sidecars.virtiofsd);
@@ -394,10 +397,10 @@ impl LinuxDriver {
             &[&sidecars.virtiofsd],
             host.enter_user_namespace(),
             Some(share),
-            profiles_required.then(|| host.child_profile(APPARMOR_VIRTIO)),
+            virtio_profile_required.then(|| host.child_profile(APPARMOR_VIRTIO)),
         );
         let child = virtio.spawn().map_err(|_| {
-            if profiles_required {
+            if virtio_profile_required {
                 refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
             } else {
                 failed(MicroVmStage::Mount, &self.session_id)
@@ -405,7 +408,7 @@ impl LinuxDriver {
         })?;
         let virtio_pid = child.id();
         self.lock()?.virtiofsd = Some(child);
-        if profiles_required {
+        if virtio_profile_required {
             verify_child_profile(virtio_pid, APPARMOR_VIRTIO_CURRENT)?;
         }
         self.await_socket(&self.paths.virtiofs, false)?;
@@ -419,10 +422,10 @@ impl LinuxDriver {
             &[&sidecars.cloud, kernel, base, scratch],
             false,
             None,
-            profiles_required.then(|| host.child_profile(APPARMOR_CLOUD)),
+            vm_profile_required.then(|| host.child_profile(APPARMOR_CLOUD)),
         );
         let child = vm.spawn().map_err(|_| {
-            if profiles_required {
+            if vm_profile_required {
                 refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
             } else {
                 failed(MicroVmStage::Boot, &self.session_id)
@@ -430,7 +433,7 @@ impl LinuxDriver {
         })?;
         let vm_pid = child.id();
         self.lock()?.vm = Some(child);
-        if profiles_required {
+        if vm_profile_required {
             verify_child_profile(vm_pid, APPARMOR_CLOUD_CURRENT)?;
         }
         let mut state = self.lock()?;

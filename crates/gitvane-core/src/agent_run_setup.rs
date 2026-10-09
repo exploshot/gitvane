@@ -113,6 +113,13 @@ pub fn discover_packaged_resource_directory(
     )
 }
 
+pub fn packaged_gui_resource_directory(gui_resources: Option<&Path>) -> Result<Option<PathBuf>> {
+    match gui_resources.filter(|path| path.is_absolute()) {
+        Some(directory) if guest_image_installed(directory)? => Ok(Some(directory.to_path_buf())),
+        _ => Ok(None),
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn first_installed(candidates: impl IntoIterator<Item = PathBuf>) -> Result<Option<PathBuf>> {
     for directory in candidates {

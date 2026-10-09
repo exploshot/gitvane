@@ -16,7 +16,7 @@ fn tauri_bundle_declares_structural_helper_sidecar() {
 }
 
 #[test]
-fn linux_gui_startup_and_packaged_probe_share_resource_resolution() {
+fn linux_gui_startup_uses_only_its_tauri_resource_directory() {
     let source = include_str!("../src/main.rs");
     let startup = source
         .split_once("let tauri_resource_dir =")
@@ -25,8 +25,9 @@ fn linux_gui_startup_and_packaged_probe_share_resource_resolution() {
         .split_once("let preview_launcher")
         .expect("preview resource setup")
         .0;
-    assert!(startup.contains("discover_packaged_resource_directory("));
+    assert!(startup.contains("packaged_gui_resource_directory("));
     assert!(startup.contains("tauri_resource_dir.as_deref()"));
+    assert!(!startup.contains("discover_packaged_resource_directory("));
     assert!(source.contains("run_packaged_linux_probe()"));
 }
 

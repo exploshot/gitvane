@@ -3,7 +3,7 @@ use agents::{AccountPool, LeaseService, ModelAccount, SystemAccountPoolClock, Sy
 use gitvane_core::agent_run_setup::{
     RunServiceIntegrations, guest_image_installed, initialize_run_services,
     locate_installed_bundle, locate_installed_worker_backend, packaged_cli_resource_directory,
-    submit_agent_run,
+    packaged_gui_resource_directory, submit_agent_run,
 };
 use shared_errors::{
     AgentRunError, ConflictAgentRefusal, Error, GuestImageProbeFailure, MicroVmRefusal,
@@ -126,6 +126,38 @@ fn standalone_cli_finds_running_gui_appimage_resources_without_appdir() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn gui_resources_do_not_fall_back_to_another_linux_installation() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let executable = directory.path().join("other/usr/bin/ngg");
+    let other_resources = directory.path().join("other/usr/lib/GitVane");
+    std::fs::create_dir_all(executable.parent().expect("other bin directory"))
+        .expect("other bin directory");
+    std::fs::create_dir_all(other_resources.join("guest-image")).expect("other guest directory");
+    std::fs::write(other_resources.join("guest-image/manifest.json"), b"fixture")
+        .expect("other guest manifest");
+    let missing_resources = directory.path().join("current/usr/lib/GitVane");
+    let discovered =
+        packaged_cli_resource_directory(&executable, None, None, None, Some(&missing_resources))
+            .expect("CLI resource discovery")
+            .expect("other installation discovered");
+    assert_eq!(discovered.canonicalize().expect("installed resources"), other_resources);
+    assert_eq!(
+        packaged_gui_resource_directory(Some(&missing_resources)).expect("GUI resources missing"),
+        None
+    );
+    assert_eq!(packaged_gui_resource_directory(None).expect("GUI resources unavailable"), None);
+    std::fs::create_dir_all(missing_resources.join("guest-image"))
+        .expect("current guest directory");
+    std::fs::write(missing_resources.join("guest-image/manifest.json"), b"fixture")
+        .expect("current guest manifest");
+    assert_eq!(
+        packaged_gui_resource_directory(Some(&missing_resources)).expect("GUI resources present"),
+        Some(missing_resources)
+    );
+}
+
 #[test]
 fn absent_guest_image_selects_no_bundle() {
     let directory = tempfile::tempdir().expect("temporary directory");
@@ -179,6 +211,7 @@ fn unreadable_guest_image_probe_reports_typed_refusal() {
     std::fs::write(resources.join("guest-image"), b"not a directory").expect("guest file");
     assert!(artifact_refused(&guest_image_installed(&resources)));
     assert!(artifact_refused(&locate_installed_bundle(&resources, directory.path())));
+    assert!(artifact_refused(&packaged_gui_resource_directory(Some(&resources))));
     assert!(artifact_refused(&packaged_cli_resource_directory(
         &executable,
         None,

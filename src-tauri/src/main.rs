@@ -452,16 +452,15 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         }
     };
     #[cfg(target_os = "linux")]
-    let agent_resource_dir =
-        match gitvane_core::agent_run_setup::discover_packaged_resource_directory(
-            tauri_resource_dir.as_deref(),
-        ) {
-            Ok(directory) => directory,
-            Err(error) => {
-                eprintln!("agent run isolation unavailable: {error}");
-                None
-            }
-        };
+    let agent_resource_dir = match gitvane_core::agent_run_setup::packaged_gui_resource_directory(
+        tauri_resource_dir.as_deref(),
+    ) {
+        Ok(directory) => directory,
+        Err(error) => {
+            eprintln!("agent run isolation unavailable: {error}");
+            None
+        }
+    };
     #[cfg(not(target_os = "linux"))]
     let agent_resource_dir = tauri_resource_dir;
     let preview_launcher: Arc<dyn workspace_runtime::preview::PreviewGuestLauncher> =

@@ -8,6 +8,7 @@ import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
 import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
+import type { RepositoryLoadResult } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
 import { linearStackFixture } from '@/tests/support/stackFixtures'
 import { control, internals } from '../../../qa/ipc-mock'
@@ -69,6 +70,54 @@ function watchFor(tabId: string): WatchInstance {
 }
 
 describe('automatic repository refresh', () => {
+  it('does not duplicate the startup change-token read while the repository load is pending', async () => {
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.registerTab('opening-tab')
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    vi.spyOn(store, 'pendingRepositoryLoad').mockReturnValue(new Promise<RepositoryLoadResult>(() => undefined))
+    const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
+    wrapper = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }), { global: { plugins: [pinia] } })
+
+    await flushPromises()
+
+    expect(getToken).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('settles a cloned repository refresh after its pending load while another tab is open', async () => {
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.registerTab('existing-tab')
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
+    wrapper = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }), { global: { plugins: [pinia] } })
+    await flushPromises()
+    getToken.mockClear()
+    refresh.mockClear()
+
+    let settleLoad!: (value: RepositoryLoadResult) => void
+    const pendingLoad = new Promise<RepositoryLoadResult>(resolve => { settleLoad = resolve })
+    vi.spyOn(store, 'pendingRepositoryLoad').mockImplementation(tabId => tabId === 'cloned-tab' ? pendingLoad : null)
+    store.registerTab('cloned-tab')
+    store.activateTab('cloned-tab')
+    store.$patch({ repoPath: '/clone', loadState: 'loading', refreshState: 'idle' })
+    await nextTick()
+    store.$patch({ loadState: 'ready', loadChangeToken: TOKEN_A })
+    await flushPromises()
+
+    expect(getToken).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(store.refreshState).toBe('idle')
+
+    settleLoad({ status: 'ready' })
+    await flushPromises()
+
+    expect(getToken).toHaveBeenCalledWith('/clone')
+    expect(refresh).not.toHaveBeenCalled()
+    expect(store.refreshState).toBe('ready')
+  })
+
   it('reloads the stack list and reconciliation after a repository watch invalidation', async () => {
     const stack = linearStackFixture()
     listStacks.mockResolvedValue({ status: 'ok', data: [stack] })

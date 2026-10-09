@@ -709,7 +709,7 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
     match command {
         ProviderIssueCommand::List { connection_id, repository, cursor, state, token_env } => {
             let session = provider_session(Arc::clone(&store), &connection_id, token_env).await?;
-            let mapped = session.map(&repository).await?;
+            let mapped = session.map_linked(&repository).await?.repository;
             provider_list_with(mapped, cursor, state.into(), |repository, cursor, state| {
                 provider_commands::list_provider_issues_impl(&session, repository, cursor, state)
             })
@@ -717,7 +717,7 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
         }
         ProviderIssueCommand::Show { connection_id, repository, number, token_env } => {
             let session = provider_session(Arc::clone(&store), &connection_id, token_env).await?;
-            let mapped = session.map(&repository).await?;
+            let mapped = session.map_linked(&repository).await?.repository;
             let result = session.issue(mapped, number).await?;
             Output::new(
                 "issue.provider.show",
@@ -727,7 +727,7 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
         }
         ProviderIssueCommand::Browse { connection_id, repository, number, token_env } => {
             let session = provider_session(store, &connection_id, token_env).await?;
-            let mapped = session.map(&repository).await?;
+            let mapped = session.map_linked(&repository).await?.repository;
             provider_browse_with(&session, mapped, number, open_issue_url).await
         }
     }

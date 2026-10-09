@@ -24,6 +24,9 @@ const GRANT: &str = "coordinator-fixture-grant";
 const HOST_GRANT: &str = "coordinator-fixture-host-grant";
 const CATALOG_HELD: &str = "catalog-held";
 const SUB_FLOOR_GRANT: &str = "short-grant";
+const OWNER_BEFORE_TUNNEL_MODE: &str = "ownerbeforetunnel";
+const OWNER_BEFORE_TUNNEL_MARKER: &str = "owner-before-tunnel";
+const AUTH_FAIL_OWNER_BEFORE_TUNNEL_MODE: &str = "authfail-ownerbeforetunnel";
 fn grant() -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(GRANT.to_owned())
 }
@@ -206,7 +209,7 @@ fn serve() {
     let mode = fs::read_to_string(root.join("test-mode")).unwrap();
     assert_eq!(fs::read_dir(&runtime).unwrap().count(), 2);
     let mut token: [u8; 32] = fs::read(runtime.join("token")).unwrap().try_into().unwrap();
-    if mode == "authfail" {
+    if mode == "authfail" || mode == AUTH_FAIL_OWNER_BEFORE_TUNNEL_MODE {
         token[0] ^= 1;
     }
     let stop = Cancellation::default();
@@ -220,9 +223,17 @@ fn serve() {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async{
         let socket=runtime.join("gitvane.sock");let listener=tokio::net::UnixListener::bind(&socket).unwrap();fs::set_permissions(&socket,fs::Permissions::from_mode(0o600)).unwrap();fs::write(root.join("serving"),b"serving").unwrap();
         let version=if mode=="versionbad"{"wrong"}else{env!("CARGO_PKG_VERSION")};
+        let owner_before_tunnel =
+            mode == OWNER_BEFORE_TUNNEL_MODE || mode == AUTH_FAIL_OWNER_BEFORE_TUNNEL_MODE;
         let server=RemoteServer::new(Handler{root:root.clone(),mode},AuthSecret::from_bytes(token),RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),ProtocolText::try_from(version.to_owned()).unwrap(),TransportLimits::default()).unwrap();
         tokio::select!{_ = stop.cancelled()=>(),accepted=listener.accept()=>{let(stream,_)=accepted.unwrap();let _result=server.serve_private_stream(stream).await;}}
-        stop.cancelled().await;drop(listener);fs::remove_file(socket).unwrap();
+        stop.cancelled().await;
+        if owner_before_tunnel {
+            let local = PathBuf::from(fs::read_to_string(root.join("local-socket")).unwrap());
+            assert!(local.exists());
+            fs::write(root.join(OWNER_BEFORE_TUNNEL_MARKER), b"observed").unwrap();
+        }
+        drop(listener);fs::remove_file(socket).unwrap();
     });
     reader.join().unwrap();
     for name in ["token", "config.json"] {
@@ -284,6 +295,38 @@ async fn complete_shutdown_joins_remote_cleanup_before_releasing_the_owner() {
     owned.shutdown_complete().await.unwrap();
     assert!(fixture.root.path().join("stopped").exists());
     assert!(!fixture.runtime().exists());
+    assert!(!local.parent().unwrap().exists());
+}
+
+#[tokio::test]
+async fn remote_owner_exits_before_its_forwarding_tunnel_is_removed() {
+    let fixture = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(fixture.root.path().join("test-mode"), OWNER_BEFORE_TUNNEL_MODE).unwrap();
+    let owned =
+        connect_owned_remote::<Operation, u32>(config(&fixture), fixture.config.intent.clone())
+            .await
+            .unwrap();
+    let local =
+        PathBuf::from(fs::read_to_string(fixture.root.path().join("local-socket")).unwrap());
+    assert!(local.exists());
+    owned.shutdown_complete().await.unwrap();
+    assert!(fixture.root.path().join(OWNER_BEFORE_TUNNEL_MARKER).exists());
+    assert!(!fixture.runtime().exists());
+    assert!(!local.parent().unwrap().exists());
+}
+
+#[tokio::test]
+async fn failed_authentication_stops_owner_before_removing_its_tunnel() {
+    let fixture = bootstrap::Fixture::new("normal", HELPER);
+    fs::write(fixture.root.path().join("test-mode"), AUTH_FAIL_OWNER_BEFORE_TUNNEL_MODE).unwrap();
+    let result =
+        connect_owned_remote::<Operation, u32>(config(&fixture), fixture.config.intent.clone())
+            .await;
+    assert!(matches!(result, Err(shared_errors::RemoteConnectError::Protocol(_))));
+    fixture.marker(OWNER_BEFORE_TUNNEL_MARKER).await;
+    assert!(!fixture.runtime().exists());
+    let local =
+        PathBuf::from(fs::read_to_string(fixture.root.path().join("local-socket")).unwrap());
     assert!(!local.parent().unwrap().exists());
 }
 #[tokio::test]

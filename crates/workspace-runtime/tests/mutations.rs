@@ -113,11 +113,13 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
             scope,
             &scheduler,
             admission,
-            operation,
-            None,
             gate,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            None,
+            workspace_runtime::mutations::AdmittedMutationRequest {
+                operation,
+                job: None,
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                submodule_source: None,
+            },
             move || {
                 let call = checkpoint_calls.fetch_add(1, Ordering::SeqCst) + 1;
                 if call >= SUBTREE_REVOKE_CHECKPOINT {

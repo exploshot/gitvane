@@ -646,14 +646,16 @@ async fn dispatch(
         } => {
             diff::run(
                 target,
-                staged,
-                commit,
-                range,
-                stat,
-                name_only,
-                include_untracked,
-                paths,
-                literal_first_path,
+                diff::DiffOptions {
+                    staged,
+                    commit,
+                    range,
+                    stat,
+                    name_only,
+                    include_untracked,
+                    paths,
+                    literal_first_path,
+                },
             )
             .await
         }

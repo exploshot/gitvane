@@ -92,11 +92,10 @@ impl TryFrom<&Stat> for SnapshotMetadata {
 }
 
 #[cfg(unix)]
-#[cfg_attr(
-    target_os = "linux",
-    expect(clippy::useless_conversion, reason = "dev_t is u64 on Linux, i32 on macOS")
-)]
 fn stat_identity(metadata: &Stat) -> io::Result<(u64, u64)> {
+    #[cfg(target_os = "linux")]
+    let device = metadata.st_dev;
+    #[cfg(not(target_os = "linux"))]
     let device = u64::try_from(metadata.st_dev).map_err(|_| io::ErrorKind::InvalidData)?;
     Ok((device, metadata.st_ino))
 }

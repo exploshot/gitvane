@@ -2,7 +2,9 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const commands = vi.hoisted(() => ({ checkStartPullRequest: vi.fn(), startPullRequestInBrowser: vi.fn(), inspectContextTarget: vi.fn() }))
+const commands = vi.hoisted(() => ({
+  checkStartPullRequest: vi.fn(), startPullRequestInBrowser: vi.fn(), inspectContextTarget: vi.fn(), getRebaseAvailability: vi.fn(),
+}))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
@@ -15,6 +17,7 @@ import { GRAPH_COLUMN_DEFAULTS, GRAPH_WORKSPACE_COPY } from '@/constants/graphWo
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
 import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
+import { COMMIT_ROW_KEYS } from '@/constants/commitGraphRow'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ACTION_IDS, EMITTED_COMMIT_ACTIONS } from '@/constants/commitActions'
@@ -27,6 +30,8 @@ const CHANGE_COUNT = 3
 const ELAPSED_HOURS = 1
 const REPOSITORY_KEY = '/tmp/next-git-gui'
 const CONTEXT_KEY = 'context-key'
+const HEAD_SHA = 'f'.repeat(40)
+const MERGE_SHA = 'e'.repeat(40)
 const EXPECTED_DISABLED_IDS = ['pull-request']
 
 beforeEach(() => {
@@ -37,6 +42,7 @@ beforeEach(() => {
     rewriteReachable: true, interactiveRebaseRange: true, replayBlocked: false,
     hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
   } })
+  commands.getRebaseAvailability.mockReset().mockResolvedValue({ status: 'ok', data: { kind: 'available' } })
 })
 
 function mountRow(refs = [] as ReturnType<typeof makeBranch>[], selected = false) {
@@ -128,10 +134,50 @@ describe('GcCommitGraphRow', () => {
     const wrapper = mountRow([], true)
     const button = wrapper.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`)
     expect(button.attributes('aria-current')).toBe('true')
-    expect(button.attributes('aria-label')).toBe(childCommit.summary)
+    expect(button.attributes('aria-label')).toContain(childCommit.summary)
+    expect(button.attributes('aria-pressed')).toBe('true')
     expect(button.attributes('title')).toBeUndefined()
     await wrapper.setProps({ selected: false })
     expect(button.attributes('aria-current')).toBeUndefined()
+    expect(button.attributes('aria-pressed')).toBe('false')
+  })
+
+  it('marks range membership separately from the active commit', () => {
+    const wrapper = mount(GcCommitGraphRow, {
+      props: { commit: childCommit, refs: [], selected: true, current: false, rangeMember: true, now: FIXTURE_NOW_MS },
+    })
+    const button = wrapper.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`)
+    expect(button.attributes('aria-pressed')).toBe('true')
+    expect(button.attributes('aria-current')).toBeUndefined()
+    expect(wrapper.get('[data-commit-row]').attributes('data-range-member')).toBe('true')
+  })
+
+  it('names the commit button with subject, refs, author, date and short sha', () => {
+    const branch = makeBranch('feature/a11y', childCommit.sha, 'localBranch')
+    const wrapper = mountRow([branch])
+    const name = wrapper.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`).attributes('aria-label') ?? ''
+    expect(name).toContain(childCommit.summary)
+    expect(name).toContain('feature/a11y')
+    expect(name).toContain(childCommit.author.name)
+    expect(name).toContain(childCommit.sha.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH))
+  })
+
+  it('keeps the ref trigger out of the tab order and reaches it with arrow keys', async () => {
+    const branch = makeBranch('feature/a11y', childCommit.sha, 'localBranch')
+    const wrapper = mount(GcCommitGraphRow, {
+      props: { commit: childCommit, refs: [branch], selected: false, now: FIXTURE_NOW_MS },
+      attrs: { tabindex: 0 },
+      attachTo: document.body,
+    })
+    const trigger = wrapper.get('[data-ref-menu-trigger]')
+    const select = wrapper.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`)
+    expect(select.attributes('tabindex')).toBe('0')
+    expect(trigger.attributes('tabindex')).toBe('-1')
+    await select.trigger('keydown', { key: COMMIT_ROW_KEYS.focusRefs })
+    expect(document.activeElement).toBe(trigger.element)
+    await trigger.trigger('keydown', { key: COMMIT_ROW_KEYS.focusCommit })
+    expect(document.activeElement).toBe(select.element)
+    wrapper.unmount()
   })
 
   it('keeps a detached worktree marker separate from unrelated refs', () => {
@@ -351,8 +397,50 @@ describe('GcCommitGraphRow context menu', () => {
     expect(wrapper.get('[data-ui="start-pr.error"]').text()).toBe('Default branch disappeared')
   })
 
+  async function openedHeadRow(overrides: Record<string, unknown> = {}) {
+    const repository = useRepositoryStore()
+    repository.repoPath = REPOSITORY_KEY
+    repository.branches = [{ ...makeBranch('main', HEAD_SHA), isHead: true }]
+    const wrapper = mountCommitRow(overrides)
+    await wrapper.trigger('contextmenu', { clientX: 20, clientY: 20 })
+    await flushPromises()
+    return wrapper
+  }
+
+  it('offers interactive rebase when the backend reports the range as available', async () => {
+    const wrapper = await openedHeadRow()
+    expect(commands.getRebaseAvailability).toHaveBeenCalledWith(REPOSITORY_KEY, childCommit.sha, HEAD_SHA)
+    expect(commandIds(commitMenuActions(wrapper))).toContain(COMMIT_ACTION_IDS.rebaseInteractive)
+  })
+
+  it('disables interactive rebase below a merge commit and names the merge', async () => {
+    commands.getRebaseAvailability.mockResolvedValue({
+      status: 'ok', data: { kind: 'blockedByMergeCommit', mergeOid: MERGE_SHA },
+    })
+    const actions = commitMenuActions(await openedHeadRow())
+    expect(commandIds(actions)).not.toContain(COMMIT_ACTION_IDS.rebaseInteractive)
+    expect(disabledIds(actions)).toContain(COMMIT_ACTION_IDS.rebaseInteractive)
+    expect(disabledReason(actions, COMMIT_ACTION_IDS.rebaseInteractive)).toBe(
+      CONTEXT_MENU_COPY.unavailable.rebaseRangeContainsMerge(MERGE_SHA.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH)),
+    )
+  })
+
+  it('keeps interactive rebase disabled with the backend message when the check fails', async () => {
+    commands.getRebaseAvailability.mockResolvedValue({
+      status: 'error', error: { code: 'revision_not_found', message: 'revision not found' },
+    })
+    const actions = commitMenuActions(await openedHeadRow())
+    expect(disabledReason(actions, COMMIT_ACTION_IDS.rebaseInteractive)).toBe('revision not found')
+  })
+
+  it('keeps interactive rebase disabled while the check is pending', async () => {
+    commands.getRebaseAvailability.mockReturnValue(new Promise(() => {}))
+    const actions = commitMenuActions(await openedHeadRow())
+    expect(disabledReason(actions, COMMIT_ACTION_IDS.rebaseInteractive)).toBe(CONTEXT_MENU_COPY.unavailable.rebaseChecking)
+  })
+
   it('enables every backend-backed entry and leaves only the unimplemented ones disabled', async () => {
-    const wrapper = await inspectedRow({ refs: [makeBranch('main', childCommit.sha)] })
+    const wrapper = await openedHeadRow({ refs: [makeBranch('main', childCommit.sha)] })
     const actions = commitMenuActions(wrapper)
     const enabled = commandIds(actions)
     const disabled = disabledIds(actions)
@@ -391,8 +479,7 @@ describe('GcCommitGraphRow context menu', () => {
       hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
     } })
     const actions = commitMenuActions(await inspectedRow())
-    for (const id of [COMMIT_ACTION_IDS.editMessage, COMMIT_ACTION_IDS.drop,
-      COMMIT_ACTION_IDS.moveDown, COMMIT_ACTION_IDS.rebaseInteractive]) {
+    for (const id of [COMMIT_ACTION_IDS.editMessage, COMMIT_ACTION_IDS.drop, COMMIT_ACTION_IDS.moveDown]) {
       expect(disabledReason(actions, id)).toBe(CONTEXT_MENU_COPY.unavailable.rewriteOutsideHead)
     }
     expect(commands.inspectContextTarget).toHaveBeenCalledWith(REPOSITORY_KEY, childCommit.sha, null)
@@ -415,33 +502,6 @@ describe('GcCommitGraphRow context menu', () => {
     expect(disabledReason(actions, COMMIT_ACTION_IDS.moveDown)).toBe(CONTEXT_MENU_COPY.unavailable.moveWithoutOlderNeighbor)
     expect(commandIds(actions)).toContain(COMMIT_ACTION_IDS.editMessage)
   })
-
-  it('uses an independent nonempty range and replay blocker gate for interactive rebase', async () => {
-    commands.inspectContextTarget.mockResolvedValueOnce({ status: 'ok', data: {
-      rewriteReachable: true, interactiveRebaseRange: false, replayBlocked: false,
-      hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
-    } })
-    const headActions = commitMenuActions(await inspectedRow())
-    expect(disabledReason(headActions, COMMIT_ACTION_IDS.rebaseInteractive))
-      .toBe(CONTEXT_MENU_COPY.unavailable.interactiveRebaseEmptyRange)
-    expect(commandIds(headActions)).toContain(COMMIT_ACTION_IDS.editMessage)
-
-    commands.inspectContextTarget.mockResolvedValueOnce({ status: 'ok', data: {
-      rewriteReachable: true, interactiveRebaseRange: true, replayBlocked: false,
-      hasParent: false, hasOlderNeighbor: false, branchMerged: null, branchCheckedOut: null,
-    } })
-    const rootActions = commitMenuActions(await inspectedRow({ commit: rootCommit }))
-    expect(commandIds(rootActions)).toContain(COMMIT_ACTION_IDS.rebaseInteractive)
-
-    commands.inspectContextTarget.mockResolvedValueOnce({ status: 'ok', data: {
-      rewriteReachable: true, interactiveRebaseRange: true, replayBlocked: true,
-      hasParent: true, hasOlderNeighbor: true, branchMerged: null, branchCheckedOut: null,
-    } })
-    const mergeActions = commitMenuActions(await inspectedRow())
-    expect(disabledReason(mergeActions, COMMIT_ACTION_IDS.rebaseInteractive))
-      .toBe(CONTEXT_MENU_COPY.unavailable.interactiveRebaseMerge)
-  })
-
 
   it('disables revert on a root commit and renders no clickable control for it', () => {
     const wrapper = mountCommitRow({ commit: rootCommit })

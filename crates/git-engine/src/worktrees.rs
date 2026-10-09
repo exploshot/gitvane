@@ -706,11 +706,8 @@ pub fn add_worktree_at_revision_with_placement(
                 && let Some(tracking) = unique_tracking_branch(&repo, start_point)?
             {
                 return add_worktree_from_tracking_branch(
-                    repo_path,
                     &repo,
-                    name,
-                    worktree_path,
-                    start_point,
+                    TrackingWorktree { repo_path, name, worktree_path, branch_name: start_point },
                     tracking,
                     placement,
                     environment,
@@ -795,17 +792,21 @@ fn checkout_default_remote(repo: &Repository) -> Result<Option<String>, Error> {
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
+struct TrackingWorktree<'a> {
+    repo_path: &'a str,
+    name: &'a str,
+    worktree_path: &'a str,
+    branch_name: &'a str,
+}
+
 fn add_worktree_from_tracking_branch(
-    repo_path: &str,
     repo: &Repository,
-    name: &str,
-    worktree_path: &str,
-    branch_name: &str,
+    worktree: TrackingWorktree<'_>,
     (tracking, upstream): (Branch<'_>, String),
     placement: WorktreePlacement,
     environment: GitEnvironmentPolicy,
 ) -> Result<WorktreeState, Error> {
+    let TrackingWorktree { repo_path, name, worktree_path, branch_name } = worktree;
     validate_worktree_name(name)?;
     validate_branch_name(branch_name)?;
     resolve_add_worktree_path(repo, worktree_path, AddPlacement::Public(placement))?;
@@ -3279,6 +3280,7 @@ fn unavailable_status() -> shared_types::RepositoryStatus {
         head: None,
         head_sha: None,
         detached: false,
+        merge_state: None,
         entries: Vec::new(),
     }
 }

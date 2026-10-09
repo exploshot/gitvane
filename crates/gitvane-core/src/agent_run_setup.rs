@@ -164,7 +164,11 @@ pub fn packaged_cli_resource_directory(
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "run setup receives independent host services")]
+pub struct RunServiceIntegrations {
+    pub mcp_host: Arc<dyn RunMcpHost>,
+    pub bus: Option<BusService>,
+}
+
 pub fn initialize_run_services(
     store: Arc<SqlStore>,
     app_data_dir: &Path,
@@ -172,9 +176,9 @@ pub fn initialize_run_services(
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     leases: Arc<LeaseService>,
-    mcp_host: Arc<dyn RunMcpHost>,
-    bus: Option<BusService>,
+    integrations: RunServiceIntegrations,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
+    let RunServiceIntegrations { mcp_host, bus } = integrations;
     let (registry, pool, dispatcher) = initialize_model_pool(&store, app_data_dir)?;
     let launch = RunLaunchConfig::from_host_environment();
     let mut services = if registry.accounts().is_empty() {

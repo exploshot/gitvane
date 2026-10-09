@@ -1,11 +1,13 @@
 use super::{render_table, sanitize};
 use shared_types::{
-    RebaseAction, RebaseExecution, RebasePlan, RebaseRecovery, RebaseRecoveryEntry,
-    RebaseRecoveryListing, RebaseRecoveryPhase, RebaseStep,
+    RebaseAction, RebaseAvailability, RebaseExecution, RebasePlan, RebaseRecovery,
+    RebaseRecoveryEntry, RebaseRecoveryListing, RebaseRecoveryPhase, RebaseStep,
 };
 
 const PLAN_TITLE: &str = "Rebase plan";
 const PLAN_HEADERS: [&str; 3] = ["ACTION", "COMMIT", "MESSAGE"];
+const AVAILABLE_TEXT: &str = "Interactive rebase is available\n";
+const BLOCKED_TEXT: &str = "Interactive rebase is unavailable: the range contains merge commit";
 const NONE_TEXT: &str = "(none)";
 const PAUSED: &str = "Paused";
 const APPLIED: &str = "Applied";
@@ -15,6 +17,15 @@ const RECOVERIES_EMPTY: &str = "Rebase recoveries\nNo recoverable rebase state.\
 const UNAVAILABLE: &str = "unavailable";
 const YES: &str = "yes";
 const NO: &str = "no";
+
+pub fn availability(availability: &RebaseAvailability) -> String {
+    match availability {
+        RebaseAvailability::Available => AVAILABLE_TEXT.to_owned(),
+        RebaseAvailability::BlockedByMergeCommit { merge_oid } => {
+            format!("{BLOCKED_TEXT} {}\n", sanitize(merge_oid))
+        }
+    }
+}
 
 pub fn plan(plan: &RebasePlan) -> String {
     let rows = plan.steps.iter().map(step_row).collect();

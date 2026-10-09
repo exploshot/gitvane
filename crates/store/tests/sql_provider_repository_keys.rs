@@ -236,3 +236,80 @@ fn batch_full_path_lookup_reaches_beyond_the_repository_list_page() {
     assert_eq!(matches[0].provider_account_id, account_id);
     assert_eq!(matches[0].full_path, target);
 }
+
+const RENAMED_FULL_PATH: &str = "exploshot/renamed-repo";
+const MISSING_REMOTE_REPOSITORY_ID: &str = "99999";
+
+#[test]
+fn rename_rewrites_the_path_of_the_row_named_by_remote_id() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account_id = seeded_account(&mut connection);
+    let recorded = provider_repository();
+    store::upsert_provider_repository(&mut connection, &recorded).expect("repository written");
+    let population = stored_full_paths(&mut connection, &account_id);
+    assert_eq!(population.len(), SINGLE_ROW);
+
+    let renamed = store::rename_provider_repository(
+        &mut connection,
+        &account_id,
+        &recorded.remote_repository_id,
+        RENAMED_FULL_PATH,
+    )
+    .expect("rename applied");
+
+    assert_eq!(renamed.id, recorded.id);
+    assert_eq!(renamed.full_path, RENAMED_FULL_PATH);
+    assert_eq!(renamed.display_name, RENAMED_FULL_PATH);
+    assert_eq!(stored_full_paths(&mut connection, &account_id), vec![RENAMED_FULL_PATH]);
+}
+
+#[test]
+fn rename_of_an_unrecorded_remote_id_is_not_found() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account_id = seeded_account(&mut connection);
+    store::upsert_provider_repository(&mut connection, &provider_repository())
+        .expect("repository written");
+    let population = stored_full_paths(&mut connection, &account_id);
+    assert_eq!(population.len(), SINGLE_ROW);
+
+    let refused = store::rename_provider_repository(
+        &mut connection,
+        &account_id,
+        MISSING_REMOTE_REPOSITORY_ID,
+        RENAMED_FULL_PATH,
+    );
+
+    assert!(matches!(refused, Err(shared_errors::Error::RecordNotFound { .. })), "{refused:?}");
+    assert_eq!(stored_full_paths(&mut connection, &account_id), population);
+}
+
+#[test]
+fn rename_onto_a_path_owned_by_another_repository_is_refused() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account_id = seeded_account(&mut connection);
+    let first = provider_repository();
+    store::upsert_provider_repository(&mut connection, &first).expect("first written");
+    let second = ProviderRepositoryRecord {
+        id: seeded_id(OTHER_REPOSITORY_SEED),
+        provider_account_id: account_id.clone(),
+        remote_repository_id: OTHER_REMOTE_REPOSITORY_ID.to_string(),
+        display_name: OTHER_FULL_PATH.to_string(),
+        full_path: OTHER_FULL_PATH.to_string(),
+    };
+    store::upsert_provider_repository(&mut connection, &second).expect("second written");
+    let population = stored_full_paths(&mut connection, &account_id);
+    assert_eq!(population.len(), STORED_ROWS);
+
+    let refused = store::rename_provider_repository(
+        &mut connection,
+        &account_id,
+        &first.remote_repository_id,
+        OTHER_FULL_PATH,
+    );
+
+    assert!(refused.is_err(), "a rename onto an owned path must be refused: {refused:?}");
+    assert_eq!(stored_full_paths(&mut connection, &account_id), population);
+}

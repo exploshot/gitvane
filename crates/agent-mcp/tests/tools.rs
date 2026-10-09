@@ -114,6 +114,7 @@ fn status(oid: &str) -> ReadResult {
         head: None,
         head_sha: Some(oid.to_owned()),
         detached: false,
+        merge_state: None,
         entries: Vec::new(),
     })
 }

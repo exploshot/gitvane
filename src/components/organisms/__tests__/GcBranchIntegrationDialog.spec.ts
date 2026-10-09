@@ -385,6 +385,20 @@ describe('branch integration copy', () => {
     expect(dialog.get('[data-integration-conflict]').text()).toContain('Open conflict resolution')
   })
 
+  it('NGG-1656 puts every operation radio in one named group', async () => {
+    const integration = useBranchIntegrationStore()
+    const dialog = mountDialog()
+    await integration.start(source)
+    await integration.drop(main.fullName)
+    await flushPromises()
+    const radios = dialog.findAll('[role="radiogroup"] input[type="radio"]')
+    expect(radios.length).toBe(dialog.findAll('[data-integration-option]').length)
+    expect(radios.length).toBeGreaterThan(1)
+    const names = new Set(radios.map(radio => radio.attributes('name')))
+    expect(names.size).toBe(1)
+    expect([...names][0]).toBeTruthy()
+  })
+
   it('closes the conflict result while the post-operation refresh is still running', async () => {
     let finishRefresh!: (value: boolean) => void
     vi.spyOn(useRepositoryStore(), 'refreshRepository').mockReturnValue(new Promise<boolean>(resolve => { finishRefresh = resolve }))

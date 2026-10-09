@@ -5,10 +5,12 @@ use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrRe
 use shared_types::saved_pr_view_ipc::{SavedPrViewPage, SavedPrViewResults};
 use shared_types::{
     ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution,
-    ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution,
+    ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, StaleRemoteUrl,
 };
 
 use crate::views::{render_table, sanitize};
+
+const STALE_REMOTE_URL_HINT: &str = "remote URL is stale";
 
 const LIST_TITLE: &str = "Pull requests";
 const LIST_HEADERS: [&str; 9] =
@@ -159,11 +161,19 @@ pub fn link(outcome: &ForwardRepositoryLinkOutcome) -> String {
         ForwardRepositoryLinkResolution::ProviderRepositoryAlreadyLinked { repository } => {
             format!("provider repository linked elsewhere: {}", sanitize(&repository.full_path))
         }
-        ForwardRepositoryLinkResolution::Unverified { repository } => {
+        ForwardRepositoryLinkResolution::Unverified { repository, .. } => {
             format!("unverified: {}", sanitize(&repository.full_path))
         }
     };
     format!("{verdict}\n")
+}
+
+pub fn stale_remote_url(stale: &StaleRemoteUrl) -> String {
+    format!(
+        "{STALE_REMOTE_URL_HINT}: the git remote names {} but the project is now {}; update the remote\n",
+        sanitize(&stale.remote_full_path),
+        sanitize(&stale.current_full_path),
+    )
 }
 
 pub fn reverse_link(resolution: &ReverseRepositoryLinkResolution) -> String {

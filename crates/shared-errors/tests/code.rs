@@ -6,8 +6,9 @@ use shared_errors::{
     PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 274;
+const EXPECTED_ERROR_CODE_COUNT: usize = 279;
 const EXPECTED_CLASS_COUNT: usize = 9;
+const PROVIDER_RESPONSE_CODE: &str = "provider_response";
 const HELPER_MISSING: &str = "missing";
 
 #[test]
@@ -16,6 +17,16 @@ fn error_codes_are_unique_and_cover_every_variant() {
     assert_eq!(ERROR_CODES.len(), EXPECTED_ERROR_CODE_COUNT);
     let unique: HashSet<&str> = ERROR_CODES.iter().copied().collect();
     assert_eq!(unique.len(), ERROR_CODES.len());
+}
+
+#[test]
+fn incomplete_review_draft_cleanup_has_a_distinct_conflict_code() {
+    let error = Error::ReviewDraftCleanupIncomplete {
+        source: Box::new(Error::Validation { reason: "missing draft ID".into() }),
+        detail: "unknown note".into(),
+    };
+    assert_eq!(error.code(), "review_draft_cleanup_incomplete");
+    assert_eq!(error.class(), ErrorClass::Conflict);
 }
 
 #[test]
@@ -34,6 +45,24 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Unavailable,
         ),
         (Error::Validation { reason: "bad".into() }, "validation", ErrorClass::InvalidInput),
+        (
+            Error::ProviderResponse {
+                provider: "gitlab".into(),
+                status_code: 404,
+                detail: "the requested project was not found".into(),
+            },
+            "provider_not_found",
+            ErrorClass::NotFound,
+        ),
+        (
+            Error::ProviderResponse {
+                provider: "gitlab".into(),
+                status_code: 500,
+                detail: "boom".into(),
+            },
+            PROVIDER_RESPONSE_CODE,
+            ErrorClass::Transport,
+        ),
         (
             Error::RecordNotFound { table: "stack", detail: "missing".into() },
             "record_not_found",
@@ -153,6 +182,7 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Conflict,
         ),
     ];
+    assert!(cases.len() >= EXPECTED_CLASS_COUNT);
     let covered: HashSet<ErrorClass> = cases.iter().map(|(_, _, class)| *class).collect();
     let every: HashSet<ErrorClass> = ErrorClass::ALL.into_iter().collect();
     assert_eq!(covered, every);

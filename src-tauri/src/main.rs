@@ -66,6 +66,10 @@ const E2E_PROFILE_ENABLED: &str = "1";
 const E2E_MCP_QA_PROFILE: bool = cfg!(feature = "mcp-bridge");
 const E2E_PROFILE_SCRIPT: &str = ";window.__GITVANE_E2E_PROFILE__ = true;";
 const RELEASE_PROFILE_SCRIPT: &str = ";window.__GITVANE_E2E_PROFILE__ = false;";
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PREVIEW_OPEN_COMMAND: &str = "open_preview_webrtc_fixture";
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PREVIEW_CLOSE_COMMAND: &str = "close_preview_webrtc_fixture";
 const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
 const OVERLAP_DEBOUNCE: Duration = Duration::from_millis(250);
 const OVERLAP_STATE_UNAVAILABLE: &str = "overlap watch state is unavailable";
@@ -888,6 +892,24 @@ fn main() {
     } else {
         RELEASE_PROFILE_SCRIPT
     };
+    let handler = specta_builder.invoke_handler();
+    #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+    let handler = {
+        let fixture_handler = tauri::generate_handler![
+            ngg::preview_commands::open_preview_webrtc_fixture,
+            ngg::preview_commands::close_preview_webrtc_fixture,
+        ];
+        move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+            if matches!(
+                invoke.message.command(),
+                E2E_PREVIEW_OPEN_COMMAND | E2E_PREVIEW_CLOSE_COMMAND
+            ) {
+                fixture_handler(invoke)
+            } else {
+                handler(invoke)
+            }
+        }
+    };
     let builder = tauri::Builder::default()
         .append_invoke_initialization_script(profile_script)
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -901,7 +923,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .invoke_handler(specta_builder.invoke_handler())
+        .invoke_handler(handler)
         .on_page_load(|webview, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 let label = webview.window().label().to_owned();

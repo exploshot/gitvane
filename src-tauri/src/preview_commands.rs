@@ -25,6 +25,8 @@ pub const PREVIEW_WEBVIEW_LABEL_PREFIX: &str = "preview-session-";
 const PREVIEW_WEBVIEW_DIRECTORY: &str = "preview-webviews";
 const MAX_SESSION_ID_BYTES: usize = 2048;
 const LABEL_RANDOM_BYTES: usize = 16;
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const HEX_DIGITS_PER_BYTE: usize = 2;
 const ZERO_BOUND: f64 = 0.0;
 const MAIN_WINDOW_LABEL: &str = "main";
 const PREVIEW_WEBVIEW_REFUSED: &str = "preview webview session is unavailable";
@@ -43,6 +45,28 @@ const MAX_PREVIEW_ADAPTER_PENDING_MESSAGES: usize = 1024;
 const PREVIEW_ADAPTER_URL_OVERHEAD_BYTES: usize = 128;
 const MAX_PREVIEW_ADAPTER_URL_BYTES: usize =
     MAX_PREVIEW_ADAPTER_MESSAGE_BYTES * 3 + PREVIEW_ADAPTER_URL_OVERHEAD_BYTES;
+const PREVIEW_WEBRTC_BLOCK_SCRIPT: &str = r#"
+(() => {
+  const BlockedPeerConnection = function BlockedPeerConnection() {
+    throw new DOMException('GitVane preview blocks WebRTC', 'SecurityError');
+  };
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
+    Object.defineProperty(globalThis, name, {
+      value: BlockedPeerConnection,
+      writable: false,
+      configurable: false
+    });
+  }
+})();
+"#;
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PROFILE_ENV: &str = "GITVANE_E2E_PROFILE";
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PROFILE_ENABLED: &str = "1";
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PREVIEW_SIZE: f64 = 1.0;
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+const E2E_PREVIEW_LABEL_PREFIX: &str = "preview-webrtc-fixture-";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -410,14 +434,29 @@ fn close_other_revisions(
     Ok(())
 }
 
-fn label() -> Result<String, IpcError> {
+fn label(prefix: &str) -> Result<String, IpcError> {
     let mut random = [0_u8; LABEL_RANDOM_BYTES];
     getrandom::fill(&mut random).map_err(|_| failed())?;
-    let mut label = PREVIEW_WEBVIEW_LABEL_PREFIX.to_owned();
+    let mut label = prefix.to_owned();
     for byte in random {
         label.push_str(&format!("{byte:02x}"));
     }
     Ok(label)
+}
+
+fn preview_webview_builder(
+    label: String,
+    bootstrap: tauri::Url,
+    data_directory: PathBuf,
+    endpoint: tauri::Url,
+) -> WebviewBuilder<tauri::Wry> {
+    WebviewBuilder::new(label, WebviewUrl::External(bootstrap))
+        .data_directory(data_directory)
+        .incognito(true)
+        .initialization_script_for_all_frames(PREVIEW_WEBRTC_BLOCK_SCRIPT)
+        .on_navigation(move |url| preview_navigation_allowed(&endpoint, url))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_download(|_, _| false)
 }
 
 #[tauri::command]
@@ -561,7 +600,7 @@ pub async fn open_preview_webview(
         &revision_files,
         react_adapter,
     )?;
-    let label = label()?;
+    let label = label(PREVIEW_WEBVIEW_LABEL_PREFIX)?;
     let adapter_label = label.clone();
     let adapter_app = app.clone();
     let data_directory = app
@@ -575,6 +614,7 @@ pub async fn open_preview_webview(
     let builder = WebviewBuilder::new(label, WebviewUrl::External(bootstrap))
         .data_directory(data_directory.clone())
         .incognito(true)
+        .initialization_script_for_all_frames(PREVIEW_WEBRTC_BLOCK_SCRIPT)
         .initialization_script(bridge)
         .on_navigation(move |url| {
             if url.scheme() == PREVIEW_ADAPTER_SCHEME {
@@ -669,6 +709,68 @@ pub async fn open_preview_webview(
         return Err(refused());
     }
     Ok(())
+}
+
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+#[tauri::command]
+pub async fn open_preview_webrtc_fixture(
+    url: String,
+    app: tauri::AppHandle,
+) -> Result<String, IpcError> {
+    if !std::env::var(E2E_PROFILE_ENV).is_ok_and(|value| value == E2E_PROFILE_ENABLED) {
+        return Err(refused());
+    }
+    let endpoint = url.parse::<tauri::Url>().map_err(|_| refused())?;
+    if !preview_navigation_allowed(&endpoint, &endpoint) {
+        return Err(refused());
+    }
+    let window = main_window(&app)?;
+    let label = label(E2E_PREVIEW_LABEL_PREFIX)?;
+    let data_directory = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| failed())?
+        .join(PREVIEW_WEBVIEW_DIRECTORY)
+        .join(&label);
+    std::fs::create_dir_all(&data_directory).map_err(|_| failed())?;
+    let builder =
+        preview_webview_builder(label.clone(), endpoint.clone(), data_directory.clone(), endpoint);
+    if window
+        .add_child(
+            builder,
+            tauri::LogicalPosition::new(ZERO_BOUND, ZERO_BOUND),
+            tauri::LogicalSize::new(E2E_PREVIEW_SIZE, E2E_PREVIEW_SIZE),
+        )
+        .is_err()
+    {
+        std::fs::remove_dir_all(&data_directory).map_err(|_| failed())?;
+        return Err(failed());
+    }
+    Ok(label)
+}
+
+#[cfg(all(feature = "wdio-webdriver", debug_assertions))]
+#[tauri::command]
+pub async fn close_preview_webrtc_fixture(
+    label: String,
+    app: tauri::AppHandle,
+) -> Result<(), IpcError> {
+    if !std::env::var(E2E_PROFILE_ENV).is_ok_and(|value| value == E2E_PROFILE_ENABLED)
+        || label.len() != E2E_PREVIEW_LABEL_PREFIX.len() + LABEL_RANDOM_BYTES * HEX_DIGITS_PER_BYTE
+        || !label.starts_with(E2E_PREVIEW_LABEL_PREFIX)
+        || !label[E2E_PREVIEW_LABEL_PREFIX.len()..].bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(refused());
+    }
+    let webview = app.get_webview(&label).ok_or_else(refused)?;
+    webview.close().map_err(|_| failed())?;
+    let data_directory = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| failed())?
+        .join(PREVIEW_WEBVIEW_DIRECTORY)
+        .join(label);
+    std::fs::remove_dir_all(data_directory).map_err(|_| failed())
 }
 
 #[tauri::command]

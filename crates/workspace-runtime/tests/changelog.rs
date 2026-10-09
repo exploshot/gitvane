@@ -65,7 +65,7 @@ fn exported_markdown_escapes_untrusted_commit_links() {
         message: "feat(ui): [release](https://example.invalid)".to_owned(),
         is_merge: false,
     }];
-    assert!(commits.len() > 0);
+    assert!(!commits.is_empty());
     let report = group_commits("v1", "v2", commits);
     assert_eq!(report.groups.len(), 1);
     assert!(report.markdown.contains("\\[release\\]\\(https://example.invalid\\)"));
@@ -79,7 +79,7 @@ fn exported_markdown_escapes_terminal_controls_in_commit_text() {
             .to_owned(),
         is_merge: false,
     }];
-    assert!(commits.len() > 0);
+    assert!(!commits.is_empty());
     let report = group_commits("v1", "v2", commits);
     assert_eq!(report.groups.len(), 1);
     assert!(report.markdown.contains("deploy \\u{1b}\\[31mred\\u{1b}\\[0m"));

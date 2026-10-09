@@ -599,6 +599,8 @@ describe('pull request dashboard store', () => {
 
       await store.autoRefresh()
       expect(api.syncPullRequests).toHaveBeenCalledTimes(1)
+      expect(store.syncState).toBe('error')
+      expect(store.syncError).toBe(PR_DASHBOARD_COPY.syncError)
       expect(store.nextAutomaticSyncAt()).toBe(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
       await store.autoRefresh()
       await Promise.resolve()
@@ -608,6 +610,8 @@ describe('pull request dashboard store', () => {
       vi.setSystemTime(Date.now() + PR_AUTO_SYNC.failureBackoffMs)
       await store.autoRefresh()
       expect(api.syncPullRequests).toHaveBeenCalledTimes(2)
+      expect(store.syncState).toBe('idle')
+      expect(store.syncError).toBeNull()
       expect(useBackgroundTasksStore().failures).toHaveLength(0)
     } finally { vi.useRealTimers() }
   })

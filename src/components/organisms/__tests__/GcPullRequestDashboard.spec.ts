@@ -81,7 +81,7 @@ describe('GcPullRequestDashboard', () => {
 
     const pills = wrapper.findAll('.pr-pill')
     const population = pills.length
-    expect(population).toBe(3)
+    expect(population).toBe(4)
     const closedPill = pills.find(pill => pill.text() === 'Closed')
     expect(closedPill).toBeDefined()
     await closedPill?.trigger('click')
@@ -105,13 +105,33 @@ describe('GcPullRequestDashboard', () => {
     await vi.waitFor(() => expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalled())
     await wrapper.vm.$nextTick()
     const pills = wrapper.findAll('.pr-pill')
-    expect(pills).toHaveLength(3)
+    const population = pills.length
+    expect(population).toBe(4)
     expect(pills.every(pill => pill.attributes('aria-pressed') === 'false')).toBe(true)
     expect(wrapper.find('.pr-pill-active').exists()).toBe(false)
 
     await pills[0]?.trigger('click')
     expect(store.activeView).toBeNull()
     expect(wrapper.findAll('.pr-pill-active')).toHaveLength(1)
+  })
+
+  it('loads every cached state when Show all states is selected', async () => {
+    api.listCachedPullRequests.mockImplementation((_repository: ProviderRepository, state: string) => {
+      const items = state === 'closed' ? [pr({ state: 'closed', id: 'closed-pr' })] : []
+      return Promise.resolve(page({ items, returned: items.length }))
+    })
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    await wrapper.get('[data-ui="pull-request-list.show-all"]').trigger('click')
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    expect(store.filter).toBe('all')
+    expect(store.displayItems.length).toBe(1)
+    expect(store.displayItems[0]?.id).toBe('closed-pr')
+    expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'open', 0, 50)
+    expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'closed', 0, 50)
+    expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'merged', 0, 50)
+    expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'locked', 0, 50)
   })
 
   it('cancels a pending search when a saved view is selected', async () => {
@@ -161,7 +181,7 @@ describe('GcPullRequestDashboard', () => {
     expect(tasks.tasks.filter(item => item.kind === 'component-progress')).toHaveLength(0)
     const task = tasks.tasks.find(item => item.kind === 'pr-sync')
     expect(task?.subject).toBe(repository.fullPath)
-    expect(wrapper.find('.pr-spin').exists()).toBe(false)
+    expect(wrapper.find('.pr-spin').exists()).toBe(true)
 
     resolveSync(summary)
     await vi.waitFor(() => expect(store.syncState).toBe('idle'))
@@ -196,26 +216,33 @@ describe('GcPullRequestDashboard', () => {
     expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalledTimes(2)
   })
 
-  it('renders fresh, stale and offline freshness text from the cached snapshot', async () => {
+  it('keeps fresh, stale and offline details in the Sync tooltip without a standalone line', async () => {
     const oneHourAgo = Math.floor(Date.now() / 1000) - 3_600
     api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'fresh', fetchedAt: oneHourAgo } }))
     const { wrapper, store } = mountDashboard()
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('.pr-freshness').text()).toContain('Synced')
+    const sync = wrapper.get('[data-ui="pull-request.sync"]')
+    expect(wrapper.text()).not.toContain('Synced now')
+    expect(wrapper.find('[data-ui="pull-request.sync-indicator"]').exists()).toBe(false)
+    await sync.trigger('focusin')
+    await flushPromises()
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Synced')
 
     api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'stale', fetchedAt: oneHourAgo, reason: 'authentication' } }))
     await store.loadPage(0)
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('.pr-freshness').text()).toContain('Stale since')
+    expect(wrapper.get('[data-ui="pull-request.sync-indicator"]').classes()).toContain('bg-amber')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Stale since')
 
     api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'offline' } }))
     await store.loadPage(0)
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('.pr-freshness').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="pull-request.sync-indicator"]').exists()).toBe(false)
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(PR_DASHBOARD_COPY.notSynced)
   })
 
-  it('shows the unsupported sync banner after a sync the adapter cannot run', async () => {
+  it('marks unsupported sync on the button and retains the empty state', async () => {
     api.listCachedPullRequests.mockResolvedValue(page())
     const { wrapper, store } = mountDashboard()
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
@@ -225,9 +252,10 @@ describe('GcPullRequestDashboard', () => {
     await wrapper.vm.$nextTick()
 
     expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncUnsupported)
+    expect(wrapper.get('[data-ui="pull-request.sync-indicator"]').classes()).toContain('bg-red')
   })
 
-  it('keeps the rows and shows the sync error banner when a refresh fails', async () => {
+  it('keeps the rows and marks the Sync button when a refresh fails', async () => {
     const items = [pr({ number: 1 })]
     api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length }))
     const { wrapper, store } = mountDashboard()
@@ -237,7 +265,11 @@ describe('GcPullRequestDashboard', () => {
     await store.refresh()
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncError)
+    expect(wrapper.get('[data-ui="pull-request.sync-indicator"]').classes()).toContain('bg-red')
+    await wrapper.get('[data-ui="pull-request.sync"]').trigger('focusin')
+    await flushPromises()
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(PR_DASHBOARD_COPY.syncError)
+    expect(wrapper.text()).not.toContain(PR_DASHBOARD_COPY.syncError)
     expect(wrapper.text()).not.toContain('No network connection.')
     expect(wrapper.find('[data-pr-id]').exists()).toBe(true)
   })

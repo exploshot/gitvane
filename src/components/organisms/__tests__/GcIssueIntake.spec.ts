@@ -1164,7 +1164,7 @@ it.each(['error result', 'rejected promise'] as const)('clears issue actions whe
   await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
   await flushPromises()
 
-  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
   expect(wrapper.text()).toContain(copy.unavailable)
   expect(wrapper.findAll('.issue-row')).toHaveLength(0)
   expect(wrapper.find('[data-ui="issue.start"]').exists()).toBe(false)
@@ -1572,7 +1572,7 @@ it('clears provider issues when detail lookup loses the repository', async () =>
   expect(wrapper.findAll('.issue-row').length).toBeGreaterThan(0)
   await wrapper.get('.issue-row').trigger('click')
   await flushPromises()
-  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('unavailable')
   expect(wrapper.text()).toContain(copy.unavailable)
   expect(wrapper.findAll('.issue-row')).toHaveLength(0)
   expect(wrapper.find('.issue-detail').exists()).toBe(false)

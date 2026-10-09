@@ -72,6 +72,7 @@ const LOG_SINCE_HELP: &str = "Select commits newer than this Git date";
 const LOG_UNTIL_HELP: &str = "Select commits older than this Git date";
 const LOG_ONELINE_HELP: &str = "Show abbreviated commit ids and subjects";
 const LOG_FOLLOW_HELP: &str = "Show commits affecting a file across renames";
+const LOG_PATH_HELP: &str = "Follow a file, or filter -S and -G search to this path";
 const BLAME_ABOUT: &str = "Show the commit responsible for each file line";
 const BLAME_PATH_HELP: &str = "File path relative to the repository root";
 const BLAME_REV_HELP: &str = "Revision to blame instead of the current commit";
@@ -219,7 +220,7 @@ pub enum Command {
         pickaxe_string: Option<String>,
         #[arg(short = 'G', value_name = "REGEX", conflicts_with = "pickaxe_string", value_parser = crate::parse_text)]
         pickaxe_regex: Option<String>,
-        #[arg(long, value_name = "PATH", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "PATH", help = LOG_PATH_HELP, conflicts_with = "follow", value_parser = crate::parse_text)]
         path: Option<String>,
         #[arg(
             long,
@@ -245,7 +246,7 @@ pub enum Command {
         until: Option<String>,
         #[arg(long, help = LOG_ONELINE_HELP)]
         oneline: bool,
-        #[arg(long, alias = "path", value_name = "PATH", help = LOG_FOLLOW_HELP, value_parser = crate::parse_text)]
+        #[arg(long, value_name = "PATH", help = LOG_FOLLOW_HELP, value_parser = crate::parse_text)]
         follow: Option<String>,
         #[arg(value_name = "REF", help = LOG_REF_HELP)]
         refs: Vec<String>,
@@ -686,13 +687,7 @@ async fn dispatch(
                 )
                 .await;
             }
-            if path.is_some() {
-                return Err(shared_errors::Error::Validation {
-                    reason: "--path requires -S or -G".to_owned(),
-                }
-                .into());
-            }
-            if let Some(path) = follow {
+            if let Some(path) = follow.or(path) {
                 if limit.is_some()
                     || cursor.is_some()
                     || graph

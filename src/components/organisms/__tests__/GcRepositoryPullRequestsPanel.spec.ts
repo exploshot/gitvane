@@ -1,5 +1,5 @@
 import { PR_DISPLAY_UNAVAILABLE } from '@/constants/pullRequestDashboard'
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
@@ -369,7 +369,9 @@ describe('GcRepositoryPullRequestsPanel', () => {
     let finish!: (value: Result<MappedProviderRepository, IpcError>) => void
     bindings.mapLinkedProviderRepository.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
 
-    await vi.advanceTimersByTimeAsync(PROVIDER_REPOSITORY_REVALIDATION_TTL_MS - 1)
+    const checkedAt = cachedProviderMapping('/repos/group/project', JSON.stringify(['/repos/group/project', 'tab-1', 1]))?.checkedAt
+    if (checkedAt === undefined) throw new Error('provider mapping was not cached')
+    await vi.advanceTimersByTimeAsync(checkedAt + PROVIDER_REPOSITORY_REVALIDATION_TTL_MS - Date.now() - 1)
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2)

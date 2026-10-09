@@ -15,8 +15,7 @@ import type { RepositoryProviderLink } from '@/composables/repositoryProviderLin
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
-import { commands } from '@/api/ipcCommands'
-import type { IpcError, MappedProviderRepository, ProviderRepository, Result, StaleRemoteUrl } from '@/types/generated/bindings'
+import type { ProviderRepository, StaleRemoteUrl } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null }>()

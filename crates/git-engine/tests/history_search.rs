@@ -67,10 +67,10 @@ fn occurrences_find_add_and_remove_but_not_a_move_within_one_file() {
     )
     .unwrap();
     assert_eq!(regex.examined, EXPECTED_COMMITS);
-    assert_eq!(regex.hits.len(), 3);
+    assert_eq!(regex.hits.len(), 2);
     assert_eq!(
         regex.hits.iter().map(|hit| hit.sha.clone()).collect::<Vec<_>>(),
-        [removed.to_string(), moved.to_string(), add.to_string()]
+        [removed.to_string(), add.to_string()]
     );
 }
 

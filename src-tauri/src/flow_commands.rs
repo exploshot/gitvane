@@ -1,0 +1,164 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use shared_errors::{Error, FlowRejection};
+use shared_types::flow::{FlowDefinition, FlowRecord, FlowSimulation, FlowSummary, FlowVersion};
+use tauri::State;
+use workspace_runtime::flows;
+
+use crate::error::IpcError;
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_flows(
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<Vec<FlowSummary>, IpcError> {
+    flows::ensure_builtin(&store).await?;
+    store.list_flows().await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_flow(
+    store: State<'_, Arc<store::SqlStore>>,
+    id: String,
+) -> Result<FlowRecord, IpcError> {
+    flows::ensure_builtin(&store).await?;
+    store.get_flow(id).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn create_flow(
+    store: State<'_, Arc<store::SqlStore>>,
+    definition: FlowDefinition,
+) -> Result<FlowRecord, IpcError> {
+    flows::validate(&definition)?;
+    flows::ensure_builtin(&store).await?;
+    store.create_flow(definition).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn duplicate_flow(
+    store: State<'_, Arc<store::SqlStore>>,
+    id: String,
+    new_id: String,
+    name: String,
+) -> Result<FlowRecord, IpcError> {
+    flows::ensure_builtin(&store).await?;
+    let source = store.get_flow(id).await?;
+    let mut definition = source.draft;
+    definition.id = new_id;
+    definition.name = name;
+    flows::validate(&definition)?;
+    store.create_flow(definition).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn archive_flow(
+    store: State<'_, Arc<store::SqlStore>>,
+    id: String,
+) -> Result<FlowSummary, IpcError> {
+    flows::ensure_builtin(&store).await?;
+    store.set_flow_archived(id, true).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn restore_flow(
+    store: State<'_, Arc<store::SqlStore>>,
+    id: String,
+) -> Result<FlowSummary, IpcError> {
+    flows::ensure_builtin(&store).await?;
+    store.set_flow_archived(id, false).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_flow_draft(
+    store: State<'_, Arc<store::SqlStore>>,
+    definition: FlowDefinition,
+) -> Result<FlowRecord, IpcError> {
+    flows::validate_draft(&definition)?;
+    flows::ensure_builtin(&store).await?;
+    store.save_flow_draft(definition).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_flow_version(
+    store: State<'_, Arc<store::SqlStore>>,
+    id: String,
+) -> Result<FlowVersion, IpcError> {
+    flows::ensure_builtin(&store).await?;
+    let record = store.get_flow(id.clone()).await?;
+    flows::validate(&record.draft)?;
+    store.save_flow_version(id).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn import_flow_yaml(
+    store: State<'_, Arc<store::SqlStore>>,
+    yaml: String,
+) -> Result<FlowRecord, IpcError> {
+    let definition = flows::import_yaml(&yaml)?;
+    flows::ensure_builtin(&store).await?;
+    store.create_flow(definition).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn export_flow_yaml(
+    store: State<'_, Arc<store::SqlStore>>,
+    id: String,
+    version: Option<u32>,
+) -> Result<String, IpcError> {
+    flows::ensure_builtin(&store).await?;
+    let record = store.get_flow(id).await?;
+    let definition = match version {
+        Some(number) => {
+            &record
+                .versions
+                .iter()
+                .find(|entry| entry.number == number)
+                .ok_or(Error::Flow { reason: FlowRejection::VersionNotFound })?
+                .definition
+        }
+        None => &record.draft,
+    };
+    flows::export_yaml(definition).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn validate_flow(definition: FlowDefinition) -> Result<(), IpcError> {
+    flows::validate(&definition).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn parse_flow_yaml(yaml: String) -> Result<FlowDefinition, IpcError> {
+    flows::import_yaml(&yaml).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn render_flow_yaml(definition: FlowDefinition) -> Result<String, IpcError> {
+    flows::render_draft_yaml(&definition).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn simulate_flow(
+    store: State<'_, Arc<store::SqlStore>>,
+    id: String,
+    choices: BTreeMap<String, String>,
+) -> Result<FlowSimulation, IpcError> {
+    flows::ensure_builtin(&store).await?;
+    let record = store.get_flow(id.clone()).await?;
+    let simulation = flows::simulate(&record.draft, choices)?;
+    store.record_flow_simulation(id, simulation).await.map_err(IpcError::from)
+}

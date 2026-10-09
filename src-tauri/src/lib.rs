@@ -7,6 +7,7 @@ pub mod conflict_agent_commands;
 pub mod dependency_insights_commands;
 pub mod desktop_workers;
 pub mod error;
+pub mod flow_commands;
 pub mod graph_cache;
 pub mod history_index;
 pub mod ipc;
@@ -122,6 +123,20 @@ pub fn specta_typescript_config() -> specta_typescript::Typescript {
 pub fn specta_builder() -> StableSpectaBuilder {
     let inner = tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            flow_commands::list_flows,
+            flow_commands::get_flow,
+            flow_commands::create_flow,
+            flow_commands::duplicate_flow,
+            flow_commands::archive_flow,
+            flow_commands::restore_flow,
+            flow_commands::save_flow_draft,
+            flow_commands::save_flow_version,
+            flow_commands::import_flow_yaml,
+            flow_commands::export_flow_yaml,
+            flow_commands::validate_flow,
+            flow_commands::parse_flow_yaml,
+            flow_commands::render_flow_yaml,
+            flow_commands::simulate_flow,
             agent_bus_commands::send_bus_message,
             agent_bus_commands::get_gui_bus_principal,
             agent_bus_commands::get_bus_mailbox_mode,

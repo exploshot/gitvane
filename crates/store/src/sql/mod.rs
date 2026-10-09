@@ -11,6 +11,7 @@ mod dropped_entity_change;
 pub(crate) mod durable_records;
 pub(crate) mod error;
 mod filter;
+pub mod flows;
 mod limits;
 pub mod local_agent_reviews;
 mod local_checks;

@@ -1431,6 +1431,15 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(microvm_residue_rows.is_empty());
     covered += 1;
 
+    for query in [
+        "SELECT id, name, archived, draft_json, latest_version FROM flow_definitions LIMIT 0",
+        "SELECT flow_id, number, definition_json FROM flow_versions LIMIT 0",
+        "SELECT id, flow_id, simulation_json FROM flow_simulations LIMIT 0",
+    ] {
+        sql_query(query).execute(&mut connection).expect("flow table projection");
+        covered += 1;
+    }
+
     let catalogued = user_table_names(&mut connection);
     assert!(!catalogued.is_empty());
     assert!(covered > 0);

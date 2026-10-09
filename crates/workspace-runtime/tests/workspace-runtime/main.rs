@@ -34,6 +34,8 @@ mod conflict_agent;
 mod credential_settlement;
 #[path = "../dependency_boundary.rs"]
 mod dependency_boundary;
+#[path = "../flows.rs"]
+mod flows;
 #[path = "../graph_cache.rs"]
 mod graph_cache;
 #[path = "../common/guarded_mutation_execution.rs"]

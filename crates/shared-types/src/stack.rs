@@ -180,6 +180,8 @@ pub struct Stack {
     pub id: StackId,
     pub repository_identity: String,
     pub trunk_branch: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
     pub schema_version: u32,
     pub provenance: StackProvenance,
     pub nodes: Vec<StackNode>,

@@ -84,6 +84,11 @@
   --gc-blue: #4c8dff;
   --gc-teal: #2dd4bf;
   --gc-pink: #f472b6;
+  --gc-palette-teal: #4dd8c7;
+  --gc-palette-blue: #7cadff;
+  --gc-palette-rose: #f38aaa;
+  --gc-palette-amber: #e5b84c;
+  --gc-palette-violet: #a99aff;
   --gc-rail: #0e1015;
   --gc-topbar: #0f1117;
   --gc-scrim: rgba(4, 6, 10, 0.62);
@@ -171,10 +176,15 @@
   --gc-definition-label-width: 9rem;
   --gc-track-badge: 0.08em;
   --gc-size-42: 42px;
+  --gc-size-66: 66px;
   --gc-size-75: 75px;
   --gc-size-90: 90px;
+  --gc-size-116: 116px;
+  --gc-size-125: 125px;
   --gc-size-140: 140px;
+  --gc-size-158: 158px;
   --gc-size-180: 180px;
+  --gc-size-182: 182px;
   --gc-size-210: 210px;
   --gc-size-230: 230px;
   --gc-size-260: 260px;
@@ -232,6 +242,7 @@
   --gc-size-238: 238px;
   --gc-size-258: 258px;
   --gc-size-300: 300px;
+  --gc-size-326: 326px;
   --gc-size-392: 392px;
   --gc-font-sans: 'IBM Plex Sans', system-ui, sans-serif;
   --gc-font-mono: 'IBM Plex Mono', ui-monospace, monospace;
@@ -292,6 +303,11 @@
   --gc-blue: #2367c9;
   --gc-teal: #087f73;
   --gc-pink: #c13e83;
+  --gc-palette-teal: #087f73;
+  --gc-palette-blue: #2367c9;
+  --gc-palette-rose: #a92f67;
+  --gc-palette-amber: #9c6900;
+  --gc-palette-violet: #6554d9;
   --gc-rail: #eceef2;
   --gc-topbar: #f0f1f4;
   --gc-scrim: rgba(24,27,34,0.36);

@@ -54,13 +54,18 @@ pub fn overlaps(report: &WorktreeOverlapReport) -> String {
 }
 
 const LIST_TITLE: &str = "Stacks";
-const LIST_HEADERS: [&str; 3] = ["ID", "TRUNK", "NODES"];
+const LIST_HEADERS: [&str; 4] = ["NAME", "ID", "TRUNK", "NODES"];
+const UNNAMED_STACK: &str = "Unnamed stack";
 
 pub fn list(stacks: &[Stack]) -> String {
     let rows = stacks
         .iter()
         .map(|stack| {
             [
+                match stack.display_name.as_deref() {
+                    Some(name) => sanitize(name),
+                    None => UNNAMED_STACK.to_string(),
+                },
                 sanitize(stack.id.as_str()),
                 sanitize(&stack.trunk_branch),
                 stack.nodes.len().to_string(),
@@ -74,11 +79,11 @@ const SHOW_TITLE_PREFIX: &str = "Stack ";
 const SHOW_HEADERS: [&str; 2] = ["BRANCH", "TIP"];
 
 pub fn show(stack: &Stack) -> String {
-    let title = format!(
-        "{SHOW_TITLE_PREFIX}{} (trunk {})",
-        sanitize(stack.id.as_str()),
-        sanitize(&stack.trunk_branch)
-    );
+    let identity = match stack.display_name.as_deref() {
+        Some(name) => format!("{} — {}", sanitize(name), sanitize(stack.id.as_str())),
+        None => sanitize(stack.id.as_str()),
+    };
+    let title = format!("{SHOW_TITLE_PREFIX}{identity} (trunk {})", sanitize(&stack.trunk_branch));
     let rows = stack
         .nodes
         .iter()

@@ -22,6 +22,7 @@ fn stack_validation_error_maps_to_stack_changed_and_other_errors_propagate() {
         id: StackId::new(String::new()),
         repository_identity: "repository".to_string(),
         trunk_branch: "main".to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: Vec::new(),

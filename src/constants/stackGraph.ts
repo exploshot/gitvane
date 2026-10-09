@@ -7,7 +7,18 @@ export const STACK_GRAPH = {
   nodeRadius: 5,
   firstForkLane: 1,
   rootLevel: 1,
+  overviewRowHeight: 52,
+  overviewLaneWidth: 116,
+  overviewWidthPadding: 10,
 } as const
+
+export const STACK_LANE_PALETTE = [
+  'var(--gc-palette-teal)',
+  'var(--gc-palette-blue)',
+  'var(--gc-palette-rose)',
+  'var(--gc-palette-amber)',
+  'var(--gc-palette-violet)',
+] as const
 
 export const STACK_GRAPH_COPY = {
   label: 'Branch tree',
@@ -15,6 +26,13 @@ export const STACK_GRAPH_COPY = {
   branch: 'Branch',
   state: 'State',
   details: 'Parent / PR base',
+  graph: 'Graph',
+  pullRequest: 'Pull request',
+  parentBase: 'Parent / base',
+  tip: 'Tip',
+  aheadBehind: '↑ / ↓',
+  actions: 'Branch actions',
+  actionsGlyph: '⋯',
   trunk: 'Trunk',
   collapse: 'Collapse subtree',
   expand: 'Expand subtree',

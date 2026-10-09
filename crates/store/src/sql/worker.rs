@@ -2538,6 +2538,27 @@ impl SqlStore {
         .await
     }
 
+    pub async fn rename_stack(
+        &self,
+        stack_id: String,
+        repository_identity: String,
+        expected_display_name: Option<String>,
+        display_name: String,
+        updated_at: i64,
+    ) -> Result<StackWithImport> {
+        self.call(move |connection| {
+            stack::rename_stack(
+                connection,
+                &stack_id,
+                &repository_identity,
+                expected_display_name.as_deref(),
+                &display_name,
+                updated_at,
+            )
+        })
+        .await
+    }
+
     pub async fn apply_stack_import(&self, application: StackImportApplication) -> Result<()> {
         self.call(move |connection| stack::apply_stack_import(connection, &application)).await
     }

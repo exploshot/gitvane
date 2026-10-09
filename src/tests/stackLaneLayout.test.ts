@@ -6,6 +6,7 @@ import type { Stack } from '@/types/generated/bindings'
 function tree(edges: [string, string, boolean?][]): Pick<Stack, 'nodes' | 'edges' | 'trunkBranch' | 'nativeChainOverrides'> {
   return {
     trunkBranch: 'main',
+    displayName: null,
     nativeChainOverrides: [],
     nodes: [...new Set(edges.map(([child]) => child))].map((branchName) => ({ branchName, tipOid: branchName, providerBinding: null })),
     edges: edges.map(([childBranch, parentBranch, primary = true]) => ({ childBranch, parentBranch, primary, forkOid: parentBranch })),

@@ -277,6 +277,7 @@ fn build_anchor_landing_stack(path: &Path, landing: AnchorLanding) -> (Stack, St
         id: StackId::new(ANCHOR_STACK_ID.to_string()),
         repository_identity: identity.to_str().unwrap().to_string(),
         trunk_branch: TRUNK_BRANCH.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![stack_node(BRANCH_B, &descendant)],
@@ -339,6 +340,7 @@ fn build_join_stack(path: &Path) -> Stack {
         id: StackId::new(JOIN_STACK_ID.to_string()),
         repository_identity: identity_path.to_str().unwrap().to_string(),
         trunk_branch: TRUNK_BRANCH.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![
@@ -591,6 +593,7 @@ async fn unscoped_repository_paths_are_rejected_before_any_git_or_store_access()
         id: shared_types::StackId::new("placeholder".to_string()),
         repository_identity: TEST_IDENTITY.to_string(),
         trunk_branch: TRUNK_BRANCH.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: shared_types::StackProvenance::Native {},
         nodes: Vec::new(),
@@ -1259,6 +1262,56 @@ async fn update_stack_persists_changes_and_rejects_an_unknown_stack_id() {
     unknown.id = StackId::new("ngg-374-unknown-stack".to_string());
     let missing = stack_test_ops::update_stack_impl(store, repo_path, unknown).await.unwrap_err();
     assert!(matches!(missing.code, IpcErrorCode::NotFound));
+}
+
+#[tokio::test]
+async fn full_stack_update_preserves_a_concurrent_rename_in_the_ipc_response() {
+    const DISPLAY_NAME: &str = "Concurrent title";
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+    let renamed = ngg::stack_commands::update_stack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack.clone(),
+        Some(DISPLAY_NAME.to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(renamed.display_name.as_deref(), Some(DISPLAY_NAME));
+
+    move_branch_forward(path, BRANCH_B);
+    let mut stale_update = stack;
+    let adopted_tip = git(path, &["rev-parse", BRANCH_B]);
+    let node = stale_update.nodes.iter_mut().find(|node| node.branch_name == BRANCH_B).unwrap();
+    node.tip_oid = adopted_tip.clone();
+    let updated =
+        ngg::stack_commands::update_stack_impl(None, store.clone(), repo_path, stale_update, None)
+            .await
+            .unwrap();
+    assert_eq!(updated.display_name.as_deref(), Some(DISPLAY_NAME));
+    assert_eq!(updated.nodes.len(), 2);
+    assert_eq!(
+        updated.nodes.iter().find(|node| node.branch_name == BRANCH_B).unwrap().tip_oid,
+        adopted_tip
+    );
+
+    let persisted = store
+        .load_stack(updated.id.as_str().to_string(), updated.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(persisted.display_name.as_deref(), Some(DISPLAY_NAME));
 }
 
 #[tokio::test]
@@ -2118,6 +2171,7 @@ async fn paused_restack_refuses_stack_edits_and_delete_then_aborts_every_branch(
             .unwrap()
             .to_string(),
         trunk_branch: TRUNK_BRANCH.to_string(),
+        display_name: None,
         schema_version: shared_types::STACK_SCHEMA_VERSION,
         provenance: shared_types::StackProvenance::Native {},
         nodes: [BRANCH_A, BRANCH_B]

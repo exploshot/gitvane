@@ -4,6 +4,13 @@ import type { Pinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
+import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import GcRefChip from '@/components/atoms/GcRefChip.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
@@ -35,7 +42,8 @@ import {
 } from '@/constants/stacks'
 import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stacks'
 import { STACK_OUTCOME_LABELS, STACK_ROW_COPY, STACK_VIEW_COPY } from '@/constants/stackView'
-import { UI_LOCALE } from '@/constants/locale'
+import { relativeShort } from '@/composables/useRelativeTime'
+import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
@@ -171,6 +179,9 @@ function reparentRefusal(reason: StackReparentRefusal): { status: 'error'; error
 }
 
 const repoPath = '/qa/gitvane'
+const RESTORE_TEST_BRANCH_COUNT = 14
+const RESTORE_TEST_AGE_SECONDS = 300
+const RESTORE_INVALID_TIMESTAMP = 1e25
 const EXPECTED_RESTORE_REFUSAL_COUNT = 7
 const FOREIGN_OPERATION_ID = '00000000-0000-4000-8000-0000000000ff'
 const ALREADY_APPLIED_OPERATION_ID = '00000000-0000-4000-8000-0000000000fe'
@@ -373,7 +384,7 @@ function deletedParentTips(stack: Stack): ReadonlyMap<string, string> {
 }
 
 function seedBranches(pinia: Pinia, tips: ReadonlyMap<string, string>): void {
-  useRepositoryStore(pinia).$patch({ branches: [...tips].map(([name, targetSha]) => makeBranch(name, targetSha)) })
+  useRepositoryStore(pinia).$patch({ repoPath, loadState: 'ready', branchesLoaded: true, branches: [...tips].map(([name, targetSha]) => makeBranch(name, targetSha)) })
 }
 
 function panel(tips: ReadonlyMap<string, string> = liveTips()) {
@@ -437,6 +448,410 @@ async function importPreviewPanel(preview: StackImportPreview) {
 }
 
 describe('GcStackPanel', () => {
+  it('NGG-1721 uses shared islands, segmented modes, status chips and button hierarchy across stack surfaces', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(stackPreviewFixture(stack.id, [stackNodePreview('feature/a', 'unchanged')])))
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+
+    const cards = wrapper.get('[data-ui="stacks.list"]').findAllComponents(GcIsland)
+    expect(cards.length).toBeGreaterThan(0)
+    expect(cards).toHaveLength(1)
+    const islands = wrapper.findAllComponents(GcIsland)
+    expect(islands.length).toBeGreaterThan(0)
+    for (const surface of ['sp-title', 'sp-lanes', 'sp-detail']) {
+      expect(islands.some((island) => island.classes().includes(surface))).toBe(true)
+    }
+    expect(islands.some((island) => island.attributes('data-stack-timeline') !== undefined)).toBe(true)
+    expect(islands.some((island) => island.attributes('data-stack-restore-points') !== undefined)).toBe(true)
+    const modes = wrapper.get('.sp-title').findComponent(GcSettingsSegmented).props('options')
+    const chips = wrapper.get('[data-stack-summary]').findAllComponents(GcStatusPill)
+    const buttons = wrapper.findAllComponents(GcButton)
+    expect(modes.length).toBeGreaterThan(0)
+    expect(modes).toHaveLength(3)
+    expect(modes.map((mode) => mode.label)).toEqual([STACK_VIEW_COPY.native, STACK_VIEW_COPY.tree, STACK_VIEW_COPY.overview])
+    expect(chips.length).toBeGreaterThan(0)
+    expect(chips).toHaveLength(3)
+    expect(buttons.length).toBeGreaterThan(0)
+    const primary = buttons.find((button) => button.attributes('data-stack-build-preview') !== undefined)
+    const secondary = buttons.find((button) => button.attributes('data-stack-submission-preview-open') !== undefined)
+    const tertiary = buttons.find((button) => button.attributes('data-stack-check-merges') !== undefined)
+    expect(primary?.props('variant')).toBe('primary')
+    expect(secondary?.props('variant')).toBe('secondary')
+    expect(tertiary?.props('variant')).toBe('ghost')
+    expect(wrapper.get('[data-stack-summary]').get('time').text()).not.toMatch(/\b(?:AM|PM)\b/)
+    expect(wrapper.get('.sp-lanes').findAll('[role="columnheader"]').length).toBeGreaterThan(0)
+    expect(wrapper.get('.sp-lanes [role="columnheader"]:first-child').text()).not.toBe('#')
+    expect(wrapper.find('.sp-lanes .stack-lane-graph__legend').exists()).toBe(false)
+    const segments = wrapper.get('.sp-title').findComponent(GcSettingsSegmented).findAll('button')
+    expect(segments.length).toBeGreaterThan(0)
+    await segments[0]!.trigger('click')
+    expect(segments[0]!.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('.sp-lanes').attributes('data-stack-mode')).toBe('native')
+    expect(wrapper.getComponent(GcStackLaneGraph).props('compact')).toBe(true)
+    expect(wrapper.find('.sp-lanes [role="columnheader"]').exists()).toBe(false)
+    await segments[1]!.trigger('click')
+    await flushPromises()
+    expect(segments[1]!.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('.sp-lanes').attributes('data-stack-mode')).toBe('tree')
+    expect(wrapper.getComponent(GcStackLaneGraph).props('compact')).toBe(false)
+    expect(wrapper.getComponent(GcStackLaneGraph).props('overview')).toBe(true)
+    expect(wrapper.get('.sp-lanes').findAll('[role="columnheader"]')).toHaveLength(7)
+    await segments[2]!.trigger('click')
+    expect(wrapper.get('.sp-lanes').attributes('data-stack-mode')).toBe('overview')
+    expect(wrapper.getComponent(GcStackLaneGraph).props('overview')).toBe(false)
+    expect(wrapper.get('.sp-lanes [role="columnheader"]:first-child').text()).toBe('#')
+    expect(mockCommands.previewStackRestack).not.toHaveBeenCalled()
+  })
+
+  it('NGG-1721 matches the populated stack list, overview and action hierarchy', async () => {
+    const stack = diamondStackFixture({ displayName: 'Phase 4 delivery' })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.reconcileStack.mockImplementation(async () => ok(stack.nodes.map((node, index) => ({
+      branchName: node.branchName,
+      outcome: index === 0 ? { kind: 'parentMoved', movedParents: ['main'] } : { kind: 'inSync' },
+    }))))
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+
+    const cards = wrapper.get('[data-ui="stacks.list"]').findAllComponents(GcIsland)
+    expect(cards.length).toBeGreaterThan(0)
+    expect(cards).toHaveLength(1)
+    expect(cards[0]!.classes()).toContain('is-selected')
+    expect(cards[0]!.text()).toContain(STACK_VIEW_COPY.trunkCard(stack.trunkBranch))
+    expect(cards[0]!.text()).toContain(STACK_VIEW_COPY.tree)
+    expect(cards[0]!.text()).toContain(STACK_COPY.nodeCount(stack.nodes.length))
+    expect(cards[0]!.find('.sp-health-dot').attributes('aria-label')).toBe(STACK_VIEW_COPY.needsAttention)
+    expect(wrapper.get('.sp-list-footer').text()).toBe(STACK_VIEW_COPY.stackListFooter)
+    expect(wrapper.get('.sp-title h2').text()).toBe('Phase 4 delivery')
+    expect(wrapper.get('.sp-title h2').text()).not.toContain(',')
+    expect(wrapper.get('.sp-subtitle').text()).toBe(STACK_VIEW_COPY.builtOn('main', stack.nodes.length, TRUNK_SHA.slice(0, STACK_SHORT_OID_LENGTH)))
+    expect(wrapper.get('.sp-title').text()).toContain(STACK_VIEW_COPY.stackOverview)
+    expect(wrapper.get('.sp-mode-row').text()).toContain(STACK_ROW_COPY.summary)
+    expect(wrapper.get('[data-stack-build-preview]').text()).toBe(STACK_VIEW_COPY.restackBranches(1))
+    const headerButtons = wrapper.get('.sp-title .sp-tools').findAllComponents(GcButton)
+    expect(headerButtons.length).toBeGreaterThan(0)
+    expect(headerButtons.filter((button) => button.props('variant') === 'primary')).toHaveLength(1)
+    expect(wrapper.get('[data-stack-more]').attributes('aria-label')).toBe(STACK_VIEW_COPY.moreActions)
+  })
+
+  it('NGG-1721 renders compact branch columns, palette lanes, ref chips and selected detail fields', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+
+    const headers = wrapper.get('.sp-lanes').findAll('[role="columnheader"]')
+    expect(headers.length).toBeGreaterThan(0)
+    expect(headers.map((header) => header.text())).toEqual(['Graph', 'Branch', 'State', 'Pull request', 'Parent / base', 'Tip', '↑ / ↓'])
+    const rows = wrapper.get('.sp-lanes').findAll('[data-branch]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(stack.nodes.length + 1)
+    expect(rows[0]!.findAll('[role="gridcell"]')).toHaveLength(headers.length)
+    expect(wrapper.get('.sp-branches-head').text()).toContain(STACK_VIEW_COPY.branchHint)
+    expect(wrapper.get('.sp-lanes').findAllComponents(GcRefChip)).toHaveLength(rows.length)
+    expect(wrapper.get('[data-branch="main"]').classes()).toContain('is-trunk')
+    expect(wrapper.get('[data-branch="main"]').text()).toContain(STACK_VIEW_COPY.trunk)
+    expect(wrapper.get('[data-branch="feature/a"]').classes()).toContain('is-selected')
+    expect(wrapper.get('[data-branch="feature/a"]').text()).toContain(STACK_OUTCOME_LABELS.inSync)
+    expect(wrapper.get('[data-branch="feature/a"] .stack-lane-graph__pr').text()).toBe(STACK_VIEW_COPY.noPullRequest)
+    expect(wrapper.get('[data-branch="feature/a"]').find('.stack-lane-graph__parent').text()).toContain(TRUNK_SHA.slice(0, STACK_SHORT_OID_LENGTH))
+    expect(wrapper.get('.sp-lanes').findAll('svg circle').length).toBeGreaterThan(0)
+    expect(wrapper.get('.sp-lanes').findAll('svg path').length).toBeGreaterThan(0)
+    expect(wrapper.get('[data-stack-selected-detail] dl').text()).toContain(STACK_VIEW_COPY.aheadBehind)
+    expect(wrapper.get('[data-stack-selected-detail] dl').text()).toContain(STACK_VIEW_COPY.base)
+    expect(wrapper.get('[data-stack-selected-detail] dl').text()).toContain(STACK_VIEW_COPY.pullRequest)
+    expect(wrapper.get('[data-stack-selected-detail] dl').text()).toContain(STACK_VIEW_COPY.children)
+    expect(wrapper.get('[data-stack-selected-detail] dl').text()).toContain(STACK_VIEW_COPY.subtree)
+  })
+
+  it('NGG-1721 highlights the checked-out branch and shows its PR and CI in the table and rail', async () => {
+    const binding = providerBinding(16, 'main')
+    const stack = linearStackFixture({ nodes: [stackNode('feature/a', NODE_A_SHA, { providerBinding: binding })] })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
+      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA,
+      baseOid: TRUNK_SHA, tipOid: NODE_A_SHA, ahead: 4, behind: 0,
+      filesChanged: 1, additions: 3, deletions: 1, commits: [], commitsTruncated: false,
+      checkedOut: true, canAdoptTip: false, unavailable: null,
+      pullRequest: { state: 'open', ciStatus: 'passed', reviewDecision: null, stale: false },
+    } satisfies StackBranchSummary]))
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+
+    const row = wrapper.get('[data-branch="feature/a"]')
+    expect(row.findAllComponents(GcRefChip).length).toBeGreaterThan(0)
+    expect(row.findComponent(GcRefChip).props('tone')).toBe('head')
+    expect(wrapper.findAll('.sp-lanes svg circle.is-current')).toHaveLength(1)
+    expect(row.get('.stack-lane-graph__pr').text()).toBe(STACK_VIEW_COPY.pullRequestChip(16, 'open', 'CI'))
+    expect(wrapper.get('[data-stack-selected-detail]').text()).toContain(STACK_VIEW_COPY.branchState)
+    expect(wrapper.get('[data-stack-selected-detail]').text()).toContain(STACK_VIEW_COPY.pullRequestDetail(16, 'open', true))
+    expect(wrapper.get('[data-stack-selected-detail]').text()).toContain('4 / 0')
+  })
+
+  it('NGG-1721 keeps unavailable PR facts neutral in the table and detail rail', async () => {
+    const stack = linearStackFixture({ nodes: [stackNode('feature/a', NODE_A_SHA, { providerBinding: providerBinding(16, 'main') })] })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+
+    const row = wrapper.get('[data-branch="feature/a"]')
+    expect(row.get('.stack-lane-graph__pr').text()).toBe(STACK_ROW_COPY.prUnavailable)
+    expect(row.get('.stack-lane-graph__pr').getComponent(GcStatusPill).props('tone')).toBe('neutral')
+    expect(wrapper.get('[data-stack-selected-detail] dl').text()).toContain(STACK_ROW_COPY.prUnavailable)
+    expect(wrapper.get('[data-stack-selected-detail] dl').findAllComponents(GcStatusPill).length).toBeGreaterThan(0)
+    expect(wrapper.get('[data-stack-selected-detail] dl').findAllComponents(GcStatusPill).at(-1)?.props('tone')).toBe('neutral')
+
+    mockCommands.readStackBranchSummaries.mockResolvedValue(ipcFailure())
+    await store.readBranchSummaries(repoPath, stack)
+    await flushPromises()
+    expect(wrapper.get('[data-branch="feature/a"] .stack-lane-graph__pr').text()).toBe(STACK_ROW_COPY.prUnavailable)
+    expect(wrapper.get('[data-stack-selected-detail] dl').text()).toContain(STACK_ROW_COPY.prUnavailable)
+
+    mockCommands.readStackBranchSummaries.mockResolvedValue(ok([{
+      branchName: 'feature/a', parentBranch: 'main', parentTipOid: TRUNK_SHA,
+      baseOid: TRUNK_SHA, tipOid: NODE_A_SHA, ahead: 4, behind: 0,
+      filesChanged: 1, additions: 3, deletions: 1, commits: [], commitsTruncated: false,
+      checkedOut: true, canAdoptTip: false, unavailable: null,
+      pullRequest: { state: 'open', ciStatus: 'passed', reviewDecision: null, stale: true },
+    } satisfies StackBranchSummary]))
+    await store.readBranchSummaries(repoPath, stack)
+    await flushPromises()
+    expect(wrapper.get('[data-branch="feature/a"] .stack-lane-graph__pr').text()).toBe(STACK_ROW_COPY.prUnavailable)
+    expect(wrapper.get('[data-stack-selected-detail] dl').text()).toContain(STACK_ROW_COPY.prUnavailable)
+  })
+
+  it('NGG-1721 saves an explicit stack title for cards and the main heading', async () => {
+    let saved = linearStackFixture()
+    mockCommands.listStacksForRepository.mockImplementation(async () => ok([saved]))
+    mockCommands.updateStack.mockImplementation(async (_path: string, changed: Stack, displayName: string | null) => {
+      saved = { ...changed, displayName }
+      return ok(saved)
+    })
+    const { wrapper, toasts } = panel(liveTips([saved]))
+    await flushPromises()
+
+    expect(wrapper.get('.sp-title h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
+    await wrapper.get('[data-stack-rename]').trigger('click')
+    await wrapper.get('[data-stack-name-input]').setValue('   ')
+    await wrapper.get('[data-stack-rename-save]').trigger('click')
+    expect(wrapper.get('[data-stack-name-required]').text()).toBe(STACK_VIEW_COPY.nameRequired)
+    expect(mockCommands.updateStack).not.toHaveBeenCalled()
+    await wrapper.get('[data-stack-name-input]').setValue('Phase 4 delivery')
+    await wrapper.get('[data-stack-rename-save]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.updateStack).toHaveBeenCalledWith(repoPath, expect.objectContaining({ displayName: null }), 'Phase 4 delivery')
+    expect(wrapper.get('.sp-title h2').text()).toBe('Phase 4 delivery')
+    expect(wrapper.get('.sp-stack-card strong').text()).toBe('Phase 4 delivery')
+    expect(wrapper.find('[data-stack-name-error]').exists()).toBe(false)
+
+    mockCommands.updateStack.mockResolvedValueOnce(ipcFailure())
+    await wrapper.get('[data-stack-rename]').trigger('click')
+    await wrapper.get('[data-stack-name-input]').setValue('Unavailable rename')
+    await wrapper.get('[data-stack-rename-save]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-stack-name-error]').text()).toBe(STACK_VIEW_COPY.renameFailed)
+    expect(wrapper.get('.sp-title h2').text()).toBe('Phase 4 delivery')
+    expect(mockCommands.updateStack.mock.calls.length).toBeGreaterThan(0)
+    expect(toasts.items).toHaveLength(0)
+  })
+
+  it('NGG-1721 renames without submitting a concurrently edited stack payload', async () => {
+    let saved = linearStackFixture()
+    mockCommands.listStacksForRepository.mockImplementation(async () => ok([saved]))
+    mockCommands.updateStack.mockImplementation(async (_path: string, cached: Stack, displayName: string | null) => {
+      expect(saved.nodes.length).toBeGreaterThan(0)
+      expect(cached.nodes.length).toBeGreaterThan(0)
+      saved = { ...saved, nodes: [{ ...saved.nodes[0]!, tipOid: NODE_B_SHA }], displayName }
+      expect(cached.nodes[0]?.tipOid).toBe(NODE_A_SHA)
+      return ok(saved)
+    })
+    const { wrapper } = panel(liveTips([saved]))
+    await flushPromises()
+
+    await wrapper.get('[data-stack-rename]').trigger('click')
+    await wrapper.get('[data-stack-name-input]').setValue('Concurrent edit')
+    await wrapper.get('[data-stack-rename-save]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.updateStack).toHaveBeenCalledWith(repoPath, expect.objectContaining({ displayName: null }), 'Concurrent edit')
+    expect(saved.nodes[0]?.tipOid).toBe(NODE_B_SHA)
+    expect(wrapper.get('.sp-title h2').text()).toBe('Concurrent edit')
+  })
+
+  it('NGG-1721 replaces a trunk-only graph with create and import guidance', async () => {
+    const stack = linearStackFixture({ nodes: [], edges: [] })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+
+    expect(wrapper.findAllComponents(GcIsland).some((island) => island.attributes('data-stack-trunk-empty') !== undefined)).toBe(true)
+    expect(wrapper.get('[data-stack-trunk-empty]').text()).toContain(STACK_VIEW_COPY.trunkOnlyHeading)
+    expect(wrapper.get('.sp-list-empty').text()).toContain(STACK_VIEW_COPY.noStacks)
+    expect(wrapper.get('.sp-list-empty').findComponent(GcIcon).props('name')).toBe('branch')
+    expect(wrapper.get('.sp-empty-hero').text()).toContain(STACK_VIEW_COPY.buildFromTrunk)
+    expect(wrapper.get('.sp-empty-hero').text()).toContain(STACK_VIEW_COPY.importHint)
+    expect(wrapper.get('.sp-trunk-illustration').find('svg').exists()).toBe(true)
+    expect(wrapper.get('.sp-empty-bottom').text()).toContain(STACK_VIEW_COPY.healthyTrunk)
+    const actions = wrapper.get('.sp-empty-actions').findAllComponents(GcButton)
+    expect(actions.length).toBeGreaterThan(0)
+    expect(actions.filter((button) => button.props('variant') === 'primary')).toHaveLength(1)
+    expect(wrapper.find('.sp-lanes').exists()).toBe(false)
+    await wrapper.get('[data-stack-create]').trigger('click')
+    expect(wrapper.get('[data-stack-create-guide]').text()).toBe(STACK_VIEW_COPY.createStackGuide)
+    await wrapper.get('[data-stack-import]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-stack-import-unavailable]').text()).toBe(STACK_VIEW_COPY.importUnavailable)
+    await wrapper.setProps({ repoPath: null })
+    await wrapper.setProps({ repoPath })
+    await flushPromises()
+    expect(wrapper.find('[data-stack-create-guide]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-import-unavailable]').exists()).toBe(false)
+  })
+
+  it('NGG-1721 marks a stored trunk-only stack unavailable when its trunk disappears', async () => {
+    const stack = linearStackFixture({ nodes: [], edges: [] })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const tips = new Map([...liveTips([stack])].filter(([branch]) => branch !== stack.trunkBranch))
+    const { wrapper, repository } = panel(tips)
+    await flushPromises()
+
+    expect(wrapper.get('[data-stack-trunk-unavailable]').text()).toBe(STACK_VIEW_COPY.trunkUnavailable)
+    expect(wrapper.find('[data-stack-trunk-empty]').exists()).toBe(false)
+    expect(wrapper.find('.sp-empty-bottom').exists()).toBe(false)
+
+    repository.$patch({ branches: [makeBranch(stack.trunkBranch, TRUNK_SHA)], branchLoadError: { code: 'git', message: 'branch list unavailable' } })
+    await flushPromises()
+    expect(wrapper.get('[data-stack-trunk-unavailable]').text()).toBe(STACK_VIEW_COPY.trunkUnavailable)
+  })
+
+  it('NGG-1721 shows repository unavailability without claiming the stack list is empty', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    const { wrapper } = panel()
+    await wrapper.setProps({ repoPath: null })
+    await flushPromises()
+
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_COPY.idle)
+    expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-trunk-empty]').exists()).toBe(false)
+    expect(wrapper.find('.sp-list-footer').exists()).toBe(false)
+    expect(wrapper.get('.sp-list-head').text()).toContain(STACK_ROW_COPY.unavailable)
+  })
+
+  it('NGG-1721 hides cached stack facts after the repository load becomes unavailable', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+
+    expect(wrapper.get('.sp-title h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
+    store.stateFor(repoPath).loadState = 'error'
+    store.stateFor(repoPath).loadError = { code: 'git', message: 'repository unavailable' }
+    await flushPromises()
+
+    expect(wrapper.find('.sp-title').exists()).toBe(false)
+    expect(wrapper.find('.sp-lanes').exists()).toBe(false)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
+    expect(wrapper.get('.sp-list-head').text()).toContain(STACK_ROW_COPY.unavailable)
+  })
+
+  it('NGG-1721 hides ready cached stacks when repository loading fails', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store, repository, toasts } = panel(liveTips([stack]))
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).loadState).toBe('ready')
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(true)
+    repository.$patch({ loadState: 'loading', error: null })
+    await flushPromises()
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_ROW_COPY.unavailable)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
+    repository.$patch({ loadState: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' } })
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).loadState).toBe('ready')
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
+    expect(wrapper.find('.sp-title').exists()).toBe(false)
+    expect(wrapper.find('.sp-lanes').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-rename]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-build-preview]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="stacks.import-preview"]').exists()).toBe(false)
+    expect(wrapper.find('.sp-inspector').exists()).toBe(false)
+    expect(wrapper.get('.sp-list-head').text()).toContain(STACK_ROW_COPY.unavailable)
+    expect(toasts.items).toHaveLength(0)
+  })
+
+  it('NGG-1721 keeps restore operations on one row with relative time and expandable branch names', async () => {
+    const stack = diamondStackFixture()
+    const names = Array.from({ length: RESTORE_TEST_BRANCH_COUNT }, (_, index) => `feature/${index}`)
+    const writtenAtUnixMs = Date.now() - RESTORE_TEST_AGE_SECONDS * MILLISECONDS_PER_SECOND
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([{
+      operationId: 'restore-many', stackId: stack.id,
+      branches: names.map((branchName) => ({ branchName, targetOid: NODE_A_SHA })),
+      writtenAtUnixMs, status: { kind: 'restorable' },
+    }]))
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+
+    const rows = wrapper.findAll('[data-stack-restore-point]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(1)
+    const row = rows[0]!
+    expect(row.get('.sp-restore-row').get('[data-stack-restore-action]').text()).toBe(STACK_COPY.undo)
+    expect(row.get('time').text()).toBe(relativeShort(Math.floor(writtenAtUnixMs / MILLISECONDS_PER_SECOND), Date.now()))
+    expect(row.get('details').attributes('open')).toBeUndefined()
+    const branches = row.get('details').findAll('li')
+    expect(names.length).toBeGreaterThan(0)
+    expect(branches.length).toBeGreaterThan(0)
+    expect(branches).toHaveLength(names.length)
+    expect(row.get('.sp-restore-label').text()).toContain(STACK_COPY.nodeCount(names.length))
+  })
+
+  it('NGG-1721 keeps operation time and Undo on one line and expands branch names', async () => {
+    const stack = diamondStackFixture()
+    const operation = stackOperationFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+    store.rememberOperations(repoPath, [operation])
+    await flushPromises()
+
+    const rows = wrapper.findAll('[data-stack-timeline-operation]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(1)
+    const row = rows[0]!
+    expect(row.get('.sp-timeline-entry').text()).toContain(STACK_VIEW_COPY.completeOperation('Restack', 3))
+    expect(row.get('.sp-timeline-entry').get('time').text()).toBe(relativeShort(Math.floor(operation.updatedAtUnixMs / MILLISECONDS_PER_SECOND), Date.now()))
+    expect(row.get('.sp-timeline-entry').findAllComponents(GcButton).length).toBeGreaterThan(0)
+    expect(row.get('.sp-timeline-entry').findComponent(GcButton).classes()).toContain('whitespace-nowrap')
+    expect(row.find('.sp-operation-branches').exists()).toBe(false)
+    await row.get('.sp-timeline-entry button').trigger('click')
+    const branches = row.get('.sp-operation-branches').findAll('li')
+    expect(branches.length).toBeGreaterThan(0)
+    expect(branches.map((branch) => branch.text())).toEqual(['feature/b', 'feature/c', 'feature/join'])
+    expect(wrapper.get('[data-stack-timeline]').text()).toContain(STACK_VIEW_COPY.restorePointNote)
+  })
+
+  it('NGG-1721 renders an unavailable time when a restore point timestamp is out of range', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([{
+      operationId: 'restore-invalid-time', stackId: null,
+      branches: [{ branchName: 'feature/a', targetOid: NODE_A_SHA }],
+      writtenAtUnixMs: RESTORE_INVALID_TIMESTAMP, status: { kind: 'restorable' },
+    }]))
+    const { wrapper } = panel()
+    await flushPromises()
+
+    const time = wrapper.get('[data-stack-restore-point]').get('time')
+    expect(time.text()).toBe(STACK_ROW_COPY.unavailable)
+    expect(time.attributes('datetime')).toBeUndefined()
+  })
+
   it('bounds cached and rendered stack operation history', async () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
@@ -462,6 +877,8 @@ describe('GcStackPanel', () => {
     expect(rendered).toHaveLength(STACK_OPERATION_HISTORY_LIMIT)
     expect(rendered[0]?.attributes('data-stack-timeline-operation')).toBe(`timeline-${operations.length - 1}`)
     expect(rendered.at(-1)?.attributes('data-stack-timeline-operation')).toBe('timeline-4')
+    expect(rendered[0]?.get('.sp-timeline-entry').findAll('button').length).toBeGreaterThan(0)
+    expect(rendered[0]?.get('time').text()).toBe(relativeShort(Math.floor(operations.at(-1)!.updatedAtUnixMs / MILLISECONDS_PER_SECOND), Date.now()))
   })
 
   it('cancels a stale repository load before checking upstream merges', async () => {
@@ -583,7 +1000,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.findAll('[data-stack-restore-action]')).toHaveLength(1)
     expect(wrapper.findAll('[data-stack-restore-refused]').map((entry) => entry.text()))
       .toEqual([STACK_RESTORE_POINT_REFUSAL_COPY.alreadyApplied, STACK_RESTORE_POINT_REFUSAL_COPY.stackChanged])
-    expect(wrapper.text()).toContain(STACK_COPY.restorePointWritten(new Date(operation.updatedAtUnixMs).toLocaleString(UI_LOCALE)))
+    expect(wrapper.get('[data-stack-restore-point]').get('time').text()).toBe(relativeShort(Math.floor(operation.updatedAtUnixMs / MILLISECONDS_PER_SECOND), Date.now()))
     expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
   })
 
@@ -2124,7 +2541,9 @@ describe('stack QA regressions', () => {
     const { wrapper } = panel()
     await flushPromises()
     const title = wrapper.get('[data-stack-restore-title]')
-    expect(title.text()).toBe('Before restack of feature/b (1 branch)')
+    expect(title.text()).toBe(STACK_COPY.restorePointOperation)
+    expect(wrapper.get('[data-stack-restore-point]').text()).toContain(STACK_COPY.nodeCount(1))
+    expect(wrapper.get('[data-stack-restore-point]').get('details').text()).toContain('feature/b')
     expect(title.text()).not.toContain(operation.id)
     expect(title.text()).not.toContain(operation.stackId)
     expect(title.attributes('title')).toContain(operation.id)
@@ -2270,8 +2689,7 @@ describe('stack QA regressions', () => {
     expect(rows).toHaveLength(points.length)
     expect(rows.map((row) => row.attributes('data-stack-restore-point'))).toEqual([...points].reverse().map((point) => point.operationId))
     for (const row of rows) {
-      expect(row.element.tagName).toBe('DETAILS')
-      expect(row.attributes('open')).toBeUndefined()
+      expect(row.get('details').attributes('open')).toBeUndefined()
     }
     expect(wrapper.find('.sp-main [data-branch="main"]').exists()).toBe(true)
     expect(wrapper.find('.sp-inspector [data-stack-restore-points]').exists()).toBe(true)
@@ -2432,6 +2850,7 @@ describe('stack QA regressions', () => {
     await wrapper.get('[data-stack-adopt="feature/a"]').trigger('click')
     await flushPromises()
     expect(mockCommands.updateStack).toHaveBeenCalledTimes(1)
+    expect(mockCommands.updateStack).toHaveBeenCalledWith(repoPath, expect.any(Object), null)
     expect(mockCommands.updateStack.mock.calls[0]?.[1].nodes[0].tipOid).toBe(NODE_B_SHA)
   })
 

@@ -248,17 +248,27 @@ pub async fn update_stack_impl(
     store: Arc<store::SqlStore>,
     repo_path: String,
     stack: Stack,
+    display_name: Option<String>,
 ) -> Result<Stack, IpcError> {
     let target = repo_path.clone();
     dispatch::run_repository_stack_mutation(route, repo_path, None, move |canonical, context| {
-        gitvane_core::stack_commands::update_stack_impl(
-            &STACK_SERVICES,
-            store,
-            target,
-            stack,
-            canonical,
-            &context,
-        )
+        match display_name {
+            Some(display_name) => gitvane_core::stack_commands::rename_stack_impl(
+                &STACK_SERVICES,
+                store,
+                stack,
+                display_name,
+                canonical,
+            ),
+            None => gitvane_core::stack_commands::update_stack_impl(
+                &STACK_SERVICES,
+                store,
+                target,
+                stack,
+                canonical,
+                &context,
+            ),
+        }
     })
     .await
 }
@@ -848,6 +858,7 @@ pub async fn read_stack_branch_summaries(
 pub async fn update_stack(
     repo_path: String,
     stack: Stack,
+    display_name: Option<String>,
     store: State<'_, Arc<store::SqlStore>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
@@ -858,6 +869,7 @@ pub async fn update_stack(
         Arc::clone(store.inner()),
         repo_path,
         stack,
+        display_name,
     )
     .await
 }

@@ -7,10 +7,14 @@ use crate::ipc::dispatch::{run_repository_mutation, run_repository_read};
 use crate::ipc::route;
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::service::RemoteConnectionService;
+use shared_errors::Error;
 use std::sync::Arc;
-use tauri::State;
+use tauri::{Manager, State};
+use workspace_runtime::history_index::HistoryIndexService;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
+
+const HISTORY_INDEX_UNAVAILABLE: &str = "history index service is not registered";
 
 #[tauri::command]
 #[specta::specta]
@@ -19,18 +23,21 @@ pub async fn classify_branch_hygiene(
     base_ref: String,
     stale_after_days: u32,
     graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
-    history_index: State<'_, Arc<workspace_runtime::history_index::HistoryIndexService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<BranchHygieneReport, IpcError> {
+    let history_index = window
+        .try_state::<Arc<HistoryIndexService>>()
+        .map(|state| Arc::clone(state.inner()))
+        .ok_or_else(|| Error::Ipc { detail: HISTORY_INDEX_UNAVAILABLE.to_owned() })?;
     run_repository_read(
         route(&window, &remote, &windows),
         repo_path,
         ReadOperation::BranchHygiene { base_ref, stale_after_days },
         ReadServices {
             graph_cache: Some(Arc::clone(graph_cache.inner())),
-            history_index: Some(Arc::clone(history_index.inner())),
+            history_index: Some(history_index),
             ..ReadServices::default()
         },
         None,

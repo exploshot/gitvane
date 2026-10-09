@@ -16,8 +16,10 @@ const props = defineProps<{
   owners: readonly AgentWorktreeOwnership[]
 }>()
 const emit = defineEmits<{ openWorkbench: [] }>()
-const latestStep = computed(() => props.detail?.steps.at(-1) ?? null)
-const partialSteps = computed(() => props.detail !== null && props.detail.nextStepSequence !== null)
+const visibleDetail = computed(() => props.historyPhase === 'ready' && props.detail?.run.runId === props.run?.runId
+  ? props.detail : null)
+const latestStep = computed(() => visibleDetail.value?.steps.at(-1) ?? null)
+const partialSteps = computed(() => visibleDetail.value !== null && visibleDetail.value.nextStepSequence !== null)
 const currentStepLabel = computed(() => partialSteps.value ? AGENT_WORKBENCH_COPY.currentStepLoaded : AGENT_MAP_COPY.currentStep)
 const latestEventLabel = computed(() => partialSteps.value ? AGENT_MAP_COPY.latestLoadedEvent : AGENT_MAP_COPY.latestEvent)
 const latestEventText = computed(() => {
@@ -27,7 +29,7 @@ const latestEventText = computed(() => {
 })
 const ownership = computed(() => props.owners.find(row => row.worktree.path === props.run?.worktreePath) ?? null)
 const leaseHolder = computed(() => ownership.value?.owner?.runId ?? null)
-const worktreeAvailable = computed(() => props.detail?.worktreeAvailability === 'available'
+const worktreeAvailable = computed(() => visibleDetail.value?.worktreeAvailability === 'available'
   && ownership.value?.availability === 'available')
 const tone = computed<StatusTone>(() => {
   if (props.run?.state === 'completed') return 'passed'
@@ -45,14 +47,16 @@ const tone = computed<StatusTone>(() => {
       <GcStatusPill :tone="tone" :label="run.state" />
       <h3>{{ AGENT_WORKBENCH_COPY.runKinds[run.kind] }} · {{ run.runId.slice(0, AGENT_MAP_LAYOUT.shortId) }}</h3>
       <p>{{ AGENT_MAP_COPY.providerUnavailable }} · {{ run.runId }}</p>
-      <p data-ui="agent-workspace.map.current-step">{{ AGENT_MAP_COPY.ticketUnavailable }} · {{ currentStepLabel }}:
+      <p v-if="visibleDetail !== null" data-ui="agent-workspace.map.current-step">{{ AGENT_MAP_COPY.ticketUnavailable }} · {{ currentStepLabel }}:
         {{ latestStep?.kind ?? AGENT_WORKBENCH_COPY.unknown }}</p>
-      <h5 v-if="historyPhase !== 'loading'">{{ latestEventLabel }}</h5>
-      <GcEmptyState v-if="historyPhase === 'unavailable' || historyPhase === 'error'" icon="warning" :line="AGENT_WORKSPACE_COPY.unavailable" />
-      <p v-else-if="historyPhase === 'ready'" data-ui="agent-workspace.map.latest-event">{{ latestEventText }}</p>
-      <h5>{{ AGENT_MAP_COPY.worktree }}</h5>
-      <p v-if="run.worktreePath !== null && worktreeAvailable" :title="visibleRepositoryText(run.worktreePath)">{{ visibleRepositoryText(run.worktreePath) }}</p>
-      <p v-else>{{ AGENT_MAP_COPY.unavailableWorktree }}</p>
+      <h5 v-if="visibleDetail !== null">{{ latestEventLabel }}</h5>
+      <GcEmptyState v-if="historyPhase === 'unavailable' || historyPhase === 'error' || (historyPhase === 'ready' && visibleDetail === null)" icon="warning" :line="AGENT_WORKSPACE_COPY.unavailable" />
+      <p v-else-if="visibleDetail !== null" data-ui="agent-workspace.map.latest-event">{{ latestEventText }}</p>
+      <template v-if="visibleDetail !== null">
+        <h5>{{ AGENT_MAP_COPY.worktree }}</h5>
+        <p v-if="run.worktreePath !== null && worktreeAvailable" :title="visibleRepositoryText(run.worktreePath)">{{ visibleRepositoryText(run.worktreePath) }}</p>
+        <p v-else>{{ AGENT_MAP_COPY.unavailableWorktree }}</p>
+      </template>
       <p>{{ AGENT_MAP_COPY.leaseHolder }}: {{ leaseHolder ?? AGENT_MAP_COPY.noLease }}</p>
       <GcButton size="row" @click="emit('openWorkbench')">{{ AGENT_WORKBENCH_COPY.openWorkbench }}</GcButton>
     </template>

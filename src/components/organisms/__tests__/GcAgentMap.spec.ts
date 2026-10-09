@@ -1,7 +1,7 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import GcAgentMap from '@/components/organisms/GcAgentMap.vue'
-import { AGENT_MAP_COPY, AGENT_WORKBENCH_COPY } from '@/constants/agentRuns'
+import { AGENT_MAP_COPY, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { agentRun } from '@/tests/support/agentRunFixtures'
 import type { AgentRunDetail } from '@/types/generated/bindings'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
@@ -53,6 +53,37 @@ describe('GcAgentMap', () => {
     expect(wrapper.emitted('openWorkbench')).toHaveLength(1)
     await wrapper.setProps({ runs: [agentRun({ ...run, state: 'failed', revision: run.revision + 1 })] })
     expect(wrapper.get('.agents-map-node.run').attributes('data-state')).toBe('failed')
+  })
+
+  it('waits for selected run history before reporting its step or worktree availability', async () => {
+    const run = agentRun({ worktreePath: '/work/agent-one', worktreeId: 'one' })
+    const wrapper = mount(GcAgentMap, { props: { ...baseProps, runs: [run], selectedRunId: run.runId,
+      selectedRun: run, historyPhase: 'loading' } })
+    const inspector = wrapper.get('[data-ui="agent-workspace.map.inspector"]')
+    expect(inspector.text()).toContain(run.runId)
+    expect(inspector.find('[data-ui="agent-workspace.map.current-step"]').exists()).toBe(false)
+    expect(inspector.find('[data-ui="agent-workspace.map.latest-event"]').exists()).toBe(false)
+    expect(inspector.text()).not.toContain(AGENT_MAP_COPY.unavailableWorktree)
+
+    const step: AgentRunDetail['steps'][number] = { runId: run.runId, sequence: 1, eventSequence: 1,
+      attempt: 1, revision: 1, runState: 'running', kind: 'admission', state: 'succeeded',
+      startedAtMs: 100, finishedAtMs: 150, failure: null }
+    const detail: AgentRunDetail = { run, worktreeAvailability: 'missing', steps: [step], artifacts: [],
+      nextStepSequence: null, nextArtifactId: null }
+    await wrapper.setProps({ historyPhase: 'ready', detail })
+    expect(inspector.get('[data-ui="agent-workspace.map.current-step"]').text()).toContain('admission')
+    expect(inspector.text()).toContain(AGENT_MAP_COPY.unavailableWorktree)
+
+    await wrapper.setProps({ historyPhase: 'loading' })
+    expect(inspector.find('[data-ui="agent-workspace.map.current-step"]').exists()).toBe(false)
+    expect(inspector.text()).not.toContain(AGENT_MAP_COPY.unavailableWorktree)
+
+    const other = agentRun({ runId: '00000000000000000000000000000002', worktreePath: '/work/agent-two' })
+    await wrapper.setProps({ runs: [run, other], selectedRunId: other.runId, selectedRun: other,
+      historyPhase: 'ready' })
+    expect(inspector.find('[data-ui="agent-workspace.map.current-step"]').exists()).toBe(false)
+    expect(inspector.text()).toContain(AGENT_WORKSPACE_COPY.unavailable)
+    expect(inspector.text()).not.toContain(AGENT_MAP_COPY.unavailableWorktree)
   })
 
   it('labels a paginated step as loaded history until the final step page arrives', async () => {

@@ -222,6 +222,7 @@ impl ReadResult {
                 | Self::CommitIdentity(_)
                 | Self::CommitPatch(_)
                 | Self::DestructivePreview(_)
+                | Self::ContextTarget(_)
                 | Self::CommitGraph(_)
                 | Self::Branches(_)
                 | Self::Tags(_)

@@ -1,6 +1,7 @@
 use redb::{Database, TableHandle};
 
-const EXPECTED_SCHEMA_VERSION: u32 = 14;
+const FILE_INSPECTION_SCHEMA_VERSION: u32 = 14;
+const CURRENT_SCHEMA_VERSION: u32 = 15;
 const REMOVED_FILE_CACHE_TABLE: &str = "file_inspection_cache_v1";
 const MIN_CACHE_TABLES: usize = 2;
 
@@ -15,7 +16,7 @@ fn assert_no_file_cache_table(database: &Database) {
 #[test]
 fn file_inspection_uses_v14_without_a_new_redb_table() {
     let database = store::open_in_memory().unwrap();
-    assert_eq!(store::SCHEMA_VERSION, EXPECTED_SCHEMA_VERSION);
+    assert_eq!(store::SCHEMA_VERSION, CURRENT_SCHEMA_VERSION);
     assert_no_file_cache_table(&database);
 }
 
@@ -28,7 +29,7 @@ fn existing_v14_cache_opens_without_a_file_inspection_migration() {
     write
         .open_table(store::META_TABLE)
         .unwrap()
-        .insert(store::SCHEMA_VERSION_KEY, EXPECTED_SCHEMA_VERSION)
+        .insert(store::SCHEMA_VERSION_KEY, FILE_INSPECTION_SCHEMA_VERSION)
         .unwrap();
     write.commit().unwrap();
     drop(database);

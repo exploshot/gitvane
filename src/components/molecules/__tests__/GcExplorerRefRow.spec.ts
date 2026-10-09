@@ -93,7 +93,7 @@ const MUTATION_ENTRY_LABELS = [
   labels.resetCurrentBranchSoft, labels.resetCurrentBranchMixed, labels.resetCurrentBranchHard,
   labels.editCommitMessage, labels.revertCommit, labels.dropCommit, labels.moveCommitDown,
   labels.applyPatch, labels.renameRef(localBranch.name), labels.setUpstream, labels.createTag,
-  labels.createAnnotatedTag,
+  labels.createAnnotatedTag, labels.deleteRef(localBranch.name),
 ]
 const headBranch: BranchRef = {
   name: 'main', fullName: 'refs/heads/main', kind: 'localBranch',
@@ -722,7 +722,7 @@ describe('GcExplorerRefRow', () => {
     expect(items.length).toBeGreaterThan(12)
     for (const label of MUTATION_ENTRY_LABELS) expect(itemFor(items, label).attributes('aria-disabled')).toBe('true')
     const reasons = wrapper.findAllComponents(GcTooltip).map((tooltip) => tooltip.props('text'))
-    expect(reasons.filter((reason) => reason === BRANCH_ACTION_COPY.unavailable.busy)).toHaveLength(12)
+    expect(reasons.filter((reason) => reason === BRANCH_ACTION_COPY.unavailable.busy)).toHaveLength(MUTATION_ENTRY_LABELS.length)
   })
   it('keeps a confirmed reset result with its originating repository tab', async () => {
     primeStore()
@@ -975,7 +975,7 @@ describe('Remote branch actions', () => {
     } })
     const { wrapper, items } = await openMenu(localBranch)
     for (const label of [labels.editCommitMessage, labels.dropCommit, labels.moveCommitDown]) {
-      expect(itemFor(items, label).attributes('disabled')).toBeDefined()
+      expect(itemFor(items, label).attributes('aria-disabled')).toBe('true')
     }
     expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text')))
       .toContain(CONTEXT_MENU_COPY.unavailable.rewriteOutsideHead)
@@ -990,7 +990,7 @@ describe('Remote branch actions', () => {
         branchMerged: true, branchCheckedOut,
       } })
       const { wrapper, items } = await openMenu(localBranch)
-      expect(itemFor(items, labels.deleteRef(localBranch.name)).attributes('disabled')).toBeDefined()
+      expect(itemFor(items, labels.deleteRef(localBranch.name)).attributes('aria-disabled')).toBe('true')
       expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text'))).toContain(branchCheckedOut
         ? CONTEXT_MENU_COPY.unavailable.branchDeleteCheckedOut
         : CONTEXT_MENU_COPY.unavailable.branchDeleteWorktreeUnavailable)
@@ -1002,7 +1002,7 @@ describe('Remote branch actions', () => {
     const { wrapper } = await openMenu(localBranch)
     await wrapper.setProps({ branch: { ...localBranch, targetSha: 'changed-tip' } })
     const items = wrapper.findAll('[role="menuitem"]')
-    expect(itemFor(items, labels.deleteRef(localBranch.name)).attributes('disabled')).toBeDefined()
+    expect(itemFor(items, labels.deleteRef(localBranch.name)).attributes('aria-disabled')).toBe('true')
     expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text')))
       .toContain(CONTEXT_MENU_COPY.unavailable.targetChanged)
   })

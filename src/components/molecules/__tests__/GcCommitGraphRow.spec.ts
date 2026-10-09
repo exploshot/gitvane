@@ -514,7 +514,7 @@ describe('GcCommitGraphRow context menu', () => {
 
   it('emits every enabled action with the repository scope, sha and pinned ref name', async () => {
     const branch = makeBranch('main', childCommit.sha)
-    const wrapper = await inspectedRow({ refs: [branch] })
+    const wrapper = await openedHeadRow({ refs: [branch] })
     const menus = wrapper.findAllComponents(GcContextMenu)
     const menu = menus[0]
     if (menu === undefined) throw new Error(CONTEXT_MENU_COPY.label)

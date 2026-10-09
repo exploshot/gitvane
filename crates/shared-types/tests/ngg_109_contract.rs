@@ -319,6 +319,70 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             checked.insert(stringify!($ty));
         }};
     }
+    check!(
+        ContextTargetState,
+        ContextTargetState {
+            rewrite_reachable: true,
+            interactive_rebase_range: false,
+            replay_blocked: false,
+            has_parent: true,
+            has_older_neighbor: false,
+            branch_merged: Some(true),
+            branch_checked_out: Some(false),
+        },
+        [
+            "branchCheckedOut",
+            "branchMerged",
+            "hasOlderNeighbor",
+            "hasParent",
+            "interactiveRebaseRange",
+            "replayBlocked",
+            "rewriteReachable"
+        ]
+    );
+    check!(
+        FileHistoryEntry,
+        FileHistoryEntry {
+            sha: "a".repeat(40),
+            path: "new.txt".into(),
+            previous_path: Some("old.txt".into()),
+            parent_sha: Some("b".repeat(40)),
+            summary: "rename".into(),
+            timestamp: 1,
+        },
+        ["parentSha", "path", "previousPath", "sha", "summary", "timestamp"]
+    );
+    let blame_line = FileBlameLine {
+        number: 1,
+        content: "line".into(),
+        sha: "a".repeat(40),
+        original_path: "old.txt".into(),
+        original_line: 2,
+        timestamp: 1,
+        summary: "rename".into(),
+        parent_sha: Some("b".repeat(40)),
+        parent_path: Some("old.txt".into()),
+    };
+    check!(
+        FileBlameLine,
+        blame_line.clone(),
+        [
+            "content",
+            "number",
+            "originalLine",
+            "originalPath",
+            "parentPath",
+            "parentSha",
+            "sha",
+            "summary",
+            "timestamp"
+        ]
+    );
+    check!(
+        FileBlame,
+        FileBlame { revision: "a".repeat(40), path: "new.txt".into(), lines: vec![blame_line] },
+        ["lines", "path", "revision"]
+    );
     check!(MergeState, MergeState { source_ref: None }, ["sourceRef"]);
     check!(RebaseAvailability, RebaseAvailability::Available, ["kind"]);
     check!(

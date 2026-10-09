@@ -5,6 +5,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
 import { BRANCH_HEALTH_COPY, DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { useRepositoryStore } from '@/stores/repository'
+import type { BranchHygieneVerdict } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ classifyBranchHygiene: vi.fn(), removeBranchAndWorktree: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -12,7 +13,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 const tip = 'a'.repeat(40)
 const recentTip = 'd'.repeat(40)
 const baseTip = 'b'.repeat(40)
-const verdict = { kind: 'landed', evidence: { equivalence: 'reachable', baseTipOid: baseTip, matched: [] } }
+const verdict = { kind: 'landed', evidence: { equivalence: 'reachable', baseTipOid: baseTip, matched: [] } } satisfies BranchHygieneVerdict
 
 function report() {
   return {
@@ -102,18 +103,20 @@ it('allows selecting a gone branch whose content landed without unique commits',
   const goneVerdict = {
     kind: 'gone', upstreamRef: 'refs/remotes/origin/gone',
     content: verdict, uniqueContent: null,
-  }
-  data.entries.push({ branchName: 'gone', tipOid: goneTip, isHead: false, verdict: goneVerdict,
-    worktree: null, worktrees: [], worktreePaths: [] })
+  } satisfies BranchHygieneVerdict
+  const goneEntry = { branchName: 'gone', tipOid: goneTip, isHead: false, verdict: goneVerdict,
+    worktree: null, worktrees: [], worktreePaths: [] }
   const uniqueTip = 'f'.repeat(40)
-  data.entries.push({ branchName: 'gone-unique', tipOid: uniqueTip, isHead: false,
+  const uniqueEntry = { branchName: 'gone-unique', tipOid: uniqueTip, isHead: false,
     verdict: { ...goneVerdict, uniqueContent: { unreachableCommitOid: uniqueTip } },
-    worktree: null, worktrees: [], worktreePaths: [] })
+    worktree: null, worktrees: [], worktreePaths: [] }
   data.health.rows.push({ branchName: 'gone', tipOid: goneTip, ageDays: 4, ahead: 0, behind: 0,
     stale: false, merged: true, debt: 4, reason: 'merged', protected: false })
   data.health.rows.push({ branchName: 'gone-unique', tipOid: uniqueTip, ageDays: 4, ahead: 1, behind: 0,
     stale: false, merged: false, debt: 5, reason: 'current', protected: false })
-  commands.classifyBranchHygiene.mockResolvedValue({ status: 'ok', data })
+  commands.classifyBranchHygiene.mockResolvedValue({ status: 'ok', data: {
+    ...data, entries: [...data.entries, goneEntry, uniqueEntry],
+  } })
   const wrapper = mountPanel()
   await flushPromises()
   const selectors = wrapper.findAll('input[type="checkbox"]')

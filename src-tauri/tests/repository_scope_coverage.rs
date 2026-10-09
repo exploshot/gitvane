@@ -165,8 +165,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 53;
-const TYPED_READ_COMMANDS: usize = 31;
+const READ_REGISTRY_COMMANDS: usize = 56;
+const TYPED_READ_COMMANDS: usize = 34;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BranchHygiene",
@@ -175,11 +175,14 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "CommitGraph",
     "CommitIdentity",
     "CommitPatch",
+    "ContextTarget",
     "DestructivePreview",
     "DiffContext",
     "DiffFile",
     "DiffFiles",
     "DiffStats",
+    "FileBlame",
+    "FileHistory",
     "GraphPage",
     "HistoryPurges",
     "MergeConflicts",

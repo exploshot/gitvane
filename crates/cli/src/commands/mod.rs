@@ -73,6 +73,8 @@ const LOG_UNTIL_HELP: &str = "Select commits older than this Git date";
 const LOG_ONELINE_HELP: &str = "Show abbreviated commit ids and subjects";
 const LOG_FOLLOW_HELP: &str = "Show commits affecting a file across renames";
 const BLAME_ABOUT: &str = "Show the commit responsible for each file line";
+const BLAME_PATH_HELP: &str = "File path relative to the repository root";
+const BLAME_REV_HELP: &str = "Revision to blame instead of the current commit";
 const SHOW_ABOUT: &str = "Show a commit and its first-parent diff";
 const DIFF_ABOUT: &str = "Show a diff";
 const DIFF_STAGED_HELP: &str = "Diff the index against HEAD";
@@ -244,9 +246,9 @@ pub enum Command {
     },
     #[command(about = BLAME_ABOUT)]
     Blame {
-        #[arg(value_name = "PATH", value_parser = crate::parse_text)]
+        #[arg(value_name = "PATH", help = BLAME_PATH_HELP, value_parser = crate::parse_text)]
         path: String,
-        #[arg(long, value_name = "REV", value_parser = crate::parse_text)]
+        #[arg(long, value_name = "REV", help = BLAME_REV_HELP, value_parser = crate::parse_text)]
         rev: Option<String>,
     },
     #[command(about = SHOW_ABOUT)]

@@ -54,12 +54,12 @@ describe('GcFileInspection', () => {
   })
 
   it('discards a history response after the repository changes', async () => {
-    let finish: ((value: unknown) => void) | null = null
+    let finish: (value: unknown) => void = vi.fn()
     commands.getFileHistory.mockReturnValue(new Promise(resolve => { finish = resolve }))
     const wrapper = mount(GcFileInspection, { props: selected })
     await wrapper.findAll('button').find(button => button.text() === 'File history')?.trigger('click')
     await wrapper.setProps({ repoPath: '/another' })
-    finish?.({ status: 'ok', data: [{ sha: '1234567890', path: 'old.txt', summary: 'stale', timestamp: 100 }] })
+    finish({ status: 'ok', data: [{ sha: '1234567890', path: 'old.txt', summary: 'stale', timestamp: 100 }] })
     await flushPromises()
     expect(wrapper.text()).not.toContain('stale')
   })

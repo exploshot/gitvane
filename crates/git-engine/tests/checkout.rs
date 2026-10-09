@@ -381,6 +381,7 @@ fn delete_at_tip_refuses_unavailable_worktree_without_removing_branch() {
 fn delete_at_tip_removes_branch_configuration() {
     let fixture = BareRemoteFixture::new("branch-delete-config-cleanup");
     let oid = remote_topic(&fixture);
+    fixture.local.reference(TOPIC_TRACKING, oid, false, "test remote branch").unwrap();
     let mut branch = fixture.local.find_branch(TOPIC, BranchType::Local).unwrap();
     branch.set_upstream(Some(TOPIC_TRACKING)).unwrap();
 

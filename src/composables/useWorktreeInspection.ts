@@ -14,7 +14,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeInspectionViewRecord } from '@/stores/workspace'
 import type { DiffFile, DiffFileSummary, IpcError } from '@/types/generated/bindings'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 
 export function useWorktreeInspection() {
   const store = useRepositoryStore()

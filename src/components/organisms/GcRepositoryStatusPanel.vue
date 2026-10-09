@@ -18,6 +18,7 @@ import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
 import { useWorkingTreeRows } from '@/composables/useWorkingTreeRows'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
+import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
@@ -33,7 +34,7 @@ const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup];
 
 const store = useRepositoryStore()
 const historyPurge = useHistoryPurgeStore()
-const { loadState, error, repoPath, status, stagingPending, stagingError, stagingBatch } = storeToRefs(store)
+const { loadState, ipcContractState, error, repoPath, status, stagingPending, stagingError, stagingBatch } = storeToRefs(store)
 const ownership = useOwnershipGaps(() => repoPath.value)
 const { valid, rows, clean } = useWorkingTreeRows()
 const { query: fileQuery, filtered } = useFuzzyFileSearch(rows, row => [row.entry.path, row.entry.origPath].filter((path): path is string => typeof path === 'string'))
@@ -189,7 +190,7 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
       <GcEmptyState v-if="loadState === 'idle'" icon="repository" :line="REPOSITORY_STATUS_COPY.idle" />
       <div v-else-if="loadState === 'loading'" />
       <div v-else-if="loadState === 'error'" role="alert">
-        <GcEmptyState icon="failed" :line="REPOSITORY_COPY.errorHeading" :detail="error?.message ?? SHELL_COPY.ipcFailed" />
+        <GcEmptyState icon="failed" :line="ipcContractState === 'bindings-out-of-date' ? IPC_CONTRACT_COPY.heading : REPOSITORY_COPY.errorHeading" :detail="error?.message ?? SHELL_COPY.ipcFailed" />
       </div>
       <div v-else-if="status === null && stagingError === null" />
       <GcEmptyState v-else role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="stagingError?.message ?? SHELL_COPY.invalidDto" />

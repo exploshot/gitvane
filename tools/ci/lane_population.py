@@ -33,7 +33,7 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 846),
     'shared-errors': ('shared_errors_integration', 25),
     'shared-types': ('shared_types_integration', 407),
-    'workspace-runtime': ('workspace_runtime_integration', 834),
+    'workspace-runtime': ('workspace_runtime_integration', 835),
     'gitvane-cli': ('gitvane_cli_integration', 1069),
 }
 ADDITIONAL_TESTS = (
@@ -49,8 +49,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 6),
     ('review-analysis', 'ordering', 75),
 )
-TOOLS_CI_TEST_COUNT = 296
-TOOLS_CI_TEST_DIGEST = 'a07ac21d985fbebbd15832ff3eb9fb79a3e30bd80fc8afa79bc2fed18eb08241'
+TOOLS_CI_TEST_COUNT = 299
+TOOLS_CI_TEST_DIGEST = 'c73bfc7f7040c448866b5cd0d9afff9eff9bc21c09799857b5adf41ed9ca2a2f'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -68,7 +68,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 853)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 854)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': 'f873c49e38256dd898902f83592f146392cf29778115050958905e231db4a478',
@@ -88,8 +88,8 @@ EXPECTED_NAME_DIGESTS = {
     'providers': 'e5587bdb0c826f6909529b6eeb8ad306b0a1c667d869e21532e18b88a5562804',
     'shared-errors': '666f08b1284cc535f1382621b977610ca9cc57c186f985542b73493f27612065',
     'shared-types': 'eef22e581e1f6f757d5ac581d62a4d279c54cbbc275be4e518bab214c5f02fb0',
-    'workspace-runtime': '6df6f88c15461468d1001eb072f16ac20c1117e3b69b59025d91762fb74cc3b7',
-    'workspace-runtime+lease-test-support': '69ff4db0ec3ac7ce511263c48fa0ab665e83ec7402e9c85ff515bd134e8ebdb8',
+    'workspace-runtime': 'e74303e5c7c97281b8d485061abeb3014942c3d387f2dde006210290942253e0',
+    'workspace-runtime+lease-test-support': '78961f74105fad273058676ebead0ba92475123408ec44d14e33d45ea331bd6d',
     'gitvane-cli': 'beab148aa96fae093ae25cbdbf09894238d2c04e43bb2598701e22c686247a23',
     'gitvane-core/review_analysis': '50c125e6b43e78ef251fd15041f185d7163c67faacc1d8d217d193f18b42ec72',
     'review-analysis/ordering': '45e5e941765b495485759f0c9eed369b4c4be07d38bb67a87a33dd01a65d4ae4',

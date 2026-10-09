@@ -1,5 +1,6 @@
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
-import { commands, PR_INBOX_CONSTANTS } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
+import { PR_INBOX_CONSTANTS } from '@/types/generated/bindings'
 import type {
   NormalizedPullRequest,
   PrInboxAccountState,

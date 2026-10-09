@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -34,6 +37,11 @@ function mountConnections() {
 }
 
 describe('GcDashboardConnections', () => {
+  it('keeps a wrapped PR card tall enough for its scrollable inbox without a viewport media query', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/components/organisms/GcDashboardConnections.vue'), 'utf8')
+    expect(source).toMatch(/\.dashboard-pr-card\s*\{[^}]*min-height:\s*var\(--dashboard-pr-fallback-min-height\)/)
+  })
+
   it('keeps unknown results distinct from a completed empty inbox', async () => {
     const { wrapper, store } = mountConnections()
     expect(wrapper.findAll('[data-pr-bucket]')).toHaveLength(2)

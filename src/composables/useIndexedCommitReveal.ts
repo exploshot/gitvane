@@ -1,7 +1,7 @@
 import { onScopeDispose, watch, type Ref } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import { INDEX_RECOVERY_MS } from '@/composables/useIndexedHistory'
 import { INDEX_COPY } from '@/constants/indexedHistory'
 

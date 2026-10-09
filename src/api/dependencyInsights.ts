@@ -1,5 +1,5 @@
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type {
   AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, CorpusSyncFailureReason, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
   DependencyInsight, DependencyInsightReport, DependencyInsightSelector, Ecosystem, EcosystemAdvisoryCount, SyncAdvisoryCorpusRequest,

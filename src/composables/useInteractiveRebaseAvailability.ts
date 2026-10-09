@@ -1,6 +1,6 @@
 import { ref, type Ref } from 'vue'
 
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
 import { useRepositoryStore } from '@/stores/repository'

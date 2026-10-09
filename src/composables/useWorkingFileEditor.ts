@@ -7,7 +7,7 @@ import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/consta
 import {
   canOpenDraft, discardDraft, draftKey, readDraft, releaseDraft, workingFileDraftCount, writeDraft,
 } from '@/stores/workingFileDrafts'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type {
   IpcError, WorkingFileRead, WorkingFileSave, WorkingFileVersion,
 } from '@/types/generated/bindings'

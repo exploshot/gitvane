@@ -8,6 +8,7 @@ const MAX_COMMITS: usize = 10_000;
 const MAX_MESSAGE_BYTES: usize = 128 * 1024;
 const MAX_TOTAL_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
 const INVALID_MESSAGE: &str = "commit message is not valid UTF-8";
+const INVALID_RANGE: &str = "changelog from revision must be an ancestor of to revision";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ChangelogCommit {
@@ -26,6 +27,13 @@ pub fn read_changelog_commits(
     let repository = open_repository(repo_path)?;
     let from_oid = Oid::from_str(&from).map_err(|error| git_err(OPERATION, error))?;
     let to_oid = Oid::from_str(&to).map_err(|error| git_err(OPERATION, error))?;
+    if from_oid != to_oid
+        && !repository
+            .graph_descendant_of(to_oid, from_oid)
+            .map_err(|error| git_err(OPERATION, error))?
+    {
+        return Err(Error::Validation { reason: INVALID_RANGE.to_owned() });
+    }
     let mut walk = repository.revwalk().map_err(|error| git_err(OPERATION, error))?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME).map_err(|error| git_err(OPERATION, error))?;
     walk.push(to_oid).map_err(|error| git_err(OPERATION, error))?;

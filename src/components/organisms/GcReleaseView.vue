@@ -21,7 +21,27 @@ const actionError = ref<string | null>(null)
 const fromRef = ref('')
 const toRef = ref('')
 const tagCollator = new Intl.Collator(undefined, { numeric: true })
-const tagNames = computed(() => [...new Set(props.tags)].sort(tagCollator.compare))
+const VERSION_TAG = /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
+const MISSING_VERSION_PART = '0'
+
+function compareTagNames(left: string, right: string): number {
+  const leftVersion = VERSION_TAG.exec(left)
+  const rightVersion = VERSION_TAG.exec(right)
+  if (leftVersion === null || rightVersion === null) return tagCollator.compare(left, right)
+
+  const leftParts = leftVersion[1].split('.')
+  const rightParts = rightVersion[1].split('.')
+  for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index += 1) {
+    const order = tagCollator.compare(leftParts[index] ?? MISSING_VERSION_PART, rightParts[index] ?? MISSING_VERSION_PART)
+    if (order !== 0) return order
+  }
+
+  if (leftVersion[2] === undefined && rightVersion[2] !== undefined) return 1
+  if (leftVersion[2] !== undefined && rightVersion[2] === undefined) return -1
+  return tagCollator.compare(left, right)
+}
+
+const tagNames = computed(() => [...new Set(props.tags)].sort(compareTagNames))
 let generation = 0
 
 useBackgroundStatusTask({

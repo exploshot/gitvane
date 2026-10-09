@@ -35,6 +35,34 @@ fn changelog_range_reads_annotated_tags_and_excludes_the_base() {
 }
 
 #[test]
+fn changelog_range_rejects_reversed_and_unrelated_tags() {
+    let fixture = common::scratch_repo_path("changelog-invalid-range");
+    std::fs::create_dir_all(&fixture).unwrap();
+    let repo = git2::Repository::init(&fixture).unwrap();
+    let signature = Signature::now("Release fixture", "release@example.invalid").unwrap();
+    let tree_id = repo.index().unwrap().write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let base = repo.commit(Some("HEAD"), &signature, &signature, "base", &tree, &[]).unwrap();
+    let base_object = repo.find_object(base, None).unwrap();
+    repo.tag_lightweight("v1", &base_object, false).unwrap();
+    let latest = commit(&repo, base, "feat(core): later release");
+    let latest_object = repo.find_object(latest, None).unwrap();
+    repo.tag_lightweight("v2", &latest_object, false).unwrap();
+    let base_commit = repo.find_commit(base).unwrap();
+    let side = repo
+        .commit(None, &signature, &signature, "feat(core): side release", &tree, &[&base_commit])
+        .unwrap();
+    let side_object = repo.find_object(side, None).unwrap();
+    repo.tag_lightweight("v-side", &side_object, false).unwrap();
+
+    let reversed = read_changelog_commits(fixture.to_str().unwrap(), "v2", "v1").unwrap_err();
+    assert!(matches!(reversed, shared_errors::Error::Validation { .. }));
+    let unrelated = read_changelog_commits(fixture.to_str().unwrap(), "v-side", "v2").unwrap_err();
+    assert!(matches!(unrelated, shared_errors::Error::Validation { .. }));
+    std::fs::remove_dir_all(&fixture).unwrap();
+}
+
+#[test]
 fn changelog_range_retains_merge_commits() {
     let fixture = common::scratch_repo_path("changelog-merge-range");
     std::fs::create_dir_all(&fixture).unwrap();

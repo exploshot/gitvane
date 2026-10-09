@@ -63,6 +63,16 @@ describe('GcReleaseView', () => {
     expect(commands.getChangelog).toHaveBeenCalledWith(REPO, 'v2', 'v10')
   })
 
+  it('orders prerelease tags before the corresponding final tag', async () => {
+    commands.getChangelog.mockResolvedValue({ status: 'ok', data: { ...report, fromRef: 'v2.0-rc1', toRef: 'v2.0' } })
+    const wrapper = mountView(REPO, ['v2.0', 'v1.9', 'v2.0-rc1'])
+    expect((wrapper.get('[data-ui="release-from"]').element as HTMLSelectElement).value).toBe('v2.0-rc1')
+    expect((wrapper.get('[data-ui="release-to"]').element as HTMLSelectElement).value).toBe('v2.0')
+    await wrapper.get('[data-ui="release-load"]').trigger('click')
+    await flushPromises()
+    expect(commands.getChangelog).toHaveBeenCalledWith(REPO, 'v2.0-rc1', 'v2.0')
+  })
+
   it('exports the same Markdown as a file', async () => {
     commands.getChangelog.mockResolvedValue({ status: 'ok', data: report })
     const createObjectURL = vi.fn().mockReturnValue('blob:release')

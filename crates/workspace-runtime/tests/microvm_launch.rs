@@ -470,7 +470,33 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         services.get_session_description(cancelled.run_id).await.expect("recorded session"),
         description.with_scratch_used_bytes(Some(EXPECTED_USED_BYTES))
     );
+    let scratch_path = layer.scratch_path();
     assert!(layer.discard().expect("discard").is_empty());
+    store
+        .transition_microvm_state(
+            description.session_id.clone(),
+            shared_types::microvm::MicroVmState::Preparing,
+            shared_types::microvm::MicroVmState::Booting,
+        )
+        .await
+        .expect("booting session");
+    store
+        .transition_microvm_state(
+            description.session_id.clone(),
+            shared_types::microvm::MicroVmState::Booting,
+            shared_types::microvm::MicroVmState::Ready,
+        )
+        .await
+        .expect("ready session");
+    assert!(matches!(
+        services.get_session_description(started.run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })
+    ));
+    fs::create_dir_all(&scratch_path).expect("unreadable scratch path");
+    assert!(matches!(
+        services.get_session_description(started.run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })
+    ));
     assert_eq!(runner.starts.load(Ordering::SeqCst), EXPECTED_STARTS);
     assert_eq!(runner.stops.load(Ordering::SeqCst), EXPECTED_STOPS);
     store

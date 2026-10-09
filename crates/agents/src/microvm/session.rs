@@ -608,7 +608,8 @@ fn stop_worker_state(
         }
         lock(state, id)?.backend = None;
     }
-    let residue = match lock(state, id)?.scratch.take() {
+    let scratch = { lock(state, id)?.scratch.take() };
+    let residue = match scratch {
         Some(scratch) => {
             lock(state, id)?.scratch_used_bytes = scratch.used_bytes().ok();
             scratch.discard()?

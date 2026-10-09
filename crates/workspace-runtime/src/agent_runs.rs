@@ -3030,8 +3030,8 @@ impl RunServices {
             &record.session.session_id,
             Path::new(&record.scratch_path),
         )
-        .ok();
-        Ok(record.session.with_scratch_used_bytes(used))
+        .map_err(|_| run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() }))?;
+        Ok(record.session.with_scratch_used_bytes(Some(used)))
     }
 
     pub async fn list(

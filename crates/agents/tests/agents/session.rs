@@ -32,6 +32,8 @@ use agents::microvm::session::{
     validate_preview_snapshot_mount, validate_worker_mount,
 };
 
+#[cfg(target_os = "macos")]
+use agents::ContainedVmLaunch;
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
     AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestCommandSpec,
@@ -109,6 +111,12 @@ const STREAM_FRAME_COUNT: usize = 16;
 const EMPTY_FRAME_OUTPUT_LIMIT: u64 = 64;
 const EMPTY_FRAME_FLOOD_COUNT: usize = 128;
 const RUNTIME: Duration = Duration::from_secs(60);
+#[cfg(target_os = "macos")]
+const WORKER_STOP_DEADLINE: Duration = Duration::from_secs(2);
+#[cfg(target_os = "macos")]
+const WORKER_MANIFEST_BYTES: &[u8] = b"worker manifest";
+#[cfg(target_os = "macos")]
+const WORKER_KERNEL_BYTES: &[u8] = b"worker kernel";
 const REVISION: u64 = 1;
 const DOORBELL_REPLY: &[u8] = b"\0\0\0\x04ACK1\0\0\0\x06\x03\0\0\0\0\0";
 const CLI_OUTPUT: &[u8] = b"CLI output";
@@ -2764,6 +2772,57 @@ async fn stopped_session_reports_guest_scratch_usage() {
     assert_eq!(session.scratch_used_bytes().expect("live usage"), EXPECTED_USED_BYTES);
     let report = session.stop(STOP_GRACE).await.expect("stop");
     assert_eq!(report.scratch_used_bytes, Some(EXPECTED_USED_BYTES));
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn failed_worker_launch_with_scratch_stops_without_deadlock() {
+    let fixture = Fixture::new(None);
+    let root = fixture.base_path.parent().expect("canonical fixture root");
+    let manifest = root.join("worker-manifest");
+    let kernel = root.join("worker-kernel");
+    fs::write(&manifest, WORKER_MANIFEST_BYTES).expect("manifest");
+    fs::write(&kernel, WORKER_KERNEL_BYTES).expect("kernel");
+    let artifacts = SessionArtifacts::new(
+        manifest,
+        kernel.clone(),
+        sha2::Sha256::digest(WORKER_KERNEL_BYTES).into(),
+        fixture.base_path.clone(),
+        sha2::Sha256::digest(BASE_BYTES).into(),
+        None,
+        root.join("worker-runtime"),
+    )
+    .expect("worker artifacts");
+    let backend = Arc::new(
+        MicroVmWorkerBackend::new(
+            fixture.spec.description().architecture,
+            format!("{:x}", sha2::Sha256::digest(WORKER_MANIFEST_BYTES)),
+            artifacts,
+            fixture.scratch_root.clone(),
+            fixture.limits,
+        )
+        .expect("worker backend"),
+    );
+    fs::remove_file(kernel).expect("remove kernel after verification");
+    let id = fixture.spec.description().session_id.clone();
+    let worktree = fixture.worktree.canonical_path.clone();
+    let directory = Arc::new(fs::File::open(&worktree).expect("held worktree"));
+    let launch = ContainedVmLaunch::new(worktree, root.join("checkout"), directory, FENCE);
+    assert!(backend.start(id.clone(), launch).await.is_err());
+    let scratch_path = ScratchLayer::planned_path(&fixture.scratch_root, &id);
+    assert!(scratch_path.is_file());
+    let runtime = tokio::runtime::Handle::current();
+    let stopping = Arc::clone(&backend);
+    let report = tokio::time::timeout(
+        WORKER_STOP_DEADLINE,
+        tokio::task::spawn_blocking(move || runtime.block_on(stopping.stop_start(id))),
+    )
+    .await
+    .expect("stop deadline")
+    .expect("stop task")
+    .expect("stop report");
+    assert!(report.overlay_removed);
+    assert!(!scratch_path.exists());
 }
 
 #[tokio::test]

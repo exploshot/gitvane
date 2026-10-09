@@ -96,6 +96,9 @@ const DETAIL_COMMAND: &str = "agent.run.detail";
 const LIST_COMMAND: &str = "agent.run.list";
 const STATS_COMMAND: &str = "agent.stats";
 const STATS_REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
+const STATS_AMOUNT_NOT_REPORTED: &str = "amount not reported";
+const STATS_USD_MICROS: u64 = 1_000_000;
+const STATS_USD_MICRO_DIGITS: usize = 6;
 const REPLAY_COMMAND: &str = "agent.run.replay";
 const ARTIFACT_COMMAND: &str = "agent.run.artifact";
 const AUTHOR_COMMAND: &str = "agent.run.author";
@@ -351,13 +354,15 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
     ) {
         match Remote::discover_for_repository(local.path()).await? {
             Some(remote) => return run_remote(command, &Target::Remote(Box::new(remote))).await,
+            None if matches!(&command, RunCommand::Stats) => {
+                return stats_output(&RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
+            }
             None if matches!(
                 &command,
                 RunCommand::Start { .. }
                     | RunCommand::Show { .. }
                     | RunCommand::Output { .. }
                     | RunCommand::List { .. }
-                    | RunCommand::Stats
                     | RunCommand::Replay { .. }
             ) =>
             {
@@ -510,13 +515,28 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
             .iter()
             .map(|row| {
                 format!(
-                    "{:?}\t{} runs\t{} completed\t{} failed\t{} cancelled\t{} ms\tcost unavailable",
+                    "{:?}\t{} runs\t{} completed\t{} failed\t{} cancelled\t{} ms\t{} input tokens\t{} output tokens\t{} cached input tokens\t{} cache creation tokens\t{}",
                     row.kind,
                     row.run_count,
                     row.completed_count,
                     row.failed_count,
                     row.cancelled_count,
-                    row.total_duration_ms
+                    row.total_duration_ms,
+                    row.input_tokens,
+                    row.output_tokens,
+                    row.cached_input_tokens,
+                    row.cache_creation_input_tokens,
+                    match row.cost_micros_usd {
+                        Some(cost) => format!(
+                            "${}.{:0width$} USD ({} / {} runs reported an amount)",
+                            cost / STATS_USD_MICROS,
+                            cost % STATS_USD_MICROS,
+                            row.measured_cost_count,
+                            row.run_count,
+                            width = STATS_USD_MICRO_DIGITS
+                        ),
+                        None => STATS_AMOUNT_NOT_REPORTED.to_owned(),
+                    }
                 )
             })
             .collect::<Vec<_>>()

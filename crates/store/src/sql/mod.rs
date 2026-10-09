@@ -1,5 +1,6 @@
 pub mod agent_history;
 pub mod agent_runs;
+mod agent_run_usage;
 pub mod agent_tooling;
 mod backup;
 mod bus;

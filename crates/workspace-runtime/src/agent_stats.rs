@@ -1,12 +1,13 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
-    AgentRun, RunKind, RunState, validate_agent_run_repository_path, validate_repository_id,
+    AgentRun, AgentRunId, RunKind, RunState, validate_agent_run_repository_path,
+    validate_repository_id,
 };
 use shared_types::repository_insights::{
-    AgentTypeRunStats, RepositoryAgentRunStats, RepositoryAgentRunStatsOutcome,
+    AgentRunUsage, AgentTypeRunStats, RepositoryAgentRunStats, RepositoryAgentRunStatsOutcome,
 };
 
 use crate::agent_runs::{RunServices, path_available};
@@ -49,13 +50,17 @@ impl StatsAccumulator {
             active_count: 0,
             total_duration_ms: 0,
             measured_duration_count: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            cached_input_tokens: 0,
+            cache_creation_input_tokens: 0,
             cost_micros_usd: None,
             measured_cost_count: 0,
         });
         Self { repository_id, by_agent_type }
     }
 
-    fn observe(&mut self, run: AgentRun) -> Result<()> {
+    fn observe(&mut self, run: AgentRun, usage: Option<AgentRunUsage>) -> Result<()> {
         run.validate()?;
         if run.repository_id != self.repository_id {
             return Err(invalid_stats());
@@ -65,6 +70,20 @@ impl StatsAccumulator {
                 continue;
             }
             add(&mut stats.run_count, 1)?;
+            if let Some(usage) = usage {
+                if !usage.valid() {
+                    return Err(invalid_stats());
+                }
+                add(&mut stats.input_tokens, usage.input_tokens)?;
+                add(&mut stats.output_tokens, usage.output_tokens)?;
+                add(&mut stats.cached_input_tokens, usage.cached_input_tokens)?;
+                add(&mut stats.cache_creation_input_tokens, usage.cache_creation_input_tokens)?;
+                if let Some(cost) = usage.cost_micros_usd {
+                    let total = stats.cost_micros_usd.get_or_insert(0);
+                    add(total, cost)?;
+                    add(&mut stats.measured_cost_count, 1)?;
+                }
+            }
             match run.state {
                 RunState::Completed => add(&mut stats.completed_count, 1)?,
                 RunState::Failed => add(&mut stats.failed_count, 1)?,
@@ -103,7 +122,7 @@ pub fn aggregate_agent_runs(
     validate_repository_id(&repository_id)?;
     let mut stats = StatsAccumulator::new(repository_id);
     for run in runs {
-        stats.observe(run)?;
+        stats.observe(run, None)?;
     }
     Ok(stats.finish())
 }
@@ -128,6 +147,14 @@ pub async fn repository_agent_run_stats(
         Err(error) => return Err(error),
     };
     let mut stats = StatsAccumulator::new(repository_id);
+    let reported = match services.store.list_agent_run_usage(stats.repository_id.clone()).await {
+        Ok(reported) => reported,
+        Err(_) if !matches!(path_available(Path::new(&repository_path)), Ok(true)) => {
+            return Ok(RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
+        }
+        Err(error) => return Err(error),
+    };
+    let usage: HashMap<AgentRunId, AgentRunUsage> = reported.into_iter().collect();
     let mut cursor = None;
     let mut seen = HashSet::new();
     loop {
@@ -143,7 +170,8 @@ pub async fn repository_agent_run_stats(
         };
         let (rows, next) = page.into_parts();
         for run in rows {
-            stats.observe(run)?;
+            let reported = usage.get(&run.run_id).copied();
+            stats.observe(run, reported)?;
         }
         let Some(next) = next else {
             break;

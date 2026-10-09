@@ -31,6 +31,7 @@ use shared_types::agent_runtime::{
     IsolationClass, RunAttempt, RunKind, RunState, WorktreeId,
 };
 use shared_types::model_pool_history::ModelPoolObservability;
+use shared_types::repository_insights::AgentRunUsage;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -1103,6 +1104,25 @@ fn stopped_daemon_reports_typed_agent_run_unavailable() {
     assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
 }
 
+#[test]
+fn agent_stats_without_host_returns_typed_repository_unavailable() {
+    let repository = common::repository();
+    let runtime = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&repository.path)
+        .arg("--json")
+        .args(["agents", "stats"])
+        .env("GITVANE_DAEMON_RUNTIME_DIR", runtime.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["result"]["state"], "repositoryUnavailable");
+}
+
 #[tokio::test]
 async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     let fixture = run_fixture().await;
@@ -1140,6 +1160,29 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     assert_eq!(stats.by_agent_type[0].run_count, 1);
     assert_eq!(stats.by_agent_type[0].active_count, 1);
     assert_eq!(stats.by_agent_type[0].cost_micros_usd, None);
+    fixture
+        .store
+        .record_agent_run_usage(
+            run.run_id,
+            AgentRunUsage {
+                input_tokens: 12,
+                output_tokens: 4,
+                cached_input_tokens: 3,
+                cache_creation_input_tokens: 2,
+                cost_micros_usd: Some(125_000),
+            },
+        )
+        .await
+        .unwrap();
+    let reported = run_command(&fixture, RunCommand::Stats).await;
+    assert!(reported.text.contains("12 input tokens"));
+    assert!(reported.text.contains("$0.125000 USD"));
+    let reported: RepositoryAgentRunStatsOutcome = serde_json::from_value(reported.result).unwrap();
+    let RepositoryAgentRunStatsOutcome::Ready(reported) = reported else {
+        panic!("expected reported statistics");
+    };
+    assert!(reported.by_agent_type.len() >= 1);
+    assert_eq!(reported.by_agent_type[0].cost_micros_usd, Some(125_000));
 
     let author = run_with_services(
         RunCommand::Author { run_id: run.run_id.to_hex() },

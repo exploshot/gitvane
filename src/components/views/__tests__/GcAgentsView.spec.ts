@@ -785,6 +785,7 @@ describe('GcAgentsView', () => {
       byAgentType: [{
         kind: 'reviewer', runCount: 3, completedCount: 1, failedCount: 1, cancelledCount: 0,
         activeCount: 1, totalDurationMs: 500, measuredDurationCount: 2,
+        inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, cacheCreationInputTokens: 0,
         costMicrosUsd: null, measuredCostCount: 0,
       }],
     } })
@@ -811,6 +812,42 @@ describe('GcAgentsView', () => {
     expect(wrapper.find('[data-ui="agent-workspace.metrics.types"]').exists()).toBe(false)
     expect(wrapper.get('[data-ui="agent-workspace.metrics.types-unavailable"]').text())
       .toContain(AGENT_WORKBENCH_COPY.statsUnavailable)
+  })
+
+  it('hides loaded metric counts when repository statistics become unavailable', async () => {
+    mocks.getAgentRunStats.mockResolvedValueOnce({ state: 'repositoryUnavailable' })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.agents-stats').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="agent-workspace.metrics.types-unavailable"]').text())
+      .toContain(AGENT_WORKBENCH_COPY.statsUnavailable)
+    expect(wrapper.find('[data-ui="agent-workspace.metrics.types"]').exists()).toBe(false)
+    expect(wrapper.get('.agents-metrics-columns').text()).not.toContain(AGENT_WORKBENCH_COPY.whereWorkRan)
+  })
+
+  it('shows reported tokens and amount for an agent type', async () => {
+    mocks.getAgentRunStats.mockResolvedValueOnce({ state: 'ready', value: {
+      repositoryId: AGENT_TEST_REPOSITORY,
+      byAgentType: [{
+        kind: 'reviewer', runCount: 1, completedCount: 1, failedCount: 0, cancelledCount: 0,
+        activeCount: 0, totalDurationMs: 100, measuredDurationCount: 1,
+        inputTokens: 12, outputTokens: 4, cachedInputTokens: 3, cacheCreationInputTokens: 2,
+        costMicrosUsd: 125000, measuredCostCount: 1,
+      }],
+    } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    await flushPromises()
+    const section = wrapper.get('[data-ui="agent-workspace.metrics.types"]')
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.inputTokens}: 12`)
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.outputTokens}: 4`)
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.cachedInputTokens}: 3`)
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.cacheCreationInputTokens}: 2`)
+    expect(section.text()).toMatch(/0[.,]125/)
+    expect(section.text()).not.toContain(AGENT_WORKBENCH_COPY.costUnavailable)
   })
 
   it('renders the metrics panel content without an inert template element', async () => {

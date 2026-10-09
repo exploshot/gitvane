@@ -41,6 +41,7 @@ pub use vendor_auth_probe::vendor_auth_probe;
 mod advisory;
 mod cli_driver;
 pub use cli_driver::{
+    reported_usage_from_cli_output,
     AgentCliDriver, AgentCliStream, AgentLaunchRequest, AgentResumeRequest,
     CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider,
     GuestCommandSpec, MAX_AVAILABLE_MODELS, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,

@@ -13,13 +13,16 @@ use shared_types::agent_runtime::{
     RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::CliSessionId;
+use shared_types::repository_insights::AgentRunUsage;
 use store::{AgentRunRecord, AgentRunRepository, MIGRATIONS, open_migrated, sql_database_path};
 
 use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000094";
+const LATEST_VERSION: &str = "00000000000095";
+const USAGE_PREVIOUS_VERSION: &str = "00000000000094";
+const USAGE_TABLE: &str = "agent_run_usage";
 const SESSION_INBOX_PREVIOUS_VERSION: &str = "00000000000087";
 const SESSION_INBOX_VERSION: &str = "00000000000088";
 const PROCESS_IDENTITY_PREVIOUS_VERSION: &str = "00000000000089";
@@ -48,6 +51,59 @@ const MIGRATION_READ_LIMIT: u32 = 10;
 const FIRST_MIGRATION_RUN_SEED: u8 = 1;
 const SECOND_MIGRATION_RUN_SEED: u8 = 2;
 const ADMISSION_ORDER_SEEDS: [u8; 3] = [3, 1, 2];
+
+#[test]
+fn agent_run_usage_migration_is_additive_and_reversible() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, USAGE_PREVIOUS_VERSION);
+    let before = user_table_names(&mut connection);
+    assert!(!before.is_empty());
+    assert!(!before.iter().any(|table| table == USAGE_TABLE));
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply usage migration");
+    assert_eq!(applied.to_string(), LATEST_VERSION);
+    let after = user_table_names(&mut connection);
+    assert!(after.len() > before.len());
+    assert!(after.iter().any(|table| table == USAGE_TABLE));
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert usage migration");
+    assert_eq!(reverted.to_string(), LATEST_VERSION);
+    assert_eq!(user_table_names(&mut connection), before);
+}
+
+#[tokio::test]
+async fn agent_run_usage_accumulates_and_stays_in_repository() {
+    let directory = scratch();
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let first = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    let second =
+        record(SECOND_MIGRATION_RUN_SEED, OTHER_REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
+    store.insert_agent_run(first.clone()).await.expect("first run");
+    store.insert_agent_run(second.clone()).await.expect("second run");
+    let usage = AgentRunUsage {
+        input_tokens: 12,
+        output_tokens: 4,
+        cached_input_tokens: 3,
+        cache_creation_input_tokens: 2,
+        cost_micros_usd: Some(77),
+    };
+    store.record_agent_run_usage(first.run.run_id, usage).await.expect("record usage");
+    store.record_agent_run_usage(first.run.run_id, usage).await.expect("record resumed usage");
+    let rows = store.list_agent_run_usage(REPOSITORY.to_owned()).await.expect("repository usage");
+    assert!(rows.len() >= 1);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, first.run.run_id);
+    assert_eq!(rows[0].1.input_tokens, 24);
+    assert_eq!(rows[0].1.output_tokens, 8);
+    assert_eq!(rows[0].1.cost_micros_usd, Some(154));
+    let foreign_runs = store
+        .list_agent_runs(OTHER_REPOSITORY.to_owned(), None, store::AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("foreign runs");
+    assert!(foreign_runs.rows().len() >= 1);
+    let foreign =
+        store.list_agent_run_usage(OTHER_REPOSITORY.to_owned()).await.expect("foreign usage");
+    assert!(foreign.is_empty());
+}
 const REQUEUE_ORDER_SEEDS: [u8; 3] = [40, 41, 42];
 const FIRST_MIGRATION_CREATED_AT_MS: i64 = 10;
 const SECOND_MIGRATION_CREATED_AT_MS: i64 = 20;

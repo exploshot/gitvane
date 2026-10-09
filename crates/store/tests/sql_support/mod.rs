@@ -22,12 +22,13 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 93;
+pub const EMBEDDED_MIGRATION_COUNT: usize = 94;
 const CONTIGUOUS_MIGRATION_COUNT: usize = 89;
 const PROCESS_IDENTITY_MIGRATION_VERSION: &str = "00000000000091";
 const RETENTION_SWEEP_STATUS_MIGRATION_VERSION: &str = "00000000000092";
 const BUS_MAILBOX_REVISION_MIGRATION_VERSION: &str = "00000000000093";
 const REVIEW_DRAFT_SUBMISSION_STARTED_MIGRATION_VERSION: &str = "00000000000094";
+const AGENT_RUN_USAGE_MIGRATION_VERSION: &str = "00000000000095";
 
 pub fn expected_migration_versions() -> Vec<String> {
     let mut versions: Vec<String> =
@@ -36,6 +37,7 @@ pub fn expected_migration_versions() -> Vec<String> {
     versions.push(RETENTION_SWEEP_STATUS_MIGRATION_VERSION.to_owned());
     versions.push(BUS_MAILBOX_REVISION_MIGRATION_VERSION.to_owned());
     versions.push(REVIEW_DRAFT_SUBMISSION_STARTED_MIGRATION_VERSION.to_owned());
+    versions.push(AGENT_RUN_USAGE_MIGRATION_VERSION.to_owned());
     versions
 }
 pub const WORKTREE_ID_SEED: &str = "b2";

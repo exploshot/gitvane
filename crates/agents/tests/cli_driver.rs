@@ -6,7 +6,7 @@ use agents::{
     CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider, GuestCommandSpec,
     MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS, ModelAccount,
     PoolAdmission, PoolPackage, PoolSwitchOutcome, limited_session_from_cli_output,
-    terminal_limit_signal_from_cli_output,
+    reported_usage_from_cli_output, terminal_limit_signal_from_cli_output,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
@@ -65,6 +65,51 @@ const NO_RESUME_ATTEMPTS: usize = 0;
 const LIMIT_EVENT_COUNT: usize = 1;
 const FAKE_VENDOR: &str = "fake_vendor";
 const SECRET_MARKER: &str = "test-secret-must-not-escape";
+
+#[test]
+fn cli_usage_accepts_reported_tokens_and_amount() {
+    let claude = br#"{"type":"result","usage":{"input_tokens":120,"output_tokens":30,"cache_read_input_tokens":40,"cache_creation_input_tokens":5},"total_cost_usd":0.012345}"#;
+    let usage =
+        reported_usage_from_cli_output(AccountToolKind::ClaudeCode, claude).unwrap().unwrap();
+    assert_eq!(usage.input_tokens, 120);
+    assert_eq!(usage.output_tokens, 30);
+    assert_eq!(usage.cached_input_tokens, 40);
+    assert_eq!(usage.cache_creation_input_tokens, 5);
+    assert_eq!(usage.cost_micros_usd, Some(12_345));
+    let codex = br#"{"type":"turn.completed","usage":{"input_tokens":11,"cached_input_tokens":3,"output_tokens":7}}"#;
+    let usage = reported_usage_from_cli_output(AccountToolKind::Codex, codex).unwrap().unwrap();
+    assert_eq!(usage.input_tokens, 11);
+    assert_eq!(usage.output_tokens, 7);
+    assert_eq!(usage.cached_input_tokens, 3);
+    assert_eq!(usage.cost_micros_usd, None);
+    let failed = br#"{"type":"turn.failed","usage":{"input_tokens":2,"output_tokens":1}}"#;
+    let usage = reported_usage_from_cli_output(AccountToolKind::Codex, failed).unwrap().unwrap();
+    assert_eq!(usage.input_tokens, 2);
+    assert_eq!(usage.output_tokens, 1);
+}
+
+#[test]
+fn cli_usage_missing_report_is_typed_absence() {
+    let output = br#"{"type":"turn.completed"}"#;
+    assert_eq!(reported_usage_from_cli_output(AccountToolKind::Codex, output).unwrap(), None);
+}
+
+#[test]
+fn cli_usage_rejects_malformed_report() {
+    let malformed = br#"{"type":"turn.completed","usage":{"input_tokens":-1,"output_tokens":2}}"#;
+    assert!(reported_usage_from_cli_output(AccountToolKind::Codex, malformed).is_err());
+    let malformed_cost = br#"{"type":"result","usage":{"input_tokens":1,"output_tokens":1},"total_cost_usd":"free"}"#;
+    assert!(reported_usage_from_cli_output(AccountToolKind::ClaudeCode, malformed_cost).is_err());
+}
+
+#[test]
+fn cli_usage_rejects_token_and_cost_overflow() {
+    let tokens =
+        br#"{"type":"turn.completed","usage":{"input_tokens":1000000000001,"output_tokens":1}}"#;
+    assert!(reported_usage_from_cli_output(AccountToolKind::Codex, tokens).is_err());
+    let cost = br#"{"type":"result","usage":{"input_tokens":1,"output_tokens":1},"total_cost_usd":1000001}"#;
+    assert!(reported_usage_from_cli_output(AccountToolKind::ClaudeCode, cost).is_err());
+}
 
 struct FakeClock(AtomicI64);
 

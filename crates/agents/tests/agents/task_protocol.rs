@@ -159,7 +159,7 @@ fn guest_task_start_matches_c_service_golden_bytes() {
         },
     })
     .expect("task");
-    let bytes = include_bytes!("../../../../ci/tests/fixtures/guest_task_start.bin");
+    let bytes = include_bytes!("../fixtures/guest_task_start.bin");
     assert_eq!(encode_request(&task).expect("request"), bytes);
 }
 

@@ -10,7 +10,7 @@ use gitvane_cli::{
     },
 };
 use serde_json::Value;
-use shared_types::history_purge::{PurgeReport, RemoteRef};
+use shared_types::history_purge::{PurgeReport, RefScope, RemoteRef};
 use std::io::Cursor;
 use std::path::Path;
 
@@ -57,6 +57,44 @@ fn insights_size_json_excludes_remote_only_history_by_default() {
     assert_eq!(reply["result"]["status"], "ready");
     assert!(!blobs.is_empty());
     assert!(!blobs.iter().any(|blob| blob["path"] == "remote.bin"));
+}
+
+#[test]
+fn insights_size_json_audits_each_explicit_ref() {
+    let fixture = repository();
+    let mut index = fixture.repo.index().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+
+    std::fs::write(fixture.path.join("remote.bin"), b"remote only bytes").unwrap();
+    index.add_path(Path::new("remote.bin")).unwrap();
+    let remote_tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let remote = fixture
+        .repo
+        .commit(None, &signature, &signature, "remote only", &remote_tree, &[&parent])
+        .unwrap();
+    fixture.repo.reference("refs/remotes/origin/only", remote, false, "fixture").unwrap();
+
+    index.remove_path(Path::new("remote.bin")).unwrap();
+    std::fs::write(fixture.path.join("custom.bin"), b"custom only bytes").unwrap();
+    index.add_path(Path::new("custom.bin")).unwrap();
+    let custom_tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let custom = fixture
+        .repo
+        .commit(None, &signature, &signature, "custom only", &custom_tree, &[&parent])
+        .unwrap();
+    fixture.repo.reference("refs/custom/only", custom, false, "fixture").unwrap();
+
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["insights", "size", "--ref", "refs/remotes/origin/only", "--ref", "refs/custom/only"],
+    );
+    let blobs = reply["result"]["data"]["blobs"].as_array().unwrap();
+    assert!(blobs.len() >= 3);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["result"]["status"], "ready");
+    assert!(blobs.iter().any(|blob| blob["path"] == "remote.bin"));
+    assert!(blobs.iter().any(|blob| blob["path"] == "custom.bin"));
 }
 
 #[test]
@@ -156,7 +194,7 @@ fn purge_options_preserve_explicit_ref_and_preview() {
         panic!("expected history purge");
     };
     assert_eq!(paths.len(), 1);
-    assert_eq!(refs, ["refs/heads/main"]);
+    assert_eq!(refs.into_scope(), RefScope::Explicit { refs: vec!["refs/heads/main".to_owned()] });
     assert!(dry_run && keep_empty && add_to_gitignore);
 }
 

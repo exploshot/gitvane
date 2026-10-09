@@ -1,9 +1,9 @@
 use clap::Subcommand;
 use shared_errors::{Error, ErrorClass};
-use shared_types::history_purge::RefScope;
 use shared_types::repository_insights::{HistorySizeOutcome, HistorySizeUnavailable};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+use super::history::RefSelection;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views::sanitize;
@@ -18,14 +18,17 @@ const HISTORICAL_STATE: &str = "history";
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum InsightsCommand {
     #[command(about = "List the largest blobs reachable in repository history")]
-    Size,
+    Size {
+        #[command(flatten)]
+        refs: RefSelection,
+    },
 }
 
 pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        InsightsCommand::Size => {
+        InsightsCommand::Size { refs } => {
             let result =
-                match target.read(ReadOperation::HistorySize { scope: RefScope::All }).await {
+                match target.read(ReadOperation::HistorySize { scope: refs.into_scope() }).await {
                     Ok(result) => result,
                     Err(error) if unavailable_read(&error) => {
                         return unavailable(if matches!(target, Target::Remote(_)) {

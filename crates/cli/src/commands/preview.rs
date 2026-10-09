@@ -42,6 +42,7 @@ const LOG_POSITION_UNAVAILABLE: &str = "preview log position is unavailable";
 const SIGNAL_UNAVAILABLE: &str = "preview signal handler is unavailable";
 const ENDPOINT_UNAVAILABLE: &str = "endpoint unavailable";
 const PREVIEW_STREAM_INTERVAL: Duration = Duration::from_secs(1);
+const PREVIEW_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -345,10 +346,10 @@ fn session_output(
 
 pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     if let PreviewCommand::Stop { session_id } = &command {
-        return run_session_command(STOP, session_id, global);
+        return run_session_command(STOP, session_id, global).await;
     }
     if let PreviewCommand::Logs { session_id } = &command {
-        return run_session_command(LOGS, session_id, global);
+        return run_session_command(LOGS, session_id, global).await;
     }
     let (name, identity_text) = match &command {
         PreviewCommand::Config { command } => match command {
@@ -374,7 +375,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         Ok(store) => Arc::new(store),
         Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
     };
-    let service = PreviewService::peer(store);
+    let service = PreviewService::peer(Arc::clone(&store));
     match command {
         PreviewCommand::Config { command: PreviewConfigCommand::Show { .. } } => {
             settings_output(name, service.settings_outcome(identity))
@@ -404,11 +405,37 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             Output::new(name, &(), AUTHORIZED.to_owned())
         }
         PreviewCommand::Start { .. } => {
-            let outcome = service.start(StartPreviewRequest { repository_path, identity }).await?;
+            let resource_dir = resource_dir();
+            let owner = PreviewService::from_resources(
+                Arc::clone(&store),
+                &directory,
+                resource_dir.as_deref(),
+            );
+            let outcome = owner
+                .start(StartPreviewRequest { repository_path, identity: identity.clone() })
+                .await?;
             match outcome {
                 PreviewStartOutcome::Session(session) => {
-                    let text = format!("{} {:?}\n", session.generation, session.phase);
-                    Output::new(name, &PreviewStartOutcome::Session(session), text)
+                    let record = match store.get_durable_preview_session(identity) {
+                        Ok(Some(record)) if record.session.generation == session.generation => {
+                            record
+                        }
+                        Ok(_) => return unavailable_for(name, PreviewUnavailable::Session),
+                        Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
+                    };
+                    let Some(session_id) = record.session_id else {
+                        return unavailable_for(name, PreviewUnavailable::Session);
+                    };
+                    Output::new(
+                        name,
+                        &RunningEvent {
+                            event: RUNNING_EVENT,
+                            session_id: session_id.clone(),
+                            endpoint: None,
+                            session,
+                        },
+                        format!("{session_id}\n{ENDPOINT_UNAVAILABLE}\n"),
+                    )
                 }
                 PreviewStartOutcome::Unavailable(reason) => {
                     unavailable(name, &PreviewStartOutcome::Unavailable(reason), reason)
@@ -422,7 +449,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
     }
 }
 
-fn run_session_command(
+async fn run_session_command(
     name: &'static str,
     session_id: &str,
     global: &GlobalArgs,
@@ -451,9 +478,33 @@ fn run_session_command(
     if selected_repository(global, &record.session.identity).is_none() {
         return unavailable_for(name, PreviewUnavailable::Repository);
     }
-    let service = PreviewService::peer(store);
+    let service = PreviewService::peer(Arc::clone(&store));
     if name == STOP {
-        session_output(name, service.stop_by_session_id(session_id)?, false)
+        let outcome = service.stop_by_session_id(session_id)?;
+        let PreviewSessionOutcome::Session(session) = &outcome else {
+            return session_output(name, outcome, false);
+        };
+        if matches!(session.phase, PreviewPhase::Stopped | PreviewPhase::Failed) {
+            return session_output(name, outcome, false);
+        }
+        let deadline = tokio::time::Instant::now() + PREVIEW_STOP_TIMEOUT;
+        loop {
+            if tokio::time::Instant::now() >= deadline {
+                return unavailable_for(name, PreviewUnavailable::Guest);
+            }
+            tokio::time::sleep(PREVIEW_STREAM_INTERVAL).await;
+            let current = match store.get_durable_preview_session_by_id(session_id.to_owned()) {
+                Ok(Some(current)) => current.session,
+                Ok(None) => return unavailable_for(name, PreviewUnavailable::Session),
+                Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
+            };
+            if current.generation != session.generation {
+                return unavailable_for(name, PreviewUnavailable::Session);
+            }
+            if matches!(current.phase, PreviewPhase::Stopped | PreviewPhase::Failed) {
+                return session_output(name, PreviewSessionOutcome::Session(current), false);
+            }
+        }
     } else {
         session_output(name, service.session_logs(record.session.identity)?, true)
     }

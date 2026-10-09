@@ -1088,6 +1088,7 @@ struct FakeLauncher {
     launches: Mutex<Vec<PreviewLaunchRecord>>,
     refused: AtomicBool,
     double_record: AtomicBool,
+    record_ownership: AtomicBool,
     gate: Option<Arc<LaunchGate>>,
 }
 
@@ -1098,6 +1099,7 @@ impl FakeLauncher {
             launches: Mutex::new(Vec::new()),
             refused: AtomicBool::new(false),
             double_record: AtomicBool::new(false),
+            record_ownership: AtomicBool::new(false),
             gate: None,
         }
     }
@@ -1112,7 +1114,8 @@ impl PreviewGuestLauncher for FakeLauncher {
         let PreviewLaunchRequest {
             snapshot_path, image, toolchain, install, start, limits, ..
         } = request;
-        if self.double_record.load(Ordering::SeqCst) {
+        if self.record_ownership.load(Ordering::SeqCst) || self.double_record.load(Ordering::SeqCst)
+        {
             let root = snapshot_path.parent().expect("snapshot root");
             let ownership = agents::microvm::preview::PreviewVmOwnership {
                 session_id: shared_errors::MicroVmSessionId::try_from(VM_SESSION_ID.to_owned())
@@ -1123,7 +1126,9 @@ impl PreviewGuestLauncher for FakeLauncher {
                 launched: false,
             };
             record(ownership.clone())?;
-            record(ownership)?;
+            if self.double_record.load(Ordering::SeqCst) {
+                record(ownership)?;
+            }
         }
         self.launches.lock().expect("launches").push(PreviewLaunchRecord {
             snapshot_path: snapshot_path.to_path_buf(),
@@ -1399,6 +1404,59 @@ async fn explicit_preview_stop_stops_guest_before_snapshot_removal() {
     assert_eq!(stopped.phase, PreviewPhase::Stopped);
     assert_eq!(stopped.guest_running, Some(false));
     assert_eq!(stopped.snapshot_residue, Some(false));
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
+    assert!(!snapshot.exists());
+}
+
+#[tokio::test]
+async fn peer_stop_by_session_id_reaches_live_owner_and_stops_guest() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.record_ownership.store(true, Ordering::SeqCst);
+    let (fixture, generation) =
+        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    let launches = launcher.launches.lock().expect("launches");
+    assert!(!launches.is_empty());
+    let snapshot = launches[0].snapshot_path.parent().expect("snapshot").to_path_buf();
+    drop(launches);
+    let store = Arc::new(store::open_peer_sql_store(fixture._data.path()).expect("peer store"));
+    assert_eq!(
+        store
+            .get_durable_preview_session_by_id(VM_SESSION_ID.to_owned())
+            .expect("VM session")
+            .expect("record")
+            .session
+            .generation,
+        generation
+    );
+    let peer = PreviewService::peer(Arc::clone(&store));
+    let PreviewSessionOutcome::Session(queued) =
+        peer.stop_by_session_id(VM_SESSION_ID).expect("request stop")
+    else {
+        panic!("stop request unavailable");
+    };
+    assert_eq!(queued.phase, PreviewPhase::Running);
+    assert!(
+        store
+            .get_durable_preview_session(fixture.identity.clone())
+            .expect("request")
+            .expect("record")
+            .stop_requested
+    );
+    let settled = tokio::time::timeout(MONITOR_TEST_DEADLINE, async {
+        loop {
+            let current = store
+                .get_preview_session(fixture.identity.clone())
+                .expect("session")
+                .expect("record");
+            if current.phase == PreviewPhase::Stopped {
+                break current;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("owner stopped guest");
+    assert_eq!(settled.stop_reason, Some(PreviewStopReason::Cancelled));
     assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
     assert!(!snapshot.exists());
 }

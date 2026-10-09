@@ -12,10 +12,13 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PORT: u16 = 3000;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+const STOP_REQUEST_DEADLINE: Duration = Duration::from_secs(3);
+const STOP_REQUEST_POLL: Duration = Duration::from_millis(20);
 
 fn identity(repository: &Path, revision: &str) -> PreviewIdentity {
     let common = git_engine::repository_identity(repository.to_str().expect("repository path"))
@@ -217,7 +220,7 @@ fn preview_stop_refuses_stale_linux_vm_without_process_proof() {
 }
 
 #[test]
-fn preview_stop_refuses_a_live_process_without_its_lease() {
+fn preview_stop_times_out_when_live_owner_cannot_service_request() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
     let (store, identity, share, generation) =
@@ -234,10 +237,75 @@ fn preview_stop_refuses_a_live_process_without_its_lease() {
     assert!(share.exists());
     let records = store.list_preview_recovery_vms().expect("ownership");
     assert_eq!(records.len(), 1);
+    assert!(
+        store
+            .get_durable_preview_session(identity.clone())
+            .expect("request")
+            .expect("record")
+            .stop_requested
+    );
     assert_eq!(
         store.get_preview_session(identity).expect("session").expect("record").phase,
         PreviewPhase::Starting
     );
+}
+
+#[test]
+fn preview_stop_waits_for_live_owner_to_settle_the_session() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, _share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    let owner = agents::current_process_identity_json().expect("identity");
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), generation, None, owner)
+            .expect("claim")
+    );
+    let data_path = data.path().to_path_buf();
+    let worker = std::thread::spawn(move || {
+        let store = store::open_peer_sql_store(&data_path).expect("owner store");
+        let deadline = Instant::now() + STOP_REQUEST_DEADLINE;
+        loop {
+            let requested = store
+                .get_durable_preview_session(identity.clone())
+                .expect("read")
+                .expect("record")
+                .stop_requested;
+            if requested {
+                store.clear_preview_vm(identity.clone(), generation).expect("clear VM");
+                store
+                    .advance_preview_session(
+                        identity.clone(),
+                        generation,
+                        PreviewPhase::Stopping,
+                        None,
+                        Some(shared_types::preview::PreviewStopReason::Cancelled),
+                        false,
+                    )
+                    .expect("stopping");
+                store
+                    .advance_preview_session(
+                        identity,
+                        generation,
+                        PreviewPhase::Stopped,
+                        None,
+                        Some(shared_types::preview::PreviewStopReason::Cancelled),
+                        false,
+                    )
+                    .expect("stopped");
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(STOP_REQUEST_POLL);
+        }
+    });
+    let (code, stopped) = run(data.path(), &fixture.path, &["stop", VM_SESSION_ID]);
+    assert!(worker.join().expect("owner worker"));
+    assert_eq!(code, 0, "{stopped}");
+    assert_eq!(stopped["result"]["value"]["phase"], "stopped");
 }
 
 #[test]

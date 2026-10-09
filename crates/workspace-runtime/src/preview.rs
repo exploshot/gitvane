@@ -679,6 +679,11 @@ impl PreviewService {
             Err(_) => return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)),
         };
         let mut session = record.session;
+        if record.stop_requested
+            && !matches!(session.phase, PreviewPhase::Stopped | PreviewPhase::Failed)
+        {
+            return self.stop(identity, session.generation);
+        }
         let mut live = match self.live.lock() {
             Ok(live) => live,
             Err(_) => return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)),
@@ -1317,7 +1322,19 @@ impl PreviewService {
         if let Some(owner) = &record.owner_process_identity {
             match agents::process_identity_live_json(owner) {
                 Ok(true) => {
-                    return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest));
+                    return match self.store.request_preview_stop(
+                        record.session.identity.clone(),
+                        record.session.generation,
+                        owner.clone(),
+                    ) {
+                        Ok(true) => Ok(PreviewSessionOutcome::Session(record.session)),
+                        Ok(false) => {
+                            Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session))
+                        }
+                        Err(_) => {
+                            Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage))
+                        }
+                    };
                 }
                 Ok(false) => {}
                 Err(_) => {

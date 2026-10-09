@@ -147,6 +147,7 @@ pub struct DurablePreviewSession {
     pub session: PreviewSession,
     pub session_id: Option<String>,
     pub owner_process_identity: Option<String>,
+    pub stop_requested: bool,
 }
 
 #[derive(QueryableByName)]
@@ -171,6 +172,8 @@ struct SessionRow {
     logs: Vec<u8>,
     #[diesel(sql_type = BigInt)]
     dropped_log_bytes: i64,
+    #[diesel(sql_type = Integer)]
+    stop_requested: i32,
 }
 
 #[derive(QueryableByName)]
@@ -289,7 +292,7 @@ fn load_durable_session(
 ) -> Result<Option<DurablePreviewSession>> {
     valid_identity(identity)?;
     let row: Option<SessionRow> = diesel::sql_query(
-        "SELECT generation, phase, connection, failure, stop_reason, cleanup_error, owner_process_identity, session_id, logs, dropped_log_bytes FROM preview_sessions WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
+        "SELECT generation, phase, connection, failure, stop_reason, cleanup_error, owner_process_identity, session_id, logs, dropped_log_bytes, stop_requested FROM preview_sessions WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
     )
     .bind::<Text, _>(&identity.repository_identity)
     .bind::<Text, _>(&identity.provider_repository_id)
@@ -303,6 +306,7 @@ fn load_durable_session(
             || row.dropped_log_bytes < 0
             || row.logs.len() > PREVIEW_LOG_CAPACITY_BYTES
             || !matches!(row.cleanup_error, BOOLEAN_FALSE | BOOLEAN_TRUE)
+            || !matches!(row.stop_requested, BOOLEAN_FALSE | BOOLEAN_TRUE)
         {
             return Err(corrupt(SESSIONS_TABLE));
         }
@@ -330,6 +334,7 @@ fn load_durable_session(
             session,
             session_id: row.session_id,
             owner_process_identity: row.owner_process_identity,
+            stop_requested: row.stop_requested == BOOLEAN_TRUE,
         })
     })
     .transpose()
@@ -489,6 +494,32 @@ impl SqlStore {
         identity: PreviewIdentity,
     ) -> Result<Option<DurablePreviewSession>> {
         self.call_blocking(move |connection| load_durable_session(connection, &identity))
+    }
+
+    pub fn request_preview_stop(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+        owner_process_identity: String,
+    ) -> Result<bool> {
+        valid_identity(&identity)?;
+        self.call_blocking(move |connection| {
+            let changed = diesel::sql_query(
+                "UPDATE preview_sessions SET stop_requested = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND owner_process_identity = ? AND phase NOT IN (?, ?)",
+            )
+            .bind::<Integer, _>(BOOLEAN_TRUE)
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .bind::<Text, _>(owner_process_identity)
+            .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
+            .bind::<Text, _>(enum_text(&PreviewPhase::Failed)?)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+            Ok(changed == EXPECTED_ROWS)
+        })
     }
 
     pub fn get_durable_preview_session_by_id(
@@ -1142,9 +1173,10 @@ fn begin_on_connection(
     };
     write_session(connection, &session)?;
     let changed = diesel::sql_query(
-        "UPDATE preview_sessions SET owner_process_identity = ?, session_id = NULL WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+        "UPDATE preview_sessions SET owner_process_identity = ?, session_id = NULL, stop_requested = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
     )
     .bind::<Nullable<Text>, _>(owner_process_identity)
+    .bind::<Integer, _>(BOOLEAN_FALSE)
     .bind::<Text, _>(&session.identity.repository_identity)
     .bind::<Text, _>(&session.identity.provider_repository_id)
     .bind::<Text, _>(&session.identity.pull_request_id)

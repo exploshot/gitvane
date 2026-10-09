@@ -33,6 +33,7 @@ diesel::table! {
         session_id -> Nullable<Text>,
         logs -> Binary,
         dropped_log_bytes -> BigInt,
+        stop_requested -> Integer,
     }
 }
 

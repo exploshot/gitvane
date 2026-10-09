@@ -76,6 +76,76 @@ fn authorization(proposal: &PreviewProposal) -> PreviewLocalAuthorization {
 }
 
 #[test]
+fn preview_stop_request_is_fenced_and_cleared_on_new_generation() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured).expect("proposal");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    let owner = "owner".to_owned();
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), session.generation, None, owner.clone())
+            .expect("claim")
+    );
+    assert!(
+        !store
+            .request_preview_stop(identity.clone(), session.generation + 1, owner.clone())
+            .expect("old generation")
+    );
+    assert!(
+        !store
+            .request_preview_stop(identity.clone(), session.generation, "other".to_owned())
+            .expect("other owner")
+    );
+    assert!(
+        store
+            .request_preview_stop(identity.clone(), session.generation, owner.clone())
+            .expect("request")
+    );
+    assert!(
+        store
+            .get_durable_preview_session(identity.clone())
+            .expect("read")
+            .expect("record")
+            .stop_requested
+    );
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Stopping,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("stopping");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Stopped,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("stopped");
+    assert!(
+        !store.request_preview_stop(identity.clone(), session.generation, owner).expect("terminal")
+    );
+    let next = store.begin_preview_session(identity.clone()).expect("next session");
+    assert!(next.generation > session.generation);
+    assert!(
+        !store
+            .get_durable_preview_session(identity)
+            .expect("read next")
+            .expect("next record")
+            .stop_requested
+    );
+}
+
+#[test]
 fn preview_vm_ownership_is_durable_until_reconciled() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");

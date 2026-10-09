@@ -304,7 +304,7 @@ fn gitlab_bare_username_leaves_hotspot_uncovered() {
     git2::Repository::init(directory.path()).expect("repository initialized");
     std::fs::write(
         directory.path().join("CODEOWNERS"),
-        "/config/ maintainer\n/src/ @user\n/docs/ @group\n/mail/ maintainer@example.com\n",
+        "/config/ maintainer\n/ops/ @\n/roles/ @@\n/src/ @user\n/docs/ @group\n/mail/ maintainer@example.com\n",
     )
     .expect("CODEOWNERS written");
     let database = store::open_in_memory().expect("cache opened");
@@ -316,6 +316,8 @@ fn gitlab_bare_username_leaves_hotspot_uncovered() {
             since: SINCE,
             files: vec![
                 hotspot("config/settings.yml"),
+                hotspot("ops/deploy.sh"),
+                hotspot("roles/admin.yml"),
                 hotspot("src/main.rs"),
                 hotspot("docs/readme.md"),
                 hotspot("mail/message.txt"),
@@ -326,8 +328,8 @@ fn gitlab_bare_username_leaves_hotspot_uncovered() {
     let OwnershipGaps::Available { files, .. } = result else {
         panic!("gaps unavailable");
     };
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "config/settings.yml");
+    let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(paths, ["config/settings.yml", "ops/deploy.sh", "roles/admin.yml"]);
 }
 
 #[test]

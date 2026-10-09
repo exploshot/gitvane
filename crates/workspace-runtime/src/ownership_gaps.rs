@@ -84,7 +84,11 @@ fn section_header(line: &str) -> Option<(String, bool)> {
 }
 
 fn owner_token(value: &str) -> bool {
-    value.starts_with('@') || value.contains('@')
+    match value.split_once('@') {
+        Some(("", handle)) => !handle.trim_start_matches('@').is_empty(),
+        Some((local, domain)) => !local.is_empty() && !domain.is_empty(),
+        None => false,
+    }
 }
 
 fn pattern_variants(normalized: &str) -> Result<Vec<Pattern>> {

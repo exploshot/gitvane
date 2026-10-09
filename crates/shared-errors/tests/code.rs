@@ -115,6 +115,11 @@ fn representative_variants_carry_their_code_and_class() {
         ),
         (Error::RepositoryScopeBusy, "repository_scope_busy", ErrorClass::Busy),
         (Error::AgentLeaseAdvisoryBusy, "agent_lease_advisory_busy", ErrorClass::Busy),
+        (
+            Error::AgentLeaseAdvisoryInvalidFile,
+            "agent_lease_advisory_invalid_file",
+            ErrorClass::Refused,
+        ),
         (Error::AdvisoryCorpusSyncBusy, "advisory_corpus_sync_busy", ErrorClass::Busy),
         (
             Error::Authentication { host: "h".into(), username: None },

@@ -261,6 +261,7 @@ define_error_codes! {
     Error::RepositoryLeaseHandoffRefused => "repository_lease_handoff_refused", Refused,
     Error::RepositoryScopeBusy => "repository_scope_busy", Busy,
     Error::AgentLeaseAdvisoryBusy => "agent_lease_advisory_busy", Busy,
+    Error::AgentLeaseAdvisoryInvalidFile => "agent_lease_advisory_invalid_file", Refused,
     Error::AdvisoryCorpusSyncBusy => "advisory_corpus_sync_busy", Busy,
     Error::RepositoryLeaseStateUnavailable => "repository_lease_state_unavailable", Internal,
     Error::RepositoryLeaseClosed { .. } => "repository_lease_closed", Refused,

@@ -178,13 +178,23 @@ impl AdvisoryPublication {
         ) {
             Ok(descriptor) => descriptor,
             Err(Errno::NOENT) => return Ok(None),
+            Err(Errno::WOULDBLOCK) => return Err(WorkerError::AdvisoryLockTimedOut),
             Err(error) => return Err(fault(error)),
         };
         let file = File::from(descriptor);
+        if !file.metadata().map_err(fault)?.is_file() {
+            return Err(WorkerError::Operation(Error::AgentLeaseAdvisoryInvalidFile));
+        }
         let mut bytes = Vec::new();
-        file.take((MAX_AGENT_LEASE_ADVISORY_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(fault)?;
+        file.take((MAX_AGENT_LEASE_ADVISORY_BYTES + 1) as u64).read_to_end(&mut bytes).map_err(
+            |error| {
+                if error.kind() == std::io::ErrorKind::WouldBlock {
+                    WorkerError::AdvisoryLockTimedOut
+                } else {
+                    fault(error)
+                }
+            },
+        )?;
         Ok(Some(bytes))
     }
 }

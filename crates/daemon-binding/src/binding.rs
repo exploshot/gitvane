@@ -97,7 +97,7 @@ const RANDOM_FAILED: &str = "remote authority identifier generation failed";
 const DUPLICATE_JOB: &str = "remote request is already executing";
 const CANCELLED: &str = "remote request was cancelled";
 const INDEX_JOIN_FAILED: &str = "remote history index did not stop";
-const LEASE_CONTROL_JOIN_FAILED: &str = "remote worker control did not finish";
+const CONTROL_JOIN_FAILED: &str = "remote control operation did not finish";
 const WATCH_FAILED: &str = "remote watcher failed";
 const WATCH_RESTARTED: &str = "watcher repeatedly requested a restart";
 const WATCH_RETRY_MAX_ATTEMPTS: u32 = 8;
@@ -2183,7 +2183,7 @@ impl ReadHandler for DaemonReadBinding {
                     binding.lease_control(&bound, operation, &stop)
                 })
                 .await
-                .map_err(|_| refusal(LEASE_CONTROL_JOIN_FAILED))?
+                .map_err(|_| refusal(CONTROL_JOIN_FAILED))?
                 .map(RepositoryResult::LeaseControl);
             }
             RepositoryOperation::WorkerControl(operation) => {
@@ -2195,8 +2195,14 @@ impl ReadHandler for DaemonReadBinding {
                     key: request.id,
                     stop,
                 };
-                let result = self.worker_control(authority, operation);
-                return result.map(RepositoryResult::WorkerControl);
+                let binding = self.clone();
+                return tokio::task::spawn_blocking(move || {
+                    let _operation_guard = operation_guard;
+                    binding.worker_control(authority, operation)
+                })
+                .await
+                .map_err(|_| refusal(CONTROL_JOIN_FAILED))?
+                .map(RepositoryResult::WorkerControl);
             }
             RepositoryOperation::AgentRun(operation) => {
                 stop.checkpoint()?;

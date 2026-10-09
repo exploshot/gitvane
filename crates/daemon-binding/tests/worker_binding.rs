@@ -567,7 +567,7 @@ async fn fast_output_follows_the_acknowledgement_and_terminal_follows_lease_rele
     daemon.disconnect_and_drain().await
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn launch_waits_for_advisory_owner_lock_then_publishes_worker() -> TestResult {
     let mut daemon = daemon().await?;
     let agent = daemon.agent(0)?;
@@ -611,6 +611,38 @@ async fn launch_waits_for_advisory_owner_lock_then_publishes_worker() -> TestRes
     };
     let frames = daemon.until_terminal(&lease).await?;
     assert_eq!(stdout(&frames), FAST_TEXT);
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Exited { code: 0 });
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn launch_refuses_fifo_advisory_with_a_typed_error() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
+    let metadata = git_engine::worktree_metadata_directory(worktree)?;
+    let directory = std::fs::File::open(&metadata)?;
+    rustix::fs::mkfifoat(
+        &directory,
+        ADVISORY_FILE,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+    )?;
+    let writer = rustix::fs::openat(
+        &directory,
+        ADVISORY_FILE,
+        rustix::fs::OFlags::RDWR | rustix::fs::OFlags::NONBLOCK,
+        rustix::fs::Mode::empty(),
+    )?;
+    let response =
+        timeout(WAIT, daemon.request(&agent, launch(FAST, "task-fifo", "input")?)).await??;
+    let refused = failure(response)?;
+    let typed = refused.typed.as_ref().ok_or("missing typed failure")?;
+    assert_eq!(typed.code()?, Error::AgentLeaseAdvisoryInvalidFile.code());
+    assert_eq!(typed.class()?, ErrorClass::Refused);
+    drop(writer);
+    std::fs::remove_file(metadata.join(ADVISORY_FILE))?;
+    let lease = daemon.launched(&agent, FAST, "task-fifo-retry", "input").await?;
+    let frames = daemon.until_terminal(&lease).await?;
     assert_eq!(outcome(&frames)?, WorkerOutcome::Exited { code: 0 });
     daemon.disconnect_and_drain().await
 }

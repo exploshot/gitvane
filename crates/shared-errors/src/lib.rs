@@ -174,6 +174,8 @@ pub enum Error {
     RepositoryScopeBusy,
     #[error("agent lease advisory is busy")]
     AgentLeaseAdvisoryBusy,
+    #[error("agent lease advisory is not a regular file")]
+    AgentLeaseAdvisoryInvalidFile,
     #[error("an advisory corpus sync is already running")]
     AdvisoryCorpusSyncBusy,
     #[error("repository lease state is unavailable")]

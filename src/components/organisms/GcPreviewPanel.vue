@@ -20,6 +20,10 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; resize: [width: number] }>()
 const store = usePreviewStore()
 const state = computed(() => store.records[props.tabId] ?? null)
+const session = computed(() => {
+  const current = state.value
+  return current?.status.kind === 'configured' ? current.status.session : null
+})
 const editor = computed({
   get: () => state.value?.draftText ?? '',
   set: (value: string) => { if (state.value !== null) state.value.draftText = value },
@@ -38,33 +42,33 @@ const browserReady = ref(false)
 const browserUnavailable = ref(false)
 const webviewOwner = nextPreviewWebviewOwner()
 const logs = computed(() => {
-  const bytes = state.value?.session?.logs
+  const bytes = session.value?.logs
   if (bytes === undefined) return ''
   return new TextDecoder().decode(new Uint8Array(bytes)).slice(-PREVIEW_LOG_CHAR_LIMIT)
 })
-const active = computed(() => state.value?.session?.phase === 'running' || state.value?.session?.phase === 'ready')
+const active = computed(() => session.value?.phase === 'running' || session.value?.phase === 'ready')
 const endpoint = computed(() => {
   const current = state.value
-  const session = current?.session
-  if (current === null || session === null || session === undefined || !active.value
-    || current.revision !== props.revision || session.identity.revision !== props.revision
-    || session.connection !== 'connected') return null
-  return session.endpoint
+  const activeSession = session.value
+  if (current === null || activeSession === null || !active.value
+    || current.revision !== props.revision || activeSession.identity.revision !== props.revision
+    || activeSession.connection !== 'connected') return null
+  return activeSession.endpoint
 })
 const stale = computed(() => state.value !== null && state.value.staleRevision !== null && state.value.staleRevision !== props.revision)
 const sessionId = computed(() => {
-  const session = state.value?.session
-  if (endpoint.value === null || session === null || session === undefined) return null
-  return JSON.stringify({ identity: session.identity, generation: session.generation })
+  const activeSession = session.value
+  if (endpoint.value === null || activeSession === null) return null
+  return JSON.stringify({ identity: activeSession.identity, generation: activeSession.generation })
 })
 const status = computed(() => {
   const current = state.value
-  if (current === null || current.loading) return ''
-  if (current.error !== null) return current.error
-  if (current.unavailable !== null) return copy.unavailableReason(current.unavailable)
-  if (current.rejection != null) return copy.rejection(current.rejection)
-  if (current.session?.phase === 'failed') return copy.failure(current.session.failure ?? 'unknown')
-  if (current.session?.phase === 'stopped') return copy.stopped
+  if (current === null || current.status.kind === 'loading') return ''
+  if (current.status.kind === 'unavailable') return copy.unavailableReason(current.status.reason)
+  if (current.status.kind === 'rejected') return copy.rejection(current.status.reason)
+  if (current.status.kind === 'none') return copy.noConfiguration
+  if (session.value?.phase === 'failed') return copy.failure(session.value.failure ?? 'unknown')
+  if (session.value?.phase === 'stopped') return copy.stopped
   if (active.value && endpoint.value !== null) return copy.running
   if (active.value) return copy.endpointUnavailable
   if (current.settings === null) return copy.noConfiguration
@@ -253,7 +257,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
     </header>
     <div class="preview-meta">
       <p>{{ copy.revision }} <code>{{ revision }}</code></p>
-      <p v-if="state?.session || state?.staleRevision">{{ copy.sessionRevision }} <code>{{ state?.session?.identity.revision ?? state?.staleRevision }}</code></p>
+      <p v-if="session || state?.staleRevision">{{ copy.sessionRevision }} <code>{{ session?.identity.revision ?? state?.staleRevision }}</code></p>
       <p v-if="stale">{{ copy.stale }}</p>
       <p v-else-if="state?.identity">{{ copy.current }}</p>
       <p v-if="state?.settings?.localAuthorization">{{ copy.configuration }} <code>{{ state.settings.localAuthorization.proposalSha256 }}</code></p>
@@ -268,16 +272,16 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <textarea :id="`preview-draft-${tabId}`" v-model="editor" data-ui="preview.draft" spellcheck="false" />
       <p v-if="unsavedDraft">{{ copy.unsavedDraft }}</p>
       <GcButton data-ui="preview.save-draft" @click="store.saveDetectedDraft(tabId)">{{ copy.saveDraft }}</GcButton>
-      <GcButton data-ui="preview.export-draft" :disabled="unsavedDraft || repositoryPath === null" @click="exportDraft">{{ copy.exportDraft }}</GcButton>
+      <GcButton data-ui="preview.export-draft" :disabled="state.status.kind !== 'configured' || unsavedDraft || repositoryPath === null" @click="exportDraft">{{ copy.exportDraft }}</GcButton>
       <p v-if="exportText !== null">{{ copy.exported }}</p>
       <textarea v-if="exportText !== null" :aria-label="copy.exportName" :value="exportText" readonly />
     </div>
     <div class="preview-controls">
-      <GcButton v-if="state?.settings && !state.settings.localAuthorization" data-ui="preview.approve" :disabled="state.loading || stale || unsavedDraft" @click="store.approve(tabId)">{{ copy.approve }}</GcButton>
-      <GcButton v-if="!active" data-ui="preview.start" :disabled="state?.starting || state?.loading || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || unsavedDraft"
+      <GcButton v-if="state?.status.kind === 'configured' && state.settings && !state.settings.localAuthorization" data-ui="preview.approve" :disabled="stale || unsavedDraft" @click="store.approve(tabId)">{{ copy.approve }}</GcButton>
+      <GcButton v-if="!active" data-ui="preview.start" :disabled="state?.starting || state?.status.kind !== 'configured' || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || unsavedDraft"
         @click="start">{{ copy.start }}</GcButton>
       <GcButton v-if="active || state?.starting" :disabled="state?.stopping" @click="store.stop(tabId)">{{ copy.stop }}</GcButton>
-      <GcButton :disabled="state?.loading || state?.starting" @click="retry">{{ copy.retry }}</GcButton>
+      <GcButton :disabled="state?.status.kind === 'loading' || state?.starting" @click="retry">{{ copy.retry }}</GcButton>
     </div>
     <div class="preview-browser-controls" role="group" :aria-label="copy.title">
       <GcButton :disabled="!browserReady" :aria-label="copy.back" @click="navigate('back')">{{ copy.back }}</GcButton>
@@ -298,7 +302,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
     </div>
     <section class="preview-logs" :aria-label="copy.logs">
       <h3>{{ copy.logs }}</h3>
-      <p v-if="state?.session?.droppedLogBytes">{{ copy.dropped(state.session.droppedLogBytes) }}</p>
+      <p v-if="session?.droppedLogBytes">{{ copy.dropped(session.droppedLogBytes) }}</p>
       <pre>{{ logs }}</pre>
     </section>
   </aside>

@@ -1,7 +1,8 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { usePreviewStore } from '@/stores/preview'
+import { transitionPreviewStatus, usePreviewStore } from '@/stores/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { PreviewStatus, PreviewStatusEvent } from '@/stores/preview'
 import type { PreviewIdentity, PreviewSession, PreviewSettings } from '@/types/generated/bindings'
 
 const api = vi.hoisted(() => ({
@@ -29,6 +30,72 @@ const identity: PreviewIdentity = {
   pullRequestId: PULL_REQUEST, revision: REVISION,
 }
 const settings = { identity, proposal: { image: 'sha256:fixture' }, localAuthorization: { proposalSha256: 'digest' } } as PreviewSettings
+
+const loadingStatus: PreviewStatus = { kind: 'loading' }
+const configuredStatus: PreviewStatus = { kind: 'configured', session: null }
+const activeStatus: PreviewStatus = { kind: 'configured', session: session(1) }
+const rejectedStatus: PreviewStatus = { kind: 'rejected', reason: 'invalidConfiguration' }
+const missingRootStatus: PreviewStatus = { kind: 'unavailable', reason: 'projectRoot' }
+const missingSessionStatus: PreviewStatus = { kind: 'unavailable', reason: 'session' }
+const noneStatus: PreviewStatus = { kind: 'none' }
+const transitionStatuses: PreviewStatus[] = [
+  loadingStatus, configuredStatus, activeStatus, rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus,
+]
+
+const transitionCases: { event: PreviewStatusEvent; expected: PreviewStatus[] }[] = [
+  { event: { kind: 'read', status: { kind: 'loading' } },
+    expected: Array.from({ length: transitionStatuses.length }, (): PreviewStatus => ({ kind: 'loading' })) },
+  { event: { kind: 'read', status: { kind: 'configured', session: null } },
+    expected: Array.from({ length: transitionStatuses.length }, (): PreviewStatus => ({ kind: 'configured', session: null })) },
+  { event: { kind: 'read', status: activeStatus },
+    expected: Array.from({ length: transitionStatuses.length }, (): PreviewStatus => activeStatus) },
+  { event: { kind: 'read', status: { kind: 'rejected', reason: 'invalidConfiguration' } },
+    expected: Array.from({ length: transitionStatuses.length }, (): PreviewStatus => ({ kind: 'rejected', reason: 'invalidConfiguration' })) },
+  { event: { kind: 'read', status: { kind: 'unavailable', reason: 'projectRoot' } },
+    expected: Array.from({ length: transitionStatuses.length }, (): PreviewStatus => ({ kind: 'unavailable', reason: 'projectRoot' })) },
+  { event: { kind: 'read', status: missingSessionStatus },
+    expected: Array.from({ length: transitionStatuses.length }, (): PreviewStatus => missingSessionStatus) },
+  { event: { kind: 'read', status: { kind: 'none' } },
+    expected: Array.from({ length: transitionStatuses.length }, (): PreviewStatus => ({ kind: 'none' })) },
+  { event: { kind: 'poll', outcome: { kind: 'session', value: session(1) } },
+    expected: [loadingStatus, { kind: 'configured', session: session(1) }, { kind: 'configured', session: session(1) },
+      rejectedStatus, missingRootStatus, { kind: 'configured', session: session(1) }, noneStatus] },
+  { event: { kind: 'poll', outcome: { kind: 'unavailable', reason: 'session' } },
+    expected: [loadingStatus, configuredStatus, missingSessionStatus,
+      rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
+  { event: { kind: 'poll', outcome: { kind: 'unavailable', reason: 'projectRoot' } },
+    expected: [loadingStatus, missingRootStatus, missingRootStatus,
+      rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
+  { event: { kind: 'poll', outcome: { kind: 'none' } },
+    expected: [loadingStatus, configuredStatus, missingSessionStatus,
+      rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
+  { event: { kind: 'poll', outcome: { kind: 'failed' } },
+    expected: [loadingStatus, missingSessionStatus, missingSessionStatus,
+      rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
+  { event: { kind: 'action', outcome: { kind: 'session', value: session(1) } },
+    expected: [loadingStatus, { kind: 'configured', session: session(1) }, { kind: 'configured', session: session(1) },
+      rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
+  { event: { kind: 'action', outcome: { kind: 'rejected', reason: 'exportExists' } },
+    expected: [loadingStatus, { kind: 'rejected', reason: 'exportExists' }, { kind: 'rejected', reason: 'exportExists' },
+      rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
+  { event: { kind: 'action', outcome: { kind: 'unavailable', reason: 'configuration' } },
+    expected: [loadingStatus, { kind: 'unavailable', reason: 'configuration' }, { kind: 'unavailable', reason: 'configuration' },
+      rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
+]
+
+describe('preview status precedence', () => {
+  it('resolves every status and event pair using the precedence table', () => {
+    expect(transitionStatuses.length).toBeGreaterThan(0)
+    expect(transitionCases.length).toBeGreaterThan(0)
+    for (const [index, status] of transitionStatuses.entries()) {
+      for (const { event, expected } of transitionCases) {
+        expect(expected.length).toBe(transitionStatuses.length)
+        expect(transitionPreviewStatus(status, event)).toEqual(expected[index])
+      }
+    }
+  })
+
+})
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -68,22 +135,35 @@ describe('preview store', () => {
     expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
     expect(api.startPreview).not.toHaveBeenCalled()
     expect(store.records[TAB]?.source).toBe('detected')
-    expect(store.records[TAB]?.unavailable).toBeNull()
+    expect(store.records[TAB]?.status.kind).toBe('configured')
   })
 
   it('shows a malformed checked-in file as a rejection', async () => {
     api.readPreviewConfigurationSource.mockResolvedValueOnce({ kind: 'rejected', value: 'invalidConfiguration' })
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
-    expect(store.records[TAB]?.rejection).toBe('invalidConfiguration')
+    expect(store.records[TAB]?.status).toEqual({ kind: 'rejected', reason: 'invalidConfiguration' })
     expect(api.savePreviewProposal).not.toHaveBeenCalled()
+  })
+
+  it('keeps a malformed checked-in file rejection after session polling fails', async () => {
+    api.readPreviewConfigurationSource.mockResolvedValueOnce({ kind: 'rejected', value: 'invalidConfiguration' })
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    api.getPreviewSession.mockRejectedValueOnce(new Error('session unavailable'))
+    await store.refresh(TAB)
+    expect(api.getPreviewSession).toHaveBeenCalledWith(identity)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'rejected', reason: 'invalidConfiguration' })
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(1) })
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'rejected', reason: 'invalidConfiguration' })
   })
 
   it('shows a missing project root as unavailable', async () => {
     api.readPreviewConfigurationSource.mockResolvedValueOnce({ kind: 'unavailable', value: 'projectRoot' })
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
-    expect(store.records[TAB]?.unavailable).toBe('projectRoot')
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'projectRoot' })
     expect(api.getPreviewConfiguration).not.toHaveBeenCalled()
   })
 
@@ -92,18 +172,18 @@ describe('preview store', () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
     expect(store.records[TAB]?.identity).toEqual(identity)
-    expect(store.records[TAB]?.unavailable).toBe('projectRoot')
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'projectRoot' })
 
     await store.refresh(TAB)
     expect(api.getPreviewSession).toHaveBeenCalledWith(identity)
-    expect(store.records[TAB]?.unavailable).toBe('projectRoot')
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'projectRoot' })
     expect(store.records[TAB]?.settings).toBeNull()
 
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION, true)
     expect(api.readPreviewConfigurationSource).toHaveBeenCalledTimes(2)
     expect(store.records[TAB]?.source).toBe('detected')
     expect(store.records[TAB]?.settings?.identity).toEqual(identity)
-    expect(store.records[TAB]?.unavailable).toBeNull()
+    expect(store.records[TAB]?.status.kind).toBe('configured')
   })
 
   it('keeps a missing project root unavailable when session polling fails or finds a session', async () => {
@@ -112,19 +192,18 @@ describe('preview store', () => {
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
     api.getPreviewSession.mockRejectedValueOnce(new Error('session unavailable'))
     await store.refresh(TAB)
-    expect(store.records[TAB]?.unavailable).toBe('projectRoot')
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'projectRoot' })
 
     api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(1) })
     await store.refresh(TAB)
-    expect(store.records[TAB]?.unavailable).toBe('projectRoot')
-    expect(store.records[TAB]?.session).toBeNull()
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'projectRoot' })
   })
 
   it('rejects an empty detection result without saving a proposal', async () => {
     api.readPreviewConfigurationSource.mockResolvedValueOnce({ kind: 'rejected', value: 'noProjectDetected' })
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
-    expect(store.records[TAB]?.rejection).toBe('noProjectDetected')
+    expect(store.records[TAB]?.status).toEqual({ kind: 'rejected', reason: 'noProjectDetected' })
     expect(api.savePreviewProposal).not.toHaveBeenCalled()
   })
 
@@ -144,6 +223,20 @@ describe('preview store', () => {
     expect(api.approvePreviewConfiguration).toHaveBeenCalledWith(identity)
   })
 
+  it('accepts a corrected detected draft after local validation rejects it', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    store.records[TAB]!.draftText = '{'
+    await store.saveDetectedDraft(TAB)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'rejected', reason: 'invalidConfiguration' })
+    expect(api.savePreviewProposal).not.toHaveBeenCalled()
+
+    store.records[TAB]!.draftText = JSON.stringify(settings.proposal)
+    await store.saveDetectedDraft(TAB)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: null })
+    expect(api.savePreviewProposal).toHaveBeenCalledOnce()
+  })
+
   it('exports a detected draft into a new repository configuration file', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
@@ -157,7 +250,7 @@ describe('preview store', () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
     expect(await store.exportDraft(TAB, REPOSITORY)).toBeNull()
-    expect(store.records[TAB]?.rejection).toBe('exportExists')
+    expect(store.records[TAB]?.status).toEqual({ kind: 'rejected', reason: 'exportExists' })
   })
 
   it('requires fresh approval when the review head changes', async () => {
@@ -181,14 +274,22 @@ describe('preview store', () => {
     expect(api.startPreview).not.toHaveBeenCalled()
     await store.start(TAB, REPOSITORY)
     expect(api.startPreview).toHaveBeenCalledWith({ repositoryPath: REPOSITORY, identity })
-    expect(store.records[TAB]?.session?.generation).toBe(1)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: session(1) })
   })
 
   it('reports a missing repository as unavailable without an IPC request', async () => {
     const store = usePreviewStore()
     await store.open(TAB, null, PULL_REQUEST, REVISION)
-    expect(store.records[TAB]?.unavailable).toBe('repository')
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'repository' })
     expect(api.resolvePreviewIdentity).not.toHaveBeenCalled()
+  })
+
+  it('reports an identity lookup failure as repository unavailable', async () => {
+    api.resolvePreviewIdentity.mockRejectedValueOnce(new Error('repository unavailable'))
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'unavailable', reason: 'repository' })
+    expect(api.readPreviewConfigurationSource).not.toHaveBeenCalled()
   })
 
   it('drops a late identity response after the review revision changes', async () => {
@@ -207,39 +308,37 @@ describe('preview store', () => {
   it('drops a late running response after the session stops', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
-    store.records[TAB]!.session = session(1)
+    store.records[TAB]!.status = { kind: 'configured', session: session(1) }
     const late = deferred<{ kind: 'session'; value: PreviewSession }>()
     api.getPreviewSession.mockReturnValueOnce(late.promise)
     const pending = store.refresh(TAB)
-    store.records[TAB]!.session = { ...session(1), phase: 'stopped' }
+    store.records[TAB]!.status = { kind: 'configured', session: { ...session(1), phase: 'stopped' } }
     late.resolve({ kind: 'session', value: session(1) })
     await pending
-    expect(store.records[TAB]?.session?.phase).toBe('stopped')
-    expect(store.records[TAB]?.session?.generation).toBe(1)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: { ...session(1), phase: 'stopped' } })
   })
 
   it('adopts a newer session generation for the same repository, PR, and revision', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
-    store.records[TAB]!.session = session(1)
+    store.records[TAB]!.status = { kind: 'configured', session: session(1) }
     api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(2) })
     await store.refresh(TAB)
-    expect(store.records[TAB]?.session?.generation).toBe(2)
-    expect(store.records[TAB]?.unavailable).toBeNull()
+    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: session(2) })
     api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(1) })
     await store.refresh(TAB)
-    expect(store.records[TAB]?.session?.generation).toBe(2)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: session(2) })
   })
 
   it('drops a session from another review revision', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
-    store.records[TAB]!.session = session(1)
+    store.records[TAB]!.status = { kind: 'configured', session: session(1) }
     api.getPreviewSession.mockResolvedValueOnce({
       kind: 'session', value: { ...session(2), identity: { ...identity, revision: NEXT_REVISION } },
     })
     await store.refresh(TAB)
-    expect(store.records[TAB]?.session?.generation).toBe(1)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: session(1) })
   })
 
   it('cancels a start after its session id becomes available', async () => {

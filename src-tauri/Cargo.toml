@@ -10,7 +10,7 @@ license.workspace = true
 default = []
 generate-types = []
 mcp-bridge = ["dep:tauri-plugin-mcp-bridge"]
-wdio-webdriver = ["dep:tauri-plugin-wdio-webdriver"]
+wdio-webdriver = ["dep:tauri-plugin-wdio-webdriver", "workspace-runtime/wdio-preview-fixture"]
 
 [[bin]]
 name = "generate_types"
@@ -58,6 +58,13 @@ providers-remote = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = { workspace = true }
+webkit2gtk = "=2.0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = { workspace = true }
+objc2 = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSObject"] }
+objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["WKWebView", "WKUIDelegate", "WKFrameInfo", "WKSecurityOrigin", "objc2-app-kit", "block2"] }
 
 [dev-dependencies]
 diesel = { workspace = true }

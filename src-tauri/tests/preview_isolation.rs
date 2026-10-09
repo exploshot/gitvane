@@ -2,9 +2,10 @@ use std::{fs, path::PathBuf};
 
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
-    PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, PreviewWebviewOwner,
-    clamp_preview_bounds, preview_adapter_ack_script, preview_adapter_epoch_script,
-    preview_adapter_navigation_payload, preview_focus_script, preview_navigation_allowed,
+    PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewOpenRegistry, PreviewSessionKey,
+    PreviewWebviewOwner, await_preview_installation, clamp_preview_bounds,
+    preview_adapter_ack_script, preview_adapter_epoch_script, preview_adapter_navigation_payload,
+    preview_focus_script, preview_installation_is_current, preview_navigation_allowed,
     preview_route_url, preview_session_is_live, preview_session_key, preview_source_paths_script,
     receive_preview_adapter_navigation,
 };
@@ -70,7 +71,18 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
     assert!(webview_source.contains(".on_new_window(|_, _| NewWindowResponse::Deny)"));
     assert!(webview_source.contains(".on_download(|_, _| false)"));
     assert!(webview_source.contains(".bootstrap_url(&key.identity, key.generation)"));
-    assert!(webview_source.contains("WebviewUrl::External(bootstrap)"));
+    assert!(webview_source.contains("WebviewUrl::External(blank)"));
+    assert!(webview_source.contains("await_preview_installation(receiver, &webviews.inner"));
+    assert!(webview_source.contains("webview.navigate(bootstrap)"));
+    #[cfg(target_os = "linux")]
+    assert!(webview_source.contains(
+        "register_preview_permission_handler(&WebkitPreviewPermissionPlatform(platform))"
+    ));
+    #[cfg(target_os = "macos")]
+    assert!(
+        webview_source
+            .contains("builder.initialization_script_for_all_frames(PREVIEW_PERMISSION_SCRIPT)")
+    );
 }
 
 #[test]
@@ -252,6 +264,107 @@ fn preview_webview_adapter_uses_running_guest_launch_source() {
     assert!(opening.contains("&revision_files"));
     assert!(source.contains("\"revisionFiles\": revision_files"));
     assert!(!opening.contains("service.settings(key.identity.clone())"));
+}
+
+#[tokio::test]
+async fn preview_reopened_child_survives_stale_installation_and_cleanup() {
+    let key = PreviewSessionKey {
+        identity: PreviewIdentity {
+            repository_identity: "directory:1:2".into(),
+            provider_repository_id: "provider:1".into(),
+            pull_request_id: "pull:1".into(),
+            revision: "a".repeat(40),
+        },
+        generation: 2,
+    };
+    let registry = Mutex::new(PreviewOpenRegistry::default());
+    registry.lock().expect("registry").register(key.clone(), "first".into(), "first child");
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let installation = await_preview_installation(receiver, &registry, |state| {
+        preview_installation_is_current(state, &key, "first")
+    });
+    tokio::pin!(installation);
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(Future::poll(installation.as_mut(), &mut context).is_pending());
+    {
+        let mut state = registry.lock().expect("registry");
+        assert_eq!(state.keys().count(), REGISTERED_CHILD_COUNT);
+        assert_eq!(state.take_current(&key, None), Some(("first".into(), "first child")));
+        state.register(key.clone(), "second".into(), "replacement child");
+        assert_eq!(state.keys().count(), REGISTERED_CHILD_COUNT);
+        assert!(!preview_installation_is_current(&state, &key, "first"));
+    }
+    sender.send(Ok(())).expect("installation completion");
+    match installation.await {
+        Ok(_) => panic!("stale installation was accepted"),
+        Err(error) => assert_eq!(error.code, IpcErrorCode::Refused),
+    }
+    let mut registry = registry.lock().expect("registry");
+    assert_eq!(registry.keys().count(), REGISTERED_CHILD_COUNT);
+    assert_eq!(registry.take_current(&key, Some("first")), None);
+    assert_eq!(registry.keys().count(), REGISTERED_CHILD_COUNT);
+    assert!(registry.is_current(&key, "second"));
+    assert_eq!(
+        registry.take_current(&key, Some("second")),
+        Some(("second".into(), "replacement child"))
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn preview_media_capture_permission_callback_returns_deny() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use block2::RcBlock;
+    use ngg::preview_commands::deny_preview_permission;
+    use objc2_web_kit::WKPermissionDecision;
+
+    let observed = Rc::new(Cell::new(None));
+    let callback_observed = observed.clone();
+    let decision_handler = RcBlock::new(move |decision: WKPermissionDecision| {
+        callback_observed.set(Some(decision));
+    });
+    deny_preview_permission(&decision_handler);
+    assert_eq!(observed.get(), Some(WKPermissionDecision::Deny));
+    let source = include_str!("../src/preview_commands.rs");
+    assert!(
+        source.contains("requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:")
+    );
+    assert!(source.contains("view.setUIDelegate(Some(protocol));"));
+    assert!(source.contains("OBJC_ASSOCIATION_RETAIN_NONATOMIC"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn preview_linux_permission_signal_denies_and_handles_requests() {
+    use std::cell::{Cell, RefCell};
+
+    use ngg::preview_commands::{PreviewPermissionPlatform, register_preview_permission_handler};
+
+    struct Fixture {
+        handler: RefCell<Option<Box<dyn Fn(&Cell<bool>) -> bool>>>,
+    }
+
+    impl PreviewPermissionPlatform for Fixture {
+        type Request = Cell<bool>;
+
+        fn connect(&self, handler: Box<dyn Fn(&Self::Request) -> bool>) {
+            self.handler.replace(Some(handler));
+        }
+
+        fn deny(request: &Self::Request) {
+            request.set(true);
+        }
+    }
+
+    let fixture = Fixture { handler: RefCell::new(None) };
+    register_preview_permission_handler(&fixture);
+    let registered = fixture.handler.borrow();
+    let handler = registered.as_ref().expect("permission handler registered");
+    let denied = Cell::new(false);
+    assert!(handler(&denied));
+    assert!(denied.get());
 }
 
 fn glob_matches(pattern: &str, value: &str) -> bool {

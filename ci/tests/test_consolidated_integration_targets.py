@@ -76,7 +76,7 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         self.assertIn('tools/benchmarks/indexed_history_scale.js', includes)
         self.assertIn('Cargo.toml', includes)
         self.assertIn('Cargo.lock', includes)
-        self.assertIn('tools/tauri-wdio/README.md', includes)
+        self.assertIn('tools/tauri-wdio/**', includes)
         self.assertIn('crates/daemon-binding/tests/worker_binding.rs', includes)
         self.assertIn('crates/**/src/**', includes)
         self.assertGreaterEqual(len(EXPECTED_MODULES), MIN_CONSOLIDATED_CRATES)

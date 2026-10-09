@@ -128,6 +128,19 @@ fn unix_only() {}
                     self.assertEqual(repin.target_tests(nested, triple), nested_names)
             self.assertEqual(repin.platform, repin.DEFAULT_PLATFORM)
 
+    def test_preview_platform_pins_cover_linux_and_macos_inventories(self):
+        source = repin.LANE_PATH.read_text()
+        target = repin.ROOT / 'src-tauri/tests/ngg/main.rs'
+        linux = repin.target_tests(target, 'x86_64-unknown-linux-gnu')
+        macos = repin.target_tests(target, 'aarch64-apple-darwin')
+        self.assertGreater(len(linux), 0)
+        self.assertGreater(len(macos), 0)
+        self.assertNotEqual(linux, macos)
+        self.assertEqual(repin.assignment_value(source, 'CONSOLIDATED_TESTS')['ngg'][1], len(linux))
+        self.assertEqual(repin.assignment_value(source, 'MACOS_CONSOLIDATED_TESTS')['ngg'], len(macos))
+        self.assertEqual(repin.assignment_value(source, 'EXPECTED_NAME_DIGESTS')['ngg'], repin.digest(linux, 'ngg'))
+        self.assertEqual(repin.assignment_value(source, 'MACOS_NAME_DIGESTS')['ngg'], repin.digest(macos, 'ngg'))
+
     def test_unsupported_target_triple_is_refused(self):
         with self.assertRaises(ValueError):
             repin.triple_platform('wasm32-unknown-unknown')

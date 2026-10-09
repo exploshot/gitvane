@@ -455,11 +455,33 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
             None
         }
     };
-    app.manage(Arc::new(workspace_runtime::preview::PreviewService::from_resources(
+    let preview_service = workspace_runtime::preview::PreviewService::from_resources(
         Arc::clone(&sql_store),
         &app_data_dir,
         agent_resource_dir.as_deref(),
-    )));
+    );
+    #[cfg(feature = "wdio-webdriver")]
+    let mut preview_service = preview_service;
+    #[cfg(feature = "wdio-webdriver")]
+    match (std::env::var(E2E_PREVIEW_SESSION_ID_ENV), std::env::var(E2E_PREVIEW_ENDPOINT_ENV)) {
+        (Ok(session_id), Ok(endpoint)) => {
+            match serde_json::from_str::<ngg::preview_commands::PreviewSessionKey>(&session_id) {
+                Ok(key) => {
+                    if let Err(error) = preview_service.configure_wdio_fixture(
+                        key.identity,
+                        key.generation,
+                        endpoint,
+                    ) {
+                        eprintln!("WDIO preview fixture is unavailable: {error}");
+                    }
+                }
+                Err(error) => eprintln!("WDIO preview fixture is unavailable: {error}"),
+            }
+        }
+        (Err(std::env::VarError::NotPresent), Err(std::env::VarError::NotPresent)) => {}
+        _ => eprintln!("WDIO preview fixture is unavailable"),
+    }
+    app.manage(Arc::new(preview_service));
     app.manage(ngg::preview_commands::PreviewWebviews::default());
     let tooling_service = ngg::agent_tooling_commands::initialize(Arc::clone(&sql_store));
     let mcp_host = Arc::new(ngg::agent_tooling_commands::initialize_mcp_host(

@@ -142,9 +142,13 @@ impl StagedScratch {
                 failed(MicroVmStage::Mount)
             })?,
         );
+        let source_name = source_path.file_name().ok_or_else(|| failed(MicroVmStage::Mount))?;
+        let current_parent = File::open(parent_path).map_err(|_| failed(MicroVmStage::Mount))?;
+        if !same_file(&parent, &current_parent) {
+            return Err(failed(MicroVmStage::Mount));
+        }
         let staged =
             Self { path: parent_path.join(STAGED_SCRATCH_DIRECTORY_NAME), parent, directory };
-        let source_name = source_path.file_name().ok_or_else(|| failed(MicroVmStage::Mount))?;
         linkat(
             &staged.parent,
             source_name,
@@ -169,10 +173,6 @@ impl StagedScratch {
             || source_metadata.ino() != target_metadata.ino()
             || target_metadata.nlink() != STAGED_SCRATCH_LINK_COUNT
         {
-            return Err(failed(MicroVmStage::Mount));
-        }
-        let current_parent = File::open(parent_path).map_err(|_| failed(MicroVmStage::Mount))?;
-        if !same_file(&parent, &current_parent) {
             return Err(failed(MicroVmStage::Mount));
         }
         Ok(staged)

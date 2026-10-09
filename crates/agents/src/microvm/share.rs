@@ -1,6 +1,8 @@
 use crate::RepositoryLeaseFence;
 use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
-use rustix::fs::{AtFlags, FileType, Mode, OFlags, fchmod, open, openat, statat, unlinkat};
+use rustix::fs::{
+    AtFlags, FileType, Mode, OFlags, RawMode, fchmod, open, openat, statat, unlinkat,
+};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use std::collections::BTreeMap;
@@ -24,7 +26,7 @@ const DIRECTORY_FLAGS: OFlags =
 const FILE_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
 const MOUNT_NONCE_FILE: &str = ".gitvane-mount-nonce";
-const MOUNT_NONCE_MODE: u32 = 0o600;
+const MOUNT_NONCE_MODE: RawMode = 0o600;
 pub const MAX_ANCHORED_FILE_BYTES: u64 = 16 * 1024 * 1024;
 #[cfg(target_os = "linux")]
 const MOUNTINFO_PATH: &str = "/proc/self/mountinfo";
@@ -302,7 +304,7 @@ impl AnchoredReader<'_> {
                     return Err(unsafe_worktree(MicroVmStage::Mount));
                 }
                 let mut bytes = Vec::new();
-                file.by_ref()
+                Read::by_ref(&mut file)
                     .take(MAX_ANCHORED_FILE_BYTES + 1)
                     .read_to_end(&mut bytes)
                     .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;

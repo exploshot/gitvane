@@ -234,6 +234,91 @@ class GateSupervisorTests(unittest.TestCase):
             runner.assert_called_once()
             self.assertEqual((source / 'revision.txt').read_bytes(), b'captured tree')
 
+    def test_export_revision_rejects_unsafe_members(self):
+        cases = (tarfile.TarInfo('/absolute.txt'),
+                 tarfile.TarInfo('../traversal.txt'),
+                 tarfile.TarInfo('nested/../../traversal.txt'),
+                 tarfile.TarInfo('escape-link'),
+                 tarfile.TarInfo('device'))
+        self.assertGreater(len(cases), 0)
+        cases[3].type = tarfile.SYMTYPE
+        cases[3].linkname = '../traversal.txt'
+        cases[4].type = tarfile.CHRTYPE
+
+        for member in cases:
+            with self.subTest(member=member.name):
+                with tempfile.TemporaryDirectory() as temporary:
+                    root = Path(temporary)
+                    source = root / 'source'
+                    source.mkdir()
+
+                    def archive(_command, **options):
+                        with tarfile.open(fileobj=options['stdout'], mode='w') as output:
+                            output.addfile(member)
+
+                    with mock.patch.object(gate.subprocess, 'run', side_effect=archive):
+                        with self.assertRaises(ValueError):
+                            gate.export_revision('captured-revision', source)
+                    self.assertEqual(list(source.iterdir()), [])
+                    self.assertFalse((root / 'traversal.txt').exists())
+
+    def test_export_revision_retains_internal_symlink(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / 'source'
+            source.mkdir()
+
+            def archive(_command, **options):
+                content = b'captured tree'
+                entry = tarfile.TarInfo('revision.txt')
+                entry.size = len(content)
+                link = tarfile.TarInfo('current.txt')
+                link.type = tarfile.SYMTYPE
+                link.linkname = 'revision.txt'
+                with tarfile.open(fileobj=options['stdout'], mode='w') as output:
+                    output.addfile(entry, io.BytesIO(content))
+                    output.addfile(link)
+
+            with mock.patch.object(gate.subprocess, 'run', side_effect=archive):
+                gate.export_revision('captured-revision', source)
+            self.assertTrue((source / 'current.txt').is_symlink())
+            self.assertEqual((source / 'current.txt').read_bytes(), b'captured tree')
+
+    def test_interrupted_verify_summarizes_failure_without_a_prior_log(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             stamp=root / 'gate.sha', command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+            args.stamp.write_text('stale-revision\n')
+
+            def git(*arguments):
+                return '' if arguments[0] == 'status' else 'captured-revision'
+
+            def interrupted(_args):
+                self.assertTrue(args.log.read_text().startswith(gate.RED + '\n'))
+                args.raw.write_text('ERROR: test_fixture (fixture.GateTests.test_fixture)\n')
+                raise KeyboardInterrupt
+
+            with mock.patch.object(gate, 'git', side_effect=git):
+                with mock.patch.object(gate, 'export_revision'):
+                    with mock.patch.object(gate, 'run', side_effect=interrupted):
+                        with self.assertRaises(KeyboardInterrupt):
+                            gate.verify(args)
+            self.assertTrue(args.log.read_text().startswith(gate.RED + '\n'))
+            self.assertIn('test_fixture', args.log.read_text())
+            self.assertFalse(args.stamp.exists())
+
+    def test_live_gate_log_keeps_failing_name_before_summary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=5, stream=False, live_log=True,
+                             command=[sys.executable, '-c',
+                                      'print("ERROR: test_fixture (fixture.GateTests.test_fixture)", flush=True); raise SystemExit(1)'])
+            gate.verdict(args.log, gate.RED, 'verification started')
+            self.assertEqual(gate.run(args), 1)
+            self.assertTrue(args.log.read_text().startswith(gate.RED + '\n'))
+            self.assertIn('test_fixture', args.log.read_text())
+
     def test_git_queries_use_export_repository(self):
         result = mock.Mock(stdout='captured-revision\n')
         with mock.patch.object(gate.subprocess, 'run', return_value=result) as runner:

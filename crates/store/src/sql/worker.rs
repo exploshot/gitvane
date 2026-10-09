@@ -1593,6 +1593,13 @@ impl SqlStore {
         self.call(move |connection| store::find_provider_repository(connection, &id)).await
     }
 
+    pub async fn find_provider_repository_history(
+        &self,
+        id: RecordId,
+    ) -> Result<Option<crate::sql::records::ProviderRepositoryHistoryRecord>> {
+        self.call(move |connection| store::find_provider_repository_history(connection, &id)).await
+    }
+
     pub async fn find_provider_accounts_by_host(
         &self,
         host: ProviderHost,

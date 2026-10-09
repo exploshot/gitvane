@@ -258,6 +258,50 @@ fn superseded_project_keeps_history_but_leaves_pr_sync_and_active_lookups() {
 }
 
 #[test]
+fn active_and_history_accessors_distinguish_a_superseded_repository() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account_id = seeded_account(&mut connection);
+    let mut cached = provider_repository();
+    cached.remote_repository_id = DELETED_REMOTE_REPOSITORY_ID.to_owned();
+    store::upsert_provider_repository(&mut connection, &cached).expect("cached repository");
+    let active_before = store::find_provider_repository(&mut connection, &cached.id)
+        .expect("active lookup before supersession");
+    assert_eq!(active_before, Some(cached.clone()));
+    let history_before = store::find_provider_repository_history(&mut connection, &cached.id)
+        .expect("history lookup before supersession")
+        .expect("history row before supersession");
+    assert_eq!(history_before.repository, cached);
+    assert!(!history_before.superseded);
+
+    let replacement = store::supersede_provider_repository_path(
+        &mut connection,
+        &cached,
+        REASSIGNED_REMOTE_REPOSITORY_ID,
+        &cached.full_path,
+    )
+    .expect("replacement cached");
+    let active_after = store::find_provider_repository(&mut connection, &cached.id)
+        .expect("active lookup after supersession");
+    assert!(active_after.is_none());
+    let active_remote = store::find_provider_repository_by_remote_id(
+        &mut connection,
+        &account_id,
+        DELETED_REMOTE_REPOSITORY_ID,
+    )
+    .expect("active remote lookup after supersession");
+    assert!(active_remote.is_none());
+    let history_after = store::find_provider_repository_history(&mut connection, &cached.id)
+        .expect("history lookup after supersession")
+        .expect("retained history row");
+    assert_eq!(history_after.repository, cached);
+    assert!(history_after.superseded);
+    let active_replacement = store::find_provider_repository(&mut connection, &replacement.id)
+        .expect("replacement active lookup");
+    assert_eq!(active_replacement, Some(replacement));
+}
+
+#[test]
 fn upsert_still_refuses_a_remote_repository_id_owned_by_another_record() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

@@ -351,13 +351,11 @@ async fn mapping_with_unavailable_cached_project(status: StatusCode) {
     assert_eq!(mapped.repository.remote_id, REASSIGNED_REMOTE_ID);
     assert_eq!(mapped.repository.full_path, OLD_PATH);
     assert_eq!(mapped.stale_remote_url, None);
-    let retained = database
-        .find_provider_repository_by_remote_id(account.id.clone(), REMOTE_ID.to_owned())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(retained.id, cached.id);
-    assert_ne!(retained.full_path, OLD_PATH);
+    let retained =
+        database.find_provider_repository_history(cached.id.clone()).await.unwrap().unwrap();
+    assert!(retained.superseded);
+    assert_eq!(retained.repository.id, cached.id);
+    assert_eq!(retained.repository.full_path, OLD_PATH);
     let current = database
         .find_provider_repository_by_full_path(account.id.clone(), OLD_PATH.to_owned())
         .await

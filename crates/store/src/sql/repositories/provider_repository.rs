@@ -6,13 +6,16 @@ use shared_errors::{Error, Result};
 use crate::sql::db_models::DbProviderRepository;
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::PROVIDER_REPOSITORY_LIST_LIMIT;
-use crate::sql::records::{ProviderRepositoryListing, ProviderRepositoryRecord};
+use crate::sql::records::{
+    ProviderRepositoryHistoryRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
+};
 use crate::sql::tables::PROVIDER_REPOSITORY_TABLE;
 use crate::sql::types::RecordId;
 
 const UPSERT_OPERATION: &str = "provider_repository_upsert";
 const LIST_OPERATION: &str = "provider_repository_list";
 const FIND_OPERATION: &str = "provider_repository_find";
+const FIND_HISTORY_OPERATION: &str = "provider_repository_find_history";
 const FIND_BY_FULL_PATH_OPERATION: &str = "provider_repository_find_by_full_path";
 const FIND_BY_ACCOUNTS_AND_FULL_PATH_OPERATION: &str =
     "provider_repository_find_by_accounts_and_full_path";
@@ -249,6 +252,26 @@ impl ProviderRepositoryRepository {
             .optional()
             .map_err(|error| map_backend_error(FIND_OPERATION, PROVIDER_REPOSITORY_TABLE, error))?;
         Ok(row.map(DbProviderRepository::into_record))
+    }
+
+    pub(crate) fn find_history(
+        conn: &mut SqliteConnection,
+        id: &RecordId,
+    ) -> Result<Option<ProviderRepositoryHistoryRecord>> {
+        use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
+
+        let row: Option<DbProviderRepository> = provider_repository_dsl::provider_repository
+            .find(id)
+            .select(DbProviderRepository::as_select())
+            .first(conn)
+            .optional()
+            .map_err(|error| {
+                map_backend_error(FIND_HISTORY_OPERATION, PROVIDER_REPOSITORY_TABLE, error)
+            })?;
+        Ok(row.map(|row| ProviderRepositoryHistoryRecord {
+            superseded: row.superseded,
+            repository: row.into_record(),
+        }))
     }
 
     pub(crate) fn find_by_account_and_remote_repository_id(

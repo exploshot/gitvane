@@ -150,10 +150,11 @@ pub use recent_repositories::{
 };
 pub use records::{
     DraftCommentRecord, LocalPullRequestProjectionRecord, MAX_BODY_BYTES, MAX_TEXT_FIELD_BYTES,
-    MIN_LINE_NUMBER, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
-    PullRequestFacts, PullRequestRecord, PullRequestReviewer, RepositoryProviderLinkOutcome,
-    RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
-    WorktreeRecord, validate_body_field, validate_text_field,
+    MIN_LINE_NUMBER, ProviderAccountRecord, ProviderRepositoryHistoryRecord,
+    ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestFacts, PullRequestRecord,
+    PullRequestReviewer, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
+    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord, validate_body_field,
+    validate_text_field,
 };
 pub use repositories::pr_query::{
     SavedPrViewMatchCount, SavedPrViewMatches, SavedPrViewRepository,
@@ -206,8 +207,9 @@ pub use store::{
     find_provider_account, find_provider_account_by_natural_key, find_provider_accounts_by_host,
     find_provider_repositories_by_accounts_and_full_path, find_provider_repository,
     find_provider_repository_by_full_path, find_provider_repository_by_remote_id,
-    find_pull_request, find_pull_request_by_provider_repository_and_number,
-    find_pull_request_sync_state, find_repository, find_repository_by_canonical_git_dir,
+    find_provider_repository_history, find_pull_request,
+    find_pull_request_by_provider_repository_and_number, find_pull_request_sync_state,
+    find_repository, find_repository_by_canonical_git_dir,
     find_repository_provider_link_by_local_repository,
     find_repository_provider_link_by_provider_repository, find_review_draft,
     find_review_draft_submission_started_at, find_saved_pr_view, find_saved_pr_view_for_account,

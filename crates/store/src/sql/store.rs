@@ -674,6 +674,13 @@ pub fn find_provider_repository(
     ProviderRepositoryRepository::find(connection, id)
 }
 
+pub fn find_provider_repository_history(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+) -> Result<Option<crate::sql::records::ProviderRepositoryHistoryRecord>> {
+    ProviderRepositoryRepository::find_history(connection, id)
+}
+
 pub fn find_provider_accounts_by_host(
     connection: &mut SqliteConnection,
     host: &ProviderHost,

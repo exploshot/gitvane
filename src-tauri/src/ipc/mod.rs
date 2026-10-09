@@ -20,13 +20,13 @@ use shared_types::{
     GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit, HistoryIndexStatus, HunkSelection,
     JobCancelRequest, JobId, JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome,
     PatchApplyRequest, PullOutcome, PullRequest, PushOutcome, PushRefspecRequest, PushRequest,
-    RebaseExecution, RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry,
-    RepositoryEndpoint, RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest,
-    StashDropRequest, StashEntry, StashListing, StashPopRequest, StashSaveRequest, StoreIdentity,
-    SubmoduleInspection, SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
-    SubtreePullRequest, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
-    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
+    RebaseAvailability, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
+    RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositoryStatus, ResetRequest,
+    RevertRequest, StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
+    StashSaveRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing, SubtreeAddRequest,
+    SubtreeEntry, SubtreeListing, SubtreePullRequest, TagCreateOutcome, TagCreateRequest,
+    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree,
+    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -43,6 +43,7 @@ use crate::repository_watch::{
 
 const APPLICATION_NAME: &str = "GitVane";
 const REPOSITORY_PICKER_TITLE: &str = "Open repository";
+const CLONE_DESTINATION_PICKER_TITLE: &str = "Choose clone parent folder";
 const REPOSITORY_PICKER_CHANNEL_CLOSED: &str = "the directory chooser closed without a result";
 const REPOSITORY_PICKER_REPLY_AFTER_CANCELLATION: &str =
     "repository picker reply arrived after command cancellation";
@@ -612,6 +613,28 @@ pub async fn build_rebase_plan(
     )
     .await?
     .into_build_rebase_plan()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_rebase_availability(
+    repo_path: String,
+    upstream_oid: String,
+    head_oid: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<RebaseAvailability, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::RebaseAvailability { upstream_oid, head_oid },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_rebase_availability()
     .map_err(IpcError::from)
 }
 
@@ -2101,10 +2124,10 @@ pub async fn open_repository(
     let path = if let Some(path) = fixture_path {
         Some(std::path::PathBuf::from(path))
     } else {
-        pick_repository_directory(&app).await?
+        pick_repository_directory(&app, REPOSITORY_PICKER_TITLE).await?
     };
     #[cfg(not(all(any(feature = "wdio-webdriver", feature = "mcp-bridge"), debug_assertions)))]
-    let path = pick_repository_directory(&app).await?;
+    let path = pick_repository_directory(&app, REPOSITORY_PICKER_TITLE).await?;
     let path = match path {
         Some(path) => path,
         None => return Ok(None),
@@ -2121,11 +2144,28 @@ pub async fn open_repository(
     Ok(Some(RepositoryEndpoint::Local { path: canonical }))
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn pick_clone_destination(app: tauri::AppHandle) -> Result<Option<String>, IpcError> {
+    let selection = pick_repository_directory(&app, CLONE_DESTINATION_PICKER_TITLE).await?;
+    clone_destination_from_selection(selection).await
+}
+
+pub async fn clone_destination_from_selection(
+    selection: Option<std::path::PathBuf>,
+) -> Result<Option<String>, IpcError> {
+    let Some(path) = selection else { return Ok(None) };
+    blocking_ipc(move || workspace_runtime::path_probe::canonicalize_picked_directory(&path))
+        .await
+        .map(Some)
+}
+
 async fn pick_repository_directory(
     app: &tauri::AppHandle,
+    title: &str,
 ) -> Result<Option<std::path::PathBuf>, IpcError> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    app.dialog().file().set_title(REPOSITORY_PICKER_TITLE).pick_folder(move |selection| {
+    app.dialog().file().set_title(title).pick_folder(move |selection| {
         if sender.send(selection).is_err() {
             eprintln!("{REPOSITORY_PICKER_REPLY_AFTER_CANCELLATION}");
         }

@@ -1318,8 +1318,8 @@ async fn assert_emitted_loss(
     peer.send(frame).unwrap();
     let event = tokio::time::timeout(WAIT, async {
         loop {
-            let observed = { events.lock().unwrap().first().cloned() };
-            if let Some(event) = observed {
+            let first = events.lock().unwrap().first().cloned();
+            if let Some(event) = first {
                 break event;
             }
             tokio::task::yield_now().await;

@@ -58,6 +58,9 @@ export const SETTINGS_SHORTCUT_KEY = ','
 
 export const FIRST_PERSIST_GENERATION = 0
 export const FIRST_SESSION_COUNT_SEQUENCE = 0
+export const MIN_UI_FONT_SIZE_PX = 12
+export const MAX_UI_FONT_SIZE_PX = 18
+export const DEFAULT_UI_FONT_SIZE_PX = 13
 
 export const SETTINGS_COPY = {
   prAutoSyncLabel: PR_AUTO_SYNC_COPY.label,
@@ -78,6 +81,15 @@ export const SETTINGS_COPY = {
   densityHint: 'Adjusts the shell, tab strip, navigation rail and settings row spacing.',
   themeLabel: 'Color theme',
   themeHint: 'Choose a light or dark appearance, or follow your system preference.',
+  accentLabel: 'Accent colour',
+  accentHint: 'Colours used for selection, focus and actions.',
+  fontSizeLabel: 'UI font size',
+  fontSizeHint: `Adjust interface text from ${MIN_UI_FONT_SIZE_PX} to ${MAX_UI_FONT_SIZE_PX} pixels.`,
+  contentWidthLabel: 'Content width',
+  contentWidthHint: 'Choose a full-width or narrower reading layout.',
+  previewTitle: 'Appearance preview',
+  previewText: 'Review changes in a layout that feels comfortable to read.',
+  previewAction: 'Preview action',
   keyboardHint: 'Every shortcut GitVane currently binds. Custom shortcuts are coming soon.',
   sessionPersistenceFailed: 'The workspace session is not being kept up to date',
   sessionReadFailed: 'Could not read the saved session for Settings',
@@ -86,7 +98,7 @@ export const SETTINGS_COPY = {
   comingSoonTitle: 'Coming soon',
   unavailableReason: 'This feature is coming soon.',
   soonBadge: 'Soon',
-  storeFile: 'Store file',
+  storeFile: 'Cache file',
   storeSchema: 'Schema version',
   storeGraphRows: 'Commit graph cache rows',
   storeViewRows: 'Worktree view state rows',
@@ -107,6 +119,10 @@ export const SETTINGS_TOAST_KEYS = {
 
 export const THEME_DOCUMENT_ATTRIBUTE = 'gcTheme'
 export const THEME_PREFERENCE_DOCUMENT_ATTRIBUTE = 'gcThemePreference'
+export const ACCENT_DOCUMENT_ATTRIBUTE = 'gcAccent'
+export const CONTENT_WIDTH_DOCUMENT_ATTRIBUTE = 'gcContentWidth'
+export const UI_FONT_SIZE_TOKEN = '--gc-ui-font-size'
+export const UI_FONT_OFFSET_TOKEN = '--gc-ui-font-offset'
 export const THEME_OPTIONS = [
   { value: 'system', label: 'System' },
   { value: 'light', label: 'Light' },
@@ -114,15 +130,29 @@ export const THEME_OPTIONS = [
 ] as const
 
 export const DENSITY_OPTIONS = [
-  { value: 'comfortable', label: 'Comfortable' },
   { value: 'compact', label: 'Compact' },
+  { value: 'comfortable', label: 'Comfortable' },
+  { value: 'spacious', label: 'Spacious' },
+] as const
+
+export const ACCENT_OPTIONS = [
+  { value: 'violet', label: 'Violet' },
+  { value: 'blue', label: 'Blue' },
+  { value: 'teal', label: 'Teal' },
+  { value: 'rose', label: 'Rose' },
+  { value: 'amber', label: 'Amber' },
+] as const
+
+export const CONTENT_WIDTH_OPTIONS = [
+  { value: 'fluid', label: 'Fluid' },
+  { value: 'readable', label: 'Readable' },
 ] as const
 
 export const DENSITY_DOCUMENT_ATTRIBUTE = 'gcDensity'
 
 export const SETTINGS_DESCRIPTIONS = {
   general: 'Choose how GitVane opens and restores your workspace.',
-  appearance: 'Adjust the spacing of the interface.',
+  appearance: 'Adjust the colours, type and spacing of the interface.',
   keyboard: 'Keyboard shortcuts available throughout GitVane.',
   engine: 'Inspect the configured remotes of the active repository, run fetch or push, and manage remote deployment approvals.',
   signing: 'Configure the identity used to sign commits.',
@@ -131,7 +161,7 @@ export const SETTINGS_DESCRIPTIONS = {
   agents: 'Configure concurrent agents and their Model Context Protocol connections.',
   providers: 'Manage model providers and their connections.',
   sandboxing: 'Configure the boundaries for agent execution.',
-  storage: 'Inspect the durable store and its current record counts.',
+  storage: 'Inspect the local cache database and its current record counts.',
   performance: 'Inspect application performance and resource usage.',
   about: 'The application identity reported by this installation.',
 } as const satisfies Record<SettingsSectionId, string>
@@ -146,10 +176,10 @@ const SESSION_TAB_COUNT_NONE = 0
 
 export const SETTINGS_DETAIL_COPY = {
   search: 'Search settings', noResults: 'No matching sections.',
-  identityUnavailable: 'Store identity unavailable.',
-  identityReason: 'The durable store has not returned its identity.',
+  identityUnavailable: 'Cache details unavailable.',
+  identityReason: 'The cache database has not returned its details.',
   liveEffect: 'Live effect',
-  storeSnapshot: 'Store counts reflect the latest identity read.', refresh: 'Refresh store identity',
+  storeSnapshot: 'Counts reflect the latest read of the cache database.', refresh: 'Refresh cache details',
   session: 'Session restore', enabled: 'Enabled', disabled: 'Disabled',
   sessionEffectUnavailable: 'Saved session details are unavailable.',
   sessionTabsEffect: (count: number) => count === SESSION_TAB_COUNT_NONE
@@ -158,12 +188,15 @@ export const SETTINGS_DETAIL_COPY = {
   sessionOffEffect: 'The next launch will start without reopening the saved workspace.',
   density: 'Current density', densityEffect: 'Applied to the shell, tabs, navigation and settings.',
   theme: 'Current theme', themeEffect: 'Applied across the entire interface.',
+  accent: 'Current accent',
+  fontSize: 'Current font size',
+  contentWidth: 'Current content width',
   shortcuts: 'Available shortcuts', keyboardEffect: 'Coming soon: custom shortcuts.',
-  storeRecords: 'Durable records', application: 'This installation',
-  telemetry: 'Runtime data unavailable', telemetryReason: 'This section has no connected telemetry source yet.',
+  storeRecords: 'Cache records', application: 'This installation',
+  planned: 'On the roadmap', plannedReason: 'This section is planned for a future release. There is nothing to configure yet.',
   disk: 'Disk usage unavailable', diskReason: 'The store reports record counts, not disk usage in bytes.',
   applicationUnavailable: 'Application identity has not been returned.',
-  preferences: 'Preferences', shortcutsGroup: 'Keyboard shortcuts', storeGroup: 'Store identity',
+  preferences: 'Preferences', shortcutsGroup: 'Keyboard shortcuts', storeGroup: 'Cache database',
   unavailableGroup: 'Availability',
   settingsUnavailable: 'Current settings have not been loaded. Retry by reopening Settings.',
 } as const
@@ -229,7 +262,6 @@ export const MODEL_PROVIDER_COPY = {
   eventsUnavailable: 'Live agent run events are unavailable. Account status will refresh periodically.',
   retry: 'Retry loading accounts',
   refresh: 'Refresh account status',
-  empty: 'No accounts in this lane.',
   capacity: 'Eligible capacity now',
   coolingCapacity: 'Capacity cooling down',
   disabled: 'Disabled',
@@ -250,6 +282,9 @@ export const MODEL_PROVIDER_COPY = {
   markClaude: 'CC',
   markCodex: 'CX',
   poolStatusUnavailable: 'Pool status is unavailable.',
+  laneUnavailable: 'Accounts could not be loaded, so this lane cannot be shown yet.',
+  laneLoading: 'Loading accounts…',
+  emptyLane: (lane: string) => `No ${lane.toLowerCase()} accounts yet. Add one to make this lane available to agents.`,
   changeFailed: 'Could not change this account. Refresh and try again.',
   invalidChange: 'This change was refused. Refresh accounts and check for active work before retrying.',
   invalidConcurrency: 'Concurrency must be a positive whole number.',

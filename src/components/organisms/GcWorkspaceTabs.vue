@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { nextTick, onBeforeUnmount, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -9,12 +9,14 @@ import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import type { TabDragRect } from '@/composables/useWorkspaceTabDrag'
 import { useWorkspaceTabDrag } from '@/composables/useWorkspaceTabDrag'
+import { CLOSE_TAB_SHORTCUT, matchesKeyboardShortcut, NEW_TAB_SHORTCUT } from '@/constants/keyboardShortcuts'
 import {
   DASHBOARD_TAB_ICON,
   NEW_TAB_ICON,
   NO_TAB_INDEX,
   PREVIOUS_TAB_OFFSET,
   WORKSPACE_TABS_LAYOUT_CLASSES,
+  WORKSPACE_TAB_STRIP_CLASSES,
   WORKSPACE_TAB_COPY,
   WORKSPACE_TAB_ERROR_CLASSES,
   WORKSPACE_TAB_SURFACE_CLASSES,
@@ -163,6 +165,20 @@ function onTabDragStart(tabId: TabId, event: PointerEvent): void {
 
 onBeforeUnmount(cancelDrag)
 
+function onTabShortcut(event: KeyboardEvent): void {
+  if (matchesKeyboardShortcut(event, NEW_TAB_SHORTCUT)) {
+    event.preventDefault()
+    if (!opening.value) void openRepository()
+    return
+  }
+  if (!matchesKeyboardShortcut(event, CLOSE_TAB_SHORTCUT)) return
+  event.preventDefault()
+  if (activeTabId.value !== null && !isDashboardCurrent() && activeView.value !== 'settings') closeTab(activeTabId.value)
+}
+
+onMounted(() => window.addEventListener('keydown', onTabShortcut))
+onBeforeUnmount(() => window.removeEventListener('keydown', onTabShortcut))
+
 function moveTabByDelta(tabId: TabId, delta: number): void {
   cancelDrag()
   const fromIndex = tabs.value.findIndex((tab) => tab.id === tabId)
@@ -192,7 +208,7 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
       <GcIcon :name="DASHBOARD_TAB_ICON" size="branch" />
       {{ WORKSPACE_TAB_COPY.dashboardLabel }}
     </button>
-    <div ref="stripRef" class="workspace-tab-strip flex min-w-0 flex-1 gap-gc-8 overflow-x-auto" @scroll="cancelDrag">
+    <div ref="stripRef" :class="WORKSPACE_TAB_STRIP_CLASSES" @scroll="cancelDrag">
       <template v-for="tab in tabs" :key="tab.id">
         <GcWorkspaceTab
           :ref="(instance) => setTabRef(tab.id, instance)"
@@ -232,6 +248,5 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
 </template>
 
 <style scoped>
-.workspace-tab-strip { scrollbar-width: none; }
-.workspace-tab-strip::-webkit-scrollbar { display: none; }
+.workspace-tab-strip { scrollbar-width: thin; scrollbar-color: var(--gc-bd2) transparent; }
 </style>

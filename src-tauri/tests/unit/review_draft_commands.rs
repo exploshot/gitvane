@@ -1278,7 +1278,7 @@ async fn reconciling_a_review_the_provider_holds_entirely_marks_it_submitted() {
         response(gitlab_merge_request()),
         response(gitlab_source_branch()),
         response(json!({"approved":true,"approved_by":[{"user":{"id":12345,
-            "username":RECONCILING_USERNAME}}]})),
+            "username":RECONCILING_USERNAME},"approved_at":CREATED}]})),
     ])
     .await;
     let outcome = fixture.reconcile().await;

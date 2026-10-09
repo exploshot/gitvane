@@ -74,6 +74,14 @@ function ready() {
 }
 
 describe('repository refresh reconciliation', () => {
+  it('rejects an invalid merge source without replacing the current status', async () => {
+    const store = ready()
+    commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: { ...clean, mergeState: { sourceRef: 42 } } })
+    expect(await store.refreshRepository()).toBe(false)
+    expect(store.refreshError?.code).toBe('validation')
+    expect(store.status).toEqual(dirty)
+  })
+
   it('submits automatic graph and bulk worktree reads in the background lane', async () => {
     const store = ready()
     expect(await store.refreshRepository()).toBe(true)
@@ -325,7 +333,7 @@ describe('repository refresh reconciliation', () => {
     const refresh = store.refreshRepository(null, false, { lane: READ_LANE.interactive, onStatusApplied })
     await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledTimes(1))
     expect(onStatusApplied).toHaveBeenCalledOnce()
-    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, null, READ_LANE.interactive)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, { seedFilter: null, pinnedSha: null, lane: READ_LANE.interactive })
     deferredGraph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     expect(await refresh).toBe(true)
   })

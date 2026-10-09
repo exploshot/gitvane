@@ -332,7 +332,7 @@ defineExpose({ show, close })
             <button
               type="submit" data-ui="remote-connect.submit" :disabled="connections.connecting"
               :aria-busy="connections.connecting"
-              class="inline-flex items-center gap-gc-6 rounded-gc-6 bg-ac p-gc-8 text-tx disabled:opacity-50"
+              class="inline-flex items-center gap-gc-6 rounded-gc-6 bg-ac p-gc-8 text-on-accent disabled:opacity-50"
             >
               <GcIcon v-if="connections.connecting" name="spinner" size="control" class="animate-spin" />
               {{ connections.connecting ? copy.connecting : copy.connect }}
@@ -394,7 +394,7 @@ defineExpose({ show, close })
             <button
               type="submit" data-ui="remote-connect.submit" :disabled="connections.connecting"
               :aria-busy="connections.connecting"
-              class="inline-flex items-center gap-gc-6 rounded-gc-6 bg-ac p-gc-8 text-tx disabled:opacity-50"
+              class="inline-flex items-center gap-gc-6 rounded-gc-6 bg-ac p-gc-8 text-on-accent disabled:opacity-50"
             >
               <GcIcon v-if="connections.connecting" name="spinner" size="control" class="animate-spin" />
               {{ connections.connecting ? copy.connecting : copy.connect }}

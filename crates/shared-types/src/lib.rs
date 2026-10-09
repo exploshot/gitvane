@@ -304,9 +304,9 @@ pub use branch_integration::{
 };
 
 pub use durable::{
-    AppSettings, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
-    BranchIntegrationDefault, BranchIntegrationSettings, GeneralSettings, StoreIdentity,
-    SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
+    AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
+    BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, GeneralSettings,
+    StoreIdentity, SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -411,7 +411,16 @@ pub struct RepositoryStatus {
     pub head: Option<String>,
     pub head_sha: Option<String>,
     pub detached: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub merge_state: Option<MergeState>,
     pub entries: Vec<StatusEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeState {
+    pub source_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -624,6 +633,16 @@ pub struct RebasePlan {
     pub upstream_oid: String,
     pub head_oid: String,
     pub steps: Vec<RebaseStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum RebaseAvailability {
+    Available,
+    BlockedByMergeCommit {
+        #[serde(rename = "mergeOid")]
+        merge_oid: String,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

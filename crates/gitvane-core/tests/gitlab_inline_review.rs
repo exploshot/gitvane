@@ -336,7 +336,6 @@ async fn gitlab_second_staged_note_failure_discards_the_drafts_and_posts_nothing
     replies.extend([
         Reply::ok(json!({"id":11})),
         Reply::rejected("invalid position"),
-        Reply::ok(json!([{"id":11}])),
         Reply::no_content(),
     ]);
     let server = MockGitlab::new(replies);
@@ -351,11 +350,12 @@ async fn gitlab_second_staged_note_failure_discards_the_drafts_and_posts_nothing
     let result = submit_review(&adapter, true, &repository, review).await;
     assert!(matches!(
         &result,
-        Err(Error::Dispatch { source, .. })
-            if matches!(**source, Error::ProviderResponse { status_code: 400, .. })
+        Err(Error::ReviewDraftCleanupIncomplete { source, .. })
+            if matches!(source.as_ref(), Error::Dispatch { source, .. }
+                if matches!(source.as_ref(), Error::ProviderResponse { status_code: 400, .. }))
     ));
     let requests = server.captured();
-    assert_eq!(requests.len(), 8);
+    assert_eq!(requests.len(), 7);
     assert_eq!(draft_post_count(&requests), 2);
     assert_eq!(requests[5].body["position"]["old_line"], 5);
     assert!(requests[5].body["position"].get("new_line").is_none());
@@ -368,17 +368,18 @@ async fn gitlab_second_staged_note_failure_discards_the_drafts_and_posts_nothing
 #[tokio::test]
 async fn gitlab_first_staged_note_error_propagates_without_a_review_body() {
     let mut replies = staging_prefix();
-    replies.extend([Reply::rejected("invalid position"), Reply::ok(json!([]))]);
+    replies.push(Reply::rejected("invalid position"));
     let server = MockGitlab::new(replies);
     let (adapter, repository) = server.adapter();
     let result = submit_review(&adapter, true, &repository, submission()).await;
     assert!(matches!(
         result,
-        Err(Error::Dispatch { source, .. })
-            if matches!(*source, Error::ProviderResponse { status_code: 400, .. })
+        Err(Error::ReviewDraftCleanupIncomplete { source, .. })
+            if matches!(source.as_ref(), Error::Dispatch { source, .. }
+                if matches!(source.as_ref(), Error::ProviderResponse { status_code: 400, .. }))
     ));
     let requests = server.captured();
-    assert_eq!(requests.len(), 6);
+    assert_eq!(requests.len(), 5);
     assert_eq!(draft_post_count(&requests), 1);
     assert!(deletions(&requests).is_empty());
     assert_nothing_published(&requests);
@@ -393,7 +394,6 @@ async fn gitlab_bulk_publish_failure_discards_every_staged_draft() {
         Reply::ok(merge_request()),
         Reply::ok(source_branch()),
         Reply::rejected("publish rejected"),
-        Reply::ok(json!([{"id":11},{"id":12}])),
         Reply::no_content(),
         Reply::no_content(),
     ]);
@@ -402,7 +402,7 @@ async fn gitlab_bulk_publish_failure_discards_every_staged_draft() {
     let result = submit_review(&adapter, true, &repository, submission()).await;
     assert!(matches!(&result, Err(Error::Dispatch { .. })), "{result:?}");
     let requests = server.captured();
-    assert_eq!(requests.len(), 12);
+    assert_eq!(requests.len(), 11);
     assert!(requests[8].path.ends_with("/bulk_publish"));
     let removed = deletions(&requests);
     assert_eq!(removed.len(), 2);
@@ -418,7 +418,6 @@ async fn gitlab_stale_head_at_publish_time_discards_the_drafts_and_publishes_not
         Reply::ok(json!({"id":12})),
         Reply::ok(merge_request()),
         Reply::ok(json!({"name":"topic","commit":{"id":START}})),
-        Reply::ok(json!([{"id":11},{"id":12}])),
         Reply::no_content(),
         Reply::no_content(),
     ]);
@@ -430,7 +429,7 @@ async fn gitlab_stale_head_at_publish_time_discards_the_drafts_and_publishes_not
         "{result:?}"
     );
     let requests = server.captured();
-    assert_eq!(requests.len(), 11);
+    assert_eq!(requests.len(), 10);
     assert_eq!(deletions(&requests).len(), 2);
     assert_nothing_published(&requests);
 }

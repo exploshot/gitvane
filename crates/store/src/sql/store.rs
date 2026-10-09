@@ -38,6 +38,9 @@ use crate::sql::repositories::review_analysis::{
 use crate::sql::repositories::review_draft::ReviewDraftRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::repositories::worktree::WorktreeRepository;
+use crate::sql::tables::PROVIDER_REPOSITORY_TABLE;
+#[cfg(feature = "test-fixtures")]
+use crate::sql::tables::REPOSITORY_TABLE;
 use crate::sql::tables::{
     DRAFT_COMMENT_TABLE, LOCAL_PULL_REQUEST_PROJECTION_TABLE, PROVIDER_ACCOUNT_TABLE,
     PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE,
@@ -45,8 +48,6 @@ use crate::sql::tables::{
     REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE,
     WORKTREE_TABLE,
 };
-#[cfg(feature = "test-fixtures")]
-use crate::sql::tables::{PROVIDER_REPOSITORY_TABLE, REPOSITORY_TABLE};
 use crate::sql::types::{
     AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
     ReviewDraftState, StoredProviderKind,

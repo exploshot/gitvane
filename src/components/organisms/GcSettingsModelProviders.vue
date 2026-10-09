@@ -71,10 +71,16 @@ async function add(profile: AccountProfile): Promise<void> {
         @remove="providers.remove"
         @move="providers.reorder"
       />
-      <p v-if="laneAccounts(lane.id).length === 0" class="gc-settings-row gc-settings-description">{{ copy.empty }}</p>
+      <p v-if="laneAccounts(lane.id).length === 0" class="gc-settings-row gc-settings-description" data-model-provider-lane-empty>{{ copy.emptyLane(lane.label) }}</p>
       <GcModelProviderAddForm v-if="addingLane === lane.id" :lane="lane.id" :busy="providers.pending" @add="add" />
       <div class="gc-settings-row">
         <button type="button" class="gc-settings-button" :disabled="providers.pending" :data-model-provider-add-lane="lane.id" @click="addingLane = addingLane === lane.id ? null : lane.id">{{ addingLane === lane.id ? copy.closeAdd : copy.addToLane(lane.label) }}</button>
+      </div>
+    </template>
+    <template v-else>
+      <p class="gc-settings-row gc-settings-description" data-model-provider-lane-unavailable>{{ providers.loading ? copy.laneLoading : copy.laneUnavailable }}</p>
+      <div v-if="!providers.loading" class="gc-settings-row">
+        <button type="button" class="gc-settings-button" :disabled="providers.pending" data-model-provider-lane-retry @click="providers.load()">{{ copy.retry }}</button>
       </div>
     </template>
   </GcSettingsGroup>

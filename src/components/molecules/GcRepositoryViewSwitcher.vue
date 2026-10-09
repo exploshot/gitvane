@@ -30,7 +30,7 @@ const focusable = computed(() => tabs.value.some(tab => tab.id === props.surface
       <button type="button" role="tab" :data-repository-surface="tab.id" :aria-selected="tab.id === surface"
         :tabindex="tab.id === focusable ? 0 : -1" :title="tab.title" :class="{ conflict: tab.id === CONFLICTS_VIEW_TAB.id }"
         @click="emit('select', tab.id)">
-        <GcIcon v-if="tab.id === CONFLICTS_VIEW_TAB.id" name="warning" size="tiny" />
+        <GcIcon :name="tab.icon" size="tiny" data-ui="repo.view-switcher.icon" />
         <span>{{ tab.label }}</span>
         <span v-if="tab.id === CONFLICTS_VIEW_TAB.id && conflictCount !== null" data-ui="repo.view-switcher.count" class="view-count">{{ conflictCount }}</span>
       </button>

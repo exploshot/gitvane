@@ -45,6 +45,7 @@ pub enum ForwardRepositoryLinkResolution {
     Unverified {
         repository: LinkedProviderRepository,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(rename = "linkedRemoteId")]
         #[specta(optional)]
         linked_remote_id: Option<String>,
     },

@@ -15,14 +15,14 @@ import { useDiffContext } from '@/composables/useDiffContext'
 import { DIFF_CONTEXT_COPY, expandedContextLines } from '@/constants/diffContext'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
-import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
+import { DIFF_COPY, DIFF_REF_LIST_ID, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 
 defineProps<{ fixedTarget?: boolean }>()
 
 const store = useRepositoryStore()
-const { repoPath, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingPending, stagingError, discardConfirmation } = storeToRefs(store)
+const { repoPath, branches, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingPending, stagingError, discardConfirmation } = storeToRefs(store)
 const selectedFile = computed(() => diffFiles.value.find((file) => diffFilePath(file) === selectedPath.value) ?? null)
 const dependencyContext = computed<DependencyDiffContext | null>(() => {
   const file = selectedFile.value
@@ -65,7 +65,7 @@ function updateSha(event: Event, field: 'oldSha' | 'newSha'): void {
       <form v-if="!fixedTarget" class="flex flex-wrap items-center gap-gc-8 border-b border-bd p-gc-12" @submit.prevent="store.loadDiff()">
         <GcSectionLabel :label="DIFF_COPY.heading" />
         <label class="flex min-w-0 items-center gap-gc-6 text-gc-12">
-          {{ DIFF_COPY.target }}
+          <span>{{ DIFF_COPY.target }}</span>
           <select :value="diffTarget.kind" class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx" @change="selectTarget">
             <option v-for="kind in DIFF_TARGET_KINDS" :key="kind" :value="kind">{{ DIFF_COPY[kind] }}</option>
           </select>
@@ -73,12 +73,15 @@ function updateSha(event: Event, field: 'oldSha' | 'newSha'): void {
         <template v-if="diffTarget.kind === 'treeToTree'">
           <label class="flex min-w-0 flex-col gap-gc-4 text-gc-12">
             {{ DIFF_COPY.oldSha }}
-            <input :value="diffTarget.oldSha" required class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @input="updateSha($event, 'oldSha')">
+            <input :value="diffTarget.oldSha" :list="DIFF_REF_LIST_ID" required class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @input="updateSha($event, 'oldSha')">
           </label>
           <label class="flex min-w-0 flex-col gap-gc-4 text-gc-12">
             {{ DIFF_COPY.newSha }}
-            <input :value="diffTarget.newSha" required class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @input="updateSha($event, 'newSha')">
+            <input :value="diffTarget.newSha" :list="DIFF_REF_LIST_ID" required class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @input="updateSha($event, 'newSha')">
           </label>
+          <datalist :id="DIFF_REF_LIST_ID" data-diff-ref-options>
+            <option v-for="branch in branches" :key="branch.fullName" :value="branch.targetSha">{{ branch.name }}</option>
+          </datalist>
         </template>
         <GcButton :disabled="repoPath === null" @click="store.loadDiff()">{{ DIFF_COPY.load }}</GcButton>
       </form>

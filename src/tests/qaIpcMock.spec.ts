@@ -6,8 +6,9 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import type { AdvisoryCorpusSyncOutcome, JobId, Stack, StashEntry, StashListing, SyncAdvisoryCorpusRequest } from '@/types/generated/bindings'
 
-import { registeredCommandNames } from '@/tests/support/rustSource'
+import { QA_COMMAND_UNAVAILABLE } from '@/constants/qa'
 import { isRepositoryChangeToken } from '@/constants/repositoryRefresh'
+import { registeredCommandNames } from '@/tests/support/rustSource'
 
 import { control, fixtures, internals, noFixtureMessage } from '../../qa/ipc-mock'
 import viteConfig from '../../vite.config'
@@ -115,6 +116,12 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     await expect(hasLiteralFixture('sync_advisory_corpus')).resolves.toBe(true)
   })
 
+  it('reports a typed unavailable mapping without fabricating a provider repository', async () => {
+    await expect(internals.invoke('map_linked_provider_repository')).rejects.toMatchObject({
+      code: 'ipc', message: QA_COMMAND_UNAVAILABLE,
+    })
+  })
+
   it('reconciles every branch in the QA stack with a typed in-sync outcome', async () => {
     const stack = await internals.invoke('get_stack') as Stack
     expect(stack.nodes).toHaveLength(1)
@@ -135,6 +142,13 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     expect(await internals.invoke('open_repository')).toEqual({ kind: 'local', path: '/qa/another-repository' })
     control.dialogPath = null
     expect(await internals.invoke('open_repository')).toBeNull()
+  })
+
+  it('returns a picked clone folder or typed cancel without opening a repository', async () => {
+    control.dialogPath = '/qa/clone-parent'
+    expect(await internals.invoke('pick_clone_destination')).toBe('/qa/clone-parent')
+    control.dialogPath = null
+    expect(await internals.invoke('pick_clone_destination')).toBeNull()
   })
 
   it('models a private bounded worker channel and cumulative ACKs without retaining task input', async () => {

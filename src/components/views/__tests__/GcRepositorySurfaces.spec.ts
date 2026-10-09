@@ -103,6 +103,7 @@ describe('repository tools', () => {
   it('reaches conflict resolution and renders the delivered organism with store context', async () => {
     const { wrapper, repository, shell } = mountView()
     repository.repoPath = '/repo'
+    repository.status = { head: 'main', headSha: 'a'.repeat(40), detached: false, entries: [] }
     repository.branches = [{
       name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: 'a'.repeat(40),
       isHead: true, upstream: null, ahead: 0, behind: 0,

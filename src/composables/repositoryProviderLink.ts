@@ -36,9 +36,12 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
     // see NGG-347: an unconfirmed single candidate stays unresolved.
     // see NGG-1642: a persisted numeric project id still reaches the by-id
     // check after a rename.
-    case 'unverified': return allowUnverified || resolution.linkedRemoteId !== undefined
-      ? connectedLink(resolution.repository, resolution.linkedRemoteId)
-      : { kind: 'notLinked', reason: 'unverifiedCandidate' }
+    case 'unverified': {
+      const linkedRemoteId = resolution.linkedRemoteId ?? undefined
+      return allowUnverified || linkedRemoteId !== undefined
+        ? connectedLink(resolution.repository, linkedRemoteId)
+        : { kind: 'notLinked', reason: 'unverifiedCandidate' }
+    }
     // see NGG-330 review: both only arise after the same cache confirmation
     // as `resolved` (repository_provider_link_commands.rs:196-199,113-119);
     // the conflict is local link bookkeeping, not remote identity.

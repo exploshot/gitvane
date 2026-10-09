@@ -680,8 +680,8 @@ fn build_rebase_plan_rejects_unsupported_merge_semantics() {
         &merge.to_string(),
     )
     .expect_err("merge-containing ranges must be rejected explicitly");
-    assert!(matches!(error, Error::Rebase { detail, .. }
-        if detail.contains("merge commit replay is unsupported") && detail.contains(&merge.to_string())));
+    assert!(matches!(error, Error::RebaseRangeContainsMerge { merge_oid }
+        if merge_oid == merge.to_string()));
     let mut plan = git_engine::build_rebase_plan(
         fixture_path(&fixture),
         &fixture.base.to_string(),
@@ -701,8 +701,48 @@ fn build_rebase_plan_rejects_unsupported_merge_semantics() {
         message: None,
     });
     let error = git_engine::parse_rebase_plan(fixture_path(&fixture), plan).unwrap_err();
-    assert!(matches!(error, Error::Rebase { detail, .. }
-        if detail.contains("merge commit replay is unsupported") && detail.contains(&merge.to_string())));
+    assert!(matches!(error, Error::RebaseRangeContainsMerge { merge_oid }
+        if merge_oid == merge.to_string()));
+}
+
+#[test]
+fn rebase_availability_reports_merge_commits_in_range() {
+    let fixture = linear_fixture("availability-merge");
+    let first = fixture.repository.find_commit(fixture.first).unwrap();
+    let main = fixture.repository.find_commit(fixture.head).unwrap();
+    let signature = signature();
+    let side = fixture
+        .repository
+        .commit(None, &signature, &signature, "side", &first.tree().unwrap(), &[&first])
+        .unwrap();
+    let side = fixture.repository.find_commit(side).unwrap();
+    let merge = fixture
+        .repository
+        .commit(None, &signature, &signature, "merge", &main.tree().unwrap(), &[&main, &side])
+        .unwrap();
+    let base = fixture.base.to_string();
+    let merge_oid = merge.to_string();
+
+    let linear =
+        git_engine::rebase_availability(fixture_path(&fixture), &base, &fixture.head.to_string())
+            .unwrap();
+    assert_eq!(linear, shared_types::RebaseAvailability::Available);
+
+    let blocked =
+        git_engine::rebase_availability(fixture_path(&fixture), &base, &merge_oid).unwrap();
+    assert_eq!(
+        blocked,
+        shared_types::RebaseAvailability::BlockedByMergeCommit { merge_oid: merge_oid.clone() }
+    );
+
+    let above_merge =
+        git_engine::rebase_availability(fixture_path(&fixture), &merge_oid, &merge_oid).unwrap();
+    assert_eq!(above_merge, shared_types::RebaseAvailability::Available);
+
+    let build_error =
+        git_engine::build_rebase_plan(fixture_path(&fixture), &base, &merge_oid).unwrap_err();
+    assert!(matches!(build_error, Error::RebaseRangeContainsMerge { merge_oid: reported }
+        if reported == merge_oid));
 }
 
 fn configure_committer(repository: &Repository) {

@@ -23,6 +23,15 @@ class MacosGitEngineTests(unittest.TestCase):
             'accepting_theirs_clears_a_three_stage_conflict_through_the_pinned_index',
             job,
         )
+        self.assertIn(
+            'cargo test -p git-engine --lib stack_restack::refs::tests::',
+            job,
+        )
+        source = (ROOT / 'crates/git-engine/src/stack_restack/refs.rs').read_text()
+        self.assertIn(
+            '#[cfg(test)]\n#[path = "../../tests/unit/stack_restack_checkout.rs"]\nmod tests;',
+            source,
+        )
 
 
 if __name__ == '__main__':

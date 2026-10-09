@@ -49,15 +49,20 @@ describe('NGG-80 staging surfaces', () => {
     const { store, global } = setup()
     const first = diffFile.hunks[0]!
     const second = { ...structuredClone(first), selection: { id: 'second-selection', lines: first.selection!.lines }, newStart: 40, oldStart: 40 }
+    const candidatePath = diffFile.newPath
+    assert(candidatePath !== null)
+    const filePath: string = candidatePath
     store.diffFiles = structuredClone([{ ...diffFile, hunks: [first, second] }])
     const wrapper = mount(GcDiffViewer, { global })
     const controls = wrapper.findAll('[data-staging-verb="stage"], [data-staging-verb="discard"]')
+    expect(controls.length).toBeGreaterThan(0)
     expect(controls).toHaveLength(4)
-    const names = controls.map(control => control.attributes('aria-label'))
+    const names = controls.map(control => control.attributes('aria-label')).filter((name): name is string => name !== null)
+    expect(names).toHaveLength(controls.length)
     expect(new Set(names).size).toBe(controls.length)
-    for (const name of names) expect(name).toContain(diffFile.newPath)
-    expect(names).toContain(hunkControlLabel(STAGING_COPY.stage, diffFile.newPath, second))
-    expect(names).toContain(hunkControlLabel(STAGING_COPY.discard, diffFile.newPath, first))
+    for (const name of names) expect(name).toContain(filePath)
+    expect(names).toContain(hunkControlLabel(STAGING_COPY.stage, filePath, second))
+    expect(names).toContain(hunkControlLabel(STAGING_COPY.discard, filePath, first))
   })
 
   it('changes the action to selected lines and requires explicit confirmation before discarding them', async () => {

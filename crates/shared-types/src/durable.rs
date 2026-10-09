@@ -6,6 +6,7 @@ pub enum SurfaceDensity {
     #[default]
     Comfortable,
     Compact,
+    Spacious,
 }
 
 #[derive(
@@ -20,6 +21,37 @@ pub enum AppearanceTheme {
 }
 
 #[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AppearanceAccent {
+    #[default]
+    Violet,
+    Blue,
+    Teal,
+    Rose,
+    Amber,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum ContentWidth {
+    #[default]
+    Fluid,
+    Readable,
+}
+
+pub const MIN_UI_FONT_SIZE_PX: u8 = 12;
+pub const MAX_UI_FONT_SIZE_PX: u8 = 18;
+pub const DEFAULT_UI_FONT_SIZE_PX: u8 = 13;
+
+const fn default_ui_font_size_px() -> u8 {
+    DEFAULT_UI_FONT_SIZE_PX
+}
+
+#[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
 )]
 #[serde(rename_all = "camelCase", default)]
@@ -27,13 +59,27 @@ pub struct GeneralSettings {
     pub restore_session_on_launch: bool,
 }
 
-#[derive(
-    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppearanceSettings {
     pub density: SurfaceDensity,
     pub theme: AppearanceTheme,
+    pub accent: AppearanceAccent,
+    #[serde(default = "default_ui_font_size_px")]
+    pub font_size_px: u8,
+    pub content_width: ContentWidth,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self {
+            density: SurfaceDensity::default(),
+            theme: AppearanceTheme::default(),
+            accent: AppearanceAccent::default(),
+            font_size_px: DEFAULT_UI_FONT_SIZE_PX,
+            content_width: ContentWidth::default(),
+        }
+    }
 }
 
 #[derive(
@@ -114,7 +160,6 @@ pub struct WorkspaceSession {
     pub active_tab_id: Option<String>,
 }
 
-/// Provider identity only. Credentials, review bodies and cached permissions are never persisted.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceReview {

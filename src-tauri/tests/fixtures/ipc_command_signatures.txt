@@ -209,6 +209,7 @@ async discardHunk(repoPath: string, selection: HunkSelection) : Promise<Result<n
 async applyPatch(repoPath: string, request: PatchApplyRequest) : Promise<Result<PatchApplyOutcome, IpcError>> {
 async createPatchFromCommit(repoPath: string, commitOid: string) : Promise<Result<string, IpcError>> {
 async buildRebasePlan(repoPath: string, upstreamOid: string, headOid: string) : Promise<Result<RebasePlan, IpcError>> {
+async getRebaseAvailability(repoPath: string, upstreamOid: string, headOid: string) : Promise<Result<RebaseAvailability, IpcError>> {
 async parseRebasePlan(repoPath: string, plan: RebasePlan) : Promise<Result<RebasePlan, IpcError>> {
 async executeRebasePlan(repoPath: string, plan: RebasePlan) : Promise<Result<RebaseExecution, IpcError>> {
 async continueRebasePlan(repoPath: string, pause: RebasePause) : Promise<Result<RebaseExecution, IpcError>> {
@@ -238,6 +239,7 @@ async saveWorkspaceSession(session: WorkspaceSession) : Promise<Result<null, Ipc
 async getStoreIdentity() : Promise<Result<StoreIdentity, IpcError>> {
 async getApplicationIdentity() : Promise<Result<ApplicationIdentity, IpcError>> {
 async openRepository() : Promise<Result<RepositoryEndpoint | null, IpcError>> {
+async pickCloneDestination() : Promise<Result<string | null, IpcError>> {
 async canonicalizeRepositoryPath(path: string) : Promise<Result<string, IpcError>> {
 async probeRepositoryPath(path: string) : Promise<Result<boolean, IpcError>> {
 async listRepositoryGrants() : Promise<Result<RepositoryGrantList, IpcError>> {

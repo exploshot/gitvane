@@ -24,7 +24,7 @@ function show(): void { open.value = true }
 function close(): void { open.value = false }
 
 function onGlobalKeydown(event: KeyboardEvent): void {
-  if (!matchesKeyboardShortcut(event, OPEN_GLOBAL_SEARCH_SHORTCUT)) return
+  if (!matchesKeyboardShortcut(event, OPEN_GLOBAL_SEARCH_SHORTCUT, true)) return
   event.preventDefault()
   show()
 }
@@ -65,13 +65,14 @@ defineExpose({ show, close })
       <kbd aria-hidden="true" class="ml-auto hidden shrink-0 font-mono text-gc-11 xl:inline">{{ SHELL_COPY.shortcut }}</kbd>
     </button>
     <GcModal :open="open" :title="GLOBAL_SEARCH_COPY.title" @close="close">
-      <div data-ui="global-search.body" class="flex w-gc-420 flex-col gap-gc-8" @keydown="onListKeydown">
+      <div data-ui="global-search.body" class="flex w-gc-420 flex-col gap-gc-8">
         <input
           v-model="query" type="text" role="combobox" data-ui="global-search.input" autofocus
           aria-autocomplete="list" autocomplete="off" :aria-expanded="hasResults"
           :aria-controls="hasResults ? listboxId : undefined" :aria-activedescendant="activeOptionId"
           :aria-label="GLOBAL_SEARCH_COPY.title" :placeholder="SHELL_COPY.search"
           class="rounded-gc-6 border border-bd bg-elev px-gc-9 py-gc-8 text-gc-13 text-tx focus-visible:outline-ac"
+          @keydown="onListKeydown"
         >
         <p v-if="!hasResults" data-ui="global-search.empty" class="px-gc-4 py-gc-8 text-gc-12 text-tx2">
           {{ GLOBAL_SEARCH_COPY.noMatches }}

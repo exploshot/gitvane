@@ -140,7 +140,9 @@ where
     let lease = Arc::new(service.acquire(&session, &worktree, task, timing.ttl)?);
     let id = lease.id();
     let advisory = match worktree.advisory_directory() {
-        Some(directory) => Some(AdvisoryPublication::new(directory, &service, id)?),
+        Some(directory) => {
+            Some(AdvisoryPublication::new(directory, worktree.canonical_path(), &service, id)?)
+        }
         None => None,
     };
     let cancel = Arc::new(AtomicBool::new(false));

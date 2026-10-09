@@ -11,6 +11,7 @@ use shared_types::agent_lease::{
 };
 use std::fs::File;
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -25,6 +26,7 @@ const ADVISORY_LOCK_RETRY: Duration = Duration::from_millis(10);
 
 pub(crate) struct AdvisoryPublication {
     directory: File,
+    worktree_path: PathBuf,
     _owner_lock: File,
     lease_id: LeaseId,
     active: bool,
@@ -36,24 +38,27 @@ impl AdvisoryPublication {
     }
     pub(crate) fn new(
         directory: &File,
+        worktree_path: &Path,
         service: &LeaseService,
         lease_id: LeaseId,
     ) -> WorkerResult<Self> {
         let directory = directory.try_clone().map_err(fault)?;
         let started = Instant::now();
         let (publication_lock, mut owner_lock) = loop {
-            let publication_lock = lock_directory_from(&directory, started)?;
+            let publication_lock = lock_directory_from(&directory, worktree_path, started)?;
             let owner_descriptor = openat(
                 &directory,
                 ADVISORY_OWNER_LOCK,
                 OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::RUSR | Mode::WUSR,
             )
-            .map_err(fault)?;
+            .map_err(|error| directory_error(error, worktree_path))?;
             let owner_lock = File::from(owner_descriptor);
             match flock(&owner_lock, FlockOperation::NonBlockingLockExclusive) {
                 Ok(()) => break (publication_lock, owner_lock),
                 Err(Errno::WOULDBLOCK) => {
+                    #[cfg(feature = "test-support")]
+                    service.notify_advisory_attempt()?;
                     drop(publication_lock);
                     retry_lock(started)?;
                 }
@@ -63,7 +68,13 @@ impl AdvisoryPublication {
         owner_lock.set_len(0).map_err(fault)?;
         owner_lock.write_all(lease_id.to_hex().as_bytes()).map_err(fault)?;
         owner_lock.sync_all().map_err(fault)?;
-        let mut publication = Self { directory, _owner_lock: owner_lock, lease_id, active: false };
+        let mut publication = Self {
+            directory,
+            worktree_path: worktree_path.to_path_buf(),
+            _owner_lock: owner_lock,
+            lease_id,
+            active: false,
+        };
         publication.refresh_locked(service, &publication_lock)?;
         Ok(publication)
     }
@@ -166,7 +177,7 @@ impl AdvisoryPublication {
     }
 
     fn lock(&self) -> WorkerResult<File> {
-        lock_directory(&self.directory)
+        lock_directory(&self.directory, &self.worktree_path)
     }
 
     fn read_existing(&self) -> WorkerResult<Option<Vec<u8>>> {
@@ -199,18 +210,22 @@ impl AdvisoryPublication {
     }
 }
 
-fn lock_directory(directory: &File) -> WorkerResult<File> {
-    lock_directory_from(directory, Instant::now())
+fn lock_directory(directory: &File, worktree_path: &Path) -> WorkerResult<File> {
+    lock_directory_from(directory, worktree_path, Instant::now())
 }
 
-fn lock_directory_from(directory: &File, started: Instant) -> WorkerResult<File> {
+fn lock_directory_from(
+    directory: &File,
+    worktree_path: &Path,
+    started: Instant,
+) -> WorkerResult<File> {
     let descriptor = openat(
         directory,
         ADVISORY_LOCK,
         OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::RUSR | Mode::WUSR,
     )
-    .map_err(fault)?;
+    .map_err(|error| directory_error(error, worktree_path))?;
     let file = File::from(descriptor);
     lock_file(&file, started)?;
     Ok(file)
@@ -251,6 +266,16 @@ fn fault(error: impl std::fmt::Display) -> WorkerError {
         path: None,
         detail: error.to_string(),
     })
+}
+
+fn directory_error(error: Errno, worktree_path: &Path) -> WorkerError {
+    if error == Errno::NOENT {
+        WorkerError::Operation(Error::RepositoryPathUnavailable {
+            path: worktree_path.to_path_buf(),
+        })
+    } else {
+        fault(error)
+    }
 }
 
 impl LeaseSnapshot {

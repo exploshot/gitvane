@@ -291,6 +291,60 @@ struct LaunchAuthority {
     grant_id: RemoteGrantId,
     key: RequestId,
     stop: RequestStop,
+    abort: Arc<LaunchAbort>,
+}
+
+#[derive(Default)]
+struct LaunchAbort {
+    state: Mutex<LaunchAbortState>,
+}
+
+#[derive(Default)]
+struct LaunchAbortState {
+    cancelled: bool,
+    process: Option<Arc<WorkerExecution>>,
+}
+
+impl LaunchAbort {
+    fn checkpoint(&self, stop: &RequestStop) -> Result<()> {
+        if lock(&self.state)?.cancelled {
+            return Err(stop.cancelled());
+        }
+        stop.checkpoint()
+    }
+
+    fn register(&self, process: Arc<WorkerExecution>) -> Result<()> {
+        let mut state = lock(&self.state)?;
+        if state.cancelled {
+            process.cancel();
+        }
+        state.process = Some(process);
+        Ok(())
+    }
+
+    fn cancel(&self) -> Result<()> {
+        let mut state = lock(&self.state)?;
+        state.cancelled = true;
+        if let Some(process) = &state.process {
+            process.cancel();
+        }
+        Ok(())
+    }
+}
+
+struct LaunchAbortGuard {
+    abort: Arc<LaunchAbort>,
+    armed: bool,
+}
+
+impl Drop for LaunchAbortGuard {
+    fn drop(&mut self) {
+        if self.armed
+            && let Err(error) = self.abort.cancel()
+        {
+            eprintln!("{WORKER_LAUNCH_OPERATION}: {error}");
+        }
+    }
 }
 
 struct RequestStop {
@@ -302,11 +356,15 @@ impl RequestStop {
         if !self.cancellation.requested() {
             return Ok(());
         }
-        Err(Error::JobCancelled {
+        Err(self.cancelled())
+    }
+
+    fn cancelled(&self) -> Error {
+        Error::JobCancelled {
             query_key: self.job.query_key.clone(),
             sequence: self.job.sequence,
             reason: CANCELLED.to_owned(),
-        })
+        }
     }
 }
 
@@ -1295,7 +1353,7 @@ impl DaemonReadBinding {
         task_id: &WorkerTaskId,
         input: WorkerTaskInput,
     ) -> Result<RemoteLeaseId> {
-        let LaunchAuthority { bound, session_id, grant_id, key, stop } = authority;
+        let LaunchAuthority { bound, session_id, grant_id, key, stop, abort } = authority;
         let host = self.workers.as_ref().ok_or_else(guest_profile_unavailable)?;
         let profile =
             host.processes.get(profile_id).cloned().ok_or_else(guest_profile_unavailable)?;
@@ -1331,9 +1389,10 @@ impl DaemonReadBinding {
         if workers.contains_key(&key) {
             return Err(refusal(DUPLICATE_JOB));
         }
-        stop.checkpoint()?;
+        abort.checkpoint(&stop)?;
         let repository_lease = self.worker_repository_lease(bound.admission(), &owner, task_id)?;
         let timing = WorkerTiming { ttl: host.ttl, heartbeat_interval: host.heartbeat };
+        abort.checkpoint(&stop)?;
         let started = match (backend, task) {
             (Some(backend), Some(task)) => start_owned_contained_worker(
                 Arc::clone(&self.leases),
@@ -1370,6 +1429,7 @@ impl DaemonReadBinding {
         };
         let lease = RemoteLeaseId::try_from(process.id().to_hex());
         let process = Arc::new(process);
+        abort.register(Arc::clone(&process))?;
         let teardown =
             Arc::new(WorkerTeardown { result: Mutex::new(None), notified: Notify::new() });
         let (activate, activation) = oneshot::channel();
@@ -1422,6 +1482,14 @@ impl DaemonReadBinding {
                 entry.activation = None;
             }
             return Err(worker_error(error));
+        }
+        if let Err(error) = abort.checkpoint(&stop) {
+            readiness.cancel();
+            let mut workers = lock(&bound.session.workers)?;
+            if let Some(entry) = workers.get_mut(&key) {
+                entry.activation = None;
+            }
+            return Err(error);
         }
         Ok(lease)
     }
@@ -2188,21 +2256,26 @@ impl ReadHandler for DaemonReadBinding {
             }
             RepositoryOperation::WorkerControl(operation) => {
                 stop.checkpoint()?;
+                let abort = Arc::new(LaunchAbort::default());
+                let mut guard = LaunchAbortGuard { abort: Arc::clone(&abort), armed: true };
                 let authority = LaunchAuthority {
                     bound: BoundRepository { session, grant },
                     session_id: request.session_id,
                     grant_id: request.grant_id,
                     key: request.id,
                     stop,
+                    abort,
                 };
                 let binding = self.clone();
-                return tokio::task::spawn_blocking(move || {
+                let result = tokio::task::spawn_blocking(move || {
                     let _operation_guard = operation_guard;
                     binding.worker_control(authority, operation)
                 })
                 .await
                 .map_err(|_| refusal(CONTROL_JOIN_FAILED))?
                 .map(RepositoryResult::WorkerControl);
+                guard.armed = false;
+                return result;
             }
             RepositoryOperation::AgentRun(operation) => {
                 stop.checkpoint()?;

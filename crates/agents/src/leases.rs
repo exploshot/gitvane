@@ -168,9 +168,29 @@ struct Core {
 }
 pub struct LeaseService {
     core: Arc<Core>,
+    #[cfg(feature = "test-support")]
+    advisory_attempt: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 impl LeaseService {
+    #[cfg(feature = "test-support")]
+    pub fn observe_advisory_attempt(
+        &self,
+        observer: Arc<dyn Fn() + Send + Sync>,
+    ) -> LeaseResult<()> {
+        *self.advisory_attempt.lock().map_err(|_| LeaseError::InvalidInput)? = Some(observer);
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn notify_advisory_attempt(&self) -> LeaseResult<()> {
+        let observer = self.advisory_attempt.lock().map_err(|_| LeaseError::InvalidInput)?.clone();
+        if let Some(observer) = observer {
+            observer();
+        }
+        Ok(())
+    }
+
     pub fn capacity(&self) -> usize {
         self.core.capacity
     }
@@ -191,6 +211,8 @@ impl LeaseService {
                 capacity,
                 clock,
             }),
+            #[cfg(feature = "test-support")]
+            advisory_attempt: Mutex::new(None),
         })
     }
     pub fn open_session(&self, owner: &str) -> LeaseResult<OwnerSession> {

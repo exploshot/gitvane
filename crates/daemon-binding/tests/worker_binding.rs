@@ -543,6 +543,13 @@ fn stdout(frames: &[WorkerOutputFrame]) -> String {
         .collect()
 }
 
+fn observe_owner_lock_attempt(leases: &LeaseService) -> TestResult<Arc<Notify>> {
+    let attempted = Arc::new(Notify::new());
+    let signal = Arc::clone(&attempted);
+    leases.observe_advisory_attempt(Arc::new(move || signal.notify_one()))?;
+    Ok(attempted)
+}
+
 #[tokio::test]
 async fn fast_output_follows_the_acknowledgement_and_terminal_follows_lease_release() -> TestResult
 {
@@ -570,6 +577,7 @@ async fn fast_output_follows_the_acknowledgement_and_terminal_follows_lease_rele
 #[tokio::test(flavor = "current_thread")]
 async fn launch_waits_for_advisory_owner_lock_then_publishes_worker() -> TestResult {
     let mut daemon = daemon().await?;
+    let attempted = observe_owner_lock_attempt(&daemon.leases)?;
     let agent = daemon.agent(0)?;
     let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
     let metadata = git_engine::worktree_metadata_directory(worktree)?;
@@ -583,36 +591,96 @@ async fn launch_waits_for_advisory_owner_lock_then_publishes_worker() -> TestRes
     let lease = {
         let launch = daemon.launched(&agent, FAST, "task-owner-wait", "input");
         tokio::pin!(launch);
-        assert!(timeout(PUBLICATION_RELEASE_DELAY, &mut launch).await.is_err());
-        let publication = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(metadata.join(ADVISORY_LOCK_FILE))?;
-        timeout(WAIT, async {
-            loop {
-                match rustix::fs::flock(
-                    &publication,
-                    rustix::fs::FlockOperation::NonBlockingLockExclusive,
-                ) {
-                    Ok(()) => return Ok(()),
-                    Err(rustix::io::Errno::WOULDBLOCK) => {
-                        tokio::time::sleep(PUBLICATION_LOCK_RETRY).await;
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-        })
-        .await??;
+        tokio::select! {
+            result = timeout(WAIT, attempted.notified()) => { result?; },
+            result = &mut launch => return Err(format!("launch finished before contention: {result:?}").into()),
+        }
+        assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
         drop(owner);
-        drop(publication);
         timeout(WAIT, &mut launch).await??
     };
     let frames = daemon.until_terminal(&lease).await?;
     assert_eq!(stdout(&frames), FAST_TEXT);
     assert_eq!(outcome(&frames)?, WorkerOutcome::Exited { code: 0 });
     daemon.disconnect_and_drain().await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cancelled_launch_waiting_for_advisory_owner_never_starts_worker() -> TestResult {
+    let daemon = daemon().await?;
+    let attempted = observe_owner_lock_attempt(&daemon.leases)?;
+    let agent = daemon.agent(0)?;
+    let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
+    let metadata = git_engine::worktree_metadata_directory(worktree)?;
+    let owner = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(metadata.join(ADVISORY_OWNER_LOCK_FILE))?;
+    rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
+    let launching = request(
+        daemon.client.welcome(),
+        agent,
+        1,
+        launch(SLEEPER, "task-cancelled-during-contention", "cancelled")?,
+    )?;
+    let binding = daemon.binding.clone();
+    let task =
+        tokio::spawn(async move { binding.execute(launching, Cancellation::default()).await });
+    timeout(WAIT, attempted.notified()).await?;
+    assert_eq!(daemon.leases.snapshot()?.len(), 1);
+    task.abort();
+    assert!(timeout(WAIT, task).await?.is_err_and(|error| error.is_cancelled()));
+    drop(owner);
+    timeout(WAIT, async {
+        loop {
+            if daemon.leases.snapshot()?.is_empty()
+                && daemon.binding.active_workers(&daemon.session())? == 0
+            {
+                return Ok::<(), Box<dyn std::error::Error>>(());
+            }
+            tokio::time::sleep(PUBLICATION_LOCK_RETRY).await;
+        }
+    })
+    .await??;
+    assert!(markers(daemon.markers.path())?.is_empty());
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn removed_advisory_directory_during_contention_is_repository_unavailable() -> TestResult {
+    let daemon = daemon().await?;
+    let attempted = observe_owner_lock_attempt(&daemon.leases)?;
+    let agent = daemon.agent(0)?;
+    let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
+    let metadata = git_engine::worktree_metadata_directory(worktree)?;
+    let owner = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(metadata.join(ADVISORY_OWNER_LOCK_FILE))?;
+    rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
+    let launch = daemon.request(&agent, launch(FAST, "task-missing-advisory", "input")?);
+    tokio::pin!(launch);
+    tokio::select! {
+        result = timeout(WAIT, attempted.notified()) => { result?; },
+        result = &mut launch => return Err(format!("launch finished before contention: {result:?}").into()),
+    }
+    assert_eq!(daemon.leases.snapshot()?.len(), 1);
+    std::fs::remove_dir_all(&metadata)?;
+    drop(owner);
+    let refused = failure(timeout(WAIT, &mut launch).await??)?;
+    let typed = refused.typed.as_ref().ok_or("missing typed failure")?;
+    assert_eq!(
+        typed.code()?,
+        Error::RepositoryPathUnavailable { path: daemon.repository.agents[0].clone() }.code()
+    );
+    assert_eq!(typed.class()?, ErrorClass::NotFound);
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
+    assert!(daemon.leases.snapshot()?.is_empty());
+    Ok(())
 }
 
 #[tokio::test]

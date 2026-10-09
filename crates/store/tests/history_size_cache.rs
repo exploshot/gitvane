@@ -1,4 +1,4 @@
-use redb::{Database, ReadableTable, ReadableTableMetadata};
+use redb::{Database, ReadableTableMetadata};
 use shared_types::repository_insights::{HistorySizeReport, LargeHistoryBlob};
 
 fn report(snapshot: &str) -> HistorySizeReport {

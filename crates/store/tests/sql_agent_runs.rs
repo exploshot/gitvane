@@ -124,7 +124,7 @@ async fn agent_run_usage_accumulates_and_stays_in_repository() {
     store.record_agent_run_usage(first.run.run_id, usage).await.expect("record usage");
     store.record_agent_run_usage(first.run.run_id, usage).await.expect("record resumed usage");
     let rows = store.list_agent_run_usage(REPOSITORY.to_owned()).await.expect("repository usage");
-    assert!(rows.len() >= 1);
+    assert!(!rows.is_empty());
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].0, first.run.run_id);
     assert_eq!(rows[0].1.input_tokens, Some(24));
@@ -134,7 +134,7 @@ async fn agent_run_usage_accumulates_and_stays_in_repository() {
         .list_agent_runs(OTHER_REPOSITORY.to_owned(), None, store::AGENT_RUN_PAGE_LIMIT)
         .await
         .expect("foreign runs");
-    assert!(foreign_runs.rows().len() >= 1);
+    assert!(!foreign_runs.rows().is_empty());
     let foreign =
         store.list_agent_run_usage(OTHER_REPOSITORY.to_owned()).await.expect("foreign usage");
     assert!(foreign.is_empty());
@@ -173,7 +173,7 @@ async fn agent_run_usage_keeps_omitted_fields_null_across_accumulation() {
         .await
         .expect("second partial report");
     let rows = store.list_agent_run_usage(REPOSITORY.to_owned()).await.expect("reported usage");
-    assert!(rows.len() >= 1);
+    assert!(!rows.is_empty());
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].0, run.run.run_id);
     assert_eq!(rows[0].1.input_tokens, Some(5));

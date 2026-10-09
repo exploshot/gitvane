@@ -76,7 +76,10 @@ fn conventional(subject: &str) -> Option<(&str, Option<&str>)> {
     Some((kind, scope))
 }
 
-fn classified(subject: &str) -> (Option<(&str, Option<&str>)>, Option<(&str, TicketPosition)>) {
+type ConventionalPrefix<'a> = (&'a str, Option<&'a str>);
+type TicketReference<'a> = (&'a str, TicketPosition);
+
+fn classified(subject: &str) -> (Option<ConventionalPrefix<'_>>, Option<TicketReference<'_>>) {
     let first = subject.split_whitespace().next();
     let last = subject.split_whitespace().last();
     let prefix = first.and_then(ticket_key);
@@ -224,7 +227,7 @@ pub fn analyze_sample(sample: &MessageInsightsSample, message: Option<&str>) -> 
     }
     let sampled = lengths.len();
     lengths.sort_unstable();
-    let percent = if sampled == 0 { 0 } else { conventional_count * PERCENT / sampled };
+    let percent = conventional_count * PERCENT / sampled.max(1);
     let uses_conventional = uses_conventional(percent, sampled);
     let limit = subject_limit(&lengths);
     let staged = &sample.staged_paths;

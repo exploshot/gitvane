@@ -13,7 +13,7 @@ use shared_types::preview::{
     StartPreviewRequest,
 };
 use shared_types::repository_configuration::ResolutionContext;
-use workspace_runtime::preview::PreviewService;
+use workspace_runtime::preview::{PreviewService, cleanup_pending};
 
 use crate::GlobalArgs;
 use crate::reply::{Failure, Output};
@@ -43,6 +43,20 @@ const SIGNAL_UNAVAILABLE: &str = "preview signal handler is unavailable";
 const ENDPOINT_UNAVAILABLE: &str = "endpoint unavailable";
 const PREVIEW_STREAM_INTERVAL: Duration = Duration::from_secs(1);
 const PREVIEW_STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn session_exit_class(session: &PreviewSession, must_be_stopped: bool) -> Option<ErrorClass> {
+    (session.phase == PreviewPhase::Failed
+        || session.cleanup_error
+        || session.snapshot_residue == Some(true)
+        || (must_be_stopped
+            && (session.phase != PreviewPhase::Stopped || session.guest_running == Some(true))))
+    .then_some(ErrorClass::Unavailable)
+}
+
+pub fn foreground_session_complete(session: &PreviewSession) -> bool {
+    session.phase == PreviewPhase::Stopped
+        || (session.phase == PreviewPhase::Failed && !cleanup_pending(session))
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -179,15 +193,12 @@ pub async fn run_foreground_start(
     let mut seen = 0_u64;
     let mut interval = tokio::time::interval(PREVIEW_STREAM_INTERVAL);
     loop {
-        let mut stopping = false;
         let outcome = tokio::select! {
             _ = interval.tick() => service.session(identity.clone())?,
             _ = interrupt.recv() => {
-                stopping = true;
                 service.stop(identity.clone(), generation)?
             }
             _ = terminate.recv() => {
-                stopping = true;
                 service.stop(identity.clone(), generation)?
             }
         };
@@ -215,11 +226,10 @@ pub async fn run_foreground_start(
             )?)?;
         }
         seen = next;
-        if stopping || matches!(current.phase, PreviewPhase::Stopped | PreviewPhase::Failed) {
-            return Ok(if current.phase == PreviewPhase::Failed {
-                crate::reply::EXIT_UNAVAILABLE
-            } else {
-                crate::reply::EXIT_SUCCESS
+        if foreground_session_complete(&current) {
+            return Ok(match session_exit_class(&current, true) {
+                Some(class) => crate::reply::exit_code(class),
+                None => crate::reply::EXIT_SUCCESS,
             });
         }
     }
@@ -336,7 +346,12 @@ fn session_output(
             } else {
                 format!("{} {:?}\n", session.generation, session.phase)
             };
-            Output::new(command, &PreviewSessionOutcome::Session(session), text)
+            let class = session_exit_class(&session, command == STOP);
+            let output = Output::new(command, &PreviewSessionOutcome::Session(session), text)?;
+            Ok(match class {
+                Some(class) => output.with_exit_class(class),
+                None => output,
+            })
         }
         PreviewSessionOutcome::Unavailable(reason) => {
             unavailable(command, &PreviewSessionOutcome::Unavailable(reason), reason)

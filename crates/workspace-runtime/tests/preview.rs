@@ -29,6 +29,8 @@ const LOG_OVERFLOW_BYTES: usize = 17;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const STOP_QUEUED_OUTPUT: &[u8] = b"queued preview output";
 const STOP_FINAL_OUTPUT: &[u8] = b"final preview output";
+const BLOCKED_SNAPSHOT_MODE: u32 = 0o000;
+const RESTORED_SNAPSHOT_MODE: u32 = 0o700;
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");
@@ -1898,6 +1900,66 @@ async fn peer_retries_failed_guest_cleanup_after_owner_monitor_observes_failure(
     assert!(!stopped.cleanup_error);
     assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 2);
     assert!(!snapshot.exists());
+}
+
+#[tokio::test]
+async fn peer_retries_failed_snapshot_removal_after_guest_stops() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.record_ownership.store(true, Ordering::SeqCst);
+    let (fixture, generation) =
+        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    let snapshot = launcher.launches.lock().expect("launches")[0]
+        .snapshot_path
+        .parent()
+        .expect("snapshot")
+        .to_path_buf();
+    std::fs::set_permissions(&snapshot, std::fs::Permissions::from_mode(BLOCKED_SNAPSHOT_MODE))
+        .expect("block snapshot removal");
+    let PreviewSessionOutcome::Session(failed) =
+        fixture.service.stop(fixture.identity.clone(), generation).expect("first stop")
+    else {
+        panic!("failed session unavailable");
+    };
+    assert_eq!(failed.phase, PreviewPhase::Failed);
+    assert_eq!(failed.guest_running, Some(false));
+    assert_eq!(failed.snapshot_residue, Some(true));
+    assert!(failed.cleanup_error);
+    assert!(workspace_runtime::preview::cleanup_pending(&failed));
+    assert!(snapshot.exists());
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
+    let store = Arc::new(store::open_peer_sql_store(fixture._data.path()).expect("peer store"));
+    let pending = store.list_preview_recovery_snapshots().expect("pending snapshots");
+    assert_eq!(pending.len(), 1);
+    tokio::time::sleep(MONITOR_TEST_DEADLINE / 2).await;
+    std::fs::set_permissions(&snapshot, std::fs::Permissions::from_mode(RESTORED_SNAPSHOT_MODE))
+        .expect("allow snapshot removal");
+    let peer = PreviewService::peer(Arc::clone(&store));
+    let PreviewSessionOutcome::Session(queued) =
+        peer.stop_by_session_id(VM_SESSION_ID).expect("retry request")
+    else {
+        panic!("retry request unavailable");
+    };
+    assert_eq!(queued.phase, PreviewPhase::Failed);
+    let stopped = tokio::time::timeout(MONITOR_TEST_DEADLINE, async {
+        loop {
+            let current = store
+                .get_preview_session(fixture.identity.clone())
+                .expect("session")
+                .expect("record");
+            if current.phase == PreviewPhase::Stopped {
+                break current;
+            }
+            tokio::time::sleep(MONITOR_TEST_POLL).await;
+        }
+    })
+    .await
+    .expect("owner retried snapshot removal");
+    assert!(!stopped.cleanup_error);
+    assert!(!workspace_runtime::preview::cleanup_pending(&stopped));
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
+    assert!(!snapshot.exists());
+    let remaining = store.list_preview_recovery_snapshots().expect("remaining snapshots");
+    assert_eq!(remaining.len(), 0);
 }
 
 #[tokio::test]

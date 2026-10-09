@@ -377,6 +377,109 @@ fn preview_stop_waits_for_failed_cleanup_retry_to_settle() {
     assert_eq!(code, 0, "{stopped}");
     assert_eq!(stopped["result"]["value"]["phase"], "stopped");
     assert!(stopped["result"]["value"]["failure"].is_null());
+    let settled = store
+        .get_durable_preview_session_by_id(VM_SESSION_ID.to_owned())
+        .expect("settled session")
+        .expect("record");
+    assert!(gitvane_cli::commands::preview::foreground_session_complete(&settled.session));
+}
+
+#[test]
+fn preview_stop_reports_failed_cleanup_retry_with_nonzero_exit() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    let owner = agents::current_process_identity_json().expect("identity");
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), generation, None, owner)
+            .expect("claim")
+    );
+    store
+        .advance_preview_session(
+            identity.clone(),
+            generation,
+            PreviewPhase::Failed,
+            Some(shared_types::preview::PreviewFailure::Cleanup),
+            Some(shared_types::preview::PreviewStopReason::CleanupFailed),
+            true,
+        )
+        .expect("failed cleanup");
+    let data_path = data.path().to_path_buf();
+    let worker = std::thread::spawn(move || {
+        let store = store::open_peer_sql_store(&data_path).expect("owner store");
+        let deadline = Instant::now() + STOP_REQUEST_DEADLINE;
+        loop {
+            let requested = store
+                .get_durable_preview_session(identity.clone())
+                .expect("read")
+                .expect("record")
+                .stop_requested;
+            if requested {
+                store
+                    .advance_preview_session(
+                        identity.clone(),
+                        generation,
+                        PreviewPhase::Stopping,
+                        None,
+                        Some(shared_types::preview::PreviewStopReason::Cancelled),
+                        true,
+                    )
+                    .expect("stopping");
+                store
+                    .advance_preview_session(
+                        identity,
+                        generation,
+                        PreviewPhase::Failed,
+                        Some(shared_types::preview::PreviewFailure::Cleanup),
+                        Some(shared_types::preview::PreviewStopReason::CleanupFailed),
+                        true,
+                    )
+                    .expect("retry failed");
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(STOP_REQUEST_POLL);
+        }
+    });
+    let (code, stopped) = run(data.path(), &fixture.path, &["stop", VM_SESSION_ID]);
+    assert!(worker.join().expect("owner worker"));
+    assert_ne!(code, 0, "{stopped}");
+    assert_eq!(stopped["result"]["value"]["phase"], "failed");
+    assert_eq!(stopped["result"]["value"]["cleanupError"], true);
+    let failed = store
+        .get_durable_preview_session_by_id(VM_SESSION_ID.to_owned())
+        .expect("failed session")
+        .expect("record");
+    assert!(!gitvane_cli::commands::preview::foreground_session_complete(&failed.session));
+    assert!(share.exists());
+}
+
+#[test]
+fn preview_failed_session_status_and_logs_exit_nonzero() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, _share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    store
+        .advance_preview_session(
+            identity.clone(),
+            generation,
+            PreviewPhase::Failed,
+            Some(shared_types::preview::PreviewFailure::Guest),
+            Some(shared_types::preview::PreviewStopReason::Completed),
+            false,
+        )
+        .expect("failed session");
+    let (status_code, status) = run(data.path(), &fixture.path, &["status", &encoded(&identity)]);
+    assert_ne!(status_code, 0, "{status}");
+    assert_eq!(status["result"]["value"]["phase"], "failed");
+    let (logs_code, logs) = run(data.path(), &fixture.path, &["logs", VM_SESSION_ID]);
+    assert_ne!(logs_code, 0, "{logs}");
+    assert_eq!(logs["result"]["value"]["phase"], "failed");
 }
 
 #[test]

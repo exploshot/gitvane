@@ -83,6 +83,11 @@ fn state_error() -> Error {
     Error::Ipc { detail: PREVIEW_STATE_POISONED.to_owned() }
 }
 
+pub fn cleanup_pending(session: &PreviewSession) -> bool {
+    session.cleanup_error
+        && (session.guest_running == Some(true) || session.snapshot_residue != Some(false))
+}
+
 pub fn prepare_preview_workspace(
     authorization: &PreviewStartAuthorization,
     repository_path: &str,
@@ -623,7 +628,7 @@ impl PreviewService {
     pub fn session(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
         if self.peer {
             return Ok(match self.store.get_durable_preview_session(identity) {
-                Ok(Some(record)) if record.session.cleanup_error => {
+                Ok(Some(record)) if cleanup_pending(&record.session) => {
                     PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace)
                 }
                 Ok(Some(record))
@@ -681,7 +686,7 @@ impl PreviewService {
         let mut session = record.session;
         if record.stop_requested
             && session.phase != PreviewPhase::Stopped
-            && (session.phase != PreviewPhase::Failed || session.cleanup_error)
+            && (session.phase != PreviewPhase::Failed || cleanup_pending(&session))
         {
             return self.stop(identity, session.generation);
         }
@@ -690,7 +695,10 @@ impl PreviewService {
             Err(_) => return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)),
         };
         if !live.contains_key(&identity)
-            && !matches!(session.phase, PreviewPhase::Stopped | PreviewPhase::Failed)
+            && !matches!(
+                session.phase,
+                PreviewPhase::Stopped | PreviewPhase::Failed | PreviewPhase::Stopping
+            )
             && matches!(
                 record.owner_process_identity.as_deref().map(agents::process_identity_live_json),
                 Some(Ok(true))
@@ -1167,10 +1175,10 @@ impl PreviewService {
                         monitor.poll_session(monitor_identity.clone(), false),
                         Ok(PreviewSessionOutcome::Session(ref current))
                             if current.generation == monitor_generation
-                                && (current.phase == PreviewPhase::Running
-                                    || (current.phase == PreviewPhase::Failed
-                                        && current.cleanup_error
-                                        && current.guest_running == Some(true)))
+                                && (matches!(
+                                    current.phase,
+                                    PreviewPhase::Running | PreviewPhase::Stopping
+                                ) || cleanup_pending(current))
                     );
                     if !active {
                         break;
@@ -1304,6 +1312,54 @@ impl PreviewService {
             session.logs.clone(),
             session.dropped_log_bytes,
         )
+    }
+
+    fn retry_snapshot_cleanup(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+    ) -> Result<PreviewSessionOutcome> {
+        let snapshots = self.store.list_preview_recovery_snapshots()?;
+        let matching: Vec<_> = snapshots
+            .into_iter()
+            .filter(|snapshot| snapshot.identity == identity && snapshot.generation == generation)
+            .collect();
+        if matching.is_empty() {
+            return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace));
+        }
+        self.store.advance_preview_session(
+            identity.clone(),
+            generation,
+            PreviewPhase::Stopping,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            true,
+        )?;
+        let mut cleanup_failed = false;
+        for snapshot in matching {
+            if git_engine::recover_preview_snapshot(Path::new(&snapshot.path)).is_err() {
+                cleanup_failed = true;
+            } else if self.store.clear_preview_snapshot(identity.clone(), generation).is_err() {
+                cleanup_failed = true;
+            }
+        }
+        let mut settled = self.store.advance_preview_session(
+            identity.clone(),
+            generation,
+            if cleanup_failed { PreviewPhase::Failed } else { PreviewPhase::Stopped },
+            cleanup_failed.then_some(PreviewFailure::Cleanup),
+            Some(if cleanup_failed {
+                PreviewStopReason::CleanupFailed
+            } else {
+                PreviewStopReason::Cancelled
+            }),
+            cleanup_failed,
+        )?;
+        settled.guest_running = Some(false);
+        settled.snapshot_residue = Some(cleanup_failed);
+        self.attach_logs(&identity, &mut settled)?;
+        self.persist_session_logs(&settled)?;
+        Ok(PreviewSessionOutcome::Session(settled))
     }
 
     pub fn stop_by_session_id(&self, session_id: &str) -> Result<PreviewSessionOutcome> {
@@ -1471,6 +1527,10 @@ impl PreviewService {
             return Err(invalid());
         }
         let Some(entry) = live.get_mut(&identity) else {
+            drop(live);
+            if current.phase == PreviewPhase::Failed && cleanup_pending(&current) {
+                return self.retry_snapshot_cleanup(identity, generation);
+            }
             return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace));
         };
         match entry {

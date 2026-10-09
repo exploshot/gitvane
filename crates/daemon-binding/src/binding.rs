@@ -8,7 +8,7 @@ use agents::{
 #[cfg(feature = "test-support")]
 use agents::{OwnedProcess, start_owned_process};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
-use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError};
+use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError, WorkerResult};
 use shared_types::AgentWorktreeLease;
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
@@ -361,18 +361,27 @@ impl LaunchAbort {
         stop.checkpoint()
     }
 
-    fn register(
+    fn start(
         &self,
-        process: Arc<WorkerExecution>,
-        activation: Option<oneshot::Sender<()>>,
-    ) -> Result<()> {
+        stop: &RequestStop,
+        start: impl FnOnce() -> WorkerResult<(WorkerExecution, WorkerOutputReceiver)>,
+    ) -> Result<(Arc<WorkerExecution>, WorkerOutputReceiver)> {
         let mut state = lock(&self.state)?;
         if state.cancelled {
-            process.cancel();
-        } else {
+            return Err(stop.cancelled());
+        }
+        stop.checkpoint()?;
+        let (process, output) = start().map_err(worker_error)?;
+        let process = Arc::new(process);
+        state.process = Some(Arc::clone(&process));
+        Ok((process, output))
+    }
+
+    fn register_activation(&self, activation: Option<oneshot::Sender<()>>) -> Result<()> {
+        let mut state = lock(&self.state)?;
+        if !state.cancelled {
             state.activation = activation;
         }
-        state.process = Some(process);
         Ok(())
     }
 
@@ -1008,6 +1017,16 @@ impl DaemonReadBinding {
         Ok(workers.active.len())
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn pending_workers(&self, session_id: &RemoteSessionId) -> Result<usize> {
+        let session = lock(&self.sessions)?
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| refusal(SESSION_REFUSED))?;
+        let workers = lock(&session.workers)?;
+        Ok(workers.pending.len())
+    }
+
     pub async fn grant_repository(
         &self,
         session_id: &RemoteSessionId,
@@ -1480,7 +1499,7 @@ impl DaemonReadBinding {
         if let Some(observer) = &host.before_start {
             observer();
         }
-        let started = match (backend, task) {
+        let started = abort.start(&stop, || match (backend, task) {
             (Some(backend), Some(task)) => start_owned_contained_worker(
                 Arc::clone(&self.leases),
                 worktree,
@@ -1502,7 +1521,7 @@ impl DaemonReadBinding {
             )
             .map(|(worker, output)| (WorkerExecution::Direct(worker), output)),
             _ => Err(WorkerError::Operation(missing_worker_vm())),
-        };
+        });
         let (process, output) = match started {
             Ok(started) => started,
             Err(error) => {
@@ -1511,11 +1530,10 @@ impl DaemonReadBinding {
                     bound.grant.admission.common(),
                     &repository_lease,
                 )?;
-                return Err(worker_error(error));
+                return Err(error);
             }
         };
         let lease = RemoteLeaseId::try_from(process.id().to_hex());
-        let process = Arc::new(process);
         let teardown =
             Arc::new(WorkerTeardown { result: Mutex::new(None), notified: Notify::new() });
         let (activate, activation) = oneshot::channel();
@@ -1532,8 +1550,7 @@ impl DaemonReadBinding {
                 None
             }
         };
-        if let Err(error) = abort.register(Arc::clone(&process), stream.as_ref().map(|_| activate))
-        {
+        if let Err(error) = abort.register_activation(stream.as_ref().map(|_| activate)) {
             process.cancel();
             return Err(error);
         }

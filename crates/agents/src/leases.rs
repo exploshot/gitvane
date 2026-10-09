@@ -170,6 +170,10 @@ pub struct LeaseService {
     core: Arc<Core>,
     #[cfg(feature = "test-support")]
     advisory_attempt: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    #[cfg(feature = "test-support")]
+    advisory_publication: Mutex<
+        Option<Arc<dyn Fn(crate::AdvisoryPublicationStep) -> std::io::Result<()> + Send + Sync>>,
+    >,
 }
 
 impl LeaseService {
@@ -187,6 +191,31 @@ impl LeaseService {
         let observer = self.advisory_attempt.lock().map_err(|_| LeaseError::InvalidInput)?.clone();
         if let Some(observer) = observer {
             observer();
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn observe_advisory_publication(
+        &self,
+        observer: Arc<dyn Fn(crate::AdvisoryPublicationStep) -> std::io::Result<()> + Send + Sync>,
+    ) -> LeaseResult<()> {
+        *self.advisory_publication.lock().map_err(|_| LeaseError::InvalidInput)? = Some(observer);
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn notify_advisory_publication(
+        &self,
+        step: crate::AdvisoryPublicationStep,
+    ) -> std::io::Result<()> {
+        let observer = self
+            .advisory_publication
+            .lock()
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::Other))?
+            .clone();
+        if let Some(observer) = observer {
+            observer(step)?;
         }
         Ok(())
     }
@@ -213,6 +242,8 @@ impl LeaseService {
             }),
             #[cfg(feature = "test-support")]
             advisory_attempt: Mutex::new(None),
+            #[cfg(feature = "test-support")]
+            advisory_publication: Mutex::new(None),
         })
     }
     pub fn open_session(&self, owner: &str) -> LeaseResult<OwnerSession> {

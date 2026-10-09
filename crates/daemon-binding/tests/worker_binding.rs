@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
-    ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestTask, LeaseClock,
-    LeaseService, LeaseStatus, SystemLeaseClock, WorkerProcessLimits, WorkerProcessProfile,
+    AdvisoryPublicationStep, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession,
+    GuestTask, LeaseClock, LeaseService, LeaseStatus, SystemLeaseClock, WorkerProcessLimits,
+    WorkerProcessProfile,
 };
 use daemon_binding::{DaemonReadBinding, RepositoryOperation, RepositoryResult, WorkerHost};
 use providers_remote::{
@@ -673,6 +674,60 @@ async fn cancelled_launch_waiting_for_advisory_owner_never_starts_worker() -> Te
     })
     .await??;
     assert!(!started.load(Ordering::Acquire));
+    assert!(markers(daemon.markers.path())?.is_empty());
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn aborted_request_at_before_start_never_enters_worker_start() -> TestResult {
+    let entered = Arc::new(Notify::new());
+    let signal = Arc::clone(&entered);
+    let (release, released) = std::sync::mpsc::channel();
+    let released = Arc::new(Mutex::new(released));
+    let daemon = daemon_with_observers(
+        None,
+        Some(Arc::new(move || {
+            signal.notify_one();
+            released.lock().unwrap().recv().unwrap();
+        })),
+        None,
+    )
+    .await?;
+    let entered_start = Arc::new(AtomicBool::new(false));
+    let observed = Arc::clone(&entered_start);
+    daemon.leases.observe_advisory_publication(Arc::new(move |step| {
+        if step == AdvisoryPublicationStep::OwnerWrite {
+            observed.store(true, Ordering::Release);
+        }
+        Ok(())
+    }))?;
+    let agent = daemon.agent(0)?;
+    let launching = request(
+        daemon.client.welcome(),
+        agent,
+        1,
+        launch(SLEEPER, "task-aborted-before-start", "cancellation-window")?,
+    )?;
+    let binding = daemon.binding.clone();
+    let task =
+        tokio::spawn(async move { binding.execute(launching, Cancellation::default()).await });
+    timeout(WAIT, entered.notified()).await?;
+    assert_eq!(daemon.binding.pending_workers(&daemon.session())?, 1);
+    task.abort();
+    assert!(timeout(WAIT, task).await?.is_err_and(|error| error.is_cancelled()));
+    release.send(())?;
+    timeout(WAIT, async {
+        loop {
+            if daemon.binding.pending_workers(&daemon.session())? == 0 {
+                return Ok::<(), Box<dyn std::error::Error>>(());
+            }
+            tokio::time::sleep(PUBLICATION_LOCK_RETRY).await;
+        }
+    })
+    .await??;
+    assert!(!entered_start.load(Ordering::Acquire));
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 0);
+    assert!(daemon.leases.snapshot()?.is_empty());
     assert!(markers(daemon.markers.path())?.is_empty());
     daemon.disconnect_and_drain().await
 }

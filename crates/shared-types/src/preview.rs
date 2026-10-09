@@ -213,8 +213,14 @@ pub struct PreviewFileMapping {
 pub struct PreviewMappingSession {
     pub identity: PreviewIdentity,
     pub generation: u64,
-    pub adapter_status: PreviewAdapterStatus,
-    pub files: Vec<PreviewFileMapping>,
+    pub result: PreviewMappingSessionResult,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewMappingSessionResult {
+    Available { adapter_status: PreviewAdapterStatus, files: Vec<PreviewFileMapping> },
+    Unavailable(PreviewMappingUnavailable),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

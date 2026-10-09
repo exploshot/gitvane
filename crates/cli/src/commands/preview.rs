@@ -1,5 +1,7 @@
 use clap::Subcommand;
-use shared_types::preview::{PreviewMappingOutcome, PreviewMappingUnavailable};
+use shared_types::preview::{
+    PreviewMappingOutcome, PreviewMappingSessionResult, PreviewMappingUnavailable,
+};
 
 use crate::reply::{Failure, Output};
 use crate::target::Target;
@@ -24,26 +26,40 @@ pub fn output(outcome: PreviewMappingOutcome) -> Result<Output, Failure> {
         PreviewMappingOutcome::Available(sessions) => {
             let mut text = String::new();
             for session in sessions {
-                for file in &session.files {
-                    text.push_str(&format!(
-                        "{}  {:?}  {}\n",
-                        file.path, file.status, file.rendered_instances
-                    ));
+                match &session.result {
+                    PreviewMappingSessionResult::Available { files, .. } => {
+                        for file in files {
+                            text.push_str(&format!(
+                                "{}  {:?}  {}\n",
+                                file.path, file.status, file.rendered_instances
+                            ));
+                        }
+                    }
+                    PreviewMappingSessionResult::Unavailable(reason) => {
+                        text.push_str(&format!(
+                            "{} {} unavailable\n",
+                            session.identity.pull_request_id,
+                            unavailable_name(*reason)
+                        ));
+                    }
                 }
             }
             text
         }
         PreviewMappingOutcome::Unavailable(reason) => {
-            let name = match reason {
-                PreviewMappingUnavailable::Repository => "repository",
-                PreviewMappingUnavailable::Worktree => "worktree",
-                PreviewMappingUnavailable::StoppedPreview => "preview",
-                PreviewMappingUnavailable::Session => "preview mapping",
-                PreviewMappingUnavailable::RemoteSession => "remote session",
-                PreviewMappingUnavailable::Storage => "storage",
-            };
-            format!("{name} unavailable\n")
+            format!("{} unavailable\n", unavailable_name(*reason))
         }
     };
     Output::new(COMMAND, &outcome, text)
+}
+
+fn unavailable_name(reason: PreviewMappingUnavailable) -> &'static str {
+    match reason {
+        PreviewMappingUnavailable::Repository => "repository",
+        PreviewMappingUnavailable::Worktree => "worktree",
+        PreviewMappingUnavailable::StoppedPreview => "preview",
+        PreviewMappingUnavailable::Session => "preview mapping",
+        PreviewMappingUnavailable::RemoteSession => "remote session",
+        PreviewMappingUnavailable::Storage => "storage",
+    }
 }

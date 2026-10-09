@@ -164,6 +164,10 @@ enum PreviewWorkspace {
 }
 
 impl PreviewService {
+    pub fn invalidate_adapter(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
+        crate::preview_mapping::invalidate(&self.store, identity, generation)
+    }
+
     pub fn publish_adapter(
         &self,
         identity: PreviewIdentity,

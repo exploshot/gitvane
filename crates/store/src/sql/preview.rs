@@ -513,6 +513,24 @@ impl SqlStore {
         })
     }
 
+    pub fn clear_preview_mapping(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
+        valid_identity(&identity)?;
+        let generation = i64::try_from(generation).map_err(|_| invalid_input())?;
+        self.call_blocking(move |connection| {
+            diesel::sql_query(
+                "DELETE FROM preview_mapping WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+            )
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(generation)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, MAPPING_TABLE, error))?;
+            Ok(())
+        })
+    }
+
     pub fn read_preview_mapping(
         &self,
         repository_identity: String,

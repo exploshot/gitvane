@@ -69,6 +69,39 @@ fn adapter_root() -> tempfile::TempDir {
 }
 
 #[test]
+fn preview_adapter_maps_source_files_with_spaces_and_unicode() {
+    let root = adapter_root();
+    let paths = ["src/Hello World.vue", "src/Überblick.vue"];
+    for path in paths {
+        std::fs::write(root.path().join(path), "component").expect("source file");
+    }
+    let mut state = PreviewAdapterState::for_revision(
+        root.path().to_path_buf(),
+        paths.iter().map(|path| (*path).to_owned()).collect(),
+    );
+    state
+        .accept_raw(
+            &adapter_handshake(&["sourceMapping", "focus"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("adapter handshake");
+    for (index, path) in paths.iter().enumerate() {
+        let message = adapter_wire(serde_json::json!({
+            "kind": "mounted",
+            "value": adapter_instance(&format!("instance-{index}"), path),
+        }));
+        state
+            .accept_raw(&message, ADAPTER_SESSION_ID, ADAPTER_REVISION)
+            .expect("mounted source file");
+    }
+    let snapshot = state.snapshot();
+    assert_eq!(snapshot.status, PreviewAdapterStatus::Available);
+    assert!(snapshot.instances.len() >= 2);
+    assert_eq!(snapshot.instances.len(), 2);
+}
+
+#[test]
 fn preview_adapter_negotiates_capabilities_and_reports_unsupported_builds() {
     let root = adapter_root();
     let mut state = PreviewAdapterState::new(root.path().to_path_buf());

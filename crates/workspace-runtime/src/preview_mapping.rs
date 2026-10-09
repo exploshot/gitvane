@@ -4,9 +4,10 @@ use std::path::Path;
 use shared_errors::{Error, Result};
 use shared_types::RepositoryIdentity;
 use shared_types::preview::{
-    MAX_PREVIEW_ADAPTER_INSTANCES, PreviewAdapterSnapshot, PreviewAdapterStatus,
-    PreviewFileMapping, PreviewFileMappingStatus, PreviewIdentity, PreviewMappingOutcome,
-    PreviewMappingSession, PreviewMappingUnavailable, PreviewPhase, validate_preview_path,
+    MAX_PREVIEW_ADAPTER_INSTANCES, MAX_PREVIEW_PATH_BYTES, PreviewAdapterSnapshot,
+    PreviewAdapterStatus, PreviewFileMapping, PreviewFileMappingStatus, PreviewIdentity,
+    PreviewMappingOutcome, PreviewMappingSession, PreviewMappingSessionResult,
+    PreviewMappingUnavailable, PreviewPhase, validate_preview_path,
 };
 use store::{SqlStore, StoredPreviewMapping};
 
@@ -31,13 +32,26 @@ pub fn publish(
         && source_prefix.strip_suffix('/').is_none_or(|root| validate_preview_path(root).is_err()))
         || adapter.instances.len() > MAX_PREVIEW_ADAPTER_INSTANCES
         || changed_paths.as_ref().is_some_and(|paths| {
-            paths.len() > MAX_CHANGED_PATHS
-                || paths.iter().any(|path| path == "." || validate_preview_path(path).is_err())
+            paths.len() > MAX_CHANGED_PATHS || paths.iter().any(|path| !valid_repository_path(path))
         })
     {
         return Err(Error::Validation { reason: INVALID_MAPPING_PATHS.to_owned() });
     }
     store.write_preview_mapping(identity, generation, source_prefix, adapter, changed_paths)
+}
+
+pub(crate) fn valid_repository_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= MAX_PREVIEW_PATH_BYTES
+        && !path.contains('\0')
+        && !Path::new(path).is_absolute()
+        && path
+            .split('/')
+            .all(|component| !component.is_empty() && component != "." && component != "..")
+}
+
+pub fn invalidate(store: &SqlStore, identity: PreviewIdentity, generation: u64) -> Result<()> {
+    store.clear_preview_mapping(identity, generation)
 }
 
 pub fn read_session_adapter(
@@ -89,65 +103,80 @@ pub fn read_identity(store: &SqlStore, repository_identity: &str) -> PreviewMapp
             PreviewMappingUnavailable::Session
         });
     }
-    if active.iter().any(|session| !worktree_matches(session)) {
-        return PreviewMappingOutcome::Unavailable(PreviewMappingUnavailable::Worktree);
+    let sessions: Vec<_> = active.into_iter().map(mapping_session).collect();
+    if sessions
+        .iter()
+        .any(|session| matches!(&session.result, PreviewMappingSessionResult::Available { .. }))
+    {
+        return PreviewMappingOutcome::Available(sessions);
     }
-    if active.iter().any(|session| {
-        session.adapter.is_none()
-            || session.changed_paths.is_none()
-            || session.source_prefix.is_none()
+    let reason = if sessions.iter().any(|session| {
+        session.result
+            == PreviewMappingSessionResult::Unavailable(PreviewMappingUnavailable::Worktree)
     }) {
-        return PreviewMappingOutcome::Unavailable(PreviewMappingUnavailable::Session);
-    }
-    match active.into_iter().map(mapping_session).collect::<Option<Vec<_>>>() {
-        Some(sessions) => PreviewMappingOutcome::Available(sessions),
-        None => PreviewMappingOutcome::Unavailable(PreviewMappingUnavailable::Session),
-    }
+        PreviewMappingUnavailable::Worktree
+    } else {
+        PreviewMappingUnavailable::Session
+    };
+    PreviewMappingOutcome::Unavailable(reason)
 }
 
-fn mapping_session(session: StoredPreviewMapping) -> Option<PreviewMappingSession> {
-    let adapter = session.adapter?;
-    let paths = session.changed_paths?;
-    let prefix = session.source_prefix?;
-    let files = BTreeSet::from_iter(paths)
-        .into_iter()
-        .map(|path| {
-            let count = adapter
-                .instances
-                .iter()
-                .filter(|instance| {
-                    instance.source.path == path
-                        || !prefix.is_empty()
-                            && path.strip_prefix(prefix.as_str())
+fn mapping_session(session: StoredPreviewMapping) -> PreviewMappingSession {
+    let worktree_available = worktree_matches(&session);
+    let identity = session.identity;
+    let generation = session.generation;
+    let result = if !worktree_available {
+        PreviewMappingSessionResult::Unavailable(PreviewMappingUnavailable::Worktree)
+    } else if let (Some(adapter), Some(paths), Some(prefix)) =
+        (session.adapter, session.changed_paths, session.source_prefix)
+    {
+        let files = BTreeSet::from_iter(paths)
+            .into_iter()
+            .map(|path| {
+                let count = adapter
+                    .instances
+                    .iter()
+                    .filter(|instance| {
+                        if prefix.is_empty() {
+                            instance.source.path == path
+                        } else {
+                            path.strip_prefix(prefix.as_str())
                                 == Some(instance.source.path.as_str())
-                })
-                .count();
-            let status = match adapter.status {
-                PreviewAdapterStatus::Available if count > 0 => PreviewFileMappingStatus::Mapped,
-                PreviewAdapterStatus::Available
-                    if supported(adapter.adapter_name.as_deref(), &path) =>
-                {
-                    PreviewFileMappingStatus::Unmapped
-                }
-                PreviewAdapterStatus::Available | PreviewAdapterStatus::Unsupported => {
-                    PreviewFileMappingStatus::Unsupported
-                }
-                PreviewAdapterStatus::Absent
-                | PreviewAdapterStatus::Error
-                | PreviewAdapterStatus::Unavailable => PreviewFileMappingStatus::Unavailable,
-            };
-            let Ok(rendered_instances) = u32::try_from(count) else {
-                return None;
-            };
-            Some(PreviewFileMapping { path, status, rendered_instances })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(PreviewMappingSession {
-        identity: session.identity,
-        generation: session.generation,
-        adapter_status: adapter.status,
-        files,
-    })
+                        }
+                    })
+                    .count();
+                let status = match adapter.status {
+                    PreviewAdapterStatus::Available if count > 0 => {
+                        PreviewFileMappingStatus::Mapped
+                    }
+                    PreviewAdapterStatus::Available
+                        if supported(adapter.adapter_name.as_deref(), &path) =>
+                    {
+                        PreviewFileMappingStatus::Unmapped
+                    }
+                    PreviewAdapterStatus::Available | PreviewAdapterStatus::Unsupported => {
+                        PreviewFileMappingStatus::Unsupported
+                    }
+                    PreviewAdapterStatus::Absent
+                    | PreviewAdapterStatus::Error
+                    | PreviewAdapterStatus::Unavailable => PreviewFileMappingStatus::Unavailable,
+                };
+                let Ok(rendered_instances) = u32::try_from(count) else {
+                    return None;
+                };
+                Some(PreviewFileMapping { path, status, rendered_instances })
+            })
+            .collect::<Option<Vec<_>>>();
+        match files {
+            Some(files) => {
+                PreviewMappingSessionResult::Available { adapter_status: adapter.status, files }
+            }
+            None => PreviewMappingSessionResult::Unavailable(PreviewMappingUnavailable::Session),
+        }
+    } else {
+        PreviewMappingSessionResult::Unavailable(PreviewMappingUnavailable::Session)
+    };
+    PreviewMappingSession { identity, generation, result }
 }
 
 fn supported(adapter_name: Option<&str>, path: &str) -> bool {

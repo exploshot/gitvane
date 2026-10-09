@@ -335,9 +335,14 @@ fn window_bounds(app: &tauri::AppHandle, bounds: PreviewBounds) -> Result<Previe
 fn close_registered(
     state: &mut PreviewWebviewState,
     key: &PreviewSessionKey,
+    service: &PreviewService,
 ) -> Result<bool, IpcError> {
     state.pending.remove(key);
     let Some(entry) = state.open.remove(key) else { return Ok(false) };
+    if service.invalidate_adapter(key.identity.clone(), key.generation).is_err() {
+        state.open.insert(key.clone(), entry);
+        return Err(failed());
+    }
     if entry.webview.close().is_err() {
         state.open.insert(key.clone(), entry);
         return Err(failed());
@@ -353,6 +358,7 @@ fn close_other_revisions(
     webviews: &PreviewWebviews,
     identity: &PreviewIdentity,
     live_generation: Option<u64>,
+    service: &PreviewService,
 ) -> Result<(), IpcError> {
     let mut state = webviews.inner.lock().map_err(|_| failed())?;
     state
@@ -365,7 +371,7 @@ fn close_other_revisions(
         .cloned()
         .collect();
     for key in keys {
-        close_registered(&mut state, &key)?;
+        close_registered(&mut state, &key, service)?;
     }
     Ok(())
 }
@@ -393,7 +399,7 @@ pub async fn set_preview_viewport(
     let key = preview_session_key(&session_id)?;
     if let Err(error) = live_endpoint(&key, &service) {
         let mut state = webviews.inner.lock().map_err(|_| failed())?;
-        close_registered(&mut state, &key)?;
+        close_registered(&mut state, &key, &service)?;
         return Err(error);
     }
     let bounds = window_bounds(&app, bounds)?;
@@ -565,7 +571,7 @@ pub async fn open_preview_webview(
         PreviewWebview { webview, data_directory, adapter, owner: PreviewWebviewOwner::new(owner) },
     );
     if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
-        close_registered(&mut state, &key)?;
+        close_registered(&mut state, &key, &service)?;
         return Err(refused());
     }
     Ok(())
@@ -582,7 +588,7 @@ pub async fn navigate_preview(
     let key = preview_session_key(&session_id)?;
     if let Err(error) = live_endpoint(&key, &service) {
         let mut state = webviews.inner.lock().map_err(|_| failed())?;
-        close_registered(&mut state, &key)?;
+        close_registered(&mut state, &key, &service)?;
         return Err(error);
     }
     let state = webviews.inner.lock().map_err(|_| failed())?;
@@ -618,7 +624,6 @@ pub async fn get_preview_adapter(
     let state = webviews.inner.lock().map_err(|_| failed())?;
     let Some(entry) = state.open.get(&key) else { return Ok(unavailable_adapter()) };
     let adapter = entry.adapter.lock().map_err(|_| failed())?.snapshot();
-    drop(state);
     match service.publish_adapter(key.identity, key.generation, adapter, changed_paths) {
         Ok(Some(snapshot)) => Ok(snapshot),
         Ok(None) | Err(_) => Ok(unavailable_adapter()),
@@ -657,7 +662,7 @@ pub async fn close_preview_webview(
     {
         return Ok(());
     }
-    if close_registered(&mut state, &key)? { live.map(|_| ()) } else { Err(refused()) }
+    if close_registered(&mut state, &key, &service)? { live.map(|_| ()) } else { Err(refused()) }
 }
 
 #[tauri::command]
@@ -749,7 +754,7 @@ pub async fn get_preview_session(
         }
         _ => None,
     };
-    close_other_revisions(&webviews, &identity, live_generation)?;
+    close_other_revisions(&webviews, &identity, live_generation, &service)?;
     outcome.map_err(IpcError::from)
 }
 
@@ -762,6 +767,6 @@ pub async fn stop_preview(
     webviews: State<'_, PreviewWebviews>,
 ) -> Result<PreviewSessionOutcome, IpcError> {
     let outcome = service.stop(identity.clone(), generation).map_err(IpcError::from)?;
-    close_other_revisions(&webviews, &identity, None)?;
+    close_other_revisions(&webviews, &identity, None, &service)?;
     Ok(outcome)
 }

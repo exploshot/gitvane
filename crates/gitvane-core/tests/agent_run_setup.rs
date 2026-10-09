@@ -40,7 +40,7 @@ const ACCOUNT_TIMESTAMP: i64 = 1;
 
 #[cfg(target_os = "macos")]
 #[test]
-fn cli_resources_follow_macos_bundle_and_explicit_override() {
+fn cli_resources_follow_only_the_adjacent_macos_bundle() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let contents = directory.path().join("GitVane.app/Contents");
     let executable = contents.join("MacOS/gv");
@@ -49,15 +49,8 @@ fn cli_resources_follow_macos_bundle_and_explicit_override() {
     std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
         .expect("guest manifest");
     assert_eq!(
-        packaged_cli_resource_directory(&executable, None, None, None, None)
-            .expect("resource discovery"),
+        packaged_cli_resource_directory(&executable).expect("resource discovery"),
         Some(resources.clone())
-    );
-    let override_directory = directory.path().join("override");
-    assert_eq!(
-        packaged_cli_resource_directory(&executable, Some(&override_directory), None, None, None)
-            .expect("resource discovery"),
-        Some(override_directory)
     );
     std::fs::remove_file(resources.join("guest-image/manifest.json")).expect("remove manifest");
     let home = directory.path().join("home");
@@ -65,16 +58,13 @@ fn cli_resources_follow_macos_bundle_and_explicit_override() {
     std::fs::create_dir_all(installed.join("guest-image")).expect("installed guest directory");
     std::fs::write(installed.join("guest-image/manifest.json"), b"fixture")
         .expect("installed guest manifest");
-    assert_eq!(
-        packaged_cli_resource_directory(&executable, None, None, Some(&home), None)
-            .expect("resource discovery"),
-        Some(installed)
-    );
+    assert_eq!(packaged_cli_resource_directory(&executable).expect("resource discovery"), None);
+    assert!(installed.join("guest-image/manifest.json").exists());
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn cli_resources_follow_linux_bundle_and_appimage_layout() {
+fn cli_resources_follow_only_the_adjacent_linux_bundle() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let executable = directory.path().join("usr/bin/gv");
     let resources = directory.path().join("usr/lib/GitVane");
@@ -83,8 +73,7 @@ fn cli_resources_follow_linux_bundle_and_appimage_layout() {
     std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
         .expect("guest manifest");
     assert_eq!(
-        packaged_cli_resource_directory(&executable, None, None, None, None)
-            .expect("resource discovery"),
+        packaged_cli_resource_directory(&executable).expect("resource discovery"),
         Some(executable.parent().expect("bin directory").join("../lib/GitVane"))
     );
     let appdir = directory.path().join("appdir");
@@ -93,44 +82,25 @@ fn cli_resources_follow_linux_bundle_and_appimage_layout() {
     std::fs::write(app_resources.join("guest-image/manifest.json"), b"fixture")
         .expect("appimage guest manifest");
     std::fs::remove_file(resources.join("guest-image/manifest.json")).expect("remove manifest");
-    assert_eq!(
-        packaged_cli_resource_directory(&executable, None, Some(&appdir), None, None)
-            .expect("resource discovery"),
-        Some(app_resources)
-    );
-    let override_directory = directory.path().join("override");
-    assert_eq!(
-        packaged_cli_resource_directory(
-            &executable,
-            Some(&override_directory),
-            Some(&appdir),
-            None,
-            None
-        )
-        .expect("resource discovery"),
-        Some(override_directory)
-    );
+    assert_eq!(packaged_cli_resource_directory(&executable).expect("resource discovery"), None);
+    assert!(app_resources.join("guest-image/manifest.json").exists());
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn standalone_cli_finds_running_gui_appimage_resources_without_appdir() {
+fn standalone_cli_ignores_running_gui_appimage_resources() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let executable = directory.path().join("standalone/gv");
     let resources = directory.path().join("mounted-appimage/usr/lib/GitVane");
     std::fs::create_dir_all(resources.join("guest-image")).expect("guest directory");
     std::fs::write(resources.join("guest-image/manifest.json"), b"fixture")
         .expect("guest manifest");
-    assert_eq!(
-        packaged_cli_resource_directory(&executable, None, None, None, Some(&resources))
-            .expect("resource discovery"),
-        Some(resources)
-    );
+    assert_eq!(packaged_cli_resource_directory(&executable).expect("resource discovery"), None);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn gui_resources_do_not_fall_back_to_another_linux_installation() {
+fn cli_and_gui_resources_do_not_fall_back_to_another_linux_installation() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let executable = directory.path().join("relocated/usr/bin/ngg");
     let other_resources = directory.path().join("other/usr/lib/GitVane");
@@ -140,11 +110,8 @@ fn gui_resources_do_not_fall_back_to_another_linux_installation() {
     std::fs::write(other_resources.join("guest-image/manifest.json"), b"fixture")
         .expect("other guest manifest");
     let missing_resources = directory.path().join("relocated/usr/lib/GitVane");
-    let discovered =
-        packaged_cli_resource_directory(&executable, None, None, None, Some(&other_resources))
-            .expect("CLI resource discovery")
-            .expect("other installation discovered");
-    assert_eq!(discovered.canonicalize().expect("installed resources"), other_resources);
+    assert_eq!(packaged_cli_resource_directory(&executable).expect("CLI resources missing"), None);
+    assert!(other_resources.join("guest-image/manifest.json").exists());
     assert_eq!(packaged_gui_resource_directory(&executable).expect("GUI resources missing"), None);
     assert_eq!(
         packaged_gui_resource_directory(std::path::Path::new("ngg"))
@@ -158,6 +125,10 @@ fn gui_resources_do_not_fall_back_to_another_linux_installation() {
     assert_eq!(
         packaged_gui_resource_directory(&executable).expect("GUI resources present"),
         Some(executable.parent().expect("relocated bin directory").join("../lib/GitVane"))
+    );
+    assert_eq!(
+        packaged_cli_resource_directory(&executable).expect("CLI resources present"),
+        packaged_gui_resource_directory(&executable).expect("GUI resources present")
     );
 }
 
@@ -208,7 +179,10 @@ fn dangling_guest_manifest_reports_typed_refusal() {
 #[test]
 fn unreadable_guest_image_probe_reports_typed_refusal() {
     let directory = tempfile::tempdir().expect("temporary directory");
+    #[cfg(target_os = "linux")]
     let executable = directory.path().join("bin/gv");
+    #[cfg(target_os = "macos")]
+    let executable = directory.path().join("GitVane.app/Contents/MacOS/gv");
     let resources = directory.path().join("resources");
     std::fs::create_dir_all(executable.parent().expect("bin directory")).expect("bin directory");
     std::fs::create_dir_all(&resources).expect("resource directory");
@@ -216,20 +190,14 @@ fn unreadable_guest_image_probe_reports_typed_refusal() {
     assert!(artifact_refused(&guest_image_installed(&resources)));
     assert!(artifact_refused(&locate_installed_bundle(&resources, directory.path())));
     #[cfg(target_os = "linux")]
-    let gui_resources = directory.path().join("lib/GitVane");
-    #[cfg(target_os = "linux")]
-    std::fs::create_dir_all(&gui_resources).expect("GUI resource directory");
-    #[cfg(target_os = "linux")]
-    std::fs::write(gui_resources.join("guest-image"), b"not a directory").expect("GUI guest file");
+    let adjacent = directory.path().join("lib/GitVane");
+    #[cfg(target_os = "macos")]
+    let adjacent = directory.path().join("GitVane.app/Contents/Resources");
+    std::fs::create_dir_all(&adjacent).expect("adjacent resource directory");
+    std::fs::write(adjacent.join("guest-image"), b"not a directory").expect("adjacent guest file");
     #[cfg(target_os = "linux")]
     assert!(artifact_refused(&packaged_gui_resource_directory(&executable)));
-    assert!(artifact_refused(&packaged_cli_resource_directory(
-        &executable,
-        None,
-        None,
-        None,
-        Some(&resources)
-    )));
+    assert!(artifact_refused(&packaged_cli_resource_directory(&executable)));
 }
 
 fn artifact_refused<T>(result: &Result<T>) -> bool {
@@ -376,16 +344,22 @@ async fn desktop_setup_keeps_runs_available_without_vm_and_refuses_conflict_subm
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
-async fn probe_failure_disables_isolation_only_like_the_override_path() {
+async fn probe_failure_disables_isolation_only_like_an_explicit_resource_path() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let resources = directory.path().join("resources");
     std::fs::create_dir_all(&resources).expect("resource directory");
     std::fs::write(resources.join("guest-image"), b"not a directory").expect("guest file");
-    let executable = directory.path().join("standalone/gv");
-    let discoveries = [
-        packaged_cli_resource_directory(&executable, None, None, None, Some(&resources)),
-        packaged_cli_resource_directory(&executable, Some(&resources), None, None, None),
-    ];
+    #[cfg(target_os = "linux")]
+    let executable = directory.path().join("bin/gv");
+    #[cfg(target_os = "macos")]
+    let executable = directory.path().join("GitVane.app/Contents/MacOS/gv");
+    #[cfg(target_os = "linux")]
+    let adjacent = directory.path().join("lib/GitVane");
+    #[cfg(target_os = "macos")]
+    let adjacent = directory.path().join("GitVane.app/Contents/Resources");
+    std::fs::create_dir_all(&adjacent).expect("adjacent resources");
+    std::fs::write(adjacent.join("guest-image"), b"not a directory").expect("adjacent guest file");
+    let discoveries = [packaged_cli_resource_directory(&executable), Ok(Some(resources.clone()))];
     assert!(discoveries[0].is_err());
     assert_eq!(discoveries[1].as_ref().expect("override"), &Some(resources.clone()));
     let mut outcomes = Vec::new();

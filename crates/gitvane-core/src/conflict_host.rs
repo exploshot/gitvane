@@ -440,17 +440,6 @@ impl HostClient {
     }
 }
 
-pub async fn discover_resource_directory(data_dir: PathBuf) -> Result<Option<PathBuf>> {
-    let Some(client) = HostClient::discover(data_dir).await? else {
-        return Ok(None);
-    };
-    match client.resource_directory().await {
-        Ok(directory) => Ok(directory),
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
 pub enum HostDispatchError {
     Unavailable(Error),
     Failure(HostFailure),

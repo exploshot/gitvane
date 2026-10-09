@@ -59,6 +59,8 @@ const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda ro";
 const CHILD_PATH: &str = "/usr/bin:/bin";
 const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
 const APPARMOR_ENABLED: &str = "/sys/module/apparmor/parameters/enabled";
+const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
+const APPARMOR_PARENT_PROFILE: &str = "gitvane (enforce)";
 const APPARMOR_EXEC: &[u8] = b"/proc/self/attr/apparmor/exec\0";
 const APPARMOR_CLOUD: &[u8] = b"exec gitvane-cloud-hypervisor";
 const APPARMOR_VIRTIO: &[u8] = b"exec gitvane-virtiofsd";
@@ -177,6 +179,7 @@ pub trait LinuxHost: Send + Sync {
     fn check_architecture(&self, plan: &DevicePlan) -> Result<()>;
     fn check_kvm(&self) -> Result<()>;
     fn check_user_namespace(&self) -> Result<()>;
+    fn current_apparmor_label(&self) -> Result<String>;
     fn enter_user_namespace(&self) -> bool;
     fn require_apparmor_profile(&self, profile: &'static [u8]) -> Result<bool>;
     fn child_profile(&self, profile: &'static [u8]) -> &'static [u8] {
@@ -220,13 +223,26 @@ impl LinuxHost for RealLinuxHost {
         true
     }
 
-    fn require_apparmor_profile(&self, _profile: &'static [u8]) -> Result<bool> {
-        match std::fs::read_to_string(APPARMOR_ENABLED) {
-            Ok(value) => Ok(value.starts_with('Y')),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(_) => Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)),
-        }
+    fn current_apparmor_label(&self) -> Result<String> {
+        std::fs::read_to_string(APPARMOR_CURRENT)
+            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))
     }
+
+    fn require_apparmor_profile(&self, _profile: &'static [u8]) -> Result<bool> {
+        let enabled = std::fs::read_to_string(APPARMOR_ENABLED)
+            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
+        if !enabled.starts_with('Y') {
+            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+        }
+        Ok(true)
+    }
+}
+
+fn require_parent_profile(label: &str) -> Result<()> {
+    if label.trim_end() != APPARMOR_PARENT_PROFILE {
+        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+    }
+    Ok(())
 }
 
 pub struct LinuxBackend;
@@ -250,6 +266,7 @@ impl LinuxBackend {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
         }
         host.check_architecture(plan)?;
+        require_parent_profile(&host.current_apparmor_label()?)?;
         host.check_kvm()?;
         host.check_user_namespace()?;
         let virtio_profile_required = host.require_apparmor_profile(APPARMOR_VIRTIO)?;

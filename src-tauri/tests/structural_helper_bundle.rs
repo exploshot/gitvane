@@ -57,7 +57,7 @@ fn linux_gui_startup_uses_only_its_adjacent_resource_directory() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn packaged_probe_refuses_missing_gui_resources_when_cli_finds_another_installation() {
+fn packaged_probe_and_cli_refuse_missing_adjacent_resources() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let executable = directory.path().join("relocated/usr/bin/ngg");
     let other_resources = directory.path().join("other/usr/lib/GitVane");
@@ -68,11 +68,8 @@ fn packaged_probe_refuses_missing_gui_resources_when_cli_finds_another_installat
         .expect("other guest manifest");
     let missing_resources = directory.path().join("relocated/usr/lib/GitVane");
     assert!(!missing_resources.exists());
-    let discovered =
-        packaged_cli_resource_directory(&executable, None, None, None, Some(&other_resources))
-            .expect("CLI resource discovery")
-            .expect("other installation discovered");
-    assert_eq!(discovered.canonicalize().expect("installed resources"), other_resources);
+    assert_eq!(packaged_cli_resource_directory(&executable).expect("CLI resources missing"), None);
+    assert!(other_resources.join("guest-image/manifest.json").exists());
     assert!(matches!(
         run_packaged_linux_probe(&executable),
         Err(Error::MicroVmRefused {

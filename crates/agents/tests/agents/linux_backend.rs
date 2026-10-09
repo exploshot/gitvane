@@ -31,6 +31,10 @@ const SHARE_ARG: &str = ".";
 const CLOUD_CHILD_PROFILE: &[u8] = b"exec gitvane-cloud-hypervisor";
 const VIRTIO_CHILD_PROFILE: &[u8] = b"exec gitvane-virtiofsd";
 const MISSING_CHILD_PROFILE: &[u8] = b"exec gitvane-missing-child-profile-test";
+const ENFORCED_PARENT_PROFILE: &str = "gitvane (enforce)";
+const UNCONFINED_PARENT_PROFILE: &str = "unconfined";
+const COMPLAIN_PARENT_PROFILE: &str = "gitvane (complain)";
+const DIFFERENT_PARENT_PROFILE: &str = "another-profile (enforce)";
 const FAKE_PROCESS: &str = r##"#!/bin/sh
 exec python3 - "$@" <<'PY'
 import os, select, socket, sys
@@ -81,19 +85,39 @@ struct FakeHost {
     calls: Mutex<Vec<&'static str>>,
     fails_at: Option<&'static str>,
     missing_child_profile: Option<&'static [u8]>,
+    parent_profile: &'static str,
 }
 
 impl FakeHost {
     fn new() -> Self {
-        Self { calls: Mutex::new(Vec::new()), fails_at: None, missing_child_profile: None }
+        Self {
+            calls: Mutex::new(Vec::new()),
+            fails_at: None,
+            missing_child_profile: None,
+            parent_profile: ENFORCED_PARENT_PROFILE,
+        }
     }
 
     fn failing(stage: &'static str) -> Self {
-        Self { calls: Mutex::new(Vec::new()), fails_at: Some(stage), missing_child_profile: None }
+        Self {
+            calls: Mutex::new(Vec::new()),
+            fails_at: Some(stage),
+            missing_child_profile: None,
+            parent_profile: ENFORCED_PARENT_PROFILE,
+        }
     }
 
     fn missing_child_profile(profile: &'static [u8]) -> Self {
-        Self { calls: Mutex::new(Vec::new()), fails_at: None, missing_child_profile: Some(profile) }
+        Self {
+            calls: Mutex::new(Vec::new()),
+            fails_at: None,
+            missing_child_profile: Some(profile),
+            parent_profile: ENFORCED_PARENT_PROFILE,
+        }
+    }
+
+    fn with_parent_profile(parent_profile: &'static str) -> Self {
+        Self { parent_profile, ..Self::new() }
     }
 }
 
@@ -130,6 +154,9 @@ impl LinuxHost for FakeHost {
     }
     fn enter_user_namespace(&self) -> bool {
         false
+    }
+    fn current_apparmor_label(&self) -> Result<String> {
+        Ok(self.parent_profile.to_owned())
     }
     fn require_apparmor_profile(&self, profile: &'static [u8]) -> Result<bool> {
         Ok(self.missing_child_profile == Some(profile))
@@ -318,6 +345,44 @@ fn missing_required_child_profile_refuses_and_cleans_runtime() {
     assert!(!fixture.runtime.join(SESSION_ID).exists());
     assert!(!fixture.root.path().join("virtiofsd.pid").exists());
     assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
+}
+
+#[test]
+fn parent_apparmor_label_must_be_gitvane_enforce_before_launch() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let rejected = [UNCONFINED_PARENT_PROFILE, COMPLAIN_PARENT_PROFILE, DIFFERENT_PARENT_PROFILE];
+    let mut checked = 0;
+    for label in rejected {
+        let host = FakeHost::with_parent_profile(label);
+        assert!(matches!(
+            LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host),
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::InsufficientIsolation
+            })
+        ));
+        assert!(!fixture.runtime.join(SESSION_ID).exists());
+        assert!(!fixture.root.path().join("virtiofsd.pid").exists());
+        assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
+        checked += 1;
+    }
+    assert!(checked > 0);
+    let mut unconfined_without_kvm = FakeHost::with_parent_profile(UNCONFINED_PARENT_PROFILE);
+    unconfined_without_kvm.fails_at = Some("kvm");
+    assert!(matches!(
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &unconfined_without_kvm,),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        })
+    ));
+    assert_eq!(unconfined_without_kvm.calls.lock().expect("calls").as_slice(), &["arch"]);
+    let host = FakeHost::with_parent_profile(ENFORCED_PARENT_PROFILE);
+    let handle = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("enforced parent launches");
+    handle.stop(Duration::from_secs(1)).expect("stop");
 }
 
 #[test]

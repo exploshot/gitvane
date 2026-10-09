@@ -51,7 +51,7 @@ const PREVIEW_TEST_DISCONNECT_BOUND: Duration = Duration::from_secs(2);
 const PREVIEW_TEST_LIVE_EVENT_DELAY: Duration = Duration::from_millis(1500);
 const PREVIEW_TEST_GUEST_PORT: u16 = 3000;
 const PREVIEW_TEST_OK_STATUS: u16 = 200;
-const PREVIEW_TEST_RESET_LINGER: libc::linger = libc::linger { l_onoff: 1, l_linger: 0 };
+static PREVIEW_TEST_RESET_LINGER: libc::linger = libc::linger { l_onoff: 1, l_linger: 0 };
 
 fn arch() -> GuestArchitecture {
     #[cfg(target_arch = "aarch64")]

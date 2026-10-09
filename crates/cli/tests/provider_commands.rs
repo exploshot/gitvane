@@ -419,6 +419,11 @@ fn branch_hygiene_classifies_a_real_repository_and_shapes_json() {
     let entries = reply["result"]["entries"].as_array().unwrap();
     assert_eq!(entries.len(), population - 1);
     assert_eq!(entries[0]["branchName"], "topic");
+    let health = reply["result"]["health"]["rows"].as_array().unwrap();
+    assert_eq!(health.len(), population);
+    let topic = health.iter().find(|row| row["branchName"] == "topic").unwrap();
+    assert_eq!(topic["ahead"], 0);
+    assert_eq!(topic["behind"], 0);
 }
 
 #[test]

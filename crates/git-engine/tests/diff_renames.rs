@@ -537,27 +537,27 @@ fn selected_workdir_rename_retains_edited_hunk_without_listing_first() {
 }
 
 #[test]
-fn rename_detection_honors_diff_renames_disabled() {
+fn tree_rename_detection_ignores_diff_renames_disabled_while_live_diff_honors_it() {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();
     std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
     stage(&repo, OLD_PATH);
     let old = commit(&repo, None);
     rename(&repo, temp.path());
-    let new = commit(&repo, Some(old));
     repo.config().unwrap().set_bool("diff.renames", false).unwrap();
+    let path = temp.path().to_str().unwrap();
+    let live = git_engine::get_diff(path, &DiffTarget::IndexToHead).unwrap();
+    assert_eq!(live.len(), EXPECTED_UNDETECTED_FILES);
+    assert!(live.iter().any(|file| file.status == DiffFileStatus::Added));
+    assert!(live.iter().any(|file| file.status == DiffFileStatus::Deleted));
+    let new = commit(&repo, Some(old));
     let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
-    let files = git_engine::get_diff(temp.path().to_str().unwrap(), &target).unwrap();
-
-    assert_eq!(files.len(), EXPECTED_UNDETECTED_FILES);
-    assert_eq!(files.iter().filter(|file| file.status == DiffFileStatus::Added).count(), 1);
-    assert_eq!(files.iter().filter(|file| file.status == DiffFileStatus::Deleted).count(), 1);
-    let old_file =
-        git_engine::get_diff_file(temp.path().to_str().unwrap(), &target, OLD_PATH).unwrap();
-    let new_file =
-        git_engine::get_diff_file(temp.path().to_str().unwrap(), &target, NEW_PATH).unwrap();
-    assert_eq!(old_file.status, DiffFileStatus::Deleted);
-    assert_eq!(new_file.status, DiffFileStatus::Added);
+    let files = git_engine::get_diff(path, &target).unwrap();
+    assert_rename(&files);
+    let old_file = git_engine::get_diff_file(path, &target, OLD_PATH).unwrap();
+    let new_file = git_engine::get_diff_file(path, &target, NEW_PATH).unwrap();
+    assert_rename(&[old_file]);
+    assert_rename(&[new_file]);
 }
 
 #[test]

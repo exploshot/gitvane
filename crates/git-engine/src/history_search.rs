@@ -151,7 +151,7 @@ fn commit_matches(
             HistorySearchMode::ChangedLines => {
                 let _ = blob_bytes(repo, delta.old_file().id())?;
                 let _ = blob_bytes(repo, delta.new_file().id())?;
-                let Some(mut patch) =
+                let Some(patch) =
                     Patch::from_diff(diff, index).map_err(|error| git_err(OPERATION, error))?
                 else {
                     continue;

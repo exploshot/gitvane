@@ -2,7 +2,7 @@ abi <abi/4.0>,
 
 profile gitvane /usr/bin/ngg {
   userns,
-  file,
+  /** rwlkm,
   network,
   dbus,
   signal,
@@ -11,7 +11,7 @@ profile gitvane /usr/bin/ngg {
 
 profile gitvane-cloud-hypervisor /usr/bin/cloud-hypervisor {
   userns,
-  file,
+  /** rwlkm,
   network,
   signal,
   /** Pix,
@@ -19,7 +19,7 @@ profile gitvane-cloud-hypervisor /usr/bin/cloud-hypervisor {
 
 profile gitvane-virtiofsd /usr/bin/virtiofsd {
   userns,
-  file,
+  /** rwlkm,
   network,
   signal,
   capability sys_admin,

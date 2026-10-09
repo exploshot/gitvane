@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -49,6 +49,8 @@ const MACOS_MEMORY_FLAG: &str = "-n";
 #[cfg(target_os = "macos")]
 const MACOS_MEMORY_KEY: &str = "hw.memsize";
 const COMPARE_PREPARED: &str = "preview comparison prepared\n";
+const COMPARE_UNAVAILABLE: &str = "preview comparison unavailable\n";
+const COMPARE_TEARDOWN_FAILED: &str = "preview comparison teardown failed";
 const STOP_PAIR_COMPLETED: &str = "preview sessions stopped\n";
 const STOP_PAIR_UNAVAILABLE: &str = "preview sessions unavailable\n";
 const INVALID_IDENTITY: &str = "identity must be a PreviewIdentity JSON object";
@@ -76,7 +78,36 @@ struct LiveComparison {
     common: PathBuf,
     pull_request_id: String,
     comparison: PreviewComparison,
-    sessions: Vec<(PreviewIdentity, u64)>,
+    sessions: Vec<OwnedComparisonSession>,
+}
+
+pub struct OwnedComparisonSession {
+    pub identity: PreviewIdentity,
+    pub session_id: String,
+}
+
+pub fn stop_owned_comparison_sessions(
+    sessions: &[OwnedComparisonSession],
+    mut stop: impl FnMut(&str) -> Result<PreviewSessionOutcome, Error>,
+) -> Result<(), Error> {
+    let mut failures = Vec::new();
+    for session in sessions {
+        match stop(&session.session_id) {
+            Ok(PreviewSessionOutcome::Session(_)) => {}
+            Ok(PreviewSessionOutcome::Unavailable(reason)) => {
+                failures.push(format!("{}: {reason:?}", session.session_id));
+            }
+            Ok(PreviewSessionOutcome::Absent) => {
+                failures.push(format!("{}: absent", session.session_id));
+            }
+            Err(error) => failures.push(format!("{}: {error}", session.session_id)),
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Ipc { detail: format!("{COMPARE_TEARDOWN_FAILED}: {}", failures.join("; ")) })
+    }
 }
 
 fn comparison_session_capacity() -> usize {
@@ -806,6 +837,16 @@ fn comparison_side(
         },
         PreviewIdentityOutcome::Unavailable(_) => (None, None),
     };
+    let session = if session.is_none()
+        && matches!(
+            &settings,
+            Some(PreviewSettingsOutcome::Settings(settings))
+                if settings.local_authorization.is_none()
+        ) {
+        Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Authorization))
+    } else {
+        session
+    };
     PreviewComparisonSide { identity, settings, configuration_sha256, session, session_id }
 }
 
@@ -840,7 +881,15 @@ pub async fn run_compare(
     pull_request_id: &str,
     side: ComparisonSide,
 ) -> Result<Output, Failure> {
-    let (output, _) = prepare_comparison(global, pull_request_id, side, false).await?;
+    let (output, _) = prepare_comparison(
+        global,
+        pull_request_id,
+        side,
+        false,
+        comparison_session_capacity(),
+        None,
+    )
+    .await?;
     Ok(output)
 }
 
@@ -848,9 +897,29 @@ pub async fn run_foreground_compare(
     global: &GlobalArgs,
     pull_request_id: &str,
     side: ComparisonSide,
+    emit: impl FnMut(Output) -> Result<(), Failure>,
+) -> Result<u8, Failure> {
+    run_foreground_compare_with_capacity(
+        global,
+        pull_request_id,
+        side,
+        comparison_session_capacity(),
+        None,
+        emit,
+    )
+    .await
+}
+
+pub async fn run_foreground_compare_with_capacity(
+    global: &GlobalArgs,
+    pull_request_id: &str,
+    side: ComparisonSide,
+    capacity: usize,
+    data_directory: Option<&Path>,
     mut emit: impl FnMut(Output) -> Result<(), Failure>,
 ) -> Result<u8, Failure> {
-    let (output, live) = prepare_comparison(global, pull_request_id, side, true).await?;
+    let (output, live) =
+        prepare_comparison(global, pull_request_id, side, true, capacity, data_directory).await?;
     let code = output.exit_code();
     emit(output)?;
     let Some(mut live) = live else {
@@ -868,9 +937,9 @@ pub async fn run_foreground_compare(
             _ = terminate.recv() => true,
         };
         if stop_requested {
-            for (identity, generation) in &live.sessions {
-                live.service.stop(identity.clone(), *generation)?;
-            }
+            stop_owned_comparison_sessions(&live.sessions, |session_id| {
+                live.service.stop_by_session_id(session_id)
+            })?;
         }
         if !live.comparison.stale {
             let current = PreviewService::peer(Arc::clone(&live.store))
@@ -887,8 +956,8 @@ pub async fn run_foreground_compare(
         }
         let mut complete = 0;
         let mut failed = false;
-        for (identity, _) in &live.sessions {
-            match live.service.session(identity.clone())? {
+        for owned in &live.sessions {
+            match live.service.session(owned.identity.clone())? {
                 PreviewSessionOutcome::Session(session)
                     if foreground_session_complete(&session) =>
                 {
@@ -896,9 +965,9 @@ pub async fn run_foreground_compare(
                     failed |= session_exit_class(&session, true).is_some();
                 }
                 PreviewSessionOutcome::Unavailable(reason) => {
-                    for (identity, generation) in &live.sessions {
-                        live.service.stop(identity.clone(), *generation)?;
-                    }
+                    stop_owned_comparison_sessions(&live.sessions, |session_id| {
+                        live.service.stop_by_session_id(session_id)
+                    })?;
                     let output = unavailable_for(COMPARE, reason)?;
                     let code = output.exit_code();
                     emit(output)?;
@@ -934,6 +1003,8 @@ async fn prepare_comparison(
     pull_request_id: &str,
     side: ComparisonSide,
     launch: bool,
+    capacity: usize,
+    data_directory: Option<&Path>,
 ) -> Result<(Output, Option<LiveComparison>), Failure> {
     let Some((repository_path, common)) = repository_location(global) else {
         return Ok((unavailable_for(COMPARE, PreviewUnavailable::Repository)?, None));
@@ -941,9 +1012,12 @@ async fn prepare_comparison(
     if git_engine::preview_source_context(&repository_path).is_err() {
         return Ok((unavailable_for(COMPARE, PreviewUnavailable::Repository)?, None));
     }
-    let directory = match crate::data_dir::app_data_dir() {
-        Ok(directory) => directory,
-        Err(_) => return Ok((unavailable_for(COMPARE, PreviewUnavailable::Storage)?, None)),
+    let directory = match data_directory {
+        Some(directory) => directory.to_path_buf(),
+        None => match crate::data_dir::app_data_dir() {
+            Ok(directory) => directory,
+            Err(_) => return Ok((unavailable_for(COMPARE, PreviewUnavailable::Storage)?, None)),
+        },
     };
     let store = match store::open_peer_sql_store(&directory) {
         Ok(store) => Arc::new(store),
@@ -956,7 +1030,6 @@ async fn prepare_comparison(
             return Ok((unavailable_for(COMPARE, reason)?, None));
         }
     };
-    let capacity = comparison_session_capacity();
     let mut comparison = PreviewComparison {
         before: comparison_side(identities.before, &peer, &store),
         after: comparison_side(identities.after, &peer, &store),
@@ -972,29 +1045,9 @@ async fn prepare_comparison(
             && !active_comparison_session(requested)
             && active_comparison_session(other)
         {
-            let stopped = match &other.session_id {
-                Some(session_id) => run_session_command(STOP, session_id, global).await,
-                None => {
-                    requested.session =
-                        Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
-                    return comparison_output(comparison, None);
-                }
-            };
-            match stopped {
-                Ok(output) if output.exit_code() == crate::reply::EXIT_SUCCESS => {
-                    *other = comparison_side(other.identity.clone(), &peer, &store);
-                }
-                Ok(_) => {
-                    requested.session =
-                        Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest));
-                    return comparison_output(comparison, None);
-                }
-                Err(_) => {
-                    requested.session =
-                        Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Workspace));
-                    return comparison_output(comparison, None);
-                }
-            }
+            requested.session =
+                Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Capacity));
+            return comparison_output(comparison, None);
         }
     }
     let active_count = usize::from(active_comparison_session(&comparison.before))
@@ -1045,8 +1098,11 @@ async fn prepare_comparison(
                         Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage))
                 }
             }
-            if side.session_id.is_some() {
-                started_sessions.push((session.identity.clone(), session.generation));
+            if let Some(session_id) = &side.session_id {
+                started_sessions.push(OwnedComparisonSession {
+                    identity: session.identity.clone(),
+                    session_id: session_id.clone(),
+                });
             } else {
                 service.stop(session.identity.clone(), session.generation)?;
             }
@@ -1070,17 +1126,12 @@ fn comparison_output(
     comparison: PreviewComparison,
     live: Option<LiveComparison>,
 ) -> Result<(Output, Option<LiveComparison>), Failure> {
+    let unavailable = comparison_side_unavailable(&comparison.before)
+        || comparison_side_unavailable(&comparison.after);
     let outcome = PreviewComparisonOutcome::Comparison(Box::new(comparison));
-    let output = Output::new(COMPARE, &outcome, COMPARE_PREPARED.to_owned())?;
-    let output = match &outcome {
-        PreviewComparisonOutcome::Comparison(pair)
-            if comparison_side_unavailable(&pair.before)
-                || comparison_side_unavailable(&pair.after) =>
-        {
-            output.with_exit_class(ErrorClass::Unavailable)
-        }
-        _ => output,
-    };
+    let text = if unavailable { COMPARE_UNAVAILABLE } else { COMPARE_PREPARED };
+    let output = Output::new(COMPARE, &outcome, text.to_owned())?;
+    let output = if unavailable { output.with_exit_class(ErrorClass::Unavailable) } else { output };
     Ok((output, live))
 }
 

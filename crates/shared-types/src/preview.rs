@@ -417,6 +417,7 @@ pub enum PreviewUnavailable {
     Revision,
     Configuration,
     Authorization,
+    Capacity,
     Session,
     Workspace,
     Guest,

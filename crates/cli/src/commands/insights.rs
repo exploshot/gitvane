@@ -129,7 +129,9 @@ pub fn present_coupling(
     let report = result.coupling_report(&[path.to_owned()])?;
     let text = match &report {
         CouplingReport::Unavailable { .. } => COUPLING_UNAVAILABLE.to_owned(),
-        CouplingReport::Ready { unobserved_paths, .. } if unobserved_paths.contains(&path) => {
+        CouplingReport::Ready { unobserved_paths, .. }
+            if unobserved_paths.iter().any(|unobserved| unobserved == path) =>
+        {
             COUPLING_UNAVAILABLE.to_owned()
         }
         CouplingReport::Ready { relations, .. } => {

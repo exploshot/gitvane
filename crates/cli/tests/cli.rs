@@ -2,7 +2,7 @@ use crate::common;
 
 use clap::{Parser, error::ErrorKind};
 use common::{assert_failure, gv};
-use gitvane_cli::commands::insights::InsightsCommand;
+use gitvane_cli::commands::insights::{self, InsightsCommand};
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, GlobalArgs};
 use std::ffi::OsString;
@@ -60,6 +60,44 @@ fn hotspots_json_reports_unavailable_when_history_status_fails() {
     assert_eq!(exit, 0);
     assert_eq!(reply["result"]["state"], "unavailable");
     assert!(!reply["result"]["reason"].as_str().expect("reason").is_empty());
+}
+
+#[test]
+fn hotspots_remote_loss_during_shutdown_stays_unavailable() {
+    let initial = insights::unavailable("remote session lost during read".to_owned())
+        .expect("typed unavailable output");
+    let shutdown = shared_errors::Error::Repo {
+        operation: "remote_shutdown",
+        path: None,
+        detail: "connection reset".to_owned(),
+    };
+
+    let output = insights::settle(Ok(initial), Err(shutdown)).expect("typed unavailable output");
+
+    assert_eq!(output.command, "insights.hotspots");
+    assert_eq!(output.result["state"], "unavailable");
+    assert!(output.result["reason"].as_str().expect("reason").contains("connection reset"));
+    assert_eq!(output.exit_code(), 0);
+}
+
+#[test]
+fn hotspots_shutdown_failure_does_not_report_available_files() {
+    let available = gitvane_cli::Output::new(
+        "insights.hotspots",
+        &serde_json::json!({ "state": "available", "since": 0, "files": [{ "path": "src/request.ts" }] }),
+        "src/request.ts\n".to_owned(),
+    )
+    .expect("available output");
+    let shutdown = shared_errors::Error::Repo {
+        operation: "remote_shutdown",
+        path: None,
+        detail: "connection reset".to_owned(),
+    };
+
+    let output = insights::settle(Ok(available), Err(shutdown)).expect("typed unavailable output");
+
+    assert_eq!(output.result["state"], "unavailable");
+    assert!(!output.text.contains("src/request.ts"));
 }
 
 #[test]

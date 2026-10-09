@@ -23,6 +23,7 @@ export const REVIEW_FIRST_PAGE_ORDINAL = 0
 export const REVIEW_SECOND_PAGE_ORDINAL = 1
 export const REVIEW_HOTSPOT_WINDOW_SECONDS = 90 * 24 * 60 * 60
 export const REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND = 1000
+export const REVIEW_HOTSPOT_INDEX_POLL_MS = 300
 
 export const REVIEW_ANALYSIS_COPY = {
   title: 'Review plan',

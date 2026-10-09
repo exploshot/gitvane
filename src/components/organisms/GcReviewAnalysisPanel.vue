@@ -23,6 +23,7 @@ import {
   REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
   REVIEW_HOTSPOT_WINDOW_SECONDS,
   REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND,
+  REVIEW_HOTSPOT_INDEX_POLL_MS,
 } from '@/constants/reviewAnalysis'
 import type {
   FileHotspot,
@@ -112,18 +113,48 @@ const view = useReviewDensity(
 )
 const hotspotResult = ref<FileHotspots | null>(null)
 let hotspotRequest = 0
-watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, async ([path]) => {
+watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, async ([path], _previous, onCleanup) => {
   const request = ++hotspotRequest
+  let timer: ReturnType<typeof setTimeout> | null = null
+  onCleanup(() => {
+    hotspotRequest += 1
+    if (timer !== null) clearTimeout(timer)
+  })
   hotspotResult.value = path === null || path === undefined
     ? { state: 'unavailable', reason: copy.hotspotsRepositoryUnavailable }
     : null
   if (path === null || path === undefined) return
+  const current = (): boolean => request === hotspotRequest
   try {
     const since = Math.floor(Date.now() / REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
     const result = unwrapIpc(await commands.getFileHotspots(path, since))
-    if (request === hotspotRequest) hotspotResult.value = result
+    if (!current()) return
+    hotspotResult.value = result
+    if (result.state !== 'unavailable') return
+    const status = unwrapIpc(await commands.getCommitIndexStatus(path, null, false))
+    if (!current()) return
+    if (status.isComplete) {
+      const completed = unwrapIpc(await commands.getFileHotspots(path, since))
+      if (current()) hotspotResult.value = completed
+      return
+    }
+    const poll = async (): Promise<void> => {
+      try {
+        const progress = unwrapIpc(await commands.getCommitIndexProgress(path, status.snapshot))
+        if (!current()) return
+        if (progress.isComplete) {
+          const completed = unwrapIpc(await commands.getFileHotspots(path, since))
+          if (current()) hotspotResult.value = completed
+          return
+        }
+        timer = setTimeout(() => { timer = null; void poll() }, REVIEW_HOTSPOT_INDEX_POLL_MS)
+      } catch {
+        if (current()) hotspotResult.value = { state: 'unavailable', reason: copy.hotspotsUnavailable }
+      }
+    }
+    timer = setTimeout(() => { timer = null; void poll() }, REVIEW_HOTSPOT_INDEX_POLL_MS)
   } catch {
-    if (request === hotspotRequest) hotspotResult.value = { state: 'unavailable', reason: copy.hotspotsUnavailable }
+    if (current()) hotspotResult.value = { state: 'unavailable', reason: copy.hotspotsUnavailable }
   }
 }, { immediate: true })
 const hotspotsByPath = computed(() => new Map<string, FileHotspot>(

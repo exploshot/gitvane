@@ -18,6 +18,17 @@ pub fn unavailable(reason: String) -> Result<Output, Failure> {
     Output::new(HOTSPOTS_COMMAND, &hotspots, format!("{UNAVAILABLE_PREFIX}{reason}\n"))
 }
 
+pub fn settle(
+    outcome: Result<Output, Failure>,
+    released: Result<(), Error>,
+) -> Result<Output, Failure> {
+    match (outcome, released) {
+        (Ok(output), Ok(())) => Ok(output),
+        (Ok(_), Err(error)) => unavailable(error.to_string()),
+        (Err(error), released) => Failure::settle(Err(error), released),
+    }
+}
+
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum InsightsCommand {
     #[command(about = "Rank file churn in indexed repository history")]

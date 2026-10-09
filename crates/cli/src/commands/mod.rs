@@ -565,19 +565,24 @@ pub(crate) async fn run_with_placement(
     {
         return agent_tool::scope(*set, global).await;
     }
+    let insights_command = matches!(&command, Command::Insights { .. });
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
         Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
             return Err(agent::host_unavailable());
         }
-        Err(error) if matches!(&command, Command::Insights { .. }) => {
+        Err(error) if insights_command => {
             return insights::unavailable(error.message());
         }
         Err(error) => return Err(error),
     };
     let output = dispatch(command, &target, global, placement, mcp, host_network_allowed).await;
     let closed = target.close().await;
-    Failure::settle(output, closed)
+    if insights_command {
+        insights::settle(output, closed)
+    } else {
+        Failure::settle(output, closed)
+    }
 }
 
 async fn dispatch(

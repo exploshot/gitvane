@@ -38,7 +38,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('CONFIG_VSOCKETS=y', image)
         self.assertIn('CONFIG_VIRTIO_VSOCKETS=y', image)
         self.assertIn('grep -qx "CONFIG_$option=y" ${kernel.configfile}', image)
-        self.assertIn("::once:/bin/gitvane-task-service", image)
+        self.assertIn('::once:/etc/gitvane/start-service task /bin/gitvane-task-service', image)
         self.assertIn('console=hvc0 root=/dev/vda ro', macos)
         self.assertIn('clear_idle_read_timeout(output.as_ref(), &description.session_id, MicroVmStage::Handshake)?;', compact_session)
         self.assertIn('clear_idle_read_timeout(stream.as_ref(), session, MicroVmStage::Egress)?;', compact_session)
@@ -61,7 +61,37 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('root/run root/tmp root/worktree root/scratch', image)
         self.assertIn('exec ${busybox}/sbin/init', init)
         self.assertNotIn('exec ${busybox}/bin/init', init)
-        self.assertIn('::once:/bin/gitvane-task-service', image)
+        self.assertIn('::once:/etc/gitvane/start-service task /bin/gitvane-task-service', image)
+
+    def test_busybox_init_applet_and_inittab_are_verified_in_rootfs(self):
+        image = DEFINITION.read_text()
+        self.assertIn('busybox = pkgs.busybox.override {', image)
+        self.assertIn('CONFIG_INIT y', image)
+        self.assertIn('CONFIG_FEATURE_USE_INITTAB y', image)
+        self.assertIn('test -x root${busybox}/sbin/init', image)
+        self.assertIn("debugfs -R 'cat /etc/inittab' rootfs.img > extracted-inittab", image)
+        self.assertIn('cmp root/etc/inittab extracted-inittab', image)
+        self.assertLess(image.index('test -x root${busybox}/sbin/init'), image.index('mkfs.ext4 -F -q -b'))
+
+    def test_service_launch_reports_start_exit_and_failure_to_console(self):
+        image = DEFINITION.read_text()
+        service = image.split('startService = pkgs.writeScript "gitvane-start-service"', 1)[1].split("  '';", 1)[0]
+        self.assertIn('exec >/dev/console 2>&1', service)
+        self.assertIn("printf 'gitvane-service: %s start\\n'", service)
+        self.assertIn('"$@"', service)
+        self.assertIn('status=$?', service)
+        self.assertIn("printf 'gitvane-service: %s exit %s\\n'", service)
+        self.assertIn("printf 'gitvane-service: %s failure %s\\n'", service)
+        self.assertIn('exit "$status"', service)
+        self.assertIn('cp ${startService} root/etc/gitvane/start-service', image)
+        self.assertIn('chmod 0555 root/etc/gitvane/start-service', image)
+        entries = re.findall(r'^::once:/etc/gitvane/start-service ([^\n]+)$', image, re.MULTILINE)
+        self.assertEqual(len(entries), 3)
+        self.assertEqual(entries, [
+            'egress /bin/python3 /etc/gitvane/egress.py service',
+            'task /bin/gitvane-task-service',
+            'preview /bin/gitvane-preview-proxy',
+        ])
 
     def test_nix_source_mounts_cover_local_flake_references(self):
         required = {'flake.nix', 'flake.lock'}
@@ -97,7 +127,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         proxy = PREVIEW_PROXY.read_text()
         self.assertIn('${./guest-preview-proxy.c}', image)
         self.assertIn('root/bin/gitvane-preview-proxy', image)
-        self.assertIn('::once:/bin/gitvane-preview-proxy', image)
+        self.assertIn('::once:/etc/gitvane/start-service preview /bin/gitvane-preview-proxy', image)
         self.assertIn('${busybox}/bin/ip link set lo up', image)
         self.assertIn('.sin_addr.s_addr = htonl(INADDR_LOOPBACK)', proxy)
         self.assertIn('#define MAX_CONNECTIONS 16', proxy)

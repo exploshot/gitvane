@@ -2,7 +2,12 @@
 
 let
   lib = pkgs.lib;
-  busybox = pkgs.busybox;
+  busybox = pkgs.busybox.override {
+    extraConfig = ''
+      CONFIG_INIT y
+      CONFIG_FEATURE_USE_INITTAB y
+    '';
+  };
   cc = pkgs.stdenv.cc;
   git = pkgs.gitMinimal;
   nodejs = pkgs.nodejs_22;
@@ -259,6 +264,21 @@ let
     step services
     exec ${busybox}/sbin/init
   '';
+  startService = pkgs.writeScript "gitvane-start-service" ''
+    #!${busybox}/bin/sh
+    name="$1"
+    shift
+    exec >/dev/console 2>&1
+    printf 'gitvane-service: %s start\n' "$name"
+    "$@"
+    status=$?
+    if [ "$status" -eq 0 ]; then
+      printf 'gitvane-service: %s exit %s\n' "$name" "$status"
+    else
+      printf 'gitvane-service: %s failure %s\n' "$name" "$status"
+    fi
+    exit "$status"
+  '';
 in
 pkgs.stdenvNoCC.mkDerivation {
     pname = "gitvane-agent-guest-image";
@@ -292,7 +312,14 @@ PY
       cp ${./guest-egress.py} root/etc/gitvane/egress.py
       cp ${init} root/init
       chmod 0555 root/init
-      printf '::once:/bin/python3 /etc/gitvane/egress.py service\n::once:/bin/gitvane-task-service\n::once:/bin/gitvane-preview-proxy\n' > root/etc/inittab
+      cp ${startService} root/etc/gitvane/start-service
+      chmod 0555 root/etc/gitvane/start-service
+      cat > root/etc/inittab <<'EOF'
+::once:/etc/gitvane/start-service egress /bin/python3 /etc/gitvane/egress.py service
+::once:/etc/gitvane/start-service task /bin/gitvane-task-service
+::once:/etc/gitvane/start-service preview /bin/gitvane-preview-proxy
+EOF
+      test -x root${busybox}/sbin/init
       ln -s /init root/sbin/init
       ln -s ${busybox}/bin/chown root/bin/chown
       ${lib.concatMapStringsSep "\n      " (command:
@@ -324,6 +351,8 @@ PY
       dumpe2fs -h rootfs.img 2>/dev/null | grep -E '^Filesystem features:' | grep -qw read-only
       debugfs -R 'cat /etc/gitvane/guest-manifest.json' rootfs.img > extracted-manifest.json
       cmp guest-manifest.json extracted-manifest.json
+      debugfs -R 'cat /etc/inittab' rootfs.img > extracted-inittab
+      cmp root/etc/inittab extracted-inittab
       ${busybox}/bin/sh ${./guest-lint-smoke.sh} rootfs.img
       gzip -n -9 -c rootfs.img > rootfs.img.gz
       python3 - "$(stat -c %s rootfs.img)" "$(stat -c %s rootfs.img.gz)" <<'PY' > size-report.json

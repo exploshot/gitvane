@@ -143,6 +143,19 @@ fn guest_boot_contract_matches_native_device_plan() {
 }
 
 #[test]
+fn guest_image_installs_init_applet_and_reports_task_service_lifecycle() {
+    let image = include_str!("../../../../nix/agent-guest-image.nix");
+    assert!(image.contains("busybox = pkgs.busybox.override {"));
+    assert!(image.contains("CONFIG_INIT y"));
+    assert!(image.contains("CONFIG_FEATURE_USE_INITTAB y"));
+    assert!(image.contains("test -x root${busybox}/sbin/init"));
+    assert!(image.contains("cmp root/etc/inittab extracted-inittab"));
+    assert!(image.contains("::once:/etc/gitvane/start-service task /bin/gitvane-task-service"));
+    assert!(image.contains("gitvane-service: %s start"));
+    assert!(image.contains("gitvane-service: %s failure %s"));
+}
+
+#[test]
 fn preview_recovery_removes_recorded_share_after_vm_exit() {
     let root = tempfile::tempdir().expect("scratch root");
     let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");

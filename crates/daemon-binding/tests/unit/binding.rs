@@ -518,6 +518,42 @@ async fn conflict_dispatch_checkpoint_fences_revocation_and_request_cancellation
 }
 
 #[tokio::test]
+async fn revocation_deactivates_grant_before_waiting_for_worker_slots() {
+    let (root, _, _, binding) = fixture();
+    let welcome = welcome("session-revoke-before-cancel-0001");
+    binding.session_opened(&welcome).unwrap();
+    let grant_id = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let session = binding.session(&welcome.session_id).unwrap();
+    let grant = lock(&session.grants).unwrap().get(&grant_id).cloned().unwrap();
+    let bound =
+        binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant_id).unwrap();
+    let slots = lock(&session.workers).unwrap();
+    let revoking_session = Arc::clone(&session);
+    let revoking_grant = Arc::clone(&grant);
+    let revoking_id = grant_id.clone();
+    let revoking = std::thread::spawn(move || {
+        cancel_workers(&revoking_session, Some(&revoking_id), Some(&revoking_grant))
+    });
+    tokio::time::timeout(DEADLINE, async {
+        while grant.active.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let stop = RequestStop {
+        job: job_id(&session, "revoke-before-cancel"),
+        cancellation: Cancellation::default(),
+    };
+    assert!(matches!(
+        launch_checkpoint(&bound, &LaunchAbort::default(), &stop),
+        Err(Error::RemoteGrantRevoked)
+    ));
+    drop(slots);
+    revoking.join().unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn explicit_grants_are_session_and_incarnation_bound_and_reads_use_real_runtime() {
     let (root, _, _, binding) = fixture();
     let first = welcome("session-first-12345678");

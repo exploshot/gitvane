@@ -2157,6 +2157,10 @@ fn cancel_workers(
     grant: Option<&RemoteGrantId>,
     deactivate: Option<&Grant>,
 ) -> Result<Vec<Arc<WorkerTeardown>>> {
+    if let Some(deactivate) = deactivate {
+        deactivate.active.store(false, Ordering::SeqCst);
+        deactivate.revoked.request();
+    }
     let workers = cleanup_lock(&session.workers)?;
     let pending: Vec<_> = workers
         .pending
@@ -2186,10 +2190,6 @@ fn cancel_workers(
             cancellation_error = Some(error);
         }
         teardown.push(completion);
-    }
-    if let Some(deactivate) = deactivate {
-        deactivate.active.store(false, Ordering::SeqCst);
-        deactivate.revoked.request();
     }
     drop(workers);
     if let Some(error) = cancellation_error {

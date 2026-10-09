@@ -40,6 +40,8 @@ const TAURI_MACOS_EXPERIMENTAL_OUTPUT = '/tauri-macos-experimental-output/ngg'
 const TAURI_MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
 const DAEMON_MACOS_TARGET = CLI_MACOS_TARGET
 const DAEMON_BINARY = 'gitvane-daemon'
+const MUSL_DAEMON_TEST_DEBUG = '0'
+const MUSL_DAEMON_TEST_STRIP = 'symbols'
 const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
 const TAURI_MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)', 'x86_64-apple-darwin': 'x86_64' }
 const TAURI_MACOS_GUEST_ARCH: Record<string, string | undefined> = { 'aarch64-apple-darwin': 'aarch64-linux', 'x86_64-apple-darwin': 'x86_64-linux' }
@@ -390,6 +392,8 @@ export class Ci {
     const capacity = await this.engineCapacity(source)
     const jobs = sizeOptimizedTestJobs(sizeGate(capacity, cargoJobs).cargoJobs, capacity)
     return this.withLaneRunId(this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`, jobs), runId)
+      .withEnvVariable('CARGO_PROFILE_TEST_DEBUG', MUSL_DAEMON_TEST_DEBUG)
+      .withEnvVariable('CARGO_PROFILE_TEST_STRIP', MUSL_DAEMON_TEST_STRIP)
       .withExec([...LANE_POPULATION, LANE_POPULATION_PLATFORM, target, MUSL_POPULATION_SOURCES.join(POPULATION_SOURCE_SEPARATOR), '--locked', '-p', DAEMON_PACKAGE, '--target', target, ...MUSL_DAEMON_TESTS.flatMap(name => ['--test', name]), '--no-fail-fast'])
       .withExec(this.daemonArtifactTestArguments(DAEMON_ARTIFACT_SHARED_TYPES, target))
       .withExec(this.daemonArtifactTestArguments(DAEMON_ARTIFACT_REMOTE, target))

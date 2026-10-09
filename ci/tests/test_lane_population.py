@@ -439,6 +439,8 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('await this.nativeMuslTarget()', body)
         self.assertNotIn('MUSL_LINT_TARGET', body)
         self.assertIn('${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}', body)
+        self.assertIn(".withEnvVariable('CARGO_PROFILE_TEST_DEBUG', MUSL_DAEMON_TEST_DEBUG)", body)
+        self.assertIn(".withEnvVariable('CARGO_PROFILE_TEST_STRIP', MUSL_DAEMON_TEST_STRIP)", body)
         self.assertIn('LANE_POPULATION_PLATFORM, target, MUSL_POPULATION_SOURCES.join(', body)
         self.assertIn("...MUSL_DAEMON_TESTS.flatMap(name => ['--test', name])", body)
         self.assertEqual(body.count('this.daemonArtifactTestArguments('), 2)

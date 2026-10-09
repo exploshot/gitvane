@@ -342,8 +342,14 @@ fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Option<Duration>) -> R
             return Err(failure());
         };
     let value = libc::timeval {
-        tv_sec: timeout.map_or(0, |duration| duration.as_secs() as libc::time_t),
-        tv_usec: timeout.map_or(0, |duration| duration.subsec_micros().max(1) as libc::suseconds_t),
+        tv_sec: timeout
+            .map_or(0, |duration| duration.as_secs())
+            .try_into()
+            .map_err(|_| failure())?,
+        tv_usec: timeout
+            .map_or(0, |duration| duration.subsec_micros().max(1))
+            .try_into()
+            .map_err(|_| failure())?,
     };
     let result = unsafe {
         libc::setsockopt(
@@ -847,7 +853,7 @@ fn forward(
                     return Err(failure());
                 }
             };
-            let (status_line, _) = parse_head(&response_head, true)?;
+            let (status_line, headers) = parse_head(&response_head, true)?;
             let code = status_line
                 .split(' ')
                 .nth(1)
@@ -873,10 +879,16 @@ fn forward(
                 client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
                 return Err(error);
             }
-            let response = format!(
-                "{}Content-Security-Policy: {csp}\r\n\r\n",
-                &response_head[..response_head.len() - 2]
-            );
+            let mut response = format!("{status_line}\r\n");
+            for (name, value) in headers {
+                if !name.eq_ignore_ascii_case("content-security-policy") {
+                    response.push_str(name);
+                    response.push_str(": ");
+                    response.push_str(value);
+                    response.push_str("\r\n");
+                }
+            }
+            response.push_str(&format!("Content-Security-Policy: {csp}\r\n\r\n"));
             client.write_all(response.as_bytes()).map_err(|_| failure())?;
             if !informational {
                 record_activity(connections, id, true)?;

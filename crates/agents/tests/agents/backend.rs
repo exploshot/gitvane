@@ -948,7 +948,8 @@ fn preview_forwarding_binds_loopback_routes_declared_port_and_tears_down() {
     let response = preview_request(address, "/app", &cookie);
     let response = String::from_utf8(response).expect("forwarded response");
     assert!(response.starts_with("HTTP/1.1 200"));
-    assert!(response.contains("Content-Security-Policy: default-src 'none'"));
+    assert!(!response.contains("Content-Security-Policy: default-src 'none'"));
+    assert_eq!(response.matches("Content-Security-Policy:").count(), 1);
     assert!(response.contains(&format!("connect-src 'self' {endpoint} ws://{address}")));
     assert!(response.contains("form-action 'self'"));
     let observed = seen.lock().expect("observations");
@@ -1573,6 +1574,7 @@ fn preview_forwarding_handles_interim_heads() {
     assert!(response.starts_with("HTTP/1.1 100"));
     assert!(response.contains("HTTP/1.1 200"));
     assert_eq!(response.matches("Content-Security-Policy:").count(), 2);
+    assert!(!response.contains("Content-Security-Policy: default-src 'none'"));
 }
 
 fn assert_bad_gateway_response(status: u16) {

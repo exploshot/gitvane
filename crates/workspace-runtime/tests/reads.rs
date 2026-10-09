@@ -323,6 +323,11 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::StatusSnapshot(_)
             | ReadResult::RemoteShow(_)
             | ReadResult::CommitPatch(_)
+            | ReadResult::FileHotspots(_)
+            | ReadResult::Coupling(_)
+            | ReadResult::GraphDateMap(_)
+            | ReadResult::GraphDateSelection(_)
+            | ReadResult::GraphHeatRange(_)
             | ReadResult::LogPage { .. } => panic!("unexpected operation"),
             ReadResult::ConfiguredFetchRefspecs(refspecs) => {
                 assert_eq!(refspecs.len(), 1);

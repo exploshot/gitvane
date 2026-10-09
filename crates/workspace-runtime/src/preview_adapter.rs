@@ -146,6 +146,7 @@ pub struct PreviewAdapterState {
     route_sources: Vec<(PreviewSourceLocation, SourceIdentity)>,
     allowed_sources: Option<BTreeSet<String>>,
     document_sources: Vec<String>,
+    document_source_identities: Vec<(PreviewSourceLocation, SourceIdentity)>,
     unavailable_source: Option<Error>,
     document_epoch: u64,
 }
@@ -169,9 +170,10 @@ impl PreviewAdapterState {
     pub fn source_paths(&mut self, paths: &[String]) -> Result<(Vec<String>, bool)> {
         let result = self.validate_source_paths(paths);
         match result {
-            Ok(sources) => {
+            Ok((sources, identities)) => {
                 let allowed_sources = sources.iter().cloned().collect();
                 let refresh = self.allowed_sources.as_ref() != Some(&allowed_sources)
+                    || self.document_source_identities != identities
                     || matches!(
                         self.snapshot.status,
                         PreviewAdapterStatus::Absent
@@ -179,6 +181,7 @@ impl PreviewAdapterState {
                             | PreviewAdapterStatus::Error
                     );
                 self.document_sources = sources.clone();
+                self.document_source_identities = identities;
                 if refresh {
                     self.allowed_sources = Some(allowed_sources);
                     self.reset();
@@ -188,6 +191,7 @@ impl PreviewAdapterState {
             Err(error) => {
                 self.allowed_sources = None;
                 self.document_sources.clear();
+                self.document_source_identities.clear();
                 self.reset();
                 self.snapshot.status = PreviewAdapterStatus::Unavailable;
                 self.unavailable_source = Some(error.clone());
@@ -196,7 +200,10 @@ impl PreviewAdapterState {
         }
     }
 
-    fn validate_source_paths(&mut self, paths: &[String]) -> Result<Vec<String>> {
+    fn validate_source_paths(
+        &mut self,
+        paths: &[String],
+    ) -> Result<(Vec<String>, Vec<(PreviewSourceLocation, SourceIdentity)>)> {
         if !self.ensure_root() {
             return Err(Error::RepositoryPathUnavailable { path: self.root.clone() });
         }
@@ -205,6 +212,7 @@ impl PreviewAdapterState {
         }
         let root = &self.expected_root.as_ref().ok_or_else(invalid)?.path;
         let mut sources = Vec::new();
+        let mut identities = Vec::new();
         for path in paths {
             validate_preview_path(path).map_err(|_| invalid())?;
             if path == "." {
@@ -216,12 +224,14 @@ impl PreviewAdapterState {
                 column: 1,
                 evidence: shared_types::preview::PreviewMappingEvidence::RuntimeComponent,
             };
-            source_identity(root, &source)?;
+            let identity = source_identity(root, &source)?;
             if !sources.contains(path) {
                 sources.push(path.clone());
+                identities.push((source, identity));
             }
         }
-        Ok(sources)
+        identities.sort_by(|left, right| left.0.path.cmp(&right.0.path));
+        Ok((sources, identities))
     }
 
     pub fn unavailable() -> Self {
@@ -233,6 +243,7 @@ impl PreviewAdapterState {
             route_sources: Vec::new(),
             allowed_sources: None,
             document_sources: Vec::new(),
+            document_source_identities: Vec::new(),
             unavailable_source: None,
             document_epoch: 0,
         }
@@ -260,6 +271,7 @@ impl PreviewAdapterState {
             route_sources: Vec::new(),
             allowed_sources: None,
             document_sources: Vec::new(),
+            document_source_identities: Vec::new(),
             unavailable_source: None,
             document_epoch: 0,
         }
@@ -327,6 +339,7 @@ impl PreviewAdapterState {
             self.instances.clear();
             self.route_sources.clear();
             self.document_sources.clear();
+            self.document_source_identities.clear();
             if self.unavailable_source.is_none() {
                 self.unavailable_source =
                     Some(Error::RepositoryPathUnavailable { path: self.root.clone() });
@@ -339,9 +352,10 @@ impl PreviewAdapterState {
     fn ensure_sources(&mut self) -> Result<()> {
         let root = self.expected_root.as_ref().ok_or_else(invalid)?;
         let stale = self
-            .instances
-            .values()
-            .map(|(instance, identity)| (&instance.source, identity))
+            .document_source_identities
+            .iter()
+            .map(|(source, identity)| (source, identity))
+            .chain(self.instances.values().map(|(instance, identity)| (&instance.source, identity)))
             .chain(self.route_sources.iter().map(|(source, identity)| (source, identity)))
             .find_map(|(source, expected)| match source_identity(&root.path, source) {
                 Ok(current) if current == *expected => None,
@@ -354,6 +368,7 @@ impl PreviewAdapterState {
             self.instances.clear();
             self.route_sources.clear();
             self.document_sources.clear();
+            self.document_source_identities.clear();
             self.snapshot = empty_snapshot(PreviewAdapterStatus::Unavailable);
             self.unavailable_source = Some(error.clone());
             return Err(error);
@@ -416,6 +431,7 @@ impl PreviewAdapterState {
                 self.instances.clear();
                 self.route_sources.clear();
                 self.document_sources.clear();
+                self.document_source_identities.clear();
                 self.snapshot = empty_snapshot(PreviewAdapterStatus::Unavailable);
                 self.unavailable_source = Some(error.clone());
             }

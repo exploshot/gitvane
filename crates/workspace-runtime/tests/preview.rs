@@ -167,8 +167,9 @@ fn react_source_manifest_refreshes_after_pagination_and_recovers_from_missing_pa
 #[test]
 fn react_source_manifest_duplicate_preserves_mounted_sources() {
     let root = adapter_root();
+    std::fs::write(root.path().join("src/Later.vue"), "later").expect("later source file");
     let mut state = PreviewAdapterState::new(root.path().to_path_buf());
-    let paths = vec!["src/App.vue".to_owned()];
+    let paths = vec!["src/App.vue".to_owned(), "src/Later.vue".to_owned()];
     assert!(!paths.is_empty());
     let (_, initial_refresh) = state.source_paths(&paths).expect("initial manifest");
     assert!(initial_refresh);
@@ -189,6 +190,13 @@ fn react_source_manifest_duplicate_preserves_mounted_sources() {
     let (duplicate, refresh) = state.source_paths(&paths).expect("duplicate manifest");
     assert_eq!(duplicate, paths);
     assert!(!refresh);
+    let reordered = paths.iter().rev().cloned().collect::<Vec<_>>();
+    assert_ne!(reordered, paths);
+    let (reordered_paths, reordered_refresh) =
+        state.source_paths(&reordered).expect("reordered manifest");
+    assert!(!reordered_paths.is_empty());
+    assert_eq!(reordered_paths, reordered);
+    assert!(!reordered_refresh);
     let snapshot = state.snapshot();
     assert_eq!(snapshot.status, PreviewAdapterStatus::Available);
     assert_eq!(snapshot.instances.len(), 1);
@@ -857,6 +865,67 @@ fn preview_adapter_missing_manifest_source_clears_document_sources_on_mount() {
     ));
     assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
     assert!(state.document_source_paths().is_empty());
+}
+
+#[test]
+fn preview_adapter_missing_unmounted_manifest_source_becomes_unavailable_on_poll() {
+    let root = adapter_root();
+    let source = root.path().join("src/App.vue");
+    let paths = vec!["src/App.vue".to_owned()];
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    state.source_paths(&paths).expect("source manifest");
+    assert!(!state.document_source_paths().is_empty());
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Absent);
+    std::fs::remove_file(&source).expect("remove unmounted source");
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
+    assert!(state.document_source_paths().is_empty());
+    assert!(matches!(
+        state.can_focus("unmounted"),
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::NotFound,
+            ..
+        })
+    ));
+
+    std::fs::write(&source, "restored component").expect("restore source");
+    state.source_paths(&paths).expect("restored manifest");
+    assert!(!state.document_source_paths().is_empty());
+    state
+        .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
+        .expect("handshake without mount");
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Available);
+    std::fs::remove_file(&source).expect("remove unmounted source after handshake");
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
+    assert!(state.document_source_paths().is_empty());
+}
+
+#[test]
+fn preview_adapter_replaced_unmounted_manifest_source_refreshes_identity() {
+    let root = adapter_root();
+    let source = root.path().join("src/App.vue");
+    let paths = vec!["src/App.vue".to_owned()];
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    state.source_paths(&paths).expect("source manifest");
+    assert!(!state.document_source_paths().is_empty());
+    state
+        .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
+        .expect("handshake without mount");
+    let replacement = root.path().join("src/Replacement.vue");
+    std::fs::write(&replacement, "replacement component").expect("replacement contents");
+    std::fs::rename(&replacement, &source).expect("replace unmounted source");
+    let (_, refresh) = state.source_paths(&paths).expect("replacement manifest");
+    assert!(refresh);
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Absent);
+    state
+        .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
+        .expect("replacement handshake without mount");
+    std::fs::write(&replacement, "next component").expect("next replacement contents");
+    std::fs::rename(&replacement, &source).expect("replace unmounted source again");
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
+    assert!(state.document_source_paths().is_empty());
+    let (_, recovery_refresh) = state.source_paths(&paths).expect("revalidated manifest");
+    assert!(recovery_refresh);
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Absent);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "02d3f94b80298f46ea3066186e6b79c3687789c2",
-  "commandCount": 316,
+  "baselineCommit": "43acf147d6b74f5182e08459218eaf45614b90fa",
+  "commandCount": 319,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -71,6 +71,7 @@
     "list_provider_accounts",
     "disconnect_provider",
     "map_provider_repository",
+    "map_linked_provider_repository",
     "list_provider_issues",
     "get_provider_issue",
     "open_provider_issue_in_browser",
@@ -101,6 +102,7 @@
     "confirm_review_draft_submission",
     "reopen_unconfirmed_review_draft",
     "submit_review_draft",
+    "reconcile_review_draft_submission",
     "compute_anchor_context_hash",
     "reconcile_review_draft_anchors",
     "analyze_pull_request",
@@ -212,6 +214,7 @@
     "apply_patch",
     "create_patch_from_commit",
     "build_rebase_plan",
+    "get_rebase_availability",
     "parse_rebase_plan",
     "execute_rebase_plan",
     "continue_rebase_plan",
@@ -320,6 +323,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 227924,
-  "sha256": "a668016de6fecb0ca6765deaea646e60b9d9e5503aa09b3d11adc9bb16623606"
+  "byteLength": 230209,
+  "sha256": "b42c7505ab7b334620b58afc3fb3fd98b128714311b8d531704a7c9096473971"
 }

@@ -9,18 +9,46 @@ const ON_BRANCH: &str = "On branch";
 const DETACHED: &str = "HEAD detached at";
 const UNBORN: &str = "No commits yet";
 const CLEAN: &str = "Working tree clean.\n";
+const MERGE_READY: &str = "Merge in progress; commit to finish.\n";
 const RENAME_ARROW: &str = " -> ";
+const MERGING: &str = "Merging";
+const INTO: &str = "into";
+const SOURCE_UNKNOWN: &str = "unknown source";
+const TARGET_UNKNOWN: &str = "unknown target";
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+const REMOTE_BRANCH_PREFIX: &str = "refs/remotes/";
 
 pub fn render(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, Failure> {
     let mut output = format!("{}\n", head(status));
+    if let Some(merge) = &status.merge_state {
+        let source = match &merge.source_ref {
+            Some(reference) => branch_name(reference),
+            None => SOURCE_UNKNOWN,
+        };
+        let target = match &status.head {
+            Some(head) => head.as_str(),
+            None => TARGET_UNKNOWN,
+        };
+        output.push_str(&format!("{MERGING} {} {INTO} {}\n", sanitize(source), sanitize(target)));
+    }
     if status.entries.is_empty() {
-        output.push_str(CLEAN);
+        output.push_str(if status.merge_state.is_some() { MERGE_READY } else { CLEAN });
         return Ok(output);
     }
     let rows =
         status.entries.iter().map(|entry| row(entry, paths)).collect::<Result<Vec<_>, _>>()?;
     output.push_str(&render_table(TITLE, HEADERS, rows));
     Ok(output)
+}
+
+fn branch_name(reference: &str) -> &str {
+    if let Some(name) = reference.strip_prefix(LOCAL_BRANCH_PREFIX) {
+        name
+    } else if let Some(name) = reference.strip_prefix(REMOTE_BRANCH_PREFIX) {
+        name
+    } else {
+        reference
+    }
 }
 
 fn head(status: &RepositoryStatus) -> String {

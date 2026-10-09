@@ -74,12 +74,12 @@ export const RELATIVE_TIME_LONGEST_UNIT: RelativeTimeUnit = {
 
 export const REPOSITORY_SURFACES = [
   { id: 'graph', label: 'Commit graph', icon: 'repository' },
-  { id: 'rebase', label: REBASE_COPY.heading, icon: 'branch' },
+  { id: 'rebase', label: REBASE_COPY.heading, icon: 'listOrdered' },
   { id: 'conflicts', label: CONFLICT_COPY.heading, icon: 'warning' },
-  { id: 'compare', label: 'Compare revisions', icon: 'file' },
+  { id: 'compare', label: 'Compare revisions', icon: 'gitCompare' },
   { id: 'pullRequests', label: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, icon: 'pullRequests' },
-  { id: 'issues', label: REPOSITORY_ISSUES_COPY.navigation, icon: 'pullRequests' },
-  { id: 'stacks', label: STACK_COPY.heading, icon: 'branch' },
+  { id: 'issues', label: REPOSITORY_ISSUES_COPY.navigation, icon: 'circleDot' },
+  { id: 'stacks', label: STACK_COPY.heading, icon: 'layers' },
 ] as const satisfies readonly { id: string; label: string; icon: IconName }[]
 
 export type RepositorySurface = typeof REPOSITORY_SURFACES[number]['id']

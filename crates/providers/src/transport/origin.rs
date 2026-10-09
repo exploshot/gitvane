@@ -77,11 +77,14 @@ impl InstanceOrigin {
         format!("{HTTPS_SCHEME}://{}:{}{}", self.host, self.port, self.base_path)
     }
 
-    pub fn gitlab_graphql_url(&self) -> Result<Url> {
-        let prefix = self
-            .base_path
+    pub fn gitlab_rest_prefix(&self) -> Result<&str> {
+        self.base_path
             .strip_suffix(GITLAB_REST_SUFFIX)
-            .ok_or_else(|| refused(INVALID_GITLAB_API_ORIGIN))?;
+            .ok_or_else(|| refused(INVALID_GITLAB_API_ORIGIN))
+    }
+
+    pub fn gitlab_graphql_url(&self) -> Result<Url> {
+        let prefix = self.gitlab_rest_prefix()?;
         let mut url = Url::parse(&self.canonical()).map_err(|_| refused(MALFORMED_ORIGIN))?;
         url.set_path(&format!("{prefix}{GITLAB_GRAPHQL_SUFFIX}"));
         Ok(url)

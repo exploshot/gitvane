@@ -2,13 +2,29 @@ import type { BranchIntegrationBlockReason, BranchIntegrationOperation } from '@
 import { pluralize } from '@/utils/pluralize'
 
 const LOCAL_BRANCH_PREFIX = 'refs/heads/'
+const REMOTE_BRANCH_PREFIX = 'refs/remotes/'
 
 export function integrationBranchName(reference: string): string {
-  return reference.startsWith(LOCAL_BRANCH_PREFIX) ? reference.slice(LOCAL_BRANCH_PREFIX.length) : reference
+  if (reference.startsWith(LOCAL_BRANCH_PREFIX)) return reference.slice(LOCAL_BRANCH_PREFIX.length)
+  if (reference.startsWith(REMOTE_BRANCH_PREFIX)) return reference.slice(REMOTE_BRANCH_PREFIX.length)
+  return reference
 }
 
 function commits(count: number): string {
   return pluralize(count, 'commit')
+}
+
+const DIRTY_TARGET_OVERLAP = 'Local changes would be overwritten by this operation'
+const DIRTY_TARGET_IN_PROGRESS = 'The target worktree has an operation in progress'
+const DIRTY_SOURCE_OVERLAP = 'The source worktree has uncommitted changes'
+const DIRTY_SOURCE_IN_PROGRESS = 'The source worktree has an operation in progress'
+const DIRTY_PATH_PREVIEW_LIMIT = 3
+
+function dirtyWorktreeReason(overlap: string, inProgress: string, paths: readonly string[], omitted: number): string {
+  if (paths.length === 0) return `${inProgress}.`
+  const shown = paths.slice(0, DIRTY_PATH_PREVIEW_LIMIT).join(', ')
+  const hidden = paths.length - DIRTY_PATH_PREVIEW_LIMIT + omitted
+  return hidden > 0 ? `${overlap}: ${shown} and ${hidden} more.` : `${overlap}: ${shown}.`
 }
 
 export const BRANCH_INTEGRATION_COPY = {
@@ -68,8 +84,8 @@ export const BRANCH_INTEGRATION_COPY = {
   invalidPair: 'Choose a different source and target branch.',
   empty: 'No commits can be moved between these branches.',
   checkedOutElsewhere: (branch: string, path: string) => `${branch} is checked out in another worktree: ${path}`,
-  dirtyTarget: (path: string) => `Target worktree has uncommitted changes: ${path}`,
-  dirtySource: (path: string) => `Source worktree has uncommitted changes: ${path}`,
+  dirtyTarget: (paths: readonly string[], omitted: number) => dirtyWorktreeReason(DIRTY_TARGET_OVERLAP, DIRTY_TARGET_IN_PROGRESS, paths, omitted),
+  dirtySource: (paths: readonly string[], omitted: number) => dirtyWorktreeReason(DIRTY_SOURCE_OVERLAP, DIRTY_SOURCE_IN_PROGRESS, paths, omitted),
   mergeCommitReplay: 'Rebase cannot replay merge commits.',
   rebaseCommitLimit: 'Too many commits to rebase in one operation.',
   dismiss: 'Dismiss',
@@ -80,8 +96,8 @@ export function branchIntegrationReason(reason: BranchIntegrationBlockReason): s
     case 'invalidPair': return BRANCH_INTEGRATION_COPY.invalidPair
     case 'empty': return BRANCH_INTEGRATION_COPY.empty
     case 'checkedOutElsewhere': return BRANCH_INTEGRATION_COPY.checkedOutElsewhere(reason.branchRef, reason.path)
-    case 'dirtyTarget': return BRANCH_INTEGRATION_COPY.dirtyTarget(reason.path)
-    case 'dirtySource': return BRANCH_INTEGRATION_COPY.dirtySource(reason.path)
+    case 'dirtyTarget': return BRANCH_INTEGRATION_COPY.dirtyTarget(reason.paths, reason.omitted)
+    case 'dirtySource': return BRANCH_INTEGRATION_COPY.dirtySource(reason.paths, reason.omitted)
     case 'mergeCommitReplay': return BRANCH_INTEGRATION_COPY.mergeCommitReplay
     case 'rebaseCommitLimit': return BRANCH_INTEGRATION_COPY.rebaseCommitLimit
   }

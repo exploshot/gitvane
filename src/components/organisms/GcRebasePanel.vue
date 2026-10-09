@@ -10,7 +10,7 @@ import GcRebaseRecoveryList from '@/components/molecules/GcRebaseRecoveryList.vu
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { rebaseGroups } from '@/composables/useRebasePlan'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { REBASE_COPY, REBASE_RECOVERY_PHASES, REBASE_STEP_PAGE_SIZE } from '@/constants/rebase'
+import { REBASE_COPY, REBASE_RANGE_CONTAINS_MERGE_CODE, REBASE_RECOVERY_PHASES, REBASE_STEP_PAGE_SIZE } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useConflictStore } from '@/stores/conflict'
 import { useRepositoryStore } from '@/stores/repository'
@@ -71,7 +71,11 @@ watch(() => session.value?.plan, () => { stepPage.value = 0 })
         <p v-if="loadState !== 'ready'" class="text-gc-13 text-tx2">{{ REBASE_COPY.unavailableRepository }}</p>
         <GcRebaseRecoveryList :recoveries="session.recoveries" :unavailable-recoveries="session.unavailableRecoveries" :loading="session.recoveryState === 'loading'" :ready="session.recoveryState === 'ready'" :busy="session.busy" :error="session.recoveryError" :selected-path="session.recovery?.execution.pause?.sequencerPath ?? null" @refresh="rebase.loadRecoveries(repoPath)" @select="rebase.selectRecovery(repoPath, $event)" />
         <div v-if="session.error" role="alert" class="break-words text-gc-13 text-red">
-          {{ session.error.code }}: {{ session.error.message }}
+          <template v-if="session.error.code === REBASE_RANGE_CONTAINS_MERGE_CODE">
+            <p>{{ REBASE_COPY.rangeContainsMerge }}</p>
+            <p class="text-gc-12 text-tx2">{{ session.error.message }}</p>
+          </template>
+          <template v-else>{{ session.error.code }}: {{ session.error.message }}</template>
         </div>
         <p v-if="session.executionFailed" role="alert" class="text-gc-13 text-amber">{{ REBASE_COPY.uncertain }}</p>
         <div v-if="session.execution" role="status" class="flex flex-col gap-gc-8 rounded-gc-8 border p-gc-12" :class="session.execution.pause ? 'border-amber bg-running' : 'border-bd bg-passed'">

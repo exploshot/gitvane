@@ -6,7 +6,7 @@ import { nextTick } from 'vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
-import { REBASE_ACTIONS, REBASE_COPY, REBASE_RECOVERY_UNAVAILABLE_REASONS, REBASE_STEP_PAGE_SIZE } from '@/constants/rebase'
+import { REBASE_ACTIONS, REBASE_COPY, REBASE_RANGE_CONTAINS_MERGE_CODE, REBASE_RECOVERY_UNAVAILABLE_REASONS, REBASE_STEP_PAGE_SIZE } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
@@ -291,6 +291,23 @@ describe('GcRebasePanel', () => {
     await nextTick()
     expect(wrapper.text()).toContain(REBASE_COPY.paused)
     expect(store.sessionFor(path).execution).toEqual(paused)
+  })
+
+  it('explains a merge in the rebase range instead of showing the raw error code', async () => {
+    const mergeMessage = 'rebase range contains merge commit abc123, which cannot be replayed'
+    commands.buildRebasePlan.mockResolvedValue({
+      status: 'error', error: { code: REBASE_RANGE_CONTAINS_MERGE_CODE, message: mergeMessage },
+    })
+    const { wrapper, session, store } = panel()
+    await flushPromises()
+    session.upstreamOid = 'base'
+    session.headOid = 'head'
+    await store.buildPlan(path)
+    await flushPromises()
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain(REBASE_COPY.rangeContainsMerge)
+    expect(alert.text()).toContain(mergeMessage)
+    expect(alert.text()).not.toContain(REBASE_RANGE_CONTAINS_MERGE_CODE)
   })
 
   it('disables plan preparation and execution until recovery discovery settles', async () => {

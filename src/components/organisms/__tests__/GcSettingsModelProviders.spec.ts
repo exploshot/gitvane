@@ -88,7 +88,30 @@ describe('GcSettingsModelProviders', () => {
     expect(wrapper.get('[data-model-provider-capacity]').text()).toBe('2')
     expect(wrapper.get('[data-model-provider-cooling-capacity]').text()).toBe('0')
     expect(wrapper.findAll('.gc-settings-group')).toHaveLength(MODEL_PROVIDER_LANES.length + 1)
-    expect(wrapper.text().split(copy.empty)).toHaveLength(3)
+    expect(wrapper.findAll('[data-model-provider-lane-empty]')).toHaveLength(MODEL_PROVIDER_LANES.length - 1)
+  })
+
+  it('explains every lane and offers a retry when the pool snapshot could not be loaded', async () => {
+    commands.getModelProviderSnapshot.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Pool unreadable' } })
+    const wrapper = panel()
+    await flushPromises()
+    expect(wrapper.findAll('[data-model-provider-lane-unavailable]')).toHaveLength(MODEL_PROVIDER_LANES.length)
+    expect(wrapper.get('[data-model-provider-lane-unavailable]').text()).toBe(copy.laneUnavailable)
+    expect(wrapper.findAll('[data-model-provider-lane-retry]')).toHaveLength(MODEL_PROVIDER_LANES.length)
+    await wrapper.get('[data-model-provider-lane-retry]').trigger('click')
+    await flushPromises()
+    expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-model-provider-lane-unavailable]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-model-provider-add-lane]')).toHaveLength(MODEL_PROVIDER_LANES.length)
+  })
+
+  it('words an empty lane with its own name and keeps the add action beside it', async () => {
+    const wrapper = panel()
+    await flushPromises()
+    const empty = wrapper.findAll('[data-model-provider-lane-empty]')
+    expect(empty).toHaveLength(MODEL_PROVIDER_LANES.length - 1)
+    expect(empty.map(entry => entry.text())).toContain(copy.emptyLane('Local'))
+    expect(wrapper.find('[data-model-provider-add-lane="local"]').exists()).toBe(true)
   })
 
   it('distinguishes stated and estimated cooling without exposing credential fields', async () => {

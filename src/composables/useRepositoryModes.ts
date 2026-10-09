@@ -1,3 +1,4 @@
+import { currentHeadOid } from '@/composables/useInteractiveRebaseAvailability'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -15,7 +16,7 @@ export function useRepositoryModes() {
   const toasts = useToastStore()
 
   function headOid(): string {
-    return repository.currentBranch?.targetSha ?? repository.status?.headSha ?? ''
+    return currentHeadOid(repository)
   }
 
   function upstreamOid(): string {

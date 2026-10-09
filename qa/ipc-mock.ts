@@ -103,6 +103,7 @@ import type {
   PurgeReport,
   PushOutcome,
   ReadLocalPullRequestDiffOutcome,
+  RebaseAvailability,
   RebaseExecution,
   RebasePlan,
   RebaseRecovery,
@@ -984,6 +985,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   map_provider_repository: (): ProviderRepository => ({
     connectionId: '', remoteId: '', fullPath: '', webUrl: '', canWrite: false,
   }),
+  map_linked_provider_repository: unavailableQaCommand,
   get_provider_review: (): ProviderReviewDetail => ({
     request: providerChangeRequest(),
     files: emptyPage<ProviderChangedFile>(),
@@ -1012,6 +1014,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   delete_draft_comment: (): boolean => false,
   discard_review_draft: (): null => null,
   submit_review_draft: () => ({ confirmed: false, receiptId: null, detail: '' }),
+  reconcile_review_draft_submission: () => ({
+    status: 'undetermined', posted: 0, expected: 0, detail: '',
+  }),
   reconcile_review_draft_anchors: () => ({ outcomes: [] }),
   compute_anchor_context_hash: (): string => 'a'.repeat(64),
   confirm_review_draft_submission: (): null => null,
@@ -1187,6 +1192,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   apply_patch: (): PatchApplyOutcome => ({ appliedPaths: [], conflictedPaths: [], skippedPaths: [] }),
   create_patch_from_commit: (): string => '',
   build_rebase_plan: rebasePlan,
+  get_rebase_availability: (): RebaseAvailability => ({ kind: 'available' }),
   parse_rebase_plan: rebasePlan,
   execute_rebase_plan: rebaseExecution,
   continue_rebase_plan: rebaseExecution,

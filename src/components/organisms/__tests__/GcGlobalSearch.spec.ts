@@ -23,7 +23,7 @@ const topic = makeBranch('topic', 'c'.repeat(40))
 const pullRequest = inboxRow(42, { repositoryFullPath: 'acme/topic' }, 'Add search')
 
 enableAutoUnmount(afterEach)
-afterEach(() => { document.body.innerHTML = '' })
+afterEach(() => { document.body.innerHTML = ''; vi.unstubAllEnvs() })
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -100,6 +100,7 @@ describe('GcGlobalSearch', () => {
   })
 
   it('opens and focuses the query input on Cmd+K from anywhere', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
     const wrapper = mountSearch()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))
     await flushPromises()
@@ -108,7 +109,18 @@ describe('GcGlobalSearch', () => {
     expect(document.activeElement).toBe(input)
   })
 
+  it('opens from an editor when the global search chord is pressed', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    const wrapper = mountSearch()
+    const editor = document.createElement('textarea')
+    document.body.append(editor)
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }))
+    await flushPromises()
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(true)
+  })
+
   it('opens on Ctrl+K via the shared keyboard shortcut registry', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
     const wrapper = mountSearch()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
     await flushPromises()

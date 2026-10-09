@@ -105,6 +105,55 @@ describe('GcHistoryPurgeWizard', () => {
     expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
   })
 
+  it('starts an audit for changed refs while the previous scope audit remains pending', async () => {
+    commands.getHistorySize.mockImplementationOnce(() => new Promise<unknown>(() => {}))
+      .mockResolvedValueOnce({ status: 'ok', data: { status: 'unavailable', data: { reason: 'head' } } })
+    const { wrapper, store } = mountWizard()
+    const auditButton = wrapper.get('[data-ui="history-purge.size-audit"]')
+    await auditButton.trigger('click')
+    await flushPromises()
+    expect(commands.getHistorySize).toHaveBeenCalledTimes(1)
+    expect(auditButton.attributes('disabled')).toBeDefined()
+    store.allRefs = false
+    store.refsText = 'refs/heads/main'
+    await flushPromises()
+    expect(auditButton.attributes('disabled')).toBeUndefined()
+    await auditButton.trigger('click')
+    await flushPromises()
+    expect(commands.getHistorySize).toHaveBeenCalledTimes(2)
+    expect(commands.getHistorySize).toHaveBeenNthCalledWith(2, REPO, {
+      kind: 'explicit', refs: ['refs/heads/main'],
+    }, expect.anything())
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+  })
+
+  it('keeps the new scope audit busy when an earlier audit finishes', async () => {
+    let resolveOldAudit: (value: unknown) => void = () => { throw new Error('old audit not requested') }
+    let resolveNewAudit: (value: unknown) => void = () => { throw new Error('new audit not requested') }
+    commands.getHistorySize.mockImplementationOnce(() => new Promise(resolve => { resolveOldAudit = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveNewAudit = resolve }))
+    const { wrapper, store } = mountWizard()
+    const auditButton = wrapper.get('[data-ui="history-purge.size-audit"]')
+    await auditButton.trigger('click')
+    await flushPromises()
+    expect(commands.getHistorySize).toHaveBeenCalledTimes(1)
+    store.allRefs = false
+    store.refsText = 'refs/heads/main'
+    await flushPromises()
+    await auditButton.trigger('click')
+    await flushPromises()
+    expect(commands.getHistorySize).toHaveBeenCalledTimes(2)
+    expect(auditButton.attributes('disabled')).toBeDefined()
+    resolveOldAudit({ status: 'ok', data: { status: 'unavailable', data: { reason: 'repository' } } })
+    await flushPromises()
+    expect(auditButton.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(false)
+    resolveNewAudit({ status: 'ok', data: { status: 'unavailable', data: { reason: 'head' } } })
+    await flushPromises()
+    expect(auditButton.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-ui="history-purge.size-unavailable"]').exists()).toBe(true)
+  })
+
   it('explains an empty reachable history audit', async () => {
     commands.getHistorySize.mockResolvedValue({ status: 'ok', data: { status: 'ready', data: {
       schemaVersion: 1, snapshot: 'a'.repeat(64), estimatedReclaimableBytes: 0, blobs: [],

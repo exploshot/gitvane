@@ -79,6 +79,7 @@ watch(sessionId, () => {
 watch([allRefs, refsText], () => {
   auditScopeVersion += 1
   sizeAudit.value = null
+  sizeAuditBusy.value = false
   selectedAuditPaths.value = []
 }, { flush: 'sync' })
 watch(selectedRemote, () => { remoteConfirmed.value = false; pushError.value = null })
@@ -128,7 +129,7 @@ async function loadSizeAudit(): Promise<void> {
   } catch {
     if (sessionId.value === activeSession && auditScopeVersion === activeScopeVersion) sizeAudit.value = { status: 'unavailable', data: { reason: 'repository' } }
   } finally {
-    if (sessionId.value === activeSession) sizeAuditBusy.value = false
+    if (sessionId.value === activeSession && auditScopeVersion === activeScopeVersion) sizeAuditBusy.value = false
   }
 }
 

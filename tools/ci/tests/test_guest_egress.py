@@ -1,4 +1,5 @@
 import importlib.util
+import http.client
 import io
 import json
 import socket
@@ -166,3 +167,120 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertFalse(worker.is_alive())
                 self.assertEqual(len(forwarded), 1)
                 self.assertEqual(bytes(forwarded[0]['body']), body)
+
+    def test_model_http_bridge_forwards_selected_account_and_host_chunks(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        body = b'{"stream":true}'
+        reply_body = b'data: first\n\ndata: second\n\n'
+        forwarded = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        first = reply_body[:10]
+                        module.write_message(connection,
+                                             struct.pack('>HI', HTTP_OK, len(reply_body)) + first)
+                        module.write_message(connection, reply_body[len(first):])
+
+                host = threading.Thread(target=answer)
+                http_worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                http_worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request('POST', f'/anthropic/{account}/v1/messages', body,
+                                       {'x-api-key': 'guest-token'})
+                        response = client.getresponse()
+                        self.assertEqual(response.status, HTTP_OK)
+                        self.assertEqual(response.getheader('content-type'), 'text/event-stream')
+                        self.assertEqual(response.read(), reply_body)
+                        client.close()
+                finally:
+                    server.shutdown()
+                    http_worker.join(1)
+                    host.join(1)
+                self.assertFalse(http_worker.is_alive())
+                self.assertFalse(host.is_alive())
+                self.assertEqual(len(forwarded), 1)
+                self.assertEqual(forwarded[0]['account_id'], account)
+                self.assertEqual(forwarded[0]['url'], 'https://api.anthropic.com/v1/messages')
+                self.assertEqual(bytes(forwarded[0]['body']), body)
+                self.assertIn(['x-api-key', 'guest-token'], forwarded[0]['headers'])
+
+    def test_model_http_bridge_reports_unavailable_host_channel(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        with tempfile.TemporaryDirectory() as directory, \
+                module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+            missing = str(Path(directory) / 'missing.sock')
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                with mock.patch.object(module, 'SOCKET_PATH', missing):
+                    client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                        timeout=1)
+                    client.request('GET', f'/openai/{account}/v1/models')
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 503)
+                    response.read()
+                    client.close()
+            finally:
+                server.shutdown()
+                worker.join(1)
+            self.assertFalse(worker.is_alive())
+
+    def test_codex_http_bridge_maps_only_chatgpt_model_path(self):
+        account = '22222222-2222-2222-2222-222222222222'
+        forwarded = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        module.write_message(connection, struct.pack('>HI', HTTP_OK, 2) + b'ok')
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request('GET', f'/chatgpt/{account}/api/auth/session')
+                        denied = client.getresponse()
+                        self.assertEqual(denied.status, 400)
+                        denied.read()
+                        client.request('POST',
+                                       f'/chatgpt/{account}/backend-api/codex/responses', b'{}',
+                                       {'Authorization': 'Bearer subscription-token'})
+                        accepted = client.getresponse()
+                        self.assertEqual(accepted.status, HTTP_OK)
+                        self.assertEqual(accepted.read(), b'ok')
+                        client.close()
+                finally:
+                    server.shutdown()
+                    worker.join(1)
+                    host.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+                self.assertEqual(len(forwarded), 1)
+                self.assertEqual(forwarded[0]['account_id'], account)
+                self.assertEqual(forwarded[0]['url'],
+                                 'https://chatgpt.com/backend-api/codex/responses')
+                self.assertIn(['authorization', 'Bearer subscription-token'],
+                              forwarded[0]['headers'])

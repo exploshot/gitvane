@@ -742,7 +742,7 @@ struct AdmissionProbeRunner {
 }
 
 struct RecordingLaneRunner {
-    dispatches: Arc<Mutex<Vec<bool>>>,
+    dispatches: Arc<Mutex<Vec<(bool, Option<AccountId>, Option<AccountId>)>>>,
 }
 
 struct AccountSwitchRunner {
@@ -1121,12 +1121,14 @@ impl AgentRunner for RecordingLaneRunner {
         let dispatches = Arc::clone(&self.dispatches);
         Box::pin(async move {
             let is_api_lane = matches!(context.lane_launch, Some(LaneLaunch::ApiKey { .. }));
+            let leased_account =
+                context.account_lease.as_ref().map(|lease| lease.account_id.clone());
             dispatches
                 .lock()
                 .map_err(|_| Error::AgentTooling {
                     reason: AgentToolingRejection::ProtocolRejected,
                 })?
-                .push(is_api_lane);
+                .push((is_api_lane, leased_account, context.egress_account_id));
             Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
         })
     }
@@ -3950,7 +3952,7 @@ async fn model_account_lease_releases_on_pause_resume_and_cancel() {
 }
 
 #[tokio::test]
-async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
+async fn run_services_binds_egress_to_credential_id_not_pool_account_id() {
     let mut launch = process_config(PROCESS_ARGUMENT);
     launch
         .insert_guest(
@@ -3977,7 +3979,7 @@ async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
         AccountPool::new(
             &registry,
             vec![ModelAccount {
-                id: account_id.clone(),
+                id: AccountId::try_from(FALLBACK_ACCOUNT_ID.to_owned()).expect("pool account ID"),
                 credential_id: account_id,
                 tool: AccountToolKind::Codex,
                 enabled: true,
@@ -4019,7 +4021,9 @@ async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
     let dispatches = dispatches.lock().expect("recorded lane dispatches");
     assert!(!dispatches.is_empty());
     assert_eq!(dispatches.len(), EXPECTED_LANE_DISPATCHES);
-    assert!(dispatches[0]);
+    assert!(dispatches[0].0);
+    assert_eq!(dispatches[0].1.as_ref().expect("leased account").as_str(), FALLBACK_ACCOUNT_ID);
+    assert_eq!(dispatches[0].2.as_ref().expect("egress credential").as_str(), MODEL_ACCOUNT_ID);
     assert_account_available(&pool);
 }
 

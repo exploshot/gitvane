@@ -11,10 +11,10 @@ use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::session::McpHostChannel;
 use agents::{
-    AccountLeaseGuard, AgentCliDriver, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture,
-    ClaudeCodeDriver, CodexDriver, GuestMcpAdmission, LaneDispatcher, LaneLaunch, PoolAdmission,
-    PoolPackage, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    RunnerOutputStream,
+    ANTHROPIC_BASE_URL_KEY, AccountLeaseGuard, AgentCliDriver, AgentLaunchRequest,
+    AgentResumeRequest, AgentRunFuture, ClaudeCodeDriver, CodexDriver, GuestMcpAdmission,
+    LaneDispatcher, LaneLaunch, PoolAdmission, PoolPackage, RunnerControlFrame, RunnerExitEvidence,
+    RunnerLiveness, RunnerOutputFrame, RunnerOutputStream,
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, PublicationPermit,
@@ -1527,7 +1527,12 @@ impl RunServices {
                 let request = AgentLaunchRequest::new(
                     input,
                     vec![model.clone()],
-                    command.environment.clone(),
+                    command
+                        .environment
+                        .iter()
+                        .filter(|(key, _)| key != ANTHROPIC_BASE_URL_KEY)
+                        .cloned()
+                        .collect(),
                 )?;
                 let tool = account_lease.as_ref().ok_or_else(persistence)?.leased_account()?.tool;
                 let driver: Box<dyn AgentCliDriver> = match tool {
@@ -2577,6 +2582,13 @@ impl RunServices {
     ) -> Result<(AgentRunRecord, RunHandle, Option<(RunToolGrant, EffectiveConfiguration)>)> {
         let RunGrant { permit, admission, repository_path, owner } = grant;
         let run_id = prepared.run.run_id;
+        let egress_account_id = match account_lease.as_ref() {
+            Some(lease) => {
+                let pool = self.current_account_pool()?.ok_or_else(persistence)?;
+                Some(pool.leased_account(lease)?.credential_id)
+            }
+            None => None,
+        };
         let needs_position = prepared.run.worktree_id.is_none();
         let prepared = if prepared.run.worktree_id.is_some() {
             prepared
@@ -2654,6 +2666,7 @@ impl RunServices {
             run_id,
             attempt: prepared.run.attempt,
             account_lease,
+            egress_account_id,
             worktree: identity,
             required_isolation: prepared.run.required_isolation,
             lease_fence: permit.grant().record().fence(),

@@ -16,7 +16,7 @@ use reqwest::{
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountRegistry, AccountToolKind,
+    AccountCredentialReference, AccountId as ModelAccountId, AccountRegistry, AccountToolKind,
 };
 use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
 use shared_types::provider::{ProviderProfile, ProviderTokenKind};
@@ -39,8 +39,14 @@ const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_REQUEST_BODY_BYTES: usize = MAX_EGRESS_BODY_BYTES;
 const MODEL_OPENAI_HOST: &str = "api.openai.com";
 const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
+const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
+const MODEL_CHATGPT_PATH: &str = "/backend-api/codex/";
 const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
 const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
+const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
+const ACCEPT_HEADER: &str = "accept";
+const MAX_GUEST_HEADERS: usize = 8;
+const MAX_GUEST_HEADER_VALUE_BYTES: usize = 4096;
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const JSON_CONTENT_TYPE: &str = "application/json";
 const BEARER_PREFIX: &[u8] = b"Bearer ";
@@ -175,6 +181,7 @@ pub struct EgressRequest {
     pub url: String,
     pub method: EgressMethod,
     pub account_id: String,
+    pub headers: Vec<(String, String)>,
 }
 
 pub struct EgressResponse {
@@ -226,6 +233,7 @@ impl HttpTransport for PinnedHttpsTransport {
             if request.method == EgressMethod::Post {
                 builder = builder.header(CONTENT_TYPE, JSON_CONTENT_TYPE);
             }
+            let has_authorization = authorization.is_some();
             if let Some((name, value)) = authorization {
                 if name != AUTHORIZATION
                     && name != HeaderName::from_static(GITLAB_PRIVATE_TOKEN_HEADER)
@@ -236,6 +244,16 @@ impl HttpTransport for PinnedHttpsTransport {
                 if name == HeaderName::from_static(ANTHROPIC_KEY_HEADER) {
                     builder = builder.header(ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION);
                 }
+                builder = builder.header(name, value);
+            }
+            for (name, value) in &request.headers {
+                let name = HeaderName::try_from(name.as_str()).map_err(|_| refused())?;
+                if has_authorization
+                    && (name == AUTHORIZATION || name.as_str() == ANTHROPIC_KEY_HEADER)
+                {
+                    continue;
+                }
+                let value = HeaderValue::try_from(value.as_str()).map_err(|_| refused())?;
                 builder = builder.header(name, value);
             }
             let mut response = builder.send().await.map_err(|_| refused())?;
@@ -352,13 +370,20 @@ impl ProfileCredentials {
     pub fn from_configuration(
         profiles: &[ProviderProfile],
         registry: &AccountRegistry,
+        selected_account: Option<&ModelAccountId>,
     ) -> Result<(EgressPolicy, Self)> {
-        Self::from_configuration_with_keychain(profiles, registry, Arc::new(OsModelKeychain))
+        Self::from_configuration_with_keychain(
+            profiles,
+            registry,
+            selected_account,
+            Arc::new(OsModelKeychain),
+        )
     }
 
     pub fn from_configuration_with_keychain(
         profiles: &[ProviderProfile],
         registry: &AccountRegistry,
+        selected_account: Option<&ModelAccountId>,
         model_keychain: Arc<dyn ModelKeychain>,
     ) -> Result<(EgressPolicy, Self)> {
         let (mut policy, mut credentials) = Self::from_profiles(profiles)?;
@@ -368,20 +393,23 @@ impl ProfileCredentials {
                 policy.hosts.push(AllowedHost::new(host, vec![EgressMethod::Get])?);
             }
         }
-        let enabled_accounts: Vec<_> =
-            registry.accounts().iter().filter(|account| account.enabled).collect();
-        if enabled_accounts.len() != 1 {
-            return Ok((policy, credentials));
-        }
-        for account in enabled_accounts {
+        if let Some(selected_account) = selected_account {
+            let account = registry
+                .accounts()
+                .iter()
+                .find(|account| &account.id == selected_account && account.enabled)
+                .ok_or_else(refused)?;
             let host = match account.tool {
                 AccountToolKind::ClaudeCode => MODEL_ANTHROPIC_HOST,
-                AccountToolKind::Codex => MODEL_OPENAI_HOST,
+                AccountToolKind::Codex => match &account.credential {
+                    AccountCredentialReference::SubscriptionProfile => MODEL_CHATGPT_HOST,
+                    _ => MODEL_OPENAI_HOST,
+                },
             };
             let handle = match &account.credential {
                 AccountCredentialReference::ApiKey { handle } => Some(handle.clone()),
                 AccountCredentialReference::SubscriptionProfile => None,
-                AccountCredentialReference::Endpoint { .. } => continue,
+                AccountCredentialReference::Endpoint { .. } => return Err(refused()),
             };
             if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
                 policy
@@ -423,7 +451,7 @@ impl CredentialAttachment for ProfileCredentials {
                     };
                     Ok(Some((name, secret.header(prefix).map_err(|_| refused())?)))
                 }
-                None => Err(refused()),
+                None => Ok(None),
             };
         }
         let entry = self
@@ -536,6 +564,33 @@ impl EgressService {
         credentials: &(impl CredentialAttachment + ?Sized),
     ) -> Result<EgressResponse> {
         let session = &proxy.session.clone();
+        if request.headers.len() > MAX_GUEST_HEADERS
+            || request.headers.iter().any(|(name, value)| {
+                !matches!(
+                    name.as_str(),
+                    "authorization"
+                        | ANTHROPIC_KEY_HEADER
+                        | ANTHROPIC_VERSION_HEADER
+                        | ANTHROPIC_BETA_HEADER
+                        | ACCEPT_HEADER
+                ) || value.len() > MAX_GUEST_HEADER_VALUE_BYTES
+                    || HeaderValue::try_from(value.as_str()).is_err()
+            })
+            || (!request.headers.is_empty()
+                && !matches!(
+                    Url::parse(&request.url)
+                        .ok()
+                        .and_then(|url| url.host_str().map(str::to_owned))
+                        .as_deref(),
+                    Some(MODEL_OPENAI_HOST | MODEL_ANTHROPIC_HOST | MODEL_CHATGPT_HOST)
+                ))
+        {
+            proxy.record(
+                &event_host(&request.url),
+                EgressDecision::Refused(EgressRefusal::InvalidRequest),
+            );
+            return Err(refused());
+        }
         if body.len() > MAX_REQUEST_BODY_BYTES
             || (request.method == EgressMethod::Get && !body.is_empty())
         {
@@ -574,7 +629,10 @@ impl EgressService {
             if REDIRECT_STATUSES.contains(&reply.status)
                 && let Some(location) = reply.location
             {
-                if hop == MAX_REDIRECTS || request.method != EgressMethod::Get {
+                if hop == MAX_REDIRECTS
+                    || request.method != EgressMethod::Get
+                    || !request.headers.is_empty()
+                {
                     proxy.record(
                         pinned.tls_host(),
                         EgressDecision::Refused(EgressRefusal::RedirectNotAllowed),
@@ -734,6 +792,9 @@ impl EgressProxy {
             Some(host) if valid_host(host) && host.parse::<IpAddr>().is_err() => host,
             _ => return Err(EgressRefusal::InvalidRequest),
         };
+        if host == MODEL_CHATGPT_HOST && !url.path().starts_with(MODEL_CHATGPT_PATH) {
+            return Err(EgressRefusal::HostNotAllowed);
+        }
         let authority = request
             .url
             .strip_prefix("https://")

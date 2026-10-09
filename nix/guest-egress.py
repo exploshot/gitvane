@@ -1,12 +1,27 @@
 import json
 import os
+import re
 import socket
 import struct
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 PORT = 1026
 SOCKET_PATH = "/run/gitvane/egress.sock"
+HTTP_HOST = "127.0.0.1"
+HTTP_PORT = 43175
+ACCOUNT_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+MODEL_ORIGINS = {
+    "anthropic": "api.anthropic.com",
+    "openai": "api.openai.com",
+    "chatgpt": "chatgpt.com",
+}
+FORWARDED_HEADERS = frozenset((
+    "authorization", "x-api-key", "anthropic-version", "anthropic-beta", "accept",
+))
 MAX_PAYLOAD = 4 * 1024 * 1024
 HEADER_BYTES = 74
 EGRESS_CHANNEL = 6
@@ -50,7 +65,10 @@ def serve_client(client, host, identity, capability, sequence):
     client.settimeout(CLIENT_TIMEOUT_SECONDS)
     try:
         request = json.loads(read_message(client, time.monotonic() + CLIENT_TIMEOUT_SECONDS))
-        if not isinstance(request, dict) or set(request) != {"account_id", "url", "method", "body"}:
+        if not isinstance(request, dict) or set(request) not in (
+            {"account_id", "url", "method", "body"},
+            {"account_id", "url", "method", "body", "headers"},
+        ):
             raise ValueError("invalid egress request")
         request["capability"] = capability
         encoded = json.dumps(request, separators=(",", ":")).encode()
@@ -94,7 +112,104 @@ def serve_client(client, host, identity, capability, sequence):
     return sequence
 
 
+class ModelHttpHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.handle_model("GET")
+
+    def do_POST(self):
+        self.handle_model("POST")
+
+    def handle_model(self, method):
+        self.response_started = False
+        try:
+            self.forward(method)
+        except (OSError, ValueError):
+            if self.response_started:
+                self.close_connection = True
+            else:
+                self.send_error(503)
+
+    def forward(self, method):
+        target = urlsplit(self.path)
+        parts = target.path.split("/", 3)
+        if len(parts) != 4 or parts[0] or parts[1] not in MODEL_ORIGINS \
+                or ACCOUNT_PATTERN.fullmatch(parts[2]) is None or not parts[3]:
+            self.send_error(400)
+            return
+        if parts[1] == "chatgpt" and not parts[3].startswith("backend-api/codex/"):
+            self.send_error(400)
+            return
+        length = self.headers.get("content-length")
+        if method == "POST" and (length is None or not length.isascii() or not length.isdecimal()):
+            self.send_error(400)
+            return
+        size = int(length) if length is not None else 0
+        if size > MAX_BODY or self.headers.get("transfer-encoding") is not None:
+            self.send_error(413)
+            return
+        body = self.rfile.read(size)
+        if len(body) != size:
+            self.send_error(400)
+            return
+        headers = [(name.lower(), value) for name, value in self.headers.items()
+                   if name.lower() in FORWARDED_HEADERS]
+        upstream = f"https://{MODEL_ORIGINS[parts[1]]}/{parts[3]}"
+        if target.query:
+            upstream += f"?{target.query}"
+        payload = json.dumps({
+            "account_id": parts[2],
+            "url": upstream,
+            "method": method,
+            "body": list(body),
+            "headers": headers,
+        }, separators=(",", ":")).encode()
+        if len(payload) > MAX_PAYLOAD:
+            self.send_error(413)
+            return
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+            channel.settimeout(HOST_TIMEOUT_SECONDS)
+            channel.connect(SOCKET_PATH)
+            write_message(channel, payload)
+            reply = read_message(channel)
+            if len(reply) < STATUS_BYTES + LENGTH_BYTES:
+                raise ValueError("invalid egress response")
+            status = struct.unpack(">H", reply[:STATUS_BYTES])[0]
+            remaining = struct.unpack(">I", reply[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
+            content = reply[STATUS_BYTES + LENGTH_BYTES:]
+            if remaining > MAX_RESPONSE_BODY or len(content) > remaining:
+                raise ValueError("invalid egress response length")
+            self.send_response(status)
+            self.send_header("Content-Length", str(remaining))
+            self.send_header("Content-Type", "text/event-stream" if b'"stream":true' in body
+                             else "application/json")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.response_started = True
+            self.wfile.write(content)
+            remaining -= len(content)
+            while remaining > 0:
+                content = read_message(channel)
+                if not content or len(content) > remaining:
+                    raise ValueError("invalid egress response length")
+                self.wfile.write(content)
+                remaining -= len(content)
+
+    def log_message(self, _format, *_args):
+        return
+
+
 def serve():
+    with ThreadingHTTPServer((HTTP_HOST, HTTP_PORT), ModelHttpHandler) as http:
+        worker = threading.Thread(target=http.serve_forever, daemon=True)
+        worker.start()
+        try:
+            serve_vsock()
+        finally:
+            http.shutdown()
+            worker.join()
+
+
+def serve_vsock():
     with socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM) as listener:
         listener.bind((socket.VMADDR_CID_ANY, PORT))
         listener.listen(1)

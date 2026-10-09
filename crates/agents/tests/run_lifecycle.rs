@@ -564,6 +564,7 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
             repository_path: repository_text.to_owned(),
             worktree_handle,
             account_lease: None,
+            egress_account_id: None,
             owner: OWNER.to_owned(),
             task: TASK.to_owned(),
             input: AgentRunInput::new(

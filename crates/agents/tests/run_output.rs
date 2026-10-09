@@ -153,6 +153,7 @@ fn context(path: &Path, text: &str, id: u8) -> RunContext {
         service.register_worktree(Arc::new(Authority(path.clone()))).expect("worktree handle");
     RunContext {
         account_lease: None,
+        egress_account_id: None,
         run_id: AgentRunId::from_bytes([id; 16]),
         attempt: RunAttempt::new(RUN_ATTEMPT),
         worktree: AgentWorktreeIdentity {

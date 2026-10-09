@@ -799,6 +799,7 @@ pub struct SessionSpec {
     scratch_root: ScratchRoot,
     limits: ResourceLimits,
     egress_revision: u64,
+    egress_account_id: Option<shared_types::account_registry::AccountId>,
     selected_cli_profile: Option<SelectedCliProfile>,
 }
 
@@ -841,12 +842,21 @@ impl SessionSpec {
             scratch_root: capacity.scratch_root,
             limits: capacity.limits,
             egress_revision,
+            egress_account_id: None,
             selected_cli_profile: None,
         })
     }
 
     pub fn with_selected_cli_profile(mut self, profile: SelectedCliProfile) -> Self {
         self.selected_cli_profile = Some(profile);
+        self
+    }
+
+    pub fn with_egress_account_id(
+        mut self,
+        account_id: Option<shared_types::account_registry::AccountId>,
+    ) -> Self {
+        self.egress_account_id = account_id;
         self
     }
 
@@ -930,7 +940,13 @@ impl SessionRecords for SqlSessionRecords {
 }
 
 pub trait SessionGateway: Send + Sync {
-    fn issue(&self, session: &MicroVmSessionId, nonce: &[u8], revision: u64) -> Result<Vec<u8>>;
+    fn issue(
+        &self,
+        session: &MicroVmSessionId,
+        nonce: &[u8],
+        revision: u64,
+        account_id: Option<&shared_types::account_registry::AccountId>,
+    ) -> Result<Vec<u8>>;
     fn revoke(&self, session: &MicroVmSessionId) -> Result<()>;
     fn request(
         &self,
@@ -959,6 +975,8 @@ pub struct GatewayEgressRequest {
     pub method: GatewayEgressMethod,
     pub account_id: String,
     pub body: Vec<u8>,
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
 }
 
 pub struct GatewayEgressResponse {
@@ -1471,6 +1489,7 @@ impl MicroVmSession {
             &spec.description.session_id,
             &nonce,
             spec.egress_revision,
+            spec.egress_account_id.as_ref(),
         ) {
             Ok(capability) => capability,
             Err(error) => return guard.abort(error).await,
@@ -3218,6 +3237,7 @@ impl AgentRunner for MicroVmRunner {
             let repository_identity = context.worktree.repository_id.clone();
             let worktree_path = context.worktree.canonical_path.clone();
             let admission = context.guest_mcp;
+            let egress_account_id = context.egress_account_id;
             let mut spec = SessionSpec::new(
                 description,
                 fence,
@@ -3226,7 +3246,8 @@ impl AgentRunner for MicroVmRunner {
                 artifacts,
                 SessionCapacity::new(scratch_root, limits),
                 revision,
-            )?;
+            )?
+            .with_egress_account_id(egress_account_id);
             if let Some(profile) = selected_cli_profile {
                 spec = spec.with_selected_cli_profile(profile);
             }

@@ -628,6 +628,7 @@ pub struct RunContext {
     pub run_id: AgentRunId,
     pub attempt: RunAttempt,
     pub account_lease: Option<AccountLease>,
+    pub egress_account_id: Option<shared_types::account_registry::AccountId>,
     pub worktree: AgentWorktreeIdentity,
     pub required_isolation: IsolationClass,
     pub lease_fence: RepositoryLeaseFence,

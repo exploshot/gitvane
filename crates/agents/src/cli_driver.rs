@@ -29,10 +29,18 @@ const RATE_LIMIT_STATUS: u64 = 429;
 const CLAUDE_API_RETRY_MARKER: &[u8] = b"\"api_retry\"";
 const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
 const CODEX_ENV_KEY: &str = "OPENAI_API_KEY";
+pub const GUEST_EGRESS_ACCOUNT_KEY: &str = "GITVANE_EGRESS_ACCOUNT_ID";
+const GUEST_EGRESS_BASE_URL: &str = "http://127.0.0.1:43175";
+pub const ANTHROPIC_BASE_URL_KEY: &str = "ANTHROPIC_BASE_URL";
 pub const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
 pub const CODEX_HOME_KEY: &str = "CODEX_HOME";
-const GUEST_ENVIRONMENT_KEYS: &[&str] =
-    &[CLAUDE_ENV_KEY, CODEX_ENV_KEY, CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY];
+const GUEST_ENVIRONMENT_KEYS: &[&str] = &[
+    CLAUDE_ENV_KEY,
+    CODEX_ENV_KEY,
+    CLAUDE_CONFIG_DIR_KEY,
+    CODEX_HOME_KEY,
+    GUEST_EGRESS_ACCOUNT_KEY,
+];
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
@@ -419,16 +427,31 @@ fn checked_model(model_id: &ModelField, request: &AgentLaunchRequest) -> Result<
     Ok(())
 }
 
-fn checked_environment(request: &AgentLaunchRequest, allowed_key: &str) -> Result<()> {
+fn checked_environment(
+    request: &AgentLaunchRequest,
+    allowed_key: &str,
+) -> Result<Option<AccountId>> {
     let config_key = match allowed_key {
         CLAUDE_ENV_KEY => CLAUDE_CONFIG_DIR_KEY,
         CODEX_ENV_KEY => CODEX_HOME_KEY,
         _ => return Err(rejected(AgentToolingRejection::ProtocolRejected)),
     };
-    if request.environment.iter().any(|(key, _)| key != allowed_key && key != config_key) {
+    if request
+        .environment
+        .iter()
+        .any(|(key, _)| key != allowed_key && key != config_key && key != GUEST_EGRESS_ACCOUNT_KEY)
+    {
         return Err(rejected(AgentToolingRejection::ProtocolRejected));
     }
-    Ok(())
+    request
+        .environment
+        .iter()
+        .find(|(key, _)| key == GUEST_EGRESS_ACCOUNT_KEY)
+        .map(|(_, value)| {
+            AccountId::try_from(value.clone())
+                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))
+        })
+        .transpose()
 }
 
 #[derive(Debug, Clone)]
@@ -447,7 +470,7 @@ impl ClaudeCodeDriver {
         session_id: Option<&CliSessionId>,
     ) -> Result<GuestCommandSpec> {
         checked_model(&self.model_id, request)?;
-        checked_environment(request, CLAUDE_ENV_KEY)?;
+        let egress_account = checked_environment(request, CLAUDE_ENV_KEY)?;
         let arguments = vec![
             "-p".to_owned(),
             "--output-format".to_owned(),
@@ -479,10 +502,17 @@ impl ClaudeCodeDriver {
             "--permission-prompts".to_owned(),
             "none".to_owned(),
         ];
+        let mut environment = request.environment.clone();
+        if let Some(account) = egress_account {
+            environment.push((
+                ANTHROPIC_BASE_URL_KEY.to_owned(),
+                format!("{GUEST_EGRESS_BASE_URL}/anthropic/{}", account.as_str()),
+            ));
+        }
         Ok(GuestCommandSpec {
             program: CLAUDE_PROGRAM,
             arguments,
-            environment: request.environment.clone(),
+            environment,
             stdin: request.input.instructions().as_str().as_bytes().to_vec(),
             input: request.input.clone(),
             resume_session: session_id.cloned(),
@@ -549,7 +579,7 @@ impl CodexDriver {
         session_id: Option<&CliSessionId>,
     ) -> Result<GuestCommandSpec> {
         checked_model(&self.model_id, request)?;
-        checked_environment(request, CODEX_ENV_KEY)?;
+        let egress_account = checked_environment(request, CODEX_ENV_KEY)?;
         let mut arguments = vec![
             "-c".to_owned(),
             "approval_policy=\"never\"".to_owned(),
@@ -564,6 +594,20 @@ impl CodexDriver {
             "--sandbox".to_owned(),
             "workspace-write".to_owned(),
         ];
+        if let Some(account) = egress_account {
+            let id = account.as_str();
+            arguments.splice(
+                0..0,
+                [
+                    "-c".to_owned(),
+                    format!("openai_base_url=\"{GUEST_EGRESS_BASE_URL}/openai/{id}/v1\""),
+                    "-c".to_owned(),
+                    format!(
+                        "chatgpt_base_url=\"{GUEST_EGRESS_BASE_URL}/chatgpt/{id}/backend-api/\""
+                    ),
+                ],
+            );
+        }
         if let Some(provider) = self.local_provider {
             arguments.extend([
                 "--oss".to_owned(),

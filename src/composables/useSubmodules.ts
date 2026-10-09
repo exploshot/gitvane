@@ -35,7 +35,7 @@ import {
   SUBTREE_PULL_ACTION_KEY_PREFIX,
 } from '@/constants/submodules'
 import { useRepositoryStore } from '@/stores/repository'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type {
   IpcError,
   JobId,

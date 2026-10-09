@@ -5,7 +5,7 @@ import { readStoredJson } from '@/utils/storedJson'
 import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { canonicalRepositoryPath, repositoryDisplay } from '@/composables/useRepositoryPath'
 import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORY_PENDING_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 
 export interface RecentRepository {
   path: string

@@ -866,6 +866,7 @@ async fn preview_identity_tracks_the_current_revision_and_scoped_proposal() {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+        display: Default::default(),
     };
     let data = tempfile::tempdir().expect("app data");
     let mut connection =
@@ -1208,6 +1209,7 @@ fn launch_fixture_with_proposal(
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+        display: Default::default(),
     };
     let data = tempfile::tempdir().expect("app data");
     let mut connection =
@@ -1472,6 +1474,7 @@ async fn completed_preview_logs_are_evicted_and_active_logs_share_budget() {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+        display: Default::default(),
     };
     let mut connection =
         store::open_migrated(&store::sql_database_path(fixture._data.path())).expect("database");

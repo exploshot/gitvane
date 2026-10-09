@@ -12,21 +12,22 @@ export function resetProviderAccountsBootstrap(): void {
   attempted = false
 }
 
-export function bootstrapProviderAccounts(refresh = false): Promise<void> {
+export function bootstrapProviderAccounts(providersOrRefresh: ReturnType<typeof useProvidersStore> | boolean = false, refresh = false): Promise<void> {
+  const providers = typeof providersOrRefresh === 'boolean' ? useProvidersStore() : providersOrRefresh
+  const shouldRefresh = typeof providersOrRefresh === 'boolean' ? providersOrRefresh : refresh
   if (inFlight !== null) {
-    if (!refresh) return inFlight
+    if (!shouldRefresh) return inFlight
     if (refreshAfterFlight !== null) return refreshAfterFlight
     const followUp = inFlight.then(() => {
       if (refreshAfterFlight === followUp) refreshAfterFlight = null
-      return bootstrapProviderAccounts(true)
+      return bootstrapProviderAccounts(providers, true)
     }).finally(() => {
       if (refreshAfterFlight === followUp) refreshAfterFlight = null
     })
     refreshAfterFlight = followUp
     return followUp
   }
-  const providers = useProvidersStore()
-  if (!refresh && (attempted || providers.accountsLoaded)) {
+  if (!shouldRefresh && (attempted || providers.accountsLoaded)) {
     attempted = true
     return Promise.resolve()
   }

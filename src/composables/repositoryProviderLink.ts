@@ -6,7 +6,7 @@ import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullR
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { LinkedProviderRepository } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
 
@@ -17,9 +17,8 @@ export type RepositoryProviderLink =
   | { kind: 'connected'; repository: LinkedProviderRepository; connectionId: string; linkedRemoteId?: string }
   | { kind: 'error'; message: string }
 
-async function connectedLink(linked: LinkedProviderRepository, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
-  await bootstrapProviderAccounts()
-  const providers = useProvidersStore()
+async function connectedLink(linked: LinkedProviderRepository, providers: ReturnType<typeof useProvidersStore>, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
+  await bootstrapProviderAccounts(providers)
   if (!providers.accountsLoaded && providers.error !== null) return { kind: 'error', message: providers.accountLoadDetails ?? providers.error }
   const match = providers.accounts.find(account => account.providerAccountId === linked.providerAccountId)
   if (match === undefined) return { kind: 'notLinked', reason: 'unconnectedAccount' }
@@ -42,6 +41,9 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
   if (outcome.status === 'error') return REPOSITORY_UNAVAILABLE_ERROR_CODES.has(outcome.error.code)
     ? { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
     : { kind: 'error', message: outcome.error.message }
+  const providers = useProvidersStore()
+  const outcome = await commands.resolveRepositoryProviderLink(repoPath)
+  if (outcome.status === 'error') return { kind: 'error', message: outcome.error.message }
   const resolution = outcome.data.resolution
   switch (resolution.kind) {
     case 'unavailable': return { kind: 'unavailable', scope: 'repository', message: REPOSITORY_PULL_REQUESTS_PANEL_COPY.repositoryUnavailable }
@@ -54,14 +56,14 @@ async function resolveProviderLink(repoPath: string, allowUnverified: boolean): 
     case 'unverified': {
       const linkedRemoteId = resolution.linkedRemoteId ?? undefined
       return allowUnverified || linkedRemoteId !== undefined
-        ? connectedLink(resolution.repository, linkedRemoteId)
+        ? connectedLink(resolution.repository, providers, linkedRemoteId)
         : { kind: 'notLinked', reason: 'unverifiedCandidate' }
     }
     // see NGG-330
     case 'resolved':
     case 'alreadyLinkedElsewhere':
     case 'providerRepositoryAlreadyLinked':
-      return connectedLink(resolution.repository)
+      return connectedLink(resolution.repository, providers)
   }
 }
 

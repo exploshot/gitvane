@@ -1,4 +1,5 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { PR_DISPLAY_UNAVAILABLE } from '@/constants/pullRequestDashboard'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
@@ -84,6 +85,7 @@ function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullReque
     labels: [],
     reviewDecision: null,
     providerUpdatedAt: 1_699_000_000,
+    display: PR_DISPLAY_UNAVAILABLE,
     ...overrides,
   }
 }

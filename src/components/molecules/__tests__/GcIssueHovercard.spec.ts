@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { ISSUE_HOVER, ISSUE_HOVER_COPY } from '@/constants/issueHover'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
+import { SAFE_MARKDOWN_MAX_SOURCE_BYTES } from '@/composables/useSafeMarkdown'
 import { ref } from 'vue'
 import type { TrackerIssueOutcome } from '@/types/generated/bindings'
 
@@ -69,6 +70,34 @@ it('renders all new groups with safe Markdown and a hoverable linked issue chip'
   expect(chip.textContent).toBe('NGG-22')
   chip.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
   expect(enter).toHaveBeenCalledWith(expect.objectContaining({ issueId: 'NGG-22', connectionId: 'tracker' }), chip)
+})
+it('renders full tracker details, comments and custom values as untrusted data', async () => {
+  fixture({ kind: 'found', issue: { ...found.issue, details: {
+    description: 'Fourth line <script>alert(1)</script>',
+    comments: [{ body: 'Reply **bold** <img src=x>', author: 'reviewer', createdAtMillis: 1_800_000_123_456 }],
+    customFields: [{ name: 'Team', values: ['Platform'] }],
+    linkedIssues: [{ source: 'youTrack', id: 'NGG-22', title: 'Dependency', relationship: 'blocks', webUrl: null }],
+    linkedPullRequests: null,
+  } } })
+  await flushPromises()
+  const panel = document.querySelector<HTMLElement>('[data-issue-hovercard]')!
+  expect(panel.textContent).toContain('Fourth line')
+  expect(panel.textContent).toContain('Reply bold')
+  expect(panel.textContent).toContain('Platform')
+  expect(panel.querySelector('script,img')).toBeNull()
+})
+it('shows full long tracker description and comment bodies safely', async () => {
+  const description = `${'a'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <script>alert(1)</script> Description end`
+  const comment = `${'b'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <img src=x> Comment end`
+  fixture({ kind: 'found', issue: { ...found.issue, details: {
+    description, comments: [{ body: comment, author: 'reviewer', createdAtMillis: Date.now() }],
+    customFields: null, linkedIssues: null, linkedPullRequests: null,
+  } } })
+  await flushPromises()
+  const panel = document.querySelector<HTMLElement>('[data-issue-hovercard]')!
+  expect(panel.querySelector('[data-issue-description]')?.textContent).toContain(description)
+  expect(panel.textContent).toContain(comment)
+  expect(panel.querySelector('script,img')).toBeNull()
 })
 it('omits absent hovercard fields without placeholders', async () => {
   fixture({ kind: 'found', issue: { ...found.issue, descriptionExcerpt: null, reporter: null, createdAtMillis: null,

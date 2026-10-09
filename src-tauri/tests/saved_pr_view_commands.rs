@@ -110,6 +110,7 @@ async fn insert_pull_request(store: &SqlStore, repository_id: &RecordId, number:
             review_decision: None,
             provider_updated_at: None,
             facts: Default::default(),
+            display: Default::default(),
         })
         .await
         .unwrap();

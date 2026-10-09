@@ -25,6 +25,23 @@ describe('deriveAgentMap', () => {
     expect(graph.nodes[1]?.subtitle).toContain(run.state)
   })
 
+  it('uses the stored run display name on the map', () => {
+    const run = agentRun({ displayName: 'Review auth changes' })
+    const graph = deriveAgentMap([run])
+    expect(graph.nodes.length).toBeGreaterThan(0)
+    expect(graph.nodes[1]?.label).toBe('Review auth changes')
+  })
+
+  it('maps stored provider and ticket to the run subtitle and edge', () => {
+    const run = agentRun({ provider: 'OpenAI', ticketRef: 'NGG-1729' })
+    const graph = deriveAgentMap([run])
+    expect(graph.nodes).toHaveLength(2)
+    expect(graph.edges).toHaveLength(1)
+    expect(graph.nodes[1]?.subtitle).toContain('OpenAI')
+    expect(graph.nodes[1]?.subtitle).toContain('NGG-1729')
+    expect(graph.edges[0]?.label).toBe('NGG-1729')
+  })
+
   it('orders three mixed runs as Running, Awaiting review, Queued', () => {
     const queued = agentRun({ runId: '00000000000000000000000000000001', state: 'queued' })
     const reviewing = agentRun({ runId: '00000000000000000000000000000002', state: 'completed' })

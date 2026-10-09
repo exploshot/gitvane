@@ -7,6 +7,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId,
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
+import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -47,7 +48,6 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { useDiffFileStats } from '@/composables/useDiffFileStats'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { toggleComparePartner } from '@/utils/commitSelection'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepository } from '@/composables/useOpenRepository'
@@ -69,6 +69,7 @@ import type { WorktreeViewState } from '@/types/generated/bindings'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { DIFF_COPY } from '@/constants/diff'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
+import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
 import { REBASE_MODE_SURFACE, REPOSITORY_HEADER_COMPACT_BELOW_PX, REPOSITORY_HEADER_COPY } from '@/constants/repositoryHeader'
 import { REPO_LAYOUT, REPO_PANE_FOCUS, REPO_DIFF_RETURN_FOCUS, RESIZE_HANDLE_MIN_HIT_AREA_PX, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
@@ -84,6 +85,7 @@ import { useConflictStore } from '@/stores/conflict'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { useRebaseStore } from '@/stores/rebase'
 import { useShellStore } from '@/stores/shell'
+import { registerRepositorySurface, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 import { useStashStore } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { RepositoryTabViewRecord, TabId } from '@/stores/workspace'
@@ -212,19 +214,28 @@ const modes = useRepositoryModes()
 const rebase = useRebaseStore()
 const operation = useRepositoryOperation()
 const rebaseMode = computed(() => surface.value === REBASE_MODE_SURFACE)
-const compareSha = ref<string | null>(null)
-const rangeShas = ref<ReadonlySet<string>>(new Set())
+const selectedShas = ref<ReadonlySet<string>>(new Set())
+const rangeEnd = ref<string | null>(null)
+const compareSha = computed(() => {
+  if (rangeEnd.value !== null) return rangeEnd.value
+  const [partner, extra] = [...selectedShas.value].filter(sha => sha !== selectedSha.value)
+  return partner !== undefined && extra === undefined ? partner : null
+})
 function clearComparison(): void {
-  compareSha.value = null
-  rangeShas.value = new Set()
+  selectedShas.value = new Set()
+  rangeEnd.value = null
 }
-function toggleCompareSha(sha: string): void {
-  rangeShas.value = new Set()
-  compareSha.value = toggleComparePartner(compareSha.value, sha)
+function toggleCommitSha(sha: string): void {
+  const next = new Set(selectedShas.value)
+  if (selectedSha.value !== null) next.add(selectedSha.value)
+  if (next.has(sha)) next.delete(sha)
+  else next.add(sha)
+  selectedShas.value = next
+  rangeEnd.value = null
 }
 function selectCommitRange(selection: { end: string; shas: readonly string[] }): void {
-  rangeShas.value = new Set(selection.shas)
-  compareSha.value = selection.end
+  selectedShas.value = new Set(selection.shas)
+  rangeEnd.value = selection.end
 }
 watch([() => repository.activeTabId, repoPath, () => repository.loadGeneration], clearComparison)
 watch(selectedSha, clearComparison)
@@ -302,6 +313,7 @@ const isAddSubtreePending = computed(() => submodules.isActionPending(SUBTREE_AD
 const inspectorContent = ref<HTMLElement | null>(null)
 const commitComposer = ref<InstanceType<typeof GcCommitComposer> | null>(null)
 const repositoryCommands = ref<InstanceType<typeof GcRepositoryCommands> | null>(null)
+const workspaceSidebar = ref<InstanceType<typeof GcWorkspaceSidebar> | null>(null)
 const worktreeInitialBranch = ref('')
 const inspectedWorktreeOpenError = ref<string | null>(null)
 const now = useClock()
@@ -311,6 +323,36 @@ const diffHeight = ref<number>(REPO_LAYOUT.diff)
 const leftCollapsed = ref(false)
 const rightCollapsed = ref(false)
 const settingsOpen = ref(false)
+const stashSaveDialogOpen = ref(false)
+const stashDialogAvailable = computed(() => repoPath.value !== null && repository.loadState === 'ready'
+  && !repositoryUnavailable.value
+  && (repository.error === null || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code))
+  && shell.activeView === 'repository' && surface.value === DEFAULT_REPOSITORY_SURFACE)
+let stopStashSave: (() => void) | null = null
+let stopRepositorySurface: (() => void) | null = null
+onMounted(() => {
+  stopRepositorySurface = registerRepositorySurface(shell, kind => repositoryCommands.value !== null
+    && (kind !== 'stash' || stashDialogAvailable.value && workspaceSidebar.value !== null
+      && repoPath.value !== null && !stashStore.stateFor(repoPath.value).savePending))
+  stopStashSave = subscribeRepositoryPalette((owner, kind) => {
+    if (owner !== shell || kind !== 'stash' || !stashDialogAvailable.value) return
+    settingsOpen.value = false
+    stashSaveDialogOpen.value = true
+  })
+})
+watch([repoPath, () => repository.activeTabId, () => repository.loadGeneration, stashDialogAvailable],
+  ([path, tabId, generation, available], previous) => {
+    if (!available || previous === undefined || path !== previous[0] || tabId !== previous[1] || generation !== previous[2]) {
+      stashSaveDialogOpen.value = false
+    }
+  }, { flush: 'sync' })
+onBeforeUnmount(() => {
+  stopRepositorySurface?.()
+  stopRepositorySurface = null
+  stopStashSave?.()
+  stopStashSave = null
+  stashSaveDialogOpen.value = false
+})
 const tab = ref<'history' | 'changes'>('history')
 const search = ref('')
 const explorerQuery = ref('')
@@ -1051,7 +1093,11 @@ watch(tab, async value => {
 </script>
 
 <template>
-  <div v-if="sessionGrantRequired && !remoteRepository" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
+  <div v-if="repository.ipcContractState === 'bindings-out-of-date'" data-ui="repo.bindings-out-of-date" role="alert" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
+    <h2>{{ IPC_CONTRACT_COPY.heading }}</h2>
+    <p>{{ IPC_CONTRACT_COPY.recovery }}</p>
+  </div>
+  <div v-else-if="sessionGrantRequired && !remoteRepository" data-ui="repo.session-grant" class="flex flex-1 flex-col items-center justify-center gap-gc-8 p-gc-22">
     <h2>{{ REPOSITORY_COPY.unavailableHeading }}</h2>
     <p role="alert">{{ unavailableMessage }}</p>
     <p class="break-all" data-ui="repo.unavailable-path">{{ repoPath }}</p>
@@ -1123,7 +1169,7 @@ watch(tab, async value => {
     <div v-show="!settingsOpen" class="repo-body">
       <div v-if="surface === 'graph'" ref="columnsElement" class="repo-columns">
         <GcIsland v-show="!expandedDiff" class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
-          <GcWorkspaceSidebar v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees" :now="now"
+          <GcWorkspaceSidebar ref="workspaceSidebar" v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees" :now="now"
             :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"
             :submodule-issues="submoduleIssues"
             :submodule-truncation="submoduleTruncation" :selected-submodule="submodulePath"
@@ -1131,6 +1177,7 @@ watch(tab, async value => {
             :is-subtree-pull-pending="isSubtreePullPending" :subtree-action-error="submoduleActionError" :is-add-subtree-pending="isAddSubtreePending"
             :stashes="stashEntries" :stash-state="stashListState" :stash-error="stashListError"
             :is-stash-action-pending="isStashActionPending" :stash-action-error="stashMutationError" :is-save-stash-pending="isSaveStashPending"
+            :stash-save-dialog-open="stashSaveDialogOpen" @close-stash-save="stashSaveDialogOpen = false"
             @toggle-collapsed="leftCollapsed = !leftCollapsed" @settings="settingsOpen = true"
             @inspect-worktree="inspectWorktree($event, true)" @inspect-submodule="inspectSubmodule" @reload-submodules="submodules.reload()"
             @pull-subtree="pullSubtree" @add-subtree="addSubtree"
@@ -1148,10 +1195,10 @@ watch(tab, async value => {
               <span aria-hidden="true">⋯</span>
               <template #panel><button type="button" role="menuitem" data-ui="repo.history.purge" class="text-red" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</button></template>
             </GcMenuButton>
-            <button v-if="tab === 'history' && compareSha !== null && selectedSha !== null" data-ui="repo.history.compare" :title="REPOSITORY_HEADER_COPY.compareSelectedTitle" @click="compareSelected">{{ REPOSITORY_HEADER_COPY.compareSelected }}</button>
+            <button v-if="tab === 'history' && compareSha !== null && selectedSha !== null" data-ui="repo.history.compare" :title="rangeEnd === null ? REPOSITORY_HEADER_COPY.compareSelectedTitle : REPOSITORY_HEADER_COPY.compareRangeTitle" @click="compareSelected">{{ REPOSITORY_HEADER_COPY.compareSelected }}</button>
             <input v-if="tab === 'history'" v-model="search" type="search" :maxlength="WORKTREE_VIEW_SEARCH_MAX_LENGTH" :aria-label="copy.search" :placeholder="copy.search" :title="copy.searchScope">
           </div>
-          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" :compare-sha="compareSha" :range-shas="rangeShas" @inspect-worktree="inspectWorktree" @extend-selection="toggleCompareSha" @select-range="selectCommitRange" @reveal="selectRef" @select="clearComparison(); acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
+          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" :compare-sha="compareSha" :selection-shas="selectedShas" @inspect-worktree="inspectWorktree" @toggle-selection="toggleCommitSha" @select-range="selectCommitRange" @range-unavailable="clearComparison" @reveal="selectRef" @select="clearComparison(); acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
             <GcRepositoryStatusPanel v-model:query="fileQuery" :selected-key="workingRowKey" @select="selectStatusFile" />
           </div>

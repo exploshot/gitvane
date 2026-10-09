@@ -1,4 +1,4 @@
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { JobId } from '@/types/generated/bindings'
 
 export async function issueJobId(queryKey: string): Promise<JobId> {

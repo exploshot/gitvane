@@ -908,18 +908,12 @@ fn dispatch_read(
             Ok(ReadResult::WorktreeState(state))
         }
         ReadOperation::WorktreeStates { paths } => {
-            let states = git_engine::get_worktree_states(path, &paths)?;
-            let linked: Vec<&Path> = states
-                .iter()
-                .filter_map(|read| read.state.as_ref())
-                .filter(|state| !state.worktree.prunable)
-                .map(|state| Path::new(&state.worktree.path))
-                .filter(|resolved| *resolved != authority.admission.canonical())
-                .collect();
-            authority.scope.grant_linked_worktrees(
+            let mut states = git_engine::get_worktree_states(path, &paths)?;
+            grant_read_worktree_states(
+                &authority.scope,
                 authority.admission.canonical(),
                 authority.admission.common(),
-                &linked,
+                &mut states,
             )?;
             Ok(ReadResult::WorktreeStates(states))
         }
@@ -1143,6 +1137,53 @@ fn dispatch_read(
             Ok(ReadResult::LogPage { page, text })
         }
     }
+}
+
+pub fn grant_read_worktree_states(
+    scope: &RepositoryScope,
+    source: &Path,
+    common: &Path,
+    states: &mut [WorktreeStateRead],
+) -> Result<(), Error> {
+    let mut linked = states
+        .iter()
+        .filter_map(|read| read.state.as_ref())
+        .filter(|state| !state.worktree.prunable)
+        .map(|state| PathBuf::from(&state.worktree.path))
+        .filter(|path| path != source)
+        .collect::<Vec<_>>();
+    while !linked.is_empty() {
+        let paths = linked.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+        match scope.grant_linked_worktrees(source, common, &paths) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let rejected = match &error {
+                    Error::RepositoryNotInSession { path: Some(path) }
+                    | Error::RepositoryPathUnavailable { path }
+                    | Error::Repo { path: Some(path), .. }
+                        if linked.contains(path) =>
+                    {
+                        path.clone()
+                    }
+                    _ => return Err(error),
+                };
+                let message = error.to_string();
+                for read in states.iter_mut() {
+                    if read
+                        .state
+                        .as_ref()
+                        .is_some_and(|state| Path::new(&state.worktree.path) == rejected.as_path())
+                    {
+                        read.state = None;
+                        read.error = Some(message.clone());
+                        read.unavailable_reason = None;
+                    }
+                }
+                linked.retain(|path| path != &rejected);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn graph_page(

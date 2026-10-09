@@ -4,7 +4,7 @@ import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights
 import { defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { ACCENT_DOCUMENT_ATTRIBUTE, CONTENT_WIDTH_DOCUMENT_ATTRIBUTE, DEFAULT_UI_FONT_SIZE_PX, DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, MAX_UI_FONT_SIZE_PX, MIN_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_TOAST_KEYS, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
 import type { AppSettings, ApplicationIdentity, AppearanceTheme, BranchIntegrationDefault, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import { useToastStore } from '@/stores/toasts'
 
 interface SettingsStoreState {

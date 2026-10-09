@@ -4,11 +4,13 @@ import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcWorkspaceTab from '@/components/molecules/GcWorkspaceTab.vue'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import type { TabDragRect } from '@/composables/useWorkspaceTabDrag'
 import { useWorkspaceTabDrag } from '@/composables/useWorkspaceTabDrag'
+import { workspaceTabDisplayLabel } from '@/composables/workspaceTabPresentation'
 import { CLOSE_TAB_SHORTCUT, matchesKeyboardShortcut, NEW_TAB_SHORTCUT } from '@/constants/keyboardShortcuts'
 import {
   DASHBOARD_TAB_ICON,
@@ -22,13 +24,15 @@ import {
   WORKSPACE_TAB_SURFACE_CLASSES,
 } from '@/constants/workspace'
 import { useShellStore } from '@/stores/shell'
-import type { TabId } from '@/stores/workspace'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import type { TabId, WorkspaceTab } from '@/stores/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const DASHBOARD_MEMBER_ID = 'dashboard'
 
 const shell = useShellStore()
 const workspace = useWorkspaceStore()
+const connections = useRemoteConnectionsStore()
 const { activeView } = storeToRefs(shell)
 const { tabs, activeTabId } = storeToRefs(workspace)
 const navigation = useRepositoryNavigation()
@@ -64,6 +68,10 @@ function selectDashboard(): void {
 
 function selectTab(tabId: TabId): void {
   navigation.activateTab(tabId)
+}
+
+function tabDisplayLabel(tab: WorkspaceTab): string {
+  return workspaceTabDisplayLabel(tab, connections.recordFor(tab.repoPath))
 }
 
 function focusDashboard(): void {
@@ -208,6 +216,33 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
       <GcIcon :name="DASHBOARD_TAB_ICON" size="branch" />
       {{ WORKSPACE_TAB_COPY.dashboardLabel }}
     </button>
+    <GcMenuButton
+      v-if="tabs.length > 0"
+      data-ui="workspace-tab-menu"
+      class="shrink-0"
+      :label="WORKSPACE_TAB_COPY.tabMenuLabel"
+      trigger-class="h-gc-32 w-gc-32 shrink-0 rounded-gc-7 text-tx2 hover:bg-elev"
+      panel-class="min-w-gc-238"
+      align="start"
+    >
+      <GcIcon name="moreHorizontal" size="branch" />
+      <template #panel>
+        <button
+          v-for="tab in tabs"
+          :key="tab.id"
+          type="button"
+          role="menuitem"
+          :data-tab-id="tab.id"
+          :aria-current="isTabCurrent(tab.id) ? 'true' : undefined"
+          :title="tabDisplayLabel(tab)"
+          class="block w-full min-w-0 rounded-gc-4 px-gc-8 py-gc-6 text-left text-gc-12 break-words hover:bg-elev focus-visible:outline focus-visible:outline-ac"
+          @click="selectTab(tab.id)"
+        >
+          <span>{{ tabDisplayLabel(tab) }}</span>
+          <span v-if="!tab.available" class="ml-gc-8 text-tx3">{{ WORKSPACE_TAB_COPY.unavailableLabel }}</span>
+        </button>
+      </template>
+    </GcMenuButton>
     <div ref="stripRef" :class="WORKSPACE_TAB_STRIP_CLASSES" @scroll="cancelDrag">
       <template v-for="tab in tabs" :key="tab.id">
         <GcWorkspaceTab

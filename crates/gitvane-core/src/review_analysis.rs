@@ -442,6 +442,8 @@ pub async fn resolve_review_pull_request_id(
         review_decision: None,
         provider_updated_at: Some(request.updated_at.epoch_seconds()),
         facts,
+
+        display: Default::default(),
     };
     let id = store.insert_review_pull_request_if_missing(record).await?;
     Ok(id.as_str().to_string())

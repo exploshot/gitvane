@@ -73,6 +73,26 @@ it('opens the commit card in unfiltered indexed history and focuses it from the 
   expect(button.attributes('aria-expanded')).toBe('false')
 })
 
+it('marks every selected indexed commit as pressed', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
+  const commits = [commitAt(0), commitAt(1), commitAt(2)]
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'multi-selection', seedFilter: null,
+      commits, layout: layoutFor(commits.length), refsBySha: new Map(), selectedSha: commits[0]!.sha,
+      selectionShas: new Set(commits.map(commit => commit.sha)), now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } },
+  })
+  const rows = wrapper.findAll('[data-commit-row]')
+  expect(rows.length).toBeGreaterThan(0)
+  expect(rows.map(row => row.attributes('data-commit-sha'))).toEqual(commits.map(commit => commit.sha))
+  for (const row of rows) expect(row.get(`[${COMMIT_ROW_SELECT_ATTRIBUTE}]`).attributes('aria-pressed')).toBe('true')
+})
+
 it('resolves deep selection ranges from indexed commit positions and keeps missing endpoints unresolved', async () => {
   const firstPosition = 7000
   const lastPosition = 7002

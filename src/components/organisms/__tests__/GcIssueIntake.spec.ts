@@ -3,6 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
+import { SAFE_MARKDOWN_MAX_SOURCE_BYTES } from '@/composables/useSafeMarkdown'
 import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TIME_UNIT_MS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
@@ -1308,6 +1309,23 @@ it('shows provider full description, comment bodies and linked review identities
   expect(detail.text()).toContain(copy.linkedPullRequests)
   expect(detail.text()).toContain('Fix #973 in PR 18')
   expect(detail.text()).not.toContain('Unrelated #973')
+})
+
+it('shows full long provider description and comment bodies safely', async () => {
+  const description = `${'a'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <script>alert(1)</script> Description end`
+  const comment = `${'b'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} <img src=x> Comment end`
+  const detailed = { ...issue, details: { description, comments: [
+    { body: comment, author: 'reviewer', createdAtMillis: Date.now() },
+  ], customFields: null, linkedIssues: null, linkedPullRequests: null } }
+  ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: detailed })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('.issue-row').trigger('click')
+  await flushPromises()
+  const detail = wrapper.get('.issue-detail')
+  expect(detail.text()).toContain(description)
+  expect(detail.text()).toContain(comment)
+  expect(detail.find('script,img').exists()).toBe(false)
 })
 
 it('shows unavailable issue detail without stale content or a toast', async () => {

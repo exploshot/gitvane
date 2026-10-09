@@ -31,7 +31,8 @@ const editor = computed({
 const unsavedDraft = computed(() => {
   const current = state.value
   return current !== null && current.source === 'detected' && current.settings !== null
-    && (current.draftRevision !== current.savedDraftRevision
+    && (current.savingDraft || current.status.kind === 'conflict'
+      || current.draftRevision !== current.savedDraftRevision
       || current.draftText !== JSON.stringify(current.settings.proposal, null, 2))
 })
 const exportText = ref<string | null>(null)
@@ -65,6 +66,7 @@ const sessionId = computed(() => {
 const status = computed(() => {
   const current = state.value
   if (current === null || current.status.kind === 'loading') return ''
+  if (current.status.kind === 'conflict') return copy.configurationChanged
   if (current.status.kind === 'unavailable') return copy.unavailableReason(current.status.reason)
   if (current.status.kind === 'rejected') return copy.rejection(current.status.reason)
   if (current.status.kind === 'none') return copy.noConfiguration
@@ -261,11 +263,13 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="session || state?.staleRevision">{{ copy.sessionRevision }} <code>{{ session?.identity.revision ?? state?.staleRevision }}</code></p>
       <p v-if="stale">{{ copy.stale }}</p>
       <p v-else-if="state?.identity">{{ copy.current }}</p>
-      <p v-if="state?.settings?.localAuthorization">{{ copy.configuration }} <code>{{ state.settings.localAuthorization.proposalSha256 }}</code></p>
-      <p v-if="state?.source">{{ copy.source }} {{ state.source === 'file' ? copy.sourceFile : copy.sourceDetected }}</p>
-      <p v-if="state?.settings">{{ copy.image }} <code>{{ state.settings.proposal.image }}</code></p>
-      <p v-if="state?.settings">{{ copy.toolchain }} <code>{{ state.settings.proposal.toolchain }}</code></p>
-      <p v-if="state?.settings">{{ copy.projectRoot }} <code>{{ state.settings.proposal.projectRoot }}</code></p>
+      <template v-if="state?.status.kind !== 'conflict'">
+        <p v-if="state?.settings?.localAuthorization">{{ copy.configuration }} <code>{{ state.settings.localAuthorization.proposalSha256 }}</code></p>
+        <p v-if="state?.source">{{ copy.source }} {{ state.source === 'file' ? copy.sourceFile : copy.sourceDetected }}</p>
+        <p v-if="state?.settings">{{ copy.image }} <code>{{ state.settings.proposal.image }}</code></p>
+        <p v-if="state?.settings">{{ copy.toolchain }} <code>{{ state.settings.proposal.toolchain }}</code></p>
+        <p v-if="state?.settings">{{ copy.projectRoot }} <code>{{ state.settings.proposal.projectRoot }}</code></p>
+      </template>
       <p v-if="state?.identity">{{ copy.identity }} <code>{{ state.identity.repositoryIdentity }}</code></p>
     </div>
     <div v-if="state?.source === 'detected' && state.settings" class="preview-draft">

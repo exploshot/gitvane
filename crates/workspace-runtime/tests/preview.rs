@@ -87,15 +87,16 @@ fn preview_service_rejects_an_older_draft_that_arrives_after_a_newer_write() {
         proposal,
     };
     let context = shared_types::repository_configuration::ResolutionContext::default();
-    service
+    let saved_digest = service
         .save_proposals(identity.clone(), vec![layer(first.clone())], context.clone(), None)
         .expect("first proposal");
     let prior_digest = first.digest().expect("first digest");
+    assert_eq!(saved_digest, prior_digest);
     let mut newer = first.clone();
     newer.start.args.push("newer".to_owned());
     let mut older = first;
     older.start.args.push("older".to_owned());
-    service
+    let saved_digest = service
         .save_proposals(
             identity.clone(),
             vec![layer(newer.clone())],
@@ -103,10 +104,13 @@ fn preview_service_rejects_an_older_draft_that_arrives_after_a_newer_write() {
             Some(prior_digest.clone()),
         )
         .expect("newer proposal");
+    assert_eq!(saved_digest, newer.digest().expect("newer digest"));
     let stale =
         service.save_proposals(identity.clone(), vec![layer(older)], context, Some(prior_digest));
     assert!(matches!(stale, Err(shared_errors::Error::PreviewDraftStale)));
-    assert_eq!(service.settings(identity).expect("settings").expect("proposal").proposal, newer);
+    let stored = service.settings(identity).expect("settings").expect("proposal");
+    assert_eq!(stored.proposal, newer);
+    assert_eq!(stored.proposal_sha256, saved_digest);
 }
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {

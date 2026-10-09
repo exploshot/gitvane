@@ -31,18 +31,20 @@ const identity: PreviewIdentity = {
 }
 const DIGEST = 'a'.repeat(64)
 const NEXT_DIGEST = 'b'.repeat(64)
+const SAVED_DIGEST = 'c'.repeat(64)
 const settings = { identity, proposal: { image: 'sha256:fixture' }, proposalSha256: DIGEST,
   localAuthorization: { proposalSha256: DIGEST } } as PreviewSettings
 
 const loadingStatus: PreviewStatus = { kind: 'loading' }
 const configuredStatus: PreviewStatus = { kind: 'configured', session: null }
 const activeStatus: PreviewStatus = { kind: 'configured', session: session(1) }
+const conflictStatus: PreviewStatus = { kind: 'conflict' }
 const rejectedStatus: PreviewStatus = { kind: 'rejected', reason: 'invalidConfiguration' }
 const missingRootStatus: PreviewStatus = { kind: 'unavailable', reason: 'projectRoot' }
 const missingSessionStatus: PreviewStatus = { kind: 'unavailable', reason: 'session' }
 const noneStatus: PreviewStatus = { kind: 'none' }
 const transitionStatuses: PreviewStatus[] = [
-  loadingStatus, configuredStatus, activeStatus, rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus,
+  loadingStatus, configuredStatus, activeStatus, conflictStatus, rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus,
 ]
 
 const transitionCases: { event: PreviewStatusEvent; expected: PreviewStatus[] }[] = [
@@ -52,6 +54,8 @@ const transitionCases: { event: PreviewStatusEvent; expected: PreviewStatus[] }[
     expected: Array.from({ length: transitionStatuses.length }, (): PreviewStatus => ({ kind: 'configured', session: null })) },
   { event: { kind: 'read', status: activeStatus },
     expected: Array.from({ length: transitionStatuses.length }, (): PreviewStatus => activeStatus) },
+  { event: { kind: 'read', status: conflictStatus },
+    expected: Array.from({ length: transitionStatuses.length }, (): PreviewStatus => conflictStatus) },
   { event: { kind: 'read', status: { kind: 'rejected', reason: 'invalidConfiguration' } },
     expected: Array.from({ length: transitionStatuses.length }, (): PreviewStatus => ({ kind: 'rejected', reason: 'invalidConfiguration' })) },
   { event: { kind: 'read', status: { kind: 'unavailable', reason: 'projectRoot' } },
@@ -61,28 +65,28 @@ const transitionCases: { event: PreviewStatusEvent; expected: PreviewStatus[] }[
   { event: { kind: 'read', status: { kind: 'none' } },
     expected: Array.from({ length: transitionStatuses.length }, (): PreviewStatus => ({ kind: 'none' })) },
   { event: { kind: 'poll', outcome: { kind: 'session', value: session(1) } },
-    expected: [loadingStatus, { kind: 'configured', session: session(1) }, { kind: 'configured', session: session(1) },
+    expected: [loadingStatus, { kind: 'configured', session: session(1) }, { kind: 'configured', session: session(1) }, conflictStatus,
       rejectedStatus, missingRootStatus, { kind: 'configured', session: session(1) }, noneStatus] },
   { event: { kind: 'poll', outcome: { kind: 'unavailable', reason: 'session' } },
-    expected: [loadingStatus, configuredStatus, missingSessionStatus,
+    expected: [loadingStatus, configuredStatus, missingSessionStatus, conflictStatus,
       rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
   { event: { kind: 'poll', outcome: { kind: 'unavailable', reason: 'projectRoot' } },
-    expected: [loadingStatus, missingRootStatus, missingRootStatus,
+    expected: [loadingStatus, missingRootStatus, missingRootStatus, conflictStatus,
       rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
   { event: { kind: 'poll', outcome: { kind: 'none' } },
-    expected: [loadingStatus, configuredStatus, missingSessionStatus,
+    expected: [loadingStatus, configuredStatus, missingSessionStatus, conflictStatus,
       rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
   { event: { kind: 'poll', outcome: { kind: 'failed' } },
-    expected: [loadingStatus, missingSessionStatus, missingSessionStatus,
+    expected: [loadingStatus, missingSessionStatus, missingSessionStatus, conflictStatus,
       rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
   { event: { kind: 'action', outcome: { kind: 'session', value: session(1) } },
-    expected: [loadingStatus, { kind: 'configured', session: session(1) }, { kind: 'configured', session: session(1) },
+    expected: [loadingStatus, { kind: 'configured', session: session(1) }, { kind: 'configured', session: session(1) }, conflictStatus,
       rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
   { event: { kind: 'action', outcome: { kind: 'rejected', reason: 'exportExists' } },
-    expected: [loadingStatus, { kind: 'rejected', reason: 'exportExists' }, { kind: 'rejected', reason: 'exportExists' },
+    expected: [loadingStatus, { kind: 'rejected', reason: 'exportExists' }, { kind: 'rejected', reason: 'exportExists' }, conflictStatus,
       rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
   { event: { kind: 'action', outcome: { kind: 'unavailable', reason: 'configuration' } },
-    expected: [loadingStatus, { kind: 'unavailable', reason: 'configuration' }, { kind: 'unavailable', reason: 'configuration' },
+    expected: [loadingStatus, { kind: 'unavailable', reason: 'configuration' }, { kind: 'unavailable', reason: 'configuration' }, conflictStatus,
       rejectedStatus, missingRootStatus, missingSessionStatus, noneStatus] },
 ]
 
@@ -119,7 +123,7 @@ beforeEach(() => {
   api.resolvePreviewIdentity.mockResolvedValue({ kind: 'identity', value: identity })
   api.getPreviewConfiguration.mockResolvedValue({ kind: 'settings', value: settings })
   api.readPreviewConfigurationSource.mockResolvedValue({ kind: 'draft', value: { source: 'detected', context: { branchName: null, worktreeIdentity: null }, layers: [], proposal: settings.proposal } })
-  api.savePreviewProposal.mockResolvedValue(undefined)
+  api.savePreviewProposal.mockResolvedValue(DIGEST)
   api.approvePreviewConfiguration.mockResolvedValue(undefined)
   api.exportPreviewConfiguration.mockResolvedValue('schema_version: 1\n')
   api.writePreviewConfiguration.mockResolvedValue({ kind: 'exported' })
@@ -140,6 +144,70 @@ describe('preview store', () => {
     expect(api.startPreview).not.toHaveBeenCalled()
     expect(store.records[TAB]?.source).toBe('detected')
     expect(store.records[TAB]?.status.kind).toBe('configured')
+  })
+
+  it('keeps a detected proposal when another writer changes configuration before the initial read', async () => {
+    const proposal = { ...settings.proposal, projectRoot: 'web' }
+    const intervening = { ...settings.proposal, projectRoot: 'app' }
+    api.readPreviewConfigurationSource.mockResolvedValueOnce({ kind: 'draft', value: {
+      source: 'detected', context: { branchName: null, worktreeIdentity: null },
+      layers: [{ scope: { kind: 'repository' }, proposal }], proposal,
+    } })
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'unavailable', value: 'configuration' })
+    api.savePreviewProposal.mockResolvedValueOnce(SAVED_DIGEST)
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, proposal: intervening, proposalSha256: NEXT_DIGEST, localAuthorization: null,
+    } })
+
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+
+    expect(store.records[TAB]?.draftText).toBe(JSON.stringify(proposal, null, 2))
+    expect(store.records[TAB]?.settings?.proposal).toEqual(intervening)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'conflict' })
+    await store.approve(TAB)
+    expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
+  })
+
+  it('keeps the initial proposal when the post-save read belongs to another review', async () => {
+    const proposal = { ...settings.proposal, projectRoot: 'web' }
+    api.readPreviewConfigurationSource.mockResolvedValueOnce({ kind: 'draft', value: {
+      source: 'detected', context: { branchName: null, worktreeIdentity: null },
+      layers: [{ scope: { kind: 'repository' }, proposal }], proposal,
+    } })
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'unavailable', value: 'configuration' })
+    api.savePreviewProposal.mockResolvedValueOnce(SAVED_DIGEST)
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, identity: { ...identity, revision: NEXT_REVISION }, proposal,
+      proposalSha256: SAVED_DIGEST, localAuthorization: null,
+    } })
+
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+
+    expect(store.records[TAB]?.draftText).toBe(JSON.stringify(proposal, null, 2))
+    expect(store.records[TAB]?.status).toEqual({ kind: 'conflict' })
+    await store.approve(TAB)
+    expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
+  })
+
+  it('rejects a post-save read for a different review even when the digest matches', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const proposal = { ...settings.proposal, projectRoot: 'web' }
+    store.editDraft(TAB, JSON.stringify(proposal))
+    api.savePreviewProposal.mockResolvedValueOnce(SAVED_DIGEST)
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, identity: { ...identity, revision: NEXT_REVISION }, proposal,
+      proposalSha256: SAVED_DIGEST, localAuthorization: null,
+    } })
+
+    await store.saveDetectedDraft(TAB)
+
+    expect(store.records[TAB]?.status).toEqual({ kind: 'conflict' })
+    expect(store.records[TAB]?.draftText).toBe(JSON.stringify(proposal))
+    await store.approve(TAB)
+    expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
   })
 
   it('shows a malformed checked-in file as a rejection', async () => {
@@ -227,13 +295,60 @@ describe('preview store', () => {
     expect(api.approvePreviewConfiguration).toHaveBeenCalledWith(identity)
   })
 
+  it('keeps the editor draft and blocks approval when another writer saves before the post-save read', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const proposal = { ...settings.proposal, projectRoot: 'web' }
+    const intervening = { ...settings.proposal, projectRoot: 'app' }
+    store.editDraft(TAB, JSON.stringify(proposal))
+    api.savePreviewProposal.mockResolvedValueOnce(SAVED_DIGEST)
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, proposal: intervening, proposalSha256: NEXT_DIGEST, localAuthorization: null,
+    } })
+
+    await store.saveDetectedDraft(TAB)
+
+    expect(store.records[TAB]?.draftText).toBe(JSON.stringify(proposal))
+    expect(store.records[TAB]?.settings?.proposal).toEqual(intervening)
+    expect(store.records[TAB]?.draftRevision).toBeGreaterThan(store.records[TAB]!.savedDraftRevision)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'conflict' })
+    await store.approve(TAB)
+    expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
+
+    api.savePreviewProposal.mockResolvedValueOnce(SAVED_DIGEST)
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, proposal, proposalSha256: SAVED_DIGEST, localAuthorization: null,
+    } })
+    await store.saveDetectedDraft(TAB)
+    expect(api.savePreviewProposal).toHaveBeenLastCalledWith(identity,
+      [{ scope: { kind: 'repository' }, proposal }],
+      { branchName: null, worktreeIdentity: null }, NEXT_DIGEST)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: null })
+    expect(store.records[TAB]?.draftRevision).toBe(store.records[TAB]?.savedDraftRevision)
+  })
+
+  it('blocks approval while a save of unchanged draft text is pending', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const pendingSave = deferred<string>()
+    api.savePreviewProposal.mockReturnValueOnce(pendingSave.promise)
+    const saving = store.saveDetectedDraft(TAB)
+
+    await store.approve(TAB)
+    expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
+
+    pendingSave.resolve(DIGEST)
+    await saving
+    expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: null })
+  })
+
   it('preserves an edit made while a detected draft save is pending and blocks approval until saved', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
     const savedProposal = { ...settings.proposal, projectRoot: 'web' }
     const newerProposal = { ...settings.proposal, projectRoot: 'app' }
     store.editDraft(TAB, JSON.stringify(savedProposal))
-    const pendingSave = deferred<undefined>()
+    const pendingSave = deferred<string>()
     api.savePreviewProposal.mockReturnValueOnce(pendingSave.promise)
     api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
       ...settings, proposal: savedProposal, localAuthorization: null,
@@ -244,7 +359,7 @@ describe('preview store', () => {
       [{ scope: { kind: 'repository' }, proposal: savedProposal }],
       { branchName: null, worktreeIdentity: null }, DIGEST)
     store.editDraft(TAB, JSON.stringify(newerProposal))
-    pendingSave.resolve(undefined)
+    pendingSave.resolve(DIGEST)
     await saving
 
     expect(store.records[TAB]?.draftText).toBe(JSON.stringify(newerProposal))
@@ -322,7 +437,7 @@ describe('preview store', () => {
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
     const oldProposal = { ...settings.proposal, projectRoot: 'web' }
     const newProposal = { ...settings.proposal, projectRoot: 'app' }
-    const oldWrite = deferred<undefined>()
+    const oldWrite = deferred<string>()
     const initialReads = api.getPreviewConfiguration.mock.calls.length
     api.savePreviewProposal.mockReturnValueOnce(oldWrite.promise)
     api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
@@ -333,7 +448,7 @@ describe('preview store', () => {
     const oldSave = store.saveDetectedDraft(TAB)
     store.editDraft(TAB, JSON.stringify(newProposal))
     await store.saveDetectedDraft(TAB)
-    oldWrite.resolve(undefined)
+    oldWrite.resolve(DIGEST)
     await oldSave
 
     expect(api.getPreviewConfiguration).toHaveBeenCalledTimes(initialReads + 1)
@@ -348,7 +463,7 @@ describe('preview store', () => {
     const proposal = { ...settings.proposal, projectRoot: 'web' }
     const draftText = JSON.stringify(proposal, null, 2)
     store.editDraft(TAB, draftText)
-    const pendingSave = deferred<undefined>()
+    const pendingSave = deferred<string>()
     api.savePreviewProposal.mockReturnValueOnce(pendingSave.promise)
     api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
       ...settings, proposal, localAuthorization: null,
@@ -357,7 +472,7 @@ describe('preview store', () => {
     const saving = store.saveDetectedDraft(TAB)
     store.editDraft(TAB, JSON.stringify({ ...settings.proposal, projectRoot: 'app' }))
     store.editDraft(TAB, draftText)
-    pendingSave.resolve(undefined)
+    pendingSave.resolve(DIGEST)
     await saving
 
     expect(store.records[TAB]?.draftText).toBe(draftText)

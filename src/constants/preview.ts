@@ -35,6 +35,7 @@ export const PREVIEW_COPY = {
   draft: 'Edit detected proposal JSON',
   saveDraft: 'Save draft',
   unsavedDraft: 'Save the edited draft before approving or starting it.',
+  configurationChanged: 'Preview configuration changed in another window. Review and save this draft again.',
   exportDraft: 'Export .gitvane/preview.yaml',
   exportName: '.gitvane/preview.yaml',
   exported: 'Exported to .gitvane/preview.yaml in this worktree.',

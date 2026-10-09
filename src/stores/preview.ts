@@ -28,6 +28,7 @@ export interface PreviewState {
 export type PreviewStatus =
   | { kind: 'loading' }
   | { kind: 'configured'; session: PreviewSession | null }
+  | { kind: 'conflict' }
   | { kind: 'rejected'; reason: PreviewRejection }
   | { kind: 'unavailable'; reason: PreviewUnavailable }
   | { kind: 'none' }
@@ -40,6 +41,7 @@ export type PreviewStatusEvent =
 const PREVIEW_STATUS_PRECEDENCE = {
   loading: { read: 'replace', poll: 'keep', action: 'keep' },
   configured: { read: 'replace', poll: 'apply', action: 'apply' },
+  conflict: { read: 'replace', poll: 'keep', action: 'keep' },
   rejected: { read: 'replace', poll: 'keep', action: 'keep' },
   unavailable: { read: 'replace', poll: 'recoverSession', action: 'keep' },
   none: { read: 'replace', poll: 'keep', action: 'keep' },
@@ -88,7 +90,8 @@ function identityMatches(left: PreviewIdentity, right: PreviewIdentity): boolean
 
 function unsavedDraft(state: PreviewState): boolean {
   return state.source === 'detected' && state.settings !== null
-    && (state.draftRevision !== state.savedDraftRevision
+    && (state.savingDraft || state.status.kind === 'conflict'
+      || state.draftRevision !== state.savedDraftRevision
       || state.draftText !== JSON.stringify(state.settings.proposal, null, 2))
 }
 
@@ -142,13 +145,18 @@ export const usePreviewStore = defineStore('preview', () => {
         return
       }
       if (source.value.source === 'file' || configuration.kind === 'unavailable') {
-        await savePreviewProposal(resolved.value, source.value.layers, source.value.context,
+        const savedDigest = await savePreviewProposal(resolved.value, source.value.layers, source.value.context,
           configuration.kind === 'settings' ? configuration.value.proposalSha256 : null)
         if (!current(tabId, state)) return
         const saved = await getPreviewConfiguration(resolved.value)
         if (!current(tabId, state)) return
         if (saved.kind === 'unavailable') { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: saved.value } }); return }
         state.settings = saved.value
+        if (saved.value.proposalSha256 !== savedDigest || !identityMatches(saved.value.identity, resolved.value)) {
+          if (state.source === 'detected') state.draftText = JSON.stringify(source.value.proposal, null, 2)
+          state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'conflict' } })
+          return
+        }
       } else {
         state.settings = configuration.value
       }
@@ -187,12 +195,17 @@ export const usePreviewStore = defineStore('preview', () => {
       const proposal = JSON.parse(state.draftText) as PreviewProposal
       const draftRevision = state.draftRevision
       const layers: PreviewProposalLayer[] = [{ scope: { kind: 'repository' }, proposal }]
-      await savePreviewProposal(state.identity, layers, state.context, state.settings?.proposalSha256 ?? null)
+      const savedDigest = await savePreviewProposal(state.identity, layers, state.context, state.settings?.proposalSha256 ?? null)
       if (!latestSave(tabId, state, sequence)) return
       const result = await getPreviewConfiguration(state.identity)
       if (!latestSave(tabId, state, sequence)) return
       if (result.kind === 'unavailable') { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: result.value } }); return }
       state.settings = result.value
+      if (result.value.proposalSha256 !== savedDigest || !identityMatches(result.value.identity, state.identity)) {
+        state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'conflict' } })
+        state.error = null
+        return
+      }
       if (state.draftRevision === draftRevision) {
         state.draftText = JSON.stringify(result.value.proposal, null, 2)
         state.savedDraftRevision = draftRevision

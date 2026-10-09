@@ -413,7 +413,7 @@ pub async fn save_preview_proposal(
     context: ResolutionContext,
     expected_prior_digest: Option<String>,
     service: State<'_, Arc<PreviewService>>,
-) -> Result<(), IpcError> {
+) -> Result<String, IpcError> {
     service.save_proposals(identity, layers, context, expected_prior_digest).map_err(IpcError::from)
 }
 

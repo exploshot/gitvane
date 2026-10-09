@@ -73,6 +73,20 @@ describe('GcPreviewPanel', () => {
     expect(preview.saveDetectedDraft).toHaveBeenCalledWith(props.tabId)
   })
 
+  it('shows a configuration conflict and keeps approval disabled while the local draft is editable', () => {
+    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'toolchain', projectRoot: 'web' }
+    preview.records.review = { status: { kind: 'conflict' }, source: 'detected',
+      draftText: JSON.stringify(proposal, null, 2), draftRevision: 1, savedDraftRevision: 1,
+      settings: { localAuthorization: null, proposal: { ...proposal, projectRoot: 'app' } }, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.configurationChanged)
+    expect(wrapper.find('[data-ui="preview.draft"]').exists()).toBe(true)
+    expect(wrapper.find('.preview-meta').text()).not.toContain('app')
+    expect(wrapper.find('[data-ui="preview.approve"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="preview.start"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="preview.export-draft"]').attributes('disabled')).toBeDefined()
+  })
+
   it('shows a detected draft editor and approval as separate actions', async () => {
     const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' }
     preview.records.review = { status: { kind: 'configured', session: null }, source: 'detected',
@@ -99,6 +113,8 @@ describe('GcPreviewPanel', () => {
     const wrapper = mount(GcPreviewPanel, { props })
     const save = wrapper.get('[data-ui="preview.save-draft"]')
     expect(save.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="preview.approve"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="preview.export-draft"]').attributes('disabled')).toBeDefined()
   })
 
   it('keeps approval and execution disabled while detected edits are unsaved', () => {

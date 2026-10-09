@@ -421,12 +421,14 @@ impl PreviewService {
         layers: Vec<PreviewProposalLayer>,
         context: ResolutionContext,
         expected_prior_digest: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<String> {
         identity.validate().map_err(|_| invalid())?;
         let proposal = resolve_preview_proposal(&layers, &context)
             .map_err(|_| invalid())?
             .ok_or_else(invalid)?;
-        self.store.put_preview_layers(identity, layers, proposal, expected_prior_digest)
+        let digest = proposal.digest().map_err(|_| invalid())?;
+        self.store.put_preview_layers(identity, layers, proposal, expected_prior_digest)?;
+        Ok(digest)
     }
 
     pub fn configuration_source(

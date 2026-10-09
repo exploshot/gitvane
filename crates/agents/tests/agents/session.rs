@@ -1982,6 +1982,7 @@ impl SessionRecords for FakeRecords {
 struct FakeGateway {
     log: Log,
     request_failure: bool,
+    expected_account: Option<shared_types::account_registry::AccountId>,
 }
 
 struct PendingGateway {
@@ -2024,8 +2025,9 @@ impl SessionGateway for FakeGateway {
         _session: &MicroVmSessionId,
         _nonce: &[u8],
         _revision: u64,
-        _account_id: Option<&shared_types::account_registry::AccountId>,
+        account_id: Option<&shared_types::account_registry::AccountId>,
     ) -> Result<Vec<u8>> {
+        assert_eq!(account_id, self.expected_account.as_ref());
         self.log.lock().expect("log").push("issue");
         Ok(b"fake capability".to_vec())
     }
@@ -2743,8 +2745,11 @@ impl Fixture {
             worktree_path: worktree.canonical_path.clone(),
             resume_record: Arc::clone(&resume_record),
         });
-        let gateway_service: Arc<dyn SessionGateway> =
-            Arc::new(FakeGateway { log: Arc::clone(&log), request_failure: false });
+        let gateway_service: Arc<dyn SessionGateway> = Arc::new(FakeGateway {
+            log: Arc::clone(&log),
+            request_failure: false,
+            expected_account: None,
+        });
         let transport_service: Arc<dyn GuestTransport> = Arc::new(FakeTransport {
             log: Arc::clone(&log),
             failure,
@@ -2865,6 +2870,32 @@ async fn preflight_order_and_refusal_population() {
         &["artifact", "host", "sandbox", "preparing", "booting", "launch", "handshake", "issue"]
     );
     assert_eq!(log[8], "ready");
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn selected_account_reaches_session_gateway_issue() {
+    const ACCOUNT_ID: &str = "11111111-1111-1111-1111-111111111111";
+
+    let fixture = Fixture::new(None);
+    let account = shared_types::account_registry::AccountId::try_from(ACCOUNT_ID.to_owned())
+        .expect("account id");
+    let gateway = Arc::new(FakeGateway {
+        log: Arc::clone(&fixture.log),
+        request_failure: false,
+        expected_account: Some(account.clone()),
+    });
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        gateway,
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec.with_egress_account_id(Some(account)), services)
+            .await
+            .expect("selected session");
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
@@ -4339,7 +4370,11 @@ async fn long_non_sse_gateway_response_completes_without_stopping_session() {
     );
     let started = Arc::new(Notify::new());
     fixture.gateway_service = Arc::new(SlowCompleteGateway {
-        inner: FakeGateway { log: Arc::clone(&fixture.log), request_failure: false },
+        inner: FakeGateway {
+            log: Arc::clone(&fixture.log),
+            request_failure: false,
+            expected_account: None,
+        },
         started: Arc::clone(&started),
     });
     fixture.services = SessionServices::new(
@@ -4390,8 +4425,11 @@ async fn unavailable_gateway_replies_without_stopping_session() {
         Vec::new(),
         vec![egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS)],
     );
-    fixture.gateway_service =
-        Arc::new(FakeGateway { log: Arc::clone(&fixture.log), request_failure: true });
+    fixture.gateway_service = Arc::new(FakeGateway {
+        log: Arc::clone(&fixture.log),
+        request_failure: true,
+        expected_account: None,
+    });
     fixture.services = SessionServices::new(
         Arc::clone(&fixture.backend_service),
         Arc::clone(&fixture.record_service),
@@ -6169,4 +6207,321 @@ async fn live_guest_large_stdout_survives_delayed_reader_in_order() {
     let expected: Vec<u8> =
         (0..LIVE_STDOUT_BYTES).map(|index| LIVE_STDOUT_SEED.wrapping_add(index as u8)).collect();
     assert_eq!(result.stdout, expected);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn live_guest_egress_selected_model_package_and_denials_reach_run_stream() {
+    const PROBE_RUNTIME: Duration = Duration::from_secs(90);
+    const PROBE_OUTPUT_UPDATES: usize = 16;
+    const EXPECTED_DECISIONS: usize = 4;
+    const MODEL_HOST: &str = "api.anthropic.com";
+    const PACKAGE_HOST: &str = "registry.npmjs.org";
+    const EXTERNAL_HOST: &str = "unlisted.example.org";
+    const LAN_HOST: &str = LIVE_PRIVATE_EGRESS_HOST;
+    const MODEL_ACCOUNT: &str = "11111111-1111-1111-1111-111111111111";
+    const GUEST_PROBE: &str = r#"import json, socket, subprocess
+targets = [("model", "11111111-1111-1111-1111-111111111111", "https://api.anthropic.com/v1/messages"), ("package", "", "https://registry.npmjs.org/gitvane"), ("external", "", "https://unlisted.example.org/"), ("lan", "", "https://pypi.org/")]
+results = {}
+for label, account, url in targets:
+    result = subprocess.run(["/bin/gitvane-egress", account, "GET", url], capture_output=True, timeout=30)
+    results[label] = result.returncode
+for label, address in [("direct_external", "8.8.8.8"), ("direct_lan", "192.168.1.1")]:
+    try:
+        with socket.create_connection((address, 443), timeout=1):
+            results[label] = "connected"
+    except OSError:
+        results[label] = "refused"
+print(json.dumps(results, sort_keys=True), flush=True)
+"#;
+
+    let fixture = Fixture::new(None);
+    let architecture = if cfg!(target_arch = "aarch64") {
+        GuestArchitecture::Aarch64
+    } else {
+        GuestArchitecture::X86_64
+    };
+    let artifacts = live_egress_artifacts(fixture._root.path());
+    let description = SessionDescription::new(
+        AgentRunId::from_bytes(RUN_BYTES),
+        IsolationClass::MicroVm,
+        architecture,
+        std::env::var("NGG_MICROVM_BENCH_MANIFEST_SHA256").expect("manifest digest"),
+    )
+    .expect("description");
+    let account = shared_types::account_registry::AccountId::try_from(MODEL_ACCOUNT.to_owned())
+        .expect("selected account");
+    let spec = SessionSpec::new(
+        description,
+        RepositoryLeaseFence::new(FENCE).expect("fence"),
+        fixture.worktree.clone(),
+        fixture._root.path().join("checkout"),
+        artifacts,
+        SessionCapacity::new(
+            fixture.scratch_root.clone(),
+            ResourceLimits::new(
+                VCPUS,
+                MEMORY_BYTES,
+                512 * 1024 * 1024,
+                OUTPUT_BYTES,
+                PROBE_RUNTIME,
+            )
+            .expect("limits"),
+        ),
+        REVISION,
+    )
+    .expect("spec")
+    .with_egress_account_id(Some(account.clone()));
+    let sql = Arc::new(store::open_app_sql_store(fixture._root.path()).expect("sql store"));
+    let (_, revision) = sql.load_configured_account_registry_revision().expect("registry");
+    sql.mutate_configured_account_registry(
+        revision,
+        store::AccountRegistryMutation::Add(shared_types::account_registry::AccountProfile {
+            id: account.clone(),
+            tool: shared_types::account_registry::AccountToolKind::ClaudeCode,
+            label: "selected model".to_owned(),
+            credential:
+                shared_types::account_registry::AccountCredentialReference::SubscriptionProfile,
+            enabled: true,
+            concurrency_cap: 1,
+            created_at_unix_seconds: 1,
+            updated_at_unix_seconds: 1,
+        }),
+    )
+    .expect("stored account");
+    assert_eq!(
+        sql.load_configured_account_registry().expect("loaded registry").accounts().len(),
+        1
+    );
+    let transport = Arc::new(LiveEgressProbeTransport::new());
+    let services = SessionServices::new(
+        Arc::new(NativeSessionBackend),
+        Arc::new(agents::microvm::session::SqlSessionRecords::new(Arc::clone(&sql))),
+        Arc::new(
+            gitvane_core::agent_run_egress::ProviderSessionGateway::configured_with_components(
+                sql,
+                Arc::new(LiveEgressResolver),
+                Arc::new(LiveEgressHttpTransport),
+            ),
+        ),
+        transport.clone(),
+        Arc::new(agents::microvm::session::SystemSessionClock),
+    );
+    let (session, events) = MicroVmSession::start(spec, services).await.expect("native session");
+    let mut task_stream = transport.take_task_stream();
+    let task = GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(
+            WorkerProcessProfile::new(
+                PathBuf::from("/bin/python3"),
+                vec!["-c".into(), GUEST_PROBE.into()],
+                Vec::new(),
+            )
+            .expect("probe profile"),
+        ),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: PROBE_RUNTIME,
+            termination_grace: STOP_GRACE,
+            drain_deadline: PROBE_RUNTIME,
+            output_updates: PROBE_OUTPUT_UPDATES,
+        },
+    })
+    .expect("probe task");
+    write_request(&mut task_stream, &task).expect("send task");
+    let mut protocol =
+        GuestTaskProtocol::with_output_updates(PROBE_OUTPUT_UPDATES).expect("task protocol");
+    protocol.acknowledge(&mut task_stream).expect("guest acknowledgement");
+    let mut output = Vec::new();
+    loop {
+        let (event, residue) = protocol
+            .next(&mut task_stream, Instant::now() + PROBE_RUNTIME)
+            .expect("guest task event");
+        assert!(!residue);
+        match event {
+            SessionEvent::Stdout { bytes, .. } => output.extend_from_slice(bytes.as_slice()),
+            SessionEvent::Exited { outcome: GuestExit::Code { code: 0 }, .. } => break,
+            SessionEvent::Exited { outcome, .. } => panic!("guest probe failed: {outcome:?}"),
+            _ => {}
+        }
+    }
+    let result: serde_json::Value = serde_json::from_slice(&output).expect("guest probe output");
+    assert_eq!(result["model"], 0);
+    assert_eq!(result["package"], 0);
+    assert_eq!(result["external"], 1);
+    assert_eq!(result["lan"], 1);
+    assert_eq!(result["direct_external"], "refused");
+    assert_eq!(result["direct_lan"], "refused");
+    let handle = session.into_run_handle(events, RunAttempt::new(1)).expect("run handle");
+    let mut run_events = handle.take_micro_vm_events().expect("run events");
+    drop(task_stream);
+    handle.stop_micro_vm().await.expect("native stop");
+    let mut decisions = Vec::new();
+    loop {
+        let event = tokio::time::timeout(PROBE_RUNTIME, run_events.recv())
+            .await
+            .expect("event deadline")
+            .expect("run event");
+        if matches!(event, SessionEvent::Exited { .. }) {
+            break;
+        }
+        if matches!(event, SessionEvent::EgressAllowed { .. } | SessionEvent::EgressDenied { .. }) {
+            decisions.push(event);
+        }
+    }
+    assert_eq!(decisions.len(), EXPECTED_DECISIONS);
+    assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressAllowed { host, .. } if host.as_str() == MODEL_HOST)));
+    assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressAllowed { host, .. } if host.as_str() == PACKAGE_HOST)));
+    assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressDenied { host, reason: EgressDenyReason::HostNotAllowed, .. } if host.as_str() == EXTERNAL_HOST)));
+    assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressDenied { host, reason: EgressDenyReason::AddressForbidden, .. } if host.as_str() == LAN_HOST)));
+}
+
+fn live_egress_artifacts(root: &Path) -> SessionArtifacts {
+    fn required(name: &str) -> String {
+        std::env::var(name).expect("required live guest egress artifact")
+    }
+
+    fn digest(name: &str) -> [u8; DIGEST_BYTES] {
+        let value = required(name);
+        assert_eq!(value.len(), DIGEST_BYTES * 2);
+        std::array::from_fn(|index| {
+            u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).expect("artifact digest")
+        })
+    }
+
+    let sidecar = if cfg!(target_os = "linux") {
+        Some((
+            PathBuf::from(required("NGG_MICROVM_BENCH_SIDECAR_DIR")),
+            required("NGG_MICROVM_BENCH_SIDECAR_SHA256"),
+        ))
+    } else {
+        None
+    };
+    let runtime = root.join("native-egress-runtime");
+    fs::create_dir(&runtime).expect("runtime directory");
+    SessionArtifacts::new(
+        PathBuf::from(required("NGG_MICROVM_BENCH_MANIFEST")),
+        PathBuf::from(required("NGG_MICROVM_BENCH_KERNEL")),
+        digest("NGG_MICROVM_BENCH_KERNEL_SHA256"),
+        PathBuf::from(required("NGG_MICROVM_BENCH_ROOTFS")),
+        digest("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
+        sidecar,
+        runtime,
+    )
+    .expect("live artifacts")
+}
+
+struct LiveEgressResolver;
+
+const LIVE_PRIVATE_EGRESS_HOST: &str = "pypi.org";
+const LIVE_PRIVATE_EGRESS_ADDRESS: &str = "192.168.1.1";
+const LIVE_PUBLIC_EGRESS_ADDRESS: &str = "8.8.8.8";
+
+impl providers::egress::Resolver for LiveEgressResolver {
+    fn resolve(&self, host: &str) -> Result<Vec<std::net::IpAddr>> {
+        let address = if host == LIVE_PRIVATE_EGRESS_HOST {
+            LIVE_PRIVATE_EGRESS_ADDRESS
+        } else {
+            LIVE_PUBLIC_EGRESS_ADDRESS
+        };
+        Ok(vec![address.parse().expect("probe address")])
+    }
+}
+
+struct LiveEgressHttpTransport;
+
+impl providers::egress::HttpTransport for LiveEgressHttpTransport {
+    fn exchange<'a>(
+        &'a self,
+        _destination: &'a providers::egress::PinnedDestination,
+        _request: &'a providers::egress::EgressRequest,
+        _body: &'a [u8],
+        _authorization: Option<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
+    ) -> providers::egress::HttpFuture<'a> {
+        Box::pin(async {
+            Ok(providers::egress::HttpResponse {
+                status: 200,
+                location: None,
+                body: providers::egress::EgressBody::Complete(b"ok".to_vec()),
+            })
+        })
+    }
+}
+
+struct LiveEgressProbeTransport {
+    inner: agents::microvm::session::NativeGuestTransport,
+    task: Mutex<Option<Box<dyn VmStream>>>,
+}
+
+impl LiveEgressProbeTransport {
+    fn new() -> Self {
+        Self {
+            inner: agents::microvm::session::NativeGuestTransport::new(),
+            task: Mutex::new(None),
+        }
+    }
+
+    fn take_task_stream(&self) -> Box<dyn VmStream> {
+        self.task.lock().expect("task stream lock").take().expect("native task stream")
+    }
+}
+
+impl GuestTransport for LiveEgressProbeTransport {
+    fn handshake(
+        &self,
+        backend: &BackendHandle,
+        description: &SessionDescription,
+        nonce: &[u8; HOST_NONCE_BYTES],
+    ) -> Result<GuestHandshake> {
+        self.inner.handshake(backend, description, nonce)
+    }
+
+    fn send(&self, frame: GuestFrame) -> Result<()> {
+        self.inner.send(frame)
+    }
+
+    fn exchange(&self, frame: GuestFrame) -> Result<GuestFrame> {
+        self.inner.exchange(frame)
+    }
+
+    fn exchange_bounded(&self, frame: GuestFrame, timeout: Duration) -> Result<GuestFrame> {
+        self.inner.exchange_bounded(frame, timeout)
+    }
+
+    fn abort_exchange(&self) -> Result<()> {
+        self.inner.abort_exchange()
+    }
+
+    fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>> {
+        self.inner.next()
+    }
+
+    fn close_stdin(&self, sequence: u64) -> Result<()> {
+        self.inner.close_stdin(sequence)
+    }
+
+    fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
+        self.inner.open_mcp(backend)
+    }
+
+    fn start_egress(
+        &self,
+        backend: &BackendHandle,
+        session: &MicroVmSessionId,
+        nonce: [u8; HOST_NONCE_BYTES],
+        capability: &[u8],
+    ) -> Result<()> {
+        self.inner.start_egress(backend, session, nonce, capability)?;
+        let started = Instant::now();
+        let stream = loop {
+            match backend.connect_vsock(agents::microvm::backend::RELAY_PORT) {
+                Ok(stream) => break stream,
+                Err(_error) if started.elapsed() < Duration::from_secs(10) => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        *self.task.lock().expect("task stream lock") = Some(stream);
+        Ok(())
+    }
 }

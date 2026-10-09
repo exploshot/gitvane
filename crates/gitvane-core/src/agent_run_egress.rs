@@ -49,7 +49,24 @@ impl ProviderSessionGateway {
     }
 
     pub fn configured(store: Arc<store::SqlStore>) -> Self {
-        let mut gateway = Self::new();
+        Self::configured_with_components(
+            store,
+            Arc::new(SystemResolver),
+            Arc::new(PinnedHttpsTransport),
+        )
+    }
+
+    pub fn configured_with_components(
+        store: Arc<store::SqlStore>,
+        resolver: Arc<dyn Resolver + Send + Sync>,
+        transport: Arc<dyn HttpTransport>,
+    ) -> Self {
+        let mut gateway = Self::with_components(
+            EgressPolicy::new(Vec::new()),
+            Arc::new(NoCredentials),
+            resolver,
+            transport,
+        );
         gateway.profile_store = Some(store);
         gateway
     }

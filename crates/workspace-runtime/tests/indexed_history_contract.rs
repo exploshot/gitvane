@@ -81,6 +81,37 @@ fn owner_gap_read_accepts_typed_repository_loss_with_valid_reason() {
 }
 
 #[test]
+fn non_indexed_remote_reads_preserve_their_typed_results() {
+    let cases = [
+        (
+            ReadOperation::BranchHygiene {
+                base_ref: "HEAD".to_owned(),
+                stale_after_days: workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+            },
+            ReadResult::BranchHygiene(shared_types::BranchHygieneReport {
+                base_ref: "HEAD".to_owned(),
+                base_ref_name: "refs/heads/main".to_owned(),
+                base_tip_oid: "tip".to_owned(),
+                entries: Vec::new(),
+                health: None,
+            }),
+        ),
+        (
+            ReadOperation::ConfiguredFetchRefspecs { remote_name: "origin".to_owned() },
+            ReadResult::ConfiguredFetchRefspecs(Vec::new()),
+        ),
+        (ReadOperation::ConfiguredPullPolicy {}, ReadResult::ConfiguredPullPolicy(None)),
+    ];
+    let population = cases.iter().filter(|(request, response)| response.matches(request)).count();
+    assert!(population > 0);
+    assert_eq!(population, cases.len());
+    for (request, response) in cases {
+        assert!(response.validate_indexed_history(&request).is_ok());
+        assert!(ReadResult::Tags(Vec::new()).validate_indexed_history(&request).is_err());
+    }
+}
+
+#[test]
 fn hotspot_read_rejects_mismatched_window_and_duplicate_paths() {
     let request = ReadOperation::FileHotspots { snapshot: "snapshot".to_owned(), since: 1 };
     let file = FileHotspot {
@@ -92,7 +123,7 @@ fn hotspot_read_rejects_mismatched_window_and_duplicate_paths() {
         hotspot: true,
     };
     let files = vec![file.clone()];
-    assert!(files.len() >= 1);
+    assert!(!files.is_empty());
     let valid = ReadResult::FileHotspots(FileHotspots::Available { since: 1, files });
     assert!(valid.validate_indexed_history(&request).is_ok());
     let mismatch =

@@ -1285,8 +1285,7 @@ pub fn analyze_pull_request_with_rules_and_publication(
     analyze_pull_request_with_rules_and_hotspots(
         repo_path,
         inventory,
-        rule_table,
-        table_source,
+        ReviewOrderRuleInput { table: rule_table, source: table_source },
         &ReviewHotspotInput::Available(BTreeMap::new()),
         ReviewAnalysisCallbacks { progress, begin, publish },
     )
@@ -1304,11 +1303,16 @@ pub struct ReviewAnalysisCallbacks<'a> {
     pub publish: &'a mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ReviewOrderRuleInput<'a> {
+    pub table: &'a ReviewOrderRuleTable,
+    pub source: &'a ReviewOrderRuleSource,
+}
+
 pub fn analyze_pull_request_with_rules_and_hotspots(
     repo_path: &str,
     inventory: &ReviewAnalysisInventory,
-    rule_table: &ReviewOrderRuleTable,
-    table_source: &ReviewOrderRuleSource,
+    rules: ReviewOrderRuleInput<'_>,
     hotspots: &ReviewHotspotInput,
     callbacks: ReviewAnalysisCallbacks<'_>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
@@ -1320,7 +1324,7 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
     };
     let setup_phase = PhaseTimer::start();
     validate_inventory_fence(inventory)?;
-    let rule_table = rule_table.validated(table_source)?;
+    let rule_table = rules.table.validated(rules.source)?;
     let source = RevisionBlobSource::open(repo_path)?;
     let base_reader = source.revision(&inventory.scope.base_oid)?;
     let head_reader = source.revision(&inventory.scope.head_oid)?;

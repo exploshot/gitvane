@@ -1,9 +1,9 @@
 use review_analysis::{
     ReviewAnalysisCallbacks, ReviewAnalysisPhaseDurations, ReviewHotspotInput,
-    analyze_pull_request_with_rules_and_hotspots,
+    ReviewOrderRuleInput, analyze_pull_request_with_rules_and_hotspots,
 };
-use shared_errors::{Error, Result, ReviewOrderRuleSource, ReviewRepositoryRejection};
-use shared_types::{ReviewAnalysis, ReviewAnalysisInventory, ReviewOrderRuleTable};
+use shared_errors::{Error, Result, ReviewRepositoryRejection};
+use shared_types::{ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage};
 use workspace_runtime::file_hotspots::{FileHotspots, from_indexed_commits};
 
 const REVIEW_HOTSPOT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
@@ -20,15 +20,22 @@ fn hotspot_error(error: Error) -> Result<ReviewHotspotInput> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct ReviewHotspotWindow<'a> {
+    pub analyzed_at: i64,
+    pub checkpoint: &'a dyn Fn() -> Result<()>,
+}
+
 pub fn analyze_with_repository_hotspots(
     repo_path: &str,
     inventory: &ReviewAnalysisInventory,
-    rule_table: &ReviewOrderRuleTable,
-    table_source: &ReviewOrderRuleSource,
-    analyzed_at: i64,
-    checkpoint: &dyn Fn() -> Result<()>,
-    callbacks: ReviewAnalysisCallbacks<'_>,
+    rules: ReviewOrderRuleInput<'_>,
+    window: ReviewHotspotWindow<'_>,
+    progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
+    begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
+    publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
+    let ReviewHotspotWindow { analyzed_at, checkpoint } = window;
     let since = analyzed_at.checked_sub(REVIEW_HOTSPOT_WINDOW_SECONDS).ok_or_else(|| {
         shared_errors::Error::Validation { reason: REVIEW_HOTSPOT_TIME_OUT_OF_RANGE.to_owned() }
     })?;
@@ -41,10 +48,9 @@ pub fn analyze_with_repository_hotspots(
             return analyze_pull_request_with_rules_and_hotspots(
                 repo_path,
                 inventory,
-                rule_table,
-                table_source,
+                rules,
                 &availability,
-                callbacks,
+                ReviewAnalysisCallbacks { progress, begin, publish },
             );
         }
     };
@@ -73,9 +79,8 @@ pub fn analyze_with_repository_hotspots(
     analyze_pull_request_with_rules_and_hotspots(
         repo_path,
         inventory,
-        rule_table,
-        table_source,
+        rules,
         &availability,
-        callbacks,
+        ReviewAnalysisCallbacks { progress, begin, publish },
     )
 }

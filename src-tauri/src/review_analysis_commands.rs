@@ -11,8 +11,8 @@ use providers::review_capture::{
 };
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
-    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReviewAnalysisCallbacks,
-    ReviewAnalysisPhaseDurations, reconcile_review_capture,
+    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
+    ReviewAnalysisPhaseDurations, ReviewOrderRuleInput, reconcile_review_capture,
 };
 use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
@@ -41,7 +41,7 @@ use crate::review_repository::{
     ResolvedReviewRepository, ReviewRepositoryService, linked_repository, managed_identity,
     progress as send_review_progress, refused as repository_refused,
 };
-use gitvane_core::review_hotspots::analyze_with_repository_hotspots;
+use gitvane_core::review_hotspots::ReviewHotspotWindow;
 use workspace_runtime::review_inventory::{
     ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot,
     select_review_inventory,
@@ -745,24 +745,24 @@ async fn publish_captured_review(
                     })
                     .map_err(|error| Error::Ipc { detail: error.to_string() })
             };
-            let (analysis, durations) = analyze_with_repository_hotspots(
-                &workdir,
-                &inventory,
-                &table,
-                &table_source,
-                saved_at,
-                &|| {
-                    if let Some(cancellation) = &worker_cancellation {
-                        cancellation.checkpoint()?;
-                    }
-                    Ok(())
-                },
-                ReviewAnalysisCallbacks {
-                    progress: &mut report,
-                    begin: &mut begin,
-                    publish: &mut publish,
-                },
-            )?;
+            let (analysis, durations) =
+                gitvane_core::review_hotspots::analyze_with_repository_hotspots(
+                    &workdir,
+                    &inventory,
+                    ReviewOrderRuleInput { table: &table, source: &table_source },
+                    ReviewHotspotWindow {
+                        analyzed_at: saved_at,
+                        checkpoint: &|| {
+                            if let Some(cancellation) = &worker_cancellation {
+                                cancellation.checkpoint()?;
+                            }
+                            Ok(())
+                        },
+                    },
+                    &mut report,
+                    &mut begin,
+                    &mut publish,
+                )?;
             if let Some(cancellation) = &worker_cancellation {
                 cancellation.checkpoint()?;
             }

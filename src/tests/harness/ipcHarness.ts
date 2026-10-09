@@ -1,7 +1,6 @@
 import { vi } from 'vitest'
 
-import type { commands } from '@/types/generated/bindings'
-import type { IpcError } from '@/types/generated/bindings'
+import type { commands, IpcError } from '@/types/generated/bindings'
 
 // NGG-62
 type Commands = typeof commands
@@ -198,6 +197,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getFeedbackKinds: notFixtured('getFeedbackKinds'),
   submitFeedback: notFixtured('submitFeedback'),
   getCommitGraph: notFixtured('getCommitGraph'),
+  getRepositoryCoupling: notFixtured('getRepositoryCoupling'),
+  getFileHotspots: notFixtured('getFileHotspots'),
   inspectContextTarget: notFixtured('inspectContextTarget'),
   getFileHistory: notFixtured('getFileHistory'),
   getFileBlame: notFixtured('getFileBlame'),
@@ -205,6 +206,9 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getCommitIndexProgress: notFixtured('getCommitIndexProgress'),
   getCommitRange: notFixtured('getCommitRange'),
   getCommitPosition: notFixtured('getCommitPosition'),
+  getGraphDateMap: notFixtured('getGraphDateMap'),
+  getGraphDateSelection: notFixtured('getGraphDateSelection'),
+  getGraphHeatRange: notFixtured('getGraphHeatRange'),
   getCommitGraphPage: notFixtured('getCommitGraphPage'),
   getJobProgress: notFixtured('getJobProgress'),
   cancelJob: notFixtured('cancelJob'),

@@ -785,7 +785,7 @@ fn large_inventory_reaches_repository_access() {
     let error =
         analyze_pull_request(directory.path().to_str().expect("fixture path is UTF-8"), &inventory)
             .expect_err("non-repository directory must be reported");
-    assert!(matches!(error, Error::Repo { .. }));
+    assert!(matches!(error, Error::RepositoryPathUnavailable { .. }));
 }
 
 #[test]

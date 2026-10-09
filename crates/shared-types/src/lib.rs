@@ -49,6 +49,10 @@ pub use dropped_entity_change::{DroppedEntityChange, NewDroppedEntityChange};
 
 mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
+pub mod repository_insights;
+pub use repository_insights::{
+    GraphDateBin, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatPoint, GraphHeatRange,
+};
 pub mod overlap;
 pub use overlap::{
     ChangedFileRanges, ChangedLineRange, OverlapRelation, OverlapTruncated, OverlapUnavailable,
@@ -82,7 +86,6 @@ pub mod local_merge;
 pub mod local_review;
 pub mod local_review_threads;
 pub mod recent_repositories;
-pub mod repository_insights;
 pub mod repository_unavailable;
 pub mod review_marks;
 

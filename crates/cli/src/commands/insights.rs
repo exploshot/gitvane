@@ -3,7 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::Subcommand;
 use shared_errors::Error;
 use shared_types::provider::ProviderKind;
-use shared_types::repository_insights::OwnershipGaps;
+use shared_types::repository_insights::{CouplingReport, CouplingUnavailableReason, OwnershipGaps};
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -13,6 +13,11 @@ use crate::target::Target;
 
 const HOTSPOTS_COMMAND: &str = "insights.hotspots";
 const OWNERS_COMMAND: &str = "insights.owners";
+const COUPLING_COMMAND: &str = "insights.coupling";
+const COUPLING_ABOUT: &str = "Show files that usually change with a repository path";
+const COUPLING_READY: &str = "Coupling based on recent commits";
+const COUPLING_UNAVAILABLE: &str = "Coupling unavailable";
+const PERCENT_SCALE: f64 = 100.0;
 const DEFAULT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
 const SECONDS_OUT_OF_RANGE: &str = "current time is outside the hotspot window range";
 const UNAVAILABLE_PREFIX: &str = "Unavailable: ";
@@ -24,6 +29,7 @@ const REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
 const REPOSITORY_PATH_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
 const REPOSITORY_NOT_IN_SESSION_CODE: &str = "repository_not_in_session";
 const PROVIDER_REPOSITORY_NOT_ADMITTED_CODE: &str = "provider_repository_not_admitted";
+const INVALID_COUPLING_COUNTS: &str = "coupling relation has invalid counts";
 
 pub fn unavailable(reason: String) -> Result<Output, Failure> {
     present(FileHotspots::Unavailable { reason })
@@ -47,7 +53,10 @@ fn unavailable_for(command: &str, error: Failure) -> Result<Output, Failure> {
 }
 
 pub fn unavailable_command(command: &InsightsCommand, error: Failure) -> Result<Output, Failure> {
-    unavailable_for(command.name(), error)
+    match command {
+        InsightsCommand::Coupling { .. } => unavailable_for_coupling(error),
+        _ => unavailable_for(command.name(), error),
+    }
 }
 
 pub fn present_owners(gaps: OwnershipGaps) -> Result<Output, Failure> {
@@ -105,6 +114,7 @@ pub fn settle(
 ) -> Result<Output, Failure> {
     match (outcome, released) {
         (Ok(output), Ok(())) => Ok(output),
+        (Ok(output), Err(_)) if output.command == COUPLING_COMMAND => coupling_unavailable(),
         (Ok(output), Err(error)) => unavailable_for(output.command, error.into()),
         (Err(error), released) => Failure::settle(Err(error), released),
     }
@@ -122,6 +132,11 @@ pub enum InsightsCommand {
         #[arg(long, help = "Include commits since this Unix timestamp in seconds")]
         since: Option<i64>,
     },
+    #[command(about = COUPLING_ABOUT)]
+    Coupling {
+        #[arg(value_name = "PATH", value_parser = crate::parse_text, help = "Repository path to inspect for coupled changes")]
+        path: String,
+    },
 }
 
 impl InsightsCommand {
@@ -129,6 +144,7 @@ impl InsightsCommand {
         match self {
             Self::Hotspots { .. } => HOTSPOTS_COMMAND,
             Self::Owners { .. } => OWNERS_COMMAND,
+            Self::Coupling { .. } => COUPLING_COMMAND,
         }
     }
 }
@@ -193,5 +209,65 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
             };
             present_owners(gaps)
         }
+        InsightsCommand::Coupling { path } => coupling(path, target).await,
     }
+}
+
+async fn coupling(path: String, target: &Target) -> Result<Output, Failure> {
+    let path = target.path_argument(&path)?;
+    let result = target.read(ReadOperation::Coupling { paths: vec![path.clone()] }).await;
+    present_coupling(result, &path)
+}
+
+pub fn present_coupling(
+    result: Result<ReadResult, Failure>,
+    path: &str,
+) -> Result<Output, Failure> {
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => return unavailable_for_coupling(error),
+    };
+    let report = result.coupling_report(&[path.to_owned()])?;
+    let text = match &report {
+        CouplingReport::Unavailable { .. } => COUPLING_UNAVAILABLE.to_owned(),
+        CouplingReport::Ready { unobserved_paths, .. }
+            if unobserved_paths.iter().any(|unobserved| unobserved == path) =>
+        {
+            COUPLING_UNAVAILABLE.to_owned()
+        }
+        CouplingReport::Ready { relations, .. } => {
+            let mut lines = vec![COUPLING_READY.to_owned()];
+            for relation in relations {
+                let score = workspace_runtime::repository_insights::relation_score(
+                    relation.support,
+                    relation.path_commits,
+                )
+                .ok_or_else(|| Error::Validation { reason: INVALID_COUPLING_COUNTS.to_owned() })?;
+                lines.push(format!(
+                    "{}: {:.0}% ({} shared / {} path commits)",
+                    relation.companion,
+                    score * PERCENT_SCALE,
+                    relation.support,
+                    relation.path_commits,
+                ));
+            }
+            lines.join("\n")
+        }
+    };
+    Output::new(COUPLING_COMMAND, &report, format!("{text}\n"))
+}
+
+fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {
+    match error {
+        Failure::Local(Error::RepositoryPathUnavailable { .. } | Error::RemoteTransport { .. })
+        | Failure::Remote { code: "repository_path_unavailable" | "remote_transport", .. } => {
+            coupling_unavailable()
+        }
+        error => Err(error),
+    }
+}
+
+fn coupling_unavailable() -> Result<Output, Failure> {
+    let report = CouplingReport::Unavailable { reason: CouplingUnavailableReason::Repository };
+    Output::new(COUPLING_COMMAND, &report, format!("{COUPLING_UNAVAILABLE}\n"))
 }

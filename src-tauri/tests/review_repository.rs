@@ -2,11 +2,7 @@ use std::collections::BTreeSet;
 
 use syn::{FnArg, Item, Type};
 
-mod ipc_registration {
-    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/ipc_registration.rs"));
-}
-
-const EXPECTED_COMMAND_COUNT: usize = 335;
+const EXPECTED_COMMAND_COUNT: usize = 339;
 const MINIMUM_COMMAND_POPULATION: usize = 300;
 const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 3;
 const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
@@ -30,6 +26,7 @@ fn ipc_inventory_matches_registered_commands() {
         "stack_revision",
         "get_worktree_overlaps",
         "read_stack_branch_summaries",
+        "get_repository_coupling",
         "update_stack",
         "load_recent_repositories",
         "replace_recent_repositories",
@@ -58,6 +55,9 @@ fn ipc_inventory_matches_registered_commands() {
         "get_local_agent_review_capability",
         "list_local_agent_reviews",
         "settle_local_agent_suggestion",
+        "get_graph_date_map",
+        "get_graph_date_selection",
+        "get_graph_heat_range",
         "resolve_preview_identity",
         "inspect_context_target",
         "get_file_history",

@@ -6,7 +6,7 @@ import { nextTick, reactive } from 'vue'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
 import { getOwnershipGaps } from '@/api/ownershipGaps'
 import { useRepositoryStore } from '@/stores/repository'
-import { commands } from '@/types/generated/bindings'
+import { commands, type ReviewAnalysis, type ReviewAnalysisManifest, type ReviewDensity, type ReviewNodeId, type SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
   OWNERSHIP_SYNTAX_UNKNOWN_REASON,
@@ -19,7 +19,6 @@ import {
 } from '@/constants/reviewAnalysis'
 import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewDensity, ReviewNodeId, SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
 vi.mock('@/api/ownershipGaps', () => ({
@@ -365,7 +364,7 @@ describe('GcReviewAnalysisPanel', () => {
     { status: 'building', reads: ['indexBuilding', 'unavailable'] },
     { status: 'complete', reads: ['snapshotReplaced', 'unavailable'] },
   ] as const
-  if (hotspotReadCases.length === 0) throw new Error('hotspot read cases are empty')
+  expect(hotspotReadCases.length).toBeGreaterThan(0)
 
   it.each(hotspotReadCases)(
     'uses hotspot reads when status is $status and reads are $reads',
@@ -405,7 +404,7 @@ describe('GcReviewAnalysisPanel', () => {
       expect(progress).not.toHaveBeenCalled()
       if (reads[reads.length - 1] === 'available') {
         expect(wrapper.find('.review-analysis-hotspot').text()).toContain('3 commits')
-        expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
+        expect(wrapper.find('.review-analysis-panel > .review-analysis-unavailable').exists()).toBe(false)
       } else {
         expect(wrapper.find('.review-analysis-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.hotspotsUnavailable)
         expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
@@ -431,7 +430,7 @@ describe('GcReviewAnalysisPanel', () => {
 
     expect(request).toHaveBeenCalledTimes(2)
     expect(request.mock.calls.map(([path]) => path)).toEqual(['/old', '/new'])
-    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-panel > .review-analysis-unavailable').exists()).toBe(false)
     wrapper.unmount()
   })
 

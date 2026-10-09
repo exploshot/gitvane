@@ -16,6 +16,10 @@ fn enum_fields_match_the_serde_wire_names() {
         ("ConsequenceBlocker", vec!["worktreePath", "branchName", "commitOid"]),
         ("AnchorResolution", vec!["lineShift"]),
         ("TrackerConnectOutcome", vec!["metadataError", "cleanupError"]),
+        (
+            "CouplingReport",
+            vec!["windowCommits", "eligibleCommits", "observedPaths", "unobservedPaths"],
+        ),
     ];
     for (name, fields) in families {
         let matched: Vec<_> = declarations
@@ -34,6 +38,10 @@ fn enum_fields_match_the_serde_wire_names() {
             "mainline_parent_index",
             "worktree_path",
             "line_shift",
+            "window_commits",
+            "eligible_commits",
+            "observed_paths",
+            "unobserved_paths",
         ] {
             assert!(!declaration.contains(field), "{name}.{field}");
         }

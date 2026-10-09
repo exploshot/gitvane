@@ -165,8 +165,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 56;
-const TYPED_READ_COMMANDS: usize = 34;
+const READ_REGISTRY_COMMANDS: usize = 62;
+const TYPED_READ_COMMANDS: usize = 35;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BranchHygiene",
@@ -175,6 +175,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "CommitGraph",
     "CommitIdentity",
     "CommitPatch",
+    "Coupling",
     "ContextTarget",
     "DestructivePreview",
     "DiffContext",
@@ -203,7 +204,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "WorktreeWipDiff",
     "Worktrees",
 ];
-const INDEXED_HISTORY_COMMANDS: usize = 4;
+const INDEXED_HISTORY_COMMANDS: usize = 9;
 const CLI_TYPED_READ_COMMANDS: usize = 18;
 const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
 const STATUS_SNAPSHOT_CHUNK_HELPER: &str = "status_snapshot_chunk";
@@ -569,7 +570,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 147] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 154] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -589,6 +590,16 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 147] = [
     ("../crates/workspace-runtime/src/preview.rs", "prepare_preview_workspace_recorded"),
     ("../crates/workspace-runtime/src/overlap.rs", "OverlapIndex::assess_overlaps_with_checkpoint"),
     ("../crates/workspace-runtime/src/overlap.rs", "load_changed_ranges"),
+    ("../crates/workspace-runtime/src/file_hotspots.rs", "from_indexed_commits"),
+    ("../crates/workspace-runtime/src/history_index.rs", "HistoryIndexService::graph_heat_range"),
+    (
+        "../crates/workspace-runtime/src/indexed_history_contract.rs",
+        "ReadResult::validate_indexed_history",
+    ),
+    ("../crates/workspace-runtime/src/repository_insights.rs", "coupling_sample"),
+    ("../crates/workspace-runtime/src/repository_insights.rs", "coupling_sample_at_head"),
+    ("../crates/workspace-runtime/src/repository_insights.rs", "sample"),
+    ("src/review_analysis_commands.rs", "publish_captured_review"),
     ("../crates/workspace-runtime/src/workdir_files.rs", "use"),
     ("../crates/workspace-runtime/src/workdir_files.rs", "open_workdir_file"),
     ("../crates/workspace-runtime/src/workdir_files.rs", "reveal_workdir_file"),
@@ -4531,6 +4542,77 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
 }
 
 #[test]
+fn indexed_history_engine_helpers_stay_inside_the_admitted_read_dispatch() {
+    struct GrantedDispatchCalls {
+        scheduler_closure: bool,
+        binding_closure: bool,
+        calls: usize,
+    }
+
+    impl<'ast> Visit<'ast> for GrantedDispatchCalls {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            let scheduler_closure = self.scheduler_closure;
+            let binding_closure = self.binding_closure;
+            self.scheduler_closure |= call.method == "run_read_in_lane";
+            self.binding_closure |= call.method == "with_binding";
+            syn::visit::visit_expr_method_call(self, call);
+            self.scheduler_closure = scheduler_closure;
+            self.binding_closure = binding_closure;
+        }
+
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if self.scheduler_closure
+                && self.binding_closure
+                && called_name(&call.func).as_deref() == Some("dispatch_read")
+            {
+                self.calls += 1;
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+
+    let reads = parse("../crates/workspace-runtime/src/reads.rs");
+    let functions = free_functions(&reads);
+    for name in ["execute_read_in_lane", "execute_admitted_read_in_lane"] {
+        let function = functions
+            .get(name)
+            .unwrap_or_else(|| panic!("{name} must keep its admitted read dispatch"));
+        let mut calls =
+            GrantedDispatchCalls { scheduler_closure: false, binding_closure: false, calls: 0 };
+        calls.visit_block(&function.block);
+        assert_eq!(calls.calls, 1, "{name} must dispatch exactly once under admission and binding");
+    }
+
+    let dispatch = functions
+        .get("dispatch_read")
+        .unwrap_or_else(|| panic!("dispatch_read must own indexed-history reads"));
+    let dispatch_calls = history_call_names(&dispatch.block);
+    for call in ["file_hotspots", "graph_heat_range", "coupling_sample", "validated"] {
+        assert!(dispatch_calls.contains(call), "dispatch_read must retain {call}");
+    }
+
+    let history = parse("../crates/workspace-runtime/src/history_index.rs");
+    let file_hotspots = impl_method(&history, "HistoryIndexService", "file_hotspots");
+    assert!(history_call_names(&file_hotspots.block).contains("from_indexed_commits"));
+
+    let insights = parse("../crates/workspace-runtime/src/repository_insights.rs");
+    let insight_functions = free_functions(&insights);
+    for (caller, callee) in
+        [("coupling_sample", "coupling_sample_at_head"), ("coupling_sample_at_head", "sample")]
+    {
+        let function = insight_functions
+            .get(caller)
+            .unwrap_or_else(|| panic!("{caller} must retain its indexed-history path"));
+        assert!(history_call_names(&function.block).contains(callee));
+    }
+
+    let validated = functions
+        .get("validated")
+        .unwrap_or_else(|| panic!("validated must retain response validation"));
+    assert!(history_call_names(&validated.block).contains("validate_indexed_history"));
+}
+
+#[test]
 fn overlap_assessment_runs_inside_the_repository_grant() {
     let universe = universe();
     assert!(universe.commands.contains_key("get_worktree_overlaps"));
@@ -5074,7 +5156,21 @@ fn registry_command_names(file: &File, operation: &str) -> BTreeMap<String, Stri
     names.visit_block(&methods[0].block);
     assert_eq!(names.matches, 1);
     assert!(!names.names.is_empty());
-    assert_eq!(names.names.values().collect::<BTreeSet<_>>().len(), names.names.len());
+    let mut variants_by_command = BTreeMap::<String, Vec<String>>::new();
+    for (variant, command) in &names.names {
+        variants_by_command.entry(command.clone()).or_default().push(variant.clone());
+    }
+    let shared: BTreeMap<_, _> =
+        variants_by_command.into_iter().filter(|(_, variants)| variants.len() > 1).collect();
+    if operation == "ReadOperation" {
+        assert_eq!(shared.len(), 1);
+        assert_eq!(
+            shared.get("get_file_hotspots"),
+            Some(&vec!["CurrentFileHotspots".to_owned(), "FileHotspots".to_owned()])
+        );
+    } else {
+        assert!(shared.is_empty());
+    }
     names.names
 }
 
@@ -5266,14 +5362,20 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
                 && !calls.contains("run_repository_read_in_lane"),
             "{name} was counted as an admitted history path yet also dispatches a typed read"
         );
-        assert!(covered.insert(name.clone()), "{name} is covered twice");
+        if !covered.insert(name.clone()) {
+            assert_eq!(name, "get_file_hotspots");
+            assert_eq!(variant, "FileHotspots");
+        }
     }
     assert_eq!(
         operations.union(&indexed).chain(&cli_only).cloned().collect::<BTreeSet<_>>(),
         variants,
         "every read variant must be reached by a typed command, CLI helper, or admitted history adapter"
     );
-    assert_eq!(covered.len() + cli_only.len(), READ_REGISTRY_COMMANDS);
+    assert_eq!(
+        covered.len() + cli_only.len(),
+        command_names.values().collect::<BTreeSet<_>>().len()
+    );
     covered
 }
 
@@ -5283,9 +5385,11 @@ fn typed_reads_preserve_admission_before_dispatch() {
         TYPED_READ_COMMANDS + INDEXED_HISTORY_COMMANDS + CLI_TYPED_READ_COMMANDS,
         READ_REGISTRY_COMMANDS
     );
+    let read_commands =
+        registry_command_names(&parse("../crates/workspace-runtime/src/reads.rs"), "ReadOperation");
     assert_eq!(
         verified_read_registry_commands().len() + CLI_TYPED_READ_COMMANDS,
-        READ_REGISTRY_COMMANDS
+        read_commands.values().collect::<BTreeSet<_>>().len()
     );
     let dispatch = parse("src/ipc/dispatch.rs");
     let function = dispatch

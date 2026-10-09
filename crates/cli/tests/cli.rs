@@ -1,12 +1,13 @@
 use crate::common;
 
 use clap::{Parser, error::ErrorKind};
-use common::{assert_failure, gv};
+use common::{assert_failure, gv, gv_in, json_in};
 use gitvane_cli::commands;
 use gitvane_cli::commands::insights::{self, InsightsCommand};
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, GlobalArgs};
 use std::ffi::OsString;
+use std::io::ErrorKind as IoErrorKind;
 use std::path::Path;
 
 const BROKEN_REF_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -158,7 +159,7 @@ fn hotspots_cli_preserves_transient_read_states() {
         (workspace_runtime::file_hotspots::FileHotspots::IndexBuilding, "indexing"),
         (workspace_runtime::file_hotspots::FileHotspots::SnapshotReplaced, "changed"),
     ];
-    assert!(cases.len() > 0);
+    assert!(!cases.is_empty());
     for (state, text) in cases {
         let output = insights::present(state).expect("typed hotspot output");
         assert_eq!(output.command, "insights.hotspots");
@@ -240,6 +241,103 @@ fn owners_shutdown_failure_does_not_report_available_files() {
     )
     .expect("missing remote grant is typed repository loss");
     assert_eq!(output.result["state"], "repositoryUnavailable");
+}
+
+#[test]
+fn coupling_shutdown_failure_does_not_report_ready_relations() {
+    let ready = gitvane_cli::Output::new(
+        "insights.coupling",
+        &serde_json::json!({ "status": "ready" }),
+        "Coupling based on recent commits\n".to_owned(),
+    )
+    .expect("ready output");
+    let shutdown = shared_errors::Error::Repo {
+        operation: "remote_shutdown",
+        path: None,
+        detail: "connection reset".to_owned(),
+    };
+
+    let output = insights::settle(Ok(ready), Err(shutdown)).expect("typed unavailable output");
+
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "repository");
+    assert!(!output.text.contains("Coupling based on recent commits"));
+    assert_eq!(output.exit_code(), 0);
+}
+
+#[test]
+fn coupling_denied_read_fails() {
+    let denied = gitvane_cli::reply::Failure::Remote {
+        code: "repository_not_in_session",
+        class: shared_errors::ErrorClass::Refused,
+        message: "repository access denied".to_owned(),
+    };
+
+    let failure = insights::present_coupling(Err(denied), "src/a.ts")
+        .expect_err("denied coupling read must fail");
+
+    assert_eq!(failure.message(), "repository access denied");
+}
+
+#[test]
+fn coupling_remote_repository_loss_is_typed_unavailable() {
+    let vanished = gitvane_cli::reply::Failure::Remote {
+        code: "repository_path_unavailable",
+        class: shared_errors::ErrorClass::NotFound,
+        message: "repository path is no longer available".to_owned(),
+    };
+
+    let output = insights::present_coupling(Err(vanished), "src/a.ts")
+        .expect("typed repository loss must be unavailable");
+
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "repository");
+    assert_eq!(output.exit_code(), 0);
+}
+
+#[tokio::test]
+async fn coupling_remote_session_loss_is_typed_unavailable() {
+    let lost = shared_errors::Error::RemoteTransport { reason: "remote connection closed" };
+
+    let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
+        .expect("typed session loss must be unavailable");
+
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "repository");
+    assert_eq!(output.exit_code(), 0);
+
+    let directory = tempfile::tempdir().expect("directory");
+    let runtime = directory.path().join("missing-runtime");
+    let global = GlobalArgs {
+        remote: Some(runtime),
+        grant: Some("main".to_owned()),
+        ..GlobalArgs::default()
+    };
+    let opened = commands::run(
+        Command::Insights {
+            command: InsightsCommand::Coupling { path: common::TRACKED.to_owned() },
+        },
+        &global,
+    )
+    .await
+    .expect("typed unavailable output when opening a remote session");
+
+    assert_eq!(opened.command, "insights.coupling");
+    assert_eq!(opened.result["status"], "unavailable");
+    assert_eq!(opened.result["reason"], "repository");
+    assert_eq!(opened.exit_code(), 0);
+}
+
+#[test]
+fn coupling_malformed_read_fails() {
+    let malformed = workspace_runtime::reads::ReadResult::FileHotspots(
+        workspace_runtime::file_hotspots::FileHotspots::IndexBuilding,
+    );
+
+    let failure = insights::present_coupling(Ok(malformed), "src/a.ts")
+        .expect_err("malformed coupling response must fail");
+
+    assert!(failure.message().contains("does not match its operation"));
 }
 
 #[tokio::test]
@@ -331,6 +429,47 @@ fn terminal_output_escapes_bidirectional_formatting_characters() {
 
 #[test]
 fn global_options_parse_before_or_after_the_subcommand() {
+    let parsed = Cli::try_parse_from(["gv", "insights", "coupling", "src/a.ts", "--json"])
+        .expect("coupling command");
+    assert!(parsed.global.json);
+    assert_eq!(
+        parsed.command,
+        Command::Insights {
+            command: gitvane_cli::commands::insights::InsightsCommand::Coupling {
+                path: "src/a.ts".to_owned(),
+            },
+        }
+    );
+    let fixture = common::repository();
+    let (status, reply) = json_in(&fixture.path, ["insights", "coupling", common::TRACKED]);
+    assert_eq!(status, 0);
+    assert_eq!(reply["result"]["status"], "ready");
+    assert_eq!(reply["result"]["windowCommits"], 1);
+    assert_eq!(reply["result"]["eligibleCommits"], 1);
+    assert_eq!(reply["result"]["observedPaths"], serde_json::json!([common::TRACKED]));
+    assert_eq!(reply["result"]["unobservedPaths"], serde_json::json!([]));
+    assert_eq!(reply["result"]["relations"].as_array().expect("relations").len(), 0);
+    let (status, missing) = json_in(&fixture.path, ["insights", "coupling", "missing.txt"]);
+    assert_eq!(status, 0);
+    assert_eq!(missing["result"]["status"], "ready");
+    assert_eq!(missing["result"]["observedPaths"], serde_json::json!([]));
+    assert_eq!(missing["result"]["unobservedPaths"], serde_json::json!(["missing.txt"]));
+    let missing_text = gv_in(&fixture.path, ["insights", "coupling", "missing.txt"]);
+    assert!(missing_text.status.success());
+    assert_eq!(missing_text.stdout, b"Coupling unavailable\n");
+    let unavailable_path = fixture.path.join("missing-repository");
+    let output = gv([
+        "insights",
+        "coupling",
+        common::TRACKED,
+        "--repo",
+        unavailable_path.to_str().expect("repository path"),
+        "--json",
+    ]);
+    assert!(output.status.success());
+    let unavailable: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(unavailable["result"]["status"], "unavailable");
+    assert_eq!(unavailable["result"]["reason"], "repository");
     let expected = Cli {
         global: GlobalArgs {
             interactive_credentials: false,
@@ -356,6 +495,108 @@ fn global_options_parse_before_or_after_the_subcommand() {
     assert_eq!(remote.global.remote, Some("/run/gv".into()));
     assert_eq!(remote.global.grant.as_deref(), Some("main"));
     assert_eq!(remote.global.repo, None);
+}
+
+#[test]
+fn coupling_missing_explicit_repository_is_typed_unavailable() {
+    let fixture = common::repository();
+    let directory = tempfile::tempdir().expect("directory");
+    let missing = directory.path().join("missing-repository");
+    let output = gv_in(
+        &fixture.path,
+        [
+            "insights",
+            "coupling",
+            common::TRACKED,
+            "--repo",
+            missing.to_str().expect("repository path"),
+            "--json",
+        ],
+    );
+    assert!(output.status.success());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json reply");
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"]["status"], "unavailable");
+    assert_eq!(reply["result"]["reason"], "repository");
+}
+
+#[test]
+fn explicit_repository_permission_error_is_not_unavailable() {
+    let selected = Path::new("denied-repository");
+    let error = gitvane_cli::target::canonicalized_repository_path(
+        selected,
+        Err(std::io::Error::from(IoErrorKind::PermissionDenied)),
+    )
+    .expect_err("repository selection must fail");
+    assert!(matches!(
+        error,
+        gitvane_cli::Failure::Local(shared_errors::Error::Repo {
+            operation: "cli_repository_selection",
+            path: Some(path),
+            detail,
+        }) if path.as_path() == selected && !detail.is_empty()
+    ));
+}
+
+#[test]
+fn explicit_repository_nondirectory_path_is_unavailable() {
+    let selected = Path::new("nondirectory-repository");
+    let error = gitvane_cli::target::canonicalized_repository_path(
+        selected,
+        Err(std::io::Error::from(IoErrorKind::NotADirectory)),
+    )
+    .expect_err("repository selection must fail");
+    assert!(matches!(
+        error,
+        gitvane_cli::Failure::Local(shared_errors::Error::RepositoryPathUnavailable { path })
+            if path.as_path() == selected
+    ));
+}
+
+#[test]
+fn coupling_explicit_repository_symlink_loop_is_a_failure() {
+    let directory = tempfile::tempdir().expect("directory");
+    let loop_path = directory.path().join("loop-repository");
+    std::os::unix::fs::symlink("loop-repository", &loop_path).expect("symlink loop");
+    let (status, reply) = json_in(&loop_path, ["insights", "coupling", common::TRACKED]);
+    assert_ne!(status, 0);
+    assert_eq!(reply["status"], "failure");
+    assert_eq!(reply["code"], "repo");
+}
+
+#[test]
+fn coupling_text_derives_percent_from_recomputed_counts() {
+    const COMPANION: &str = "companion.txt";
+    const SHARED_COMMITS: usize = 3;
+    let fixture = common::repository();
+    for sequence in 0..SHARED_COMMITS {
+        std::fs::write(fixture.path.join(common::TRACKED), sequence.to_string()).expect("source");
+        std::fs::write(fixture.path.join(COMPANION), sequence.to_string()).expect("companion");
+        let mut index = fixture.repo.index().expect("index");
+        index.add_path(std::path::Path::new(common::TRACKED)).expect("stage source");
+        index.add_path(std::path::Path::new(COMPANION)).expect("stage companion");
+        index.write().expect("write index");
+        let tree = fixture.repo.find_tree(index.write_tree().expect("tree id")).expect("tree");
+        let parent = fixture.repo.head().expect("head").peel_to_commit().expect("parent");
+        let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).expect("signature");
+        fixture
+            .repo
+            .commit(Some("HEAD"), &signature, &signature, "pair", &tree, &[&parent])
+            .expect("commit pair");
+    }
+    let (status, reply) = json_in(&fixture.path, ["insights", "coupling", common::TRACKED]);
+    assert_eq!(status, 0);
+    let relations = reply["result"]["relations"].as_array().expect("relations");
+    assert_eq!(relations.len(), 1);
+    assert_eq!(relations[0]["support"], serde_json::json!(SHARED_COMMITS));
+    assert_eq!(relations[0]["pathCommits"], serde_json::json!(SHARED_COMMITS + 1));
+    assert!(relations[0].get("score").is_none());
+    let text = gv_in(&fixture.path, ["insights", "coupling", common::TRACKED]);
+    assert!(text.status.success());
+    assert!(
+        String::from_utf8_lossy(&text.stdout)
+            .contains("companion.txt: 75% (3 shared / 4 path commits)")
+    );
 }
 
 #[test]

@@ -40,6 +40,8 @@ mod file_hotspots;
 mod file_inspection;
 #[path = "../graph_cache.rs"]
 mod graph_cache;
+#[path = "../graph_insights_contract.rs"]
+mod graph_insights_contract;
 #[path = "../common/guarded_mutation_execution.rs"]
 mod guarded_mutation_execution;
 #[path = "../guarded_transport.rs"]
@@ -100,6 +102,8 @@ mod remote_transport_contract;
 mod remote_watch;
 #[path = "../repository_admission_worktrees.rs"]
 mod repository_admission_worktrees;
+#[path = "../repository_insights.rs"]
+mod repository_insights;
 #[path = "../repository_lease_admin.rs"]
 mod repository_lease_admin;
 #[path = "../repository_leases.rs"]

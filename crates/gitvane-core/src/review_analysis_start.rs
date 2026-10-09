@@ -12,7 +12,7 @@ use providers::review_capture::{
 };
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
-    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReviewAnalysisCallbacks,
+    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReviewOrderRuleInput,
     reconcile_review_capture,
 };
 use shared_errors::{
@@ -34,7 +34,7 @@ use crate::provider_service::{Connection, ProviderService};
 use crate::review_analysis::{
     admitted_linked_review_repository, managed_review_identity, resolve_review_record,
 };
-use crate::review_hotspots::analyze_with_repository_hotspots;
+use crate::review_hotspots::ReviewHotspotWindow;
 
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
 const REVIEW_ANALYSIS_TASK_ENDED: &str = "review analysis task ended";
@@ -579,18 +579,17 @@ async fn publish(
                     stacks_persisted: Some(completed),
                 })
             };
-            let (analysis, _) = analyze_with_repository_hotspots(
+            let (analysis, _) = crate::review_hotspots::analyze_with_repository_hotspots(
                 workdir,
                 &inventory,
-                &table,
-                &table_source,
-                saved_at,
-                &|| checkpoint(worker_cancellation.as_ref()),
-                ReviewAnalysisCallbacks {
-                    progress: &mut report,
-                    begin: &mut begin,
-                    publish: &mut publish,
+                ReviewOrderRuleInput { table: &table, source: &table_source },
+                ReviewHotspotWindow {
+                    analyzed_at: saved_at,
+                    checkpoint: &|| checkpoint(worker_cancellation.as_ref()),
                 },
+                &mut report,
+                &mut begin,
+                &mut publish,
             )?;
             checkpoint(worker_cancellation.as_ref())?;
             let generation =

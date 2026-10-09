@@ -24,6 +24,7 @@ use shared_types::remote_protocol::{
     JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteIncarnationId, RemoteSessionId, RequestId,
     RpcFailure, RpcRequest, RpcTypedFailure, ServerWelcome,
 };
+use shared_types::repository_insights::CouplingReport;
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchRef, CommitNode, DeleteRemoteBranchOutcome,
     DeleteRemoteBranchRequest, DiffFile, DiffFileStatus, DiffFileSummary, DiffTarget, FetchOutcome,
@@ -36,6 +37,7 @@ use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
+use workspace_runtime::repository_insights::CouplingSample;
 
 const WAIT: Duration = Duration::from_secs(20);
 const RETRY: Duration = Duration::from_millis(25);
@@ -58,6 +60,10 @@ const REMOTE_NAME: &str = "origin";
 const REMOTE_URL: &str = "https://example.test/repository.git";
 const WORKTREE_PATH: &str = "/fixture/repository";
 const CHANGED_FILE: &str = "tracked.txt";
+const COUPLING_SOURCE: &str = "src/a.ts";
+const COUPLING_COMPANION: &str = "src/b.ts";
+const COUPLING_WINDOW_COMMITS: u32 = 4;
+const COUPLING_SUPPORT: u32 = 3;
 const OCCUPIED_FILE: &str = "occupied.txt";
 const UNCONFIRMED_FILE: &str = "unconfirmed.txt";
 const OCCUPIED_OWNER: &str = "AgentQ";
@@ -92,6 +98,7 @@ const UNSCRIPTED: &str = "unscripted fixture operation";
 const HOST_CANCELLED: &str = "fixture read observed cancellation";
 const UNCONFIRMED: &str = "fixture mutation outcome cannot be confirmed";
 const RESULT_MISMATCH: &str = "remote result mismatch";
+const INVALID_READ_RESPONSE: &str = "indexed history response is invalid";
 const MUTATION_JOB: &str = "remote mutations do not accept a job identity";
 const WINDOW_UNREGISTERED: &str = "remote window not registered";
 const FOREIGN_ENDPOINT: &str = "remote endpoint belongs to another window";
@@ -267,6 +274,27 @@ impl Script {
             ReadOperation::CurrentFileHotspots { .. } => {
                 ReadResult::FileHotspots(FileHotspots::SnapshotReplaced)
             }
+            ReadOperation::Coupling { ref paths }
+                if paths.len() == 1
+                    && paths.first().is_some_and(|path| path.as_str() == COUPLING_SOURCE) =>
+            {
+                ReadResult::Coupling(CouplingSample::Ready {
+                    window_commits: COUPLING_WINDOW_COMMITS,
+                    commits: (0..COUPLING_WINDOW_COMMITS)
+                        .map(|index| {
+                            if index < COUPLING_SUPPORT {
+                                vec![COUPLING_SOURCE.to_owned(), COUPLING_COMPANION.to_owned()]
+                            } else {
+                                vec![COUPLING_SOURCE.to_owned()]
+                            }
+                        })
+                        .collect(),
+                })
+            }
+            ReadOperation::Coupling { .. } => ReadResult::Coupling(CouplingSample::Ready {
+                window_commits: 0,
+                commits: vec![vec![CHANGED_FILE.to_owned()]],
+            }),
             ReadOperation::CommitIndexStatus { .. } => {
                 ReadResult::CommitIndexStatus(HistoryIndexStatus {
                     snapshot: SNAPSHOT.to_owned(),
@@ -773,6 +801,34 @@ async fn registered_window_completes_the_initial_remote_open_path() {
     let progress = poll_job(route, &job).unwrap();
     assert!(matches!(progress.phase, JobPhase::Failed { .. }), "{:?}", progress.phase);
     assert_eq!(harness.observed(0).len(), OPEN_PATH.len() + 2);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn remote_coupling_rejects_sample_exceeding_window_bound() {
+    let harness = Harness::new(1).await;
+    let operation = ReadOperation::Coupling { paths: vec![CHANGED_FILE.to_owned()] };
+    let error = dispatched(harness.route(MAIN), &harness.endpoint, operation).await.unwrap_err();
+    assert_eq!(error, validation_error(INVALID_READ_RESPONSE));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn remote_coupling_computes_warning_from_raw_sample() {
+    let harness = Harness::new(1).await;
+    let selected = vec![COUPLING_SOURCE.to_owned()];
+    let operation = ReadOperation::Coupling { paths: selected.clone() };
+    let result = dispatched(harness.route(MAIN), &harness.endpoint, operation).await.unwrap();
+    let CouplingReport::Ready { observed_paths, relations, missing, .. } =
+        result.coupling_report(&selected).expect("coupling report")
+    else {
+        panic!("expected ready coupling report");
+    };
+    assert!(!observed_paths.is_empty());
+    assert_eq!(observed_paths, selected);
+    assert_eq!(relations.len(), 1);
+    assert_eq!(missing, relations);
+    assert_eq!(missing[0].companion, COUPLING_COMPANION);
     harness.finish().await;
 }
 

@@ -63,7 +63,6 @@ const SUBTREE_ABOUT: &str = "Inspect and manage subtrees";
 const LOG_ABOUT: &str = "Show commit history";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const HISTORY_ABOUT: &str = "Purge paths and secrets from repository history";
-const INSIGHTS_ABOUT: &str = "Inspect repository file insights";
 const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
 const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
 const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page; enables cursor paging";
@@ -133,6 +132,7 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
+const INSIGHTS_ABOUT: &str = "Inspect repository insights";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
@@ -514,8 +514,11 @@ pub async fn stream_log_json(
     Failure::settle(result, closed)
 }
 
-pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
-    run_with_close(command, global, Target::close).await
+pub fn run(
+    command: Command,
+    global: &GlobalArgs,
+) -> impl Future<Output = Result<Output, Failure>> + '_ {
+    Box::pin(run_with_close(command, global, Target::close))
 }
 
 pub async fn run_with_close<Close, Closed>(

@@ -207,7 +207,7 @@ fn nested_advisory_timeout_is_busy_only_when_every_leaf_times_out() {
             )
             .unwrap(),
             residue: vec![shared_errors::TeardownResidue {
-                kind: shared_errors::ResidueKind::VmProcess,
+                kind: shared_errors::microvm::ResidueKind::VmProcess,
                 identifier: "vm-process".to_owned(),
             }],
         })
@@ -309,8 +309,8 @@ async fn failed_worker_launch_removes_its_repository_lease_entry() {
     for request in requests {
         assert!(binding.execute(request, Cancellation::default()).await.is_err());
     }
-    let entries = lock(&binding.worker_repository_leases).unwrap();
-    assert_eq!(entries.len(), 0);
+    let entries = lock(&binding.worker_repository_leases.state).unwrap();
+    assert_eq!(entries.held.len(), 0);
 }
 
 #[test]
@@ -328,8 +328,8 @@ fn failed_worker_launch_preserves_shared_repository_lease_entry() {
         .unwrap();
     drop(failed);
 
-    let entries = lock(&binding.worker_repository_leases).unwrap();
-    assert_eq!(entries.len(), 1);
+    let entries = lock(&binding.worker_repository_leases.state).unwrap();
+    assert_eq!(entries.held.len(), 1);
     drop(entries);
 
     let next = binding.worker_repository_lease(admission, "next-worker", &task_id).unwrap();
@@ -357,8 +357,8 @@ fn repository_lease_insert_prunes_dead_entries() {
             drop(lease);
         }
     }
-    let entries = lock(&binding.worker_repository_leases).unwrap();
-    let live = entries.values().filter(|lease| lease.strong_count() > 0).count();
+    let entries = lock(&binding.worker_repository_leases.state).unwrap();
+    let live = entries.held.values().filter(|lease| lease.strong_count() > 0).count();
     assert_eq!(live, 1);
     assert_eq!(entries.len(), 1);
     drop(entries);

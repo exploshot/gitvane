@@ -205,7 +205,7 @@ pub enum ReadOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
-    MessageInsights(MessageInsights),
+    MessageInsights(#[serde(with = "crate::message_insights::wire")] MessageInsights),
     CommitIndexStatus(HistoryIndexStatus),
     CommitIndexProgress(HistoryIndexStatus),
     CommitRange(CommitRange),

@@ -47,6 +47,10 @@ fn valid_message_insights(value: &MessageInsights) -> bool {
     value.sampled_commits <= crate::message_insights::SAMPLE_LIMIT as usize
         && value.subject_lengths.len() == value.sampled_commits
         && value.subject_lengths.windows(2).all(|pair| pair[0] <= pair[1])
+        && value.scopes.iter().all(|scope| crate::message_insights::valid_conventional_scope(scope))
+        && value.scopes.windows(2).all(|pair| pair[0] < pair[1])
+        && value.ticket_keys.iter().all(|key| crate::message_insights::valid_ticket_project(key))
+        && value.ticket_keys.windows(2).all(|pair| pair[0] < pair[1])
         && value.conventional_percent <= crate::message_insights::PERCENT
         && value
             .suggested_type
@@ -65,9 +69,12 @@ fn valid_message_insights(value: &MessageInsights) -> bool {
             MessageAvailability::Available => {
                 sampled
                     && value.conventional
-                        == (value.conventional_percent
-                            >= crate::message_insights::CONVENTIONAL_THRESHOLD_PERCENT)
-                    && value.subject_limit.is_some()
+                        == crate::message_insights::uses_conventional(
+                            value.conventional_percent,
+                            value.sampled_commits,
+                        )
+                    && value.subject_limit
+                        == crate::message_insights::subject_limit(&value.subject_lengths)
                     && value.unavailable_reason.is_none()
             }
             MessageAvailability::Indexing => {

@@ -11,8 +11,8 @@ use crate::message_insights::{SAMPLE_LIMIT, analyze};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_errors::{Error, Result};
 use shared_types::{
-    CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndexStatus, MessageAvailability,
-    MessageInsights, RepositoryStatus,
+    CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndexStatus, MessageInsights,
+    RepositoryStatus,
 };
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
@@ -1194,9 +1194,11 @@ impl HistoryIndexService {
             analyze(&range.nodes, status, message)
         };
         report.history_complete = progress.is_complete;
-        if report.sampled_commits == 0 && !progress.is_complete {
-            report.availability = MessageAvailability::Indexing;
-        }
+        report.availability = crate::message_insights::availability(
+            &report.unavailable_reason,
+            report.sampled_commits,
+            report.history_complete,
+        );
         Ok(report)
     }
 

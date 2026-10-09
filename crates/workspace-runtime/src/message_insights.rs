@@ -1,6 +1,6 @@
 use shared_types::{
-    CommitNode, MessageAvailability, MessageInsights, MessageWarning, RepositoryStatus,
-    TicketPosition, WorkingTreeStatus,
+    CommitNode, MessageAvailability, MessageInsights, MessageUnavailableReason, MessageWarning,
+    RepositoryStatus, TicketPosition, WorkingTreeStatus,
 };
 use std::collections::BTreeMap;
 
@@ -27,8 +27,7 @@ const TICKET_THRESHOLD_PERCENT: usize = 50;
 fn ticket_key(word: &str) -> Option<&str> {
     let candidate = word.trim_matches(|ch| matches!(ch, '[' | ']' | '(' | ')' | ':'));
     let (project, number) = candidate.split_once('-')?;
-    if (MIN_TICKET_PROJECT_BYTES..=MAX_TICKET_PROJECT_BYTES).contains(&project.len())
-        && project.bytes().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit())
+    if valid_ticket_project(project)
         && !number.is_empty()
         && number.bytes().all(|ch| ch.is_ascii_digit())
     {
@@ -36,6 +35,11 @@ fn ticket_key(word: &str) -> Option<&str> {
     } else {
         None
     }
+}
+
+pub(crate) fn valid_ticket_project(value: &str) -> bool {
+    (MIN_TICKET_PROJECT_BYTES..=MAX_TICKET_PROJECT_BYTES).contains(&value.len())
+        && value.bytes().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit())
 }
 
 pub(crate) fn valid_conventional_type(value: &str) -> bool {
@@ -113,6 +117,100 @@ fn is_docs_path(path: &str) -> bool {
     path.split('/').any(|part| part == DOCS_PATH) || path.ends_with(MARKDOWN_EXTENSION)
 }
 
+pub(crate) fn subject_limit(lengths: &[usize]) -> Option<usize> {
+    if lengths.is_empty() {
+        return None;
+    }
+    let index = (lengths.len() * SUBJECT_PERCENTILE).div_ceil(PERCENT).saturating_sub(1);
+    lengths.get(index).copied().map(|value| value.clamp(MIN_SUBJECT_LIMIT, MAX_SUBJECT_LIMIT))
+}
+
+pub(crate) fn uses_conventional(percent: usize, sampled: usize) -> bool {
+    sampled > 0 && percent >= CONVENTIONAL_THRESHOLD_PERCENT
+}
+
+pub(crate) fn availability(
+    reason: &Option<MessageUnavailableReason>,
+    sampled: usize,
+    history_complete: bool,
+) -> MessageAvailability {
+    if reason.is_some() {
+        MessageAvailability::Unavailable
+    } else if sampled > 0 {
+        MessageAvailability::Available
+    } else if history_complete {
+        MessageAvailability::NoHistory
+    } else {
+        MessageAvailability::Indexing
+    }
+}
+
+pub(crate) mod wire {
+    use super::{availability, subject_limit, uses_conventional};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use shared_types::{MessageInsights, MessageUnavailableReason, TicketPosition};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Report {
+        unavailable_reason: Option<MessageUnavailableReason>,
+        history_complete: bool,
+        conventional_percent: usize,
+        scopes: Vec<String>,
+        ticket_keys: Vec<String>,
+        ticket_position: Option<TicketPosition>,
+        subject_lengths: Vec<usize>,
+        suggested_type: Option<String>,
+        suggested_scope: Option<String>,
+    }
+
+    pub fn serialize<S>(value: &MessageInsights, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        Report {
+            unavailable_reason: value.unavailable_reason.clone(),
+            history_complete: value.history_complete,
+            conventional_percent: value.conventional_percent,
+            scopes: value.scopes.clone(),
+            ticket_keys: value.ticket_keys.clone(),
+            ticket_position: value.ticket_position.clone(),
+            subject_lengths: value.subject_lengths.clone(),
+            suggested_type: value.suggested_type.clone(),
+            suggested_scope: value.suggested_scope.clone(),
+        }
+        .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<MessageInsights, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let report = Report::deserialize(deserializer)?;
+        let sampled_commits = report.subject_lengths.len();
+        Ok(MessageInsights {
+            availability: availability(
+                &report.unavailable_reason,
+                sampled_commits,
+                report.history_complete,
+            ),
+            unavailable_reason: report.unavailable_reason,
+            history_complete: report.history_complete,
+            sampled_commits,
+            conventional_percent: report.conventional_percent,
+            conventional: uses_conventional(report.conventional_percent, sampled_commits),
+            scopes: report.scopes,
+            ticket_keys: report.ticket_keys,
+            ticket_position: report.ticket_position,
+            subject_limit: subject_limit(&report.subject_lengths),
+            subject_lengths: report.subject_lengths,
+            suggested_type: report.suggested_type,
+            suggested_scope: report.suggested_scope,
+            warnings: Vec::new(),
+        })
+    }
+}
+
 pub fn analyze(
     nodes: &[CommitNode],
     status: &RepositoryStatus,
@@ -154,13 +252,8 @@ pub fn analyze(
     let sampled = lengths.len();
     lengths.sort_unstable();
     let percent = if sampled == 0 { 0 } else { conventional_count * PERCENT / sampled };
-    let uses_conventional = sampled > 0 && percent >= CONVENTIONAL_THRESHOLD_PERCENT;
-    let limit = if sampled == 0 {
-        None
-    } else {
-        let index = (sampled * SUBJECT_PERCENTILE).div_ceil(PERCENT).saturating_sub(1);
-        lengths.get(index).copied().map(|value| value.clamp(MIN_SUBJECT_LIMIT, MAX_SUBJECT_LIMIT))
-    };
+    let uses_conventional = uses_conventional(percent, sampled);
+    let limit = subject_limit(&lengths);
     let staged: Vec<_> = status
         .entries
         .iter()
@@ -214,11 +307,7 @@ pub fn analyze(
         None
     };
     let report = MessageInsights {
-        availability: if sampled == 0 {
-            MessageAvailability::NoHistory
-        } else {
-            MessageAvailability::Available
-        },
+        availability: availability(&None, sampled, true),
         unavailable_reason: None,
         history_complete: false,
         sampled_commits: sampled,

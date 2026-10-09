@@ -5,6 +5,7 @@ use agents::{
     WORKER_PROCESS_RUNTIME_OPERATION, WorkerOutputReceiver, WorkerProcessLaunch,
     WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority, WorktreeHandle,
     start_owned_contained_worker, start_owned_process, start_owned_process_with_recorder_for_test,
+    start_owned_process_with_start_check,
 };
 use rustix::io::Errno;
 use rustix::process::{
@@ -235,6 +236,37 @@ impl Fixture {
         self.service.snapshot().unwrap().is_empty()
             && self.service.reserve_repository(&self.worktree()).is_ok()
     }
+}
+
+#[test]
+fn cancelled_start_check_after_advisory_publication_prevents_process_spawn() {
+    let fixture = Fixture::new();
+    let directory = File::open(fixture.root.path()).unwrap();
+    let authority =
+        Arc::new(Authority(fixture.root.path().canonicalize().unwrap(), Some(directory)));
+    let worktree = fixture.service.register_worktree(authority).unwrap();
+    let checked = AtomicBool::new(false);
+    let result = start_owned_process_with_start_check(
+        Arc::clone(&fixture.service),
+        worktree,
+        "fixture-owner",
+        "cancelled-after-advisory",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        WorkerProcessLaunch {
+            profile: Arc::new(shell(&format!(": > {LAUNCH_MARKER}"))),
+            input: None,
+            limits: limits(),
+        },
+        &|| {
+            checked.store(true, Ordering::Release);
+            Err(WorkerError::Cancelled)
+        },
+    );
+    assert!(matches!(result, Err(WorkerError::Cancelled)));
+    assert!(checked.load(Ordering::Acquire));
+    assert!(fixture.service.snapshot().unwrap().is_empty());
+    assert!(!fixture.root.path().join(ADVISORY_FILE).exists());
+    assert!(!fixture.root.path().join(LAUNCH_MARKER).exists());
 }
 
 enum Gate {

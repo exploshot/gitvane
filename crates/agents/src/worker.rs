@@ -118,6 +118,7 @@ where
         Supervision { timing, shutdown: ShutdownPolicy::Bound },
         job,
         || (),
+        &|| Ok(()),
     )
 }
 
@@ -129,6 +130,7 @@ pub(crate) fn spawn_owned<F, C>(
     supervision: Supervision,
     job: F,
     released: C,
+    before_spawn: &dyn Fn() -> WorkerResult<()>,
 ) -> WorkerResult<OwnedWorker>
 where
     F: FnOnce(WorkerContext) -> WorkerResult<()> + Send + 'static,
@@ -145,6 +147,7 @@ where
         }
         None => None,
     };
+    before_spawn()?;
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
     let (sender, receiver) = oneshot::channel();

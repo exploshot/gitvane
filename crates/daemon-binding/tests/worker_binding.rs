@@ -5,7 +5,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
@@ -52,6 +52,7 @@ const HEARTBEAT: Duration = Duration::from_secs(3);
 const OUTPUT_QUEUE_FILL: Duration = Duration::from_millis(500);
 const PUBLICATION_LOCK_RETRY: Duration = Duration::from_millis(10);
 const PUBLICATION_RELEASE_DELAY: Duration = Duration::from_millis(50);
+const ABORT_CONTENTION_WAIT: Duration = Duration::from_millis(1500);
 const FENCE_WAIT: Duration = Duration::from_secs(2);
 const LEASE_CAPACITY: usize = 8;
 const SHELL: &str = "/bin/sh";
@@ -674,6 +675,53 @@ async fn cancelled_launch_waiting_for_advisory_owner_never_starts_worker() -> Te
     })
     .await??;
     assert!(!started.load(Ordering::Acquire));
+    assert!(markers(daemon.markers.path())?.is_empty());
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn aborted_launch_releases_owner_lock_on_same_runtime_before_deadline() -> TestResult {
+    let daemon = daemon().await?;
+    let attempted = observe_owner_lock_attempt(&daemon.leases)?;
+    let agent = daemon.agent(0)?;
+    let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
+    let metadata = git_engine::worktree_metadata_directory(worktree)?;
+    let owner = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(metadata.join(ADVISORY_OWNER_LOCK_FILE))?;
+    rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
+    let launching = request(
+        daemon.client.welcome(),
+        agent,
+        1,
+        launch(SLEEPER, "task-abort-releases-lock", "input")?,
+    )?;
+    let binding = daemon.binding.clone();
+    let task =
+        tokio::spawn(async move { binding.execute(launching, Cancellation::default()).await });
+    timeout(WAIT, attempted.notified()).await?;
+    assert_eq!(daemon.binding.pending_workers(&daemon.session())?, 1);
+    let started = Instant::now();
+    task.abort();
+    assert!(timeout(ABORT_CONTENTION_WAIT, task).await?.is_err_and(|error| error.is_cancelled()));
+    assert!(started.elapsed() < ABORT_CONTENTION_WAIT);
+    let release = tokio::spawn(async move { drop(owner) });
+    timeout(ABORT_CONTENTION_WAIT, release).await??;
+    timeout(WAIT, async {
+        loop {
+            if daemon.binding.pending_workers(&daemon.session())? == 0
+                && daemon.binding.active_workers(&daemon.session())? == 0
+                && daemon.leases.snapshot()?.is_empty()
+            {
+                return Ok::<(), Box<dyn std::error::Error>>(());
+            }
+            tokio::time::sleep(PUBLICATION_LOCK_RETRY).await;
+        }
+    })
+    .await??;
     assert!(markers(daemon.markers.path())?.is_empty());
     daemon.disconnect_and_drain().await
 }

@@ -402,7 +402,7 @@ export class Ci {
 
   @func()
   async remoteLiveTestBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory, testName: string, arch: string = 'native'): Promise<File> {
-    const builder = await this.testBinaryRustContainer(source, arch)
+    const builder = (await this.testBinaryRustContainer(source, arch))
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', REMOTE_LIVE_PACKAGE, '--test', testName, '--no-run', '--message-format=json'])
     const executablePath = remoteLiveTestExecutablePath(await builder.stdout(), testName)
     const bundlePath = `/bundle/${testName}`
@@ -413,7 +413,7 @@ export class Ci {
 
   @func()
   async microvmMeasurementTestBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = 'native'): Promise<File> {
-    const builder = await this.testBinaryRustContainer(source, arch)
+    const builder = (await this.testBinaryRustContainer(source, arch))
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', MICROVM_MEASUREMENT_PACKAGE, '--test', MICROVM_MEASUREMENT_TEST, '--no-run', '--message-format=json'])
     const executablePath = remoteLiveTestExecutablePath(await builder.stdout(), MICROVM_MEASUREMENT_TEST)
     const bundlePath = `/bundle/${MICROVM_MEASUREMENT_TEST}`
@@ -458,7 +458,7 @@ export class Ci {
 
   @func()
   async e2eFixtureBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = 'native'): Promise<File> {
-    const builder = await this.testBinaryRustContainer(source, arch)
+    const builder = (await this.testBinaryRustContainer(source, arch))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', E2E_FIXTURE_PACKAGE, '--bin', E2E_FIXTURE_BINARY])
       .withExec(['install', '-D', `target/debug/${E2E_FIXTURE_BINARY}`, `/e2e-output/${E2E_FIXTURE_BINARY}`])
     return builder.file(`/e2e-output/${E2E_FIXTURE_BINARY}`)

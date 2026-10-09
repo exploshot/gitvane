@@ -1267,9 +1267,9 @@ async fn local_review_quality_advances_diffs_resolves_checks_and_merges() {
 
     let sql = store::open_peer_sql_store(&data).expect("shared SQL store");
     let common = fixture.repo.path().canonicalize().expect("common repository");
-    let started_at = discovered["result"]["data"]["data"]["run"]["started_at"]
+    let started_at = explicit["result"]["data"]["data"]["run"]["started_at"]
         .as_i64()
-        .expect("discovered run timestamp")
+        .expect("explicit run timestamp")
         + 1;
     let run = shared_types::LocalCheckRun {
         head_oid: shared_types::LocalCommitOid::new(second_text.clone()),

@@ -4,8 +4,8 @@ use shared_types::remote_protocol::{
     RequestId, RpcMethod, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
 use shared_types::{
-    CommitNode, CommitRange, HistoryIndexStatus, MessageInsights, MessageUnavailableReason,
-    Signature,
+    CommitNode, CommitRange, HistoryIndexStatus, MessageAvailability, MessageInsights,
+    MessageUnavailableReason, Signature,
 };
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::remote_codec::ProtocolBinding;
@@ -19,6 +19,39 @@ fn message_insights_contract_rejects_unavailable_with_a_sample() {
     let mut invalid = report;
     invalid.sampled_commits = 1;
     assert!(ReadResult::MessageInsights(invalid).validate_indexed_history(&request).is_err());
+}
+
+#[test]
+fn message_insights_contract_rejects_no_history_with_convention_statistics() {
+    let request = ReadOperation::MessageInsights { message: None };
+    let mut report = MessageInsights::unavailable(MessageUnavailableReason::Repository);
+    report.availability = MessageAvailability::NoHistory;
+    report.unavailable_reason = None;
+    report.history_complete = true;
+    assert!(ReadResult::MessageInsights(report.clone()).validate_indexed_history(&request).is_ok());
+    let mut invalid_percent = report.clone();
+    invalid_percent.conventional_percent = 100;
+    assert!(
+        ReadResult::MessageInsights(invalid_percent).validate_indexed_history(&request).is_err()
+    );
+    report.conventional = true;
+    assert!(ReadResult::MessageInsights(report).validate_indexed_history(&request).is_err());
+}
+
+#[test]
+fn message_insights_contract_rejects_indexing_with_convention_statistics() {
+    let request = ReadOperation::MessageInsights { message: None };
+    let mut report = MessageInsights::unavailable(MessageUnavailableReason::Repository);
+    report.availability = MessageAvailability::Indexing;
+    report.unavailable_reason = None;
+    assert!(ReadResult::MessageInsights(report.clone()).validate_indexed_history(&request).is_ok());
+    let mut invalid_percent = report.clone();
+    invalid_percent.conventional_percent = 100;
+    assert!(
+        ReadResult::MessageInsights(invalid_percent).validate_indexed_history(&request).is_err()
+    );
+    report.conventional = true;
+    assert!(ReadResult::MessageInsights(report).validate_indexed_history(&request).is_err());
 }
 
 #[test]

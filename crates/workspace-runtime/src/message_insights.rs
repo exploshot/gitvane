@@ -183,8 +183,11 @@ pub fn analyze(
             (matches > 0).then_some((scope.clone(), matches, scopes[scope]))
         })
         .max_by(|left, right| left.1.cmp(&right.1).then_with(|| left.2.cmp(&right.2)))
-        .map(|entry| entry.0);
-    let suggested_type = if staged.iter().all(|entry| is_test_path(&entry.path))
+        .map(|entry| entry.0)
+        .filter(|_| uses_conventional);
+    let suggested_type = if !uses_conventional {
+        None
+    } else if staged.iter().all(|entry| is_test_path(&entry.path))
         && !staged.is_empty()
         && types.contains_key(TEST_TYPE)
     {

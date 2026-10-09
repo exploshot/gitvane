@@ -144,6 +144,8 @@ impl ReadResult {
                         MessageAvailability::Indexing => {
                             value.sampled_commits == 0
                                 && !value.history_complete
+                                && value.conventional_percent == 0
+                                && !value.conventional
                                 && value.subject_limit.is_none()
                                 && value.suggested_type.is_none()
                                 && value.suggested_scope.is_none()
@@ -153,6 +155,8 @@ impl ReadResult {
                         MessageAvailability::NoHistory => {
                             value.sampled_commits == 0
                                 && value.history_complete
+                                && value.conventional_percent == 0
+                                && !value.conventional
                                 && value.subject_limit.is_none()
                                 && value.suggested_type.is_none()
                                 && value.suggested_scope.is_none()

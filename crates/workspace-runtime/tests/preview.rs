@@ -376,6 +376,32 @@ fn react_fixture_mapping_rejects_cross_revision_and_traversal_messages() {
 }
 
 #[test]
+fn svelte_mapping_rejects_foreign_revision_and_path_traversal() {
+    let root = adapter_root();
+    std::fs::write(root.path().join("src/App.svelte"), "<p>Preview</p>")
+        .expect("Svelte fixture source");
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    state
+        .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
+        .expect("handshake");
+    let mounted = adapter_wire(serde_json::json!({
+        "kind": "mounted", "value": adapter_instance("svelte:1", "src/App.svelte")
+    }));
+    state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("mount");
+    assert_eq!(state.snapshot().instances.len(), 1);
+    assert!(state.accept_raw(&mounted, ADAPTER_SESSION_ID, "foreign-revision").is_err());
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Error);
+    state
+        .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
+        .expect("new handshake");
+    let malicious = adapter_wire(serde_json::json!({
+        "kind": "mounted", "value": adapter_instance("svelte:2", "../src/App.svelte")
+    }));
+    assert!(state.accept_raw(&malicious, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err());
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Error);
+}
+
+#[test]
 fn preview_adapter_negotiates_capabilities_and_reports_unsupported_builds() {
     let root = adapter_root();
     let mut state = PreviewAdapterState::new(root.path().to_path_buf());

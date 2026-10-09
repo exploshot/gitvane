@@ -601,6 +601,107 @@ describe('GcPreviewPanel', () => {
     expect(browser.navigatePreview).toHaveBeenCalled()
   })
 
+  it('limits Svelte mappings to changed revision files and reports absent page instances', async () => {
+    runningSession()
+    measuredSurface()
+    const record = preview.records.review as { settings: unknown }
+    record.settings = { proposal: { projectRoot: 'web' } }
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'svelte',
+      adapterVersion: '1.0', buildMode: 'developmentClient', capabilities: ['sourceMapping', 'focus'],
+      instances: [
+        { instanceId: 'changed', source: { path: 'src/Item.svelte', line: 3, column: 2,
+          evidence: 'compilerSourceMap' }, rootId: null },
+        { instanceId: 'unchanged', source: { path: 'src/Other.svelte', line: 3, column: 2,
+          evidence: 'compilerSourceMap' }, rootId: null },
+      ], routeCandidates: [] })
+    const changedPaths = ['web/src/Item.svelte', 'web/src/Server.svelte']
+    expect(changedPaths.length).toBeGreaterThan(0)
+    const wrapper = mount(GcPreviewPanel, { props: { ...props, changedPaths, changedPathsComplete: true } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain('src/Item.svelte:3:2')
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain('src/Other.svelte')
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterSourceNotReported('web/src/Server.svelte'))
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.adapterFocus}: changed"]`).trigger('click')
+    expect(browser.focusPreviewInstance).toHaveBeenCalledWith(expect.any(String), 'changed')
+    expect(wrapper.find(`button[aria-label="${PREVIEW_COPY.adapterFocus}: unchanged"]`).exists()).toBe(false)
+  })
+
+  it('preserves manual navigation when the changed-file set is incomplete', async () => {
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'svelte',
+      adapterVersion: '1.0', buildMode: 'developmentClient', capabilities: ['sourceMapping', 'focus'],
+      instances: [{ instanceId: 'unknown', source: { path: 'src/Item.svelte', line: 3, column: 2,
+        evidence: 'compilerSourceMap' }, rootId: null }], routeCandidates: [] })
+    const wrapper = mount(GcPreviewPanel, { props: { ...props, changedPathsComplete: false } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterChangedFilesUnavailable)
+    expect(wrapper.find(`button[aria-label="${PREVIEW_COPY.adapterFocus}: unknown"]`).exists()).toBe(false)
+    expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeUndefined()
+  })
+
+  it('reports rendered instances on another route without claiming the adapter is empty', async () => {
+    runningSession()
+    measuredSurface()
+    const record = preview.records.review as { settings: unknown }
+    record.settings = { proposal: { projectRoot: 'web' } }
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'svelte',
+      adapterVersion: '1.0', buildMode: 'developmentClient', capabilities: ['sourceMapping', 'focus'],
+      instances: [{ instanceId: 'other-route', source: { path: 'src/Other.svelte', line: 3, column: 2,
+        evidence: 'compilerSourceMap' }, rootId: null }], routeCandidates: [] })
+    const changedPaths = ['web/src/Item.svelte']
+    expect(changedPaths.length).toBeGreaterThan(0)
+    const wrapper = mount(GcPreviewPanel, { props: { ...props, changedPaths, changedPathsComplete: true } })
+    await flushPromises()
+    const adapter = wrapper.get('[data-ui="preview.adapter"]')
+    expect(adapter.text()).toContain(PREVIEW_COPY.adapterNoChangedInstances)
+    expect(adapter.text()).not.toContain(PREVIEW_COPY.adapterEmpty)
+    expect(adapter.text()).not.toContain('src/Other.svelte')
+    expect(wrapper.find(`button[aria-label="${PREVIEW_COPY.adapterFocus}: other-route"]`).exists()).toBe(false)
+    expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeUndefined()
+  })
+
+  it('does not claim source metadata is unavailable for changed files on another route', async () => {
+    runningSession()
+    measuredSurface()
+    const record = preview.records.review as { settings: unknown }
+    record.settings = { proposal: { projectRoot: 'web' } }
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'svelte',
+      adapterVersion: '1.0', buildMode: 'developmentClient', capabilities: ['sourceMapping', 'focus'],
+      instances: [{ instanceId: 'other-route', source: { path: 'src/Other.svelte', line: 3, column: 2,
+        evidence: 'compilerSourceMap' }, rootId: null }], routeCandidates: [] })
+    const changedPaths = ['web/src/Item.svelte', 'web/src/Server.svelte']
+    expect(changedPaths.length).toBeGreaterThan(0)
+    const wrapper = mount(GcPreviewPanel, { props: { ...props, changedPaths, changedPathsComplete: true } })
+    await flushPromises()
+    const adapter = wrapper.get('[data-ui="preview.adapter"]')
+    for (const path of changedPaths) {
+      expect(adapter.text()).toContain(PREVIEW_COPY.adapterSourceNotReported(path))
+    }
+    expect(adapter.text()).not.toContain('mounted source metadata is unavailable')
+    expect(adapter.text()).toContain(PREVIEW_COPY.adapterNoChangedInstances)
+    expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeUndefined()
+  })
+
+  it('reports unavailable mapping when the Svelte project root is missing', async () => {
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'svelte',
+      adapterVersion: '1.0', buildMode: 'developmentClient', capabilities: ['sourceMapping', 'focus'],
+      instances: [{ instanceId: 'unknown', source: { path: 'src/Item.svelte', line: 3, column: 2,
+        evidence: 'compilerSourceMap' }, rootId: null }], routeCandidates: [] })
+    const changedPath = 'web/src/Item.svelte'
+    const changedPaths = [changedPath]
+    expect(changedPaths.length).toBeGreaterThan(0)
+    const wrapper = mount(GcPreviewPanel, { props: { ...props, changedPaths, changedPathsComplete: true } })
+    await flushPromises()
+    const adapter = wrapper.get('[data-ui="preview.adapter"]')
+    expect(adapter.text()).toContain(PREVIEW_COPY.adapterUnavailable)
+    expect(adapter.text()).not.toContain(PREVIEW_COPY.adapterNoChangedInstances)
+    expect(adapter.text()).not.toContain(PREVIEW_COPY.adapterSourceNotReported(changedPath))
+    expect(wrapper.find(`button[aria-label="${PREVIEW_COPY.adapterFocus}: unknown"]`).exists()).toBe(false)
+  })
+
   it('clears mapped instances and focus when the child viewport fails', async () => {
     runningSession()
     measuredSurface()

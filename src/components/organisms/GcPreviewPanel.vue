@@ -97,12 +97,27 @@ let dragWidth = 0
 const visibleAdapter = computed(() => browserReady.value && attachedSessionId === sessionId.value ? adapter.value : null)
 const changedFilesUnavailable = computed(() => visibleAdapter.value?.adapterName === 'vue'
   && (props.changedPaths === null || props.changedPaths === undefined || props.changedPathsComplete === false))
+const svelteChangedPaths = computed(() => {
+  if (visibleAdapter.value?.adapterName !== 'svelte' || props.changedPathsComplete !== true
+    || props.changedPaths == null) return null
+  return props.changedPaths.filter(path => path.endsWith('.svelte'))
+})
 const mappedInstances = computed(() => {
-  if (visibleAdapter.value?.status !== 'available' || props.changedPaths === null || changedFilesUnavailable.value) return []
+  const snapshot = visibleAdapter.value
+  if (snapshot?.status !== 'available' || changedFilesUnavailable.value) return []
+  if (snapshot.adapterName === 'svelte') {
+    const paths = svelteChangedPaths.value
+    const root = state.value?.settings?.proposal.projectRoot
+    if (paths === null || root == null) return []
+    const prefix = root === '.' ? '' : `${root}/`
+    const changed = new Set(paths)
+    return snapshot.instances.filter(instance => changed.has(`${prefix}${instance.source.path}`))
+  }
+  if (props.changedPaths === null) return []
   const changed = props.changedPaths === undefined ? null : new Set(props.changedPaths)
-  return visibleAdapter.value.instances.filter(instance =>
+  return snapshot.instances.filter(instance =>
     (changed === null || changed.has(instance.source.path))
-    && (visibleAdapter.value?.adapterName === 'vue' || props.selectedPath === null
+    && (snapshot.adapterName === 'vue' || props.selectedPath === null
       || props.selectedPath === undefined || instance.source.path === props.selectedPath))
 })
 const unmappedPaths = computed(() => {
@@ -113,7 +128,9 @@ const unmappedPaths = computed(() => {
 })
 const changedMappingStatus = computed<'available' | 'unsupported' | 'unavailable'>(() => {
   if (visibleAdapter.value?.status === 'unsupported') return 'unsupported'
-  if (visibleAdapter.value?.status !== 'available' || props.changedPaths === null || changedFilesUnavailable.value) return 'unavailable'
+  if (visibleAdapter.value?.status !== 'available' || props.changedPaths === null || changedFilesUnavailable.value
+    || (visibleAdapter.value.adapterName === 'svelte'
+      && (svelteChangedPaths.value === null || state.value?.settings?.proposal.projectRoot == null))) return 'unavailable'
   return mappedInstances.value.length > 0 ? 'available' : 'unsupported'
 })
 const adapterMessage = computed(() => {
@@ -125,6 +142,15 @@ const adapterMessage = computed(() => {
     case 'unavailable': return copy.adapterUnavailable
     default: return copy.adapterAbsent
   }
+})
+const unreportedSveltePaths = computed(() => {
+  const paths = svelteChangedPaths.value
+  if (paths === null) return []
+  const root = state.value?.settings?.proposal.projectRoot
+  if (root === undefined || root === null) return []
+  const prefix = root === '.' ? '' : `${root}/`
+  const mapped = new Set(mappedInstances.value.map(instance => `${prefix}${instance.source.path}`))
+  return paths.filter(path => !mapped.has(path))
 })
 
 function loseBrowser(id: string): void {
@@ -486,8 +512,9 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="visibleAdapter?.buildMode === 'productionNoMetadata'">{{ copy.adapterProduction }}</p>
       <template v-if="visibleAdapter?.status === 'available'">
         <p v-if="!visibleAdapter.capabilities.includes('focus')">{{ copy.adapterNoFocus }}</p>
-        <p v-if="changedFilesUnavailable || changedPaths === null">{{ copy.adapterChangedFilesUnavailable }}</p>
-        <p v-else-if="mappedInstances.length === 0" data-state="unsupported">{{ visibleAdapter.adapterName === 'vue' && changedPaths !== undefined ? copy.adapterNoChangedInstances : props.selectedPath ? copy.adapterSourceUnsupported : copy.adapterEmpty }}</p>
+        <p v-if="changedFilesUnavailable || (visibleAdapter.adapterName === 'svelte' && svelteChangedPaths === null) || (visibleAdapter.adapterName !== 'svelte' && changedPaths === null)">{{ copy.adapterChangedFilesUnavailable }}</p>
+        <p v-else-if="visibleAdapter.adapterName === 'svelte' && state?.settings?.proposal.projectRoot == null">{{ copy.adapterUnavailable }}</p>
+        <p v-else-if="mappedInstances.length === 0" data-state="unsupported">{{ visibleAdapter.adapterName === 'svelte' && visibleAdapter.instances.length > 0 ? copy.adapterNoChangedInstances : visibleAdapter.adapterName === 'vue' && changedPaths !== undefined ? copy.adapterNoChangedInstances : props.selectedPath ? copy.adapterSourceUnsupported : copy.adapterEmpty }}</p>
         <ul v-else>
           <li v-for="instance in mappedInstances" :key="instance.instanceId">
             <code>{{ visibleAdapter.adapterName === 'vue' && instance.source.evidence === 'runtimeComponent' ? instance.source.path : copy.adapterSource(instance.source.path, instance.source.line, instance.source.column) }}</code>
@@ -497,6 +524,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
           </li>
         </ul>
         <p v-if="unmappedPaths.length > 0">{{ copy.adapterUnmappedChanged(unmappedPaths.length) }}</p>
+        <p v-for="path in unreportedSveltePaths" :key="path">{{ copy.adapterSourceNotReported(path) }}</p>
         <div v-if="visibleAdapter.routeCandidates.length > 0">
           <h4>{{ copy.adapterRoutes }}</h4>
           <p>{{ copy.adapterRoutesHint }}</p>

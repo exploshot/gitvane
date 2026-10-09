@@ -25,11 +25,11 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 77),
-    'git-engine': ('git_engine_integration', 2127),
+    'git-engine': ('git_engine_integration', 2128),
     'agents': ('agents_integration', 290),
     'gitvane-core': ('issue_tracker_origin', 29),
     'store': ('store_integration', 894),
-    'ngg': ('ngg_integration', 531),
+    'ngg': ('ngg_integration', 532),
     'providers': ('providers_integration', 859),
     'shared-errors': ('shared_errors_integration', 25),
     'shared-types': ('shared_types_integration', 412),
@@ -71,9 +71,9 @@ RESTORED_COMMIT_ROW_TESTS = (
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 858)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
-    'git-engine': 'f873c49e38256dd898902f83592f146392cf29778115050958905e231db4a478',
+    'git-engine': '3f9d4b2c70167cd95893b97f8dbabd01b3078fe166d00e596214907470e13a60',
     'agents': '130a544158cae0767d2b81ac6394da2cadddb88d09c747ea30bab88b42590a98',
-    'ngg': 'f9064b96285d793987d1ba26db17b0ed59301295f80c2ca602fdc3d3214dc3cf',
+    'ngg': '7635288da7ac1baa49f6436f809e8d387ffa0696a72eb25a6ccf382b433b2e87',
     'gitvane-core': '58f35c144b2f16db5c42158042cc42f4c474674db17327a4688e95a42ed6e5e1',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
     'gitvane-core/stack_import_binding': '74fbd6048733c71e398f8e9adc448a3b880f6ed85f6a8c93509f71603ef963f7',
@@ -95,7 +95,7 @@ EXPECTED_NAME_DIGESTS = {
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2126),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2127),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 893),
 }
 REQUIRED_TEST_NAMES = {

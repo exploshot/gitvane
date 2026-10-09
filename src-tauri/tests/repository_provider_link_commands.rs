@@ -196,6 +196,32 @@ async fn ownership_remotes_preflight_reports_removed_repository() {
     assert!(local.contains("Err(error) => ownership_gaps_read_error(error)"));
 }
 
+#[tokio::test]
+async fn ownership_remotes_preflight_reports_dangling_worktree_git_file() {
+    let clone = local_clone(CLONE_NAME);
+    let linked_path = clone.root.path().join(LINKED_WORKTREE_NAME);
+    linked_worktree_identity(&clone, LINKED_WORKTREE_NAME);
+    let identity = repository_identity_from_directory(&linked_path).expect("worktree identity");
+    let recorded_identity = identity.as_str().to_string();
+    grant_repository_to_scope(identity, &linked_path, GrantSource::UserDialog)
+        .expect("worktree grant");
+    let git_directory =
+        git2::Repository::open(&linked_path).expect("linked worktree").path().to_path_buf();
+    std::fs::remove_dir_all(git_directory).expect("remove linked Git directory");
+    assert!(linked_path.join(".git").is_file());
+
+    let error = ngg::ipc::ownership_gaps_remotes_preflight(
+        None,
+        linked_path.to_str().expect("UTF-8 worktree path").to_string(),
+    )
+    .await
+    .expect_err("dangling worktree must return typed unavailability");
+    let result = ngg::ipc::ownership_gaps_read_error(error)
+        .expect("dangling worktree must return typed unavailability");
+    assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
+    assert!(ngg::ipc::dispatch::remove_repository_grant(&recorded_identity).expect("remove grant"));
+}
+
 #[test]
 fn ownership_remotes_preflight_keeps_other_read_failures_scoped_to_ownership() {
     let error = IpcError::from(Error::Repo {

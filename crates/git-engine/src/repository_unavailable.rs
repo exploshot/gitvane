@@ -3,6 +3,7 @@ use std::path::Path;
 use shared_types::RepositoryUnavailableReason;
 
 const GIT_DIRECTORY: &str = ".git";
+const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir:";
 const HEAD_FILE: &str = "HEAD";
 
 pub fn repository_unavailable_reason(path: &Path) -> RepositoryUnavailableReason {
@@ -49,7 +50,7 @@ fn unavailable_gitdir_file(worktree: &Path, git_directory: &Path) -> RepositoryU
     let Some(target) = contents
         .lines()
         .next()
-        .and_then(|line| line.strip_prefix("gitdir:"))
+        .and_then(|line| line.strip_prefix(GIT_DIRECTORY_POINTER_PREFIX))
         .map(str::trim)
         .filter(|target| !target.is_empty())
     else {
@@ -58,6 +59,9 @@ fn unavailable_gitdir_file(worktree: &Path, git_directory: &Path) -> RepositoryU
     let target = Path::new(target);
     let target = if target.is_absolute() { target.to_path_buf() } else { worktree.join(target) };
     match std::fs::metadata(&target) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            RepositoryUnavailableReason::Missing
+        }
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
             RepositoryUnavailableReason::PermissionDenied
         }

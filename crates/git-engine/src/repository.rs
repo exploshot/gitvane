@@ -42,6 +42,7 @@ const INDEX_FILE_NAME: &str = "index";
 const PINNED_PATH_NOT_UTF8: &str = "pinned directory path is not valid UTF-8";
 const OBJECTS_DIRECTORY_NAME: &str = "objects";
 const GIT_DIRECTORY_ENTRY: &str = ".git";
+const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir:";
 #[cfg(unix)]
 const LOCAL_CHECK_HEAD: &str = "HEAD";
 #[cfg(unix)]
@@ -880,10 +881,36 @@ fn repository_open_error(
     error: git2::Error,
 ) -> Error {
     if error.code() == ErrorCode::NotFound {
-        match git_entry.try_exists() {
-            Ok(false) => return Error::RepositoryNotFound { path: path.to_path_buf() },
+        match std::fs::metadata(git_entry) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Error::RepositoryNotFound { path: path.to_path_buf() };
+            }
             Err(error) => return repository_directory_error(git_entry, error),
-            Ok(true) => {}
+            Ok(metadata) if metadata.is_file() => {
+                let contents = match std::fs::read_to_string(git_entry) {
+                    Ok(contents) => contents,
+                    Err(error) => return repository_directory_error(git_entry, error),
+                };
+                if let Some(target) = contents
+                    .lines()
+                    .next()
+                    .and_then(|line| line.strip_prefix(GIT_DIRECTORY_POINTER_PREFIX))
+                    .map(str::trim)
+                    .filter(|target| !target.is_empty())
+                {
+                    let target = Path::new(target);
+                    let target =
+                        if target.is_absolute() { target.to_path_buf() } else { path.join(target) };
+                    match std::fs::metadata(&target) {
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            return Error::RepositoryNotFound { path: path.to_path_buf() };
+                        }
+                        Err(error) => return repository_directory_error(&target, error),
+                        Ok(_) => {}
+                    }
+                }
+            }
+            Ok(_) => {}
         }
     }
     Error::Repo {

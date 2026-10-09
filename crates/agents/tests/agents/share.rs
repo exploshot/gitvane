@@ -23,6 +23,8 @@ const MOUNT_DIRECTORY: &str = "mounted-directory";
 const MOUNT_NONCE_FILE: &str = ".gitvane-mount-nonce";
 const MOUNT_NONCE_MODE: u32 = 0o600;
 const MOUNT_NONCE_BYTES: usize = 32;
+const STALE_NONCE_BYTE: u8 = 7;
+const OUTSIDE_CHALLENGE_FILE: &str = "outside-challenge";
 
 struct Fixture {
     _root: TempDir,
@@ -122,15 +124,48 @@ fn mount_challenge_is_fresh_private_and_removed_after_verification_or_failure() 
 }
 
 #[test]
-fn stale_mount_challenge_is_refused_before_boot() {
+fn stale_mount_challenge_is_replaced_before_boot() {
     let fixture = Fixture::new();
     let challenge = fixture.identity.canonical_path.join(MOUNT_NONCE_FILE);
-    fs::write(&challenge, [7_u8; MOUNT_NONCE_BYTES]).expect("stale challenge");
+    let stale = [STALE_NONCE_BYTE; MOUNT_NONCE_BYTES];
+    fs::write(&challenge, stale).expect("stale challenge");
+    fs::set_permissions(&challenge, fs::Permissions::from_mode(MOUNT_NONCE_MODE))
+        .expect("stale challenge mode");
+    let share = fixture.share();
+    let fresh = fs::read(&challenge).expect("fresh challenge");
+    assert_eq!(fresh.len(), MOUNT_NONCE_BYTES);
+    assert_ne!(fresh, stale);
+    share.mount_identity().expect("fresh mount identity");
+    drop(share);
+    assert!(!challenge.exists());
+}
+
+#[test]
+fn symlinked_mount_challenge_is_refused_before_boot() {
+    let fixture = Fixture::new();
+    let challenge = fixture.identity.canonical_path.join(MOUNT_NONCE_FILE);
+    let outside = fixture.checkout.join(OUTSIDE_CHALLENGE_FILE);
+    let stale = [STALE_NONCE_BYTE; MOUNT_NONCE_BYTES];
+    fs::write(&outside, stale).expect("outside challenge");
+    symlink(&outside, &challenge).expect("symlinked challenge");
+    assert_unsafe(
+        WorktreeShare::prepare(&fixture.identity, &fixture.checkout, fence()),
+        MicroVmStage::Preflight,
+    );
+    assert!(fs::symlink_metadata(&challenge).expect("symlink retained").file_type().is_symlink());
+    assert_eq!(fs::read(&outside).expect("outside retained"), stale);
+}
+
+#[test]
+fn directory_mount_challenge_is_refused_before_boot() {
+    let fixture = Fixture::new();
+    let challenge = fixture.identity.canonical_path.join(MOUNT_NONCE_FILE);
+    fs::create_dir(&challenge).expect("directory challenge");
     assert_unsafe(
         WorktreeShare::prepare(&fixture.identity, &fixture.checkout, fence()),
         MicroVmStage::Mount,
     );
-    assert_eq!(fs::read(&challenge).expect("stale challenge retained"), [7_u8; MOUNT_NONCE_BYTES]);
+    assert!(challenge.is_dir());
 }
 
 #[test]

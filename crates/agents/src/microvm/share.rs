@@ -1,6 +1,6 @@
 use crate::RepositoryLeaseFence;
 use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
-use rustix::fs::{AtFlags, Mode, OFlags, fchmod, open, openat, unlinkat};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, fchmod, open, openat, statat, unlinkat};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use std::collections::BTreeMap;
@@ -161,6 +161,7 @@ impl WorktreeShare {
     }
 
     fn create_mount_nonce(&mut self) -> Result<()> {
+        self.remove_stale_mount_nonce()?;
         let mut nonce = [0_u8; HOST_NONCE_BYTES];
         getrandom::fill(&mut nonce).map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
         let mut file = File::from(
@@ -177,6 +178,20 @@ impl WorktreeShare {
             .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
         file.write_all(&nonce).map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
         file.sync_all().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        Ok(())
+    }
+
+    fn remove_stale_mount_nonce(&self) -> Result<()> {
+        let existing = match statat(&self.directory, MOUNT_NONCE_FILE, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(existing) => existing,
+            Err(rustix::io::Errno::NOENT) => return Ok(()),
+            Err(_) => return Err(unsafe_worktree(MicroVmStage::Mount)),
+        };
+        if FileType::from_raw_mode(existing.st_mode) != FileType::RegularFile {
+            return Err(unsafe_worktree(MicroVmStage::Mount));
+        }
+        unlinkat(&self.directory, MOUNT_NONCE_FILE, AtFlags::empty())
+            .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
         Ok(())
     }
 

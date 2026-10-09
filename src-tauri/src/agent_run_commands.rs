@@ -2,7 +2,7 @@ use crate::desktop_workers;
 use crate::error::IpcError;
 use crate::ipc::dispatch;
 use agents::microvm::session::MicroVmRunner;
-use gitvane_core::model_providers::{MODEL_PROVIDER_PROFILE_DIRECTORY, ModelProviderSnapshot};
+use gitvane_core::model_providers::ModelProviderSnapshot;
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::agent_history::{
@@ -214,7 +214,7 @@ pub async fn get_model_provider_snapshot(
 fn model_provider_profile_root(app: &AppHandle) -> std::result::Result<PathBuf, IpcError> {
     app.path()
         .app_data_dir()
-        .map(|directory| directory.join(MODEL_PROVIDER_PROFILE_DIRECTORY))
+        .map(|directory| gitvane_core::model_providers::model_provider_profile_root(&directory))
         .map_err(|error| IpcError::from(Error::Ipc { detail: error.to_string() }))
 }
 

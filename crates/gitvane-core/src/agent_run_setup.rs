@@ -1,4 +1,5 @@
 use crate::agent_run_egress::ProviderSessionGateway;
+use crate::model_providers::model_provider_profile_root;
 use agents::microvm::session::{MicroVmRunner, SelectedCliProfile, SelectedCliProfileLoader};
 use agents::{ContainedWorkerBackend, LeaseService, read_selected_cli_credential};
 use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
@@ -176,7 +177,7 @@ pub struct RunServiceIntegrations {
 
 pub fn selected_cli_profile_for_account(
     registry: &AccountRegistry,
-    profile_root: &Path,
+    app_data_dir: &Path,
     account_id: &AccountId,
 ) -> Result<SelectedCliProfile> {
     let profile = registry
@@ -192,8 +193,9 @@ pub fn selected_cli_profile_for_account(
         AccountToolKind::Codex => CODEX_CLI,
         AccountToolKind::ClaudeCode => CLAUDE_CLI,
     };
+    let profile_root = model_provider_profile_root(app_data_dir);
     let directory = profile_root.join(profile.directory_name());
-    let bytes = read_selected_cli_credential(profile.tool, profile_root, &directory)
+    let bytes = read_selected_cli_credential(profile.tool, &profile_root, &directory)
         .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
     SelectedCliProfile::new(cli.to_owned(), bytes)
         .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
@@ -241,12 +243,12 @@ pub fn initialize_run_services(
 
     let gateway = Arc::new(ProviderSessionGateway::configured(Arc::clone(&store)));
     let selected_profile_store = Arc::clone(&store);
-    let selected_profile_root = app_data_dir.to_path_buf();
+    let selected_profile_data_dir = app_data_dir.to_path_buf();
     let profile_loader: Arc<SelectedCliProfileLoader> = Arc::new(move |account_id| {
         let (registry, _) = selected_profile_store
             .load_configured_account_registry_revision()
             .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
-        selected_cli_profile_for_account(&registry, &selected_profile_root, account_id)
+        selected_cli_profile_for_account(&registry, &selected_profile_data_dir, account_id)
     });
     let isolated = resource_dir
         .and_then(|directory| {

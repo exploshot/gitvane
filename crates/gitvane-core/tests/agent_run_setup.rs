@@ -5,6 +5,7 @@ use gitvane_core::agent_run_setup::{
     locate_installed_bundle, locate_installed_worker_backend, packaged_cli_resource_directory,
     selected_cli_profile_for_account, submit_agent_run,
 };
+use gitvane_core::model_providers::model_provider_profile_root;
 use shared_errors::{
     AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error, GuestImageProbeFailure,
     MicroVmRefusal, MicroVmStage, Result,
@@ -212,14 +213,15 @@ fn profile(id: &str) -> AccountProfile {
 }
 
 #[test]
-fn selected_cli_profile_reads_only_the_leased_account() {
+fn selected_cli_profile_reads_configured_root_only_for_the_leased_account() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = open_app_sql_store(directory.path()).expect("sql store");
     let (_, revision) = store.load_configured_account_registry_revision().expect("empty registry");
     let selected = profile(SECOND_ACCOUNT_ID);
     let unavailable = profile(FIRST_ACCOUNT_ID);
-    let selected_path = directory.path().join(selected.directory_name());
-    std::fs::create_dir(&selected_path).expect("selected directory");
+    let selected_path =
+        model_provider_profile_root(directory.path()).join(selected.directory_name());
+    std::fs::create_dir_all(&selected_path).expect("selected directory");
     std::fs::write(selected_path.join("auth.json"), b"{\"selected\":true}")
         .expect("selected credential");
     store
@@ -242,6 +244,14 @@ fn selected_cli_profile_reads_only_the_leased_account() {
         Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
     ));
     std::fs::remove_file(selected_path.join("auth.json")).expect("remove credential");
+    assert!(matches!(
+        selected_cli_profile_for_account(&registry, directory.path(), &selected.id),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    let misplaced_path = directory.path().join(selected.directory_name());
+    std::fs::create_dir(&misplaced_path).expect("misplaced directory");
+    std::fs::write(misplaced_path.join("auth.json"), b"{\"misplaced\":true}")
+        .expect("misplaced credential");
     assert!(matches!(
         selected_cli_profile_for_account(&registry, directory.path(), &selected.id),
         Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })

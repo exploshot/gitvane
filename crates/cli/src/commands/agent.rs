@@ -707,7 +707,7 @@ pub async fn model_with_store(
     root: &Path,
     local: Option<&Local>,
 ) -> Result<Output, Failure> {
-    let profile_root = root.join(model_providers::MODEL_PROVIDER_PROFILE_DIRECTORY);
+    let profile_root = model_providers::model_provider_profile_root(root);
     let (name, snapshot) = match command {
         ModelCommand::Snapshot => {
             (SNAPSHOT_COMMAND, model_providers::snapshot_with_probe(store, &profile_root).await?)

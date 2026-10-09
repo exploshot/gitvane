@@ -106,7 +106,9 @@ impl SessionGateway for ProviderSessionGateway {
                 if !profiles.unavailable.is_empty() {
                     return Err(denied());
                 }
-                let (policy, credentials) = ProfileCredentials::from_profiles(&profiles.profiles)?;
+                let registry = store.load_configured_account_registry()?;
+                let (policy, credentials) =
+                    ProfileCredentials::from_configuration(&profiles.profiles, &registry)?;
                 Arc::new(SessionEgress {
                     service: EgressService::new(policy),
                     credentials: Arc::new(credentials),

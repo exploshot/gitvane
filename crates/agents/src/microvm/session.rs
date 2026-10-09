@@ -76,7 +76,7 @@ const GUEST_MCP_REVOKE_COMMAND: &[u8] = b"mcp-revoke:";
 const GUEST_MCP_REVOKED_REPLY: &[u8] = b"mcp-revoked:";
 const GUEST_MCP_RESIDUE: &str = "guest-mcp";
 const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
-const EGRESS_REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
+const EGRESS_REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_PENDING_EGRESS_REQUESTS: usize = 1;
 const CONTROL_EXIT: &[u8] = b"exit";
 const CONTROL_CAPABILITY: &[u8] = b"capability:";
@@ -90,6 +90,10 @@ const MAX_CLI_ID_BYTES: usize = 64;
 const PROFILE_SEQUENCE: u64 = OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP;
 const PROFILE_RESIDUE: &str = "oauth-profile";
 const EGRESS_STATUS_BYTES: usize = 2;
+const EGRESS_LENGTH_BYTES: usize = 4;
+const EGRESS_RESPONSE_HEADER_BYTES: usize = EGRESS_STATUS_BYTES + EGRESS_LENGTH_BYTES;
+const EGRESS_RESPONSE_CHUNK_BYTES: usize =
+    shared_types::microvm::MAX_SESSION_EVENT_BYTES - EGRESS_RESPONSE_HEADER_BYTES;
 const EGRESS_DENIED_STATUS: u16 = 403;
 const CLEAN_CANCELLATION_RESIDUE_COUNT: usize = 1;
 const GATEWAY_RESIDUE: &str = "gateway";
@@ -626,6 +630,14 @@ pub struct ResourceLimits {
 }
 
 impl ResourceLimits {
+    pub fn vcpus(&self) -> u8 {
+        self.vcpus
+    }
+
+    pub fn memory_bytes(&self) -> u64 {
+        self.memory_bytes
+    }
+
     pub fn new(
         vcpus: u8,
         memory_bytes: u64,
@@ -2100,22 +2112,43 @@ async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<(
         Ok(response) => (response.status, response.body),
         Err(_) => (EGRESS_DENIED_STATUS, Vec::new()),
     };
-    let mut payload = Vec::with_capacity(EGRESS_STATUS_BYTES + body.len());
-    payload.extend_from_slice(&status.to_be_bytes());
-    payload.extend_from_slice(&body);
-    let reply = GuestFrame::new(
-        GuestChannel::Egress,
-        inner.description.session_id.clone(),
-        inner.nonce,
-        inner.next_sequence()?,
-        payload,
-        FrameLimits::default(),
-    )?;
+    let length = u32::try_from(body.len())
+        .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
     let transport = Arc::clone(&inner.services.transport);
     let id = inner.description.session_id.clone();
-    tokio::task::spawn_blocking(move || transport.send(reply))
-        .await
-        .map_err(|_| failed(MicroVmStage::Egress, &id))?
+    let request_inner = Arc::clone(inner);
+    let failed_id = id.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut chunks = body.chunks(EGRESS_RESPONSE_CHUNK_BYTES);
+        let mut first =
+            Vec::with_capacity(EGRESS_RESPONSE_HEADER_BYTES + EGRESS_RESPONSE_CHUNK_BYTES);
+        first.extend_from_slice(&status.to_be_bytes());
+        first.extend_from_slice(&length.to_be_bytes());
+        if let Some(chunk) = chunks.next() {
+            first.extend_from_slice(chunk);
+        }
+        transport.send(GuestFrame::new(
+            GuestChannel::Egress,
+            id.clone(),
+            request_inner.nonce,
+            request_inner.next_sequence()?,
+            first,
+            FrameLimits::default(),
+        )?)?;
+        for chunk in chunks {
+            transport.send(GuestFrame::new(
+                GuestChannel::Egress,
+                id.clone(),
+                request_inner.nonce,
+                request_inner.next_sequence()?,
+                chunk.to_vec(),
+                FrameLimits::default(),
+            )?)?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| failed(MicroVmStage::Egress, &failed_id))?
 }
 
 fn forward_cli_event(inner: &SessionInner, event: SessionEvent) -> Result<()> {
@@ -3457,7 +3490,11 @@ impl GuestTransport for NativeGuestTransport {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         self.outbound_sequence.fetch_max(frame.sequence(), Ordering::AcqRel);
-        let bytes = frame.encode(FrameLimits::default())?;
+        let bytes = frame.encode(if frame.channel() == GuestChannel::Egress {
+            FrameLimits::egress()
+        } else {
+            FrameLimits::default()
+        })?;
         if frame.channel() == GuestChannel::Egress {
             let mut egress = self.egress.lock().map_err(|_| failed(MicroVmStage::Egress, &id))?;
             return egress
@@ -3622,7 +3659,7 @@ impl GuestTransport for NativeGuestTransport {
             .name(EGRESS_READER_NAME.to_owned())
             .spawn(move || {
                 loop {
-                    let frame = GuestFrame::read_from(&mut reader, FrameLimits::default());
+                    let frame = GuestFrame::read_from(&mut reader, FrameLimits::egress());
                     let failed = frame.is_err();
                     if sender.blocking_send(frame).is_err() || failed {
                         break;

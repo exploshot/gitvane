@@ -16,6 +16,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 use store::SqlStore;
@@ -43,6 +44,33 @@ const DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_SCRATCH_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
 const DEFAULT_RUNTIME: Duration = Duration::from_secs(3600);
+const VCPUS_ENV: &str = "GITVANE_MICROVM_VCPUS";
+const MEMORY_BYTES_ENV: &str = "GITVANE_MICROVM_MEMORY_BYTES";
+const SCRATCH_BYTES_ENV: &str = "GITVANE_MICROVM_SCRATCH_BYTES";
+const OUTPUT_BYTES_ENV: &str = "GITVANE_MICROVM_OUTPUT_BYTES";
+const RUNTIME_SECONDS_ENV: &str = "GITVANE_MICROVM_RUNTIME_SECONDS";
+
+fn resource_setting<T: FromStr>(name: &str, default: T) -> Result<T> {
+    match std::env::var(name) {
+        Ok(value) => value.parse().map_err(|_| resource_setting_error()),
+        Err(std::env::VarError::NotPresent) => Ok(default),
+        Err(std::env::VarError::NotUnicode(_)) => Err(resource_setting_error()),
+    }
+}
+
+fn resource_setting_error() -> Error {
+    Error::MicroVmRefused { stage: MicroVmStage::Preflight, reason: MicroVmRefusal::DiskLimit }
+}
+
+pub fn configured_resource_limits() -> Result<ResourceLimits> {
+    ResourceLimits::new(
+        resource_setting(VCPUS_ENV, DEFAULT_VCPUS)?,
+        resource_setting(MEMORY_BYTES_ENV, DEFAULT_MEMORY_BYTES)?,
+        resource_setting(SCRATCH_BYTES_ENV, DEFAULT_SCRATCH_BYTES)?,
+        resource_setting(OUTPUT_BYTES_ENV, DEFAULT_OUTPUT_BYTES)?,
+        Duration::from_secs(resource_setting(RUNTIME_SECONDS_ENV, DEFAULT_RUNTIME.as_secs())?),
+    )
+}
 
 pub struct MicroVmBundle {
     architecture: GuestArchitecture,
@@ -73,6 +101,19 @@ impl MicroVmBundle {
     }
 
     pub fn locate(resource_dir: &Path, app_data_dir: &Path) -> Result<Self> {
+        let limits = configured_resource_limits()?;
+        Self::locate_with_limits(resource_dir, app_data_dir, limits)
+    }
+
+    pub fn limits(&self) -> ResourceLimits {
+        self.limits
+    }
+
+    pub fn locate_with_limits(
+        resource_dir: &Path,
+        app_data_dir: &Path,
+        limits: ResourceLimits,
+    ) -> Result<Self> {
         if !resource_dir.is_absolute() || !app_data_dir.is_absolute() {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
         }
@@ -122,13 +163,6 @@ impl MicroVmBundle {
             runtime_directory,
         )?;
         artifacts.verify(architecture, &manifest_digest)?;
-        let limits = ResourceLimits::new(
-            DEFAULT_VCPUS,
-            DEFAULT_MEMORY_BYTES,
-            DEFAULT_SCRATCH_BYTES,
-            DEFAULT_OUTPUT_BYTES,
-            DEFAULT_RUNTIME,
-        )?;
         Ok(Self { architecture, manifest_digest, artifacts, scratch_root, limits })
     }
 

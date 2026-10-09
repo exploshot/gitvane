@@ -1,18 +1,23 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use providers::egress::{
     AllowedHost, Connector, CredentialAttachment, EgressDecision, EgressMethod, EgressPolicy,
     EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture, HttpResponse,
-    HttpTransport, MAX_EGRESS_EVENTS, PinnedDestination, ProfileCredentials, Resolver,
+    HttpTransport, MAX_EGRESS_EVENTS, NoCredentials, PinnedDestination, PinnedHttpsTransport,
+    ProfileCredentials, Resolver,
 };
+use providers::model_lanes::{ModelKeychain, ModelSecret};
 use reqwest::{
     Url,
     header::{AUTHORIZATION, HeaderName, HeaderValue},
 };
 use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
@@ -24,6 +29,222 @@ const PUBLIC_V6: &str = "2606:4700:4700::1111";
 const OTHER_PUBLIC_V4: &str = "9.9.9.9";
 const FIRST_ACCOUNT: &str = "101";
 const SECOND_ACCOUNT: &str = "202";
+const MODEL_ACCOUNT_ID: &str = "11111111-1111-1111-1111-111111111111";
+const DISABLED_ACCOUNT_ID: &str = "22222222-2222-2222-2222-222222222222";
+const MODEL_HOST: &str = "api.anthropic.com";
+const DISABLED_MODEL_HOST: &str = "api.openai.com";
+const PACKAGE_HOST: &str = "registry.npmjs.org";
+const LARGE_POST_BYTES: usize = 32 * 1024;
+const TEST_MODEL_HANDLE: &str = "keychain:egress-test";
+const TEST_MODEL_SECRET: &[u8] = b"controlled-test-secret";
+
+struct TestModelKeychain;
+
+impl ModelKeychain for TestModelKeychain {
+    fn read(&self, handle: &str) -> Result<ModelSecret> {
+        assert_eq!(handle, TEST_MODEL_HANDLE);
+        ModelSecret::new(TEST_MODEL_SECRET.to_vec())
+    }
+}
+
+#[test]
+fn configured_model_key_is_attached_only_to_its_account_and_origin() {
+    let mut account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::ClaudeCode, true);
+    account.credential =
+        AccountCredentialReference::ApiKey { handle: TEST_MODEL_HANDLE.to_owned() };
+    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+    assert_eq!(registry.accounts().len(), 1);
+    let (_, credentials) = ProfileCredentials::from_configuration_with_keychain(
+        &[],
+        &registry,
+        Arc::new(TestModelKeychain),
+    )
+    .expect("policy");
+    let url = Url::parse(&format!("https://{MODEL_HOST}/v1/messages")).expect("model URL");
+    let (name, value) = credentials
+        .authorization(MODEL_HOST, MODEL_ACCOUNT_ID, &url)
+        .expect("authorization")
+        .expect("header");
+    assert_eq!(name, HeaderName::from_static("x-api-key"));
+    assert_eq!(value.as_bytes(), TEST_MODEL_SECRET);
+    assert_denied(credentials.authorization(MODEL_HOST, DISABLED_ACCOUNT_ID, &url));
+    assert_denied(credentials.authorization(DISABLED_MODEL_HOST, MODEL_ACCOUNT_ID, &url));
+}
+const PRIVATE_REBIND_ADDRESS: &str = "10.1.2.3";
+
+struct ControlledResolver {
+    first: IpAddr,
+    second: Option<IpAddr>,
+    calls: Cell<usize>,
+}
+
+impl Resolver for ControlledResolver {
+    fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>> {
+        let calls = self.calls.get();
+        self.calls.set(calls + 1);
+        Ok(vec![if calls == 0 { self.first } else { self.second.unwrap_or(self.first) }])
+    }
+}
+
+#[tokio::test]
+#[ignore]
+async fn production_gateway_public_tls_denial_rebinding_and_redirect() {
+    let host = std::env::var("NGG_EGRESS_TEST_HOST").expect("controlled TLS host");
+    let address: IpAddr = std::env::var("NGG_EGRESS_TEST_PUBLIC_IP")
+        .expect("controlled public address")
+        .parse()
+        .expect("public address");
+    let redirect_url = std::env::var("NGG_EGRESS_TEST_REDIRECT_URL").expect("redirect fixture");
+    assert_eq!(Url::parse(&redirect_url).expect("redirect url").host_str(), Some(host.as_str()));
+    let policy =
+        EgressPolicy::new(vec![AllowedHost::new(&host, vec![EgressMethod::Get]).expect("host")]);
+    let transport = PinnedHttpsTransport;
+    let resolver = ControlledResolver { first: address, second: None, calls: Cell::new(0) };
+    let denied = EgressService::new(policy.clone())
+        .execute(session('a'), request(OTHER_HOST), &[], &resolver, &transport, &NoCredentials)
+        .await
+        .expect("denial exchange");
+    assert_denied(denied.response);
+    assert_eq!(denied.decisions.len(), 1);
+    assert_eq!(
+        denied.decisions[0].decision,
+        EgressDecision::Refused(EgressRefusal::HostNotAllowed)
+    );
+    assert_eq!(resolver.calls.get(), 0);
+    let rebinding = ControlledResolver {
+        first: address,
+        second: Some(PRIVATE_REBIND_ADDRESS.parse().expect("private address")),
+        calls: Cell::new(0),
+    };
+    let refused_rebind = EgressService::new(policy.clone())
+        .execute(session('b'), request(&host), &[], &rebinding, &transport, &NoCredentials)
+        .await
+        .expect("rebinding exchange");
+    assert_denied(refused_rebind.response);
+    assert_eq!(refused_rebind.decisions.len(), 1);
+    assert_eq!(
+        refused_rebind.decisions[0].decision,
+        EgressDecision::Refused(EgressRefusal::AddressForbidden)
+    );
+    assert_eq!(rebinding.calls.get(), 2);
+    let redirect = EgressService::new(policy)
+        .execute(
+            session('c'),
+            EgressRequest {
+                url: redirect_url,
+                method: EgressMethod::Get,
+                account_id: String::new(),
+            },
+            &[],
+            &ControlledResolver { first: address, second: None, calls: Cell::new(0) },
+            &transport,
+            &NoCredentials,
+        )
+        .await
+        .expect("redirect exchange");
+    assert_denied(redirect.response);
+    assert_eq!(redirect.decisions.len(), 2);
+    assert_eq!(redirect.decisions[0].decision, EgressDecision::Allowed);
+    assert_eq!(
+        redirect.decisions[1].decision,
+        EgressDecision::Refused(EgressRefusal::RedirectNotAllowed)
+    );
+}
+
+fn model_account(id: &str, tool: AccountToolKind, enabled: bool) -> AccountProfile {
+    AccountProfile {
+        id: AccountId::try_from(id.to_owned()).expect("account id"),
+        tool,
+        label: id.to_owned(),
+        credential: AccountCredentialReference::SubscriptionProfile,
+        enabled,
+        concurrency_cap: 1,
+        created_at_unix_seconds: 1,
+        updated_at_unix_seconds: 1,
+    }
+}
+
+#[test]
+fn configured_model_and_package_policy_is_exact_and_account_bound() {
+    let accounts = vec![
+        model_account(MODEL_ACCOUNT_ID, AccountToolKind::ClaudeCode, true),
+        model_account(DISABLED_ACCOUNT_ID, AccountToolKind::Codex, false),
+    ];
+    assert_eq!(accounts.len(), 2);
+    let registry = AccountRegistry::new(accounts, Vec::new(), Vec::new()).expect("registry");
+    let (policy, credentials) =
+        ProfileCredentials::from_configuration(&[], &registry).expect("policy");
+    assert!(policy.hosts().len() >= 2);
+    let model = policy.hosts().iter().find(|entry| entry.host() == MODEL_HOST).expect("model");
+    assert_eq!(model.methods(), &[EgressMethod::Get, EgressMethod::Post]);
+    assert!(policy.hosts().iter().all(|entry| entry.host() != DISABLED_MODEL_HOST));
+    let package =
+        policy.hosts().iter().find(|entry| entry.host() == PACKAGE_HOST).expect("package");
+    assert_eq!(package.methods(), &[EgressMethod::Get]);
+    let url = Url::parse(&format!("https://{MODEL_HOST}/v1/messages")).expect("url");
+    assert_denied(credentials.authorization(MODEL_HOST, MODEL_ACCOUNT_ID, &url));
+    assert_denied(credentials.authorization(MODEL_HOST, DISABLED_ACCOUNT_ID, &url));
+    assert!(credentials.authorization(PACKAGE_HOST, "", &url).expect("package").is_none());
+    assert!(
+        credentials
+            .authorization(PACKAGE_HOST, MODEL_ACCOUNT_ID, &url)
+            .expect("package account")
+            .is_none()
+    );
+}
+
+#[test]
+fn multiple_enabled_model_accounts_fail_closed_until_session_selection_is_bound() {
+    let accounts = vec![
+        model_account(MODEL_ACCOUNT_ID, AccountToolKind::ClaudeCode, true),
+        model_account(DISABLED_ACCOUNT_ID, AccountToolKind::Codex, true),
+    ];
+    assert_eq!(accounts.len(), 2);
+    let registry = AccountRegistry::new(accounts, Vec::new(), Vec::new()).expect("registry");
+    let (policy, credentials) =
+        ProfileCredentials::from_configuration(&[], &registry).expect("policy");
+    assert!(policy.hosts().len() >= 1);
+    assert!(
+        policy
+            .hosts()
+            .iter()
+            .all(|entry| entry.host() != MODEL_HOST && entry.host() != DISABLED_MODEL_HOST)
+    );
+    let url = Url::parse(&format!("https://{MODEL_HOST}/v1/messages")).expect("url");
+    assert_denied(credentials.authorization(MODEL_HOST, MODEL_ACCOUNT_ID, &url));
+}
+
+#[tokio::test]
+async fn configured_post_accepts_real_cli_body_above_old_bound() {
+    let registry = AccountRegistry::new(
+        vec![model_account(MODEL_ACCOUNT_ID, AccountToolKind::ClaudeCode, true)],
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect("registry");
+    let (policy, _) = ProfileCredentials::from_configuration(&[], &registry).expect("policy");
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let body = vec![b'x'; LARGE_POST_BYTES];
+    assert!(body.len() > 16 * 1024);
+    let exchange = EgressService::new(policy)
+        .execute(
+            session('a'),
+            EgressRequest {
+                url: format!("https://{MODEL_HOST}/v1/messages"),
+                method: EgressMethod::Post,
+                account_id: MODEL_ACCOUNT_ID.to_owned(),
+            },
+            &body,
+            &resolver,
+            &transport,
+            &NoCredentials,
+        )
+        .await
+        .expect("exchange");
+    assert_eq!(exchange.response.expect("response").status, 200);
+    assert_eq!(transport.calls.lock().expect("calls").len(), 1);
+}
 
 struct FakeResolver {
     answers: RefCell<Vec<IpAddr>>,

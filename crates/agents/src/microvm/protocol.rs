@@ -16,6 +16,7 @@ pub const FRAME_METADATA_BYTES: usize = FRAME_VERSION_BYTES
     + HOST_NONCE_BYTES
     + FRAME_SEQUENCE_BYTES;
 pub const MAX_FRAME_PAYLOAD_BYTES: usize = MAX_SESSION_EVENT_BYTES;
+pub const MAX_EGRESS_FRAME_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 pub const HOST_NONCE_BYTES: usize = 32;
 pub const MANIFEST_DIGEST_HEX_BYTES: usize = 64;
 pub const DEFAULT_STDIO_QUEUE_FRAMES: usize = 16;
@@ -83,10 +84,14 @@ pub struct FrameLimits {
 
 impl FrameLimits {
     pub fn new(max_payload_bytes: usize) -> Result<Self> {
-        if max_payload_bytes == 0 || max_payload_bytes > MAX_FRAME_PAYLOAD_BYTES {
+        if max_payload_bytes == 0 || max_payload_bytes > MAX_EGRESS_FRAME_PAYLOAD_BYTES {
             return Err(invalid_frame());
         }
         Ok(Self { max_payload_bytes })
+    }
+
+    pub fn egress() -> Self {
+        Self { max_payload_bytes: MAX_EGRESS_FRAME_PAYLOAD_BYTES }
     }
 
     pub fn max_payload_bytes(self) -> usize {
@@ -118,7 +123,10 @@ impl GuestFrame {
         payload: Vec<u8>,
         limits: FrameLimits,
     ) -> Result<Self> {
-        if payload.len() > limits.max_payload_bytes || sequence == 0 {
+        if payload.len() > limits.max_payload_bytes
+            || (channel != GuestChannel::Egress && payload.len() > MAX_FRAME_PAYLOAD_BYTES)
+            || sequence == 0
+        {
             return Err(invalid_frame());
         }
         Ok(Self { channel, session_id, nonce, sequence, payload })
@@ -145,7 +153,10 @@ impl GuestFrame {
     }
 
     pub fn encode(&self, limits: FrameLimits) -> Result<Vec<u8>> {
-        if self.payload.len() > limits.max_payload_bytes {
+        if self.payload.len() > limits.max_payload_bytes
+            || (self.channel != GuestChannel::Egress
+                && self.payload.len() > MAX_FRAME_PAYLOAD_BYTES)
+        {
             return Err(invalid_frame());
         }
         let body_len =
@@ -188,6 +199,9 @@ impl GuestFrame {
         reader.read_exact(&mut header).map_err(|_| invalid_frame())?;
         let (channel, session_id, nonce, sequence) = parse_header(&header)?;
         let payload_len = total_len - FRAME_LENGTH_PREFIX_BYTES - FRAME_METADATA_BYTES;
+        if channel != GuestChannel::Egress && payload_len > MAX_FRAME_PAYLOAD_BYTES {
+            return Err(invalid_frame());
+        }
         let mut payload = vec![0; payload_len];
         reader.read_exact(&mut payload).map_err(|_| invalid_frame())?;
         Self::new(channel, session_id, nonce, sequence, payload, limits)

@@ -11,11 +11,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::{
     Url,
-    header::{AUTHORIZATION, HeaderName, HeaderValue, LOCATION},
+    header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION},
     redirect::Policy,
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
-use shared_types::microvm::{MAX_EGRESS_HOST_BYTES, MAX_SESSION_EVENT_BYTES};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountRegistry, AccountToolKind,
+};
+use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
 use shared_types::provider::{ProviderProfile, ProviderTokenKind};
 
 use crate::contract::auth::{
@@ -23,6 +26,7 @@ use crate::contract::auth::{
     OsApiCredentialStore,
 };
 use crate::contract::identity::{AccountId, AccountScope, ProviderInstance};
+use crate::model_lanes::{ModelKeychain, OsModelKeychain};
 use crate::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use crate::transport::origin::InstanceOrigin;
 
@@ -30,10 +34,24 @@ const NONCE_BYTES: usize = 32;
 pub const MAX_EGRESS_EVENTS: usize = 256;
 const HTTPS_PORT: u16 = 443;
 const MAX_REDIRECTS: usize = 5;
-const RESPONSE_STATUS_BYTES: usize = 2;
-const MAX_RESPONSE_BYTES: usize = MAX_SESSION_EVENT_BYTES - RESPONSE_STATUS_BYTES;
-const MAX_REQUEST_BODY_BYTES: usize = 16 * 1024;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+pub const MAX_EGRESS_BODY_BYTES: usize = 512 * 1024;
+const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_REQUEST_BODY_BYTES: usize = MAX_EGRESS_BODY_BYTES;
+const MODEL_OPENAI_HOST: &str = "api.openai.com";
+const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
+const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
+const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
+const ANTHROPIC_VERSION: &str = "2023-06-01";
+const JSON_CONTENT_TYPE: &str = "application/json";
+const BEARER_PREFIX: &[u8] = b"Bearer ";
+const PACKAGE_HOSTS: &[&str] = &[
+    "index.crates.io",
+    "static.crates.io",
+    "registry.npmjs.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+];
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const REDIRECT_STATUSES: &[u16] = &[301, 302, 303, 307, 308];
 const INVALID_EVENT_HOST: &str = "<invalid>";
 const MAX_DNS_LABEL_BYTES: usize = 63;
@@ -205,11 +223,18 @@ impl HttpTransport for PinnedHttpsTransport {
                 EgressMethod::Get => client.get(&request.url),
                 EgressMethod::Post => client.post(&request.url).body(body.to_vec()),
             };
+            if request.method == EgressMethod::Post {
+                builder = builder.header(CONTENT_TYPE, JSON_CONTENT_TYPE);
+            }
             if let Some((name, value)) = authorization {
                 if name != AUTHORIZATION
                     && name != HeaderName::from_static(GITLAB_PRIVATE_TOKEN_HEADER)
+                    && name != HeaderName::from_static(ANTHROPIC_KEY_HEADER)
                 {
                     return Err(refused());
+                }
+                if name == HeaderName::from_static(ANTHROPIC_KEY_HEADER) {
+                    builder = builder.header(ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION);
                 }
                 builder = builder.header(name, value);
             }
@@ -269,8 +294,16 @@ struct ProfileCredential {
     token_kind: ProviderTokenKind,
 }
 
+struct ModelCredential {
+    host: &'static str,
+    account_id: String,
+    handle: Option<String>,
+}
+
 pub struct ProfileCredentials {
     entries: Vec<ProfileCredential>,
+    model_entries: Vec<ModelCredential>,
+    model_keychain: Arc<dyn ModelKeychain>,
 }
 
 impl ProfileCredentials {
@@ -310,7 +343,58 @@ impl ProfileCredentials {
                 token_kind: profile.token_kind,
             });
         }
-        Ok((EgressPolicy::new(hosts), Self { entries }))
+        Ok((
+            EgressPolicy::new(hosts),
+            Self { entries, model_entries: Vec::new(), model_keychain: Arc::new(OsModelKeychain) },
+        ))
+    }
+
+    pub fn from_configuration(
+        profiles: &[ProviderProfile],
+        registry: &AccountRegistry,
+    ) -> Result<(EgressPolicy, Self)> {
+        Self::from_configuration_with_keychain(profiles, registry, Arc::new(OsModelKeychain))
+    }
+
+    pub fn from_configuration_with_keychain(
+        profiles: &[ProviderProfile],
+        registry: &AccountRegistry,
+        model_keychain: Arc<dyn ModelKeychain>,
+    ) -> Result<(EgressPolicy, Self)> {
+        let (mut policy, mut credentials) = Self::from_profiles(profiles)?;
+        credentials.model_keychain = model_keychain;
+        for host in PACKAGE_HOSTS {
+            if !policy.hosts.iter().any(|allowed| allowed.host() == *host) {
+                policy.hosts.push(AllowedHost::new(host, vec![EgressMethod::Get])?);
+            }
+        }
+        let enabled_accounts: Vec<_> =
+            registry.accounts().iter().filter(|account| account.enabled).collect();
+        if enabled_accounts.len() != 1 {
+            return Ok((policy, credentials));
+        }
+        for account in enabled_accounts {
+            let host = match account.tool {
+                AccountToolKind::ClaudeCode => MODEL_ANTHROPIC_HOST,
+                AccountToolKind::Codex => MODEL_OPENAI_HOST,
+            };
+            let handle = match &account.credential {
+                AccountCredentialReference::ApiKey { handle } => Some(handle.clone()),
+                AccountCredentialReference::SubscriptionProfile => None,
+                AccountCredentialReference::Endpoint { .. } => continue,
+            };
+            if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
+                policy
+                    .hosts
+                    .push(AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])?);
+            }
+            credentials.model_entries.push(ModelCredential {
+                host,
+                account_id: account.id.as_str().to_owned(),
+                handle,
+            });
+        }
+        Ok((policy, credentials))
     }
 }
 
@@ -321,6 +405,27 @@ impl CredentialAttachment for ProfileCredentials {
         account_id: &str,
         url: &Url,
     ) -> Result<Option<(HeaderName, HeaderValue)>> {
+        if PACKAGE_HOSTS.contains(&host) {
+            return Ok(None);
+        }
+        if let Some(entry) = self
+            .model_entries
+            .iter()
+            .find(|entry| entry.host == host && entry.account_id == account_id)
+        {
+            return match &entry.handle {
+                Some(handle) => {
+                    let secret = self.model_keychain.read(handle).map_err(|_| refused())?;
+                    let (name, prefix) = if host == MODEL_ANTHROPIC_HOST {
+                        (HeaderName::from_static(ANTHROPIC_KEY_HEADER), &b""[..])
+                    } else {
+                        (AUTHORIZATION, BEARER_PREFIX)
+                    };
+                    Ok(Some((name, secret.header(prefix).map_err(|_| refused())?)))
+                }
+                None => Err(refused()),
+            };
+        }
         let entry = self
             .entries
             .iter()

@@ -91,6 +91,33 @@ fn every_channel_round_trips_with_exact_payload() {
 }
 
 #[test]
+fn large_egress_frame_does_not_expand_stdio_or_control_limits() {
+    const LARGE_EGRESS_BYTES: usize = 128 * 1024;
+    let payload = vec![b'x'; LARGE_EGRESS_BYTES];
+    assert!(payload.len() > FrameLimits::default().max_payload_bytes());
+    let egress = GuestFrame::new(
+        GuestChannel::Egress,
+        MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
+        [0x5a; HOST_NONCE_BYTES],
+        1,
+        payload.clone(),
+        FrameLimits::egress(),
+    )
+    .expect("large egress");
+    let bytes = egress.encode(FrameLimits::egress()).expect("encoded egress");
+    assert_eq!(GuestFrame::decode(&bytes, FrameLimits::egress()).expect("decoded egress"), egress);
+    assert_stream_refusal(GuestFrame::decode(&bytes, FrameLimits::default()));
+    assert_stream_refusal(GuestFrame::new(
+        GuestChannel::Control,
+        MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
+        [0x5a; HOST_NONCE_BYTES],
+        1,
+        payload,
+        FrameLimits::egress(),
+    ));
+}
+
+#[test]
 fn malformed_length_prefix_and_body_are_refused() {
     assert_stream_refusal(GuestFrame::decode(&[], FrameLimits::default()));
     assert_stream_refusal(GuestFrame::decode(&[0], FrameLimits::default()));

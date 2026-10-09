@@ -7,15 +7,17 @@ import time
 
 PORT = 1026
 SOCKET_PATH = "/run/gitvane/egress.sock"
-MAX_PAYLOAD = 65536
+MAX_PAYLOAD = 4 * 1024 * 1024
 HEADER_BYTES = 74
 EGRESS_CHANNEL = 6
 CONTROL_CHANNEL = 4
 PROTOCOL_VERSION = 1
 STATUS_BYTES = 2
-MAX_BODY = 16384
+LENGTH_BYTES = 4
+MAX_BODY = 512 * 1024
+MAX_RESPONSE_BODY = 64 * 1024 * 1024
 CLIENT_TIMEOUT_SECONDS = 2
-HOST_TIMEOUT_SECONDS = 25
+HOST_TIMEOUT_SECONDS = 185
 
 
 def exact(stream, length, deadline=None):
@@ -60,15 +62,35 @@ def serve_client(client, host, identity, capability, sequence):
     frame = bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) + identity
     frame += struct.pack(">Q", sequence) + encoded
     write_message(host, frame)
-    reply = read_message(host)
-    if len(reply) < HEADER_BYTES + STATUS_BYTES:
-        raise ValueError("invalid egress response")
-    if reply[:2] != bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) or reply[2:66] != identity:
-        raise ValueError("invalid egress response")
-    try:
-        write_message(client, reply[HEADER_BYTES:])
-    except OSError:
-        pass
+    remaining = None
+    last_sequence = 0
+    while remaining is None or remaining > 0:
+        reply = read_message(host)
+        if len(reply) < HEADER_BYTES:
+            raise ValueError("invalid egress response")
+        if reply[:2] != bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) or reply[2:66] != identity:
+            raise ValueError("invalid egress response")
+        reply_sequence = struct.unpack(">Q", reply[66:HEADER_BYTES])[0]
+        if reply_sequence <= last_sequence:
+            raise ValueError("invalid egress response sequence")
+        last_sequence = reply_sequence
+        chunk = reply[HEADER_BYTES:]
+        if remaining is None:
+            if len(chunk) < STATUS_BYTES + LENGTH_BYTES:
+                raise ValueError("invalid egress response")
+            remaining = struct.unpack(">I", chunk[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
+            if remaining > MAX_RESPONSE_BODY:
+                raise ValueError("egress response too large")
+            content = chunk[STATUS_BYTES + LENGTH_BYTES:]
+        else:
+            content = chunk
+        if len(content) > remaining:
+            raise ValueError("invalid egress response length")
+        try:
+            write_message(client, chunk)
+        except OSError:
+            pass
+        remaining -= len(content)
     return sequence
 
 
@@ -116,10 +138,23 @@ def request():
         channel.connect(SOCKET_PATH)
         write_message(channel, payload)
         reply = read_message(channel)
-    if len(reply) < STATUS_BYTES:
-        return 1
-    status = struct.unpack(">H", reply[:STATUS_BYTES])[0]
-    sys.stdout.buffer.write(reply[STATUS_BYTES:])
+        if len(reply) < STATUS_BYTES + LENGTH_BYTES:
+            return 1
+        status = struct.unpack(">H", reply[:STATUS_BYTES])[0]
+        remaining = struct.unpack(">I", reply[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
+        if remaining > MAX_RESPONSE_BODY:
+            return 1
+        content = reply[STATUS_BYTES + LENGTH_BYTES:]
+        if len(content) > remaining:
+            return 1
+        sys.stdout.buffer.write(content)
+        remaining -= len(content)
+        while remaining > 0:
+            content = read_message(channel)
+            if not content or len(content) > remaining:
+                return 1
+            sys.stdout.buffer.write(content)
+            remaining -= len(content)
     return 0 if 200 <= status < 300 else 1
 
 

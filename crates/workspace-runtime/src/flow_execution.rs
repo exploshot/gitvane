@@ -11,11 +11,11 @@ use shared_types::flow::{
 
 use crate::flows;
 
-const OUTCOME_COMPLETED: &str = "completed";
+pub(crate) const OUTCOME_COMPLETED: &str = "completed";
 const OUTCOME_ACCEPTED: &str = "accepted";
 const OUTCOME_CHANGES_NEEDED: &str = "changes_needed";
-const OUTCOME_PASSED: &str = "passed";
-const OUTCOME_FAILED: &str = "failed";
+pub(crate) const OUTCOME_PASSED: &str = "passed";
+pub(crate) const OUTCOME_FAILED: &str = "failed";
 const OUTCOME_RETRY: &str = "retry";
 const OUTCOME_EXHAUSTED: &str = "exhausted";
 const OUTCOME_RECEIVED: &str = "received";

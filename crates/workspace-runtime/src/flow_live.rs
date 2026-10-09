@@ -21,7 +21,9 @@ use shared_types::{
 
 use crate::agent_author::AuthorArtifact as RuntimeAuthorArtifact;
 use crate::agent_runs::RunServices;
-use crate::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
+use crate::flow_execution::{
+    FlowNodeResult, FlowNodeRunner, FlowProgress, OUTCOME_COMPLETED, OUTCOME_FAILED, OUTCOME_PASSED,
+};
 use crate::flows::MAX_FLOW_AGENTS;
 use crate::local_agent_review::{
     LocalReviewer, complete_local_agent_review, prepare_local_agent_review,
@@ -238,7 +240,7 @@ impl LiveFlowRunner {
         execution: &FlowExecution,
         progress: &dyn FlowProgress,
     ) -> Result<FlowNodeResult> {
-        let mut result = FlowNodeResult::new("completed");
+        let mut result = FlowNodeResult::new(OUTCOME_COMPLETED);
         if let Some(plan) = &execution.package.plan {
             result.plan = Some(plan.clone());
             return Ok(result);
@@ -370,7 +372,7 @@ impl LiveFlowRunner {
             })
             .and_then(|entry| entry.review_verdicts.last())
             .cloned();
-        let result = FlowNodeResult::new("completed");
+        let result = FlowNodeResult::new(OUTCOME_COMPLETED);
         for index in completed..execution.plan.len() {
             progress.ensure_active()?;
             let task = execution.plan.get(index).ok_or_else(unavailable)?;
@@ -520,7 +522,7 @@ impl LiveFlowRunner {
         execution: &FlowExecution,
         progress: &dyn FlowProgress,
     ) -> Result<FlowNodeResult> {
-        let mut result = FlowNodeResult::new("passed");
+        let mut result = FlowNodeResult::new(OUTCOME_PASSED);
         let path = Path::new(&execution.package.repository_path);
         let common = git_engine::repository_identity(&execution.package.repository_path)?;
         let mut gates = Vec::new();
@@ -548,12 +550,12 @@ impl LiveFlowRunner {
             {
                 RunLocalChecksOutcome::Started { run } => {
                     if run.verdict != LocalCheckVerdict::Green {
-                        result.outcome = "failed".to_owned();
+                        result.outcome = OUTCOME_FAILED.to_owned();
                     }
                     gates.push(format!("{:?}", run.verdict));
                 }
                 RunLocalChecksOutcome::Refused { reason } => {
-                    result.outcome = "failed".to_owned();
+                    result.outcome = OUTCOME_FAILED.to_owned();
                     gates.push(format!("{reason:?}"));
                 }
             }
@@ -642,7 +644,7 @@ impl LiveFlowRunner {
                 }
             }
         }
-        Ok(FlowNodeResult::new("completed"))
+        Ok(FlowNodeResult::new(OUTCOME_COMPLETED))
     }
 }
 
@@ -661,7 +663,7 @@ impl FlowNodeRunner for LiveFlowRunner {
                 FlowNodeType::AgentsReview => self.review(execution, progress).await,
                 FlowNodeType::DeliveryHarvest => {
                     self.pull_requests(execution)?;
-                    Ok(FlowNodeResult::new("completed"))
+                    Ok(FlowNodeResult::new(OUTCOME_COMPLETED))
                 }
                 FlowNodeType::DeliveryIntegrate => self.gate(execution, progress).await,
                 FlowNodeType::DeliveryCleanup => {

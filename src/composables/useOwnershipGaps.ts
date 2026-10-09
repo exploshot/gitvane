@@ -15,7 +15,7 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
   const store = useRepositoryStore()
   const result = ref<OwnershipGaps | null>(null)
   const watchRevision = ref(0)
-  const pathAvailability = ref<'available' | 'unavailable'>('available')
+  const pathAvailability = ref<'available' | 'unavailable' | 'sessionUnavailable'>('available')
   const pathFreshness = ref<OwnershipFreshness>({ kind: 'live' })
   let request = 0
 
@@ -37,12 +37,14 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
     pathFreshness.value = { kind: 'live' }
     if (path === null || path === undefined || (hasTab && !isRemoteRepository(path))) return
     const stop = watchRepositoryPath(path, change => {
-      if (change.kind === 'unavailable') {
-        pathAvailability.value = 'unavailable'
+      if (change.kind === 'unavailable' || change.kind === 'sessionUnavailable') {
+        pathAvailability.value = change.kind
         pathFreshness.value = { kind: 'degraded', reason: 'unavailable' }
       } else if (change.kind === 'degraded') {
         pathFreshness.value = change
         watchRevision.value += 1
+      } else if (change.kind === 'listening') {
+        pathFreshness.value = { kind: 'live' }
       } else {
         pathAvailability.value = 'available'
         pathFreshness.value = { kind: 'live' }
@@ -69,12 +71,12 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       request += 1
       if (timer !== null) clearTimeout(timer)
     })
-    const unavailable = tabUnavailable || pathUnavailable === 'unavailable'
+    const unavailable = tabUnavailable || pathUnavailable !== 'available'
     result.value = path === null || path === undefined || unavailable
       ? { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
       : null
     if (path === null || path === undefined || tabUnavailable || (loadState !== undefined && loadState !== 'ready')) return
-    const recoveringPath = standalone && !isRemoteRepository(path) && pathUnavailable === 'unavailable'
+    const recoveringPath = pathUnavailable === 'unavailable' && !tabUnavailable
     if (unavailable && !recoveringPath) return
     const since = Math.floor(Date.now() / REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
     async function read(): Promise<void> {
@@ -86,12 +88,12 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
         }
         result.value = response
         const delay = response.state === 'indexBuilding' || response.state === 'snapshotReplaced'
-          ? REVIEW_HOTSPOT_INDEX_POLL_MS : standalone ? REPOSITORY_REFRESH.intervalMs : null
+          ? REVIEW_HOTSPOT_INDEX_POLL_MS : standalone || recoveringPath ? REPOSITORY_REFRESH.intervalMs : null
         if (delay !== null) timer = setTimeout(() => { timer = null; void read() }, delay)
       } catch {
         if (currentRequest === request) {
           result.value = { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
-          if (standalone) timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
+          if (standalone || recoveringPath) timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
         }
       }
     }

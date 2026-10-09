@@ -2,11 +2,12 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { isRemoteRepository, isRemoteRepositoryEvent, remoteInvalidationAllowed, REMOTE_EVENT_NAME } from '@/composables/remoteRepositoryEvents'
 import type { RemoteAvailabilityStatus } from '@/composables/remoteRepositoryEvents'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { OwnershipWatchReason } from '@/constants/reviewAnalysis'
 import { commands } from '@/types/generated/bindings'
 
-type WatchChange = { kind: 'changed' } | { kind: 'unavailable' } | { kind: 'degraded'; reason: OwnershipWatchReason }
+type WatchChange = { kind: 'changed' } | { kind: 'unavailable' } | { kind: 'sessionUnavailable' }
+  | { kind: 'listening' } | { kind: 'degraded'; reason: OwnershipWatchReason }
 type Listener = (change: WatchChange) => void
 interface Entry {
   path: string
@@ -20,11 +21,15 @@ interface Entry {
   stopIndexProgress: (() => void) | null
   stopRemote: (() => void) | null
   remoteStatus: RemoteAvailabilityStatus
+  retryTimer: ReturnType<typeof setTimeout> | null
+  retryDelay: number
+  retryingUnavailable: boolean
 }
 
 const entries = new Map<string, Entry>()
 const MAX_WATCH_NUMBER = 0xffff_ffff
 const WATCH_GENERATION = 0
+const WATCH_SEQUENCE_START = 0
 const OWNER_PREFIX = 'ownership-'
 const INVALIDATION_EVENT = 'repository-invalidated'
 const INDEX_PROGRESS_EVENT = 'history-index-progress'
@@ -47,8 +52,38 @@ function emit(entry: Entry, change: WatchChange): void {
   for (const listener of entry.listeners) listener(change)
 }
 
+function reportUnavailable(entry: Entry): void {
+  if (entry.retryingUnavailable) return
+  entry.retryingUnavailable = true
+  emit(entry, { kind: 'unavailable' })
+}
+
 async function releaseSubscription(entry: Entry, subscription: number): Promise<void> {
   try { await commands.unwatchRepository(subscription, entry.owner) } catch { return }
+}
+
+function stopListening(entry: Entry): void {
+  entry.stopInvalidations?.()
+  entry.stopIndexProgress?.()
+  entry.stopRemote?.()
+  entry.stopInvalidations = null
+  entry.stopIndexProgress = null
+  entry.stopRemote = null
+  if (entry.subscription !== null) {
+    void releaseSubscription(entry, entry.subscription)
+    entry.subscription = null
+  }
+}
+
+function retry(entry: Entry): void {
+  if (!entry.active || entry.retryTimer !== null) return
+  entry.retryTimer = setTimeout(() => {
+    entry.retryTimer = null
+    stopListening(entry)
+    void start(entry)
+  }, entry.retryDelay)
+  entry.retryDelay = Math.min(entry.retryDelay * REPOSITORY_REFRESH.watchRetryMultiplier,
+    REPOSITORY_REFRESH.watchRetryMaxMs)
 }
 
 async function start(entry: Entry): Promise<void> {
@@ -58,7 +93,7 @@ async function start(entry: Entry): Promise<void> {
         if (!entry.active || !isRemoteRepositoryEvent(event.payload) || event.payload.endpoint !== entry.path) return
         if (event.payload.event.type === 'disconnected' || event.payload.event.type === 'reconnecting') {
           entry.remoteStatus = event.payload.event.type
-          emit(entry, { kind: 'unavailable' })
+          emit(entry, { kind: 'sessionUnavailable' })
         } else if (event.payload.event.type === 'reconnected') {
           entry.remoteStatus = 'connected'
           emit(entry, { kind: 'changed' })
@@ -69,6 +104,9 @@ async function start(entry: Entry): Promise<void> {
       })
       if (!entry.active) { stopRemote(); return }
       entry.stopRemote = stopRemote
+      entry.retryDelay = REPOSITORY_REFRESH.watchRetryInitialMs
+      if (entry.retryingUnavailable) emit(entry, { kind: 'listening' })
+      entry.retryingUnavailable = false
       return
     }
     const stopInvalidations = await listen<unknown>(INVALIDATION_EVENT, event => {
@@ -81,7 +119,9 @@ async function start(entry: Entry): Promise<void> {
         || !('error' in value) || (value.error !== null && typeof value.error !== 'string')) return
       entry.sequence = value.sequence
       if ('unavailableReason' in value && value.unavailableReason !== null && value.unavailableReason !== undefined) {
-        emit(entry, { kind: 'unavailable' })
+        reportUnavailable(entry)
+        stopListening(entry)
+        retry(entry)
       } else if (value.error !== null) {
         emit(entry, { kind: 'degraded', reason: 'unavailable' })
       } else emit(entry, { kind: 'changed' })
@@ -102,24 +142,35 @@ async function start(entry: Entry): Promise<void> {
     const result = await commands.watchRepository(entry.path, WATCH_GENERATION, entry.owner)
     if (result.status === 'error') {
       const failure = result.error
-      if (entry.active) emit(entry, REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)
-        ? { kind: 'unavailable' }
-        : { kind: 'degraded', reason: failure.code === 'validation' && isWatchBudgetError(failure.message)
-            ? 'budget' : 'unavailable' })
+      if (entry.active) {
+        if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) reportUnavailable(entry)
+        else emit(entry, { kind: 'degraded', reason: failure.code === 'validation' && isWatchBudgetError(failure.message)
+          ? 'budget' : 'unavailable' })
+        retry(entry)
+      }
       return
     }
     const value: unknown = result.data
     if (typeof value !== 'object' || value === null || !('subscription' in value) || !unsigned(value.subscription)
       || !('repoPath' in value) || value.repoPath !== entry.path
       || !('generation' in value) || value.generation !== WATCH_GENERATION) {
-      if (entry.active) emit(entry, { kind: 'degraded', reason: 'unavailable' })
+      if (entry.active) {
+        emit(entry, { kind: 'degraded', reason: 'unavailable' })
+        retry(entry)
+      }
       return
     }
     if (!entry.active) { await releaseSubscription(entry, value.subscription); return }
     entry.subscription = value.subscription
+    entry.sequence = WATCH_SEQUENCE_START
+    entry.retryDelay = REPOSITORY_REFRESH.watchRetryInitialMs
+    entry.retryingUnavailable = false
   } catch {
-    if (entry.active) emit(entry, isRemoteRepository(entry.path) ? { kind: 'unavailable' }
-      : { kind: 'degraded', reason: 'unavailable' })
+    if (entry.active) {
+      if (isRemoteRepository(entry.path)) reportUnavailable(entry)
+      else emit(entry, { kind: 'degraded', reason: 'unavailable' })
+      retry(entry)
+    }
   }
 }
 
@@ -130,8 +181,9 @@ export function watchRepositoryPath(path: string, listener: Listener): () => voi
     nextOwner += 1
     entry = {
       path, owner: `${OWNER_PREFIX}${nextOwner}`, listeners: new Set(), subscription: null,
-      sequence: 0, active: true, lastChange: null,
+      sequence: WATCH_SEQUENCE_START, active: true, lastChange: null,
       stopInvalidations: null, stopIndexProgress: null, stopRemote: null, remoteStatus: 'connected',
+      retryTimer: null, retryDelay: REPOSITORY_REFRESH.watchRetryInitialMs, retryingUnavailable: false,
     }
     entries.set(path, entry)
     void start(entry)
@@ -144,9 +196,7 @@ export function watchRepositoryPath(path: string, listener: Listener): () => voi
     if (entry.listeners.size > 0) return
     entry.active = false
     entries.delete(path)
-    entry.stopInvalidations?.()
-    entry.stopIndexProgress?.()
-    entry.stopRemote?.()
-    if (entry.subscription !== null) void releaseSubscription(entry, entry.subscription)
+    if (entry.retryTimer !== null) clearTimeout(entry.retryTimer)
+    stopListening(entry)
   }
 }

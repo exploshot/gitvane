@@ -1,12 +1,15 @@
 use super::{ReadOperation, ReadResult};
 use shared_errors::{Error, Result};
-use shared_types::{HistoryIndexStatus, MessageAvailability, MessageInsights};
+use shared_types::HistoryIndexStatus;
 
 const SNAPSHOT_BYTES: usize = 1024;
 const RANGE_COUNT: u32 = 5000;
 const FILTER_REFS: usize = 10_000;
 const REF_BYTES: usize = 4096;
 const REVISION_BYTES: usize = 4096;
+const SUBJECT_BYTES: usize = 16_384;
+const STAGED_PATHS: usize = 10_000;
+const STAGED_PATH_BYTES: usize = 4096;
 const SHA_LENGTHS: [usize; 2] = [40, 64];
 const REF_PREFIX: &str = "refs/";
 const INVALID_REQUEST: &str = "indexed history request is invalid";
@@ -32,67 +35,11 @@ fn valid_seed_ref(name: &str) -> bool {
         && (name.starts_with(REF_PREFIX) || git_engine::is_canonical_oid(name))
         && !name.chars().any(char::is_control)
 }
-fn valid_message_insights(value: &MessageInsights) -> bool {
-    let sampled = value.sampled_commits > 0;
-    let empty_report = !sampled
-        && value.conventional_percent == 0
-        && !value.conventional
-        && value.scopes.is_empty()
-        && value.ticket_keys.is_empty()
-        && value.ticket_position.is_none()
-        && value.subject_limit.is_none()
-        && value.suggested_type.is_none()
-        && value.suggested_scope.is_none()
-        && value.warnings.is_empty();
-    value.sampled_commits <= crate::message_insights::SAMPLE_LIMIT as usize
-        && value.subject_lengths.len() == value.sampled_commits
-        && value.subject_lengths.windows(2).all(|pair| pair[0] <= pair[1])
-        && value.scopes.iter().all(|scope| crate::message_insights::valid_conventional_scope(scope))
-        && value.scopes.windows(2).all(|pair| pair[0] < pair[1])
-        && value.ticket_keys.iter().all(|key| crate::message_insights::valid_ticket_project(key))
-        && value.ticket_keys.windows(2).all(|pair| pair[0] < pair[1])
-        && value.conventional_percent <= crate::message_insights::PERCENT
-        && value
-            .suggested_type
-            .as_deref()
-            .is_none_or(crate::message_insights::valid_conventional_type)
-        && value
-            .suggested_scope
-            .as_deref()
-            .is_none_or(crate::message_insights::valid_conventional_scope)
-        && (value.conventional
-            || (value.suggested_type.is_none() && value.suggested_scope.is_none()))
-        && value.suggested_scope.as_ref().is_none_or(|scope| value.scopes.contains(scope))
-        && (value.ticket_position.is_none() || !value.ticket_keys.is_empty())
-        && value.warnings.is_empty()
-        && match &value.availability {
-            MessageAvailability::Available => {
-                sampled
-                    && value.conventional
-                        == crate::message_insights::uses_conventional(
-                            value.conventional_percent,
-                            value.sampled_commits,
-                        )
-                    && value.subject_limit
-                        == crate::message_insights::subject_limit(&value.subject_lengths)
-                    && value.unavailable_reason.is_none()
-            }
-            MessageAvailability::Indexing => {
-                empty_report && !value.history_complete && value.unavailable_reason.is_none()
-            }
-            MessageAvailability::NoHistory => {
-                empty_report && value.history_complete && value.unavailable_reason.is_none()
-            }
-            MessageAvailability::Unavailable => {
-                empty_report && !value.history_complete && value.unavailable_reason.is_some()
-            }
-        }
-}
 impl ReadOperation {
     pub fn remote_history_request(&self) -> Result<Self> {
         self.validate_indexed_history()?;
         Ok(match self {
-            Self::MessageInsights { .. } => Self::MessageInsights { message: None },
+            Self::MessageInsights { .. } => Self::MessageInsightsSample {},
             operation => operation.clone(),
         })
     }
@@ -102,6 +49,7 @@ impl ReadOperation {
             Self::MessageInsights { message } => message
                 .as_ref()
                 .is_none_or(|value| value.len() <= crate::message_insights::MESSAGE_MAX_BYTES),
+            Self::MessageInsightsSample {} => true,
             Self::CommitIndexStatus { seed_filter, .. } => {
                 seed_filter.as_ref().is_none_or(|filter| {
                     filter.hidden_refs.len() <= FILTER_REFS
@@ -183,9 +131,9 @@ impl ReadResult {
     pub fn settle_remote_history(self, request: &ReadOperation) -> Result<Self> {
         self.validate_indexed_history(&request.remote_history_request()?)?;
         Ok(match (self, request) {
-            (Self::MessageInsights(report), ReadOperation::MessageInsights { message }) => {
-                Self::MessageInsights(crate::message_insights::with_message(
-                    report,
+            (Self::MessageInsightsSample(sample), ReadOperation::MessageInsights { message }) => {
+                Self::MessageInsights(crate::message_insights::analyze_sample(
+                    &sample,
                     message.as_deref(),
                 ))
             }
@@ -199,8 +147,13 @@ impl ReadResult {
             return Err(invalid(INVALID_RESPONSE));
         }
         let valid = match (self, request) {
-            (Self::MessageInsights(value), ReadOperation::MessageInsights { .. }) => {
-                valid_message_insights(value)
+            (Self::MessageInsights(_), ReadOperation::MessageInsights { .. }) => true,
+            (Self::MessageInsightsSample(value), ReadOperation::MessageInsightsSample {}) => {
+                value.bound == crate::message_insights::SAMPLE_LIMIT
+                    && value.subjects.len() <= value.bound as usize
+                    && value.subjects.iter().all(|subject| subject.len() <= SUBJECT_BYTES)
+                    && value.staged_paths.len() <= STAGED_PATHS
+                    && value.staged_paths.iter().all(|path| path.len() <= STAGED_PATH_BYTES)
             }
             (Self::CommitIndexStatus(value), ReadOperation::CommitIndexStatus { .. }) => {
                 status(value)

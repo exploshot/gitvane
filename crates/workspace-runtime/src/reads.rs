@@ -23,6 +23,7 @@ use shared_types::{
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
 use crate::jobs::{GitOperationKind, GitScheduler, JobLane};
+use crate::message_insights::{MessageInsightsSample, analyze_sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_types::MessageInsights;
 
@@ -45,6 +46,7 @@ pub enum ReadOperation {
     MessageInsights {
         message: Option<String>,
     },
+    MessageInsightsSample {},
     CommitIndexStatus {
         seed_filter: Option<GraphSeedFilter>,
         retry_failed: bool,
@@ -205,7 +207,8 @@ pub enum ReadOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
-    MessageInsights(#[serde(with = "crate::message_insights::wire")] MessageInsights),
+    MessageInsights(MessageInsights),
+    MessageInsightsSample(MessageInsightsSample),
     CommitIndexStatus(HistoryIndexStatus),
     CommitIndexProgress(HistoryIndexStatus),
     CommitRange(CommitRange),
@@ -272,7 +275,7 @@ impl shared_types::remote_protocol::RpcOperation for ReadOperation {
 impl ReadOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
-            Self::MessageInsights { .. } => "get_message_insights",
+            Self::MessageInsights { .. } | Self::MessageInsightsSample {} => "get_message_insights",
             Self::CommitIndexStatus { .. } => "get_commit_index_status",
             Self::CommitIndexProgress { .. } => "get_commit_index_progress",
             Self::CommitRange { .. } => "get_commit_range",
@@ -331,7 +334,9 @@ impl ReadOperation {
 
     fn kind(&self) -> GitOperationKind {
         match self {
-            Self::MessageInsights { .. } => GitOperationKind::IndexedRead,
+            Self::MessageInsights { .. } | Self::MessageInsightsSample {} => {
+                GitOperationKind::IndexedRead
+            }
             Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
             Self::CommitIndexProgress { .. } | Self::CommitRange { .. } => {
                 GitOperationKind::IndexedRead
@@ -448,6 +453,7 @@ impl ReadResult {
         matches!(
             (self, operation),
             (Self::MessageInsights(_), ReadOperation::MessageInsights { .. })
+                | (Self::MessageInsightsSample(_), ReadOperation::MessageInsightsSample {})
                 | (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
                 | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
@@ -723,13 +729,17 @@ fn dispatch_read(
             let index =
                 history.start_admitted_history(path.to_owned(), None, admission.clone(), false)?;
             let status = git_engine::get_repository_status(path)?;
-            let report = history.message_insights(
-                &admission,
-                &index.snapshot,
-                &status,
-                message.as_deref(),
-            )?;
-            Ok(ReadResult::MessageInsights(report))
+            let sample = history.message_insights_sample(&admission, &index.snapshot, &status)?;
+            Ok(ReadResult::MessageInsights(analyze_sample(&sample, message.as_deref())))
+        }
+        ReadOperation::MessageInsightsSample {} => {
+            let admission = authority.history_admission()?;
+            let history = history_index(services)?;
+            let index =
+                history.start_admitted_history(path.to_owned(), None, admission.clone(), false)?;
+            let status = git_engine::get_repository_status(path)?;
+            let sample = history.message_insights_sample(&admission, &index.snapshot, &status)?;
+            Ok(ReadResult::MessageInsightsSample(sample))
         }
         ReadOperation::CommitIndexStatus { seed_filter, retry_failed } => {
             let request =

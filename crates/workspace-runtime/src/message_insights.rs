@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use shared_types::{
     CommitNode, MessageAvailability, MessageInsights, MessageUnavailableReason, MessageWarning,
     RepositoryStatus, TicketPosition, WorkingTreeStatus,
@@ -6,9 +7,9 @@ use std::collections::BTreeMap;
 
 pub const SAMPLE_LIMIT: u32 = 500;
 pub const MESSAGE_MAX_BYTES: usize = 16_384;
-pub(crate) const CONVENTIONAL_THRESHOLD_PERCENT: usize = 50;
+const CONVENTIONAL_THRESHOLD_PERCENT: usize = 50;
 const SUBJECT_PERCENTILE: usize = 95;
-pub(crate) const PERCENT: usize = 100;
+const PERCENT: usize = 100;
 const MIN_SUBJECT_LIMIT: usize = 50;
 const MAX_SUBJECT_LIMIT: usize = 120;
 const TEST_TYPE: &str = "test";
@@ -37,16 +38,16 @@ fn ticket_key(word: &str) -> Option<&str> {
     }
 }
 
-pub(crate) fn valid_ticket_project(value: &str) -> bool {
+fn valid_ticket_project(value: &str) -> bool {
     (MIN_TICKET_PROJECT_BYTES..=MAX_TICKET_PROJECT_BYTES).contains(&value.len())
         && value.bytes().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit())
 }
 
-pub(crate) fn valid_conventional_type(value: &str) -> bool {
+fn valid_conventional_type(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|ch| ch.is_ascii_lowercase())
 }
 
-pub(crate) fn valid_conventional_scope(value: &str) -> bool {
+fn valid_conventional_scope(value: &str) -> bool {
     !value.is_empty()
         && value
             .bytes()
@@ -117,7 +118,7 @@ fn is_docs_path(path: &str) -> bool {
     path.split('/').any(|part| part == DOCS_PATH) || path.ends_with(MARKDOWN_EXTENSION)
 }
 
-pub(crate) fn subject_limit(lengths: &[usize]) -> Option<usize> {
+fn subject_limit(lengths: &[usize]) -> Option<usize> {
     if lengths.is_empty() {
         return None;
     }
@@ -125,7 +126,7 @@ pub(crate) fn subject_limit(lengths: &[usize]) -> Option<usize> {
     lengths.get(index).copied().map(|value| value.clamp(MIN_SUBJECT_LIMIT, MAX_SUBJECT_LIMIT))
 }
 
-pub(crate) fn uses_conventional(percent: usize, sampled: usize) -> bool {
+fn uses_conventional(percent: usize, sampled: usize) -> bool {
     sampled > 0 && percent >= CONVENTIONAL_THRESHOLD_PERCENT
 }
 
@@ -145,69 +146,37 @@ pub(crate) fn availability(
     }
 }
 
-pub(crate) mod wire {
-    use super::{availability, subject_limit, uses_conventional};
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-    use shared_types::{MessageInsights, MessageUnavailableReason, TicketPosition};
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MessageInsightsSample {
+    pub bound: u32,
+    pub history_complete: bool,
+    pub subjects: Vec<String>,
+    pub staged_paths: Vec<String>,
+}
 
-    #[derive(Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct Report {
-        unavailable_reason: Option<MessageUnavailableReason>,
-        history_complete: bool,
-        conventional_percent: usize,
-        scopes: Vec<String>,
-        ticket_keys: Vec<String>,
-        ticket_position: Option<TicketPosition>,
-        subject_lengths: Vec<usize>,
-        suggested_type: Option<String>,
-        suggested_scope: Option<String>,
-    }
-
-    pub fn serialize<S>(value: &MessageInsights, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        Report {
-            unavailable_reason: value.unavailable_reason.clone(),
-            history_complete: value.history_complete,
-            conventional_percent: value.conventional_percent,
-            scopes: value.scopes.clone(),
-            ticket_keys: value.ticket_keys.clone(),
-            ticket_position: value.ticket_position.clone(),
-            subject_lengths: value.subject_lengths.clone(),
-            suggested_type: value.suggested_type.clone(),
-            suggested_scope: value.suggested_scope.clone(),
-        }
-        .serialize(serializer)
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<MessageInsights, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let report = Report::deserialize(deserializer)?;
-        let sampled_commits = report.subject_lengths.len();
-        Ok(MessageInsights {
-            availability: availability(
-                &report.unavailable_reason,
-                sampled_commits,
-                report.history_complete,
-            ),
-            unavailable_reason: report.unavailable_reason,
-            history_complete: report.history_complete,
-            sampled_commits,
-            conventional_percent: report.conventional_percent,
-            conventional: uses_conventional(report.conventional_percent, sampled_commits),
-            scopes: report.scopes,
-            ticket_keys: report.ticket_keys,
-            ticket_position: report.ticket_position,
-            subject_limit: subject_limit(&report.subject_lengths),
-            subject_lengths: report.subject_lengths,
-            suggested_type: report.suggested_type,
-            suggested_scope: report.suggested_scope,
-            warnings: Vec::new(),
-        })
+pub fn sample(
+    nodes: &[CommitNode],
+    status: &RepositoryStatus,
+    history_complete: bool,
+) -> MessageInsightsSample {
+    MessageInsightsSample {
+        bound: SAMPLE_LIMIT,
+        history_complete,
+        subjects: nodes.iter().map(|node| node.summary.clone()).collect(),
+        staged_paths: status
+            .entries
+            .iter()
+            .filter(|entry| {
+                !matches!(
+                    entry.index_status,
+                    WorkingTreeStatus::Unmodified
+                        | WorkingTreeStatus::Ignored
+                        | WorkingTreeStatus::Untracked
+                )
+            })
+            .map(|entry| entry.path.clone())
+            .collect(),
     }
 }
 
@@ -216,6 +185,10 @@ pub fn analyze(
     status: &RepositoryStatus,
     message: Option<&str>,
 ) -> MessageInsights {
+    analyze_sample(&sample(nodes, status, false), message)
+}
+
+pub fn analyze_sample(sample: &MessageInsightsSample, message: Option<&str>) -> MessageInsights {
     let mut types = BTreeMap::new();
     let mut scopes = BTreeMap::new();
     let mut tickets = BTreeMap::new();
@@ -223,8 +196,8 @@ pub fn analyze(
     let mut suffix_count = 0;
     let mut lengths = Vec::new();
     let mut conventional_count = 0;
-    for node in nodes {
-        let subject = node.summary.trim();
+    for raw_subject in &sample.subjects {
+        let subject = raw_subject.trim();
         if subject.is_empty() {
             continue;
         }
@@ -254,25 +227,12 @@ pub fn analyze(
     let percent = if sampled == 0 { 0 } else { conventional_count * PERCENT / sampled };
     let uses_conventional = uses_conventional(percent, sampled);
     let limit = subject_limit(&lengths);
-    let staged: Vec<_> = status
-        .entries
-        .iter()
-        .filter(|entry| {
-            !matches!(
-                entry.index_status,
-                WorkingTreeStatus::Unmodified
-                    | WorkingTreeStatus::Ignored
-                    | WorkingTreeStatus::Untracked
-            )
-        })
-        .collect();
+    let staged = &sample.staged_paths;
     let suggested_scope = scopes
         .keys()
         .filter_map(|scope| {
-            let matches = staged
-                .iter()
-                .filter(|entry| entry.path.split('/').any(|part| part == scope))
-                .count();
+            let matches =
+                staged.iter().filter(|path| path.split('/').any(|part| part == scope)).count();
             (matches > 0).then_some((scope.clone(), matches, scopes[scope]))
         })
         .max_by(|left, right| left.1.cmp(&right.1).then_with(|| left.2.cmp(&right.2)))
@@ -280,12 +240,12 @@ pub fn analyze(
         .filter(|_| uses_conventional);
     let suggested_type = if !uses_conventional {
         None
-    } else if staged.iter().all(|entry| is_test_path(&entry.path))
+    } else if staged.iter().all(|path| is_test_path(path))
         && !staged.is_empty()
         && types.contains_key(TEST_TYPE)
     {
         Some(TEST_TYPE.to_owned())
-    } else if staged.iter().all(|entry| is_docs_path(&entry.path))
+    } else if staged.iter().all(|path| is_docs_path(path))
         && !staged.is_empty()
         && types.contains_key(DOCS_TYPE)
     {
@@ -307,9 +267,9 @@ pub fn analyze(
         None
     };
     let report = MessageInsights {
-        availability: availability(&None, sampled, true),
+        availability: availability(&None, sampled, sample.history_complete),
         unavailable_reason: None,
-        history_complete: false,
+        history_complete: sample.history_complete,
         sampled_commits: sampled,
         conventional_percent: percent,
         conventional: uses_conventional,

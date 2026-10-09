@@ -7,12 +7,11 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
-use crate::message_insights::{SAMPLE_LIMIT, analyze};
+use crate::message_insights::{MessageInsightsSample, SAMPLE_LIMIT, sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_errors::{Error, Result};
 use shared_types::{
-    CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndexStatus, MessageInsights,
-    RepositoryStatus,
+    CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndexStatus, RepositoryStatus,
 };
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
@@ -1178,28 +1177,21 @@ impl HistoryIndexService {
         Ok(live_status(status, &entry.total))
     }
 
-    pub fn message_insights(
+    pub fn message_insights_sample(
         &self,
         admission: &HistoryAdmission,
         snapshot: &str,
         status: &RepositoryStatus,
-        message: Option<&str>,
-    ) -> Result<MessageInsights> {
+    ) -> Result<MessageInsightsSample> {
         let progress = self.progress(admission, snapshot)?;
         let count = progress.indexed_count.min(u64::from(SAMPLE_LIMIT)) as u32;
-        let mut report = if count == 0 {
-            analyze(&[], status, message)
+        let sample = if count == 0 {
+            sample(&[], status, progress.is_complete)
         } else {
             let range = self.range(admission, snapshot, 0, count, None)?;
-            analyze(&range.nodes, status, message)
+            sample(&range.nodes, status, progress.is_complete)
         };
-        report.history_complete = progress.is_complete;
-        report.availability = crate::message_insights::availability(
-            &report.unavailable_reason,
-            report.sampled_commits,
-            report.history_complete,
-        );
-        Ok(report)
+        Ok(sample)
     }
 
     pub fn range(

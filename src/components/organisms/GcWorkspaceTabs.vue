@@ -10,6 +10,7 @@ import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import type { TabDragRect } from '@/composables/useWorkspaceTabDrag'
 import { useWorkspaceTabDrag } from '@/composables/useWorkspaceTabDrag'
+import { workspaceTabDisplayLabel } from '@/composables/workspaceTabPresentation'
 import { CLOSE_TAB_SHORTCUT, matchesKeyboardShortcut, NEW_TAB_SHORTCUT } from '@/constants/keyboardShortcuts'
 import {
   DASHBOARD_TAB_ICON,
@@ -23,13 +24,15 @@ import {
   WORKSPACE_TAB_SURFACE_CLASSES,
 } from '@/constants/workspace'
 import { useShellStore } from '@/stores/shell'
-import type { TabId } from '@/stores/workspace'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import type { TabId, WorkspaceTab } from '@/stores/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const DASHBOARD_MEMBER_ID = 'dashboard'
 
 const shell = useShellStore()
 const workspace = useWorkspaceStore()
+const connections = useRemoteConnectionsStore()
 const { activeView } = storeToRefs(shell)
 const { tabs, activeTabId } = storeToRefs(workspace)
 const navigation = useRepositoryNavigation()
@@ -65,6 +68,10 @@ function selectDashboard(): void {
 
 function selectTab(tabId: TabId): void {
   navigation.activateTab(tabId)
+}
+
+function tabDisplayLabel(tab: WorkspaceTab): string {
+  return workspaceTabDisplayLabel(tab, connections.recordFor(tab.repoPath))
 }
 
 function focusDashboard(): void {
@@ -227,11 +234,11 @@ function moveTabByDelta(tabId: TabId, delta: number): void {
           role="menuitem"
           :data-tab-id="tab.id"
           :aria-current="isTabCurrent(tab.id) ? 'true' : undefined"
-          :title="tab.label"
+          :title="tabDisplayLabel(tab)"
           class="block w-full min-w-0 rounded-gc-4 px-gc-8 py-gc-6 text-left text-gc-12 break-words hover:bg-elev focus-visible:outline focus-visible:outline-ac"
           @click="selectTab(tab.id)"
         >
-          <span>{{ tab.label }}</span>
+          <span>{{ tabDisplayLabel(tab) }}</span>
           <span v-if="!tab.available" class="ml-gc-8 text-tx3">{{ WORKSPACE_TAB_COPY.unavailableLabel }}</span>
         </button>
       </template>

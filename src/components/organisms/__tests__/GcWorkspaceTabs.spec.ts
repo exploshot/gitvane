@@ -19,6 +19,7 @@ import {
   WORKSPACE_TAB_STRIP_CLASSES,
   WORKSPACE_TAB_SURFACE_CLASSES,
 } from '@/constants/workspace'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -29,6 +30,9 @@ const SECOND_REPO = '/Volumes/repos/agent-queue'
 const THIRD_REPO = '/Volumes/repos/store'
 
 const PICKED_REPO = '/Volumes/repos/gitvane'
+const REMOTE_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+const REMOTE_LABEL = 'Worker QA'
+const RENAMED_REMOTE_LABEL = 'Worker QA Renamed'
 
 const DECORATIVE_ICONS_PER_MEMBER = 1
 const DASHBOARD_MEMBER_COUNT = 1
@@ -55,7 +59,13 @@ const INJECTED_ELEMENT_SELECTOR = 'img'
 const TOKENS_PATH = 'src/styles/tokens.css'
 const HEIGHT_CLASS_PREFIX = 'h-gc-'
 const WIDTH_CLASS_PREFIX = 'w-gc-'
+const MIN_WIDTH_CLASS_PREFIX = 'min-w-gc-'
+const GAP_CLASS_PREFIX = 'gap-gc-'
 const MINIMUM_HIT_TARGET_PX = 24
+const MINIMUM_DASHBOARD_LABEL_WIDTH_PX = 48
+const DASHBOARD_BORDER_COUNT = 2
+const DASHBOARD_PADDING_SIDE_COUNT = 2
+const NAVIGATION_GAP_COUNT = 3
 
 enableAutoUnmount(afterEach)
 afterEach(() => {
@@ -104,6 +114,13 @@ function tokenPixels(token: string): number {
   return Number(match[1])
 }
 
+function variableSizeToken(variable: string): string {
+  const tokens = readFileSync(resolve(process.cwd(), TOKENS_PATH), 'utf8')
+  const match = new RegExp(`${variable}:\\s*var\\(--gc-size-([\\d_]+)\\)`).exec(tokens)
+  if (match === null || match[1] === undefined) throw new Error(`Missing size token for ${variable} in ${TOKENS_PATH}`)
+  return match[1]
+}
+
 function classToken(classes: string[], prefix: string): string {
   const matches = classes.filter((candidate) => candidate.startsWith(prefix))
   const token = matches[0]
@@ -131,6 +148,28 @@ describe('GcWorkspaceTabs', () => {
     expect(wrapper.classes()).not.toContain('min-w-0')
   })
 
+  it('reserves enough tab navigation width for the dashboard, menu, scroll strip, new tab, and gaps', () => {
+    const { wrapper } = setup()
+    const dashboard = wrapper.get(DASHBOARD_SELECTOR)
+    const menu = wrapper.get(TAB_MENU_TRIGGER_SELECTOR)
+    const strip = wrapper.get('.workspace-tab-strip')
+    const newTab = wrapper.get(NEW_TAB_SELECTOR)
+    expect(wrapper.element.children.length).toBeGreaterThan(0)
+    expect(wrapper.element.children).toHaveLength(NAVIGATION_GAP_COUNT + 1)
+    expect(dashboard.text()).toBe(WORKSPACE_TAB_COPY.dashboardLabel)
+    const dashboardMinimum = MINIMUM_DASHBOARD_LABEL_WIDTH_PX
+      + tokenPixels(classToken(dashboard.get('svg').classes(), WIDTH_CLASS_PREFIX))
+      + tokenPixels(variableSizeToken('--gc-shell-tab-gap'))
+      + DASHBOARD_PADDING_SIDE_COUNT * tokenPixels(variableSizeToken('--gc-shell-tab-padding-x'))
+      + DASHBOARD_BORDER_COUNT * tokenPixels('1')
+    const controlsMinimum = dashboardMinimum
+      + tokenPixels(classToken(menu.classes(), WIDTH_CLASS_PREFIX))
+      + tokenPixels(classToken(strip.classes(), MIN_WIDTH_CLASS_PREFIX))
+      + tokenPixels(classToken(newTab.classes(), WIDTH_CLASS_PREFIX))
+      + NAVIGATION_GAP_COUNT * tokenPixels(classToken(wrapper.classes(), GAP_CLASS_PREFIX))
+    expect(tokenPixels(classToken(wrapper.classes(), MIN_WIDTH_CLASS_PREFIX))).toBeGreaterThanOrEqual(controlsMinimum)
+  })
+
   it('lists every open tab by full name in a menu and activates a hidden tab', async () => {
     const { wrapper, workspace, shell } = setup()
     expect(workspace.tabCount).toBeGreaterThan(0)
@@ -154,6 +193,50 @@ describe('GcWorkspaceTabs', () => {
     expect(workspace.activeTabId).toBe(target.id)
     expect(shell.activeView).toBe('repository')
     expect(document.querySelector(`[role="menu"][aria-label="${WORKSPACE_TAB_COPY.tabMenuLabel}"]`)).toBeNull()
+  })
+
+  it('shows the remote connection name in the tab menu and updates it with the visible tab', async () => {
+    const { wrapper, pinia, shell, workspace } = setup()
+    const connections = useRemoteConnectionsStore(pinia)
+    const remoteTabId = workspace.openRepositoryTab(REMOTE_ENDPOINT)
+    const remoteTab = workspace.tabFor(remoteTabId)
+    if (remoteTab === null) throw new Error('Missing remote tab')
+    expect(remoteTab.label).not.toBe(REMOTE_LABEL)
+    connections.connections[REMOTE_ENDPOINT] = {
+      endpoint: REMOTE_ENDPOINT, host: 'box-96core', user: null, port: 22, path: '/home/ada/project',
+      label: REMOTE_LABEL, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', health: { status: 'connected' },
+    }
+    const localTab = workspace.tabs[0]
+    if (localTab === undefined) throw new Error('Missing local tab fixture')
+    workspace.activateTab(localTab.id)
+    shell.activeView = 'home'
+    await nextTick()
+    const member = wrapper.get(`[data-ui="workspace-tab"][data-tab-id="${remoteTabId}"] [data-ui="workspace-tab-member"]`)
+    expect(member.text()).toBe(REMOTE_LABEL)
+    await wrapper.get(TAB_MENU_TRIGGER_SELECTOR).trigger('click')
+    await nextTick()
+    const items = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"][data-tab-id]'))
+    expect(items.length).toBeGreaterThan(0)
+    expect(items).toHaveLength(workspace.tabCount)
+    const item = items.find((candidate) => candidate.dataset.tabId === remoteTabId)
+    if (item === undefined) throw new Error('Missing remote tab menu item')
+    expect(item.textContent?.trim()).toBe(REMOTE_LABEL)
+    expect(item.title).toBe(REMOTE_LABEL)
+    expect(item.textContent).not.toContain(remoteTab.label)
+
+    const connection = connections.recordFor(REMOTE_ENDPOINT)
+    if (connection === null) throw new Error('Missing remote connection fixture')
+    connection.label = RENAMED_REMOTE_LABEL
+    await nextTick()
+    expect(member.text()).toBe(RENAMED_REMOTE_LABEL)
+    expect(item.textContent?.trim()).toBe(RENAMED_REMOTE_LABEL)
+    expect(item.title).toBe(RENAMED_REMOTE_LABEL)
+
+    mockRepositoryReady(pinia)
+    await new DOMWrapper(item).trigger('click')
+    expect(workspace.activeTabId).toBe(remoteTabId)
+    expect(shell.activeView).toBe('repository')
   })
 
   it('marks an unavailable tab in the menu and leaves it selectable for recovery', async () => {

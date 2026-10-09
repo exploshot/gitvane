@@ -21,7 +21,7 @@ use agents::microvm::task_protocol::MAX_PROCESS_CAP;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::microvm::{GuestArchitecture, GuestExit};
-use shared_types::preview::PreviewGuestLimits;
+use shared_types::preview::{GuestLiveness, PreviewGuestLimits};
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -32,6 +32,21 @@ const KERNEL_BYTES: &[u8] = b"kernel image";
 const BASE_BYTES: &[u8] = b"base";
 const SCRATCH_BYTES: &[u8] = b"scratch";
 const PREVIEW_TEST_SCRATCH_BYTES: u64 = 4096;
+const OVERSIZED_PROCESS_IDENTITY_BYTES: usize = 1024;
+
+#[test]
+fn preview_owner_identity_proves_live_process_and_rejects_stale_boot() {
+    let current = agents::current_process_identity_json().expect("current identity");
+    assert!(agents::process_identity_live_json(&current).expect("live owner"));
+    let mut stale: serde_json::Value = serde_json::from_str(&current).expect("identity JSON");
+    stale["boot_id"] = serde_json::json!("previous-boot");
+    let stale = serde_json::to_string(&stale).expect("stale identity");
+    assert!(!agents::process_identity_live_json(&stale).expect("stale owner"));
+    assert!(agents::process_identity_live_json("invalid").is_err());
+    assert!(
+        agents::process_identity_live_json(&"x".repeat(OVERSIZED_PROCESS_IDENTITY_BYTES)).is_err()
+    );
+}
 const PREVIEW_TEST_TRANSFER_LIMIT: usize = 8 * 1024 * 1024;
 const PREVIEW_TEST_EXCESS_BYTES: usize = 1024;
 const PREVIEW_TEST_MAX_CONNECTIONS: usize = 16;
@@ -143,7 +158,7 @@ fn preview_recovery_removes_recorded_share_after_vm_exit() {
         session_id,
         share_path: share_path.clone(),
         scratch_path: scratch_path.clone(),
-        process_identity: None,
+        liveness: GuestLiveness::Unknown,
         launched: true,
     };
     drop(layer);
@@ -162,7 +177,7 @@ fn preview_recovery_refuses_an_unowned_share_path() {
         session_id: MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id"),
         share_path: unrelated.path().to_path_buf(),
         scratch_path: root.path().join(SESSION_ID).join("scratch.raw"),
-        process_identity: None,
+        liveness: GuestLiveness::Unknown,
         launched: true,
     };
     assert!(recover_preview_vm(&ownership).is_err());
@@ -181,7 +196,7 @@ fn preview_recovery_refuses_a_replaced_share_symlink() {
         session_id: MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id"),
         share_path,
         scratch_path: root.path().join(SESSION_ID).join("scratch.raw"),
-        process_identity: None,
+        liveness: GuestLiveness::Unknown,
         launched: true,
     };
     assert!(recover_preview_vm(&ownership).is_err());

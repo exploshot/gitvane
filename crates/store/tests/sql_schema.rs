@@ -1445,34 +1445,35 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(preview_settings_rows.is_empty());
     covered += 1;
 
-    let preview_session_rows =
-        preview_sessions::table
-            .select((
-                preview_sessions::repository_identity,
-                preview_sessions::provider_repository_id,
-                preview_sessions::pull_request_id,
-                preview_sessions::revision,
-                preview_sessions::generation,
-                preview_sessions::phase,
-                preview_sessions::connection,
-                preview_sessions::failure,
-                preview_sessions::stop_reason,
-                preview_sessions::cleanup_error,
-            ))
-            .limit(ZERO_ROWS)
-            .load::<(
-                String,
-                String,
-                String,
-                String,
-                i64,
-                String,
-                String,
-                Option<String>,
-                Option<String>,
-                i32,
-            )>(&mut connection)
-            .expect("preview session projection");
+    let preview_session_rows = preview_sessions::table
+        .select((
+            preview_sessions::repository_identity,
+            preview_sessions::provider_repository_id,
+            preview_sessions::pull_request_id,
+            preview_sessions::revision,
+            preview_sessions::generation,
+            preview_sessions::phase,
+            preview_sessions::connection,
+            preview_sessions::failure,
+            preview_sessions::stop_reason,
+            preview_sessions::cleanup_error,
+            preview_sessions::endpoint,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(
+            String,
+            String,
+            String,
+            String,
+            i64,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            i32,
+            Option<String>,
+        )>(&mut connection)
+        .expect("preview session projection");
     assert!(preview_session_rows.is_empty());
     covered += 1;
 
@@ -1486,10 +1487,11 @@ fn every_declared_column_survives_the_applied_migrations() {
             preview_vm_ownership::session_id,
             preview_vm_ownership::share_path,
             preview_vm_ownership::scratch_path,
-            preview_vm_ownership::process_identity,
+            preview_vm_ownership::owner_process_identity,
+            preview_vm_ownership::guest_liveness_json,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, i64, String, String, String, Option<String>)>(
+        .load::<(String, String, String, String, i64, String, String, String, Option<String>, String)>(
             &mut connection,
         )
         .expect("preview VM ownership projection");

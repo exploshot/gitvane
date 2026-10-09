@@ -45,7 +45,6 @@ mod secure_fs;
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
-pub use sql::PreviewRecoveryWorkspace;
 pub use sql::agent_history::AGENT_RETENTION_BATCH_MAX;
 pub use sql::agent_tooling::{
     get_tool_approval_scope, list_server_activations, matching_tool_approvals, put_tool_approval,
@@ -69,6 +68,7 @@ pub use sql::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
     validate_pool_history_retention,
 };
+pub use sql::{DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace};
 #[cfg(feature = "test-fixtures")]
 pub fn list_durable_record_keys_for_test(
     connection: &mut diesel::SqliteConnection,

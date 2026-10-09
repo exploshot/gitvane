@@ -21,6 +21,14 @@ pub const PREVIEW_DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
 pub const PREVIEW_DEFAULT_DISK_BYTES: u64 = 1024 * 1024 * 1024;
 pub const PREVIEW_DEFAULT_MAX_PROCESSES: u32 = 128;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GuestLiveness {
+    Unknown,
+    ProcessIdentity(String),
+    ConfirmedStopped(u64),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreviewGuestLimits {
     pub vcpus: u8,

@@ -80,9 +80,11 @@ const EXCLUDED_AGENT_MODEL_TOOLS: [&str; 5] = [
     "agent.model.concurrency",
 ];
 const REVIEW_TOOL_PREFIX: &str = "review.";
+const PREVIEW_TOOL_PREFIX: &str = "preview.";
 const REVIEW_DRAFT_SAVE_TOOL: &str = "review.draft";
 const REVIEW_DRAFT_PAYLOAD_ARG: &str = "payload";
 const OPERATOR_ONLY_TOOLS: &[&str] = &[
+    "preview.config.authorize",
     "account.provider.connect",
     "account.provider.disconnect",
     "account.provider.oauth.availability",
@@ -532,6 +534,7 @@ fn tool_available(
         && (authorize_retention_set || name != AUTHORIZED_RETENTION_TOOL)
         && !OPERATOR_ONLY_TOOLS.contains(&name)
         && (!name.starts_with(REVIEW_TOOL_PREFIX) || global.remote.is_none())
+        && (!name.starts_with(PREVIEW_TOOL_PREFIX) || global.remote.is_none())
         && (!LOCAL_TRACKER_TOOLS.contains(&name) || global.remote.is_none())
         && (!LOCAL_WORKDIR_FILE_TOOLS.contains(&name) || global.remote.is_none())
         && (!REMOTE_PR_HIDDEN_TOOLS.contains(&name) || global.remote.is_none())

@@ -29,6 +29,12 @@ diesel::table! {
         worktree_name -> Nullable<Text>,
         worktree_path -> Nullable<Text>,
         snapshot_path -> Nullable<Text>,
+        owner_process_identity -> Nullable<Text>,
+        session_id -> Nullable<Text>,
+        logs -> Binary,
+        dropped_log_bytes -> BigInt,
+        stop_requested -> Integer,
+        endpoint -> Nullable<Text>,
     }
 }
 
@@ -42,7 +48,8 @@ diesel::table! {
         session_id -> Text,
         share_path -> Text,
         scratch_path -> Text,
-        process_identity -> Nullable<Text>,
+        owner_process_identity -> Nullable<Text>,
+        guest_liveness_json -> Text,
     }
 }
 

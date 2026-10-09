@@ -2,9 +2,9 @@ use diesel::prelude::*;
 use diesel::sql_types::{Nullable, Text};
 use diesel_migrations::MigrationHarness;
 use shared_types::preview::{
-    PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewIdentity,
-    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer,
-    PreviewReadiness, PreviewStopReason, resolve_preview_proposal,
+    GuestLiveness, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure,
+    PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
+    PreviewProposalLayer, PreviewReadiness, PreviewStopReason, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::open_app_sql_store;
@@ -18,6 +18,8 @@ const REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET_VALUE: &str = "not-a-persisted-secret";
 const PREVIEW_CONFIGURATION_MIGRATION: &str = "00000000000095";
+const PREVIEW_STOP_REQUEST_MIGRATION: &str = "00000000000101";
+const CONFIRMED_STOP_AT: u64 = 1_700_000_000_000;
 const PREVIEW_RUNNING_MIGRATION: &str = "00000000000099";
 const PREVIEW_RUNNING_REPOSITORY: &str = "preview-running";
 const PREVIEW_READY_REPOSITORY: &str = "preview-ready";
@@ -26,9 +28,13 @@ const PREVIEW_PROVIDER_REPOSITORY: &str = "preview-provider";
 const PREVIEW_PULL_REQUEST: &str = "preview-pull-request";
 const PREVIEW_GENERATION: i64 = 1;
 const PREVIEW_CLEANUP_ERROR: i32 = 0;
+const PREVIEW_ENDPOINT: &str = "http://127.0.0.1:32001";
+const UNTRUSTED_ENDPOINT: &str = "http://example.invalid:32001";
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const VM_PROVIDER_ID: &str = "11111111111111111111111111111111";
 const VM_PULL_ID: &str = "22222222222222222222222222222222";
+const CURRENT_PREVIEW_OWNER: &str = "current-preview-owner";
+const OTHER_PREVIEW_OWNER: &str = "other-preview-owner";
 const LARGE_LAYER_POPULATION: usize = 40;
 const LARGE_LAYER_ARGUMENT_BYTES: usize = 2048;
 
@@ -84,15 +90,248 @@ fn authorization(proposal: &PreviewProposal) -> PreviewLocalAuthorization {
 }
 
 #[test]
+fn preview_stop_request_is_fenced_and_cleared_on_new_generation() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured).expect("proposal");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    let owner = "owner".to_owned();
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), session.generation, None, owner.clone())
+            .expect("claim")
+    );
+    assert!(
+        !store
+            .request_preview_stop(identity.clone(), session.generation + 1, owner.clone())
+            .expect("old generation")
+    );
+    assert!(
+        !store
+            .request_preview_stop(identity.clone(), session.generation, "other".to_owned())
+            .expect("other owner")
+    );
+    assert!(
+        store
+            .request_preview_stop(identity.clone(), session.generation, owner.clone())
+            .expect("request")
+    );
+    assert!(
+        store
+            .get_durable_preview_session(identity.clone())
+            .expect("read")
+            .expect("record")
+            .stop_requested
+    );
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Stopping,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("stopping");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Stopped,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("stopped");
+    assert!(
+        !store.request_preview_stop(identity.clone(), session.generation, owner).expect("terminal")
+    );
+    let next = store.begin_preview_session(identity.clone()).expect("next session");
+    assert!(next.generation > session.generation);
+    assert!(
+        !store
+            .get_durable_preview_session(identity)
+            .expect("read next")
+            .expect("next record")
+            .stop_requested
+    );
+}
+
+#[test]
+fn preview_endpoint_is_local_fenced_and_cleared_when_stopping() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    put_proposal(&store, identity.clone(), proposal()).expect("proposal");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Running,
+            None,
+            None,
+            false,
+        )
+        .expect("running");
+    assert!(
+        store
+            .set_preview_endpoint(
+                identity.clone(),
+                session.generation,
+                UNTRUSTED_ENDPOINT.to_owned()
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .set_preview_endpoint(
+                identity.clone(),
+                session.generation + 1,
+                PREVIEW_ENDPOINT.to_owned()
+            )
+            .is_err()
+    );
+    store
+        .set_preview_endpoint(identity.clone(), session.generation, PREVIEW_ENDPOINT.to_owned())
+        .expect("endpoint");
+    assert_eq!(
+        store.get_preview_session(identity.clone()).expect("read").expect("record").endpoint,
+        Some(PREVIEW_ENDPOINT.to_owned())
+    );
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Stopping,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("stopping");
+    assert_eq!(store.get_preview_session(identity).expect("read").expect("record").endpoint, None);
+}
+
+#[test]
+fn cleanup_failed_preview_stop_can_be_requested_again_for_the_same_owner() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    put_proposal(&store, identity.clone(), proposal()).expect("proposal");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    let owner = "owner".to_owned();
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), session.generation, None, owner.clone())
+            .expect("claim")
+    );
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Cleanup),
+            Some(PreviewStopReason::CleanupFailed),
+            true,
+        )
+        .expect("failed cleanup");
+    assert!(
+        !store
+            .request_preview_stop(identity.clone(), session.generation, "other".to_owned())
+            .expect("other owner")
+    );
+    assert!(
+        !store
+            .request_preview_stop(identity.clone(), session.generation + 1, owner.clone())
+            .expect("other generation")
+    );
+    assert!(
+        store
+            .request_preview_stop(identity.clone(), session.generation, owner.clone())
+            .expect("retry request")
+    );
+    assert!(
+        store
+            .get_durable_preview_session(identity.clone())
+            .expect("requested session")
+            .expect("record")
+            .stop_requested
+    );
+    let stopping = store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Stopping,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("retry stopping");
+    assert_eq!(stopping.failure, None);
+    assert!(
+        !store
+            .get_durable_preview_session(identity.clone())
+            .expect("accepted request")
+            .expect("record")
+            .stop_requested
+    );
+    let stopped = store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Stopped,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("retry stopped");
+    assert_eq!(stopped.failure, None);
+    assert!(!stopped.cleanup_error);
+    let next = store.begin_preview_session(identity.clone()).expect("next session");
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), next.generation, None, owner.clone())
+            .expect("claim next")
+    );
+    store
+        .advance_preview_session(
+            identity.clone(),
+            next.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Start),
+            None,
+            false,
+        )
+        .expect("failed without residue");
+    assert!(
+        !store.request_preview_stop(identity, next.generation, owner).expect("no cleanup request")
+    );
+}
+
+#[test]
 fn running_phase_migration_rollback_preserves_sessions_as_starting() {
     use store::sql_schema::preview_sessions::dsl;
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, PREVIEW_RUNNING_MIGRATION);
     let reverted =
-        connection.revert_last_migration(store::MIGRATIONS).expect("revert migration 104");
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert running migration");
     assert_eq!(reverted.to_string(), PREVIEW_RUNNING_MIGRATION);
-    let applied = connection.run_next_migration(store::MIGRATIONS).expect("apply migration 104");
+    let applied =
+        connection.run_next_migration(store::MIGRATIONS).expect("apply running migration");
     assert_eq!(applied.to_string(), PREVIEW_RUNNING_MIGRATION);
 
     let sessions = [
@@ -179,11 +418,11 @@ fn preview_vm_ownership_is_durable_until_reconciled() {
         )
         .expect("record ownership");
     store
-        .record_preview_vm_process(
+        .record_preview_vm_liveness(
             identity.clone(),
             session.generation,
             VM_SESSION_ID.to_owned(),
-            Some("process proof".to_owned()),
+            GuestLiveness::ProcessIdentity("process proof".to_owned()),
         )
         .expect("record process");
     drop(store);
@@ -195,10 +434,435 @@ fn preview_vm_ownership_is_durable_until_reconciled() {
     assert_eq!(records[0].session_id, VM_SESSION_ID);
     assert_eq!(records[0].share_path, share_path.to_str().expect("share path"));
     assert_eq!(records[0].scratch_path, scratch_path.to_str().expect("scratch path"));
-    assert_eq!(records[0].process_identity.as_deref(), Some("process proof"));
+    assert_eq!(records[0].liveness, GuestLiveness::ProcessIdentity("process proof".to_owned()));
+    reopened
+        .confirm_preview_vm_stopped(identity.clone(), session.generation, CONFIRMED_STOP_AT)
+        .expect("confirm guest stop");
+    drop(reopened);
+    let reopened = open_app_sql_store(directory.path()).expect("reopen confirmed store");
+    let confirmed = reopened.list_preview_recovery_vms().expect("confirmed ownership");
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(confirmed[0].liveness, GuestLiveness::ConfirmedStopped(CONFIRMED_STOP_AT));
     reopened.clear_preview_vm(identity, session.generation).expect("clear ownership");
     let settled = reopened.list_preview_recovery_vms().expect("settled ownership");
     assert_eq!(settled.len(), 0);
+}
+
+#[test]
+fn preview_liveness_migration_preserves_process_proof_and_unknown_records() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, PREVIEW_STOP_REQUEST_MIGRATION);
+    let first = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let second = identity("directory:3:4", VM_PROVIDER_ID, VM_PULL_ID);
+    for (identity, process_identity) in [(&first, Some("process proof")), (&second, None)] {
+        diesel::sql_query(
+            "INSERT INTO preview_vm_ownership (repository_identity, provider_repository_id, pull_request_id, revision, generation, session_id, share_path, scratch_path, process_identity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind::<Text, _>(&identity.repository_identity)
+        .bind::<Text, _>(&identity.provider_repository_id)
+        .bind::<Text, _>(&identity.pull_request_id)
+        .bind::<Text, _>(&identity.revision)
+        .bind::<diesel::sql_types::BigInt, _>(1_i64)
+        .bind::<Text, _>(VM_SESSION_ID)
+        .bind::<Text, _>("/tmp/share")
+        .bind::<Text, _>("/tmp/scratch")
+        .bind::<Nullable<Text>, _>(process_identity)
+        .execute(&mut connection)
+        .expect("legacy VM");
+    }
+    connection.run_pending_migrations(store::MIGRATIONS).expect("liveness migration");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let records = store.list_preview_recovery_vms().expect("migrated VMs");
+    assert_eq!(records.len(), 2);
+    let process = records.iter().find(|record| record.identity == first).expect("process VM");
+    assert_eq!(process.liveness, GuestLiveness::ProcessIdentity("process proof".to_owned()));
+    let unknown = records.iter().find(|record| record.identity == second).expect("unknown VM");
+    assert_eq!(unknown.liveness, GuestLiveness::Unknown);
+}
+
+#[test]
+fn preview_recovery_does_not_stop_session_with_vm_residue() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    store
+        .record_preview_vm(
+            identity.clone(),
+            session.generation,
+            VM_SESSION_ID.to_owned(),
+            directory.path().join("share").to_str().expect("share").to_owned(),
+            directory.path().join("scratch").to_str().expect("scratch").to_owned(),
+        )
+        .expect("VM record");
+    let pending = store.list_preview_recovery_vms().expect("pending VMs");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(store.recover_preview_sessions().expect("recover with VM"), 0);
+    assert_eq!(
+        store.get_preview_session(identity.clone()).expect("session").expect("record").phase,
+        PreviewPhase::Starting
+    );
+    store.clear_preview_vm(identity.clone(), session.generation).expect("clear VM");
+    assert_eq!(store.recover_preview_sessions().expect("recover without VM"), 1);
+    assert_eq!(
+        store.get_preview_session(identity).expect("session").expect("record").phase,
+        PreviewPhase::Stopped
+    );
+}
+
+#[test]
+fn preview_owner_recovery_preserves_failure_and_allows_restart_after_vm_is_drained() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    store
+        .record_preview_vm(
+            identity.clone(),
+            session.generation,
+            VM_SESSION_ID.to_owned(),
+            directory.path().join("share").to_str().expect("share").to_owned(),
+            directory.path().join("scratch").to_str().expect("scratch").to_owned(),
+        )
+        .expect("VM record");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Cleanup),
+            Some(PreviewStopReason::CleanupFailed),
+            true,
+        )
+        .expect("failed cleanup");
+    let pending = store.list_preview_recovery_vms().expect("pending VM");
+    assert_eq!(pending.len(), 1);
+    assert!(store.begin_preview_session(identity.clone()).is_err());
+    let owner = "recovery-owner".to_owned();
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), session.generation, None, owner.clone())
+            .expect("claim")
+    );
+    assert!(
+        !store
+            .finish_preview_session_recovery(identity.clone(), session.generation, owner.clone())
+            .expect("blocked recovery")
+    );
+    store.clear_preview_vm(identity.clone(), session.generation).expect("clear VM");
+    assert!(
+        store
+            .finish_preview_session_recovery(identity.clone(), session.generation, owner)
+            .expect("finish recovery")
+    );
+    let settled = store.get_preview_session(identity.clone()).expect("session").expect("record");
+    assert_eq!(settled.phase, PreviewPhase::Failed);
+    assert_eq!(settled.failure, Some(PreviewFailure::Cleanup));
+    assert_eq!(settled.stop_reason, Some(PreviewStopReason::CleanupFailed));
+    assert!(!settled.cleanup_error);
+    drop(store);
+    let reopened = open_app_sql_store(directory.path()).expect("reopened store");
+    let restarted = reopened.begin_preview_session(identity).expect("restart failed preview");
+    assert_eq!(restarted.generation, session.generation + 1);
+    assert_eq!(restarted.phase, PreviewPhase::Preparing);
+    assert_eq!(restarted.failure, None);
+}
+
+#[test]
+fn preview_recovery_preserves_unowned_failure_and_allows_restart_without_residue() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Readiness),
+            None,
+            false,
+        )
+        .expect("failed session");
+    assert_eq!(store.recover_preview_sessions().expect("recover"), 0);
+    let recovered = store.get_preview_session(identity.clone()).expect("session").expect("record");
+    assert_eq!(recovered.phase, PreviewPhase::Failed);
+    assert_eq!(recovered.failure, Some(PreviewFailure::Readiness));
+    assert_eq!(recovered.stop_reason, None);
+    drop(store);
+    let reopened = open_app_sql_store(directory.path()).expect("reopened store");
+    let restarted = reopened.begin_preview_session(identity).expect("restart failed preview");
+    assert_eq!(restarted.generation, session.generation + 1);
+    assert_eq!(restarted.phase, PreviewPhase::Preparing);
+    assert_eq!(restarted.failure, None);
+}
+
+#[test]
+fn clean_failed_preview_restarts_for_same_owner_only_after_residue_is_cleared() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("aa"));
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity(
+        "directory:1:2",
+        &PROVIDER_REPOSITORY_ID_SEED
+            .repeat(store::RECORD_ID_LENGTH / PROVIDER_REPOSITORY_ID_SEED.len()),
+        &PULL_REQUEST_ID_SEED.repeat(store::RECORD_ID_LENGTH / PULL_REQUEST_ID_SEED.len()),
+    );
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
+    let owner = CURRENT_PREVIEW_OWNER.to_owned();
+    let session = store
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), Some(owner.clone()))
+        .expect("begin")
+        .expect("matching head");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Workspace),
+            None,
+            false,
+        )
+        .expect("failed preparation");
+    assert!(store.begin_preview_session(identity.clone()).is_err());
+    assert!(
+        store
+            .begin_preview_session_for_pull_request_with_owner(
+                identity.clone(),
+                Some(OTHER_PREVIEW_OWNER.to_owned()),
+            )
+            .is_err()
+    );
+    let restarted = store
+        .begin_preview_session_for_pull_request_with_owner(identity.clone(), Some(owner.clone()))
+        .expect("restart")
+        .expect("matching head");
+    assert_eq!(restarted.generation, session.generation + 1);
+    assert_eq!(restarted.phase, PreviewPhase::Preparing);
+    assert_eq!(restarted.failure, None);
+    assert_eq!(
+        store
+            .get_durable_preview_session(identity.clone())
+            .expect("durable session")
+            .expect("record")
+            .owner_process_identity
+            .as_deref(),
+        Some(CURRENT_PREVIEW_OWNER)
+    );
+    store
+        .record_preview_snapshot(
+            identity.clone(),
+            restarted.generation,
+            directory.path().join("snapshot").to_str().expect("snapshot path").to_owned(),
+        )
+        .expect("snapshot record");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            restarted.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Workspace),
+            None,
+            false,
+        )
+        .expect("failed with residue");
+    assert!(
+        store
+            .begin_preview_session_for_pull_request_with_owner(
+                identity.clone(),
+                Some(owner.clone())
+            )
+            .is_err()
+    );
+    store.clear_preview_snapshot(identity.clone(), restarted.generation).expect("clear snapshot");
+    let clean = store
+        .begin_preview_session_for_pull_request_with_owner(identity, Some(owner))
+        .expect("restart after cleanup")
+        .expect("matching head");
+    assert_eq!(clean.generation, restarted.generation + 1);
+}
+
+#[test]
+fn failed_preview_with_vm_residue_cannot_restart_until_record_is_cleared() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    store
+        .record_preview_vm(
+            identity.clone(),
+            session.generation,
+            VM_SESSION_ID.to_owned(),
+            directory.path().join("share").to_str().expect("share").to_owned(),
+            directory.path().join("scratch").to_str().expect("scratch").to_owned(),
+        )
+        .expect("VM record");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Failed,
+            Some(PreviewFailure::Guest),
+            None,
+            false,
+        )
+        .expect("failed session");
+    let pending = store.list_preview_recovery_vms().expect("pending VM");
+    assert_eq!(pending.len(), 1);
+    assert!(store.begin_preview_session(identity.clone()).is_err());
+    let failed = store.get_preview_session(identity.clone()).expect("session").expect("record");
+    assert_eq!(failed.generation, session.generation);
+    assert_eq!(failed.phase, PreviewPhase::Failed);
+    store.clear_preview_vm(identity.clone(), session.generation).expect("clear VM");
+    let owner = "recovery-owner".to_owned();
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), session.generation, None, owner.clone())
+            .expect("claim")
+    );
+    assert!(store.begin_preview_session(identity.clone()).is_err());
+    assert!(
+        store
+            .finish_preview_session_recovery(identity.clone(), session.generation, owner)
+            .expect("finish recovery")
+    );
+    let restarted = store.begin_preview_session(identity).expect("restart after VM cleanup");
+    assert_eq!(restarted.generation, session.generation + 1);
+}
+
+#[test]
+fn preview_session_owner_id_and_bounded_logs_survive_reopen() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    let owner = "process owner".to_owned();
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), session.generation, None, owner.clone())
+            .expect("claim")
+    );
+    assert!(
+        !store
+            .claim_preview_session_owner(
+                identity.clone(),
+                session.generation,
+                None,
+                "other".to_owned()
+            )
+            .expect("fenced")
+    );
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    store
+        .record_preview_vm(
+            identity.clone(),
+            session.generation,
+            VM_SESSION_ID.to_owned(),
+            directory.path().join("share").to_str().expect("share").to_owned(),
+            directory.path().join("scratch").to_str().expect("scratch").to_owned(),
+        )
+        .expect("record VM");
+    store
+        .put_preview_logs(identity.clone(), session.generation, b"tail".to_vec(), 13)
+        .expect("logs");
+    store
+        .put_preview_logs(identity.clone(), session.generation, b"old".to_vec(), 0)
+        .expect("stale log update");
+    assert!(
+        store
+            .put_preview_logs(
+                identity.clone(),
+                session.generation,
+                vec![b'x'; store::PREVIEW_LOG_CAPACITY_BYTES + 1],
+                0,
+            )
+            .is_err()
+    );
+    drop(store);
+    let reopened = open_app_sql_store(directory.path()).expect("reopen");
+    let durable = reopened
+        .get_durable_preview_session_by_id(VM_SESSION_ID.to_owned())
+        .expect("durable")
+        .expect("session");
+    assert_eq!(durable.session.identity, identity);
+    assert_eq!(durable.session.logs, b"tail");
+    assert_eq!(durable.session.dropped_log_bytes, 13);
+    assert_eq!(durable.owner_process_identity.as_deref(), Some(owner.as_str()));
+    let vms = reopened.list_preview_recovery_vms().expect("VM ownership");
+    assert_eq!(vms.len(), 1);
+    assert_eq!(vms[0].owner_process_identity.as_deref(), Some(owner.as_str()));
 }
 
 #[test]

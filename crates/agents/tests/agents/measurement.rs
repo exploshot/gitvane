@@ -165,6 +165,42 @@ fn native_probe_ignores_unrelated_vm_started_during_session() {
     assert_eq!(after_owned.1, vec![45]);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn native_probe_identifies_descriptor_launched_vm_and_sidecar() {
+    let roots = vec![std::path::PathBuf::from("/bench/session")];
+    let processes = "41 /proc/self/fd/7 --api-socket /bench/session/runtime/api.sock\n\
+                     42 /proc/self/fd/8 --socket-path /bench/session/runtime/virtiofs.sock\n\
+                     43 /proc/self/fd/9 --api-socket /bench/session-other/runtime/api.sock\n\
+                     44 /proc/self/fd/10 --socket-path /bench/session-other/runtime/virtiofs.sock\n\
+                     45 /usr/bin/sh --api-socket /bench/session/runtime/api.sock\n\
+                     46 /proc/self/fd/11 --kernel /bench/session/runtime/api.sock\n";
+    assert!(processes.lines().count() > roots.len());
+    let owned = harness::owned_process_pids(processes, &roots).expect("owned processes");
+    assert!(!owned.0.is_empty());
+    assert!(!owned.1.is_empty());
+    assert_eq!(owned.0, vec![41]);
+    assert_eq!(owned.1, vec![42]);
+}
+
+#[test]
+fn mount_probe_ignores_sibling_and_source_only_paths() {
+    let roots = vec![std::path::PathBuf::from("/bench/session")];
+    let before = "tmpfs on /bench/session/runtime type tmpfs (rw)\n\
+                  devfs on /bench/session/scratch (devfs, local)\n";
+    let after = "tmpfs on /bench/session/runtime type tmpfs (rw)\n\
+                 devfs on /bench/session/scratch (devfs, local)\n\
+                 tmpfs on /bench/session-other/runtime type tmpfs (rw)\n\
+                 /bench/session/source on /other/target (apfs, local)\n";
+    assert!(after.lines().count() > roots.len());
+    let before_owned = harness::owned_mounts(before, &roots);
+    let after_owned = harness::owned_mounts(after, &roots);
+    assert!(!before_owned.is_empty());
+    assert!(!after_owned.is_empty());
+    assert_eq!(after_owned, before_owned);
+    assert_eq!(after_owned, vec!["0/runtime".to_owned(), "0/scratch".to_owned()]);
+}
+
 #[tokio::test]
 async fn resource_snapshots_and_first_output_sample_are_recorded() {
     let host = FakeHost { refusal: None };

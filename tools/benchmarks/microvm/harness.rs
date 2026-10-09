@@ -48,6 +48,14 @@ const LINUX_RUSAGE_KIB: u64 = 1024;
 const FIRST_CYCLE_LABEL: &str = "first in-process cycle";
 const RUNTIME_DIRECTORY: &str = "runtime";
 const SCRATCH_DIRECTORY: &str = "scratch";
+#[cfg(target_os = "linux")]
+const PS_WIDE_OPTION: &str = "-ww";
+#[cfg(target_os = "linux")]
+const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
+#[cfg(target_os = "linux")]
+const VMM_SOCKET_FLAG: &str = "--api-socket";
+#[cfg(target_os = "linux")]
+const SIDECAR_SOCKET_FLAG: &str = "--socket-path";
 
 #[derive(Debug)]
 pub enum MeasurementError {
@@ -284,16 +292,13 @@ impl ResourceProbe for NativeResourceProbe {
         let mut snapshot = ResourceSnapshot::default();
         #[cfg(target_os = "linux")]
         {
-            let process_lines = command_output("ps", &["-axo", "pid=,command="])?;
+            let process_lines = command_output("ps", &[PS_WIDE_OPTION, "-axo", "pid=,command="])?;
             (snapshot.vmm_pids, snapshot.virtiofsd_pids) =
                 owned_process_pids(&process_lines, &roots)?;
         }
         let mounts = command_output("mount", &[])?;
+        snapshot.mounts = owned_mounts(&mounts, &roots);
         for (index, root) in roots.iter().enumerate() {
-            let root_text = root.to_str().ok_or(MeasurementError::Invalid(INVALID_RESOURCES))?;
-            for line in mounts.lines().filter(|line| line.contains(root_text)) {
-                snapshot.mounts.push(line.replace(root_text, &index.to_string()));
-            }
             for name in [RUNTIME_DIRECTORY, SCRATCH_DIRECTORY] {
                 let directory = root.join(name);
                 if directory.exists() {
@@ -312,36 +317,62 @@ impl ResourceProbe for NativeResourceProbe {
     }
 }
 
+pub(crate) fn owned_mounts(mount_lines: &str, roots: &[PathBuf]) -> Vec<String> {
+    let mut mounts = Vec::new();
+    for line in mount_lines.lines() {
+        let Some((_, location)) = line.split_once(" on ") else {
+            continue;
+        };
+        let target = location
+            .split_once(" type ")
+            .or_else(|| location.split_once(" ("))
+            .map(|(target, _)| Path::new(target));
+        let Some(target) = target else {
+            continue;
+        };
+        for (index, root) in roots.iter().enumerate() {
+            if let Ok(relative) = target.strip_prefix(root) {
+                mounts.push(format!("{index}/{}", relative.display()));
+            }
+        }
+    }
+    mounts
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn owned_process_pids(
     process_lines: &str,
     roots: &[PathBuf],
 ) -> MeasurementResult<(Vec<u32>, Vec<u32>)> {
-    let runtime_paths = roots
-        .iter()
-        .map(|root| {
-            root.join(RUNTIME_DIRECTORY)
-                .to_str()
-                .map(|path| format!("{path}/"))
-                .ok_or(MeasurementError::Invalid(INVALID_RESOURCES))
-        })
-        .collect::<MeasurementResult<Vec<_>>>()?;
+    let runtime_paths: Vec<_> = roots.iter().map(|root| root.join(RUNTIME_DIRECTORY)).collect();
     let mut vmm_pids = Vec::new();
     let mut virtiofsd_pids = Vec::new();
     for line in process_lines.lines() {
         let mut fields = line.split_whitespace();
         let pid = fields.next().and_then(|value| value.parse::<u32>().ok());
-        let name = fields
-            .next()
-            .and_then(|value| Path::new(value).file_name())
-            .and_then(|value| value.to_str());
-        if !runtime_paths.iter().any(|path| line.contains(path)) {
+        let executable = fields.next();
+        let Some(pid) = pid else {
             continue;
-        }
-        match (pid, name) {
-            (Some(pid), Some("cloud-hypervisor")) => vmm_pids.push(pid),
-            (Some(pid), Some("virtiofsd")) => virtiofsd_pids.push(pid),
-            _ => {}
+        };
+        let Some(executable) = executable else {
+            continue;
+        };
+        let descriptor = executable
+            .strip_prefix(PROC_FD_PATH_PREFIX)
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some();
+        let name = Path::new(executable).file_name().and_then(|value| value.to_str());
+        let args: Vec<_> = fields.collect();
+        let owns_socket = |flag: &str| {
+            args.windows(2).any(|pair| {
+                pair[0] == flag
+                    && runtime_paths.iter().any(|root| Path::new(pair[1]).starts_with(root))
+            })
+        };
+        if (descriptor || name == Some("cloud-hypervisor")) && owns_socket(VMM_SOCKET_FLAG) {
+            vmm_pids.push(pid);
+        } else if (descriptor || name == Some("virtiofsd")) && owns_socket(SIDECAR_SOCKET_FLAG) {
+            virtiofsd_pids.push(pid);
         }
     }
     vmm_pids.sort_unstable();
@@ -506,6 +537,10 @@ struct MeasuredDriver {
 impl BackendDriver for MeasuredDriver {
     fn share_binding(&self) -> ShareBinding {
         self.inner.share_binding()
+    }
+
+    fn recovery_identity(&self) -> Result<Option<String>> {
+        self.inner.recovery_identity()
     }
 
     fn in_process_vm_active(&self) -> Result<bool> {

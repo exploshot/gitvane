@@ -1485,6 +1485,7 @@ enum Failure {
     NoInstallReply,
     BadInstallAckNoRevokeReply,
     Identity,
+    MeasuredIdentityHandshake,
     PendingLaunch,
     MountHardlink,
     MountSwapped,
@@ -1571,7 +1572,10 @@ impl SessionBackend for FakeBackend {
             exit_notify: Arc::clone(&self.exit_notify),
             doorbell_requests: Arc::clone(&self.doorbell_requests),
             doorbell_reply: Arc::clone(&self.doorbell_reply),
-            identity: self.failure == Some(Failure::Identity),
+            identity: matches!(
+                self.failure,
+                Some(Failure::Identity | Failure::MeasuredIdentityHandshake)
+            ),
             binding: if matches!(
                 self.failure,
                 Some(Failure::MountSwapped | Failure::MountMatching | Failure::MountMissing)
@@ -1924,7 +1928,10 @@ impl GuestTransport for FakeTransport {
             manifest_digest: MANIFEST_DIGEST.to_owned(),
             mount_root: *self.mounted_root.lock().expect("mounted root"),
         };
-        if self.failure == Some(Failure::HandshakeNonce) {
+        if matches!(
+            self.failure,
+            Some(Failure::HandshakeNonce | Failure::MeasuredIdentityHandshake)
+        ) {
             accepted.nonce[0] ^= 1;
         }
         if self.failure == Some(Failure::HandshakeSession) {
@@ -4292,6 +4299,37 @@ async fn measured_cycle_reports_owned_in_process_vm_after_clean_stop() {
     let during = cycle.in_cycle_snapshot().expect("sample").expect("handshake sample");
     assert!(during.in_process_vm_active);
     assert!(cycle.in_process_vm_active().expect("owned VM state"));
+}
+
+#[tokio::test]
+async fn measured_cycle_persists_recovery_identity_before_interrupted_handshake() {
+    use measurement_harness::{
+        MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
+    };
+
+    let fixture = Fixture::new(Some(Failure::MeasuredIdentityHandshake));
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    );
+    let result = cycle.run().await;
+    assert!(matches!(
+        result,
+        Err(MeasurementError::Session(Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        }))
+    ));
+    let records = fixture.records.lock().expect("records");
+    assert!(!records.is_empty());
+    assert!(records[0].process_identity.contains("fake-proven-process-identity"));
+    assert_eq!(records[0].session.state, MicroVmState::Stopped);
 }
 
 #[tokio::test]

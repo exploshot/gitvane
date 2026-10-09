@@ -18,6 +18,9 @@ pub const FRAME_METADATA_BYTES: usize = FRAME_VERSION_BYTES
 pub const MAX_FRAME_PAYLOAD_BYTES: usize = MAX_SESSION_EVENT_BYTES;
 pub const HOST_NONCE_BYTES: usize = 32;
 pub const MANIFEST_DIGEST_HEX_BYTES: usize = 64;
+pub const SHARE_MOUNT_POINT: &str = "/worktree";
+pub const SHARE_FILESYSTEM: &str = "virtiofs";
+pub const SHARE_TAG: &str = "gitvane-worktree";
 pub const DEFAULT_STDIO_QUEUE_FRAMES: usize = 16;
 pub const DEFAULT_CONTROL_QUEUE_FRAMES: usize = 8;
 pub const DEFAULT_MCP_QUEUE_FRAMES: usize = 8;
@@ -270,10 +273,17 @@ pub struct GuestHandshake {
     pub nonce: Vec<u8>,
     pub manifest_digest: String,
     #[serde(default)]
-    pub mount_root: Option<MountIdentity>,
+    pub mount_root: Option<MountReport>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MountReport {
+    pub mount_point: String,
+    pub filesystem: String,
+    pub tag: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MountIdentity {
     pub device: u64,
     pub inode: u64,
@@ -287,7 +297,7 @@ impl GuestHandshake {
                 reason: MicroVmRefusal::InvalidGuestProtocol,
             })?;
         if let Some(root) = value.get(MOUNT_ROOT_FIELD) {
-            serde_json::from_value::<Option<MountIdentity>>(root.clone()).map(drop).map_err(
+            serde_json::from_value::<Option<MountReport>>(root.clone()).map(drop).map_err(
                 |_| Error::MicroVmRefused {
                     stage: MicroVmStage::Mount,
                     reason: MicroVmRefusal::ShareMountMismatch,
@@ -300,8 +310,12 @@ impl GuestHandshake {
         })
     }
 
-    pub fn verify_mount_root(&self, expected: MountIdentity) -> Result<()> {
-        if self.mount_root != Some(expected) {
+    pub fn verify_mount_root(&self) -> Result<()> {
+        if !matches!(&self.mount_root, Some(report)
+            if report.mount_point == SHARE_MOUNT_POINT
+                && report.filesystem == SHARE_FILESYSTEM
+                && report.tag == SHARE_TAG)
+        {
             return Err(Error::MicroVmRefused {
                 stage: MicroVmStage::Mount,
                 reason: MicroVmRefusal::ShareMountMismatch,

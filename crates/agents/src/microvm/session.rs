@@ -1485,15 +1485,14 @@ impl MicroVmSession {
         let handshake_transport = Arc::clone(&services.transport);
         let handshake_backend = Arc::clone(&backend);
         let handshake_description = spec.description.clone();
-        let mount_identity = match guard
+        if let Err(error) = guard
             .share
             .as_ref()
             .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch))
             .and_then(WorktreeShare::mount_identity)
         {
-            Ok(identity) => identity,
-            Err(error) => return guard.abort(error).await,
-        };
+            return guard.abort(error).await;
+        }
         let binding = backend.share_binding();
         let handshake = tokio::task::spawn_blocking(move || {
             handshake_transport.handshake(&handshake_backend, &handshake_description, &nonce)
@@ -1508,7 +1507,7 @@ impl MicroVmSession {
                 spec.description.guest_manifest_sha256(),
             )?;
             if binding == ShareBinding::GuestAttestation {
-                handshake.verify_mount_root(mount_identity)?;
+                handshake.verify_mount_root()?;
             }
             Ok(())
         });

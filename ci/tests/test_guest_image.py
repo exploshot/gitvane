@@ -23,6 +23,7 @@ TASK_SERVICE = ROOT / 'nix/guest-task-service.c'
 SESSION_HELLO = ROOT / 'crates/agents/tests/fixtures/guest_session_hello.bin'
 SESSION_OUTPUT = ROOT / 'crates/agents/tests/fixtures/guest_session_output.bin'
 TASK_START = ROOT / 'crates/agents/tests/fixtures/guest_task_start.bin'
+MOUNT_REPORT = ROOT / 'crates/agents/tests/fixtures/guest_mount_report.json'
 SESSION_BACKEND = ROOT / 'crates/agents/src/microvm/session.rs'
 PREVIEW_PROXY = ROOT / 'nix/guest-preview-proxy.c'
 PREVIEW_BACKEND = ROOT / 'crates/agents/src/microvm/backend.rs'
@@ -48,6 +49,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
                 + '#define PREVIEW_OWNER "1000:1000"\n'
             )
             include = temporary
+            mountinfo = temporary / 'mountinfo'
+            mountinfo.write_text('42 1 0:42 / /worktree rw - virtiofs gitvane-worktree rw\n')
             if sys.platform == 'darwin':
                 (include / 'sys').mkdir()
                 (include / 'linux').mkdir()
@@ -127,15 +130,47 @@ class GuestImageDefinitionTests(unittest.TestCase):
             ], capture_output=True)
             self.assertEqual(compiled.returncode, 0, compiled.stderr.decode())
             result = subprocess.run([
-                str(executable), str(SESSION_HELLO), str(SESSION_OUTPUT), str(TASK_START), directory,
+                str(executable), str(SESSION_HELLO), str(SESSION_OUTPUT), str(TASK_START), str(mountinfo),
             ], check=True, capture_output=True)
             reply = json.loads(result.stdout)
             self.assertEqual(reply['version'], 1)
             self.assertEqual(reply['session_id'], '0123456789abcdef0123456789abcdef')
             self.assertEqual(reply['nonce'], [0x5a] * 32)
             self.assertEqual(reply['manifest_digest'], 'a' * 64)
-            self.assertEqual(reply['mount_root']['device'], os.stat(directory).st_dev)
-            self.assertEqual(reply['mount_root']['inode'], os.stat(directory).st_ino)
+            self.assertEqual(reply['mount_root'], json.loads(MOUNT_REPORT.read_text()))
+            invalid_mounts = [
+                '42 1 0:42 / /other rw - virtiofs gitvane-worktree rw\n',
+                '42 1 0:42 / /worktree rw - ext4 gitvane-worktree rw\n',
+                '42 1 0:42 / /worktree rw - virtiofs other-share rw\n',
+                '42 1 0:42 / /worktree rw - virtiofs gitvane-worktree rw\n' * 2,
+            ]
+            self.assertEqual(len(invalid_mounts), 4)
+            for mount_lines in invalid_mounts:
+                with self.subTest(mount_lines=mount_lines):
+                    mountinfo.write_text(mount_lines)
+                    rejected = subprocess.run([
+                        str(executable), str(SESSION_HELLO), str(SESSION_OUTPUT),
+                        str(TASK_START), str(mountinfo),
+                    ], capture_output=True)
+                    self.assertNotEqual(rejected.returncode, 0)
+
+    def test_session_mount_report_rejects_wrong_tag_point_and_filesystem(self):
+        source = TASK_SERVICE.read_text()
+        self.assertIn('session_mount_report(mountinfo_path)', source)
+        self.assertIn('strcmp(mount_point, SESSION_ROOT) != 0', source)
+        self.assertIn('strcmp(filesystem, SESSION_FILESYSTEM) != 0', source)
+        self.assertIn('strcmp(tag, SESSION_SHARE_TAG) != 0', source)
+        self.assertIn('matches == 1', source)
+        self.assertIn('gitvane-service: task mount report tag=%s mount_point=%s filesystem=%s', source)
+        init = DEFINITION.read_text()
+        self.assertIn('mount -t virtiofs gitvane-worktree /worktree', init)
+        backend = PREVIEW_BACKEND.read_text()
+        self.assertIn('pub use super::protocol::SHARE_TAG;', backend)
+        self.assertIn('guest_tag: SHARE_TAG', backend)
+        self.assertIn('tag={guest_tag}', LINUX_BACKEND.read_text())
+        macos = MACOS_BACKEND.read_text()
+        self.assertIn('VZVirtioFileSystemDeviceConfiguration::initWithTag(', macos)
+        self.assertIn('&NSString::from_str(guest_tag)', macos)
 
     def test_task_service_reports_exchange_steps_to_console(self):
         task = TASK_SERVICE.read_text()

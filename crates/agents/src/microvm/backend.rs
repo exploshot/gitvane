@@ -23,7 +23,7 @@ pub const GUEST_CID: u32 = 3;
 pub const RELAY_PORT: u32 = 1024;
 pub const EGRESS_PORT: u32 = 1026;
 pub const PREVIEW_PORT: u32 = 1027;
-pub const SHARE_TAG: &str = "gitvane-worktree";
+pub use super::protocol::SHARE_TAG;
 pub const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const SHA256_BYTES: usize = 32;
 pub const CONSOLE_TAIL_BYTES: usize = 64 * 1024;

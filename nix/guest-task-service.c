@@ -88,6 +88,10 @@
 #define SESSION_RESPONSE_BYTES 512
 #define SESSION_REQUEST_TIMEOUT_MS 2000
 #define SESSION_ROOT "/worktree"
+#define SESSION_MOUNTINFO "/proc/self/mountinfo"
+#define SESSION_FILESYSTEM "virtiofs"
+#define SESSION_SHARE_TAG "gitvane-worktree"
+#define SESSION_MOUNTINFO_LINE_BYTES 4096
 
 struct task {
     const char *program;
@@ -263,11 +267,43 @@ static int send_session_frame(int channel, uint8_t kind, const uint8_t *identity
         now_ms + SESSION_REQUEST_TIMEOUT_MS);
 }
 
-static int send_session_handshake(int channel, const uint8_t *identity,
-    const uint8_t *digest, const char *root)
+static int session_mount_report(const char *mountinfo_path)
 {
-    struct stat mount;
-    if (stat(root, &mount) != 0 || !S_ISDIR(mount.st_mode)) { return -1; }
+    FILE *mountinfo = fopen(mountinfo_path, "r");
+    if (mountinfo == NULL) { return -1; }
+    char line[SESSION_MOUNTINFO_LINE_BYTES];
+    int matches = 0;
+    while (fgets(line, sizeof(line), mountinfo) != NULL) {
+        char mount_point[256];
+        if (sscanf(line, "%*s %*s %*s %*s %255s", mount_point) != 1
+            || strcmp(mount_point, SESSION_ROOT) != 0) { continue; }
+        char *separator = strstr(line, " - ");
+        char filesystem[32];
+        char tag[256];
+        if (separator == NULL
+            || sscanf(separator + 3, "%31s %255s", filesystem, tag) != 2
+            || strcmp(filesystem, SESSION_FILESYSTEM) != 0
+            || strcmp(tag, SESSION_SHARE_TAG) != 0) {
+            (void)fclose(mountinfo);
+            return -1;
+        }
+        matches++;
+    }
+    int failed = ferror(mountinfo);
+    if (fclose(mountinfo) != 0) { failed = 1; }
+    return !failed && matches == 1 ? 0 : -1;
+}
+
+static int send_session_handshake(int channel, const uint8_t *identity,
+    const uint8_t *digest, const char *mountinfo_path)
+{
+    if (session_mount_report(mountinfo_path) != 0) { return -1; }
+    int console = open("/dev/console", O_WRONLY | O_CLOEXEC);
+    if (console >= 0) {
+        dprintf(console, "gitvane-service: task mount report tag=%s mount_point=%s filesystem=%s\n",
+            SESSION_SHARE_TAG, SESSION_ROOT, SESSION_FILESYSTEM);
+        close(console);
+    }
     char response[SESSION_RESPONSE_BYTES];
     int length = snprintf(response, sizeof(response),
         "{\"version\":1,\"session_id\":\"%.*s\",\"nonce\":[",
@@ -280,9 +316,9 @@ static int send_session_handshake(int channel, const uint8_t *identity,
         length += written;
     }
     int written = snprintf(response + length, sizeof(response) - (size_t)length,
-        "],\"manifest_digest\":\"%.*s\",\"mount_root\":{\"device\":%llu,\"inode\":%llu}}",
+        "],\"manifest_digest\":\"%.*s\",\"mount_root\":{\"mount_point\":\"%s\",\"filesystem\":\"%s\",\"tag\":\"%s\"}}",
         SESSION_DIGEST_BYTES, (const char *)digest,
-        (unsigned long long)mount.st_dev, (unsigned long long)mount.st_ino);
+        SESSION_ROOT, SESSION_FILESYSTEM, SESSION_SHARE_TAG);
     if (written < 0 || (size_t)written >= sizeof(response) - (size_t)length) { return -1; }
     return send_session_frame(channel, SESSION_CONTROL_CHANNEL, identity, 2,
         (const uint8_t *)response,
@@ -1022,7 +1058,7 @@ int main(int argc, char **argv)
                         pid_t child = fork();
                         if (child == 0) {
                             _exit(serve_session(listener, channel, bytes + 2,
-                                payload + sizeof(SESSION_HELLO) - 1, SESSION_ROOT));
+                                payload + sizeof(SESSION_HELLO) - 1, SESSION_MOUNTINFO));
                         }
                         if (child > 0) { session = child; result = 1; }
                         else { result = -1; }

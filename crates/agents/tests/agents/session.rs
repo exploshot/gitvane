@@ -21,8 +21,8 @@ use agents::microvm::backend::{
 };
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::protocol::{
-    GuestChannel, GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity, PROTOCOL_VERSION,
-    StdioChannel,
+    GuestChannel, GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountReport, PROTOCOL_VERSION,
+    SHARE_FILESYSTEM, SHARE_MOUNT_POINT, SHARE_TAG, StdioChannel,
 };
 use agents::microvm::session::{
     GatewayEgressDecision, GatewayEgressOutcome, GatewayEgressRequest, GatewayEgressResponse,
@@ -1620,7 +1620,7 @@ struct FakeBackend {
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     worktree_path: PathBuf,
     checkout_path: PathBuf,
-    mounted_root: Arc<Mutex<Option<MountIdentity>>>,
+    mounted_root: Arc<Mutex<Option<MountReport>>>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
     blocked_guest_read: Arc<AtomicBool>,
@@ -1670,16 +1670,21 @@ impl SessionBackend for FakeBackend {
             let moved = self.worktree_path.with_extension("held");
             fs::rename(&self.worktree_path, &moved).expect("move held worktree");
             fs::create_dir(&self.worktree_path).expect("replacement share");
-            let metadata = fs::metadata(&self.worktree_path).expect("replacement identity");
-            *self.mounted_root.lock().expect("mounted root") = Some(MountIdentity {
-                device: std::os::unix::fs::MetadataExt::dev(&metadata),
-                inode: std::os::unix::fs::MetadataExt::ino(&metadata),
+            *self.mounted_root.lock().expect("mounted root") = Some(MountReport {
+                mount_point: SHARE_MOUNT_POINT.to_owned(),
+                filesystem: SHARE_FILESYSTEM.to_owned(),
+                tag: "wrong-share".to_owned(),
             });
             fs::remove_dir(&self.worktree_path).expect("remove replacement");
             fs::rename(&moved, &self.worktree_path).expect("restore held worktree");
         }
         if self.failure == Some(Failure::MountMatching) {
-            *self.mounted_root.lock().expect("mounted root") = Some(share.mount_identity()?);
+            share.mount_identity()?;
+            *self.mounted_root.lock().expect("mounted root") = Some(MountReport {
+                mount_point: SHARE_MOUNT_POINT.to_owned(),
+                filesystem: SHARE_FILESYSTEM.to_owned(),
+                tag: SHARE_TAG.to_owned(),
+            });
         }
         self.refuse(Failure::Launch, MicroVmStage::Boot)?;
         Ok(BackendHandle::from_driver(Box::new(FakeDriver {
@@ -2125,7 +2130,7 @@ struct FakeTransport {
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     frames_drained: Arc<Notify>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
-    mounted_root: Arc<Mutex<Option<MountIdentity>>>,
+    mounted_root: Arc<Mutex<Option<MountReport>>>,
     exchange_active: Arc<AtomicBool>,
 }
 
@@ -2153,7 +2158,7 @@ impl GuestTransport for FakeTransport {
             session_id: description.session_id.clone(),
             nonce: nonce.to_vec(),
             manifest_digest: MANIFEST_DIGEST.to_owned(),
-            mount_root: *self.mounted_root.lock().expect("mounted root"),
+            mount_root: self.mounted_root.lock().expect("mounted root").clone(),
         };
         if matches!(
             self.failure,

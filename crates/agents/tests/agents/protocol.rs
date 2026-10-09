@@ -3,15 +3,14 @@ use std::io::{self, Read};
 use agents::microvm::protocol::{
     ChannelQueues, FRAME_LENGTH_PREFIX_BYTES, FRAME_METADATA_BYTES, FRAME_SEQUENCE_BYTES,
     FrameLimits, GuestChannel, GuestFrame, GuestFrameValidator, GuestHandshake, HOST_NONCE_BYTES,
-    MANIFEST_DIGEST_HEX_BYTES, MAX_QUEUE_FRAMES_PER_CHANNEL, MountIdentity, PROTOCOL_VERSION,
-    QueueLimits, SESSION_ID_BYTES, StdioChannel,
+    MANIFEST_DIGEST_HEX_BYTES, MAX_QUEUE_FRAMES_PER_CHANNEL, MountReport, PROTOCOL_VERSION,
+    QueueLimits, SESSION_ID_BYTES, SHARE_FILESYSTEM, SHARE_MOUNT_POINT, SHARE_TAG, StdioChannel,
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 
 const CHANNEL_COUNT: usize = 6;
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_SESSION_ID: &str = "fedcba9876543210fedcba9876543210";
-const TEST_MOUNT_IDENTITY: MountIdentity = MountIdentity { device: 1, inode: 1 };
 const VERSION_OFFSET: usize = FRAME_LENGTH_PREFIX_BYTES;
 const CHANNEL_OFFSET: usize = FRAME_LENGTH_PREFIX_BYTES + 1;
 
@@ -44,6 +43,14 @@ fn handshake() -> GuestHandshake {
         nonce: vec![0x5a; HOST_NONCE_BYTES],
         manifest_digest: "a".repeat(MANIFEST_DIGEST_HEX_BYTES),
         mount_root: None,
+    }
+}
+
+fn mount_report() -> MountReport {
+    MountReport {
+        mount_point: SHARE_MOUNT_POINT.to_owned(),
+        filesystem: SHARE_FILESYSTEM.to_owned(),
+        tag: SHARE_TAG.to_owned(),
     }
 }
 
@@ -198,8 +205,7 @@ fn malformed_handshake_identity_bytes_are_refused() {
 #[test]
 fn malformed_mount_root_report_is_mount_mismatch() {
     let mut proof = serde_json::to_value(handshake()).expect("handshake value");
-    proof["mount_root"] =
-        serde_json::json!({ "device": "invalid", "inode": TEST_MOUNT_IDENTITY.inode });
+    proof["mount_root"] = serde_json::json!({ "device": 1, "inode": 1 });
     let payload = serde_json::to_vec(&proof).expect("handshake payload");
     assert!(matches!(
         GuestHandshake::decode(&payload),
@@ -213,12 +219,36 @@ fn malformed_mount_root_report_is_mount_mismatch() {
     let missing = GuestHandshake::decode(&serde_json::to_vec(&missing).expect("missing root"))
         .expect("handshake without root");
     assert!(matches!(
-        missing.verify_mount_root(TEST_MOUNT_IDENTITY),
+        missing.verify_mount_root(),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Mount,
             reason: MicroVmRefusal::ShareMountMismatch,
         })
     ));
+}
+
+#[test]
+fn guest_mount_report_fixture_accepts_only_matching_tag_point_and_filesystem() {
+    let expected: MountReport =
+        serde_json::from_str(include_str!("../fixtures/guest_mount_report.json"))
+            .expect("mount report fixture");
+    assert_eq!(expected, mount_report());
+    let mut proof = handshake();
+    proof.mount_root = Some(expected);
+    assert!(proof.verify_mount_root().is_ok());
+    for field in ["mount_point", "filesystem", "tag"] {
+        let mut payload = serde_json::to_value(&proof).expect("handshake value");
+        payload["mount_root"][field] = serde_json::json!("wrong");
+        let changed = GuestHandshake::decode(&serde_json::to_vec(&payload).expect("payload"))
+            .expect("changed report");
+        assert!(matches!(
+            changed.verify_mount_root(),
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Mount,
+                reason: MicroVmRefusal::ShareMountMismatch,
+            })
+        ));
+    }
 }
 
 #[test]

@@ -518,6 +518,27 @@ class CargoSnapshotTests(unittest.TestCase):
         tag = self.root / 'target' / 'CACHEDIR.TAG'
         self.assertTrue(tag.read_bytes().startswith(b'Signature: 8a477f597d28d172789f06886806bc55'))
 
+    def test_owned_target_named_through_a_symlinked_root_is_accepted(self):
+        aliases = tempfile.TemporaryDirectory()
+        self.addCleanup(aliases.cleanup)
+        alias = Path(aliases.name) / 'workspace'
+        alias.symlink_to(self.root, target_is_directory=True)
+        self.run_cargo(NGG_CARGO_CACHE_TARGET=str(alias / 'target'))
+        tag = self.root / 'target' / 'CACHEDIR.TAG'
+        self.assertTrue(tag.read_bytes().startswith(b'Signature: 8a477f597d28d172789f06886806bc55'))
+
+    def test_owned_target_symlink_to_another_directory_is_refused(self):
+        elsewhere = tempfile.TemporaryDirectory()
+        self.addCleanup(elsewhere.cleanup)
+        alias = Path(elsewhere.name) / 'workspace'
+        alias.symlink_to(Path(elsewhere.name), target_is_directory=True)
+        result = subprocess.run([sys.executable, str(SCRIPT), 'check'], cwd=self.root,
+                                env=dict(self.env, NGG_CARGO_CACHE_TARGET=str(alias / 'target')),
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / 'target').exists())
+        self.assertFalse((self.root / 'calls.jsonl').exists())
+
     def test_invalid_existing_tag_is_preserved_and_no_cargo_command_runs(self):
         target = self.root / 'target'
         target.mkdir()
@@ -568,7 +589,7 @@ class CargoSnapshotTests(unittest.TestCase):
             self.source.write_text(f'case {index}')
             calls = self.run_cargo(arguments=arguments)
             clean = [call for call in calls if call[0] == 'clean'][-1]
-            self.assertEqual(clean[:3], ['clean', '--target-dir', str(self.root / 'target')])
+            self.assertEqual(clean[:3], ['clean', '--target-dir', str(self.root.resolve() / 'target')])
             self.assertEqual(clean[3:3 + len(selectors)], selectors)
             self.assertIn('shared-types@1.0.0', clean)
             self.assertNotIn('registry-dependency@1.0.0', clean)

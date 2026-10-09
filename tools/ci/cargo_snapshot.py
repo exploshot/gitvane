@@ -266,7 +266,7 @@ def source_digest(root, names=SOURCE_ROOTS):
 
 def validate_owned_target(root, target):
     owned = os.environ.get(OWNED_TARGET_ENV)
-    if owned is None or Path(owned) != target or target != root / 'target':
+    if owned is None or Path(owned).resolve() != target or target != root.resolve() / 'target':
         raise ValueError('Cargo cache is not the explicitly owned workspace mount')
 
 

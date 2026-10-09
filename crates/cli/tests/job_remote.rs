@@ -11,11 +11,15 @@ use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION,
     RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RpcRequest, RpcResponse, ServerWelcome,
 };
-use shared_types::{JobCancellationPoint, JobCancellationReason, JobPhase, JobProgress};
+use shared_types::{
+    JobCancellationPoint, JobCancellationReason, JobPhase, JobProgress, MessageAvailability,
+    MessageInsights, MessageUnavailableReason,
+};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::net::UnixListener;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
@@ -41,6 +45,7 @@ const LEASE_CAPACITY: usize = 1;
 
 struct JobHost {
     repository: PathBuf,
+    malformed_insights: Arc<AtomicBool>,
 }
 
 impl ReadHandler for JobHost {
@@ -93,6 +98,24 @@ impl ReadHandler for JobHost {
         _: Cancellation,
     ) -> Result<Self::Output> {
         let (job, phase, cancellation) = match request.params {
+            RepositoryOperation::Read(ReadOperation::MessageInsights { .. }) => {
+                if !self.malformed_insights.load(Ordering::SeqCst) {
+                    return Err(Error::RemoteTransport { reason: "session closed during read" });
+                }
+                let mut report = MessageInsights::unavailable(MessageUnavailableReason::Repository);
+                report.availability = MessageAvailability::Available;
+                report.unavailable_reason = None;
+                report.history_complete = true;
+                report.sampled_commits = 1;
+                report.conventional_percent = 100;
+                report.conventional = true;
+                report.subject_lengths = vec![20];
+                report.subject_limit = Some(50);
+                report.suggested_type = Some("feat\nInjected".to_owned());
+                return Ok(RepositoryResult::Read(
+                    workspace_runtime::reads::ReadResult::MessageInsights(report),
+                ));
+            }
             RepositoryOperation::JobProgress(job) => (job, JobPhase::Running, false),
             RepositoryOperation::JobCancel(request) => (
                 request.job,
@@ -159,9 +182,13 @@ async fn remote_job_progress_and_cancel_use_the_daemon_route_and_typed_replies()
         .unwrap();
     std::fs::write(runtime.join("token"), TOKEN).unwrap();
     let listener = UnixListener::bind(runtime.join("gitvane.sock")).unwrap();
+    let malformed_insights = Arc::new(AtomicBool::new(false));
     let server = Arc::new(
         RemoteServer::new(
-            JobHost { repository: fixture.path.clone() },
+            JobHost {
+                repository: fixture.path.clone(),
+                malformed_insights: Arc::clone(&malformed_insights),
+            },
             AuthSecret::from_bytes(TOKEN),
             RemoteIncarnationId::try_from(INSTANCE.to_owned()).unwrap(),
             ProtocolText::try_from("fixture-version".to_owned()).unwrap(),
@@ -239,6 +266,60 @@ async fn remote_job_progress_and_cancel_use_the_daemon_route_and_typed_replies()
         assert!(human.status.success());
         assert!(String::from_utf8(human.stdout).unwrap().contains("4/10"));
     }
+    let runtime_path = runtime.clone();
+    let unavailable = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime_path)
+            .arg("--grant")
+            .arg(LABEL)
+            .args(["insights", "messages", "--json"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(unavailable.status.success());
+    assert!(unavailable.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&unavailable.stdout).unwrap();
+    assert_eq!(report["command"], "insights.messages");
+    assert_eq!(report["result"]["availability"], "unavailable");
+    assert_eq!(report["result"]["unavailableReason"], "remoteSession");
+    let runtime_path = runtime.clone();
+    let human = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime_path)
+            .arg("--grant")
+            .arg(LABEL)
+            .args(["insights", "messages"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(human.status.success());
+    assert!(human.stderr.is_empty());
+    assert_eq!(String::from_utf8(human.stdout).unwrap(), "Commit-message guidance unavailable.\n");
+    malformed_insights.store(true, Ordering::SeqCst);
+    let runtime_path = runtime.clone();
+    let malformed = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime_path)
+            .arg("--grant")
+            .arg(LABEL)
+            .args(["insights", "messages", "--json"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(malformed.status.success());
+    assert!(malformed.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&malformed.stdout).unwrap();
+    assert_eq!(report["result"]["availability"], "unavailable");
+    assert_eq!(report["result"]["unavailableReason"], "readFailure");
     serving.abort();
 }
 

@@ -21,6 +21,35 @@ fn message_insights_contract_rejects_unavailable_with_a_sample() {
     assert!(ReadResult::MessageInsights(invalid).validate_indexed_history(&request).is_err());
 }
 
+#[test]
+fn message_insights_contract_rejects_malformed_remote_suggestions() {
+    let request = ReadOperation::MessageInsights { message: None };
+    let mut report = MessageInsights::unavailable(MessageUnavailableReason::Repository);
+    report.availability = shared_types::MessageAvailability::Available;
+    report.unavailable_reason = None;
+    report.history_complete = true;
+    report.sampled_commits = 1;
+    report.conventional_percent = 100;
+    report.conventional = true;
+    report.subject_lengths = vec![20];
+    report.subject_limit = Some(50);
+    let malformed = [
+        (Some("feat\nInjected"), None),
+        (Some("feat"), Some("editor\nInjected")),
+        (Some("feat: evil"), None),
+    ];
+    assert!(!malformed.is_empty());
+    for (suggested_type, suggested_scope) in malformed {
+        let mut invalid = report.clone();
+        invalid.suggested_type = suggested_type.map(str::to_owned);
+        invalid.suggested_scope = suggested_scope.map(str::to_owned);
+        assert!(ReadResult::MessageInsights(invalid).validate_indexed_history(&request).is_err());
+    }
+    report.suggested_type = Some("feat".to_owned());
+    report.suggested_scope = Some("editor".to_owned());
+    assert!(ReadResult::MessageInsights(report).validate_indexed_history(&request).is_ok());
+}
+
 fn welcome() -> (ClientHello, ServerWelcome) {
     let nonce = HandshakeNonce::try_from("history-nonce-fixture".to_owned()).unwrap();
     (

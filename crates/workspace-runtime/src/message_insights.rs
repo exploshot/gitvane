@@ -38,6 +38,17 @@ fn ticket_key(word: &str) -> Option<&str> {
     }
 }
 
+pub(crate) fn valid_conventional_type(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|ch| ch.is_ascii_lowercase())
+}
+
+pub(crate) fn valid_conventional_scope(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_' | b'/' | b'.'))
+}
+
 fn conventional(subject: &str) -> Option<(&str, Option<&str>)> {
     let (prefix, body) = subject.split_once(": ")?;
     if body.is_empty() {
@@ -51,15 +62,10 @@ fn conventional(subject: &str) -> Option<(&str, Option<&str>)> {
         Some((kind, rest)) => (kind, Some(rest.strip_suffix(')')?)),
         None => (prefix, None),
     };
-    if kind.is_empty() || !kind.bytes().all(|ch| ch.is_ascii_lowercase()) {
+    if !valid_conventional_type(kind) {
         return None;
     }
-    if scope.is_some_and(|value| {
-        value.is_empty()
-            || !value
-                .bytes()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_' | b'/' | b'.'))
-    }) {
+    if scope.is_some_and(|value| !valid_conventional_scope(value)) {
         return None;
     }
     Some((kind, scope))

@@ -15,6 +15,12 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { CommitDraftInput, TabId } from '@/stores/workspace'
 
 interface CommitDraftOwner { key: TabId, path: string }
+const TICKET_PREFIX = /^(?:\[[A-Z0-9]{2,12}-[0-9]+\]|[A-Z0-9]{2,12}-[0-9]+)[ \t]+/
+const CONVENTIONAL_PREFIX = /^[a-z]+(?:\([A-Za-z0-9_./-]+\))?!?: /
+
+function ticketPrefix(subject: string): string {
+  return TICKET_PREFIX.exec(subject)?.[0] ?? ''
+}
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 const emit = defineEmits<{ committed: [] }>()
@@ -39,8 +45,8 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => insightsLoad
 const suggestion = computed(() => {
   const report = insights.value
   if (report?.availability !== 'available' || !report.conventional || report.suggestedType === null) return null
-  const prefix = `${report.suggestedType}${report.suggestedScope ? `(${report.suggestedScope})` : ''}:`
-  return summary.value.startsWith(prefix) ? null : report.suggestedType
+  const subject = summary.value.trim()
+  return CONVENTIONAL_PREFIX.test(subject.slice(ticketPrefix(subject).length)) ? null : report.suggestedType
 })
 const messageWarnings = computed(() => insights.value?.warnings ?? [])
 function warningText(warning: MessageWarning): string {
@@ -200,7 +206,9 @@ function applySuggestion(): void {
   const type = suggestion.value
   if (type === null) return
   const scope = insights.value?.suggestedScope
-  summary.value = `${type}${scope ? `(${scope})` : ''}: ${summary.value.trim()}`
+  const subject = summary.value.trim()
+  const ticket = ticketPrefix(subject)
+  summary.value = `${ticket}${type}${scope ? `(${scope})` : ''}: ${subject.slice(ticket.length)}`
   persistDraft()
   summaryInput.value?.focus()
 }

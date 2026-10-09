@@ -127,6 +127,14 @@ impl ReadResult {
                     && value.subject_lengths.len() == value.sampled_commits
                     && value.conventional_percent <= 100
                     && value.subject_lengths.windows(2).all(|pair| pair[0] <= pair[1])
+                    && value
+                        .suggested_type
+                        .as_deref()
+                        .is_none_or(crate::message_insights::valid_conventional_type)
+                    && value
+                        .suggested_scope
+                        .as_deref()
+                        .is_none_or(crate::message_insights::valid_conventional_scope)
                     && match &value.availability {
                         MessageAvailability::Available => {
                             value.sampled_commits > 0

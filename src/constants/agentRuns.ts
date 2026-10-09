@@ -42,6 +42,8 @@ export const AGENT_MAP_ZOOM_MIN = 0.5
 export const AGENT_MAP_ZOOM_MAX = 1.5
 export const AGENT_MAP_ZOOM_STEP = 0.1
 export const AGENT_METRICS_DAY_LIMIT = 7
+export const AGENT_STATS_USD_MICROS = 1_000_000
+export const AGENT_STATS_PERCENT = 100
 export const AGENT_DATE_KEY_LENGTH = 10
 
 export const AGENT_WORKBENCH_COPY = {
@@ -91,6 +93,15 @@ export const AGENT_WORKBENCH_COPY = {
   zoomOut: 'Zoom out',
   resetMap: 'Reset map',
   metricsTitle: 'Execution health',
+  typeStatistics: 'Runs by agent type',
+  runsLabel: 'runs',
+  successRate: 'Success',
+  averageDuration: 'Average duration',
+  reportedCost: 'Reported cost',
+  costUnavailable: 'Unavailable',
+  statsUnavailable: 'Agent run statistics are unavailable for this repository.',
+  statsFailed: 'Agent run statistics could not be loaded.',
+  statsEmpty: 'No agent runs have been recorded for this repository.',
   whereWorkRan: 'Where work ran',
   throughput: 'Run throughput',
   runsStartedPerDay: 'Runs started per day',

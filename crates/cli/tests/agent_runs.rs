@@ -31,6 +31,7 @@ use shared_types::agent_runtime::{
     IsolationClass, RunAttempt, RunKind, RunState, WorktreeId,
 };
 use shared_types::model_pool_history::ModelPoolObservability;
+use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
@@ -57,7 +58,7 @@ const REQUEST: &str = "{}";
 const PROFILE: &str = "{}";
 const ACCOUNT_IDS: &str = "[]";
 const RETENTION_SETTINGS: &str = "{}";
-const AGENT_COMMAND_COUNT: usize = 22;
+const AGENT_COMMAND_COUNT: usize = 24;
 const UPDATED_MAX_TERMINAL_RUNS: u32 = 17;
 const RETENTION_SAMPLE_COUNT: u32 = store::AGENT_RETENTION_BATCH_MAX
     * workspace_runtime::agent_history::AGENT_HISTORY_SWEEP_BATCHES_PER_TICK
@@ -953,6 +954,8 @@ fn agent_run_and_model_command_tree_parses_all_ipc_paths() {
         &["agent", "run", "show", RUN_ID],
         &["agent", "run", "detail", RUN_ID],
         &["agent", "run", "list"],
+        &["agent", "run", "stats"],
+        &["agents", "stats"],
         &["agent", "run", "replay"],
         &["agent", "run", "artifact", RUN_ID, ARTIFACT_ID],
         &["agent", "run", "author", RUN_ID],
@@ -984,7 +987,9 @@ fn agent_run_and_model_command_tree_parses_all_ipc_paths() {
         &["agent", "model", "enable", ACCOUNT_ID, "--enabled", "true", "--revision", REVISION],
         &["agent", "model", "concurrency", ACCOUNT_ID, "--cap", "2", "--revision", REVISION],
     ];
-    assert_eq!(paths.len(), AGENT_COMMAND_COUNT);
+    let path_population = paths.len();
+    assert!(path_population > 0);
+    assert_eq!(path_population, AGENT_COMMAND_COUNT);
     for path in paths {
         let mut arguments = vec!["gv"];
         arguments.extend(path);
@@ -1121,6 +1126,20 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     let page: AgentRunPage = serde_json::from_value(listed.result).unwrap();
     assert_eq!(page.rows().len(), 1);
     assert_eq!(page.rows()[0].run_id, run.run_id);
+
+    let stats_output = run_command(&fixture, RunCommand::Stats).await;
+    assert_eq!(stats_output.command, "agent.stats");
+    let stats: RepositoryAgentRunStatsOutcome =
+        serde_json::from_value(stats_output.result).unwrap();
+    let RepositoryAgentRunStatsOutcome::Ready(stats) = stats else {
+        panic!("expected repository agent run statistics");
+    };
+    let group_population = stats.by_agent_type.len();
+    assert!(group_population >= 1);
+    assert_eq!(stats.by_agent_type[0].kind, RunKind::LocalTask);
+    assert_eq!(stats.by_agent_type[0].run_count, 1);
+    assert_eq!(stats.by_agent_type[0].active_count, 1);
+    assert_eq!(stats.by_agent_type[0].cost_micros_usd, None);
 
     let author = run_with_services(
         RunCommand::Author { run_id: run.run_id.to_hex() },

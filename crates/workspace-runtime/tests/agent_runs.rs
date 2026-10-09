@@ -28,9 +28,9 @@ use shared_types::agent_bus::{
     SendBusMessageRequest,
 };
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, AgentWorktreeAvailability,
-    AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunFailure, RunKind, RunState,
-    WorktreeDisposition, WorktreeId,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, AgentWorktreeAvailability,
+    AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunAttempt, RunFailure,
+    RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::{
     AgentRole, CliSessionId, GitVaneTool, LimitKind, LimitSignal, McpServerActivation, ModelField,
@@ -44,6 +44,7 @@ use shared_types::repository_configuration::{
     McpServerDefinition, McpServerTransport, RepositoryConfiguration, ResolutionContext,
     SCOPE_KEY_SEPARATOR, resolve_configuration,
 };
+use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::ffi::OsString;
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
@@ -64,6 +65,7 @@ use workspace_runtime::agent_runs::{
     RunProvenance, RunServices, classify_run_replay, require_isolation,
     validate_active_server_definitions,
 };
+use workspace_runtime::agent_stats::{aggregate_agent_runs, repository_agent_run_stats};
 use workspace_runtime::agent_tooling::{
     AgentToolingService, HOST_TOOL_SERVER, StoreToolConfiguration, WorkspaceToolingSource,
 };
@@ -8172,4 +8174,55 @@ async fn ownership_reports_vanished_worktree_and_repository() {
         AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path: path }
             if path == repository_path
     ));
+    let stats = repository_agent_run_stats(&fixture.services, repository_path)
+        .await
+        .expect("repository agent run statistics");
+    assert_eq!(stats, RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
+}
+
+#[test]
+fn agent_stats_group_terminal_duration_and_outcome_by_type() {
+    let repository_id = "/agent-stats-repository".to_owned();
+    let sample = |seed: u8, kind: RunKind, state: RunState, updated_at_ms: i64| AgentRun {
+        run_id: AgentRunId::from_bytes([seed; 16]),
+        run_group_id: RunGroupId::new("stats-group".to_owned()).unwrap(),
+        repository_id: repository_id.clone(),
+        worktree_id: None,
+        worktree_path: None,
+        kind,
+        state,
+        required_isolation: IsolationClass::MicroVm,
+        actual_isolation: None,
+        attempt: RunAttempt::new(0),
+        revision: 0,
+        disposition: WorktreeDisposition::None,
+        failure: None,
+        waiting_reset_at_ms: None,
+        created_at_ms: 100,
+        updated_at_ms,
+    };
+    let runs = vec![
+        sample(1, RunKind::Reviewer, RunState::Completed, 300),
+        sample(2, RunKind::Reviewer, RunState::Failed, 400),
+        sample(3, RunKind::Reviewer, RunState::Running, 500),
+        sample(4, RunKind::Author, RunState::Cancelled, 200),
+    ];
+    let run_population = runs.len();
+    assert!(run_population >= 4);
+    let stats = aggregate_agent_runs(repository_id.clone(), runs).unwrap();
+    let group_population = stats.by_agent_type.len();
+    assert!(group_population >= 2);
+    let reviewer = stats.by_agent_type.iter().find(|row| row.kind == RunKind::Reviewer).unwrap();
+    assert_eq!(reviewer.run_count, 3);
+    assert_eq!(reviewer.completed_count, 1);
+    assert_eq!(reviewer.failed_count, 1);
+    assert_eq!(reviewer.active_count, 1);
+    assert_eq!(reviewer.measured_duration_count, 2);
+    assert_eq!(reviewer.total_duration_ms, 500);
+    assert_eq!(reviewer.cost_micros_usd, None);
+    let author = stats.by_agent_type.iter().find(|row| row.kind == RunKind::Author).unwrap();
+    assert_eq!(author.cancelled_count, 1);
+    assert_eq!(author.total_duration_ms, 100);
+    let foreign = sample(5, RunKind::Reviewer, RunState::Completed, 200);
+    assert!(aggregate_agent_runs("/different-repository".to_owned(), [foreign]).is_err());
 }

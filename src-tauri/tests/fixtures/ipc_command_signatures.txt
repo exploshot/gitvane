@@ -36,6 +36,7 @@ async setModelProviderAccountEnabled(accountId: string, enabled: boolean, expect
 async setModelProviderAccountConcurrency(accountId: string, concurrencyCap: number, expectedRevision: string) : Promise<Result<ModelProviderSnapshot, IpcError>> {
 async getAgentSessionDescription(runId: AgentRunId) : Promise<Result<SessionDescription, IpcError>> {
 async listAgentRuns(repositoryPath: string, cursor: string | null, limit: number) : Promise<Result<AgentRunPage, IpcError>> {
+async getAgentRunStats(repositoryPath: string) : Promise<Result<RepositoryAgentRunStatsOutcome, IpcError>> {
 async getAgentRunReplay(repositoryPath: string, sinceSequence: number) : Promise<Result<AgentRunReplay, IpcError>> {
 async listAgentWorktreeOwners(repositoryPath: string) : Promise<Result<AgentWorktreeOwnershipSnapshot, IpcError>> {
 async cancelAgentRun(runId: AgentRunId, expectedRevision: number) : Promise<Result<AgentRun, IpcError>> {

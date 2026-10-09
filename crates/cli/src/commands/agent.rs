@@ -20,6 +20,7 @@ use shared_types::agent_runtime::{
     AgentWorktreeOwnershipSnapshot, RunState,
 };
 use shared_types::model_pool_history::ModelPoolObservability;
+use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::{AccountRegistryMutation, SqlStore};
@@ -59,6 +60,7 @@ const RUN_CURSOR_SEPARATOR: char = ':';
 const INPUT_TOO_LARGE: &str = "agent JSON input exceeds the size limit";
 const JSON_VALUE: &str = "JSON";
 const RUN_ABOUT: &str = "Inspect and control agent runs";
+const STATS_ABOUT: &str = "Summarize agent runs by type for this repository";
 const MODEL_ABOUT: &str = "Inspect and configure model accounts";
 const BUS_ABOUT: &str = "Read and send agent bus messages";
 const TOOL_ABOUT: &str = "Inspect and configure agent tools";
@@ -92,6 +94,8 @@ const SHOW_COMMAND: &str = "agent.run.show";
 const OUTPUT_COMMAND: &str = "agent.run.output";
 const DETAIL_COMMAND: &str = "agent.run.detail";
 const LIST_COMMAND: &str = "agent.run.list";
+const STATS_COMMAND: &str = "agent.stats";
+const STATS_REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
 const REPLAY_COMMAND: &str = "agent.run.replay";
 const ARTIFACT_COMMAND: &str = "agent.run.artifact";
 const AUTHOR_COMMAND: &str = "agent.run.author";
@@ -116,6 +120,8 @@ const POOL_UNAVAILABLE: &str = "unavailable";
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum AgentCommand {
+    #[command(about = STATS_ABOUT)]
+    Stats,
     #[command(about = LEASE_ABOUT)]
     Lease {
         #[command(subcommand)]
@@ -150,6 +156,8 @@ pub enum AgentCommand {
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum RunCommand {
+    #[command(about = STATS_ABOUT)]
+    Stats,
     #[command(about = START_ABOUT)]
     Start {
         #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = "JSON request for this operation")]
@@ -317,6 +325,7 @@ pub enum RetentionCommand {
 pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failure> {
     let command = match command {
         AgentCommand::Run { command } => command,
+        AgentCommand::Stats => RunCommand::Stats,
         AgentCommand::Lease { command } => return run_lease(command, target).await,
         AgentCommand::Tool { command } => return agent_tool::run(command, target).await,
         AgentCommand::Conflict { command } => return agent_conflict::run(command, target).await,
@@ -334,6 +343,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
             | RunCommand::Show { .. }
             | RunCommand::Output { .. }
             | RunCommand::List { .. }
+            | RunCommand::Stats
             | RunCommand::Replay { .. }
             | RunCommand::Pause { .. }
             | RunCommand::Resume { .. }
@@ -347,6 +357,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
                     | RunCommand::Show { .. }
                     | RunCommand::Output { .. }
                     | RunCommand::List { .. }
+                    | RunCommand::Stats
                     | RunCommand::Replay { .. }
             ) =>
             {
@@ -442,6 +453,7 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
         RunCommand::List { cursor, limit } => {
             (LIST_COMMAND, AgentRunOperation::List { cursor, limit })
         }
+        RunCommand::Stats => (STATS_COMMAND, AgentRunOperation::Stats),
         RunCommand::Replay { since_sequence } => {
             (REPLAY_COMMAND, AgentRunOperation::Replay { since_sequence })
         }
@@ -480,6 +492,7 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
         AgentRunResult::Run(run) => run_output(name, &run),
         AgentRunResult::Output(output) => validated_output(&output),
         AgentRunResult::List(page) => list_output(page),
+        AgentRunResult::Stats(stats) => stats_output(&stats),
         AgentRunResult::Replay(replay) => replay_output(&replay),
     }
 }
@@ -488,6 +501,31 @@ fn list_output(page: AgentRunPage) -> Result<Output, Failure> {
     let page = bounded_run_page(page)?;
     let text = page.rows().iter().take(MAX_HUMAN_ROWS).map(run_line).collect::<Vec<_>>().join("\n");
     bounded_output(LIST_COMMAND, &page, paged_text(text, page.next_cursor()))
+}
+
+fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failure> {
+    let text = match stats {
+        RepositoryAgentRunStatsOutcome::Ready(ready) => ready
+            .by_agent_type
+            .iter()
+            .map(|row| {
+                format!(
+                    "{:?}\t{} runs\t{} completed\t{} failed\t{} cancelled\t{} ms\tcost unavailable",
+                    row.kind,
+                    row.run_count,
+                    row.completed_count,
+                    row.failed_count,
+                    row.cancelled_count,
+                    row.total_duration_ms
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        RepositoryAgentRunStatsOutcome::RepositoryUnavailable => {
+            STATS_REPOSITORY_UNAVAILABLE.to_owned()
+        }
+    };
+    bounded_output(STATS_COMMAND, stats, text)
 }
 
 fn validated_output(output: &AgentRunOutput) -> Result<Output, Failure> {
@@ -576,6 +614,12 @@ pub async fn run_with_services(
         RunCommand::List { cursor, limit } => {
             let page = services.list(repository, cursor, limit).await?;
             list_output(page)
+        }
+        RunCommand::Stats => {
+            let stats =
+                workspace_runtime::agent_stats::repository_agent_run_stats(services, repository)
+                    .await?;
+            stats_output(&stats)
         }
         RunCommand::Replay { since_sequence } => {
             let replay = services.replay_events_since(repository, since_sequence).await?;

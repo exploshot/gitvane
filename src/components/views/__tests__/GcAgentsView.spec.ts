@@ -23,6 +23,7 @@ const PROVIDER_REVIEW_NUMBER = 1
 
 const mocks = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunReplay: vi.fn(),
+  getAgentRunStats: vi.fn(),
   getAgentRunDetail: vi.fn(), getModelPoolObservability: vi.fn(), readAgentArtifactChunk: vi.fn(),
   listAgentWorktreeOwners: vi.fn(), subscribeAgentRuns: vi.fn(),
   pauseAgentRun: vi.fn(), resumeAgentRun: vi.fn(), cancelAgentRun: vi.fn(),
@@ -65,6 +66,7 @@ beforeEach(() => {
   busMocks.releaseAgentBusHeldDelivery.mockResolvedValue(undefined)
   for (const mock of Object.values(commands)) mock.mockReset()
   mocks.listAgentRuns.mockResolvedValue({ rows: [agentRun()], nextCursor: null })
+  mocks.getAgentRunStats.mockResolvedValue({ state: 'ready', value: { repositoryId: AGENT_TEST_REPOSITORY, byAgentType: [] } })
   mocks.getAgentRunReplay.mockResolvedValue(agentReplay())
   mocks.getAgentRunDetail.mockResolvedValue({ run: agentRun(), worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
   mocks.getModelPoolObservability.mockResolvedValue('unavailable')
@@ -775,6 +777,40 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
     expect(wrapper.get('.agents-metrics-columns').text()).toContain('2026-10-07')
     expect(wrapper.get('.agents-metrics-columns').text()).toContain('Runs started per day')
+  })
+
+  it('shows repository agent type success duration and unavailable cost', async () => {
+    mocks.getAgentRunStats.mockResolvedValueOnce({ state: 'ready', value: {
+      repositoryId: AGENT_TEST_REPOSITORY,
+      byAgentType: [{
+        kind: 'reviewer', runCount: 3, completedCount: 1, failedCount: 1, cancelledCount: 0,
+        activeCount: 1, totalDurationMs: 500, measuredDurationCount: 2,
+        costMicrosUsd: null, measuredCostCount: 0,
+      }],
+    } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    await flushPromises()
+    const section = wrapper.get('[data-ui="agent-workspace.metrics.types"]')
+    expect(section.text()).toContain('Review')
+    expect(section.text()).toContain('50%')
+    expect(section.text()).toContain('250 ms')
+    expect(section.text()).toContain(AGENT_WORKBENCH_COPY.costUnavailable)
+    expect(mocks.getAgentRunStats).toHaveBeenCalledWith(AGENT_TEST_REPOSITORY)
+  })
+
+  it('shows a typed unavailable statistics state without stale repository data', async () => {
+    const { wrapper, repository } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    await flushPromises()
+    mocks.getAgentRunStats.mockResolvedValueOnce({ state: 'repositoryUnavailable' })
+    repository.repoPath = OTHER_REPOSITORY
+    await flushPromises()
+    expect(wrapper.find('[data-ui="agent-workspace.metrics.types"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="agent-workspace.metrics.types-unavailable"]').text())
+      .toContain(AGENT_WORKBENCH_COPY.statsUnavailable)
   })
 
   it('renders the metrics panel content without an inert template element', async () => {

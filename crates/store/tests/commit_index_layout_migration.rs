@@ -2,6 +2,9 @@ use redb::{Database, ReadableTableMetadata, TableDefinition, TableHandle};
 
 const V13: u32 = 13;
 const V14: u32 = 14;
+const V15: u32 = 15;
+const AGENT_STATS_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("agent_run_stats_cache_v1");
 const GUI_CACHE_FILE: &str = "cache-gui.redb";
 const AFFECTED_TABLES: [&str; 7] = [
     "commit_index_v2",
@@ -83,8 +86,8 @@ fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
         .expect("version")
         .expect("version row")
         .value();
-    assert_eq!(store::SCHEMA_VERSION, V14);
-    assert_eq!(version, V14);
+    assert_eq!(store::SCHEMA_VERSION, V15);
+    assert_eq!(version, V15);
     let durable = read.open_table(store::APP_SETTINGS_TABLE).expect("durable");
     assert_eq!(durable.get("durable").expect("sentinel").expect("retained").value(), b"preserved");
     drop(durable);
@@ -155,8 +158,28 @@ fn v13_gui_cache_reopened_after_adoption_is_migrated() {
     drop(db);
 
     let db = store::open_gui_cache_store(root.path(), &sql).expect("reopen");
-    assert_eq!(schema_version(&db), V14);
+    assert_eq!(schema_version(&db), V15);
     assert_eq!(affected_tables(&db), 0);
+}
+
+#[test]
+fn v14_cache_migrates_to_rebuildable_agent_stats_table() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = Database::create(&path).expect("db");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .insert(store::SCHEMA_VERSION_KEY, V14)
+        .expect("version");
+    write.commit().expect("commit");
+    drop(db);
+
+    let migrated = store::open_or_create(&path).expect("migrate");
+    assert_eq!(schema_version(&migrated), V15);
+    let read = migrated.begin_read().expect("read");
+    let _table = read.open_table(AGENT_STATS_TABLE).expect("agent stats cache");
 }
 
 #[test]

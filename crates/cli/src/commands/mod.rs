@@ -137,7 +137,7 @@ pub enum Command {
         #[command(subcommand)]
         command: dependency::DependencyCommand,
     },
-    #[command(about = AGENT_ABOUT)]
+    #[command(about = AGENT_ABOUT, alias = "agents")]
     Agent {
         #[command(subcommand)]
         command: agent::AgentCommand,
@@ -530,7 +530,10 @@ pub(crate) async fn run_with_placement(
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
         return agent::model(command.clone(), global).await;
     }
-    let agent_run = matches!(&command, Command::Agent { command: agent::AgentCommand::Run { .. } });
+    let agent_run = matches!(
+        &command,
+        Command::Agent { command: agent::AgentCommand::Run { .. } | agent::AgentCommand::Stats }
+    );
     if let Command::Agent { command: agent::AgentCommand::Bus { command } } = &command {
         if global.remote.is_some() {
             return Err(shared_errors::Error::Validation {

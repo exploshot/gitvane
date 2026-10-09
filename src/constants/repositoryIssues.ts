@@ -26,6 +26,7 @@ export const REPOSITORY_UNAVAILABLE_ERROR_CODES = new Set([
   'repository_endpoint_unsupported', 'transport_repository_not_found',
 ])
 export const PROVIDER_LINK_RECORD_MISSING_CODE = 'record_not_found'
+export const PROVIDER_LINK_PROJECT_MISSING_CODE = 'provider_not_found'
 export const REMOTE_SESSION_UNAVAILABLE_ERROR_CODES = new Set([
   'repository_not_in_session', 'repository_path_unavailable', 'repository_not_found',
   'repository_endpoint_unsupported', 'transport_repository_not_found',

@@ -172,6 +172,30 @@ it('shows unavailable when a linked provider repository disappears from the cach
   expect(useToastStore().items).toHaveLength(0)
 })
 
+it('shows unavailable without a toast when a linked GitLab project was deleted', async () => {
+  const gitlabAccount = { ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
+    apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com',
+    providerAccountId: 'provider_account:2' }
+  const gitlabLinked = { providerAccountId: gitlabAccount.providerAccountId, host: 'gitlab.com', fullPath: 'group/deleted' }
+  ipc.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [gitlabAccount], unavailable: [] } })
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'unverified', repository: gitlabLinked, linkedRemoteId: '42' },
+    unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  ipc.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'provider_not_found', message: '404 Project Not Found',
+  } })
+
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/deleted-gitlab' } })
+  await flushPromises()
+
+  expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.providerAccountId, gitlabLinked.fullPath, '42')
+  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(ipc.listProviderIssues).not.toHaveBeenCalled()
+  expect(ipc.mapLinkedProviderRepository.mock.calls.length).toBeGreaterThan(0)
+  expect(useToastStore().items).toHaveLength(0)
+})
+
 it('loads issues for a connected remote without a cached provider repository', async () => {
   ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
     resolution: { kind: 'unverified', repository: linked }, unrecognizedRemotes: [], unconnectedHosts: [],

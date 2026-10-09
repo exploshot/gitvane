@@ -69,6 +69,7 @@ impl ApiCredentialStore for StoredToken {
 struct ScopedGitlab {
     token_scopes: &'static [&'static str],
     reassigned_path: bool,
+    cached_project_status: StatusCode,
 }
 
 impl HttpTransport for ScopedGitlab {
@@ -107,6 +108,10 @@ impl HttpTransport for ScopedGitlab {
                 OLD_PROJECT_PATH => {
                     (StatusCode::NOT_FOUND, serde_json::json!({"message": "404 Project Not Found"}))
                 }
+                PROJECT_BY_ID_PATH if self.cached_project_status != StatusCode::OK => (
+                    self.cached_project_status,
+                    serde_json::json!({"message": "Project unavailable"}),
+                ),
                 PROJECT_BY_ID_PATH => (
                     StatusCode::OK,
                     serde_json::json!({
@@ -130,6 +135,7 @@ impl HttpTransport for ScopedGitlab {
 struct ScopedGitlabFactory {
     token_scopes: &'static [&'static str],
     reassigned_path: bool,
+    cached_project_status: StatusCode,
 }
 
 impl ProviderTransportFactory for ScopedGitlabFactory {
@@ -137,6 +143,7 @@ impl ProviderTransportFactory for ScopedGitlabFactory {
         Ok(Arc::new(ScopedGitlab {
             token_scopes: self.token_scopes,
             reassigned_path: self.reassigned_path,
+            cached_project_status: self.cached_project_status,
         }))
     }
 }
@@ -152,7 +159,11 @@ async fn mapped_can_write(token_scopes: &'static [&'static str]) -> bool {
         &StoredToken,
         Arc::new(OsOAuthCredentialStore),
         Arc::new(SystemClock),
-        &ScopedGitlabFactory { token_scopes, reassigned_path: false },
+        &ScopedGitlabFactory {
+            token_scopes,
+            reassigned_path: false,
+            cached_project_status: StatusCode::OK,
+        },
     )
     .await
     .unwrap();
@@ -205,7 +216,11 @@ async fn repo_less_mapping_by_id_succeeds_when_the_account_has_no_cached_project
         &StoredToken,
         Arc::new(OsOAuthCredentialStore),
         Arc::new(SystemClock),
-        &ScopedGitlabFactory { token_scopes: &["api"], reassigned_path: false },
+        &ScopedGitlabFactory {
+            token_scopes: &["api"],
+            reassigned_path: false,
+            cached_project_status: StatusCode::OK,
+        },
     )
     .await
     .unwrap();
@@ -256,7 +271,11 @@ async fn repo_less_mapping_uses_a_reassigned_path_instead_of_the_cached_project_
         &StoredToken,
         Arc::new(OsOAuthCredentialStore),
         Arc::new(SystemClock),
-        &ScopedGitlabFactory { token_scopes: &["api"], reassigned_path: true },
+        &ScopedGitlabFactory {
+            token_scopes: &["api"],
+            reassigned_path: true,
+            cached_project_status: StatusCode::OK,
+        },
     )
     .await
     .unwrap();
@@ -281,4 +300,69 @@ async fn repo_less_mapping_uses_a_reassigned_path_instead_of_the_cached_project_
         .unwrap();
     assert_eq!(current.remote_repository_id, REASSIGNED_REMOTE_ID);
     assert_ne!(current.id, previous.id);
+}
+
+async fn mapping_with_unavailable_cached_project(status: StatusCode) {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    let profile = profile();
+    store::put_provider_profile(&database, &profile).unwrap();
+    let identity = scope_identity(&profile_scope(&profile).unwrap()).unwrap();
+    let account = ProviderAccountRecord {
+        id: RecordId::generate().unwrap(),
+        provider_kind: identity.provider_kind,
+        deployment: identity.deployment,
+        host: identity.host,
+        origin: identity.origin.canonical(),
+        remote_account_id: identity.remote_account_id,
+        credential_reference: CredentialReference::parse(CREDENTIAL_REFERENCE).unwrap(),
+        login: Some(profile.account.login.clone()),
+    };
+    database.upsert_provider_account(account.clone()).await.unwrap();
+    let cached = ProviderRepositoryRecord {
+        id: RecordId::generate().unwrap(),
+        provider_account_id: account.id.clone(),
+        remote_repository_id: REMOTE_ID.to_owned(),
+        display_name: OLD_PATH.to_owned(),
+        full_path: OLD_PATH.to_owned(),
+    };
+    database.upsert_provider_repository(cached.clone()).await.unwrap();
+
+    let session = Session::open_with_dependencies(
+        Arc::clone(&database),
+        CONNECTION_ID,
+        None,
+        &StoredToken,
+        Arc::new(OsOAuthCredentialStore),
+        Arc::new(SystemClock),
+        &ScopedGitlabFactory {
+            token_scopes: &["api"],
+            reassigned_path: true,
+            cached_project_status: status,
+        },
+    )
+    .await
+    .unwrap();
+    let mapped = session.map_linked_with_remote_id(OLD_PATH, Some(REMOTE_ID)).await.unwrap();
+
+    assert_eq!(mapped.repository.remote_id, REASSIGNED_REMOTE_ID);
+    assert_eq!(mapped.repository.full_path, OLD_PATH);
+    assert_eq!(mapped.stale_remote_url, None);
+    let retained = database
+        .find_provider_repository_by_remote_id(account.id, REMOTE_ID.to_owned())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.id, cached.id);
+    assert_eq!(retained.full_path, OLD_PATH);
+}
+
+#[tokio::test]
+async fn repo_less_mapping_uses_a_reassigned_path_when_the_cached_project_is_gone() {
+    mapping_with_unavailable_cached_project(StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn repo_less_mapping_uses_a_reassigned_path_when_cached_project_access_is_revoked() {
+    mapping_with_unavailable_cached_project(StatusCode::FORBIDDEN).await;
 }

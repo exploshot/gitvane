@@ -18,7 +18,7 @@ use providers::transport::{
     ApiClient, HttpTransport, ReqwestTransport, TransportConfig, diagnostics::CredentialSource,
     origin::InstanceOrigin,
 };
-use shared_errors::{Error, Result};
+use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::provider::{
     ProviderAccount, ProviderCompatibility, ProviderConnectRequest, ProviderIssue,
     ProviderIssuePage, ProviderIssueState, ProviderProfile, ProviderRepository, ProviderTokenKind,
@@ -45,6 +45,7 @@ const PROFILE_TABLE: &str = "provider_profiles_v1";
 const REFRESH_LOCK_TASK_FAILED: &str = "Provider refresh lock task failed";
 const CREDENTIAL_TASK_FAILED: &str =
     "Provider credential task failed; reconnect to inspect saved state";
+const PROVIDER_PROJECT_ACCESS_DENIED_STATUS: u16 = 403;
 
 pub fn refuse_oauth_replacement(
     database: &store::SqlStore,
@@ -597,7 +598,16 @@ impl Session {
         {
             let previous_id = identity::RemoteRepositoryId::new(&cached.remote_repository_id)?;
             let previous =
-                self.adapter.repository_by_remote_id_within_token_scope(&previous_id).await?;
+                match self.adapter.repository_by_remote_id_within_token_scope(&previous_id).await {
+                    Ok(previous) => previous,
+                    Err(Error::ProviderResponse { status_code, .. })
+                        if [PROVIDER_NOT_FOUND_STATUS, PROVIDER_PROJECT_ACCESS_DENIED_STATUS]
+                            .contains(&status_code) =>
+                    {
+                        return Ok(mapped);
+                    }
+                    Err(error) => return Err(error),
+                };
             if previous.full_path.eq_ignore_ascii_case(full_path) {
                 return Err(Error::ProviderRepositoryIdentityChanged {
                     full_path: full_path.to_owned(),

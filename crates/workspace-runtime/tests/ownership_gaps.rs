@@ -361,7 +361,10 @@ fn malformed_owner_handles_do_not_cover() {
         "@-user",
         "@user-",
         "@user.",
-        "@user_name",
+        "@user_",
+        "@user_name_x",
+        "@user_sh-ort",
+        "@_shortcode",
         "@user--name",
         "@org/-team",
         "@first.last",
@@ -377,7 +380,14 @@ fn malformed_owner_handles_do_not_cover() {
             .expect("GitHub rules parse");
         assert!(!rules.covers("config/settings.yml"), "{owner} covered");
     }
-    let valid = ["@user", "@user-1", "@org/team-name", "@org/team_name", "first.last@example.com"];
+    let valid = [
+        "@user",
+        "@user-1",
+        "@mona-cat_octo",
+        "@org/team-name",
+        "@org/team_name",
+        "first.last@example.com",
+    ];
     assert!(!valid.is_empty());
     for owner in valid {
         let rules = Codeowners::parse(&format!("/config/ {owner}\n"), CodeownersSyntax::GitHub)

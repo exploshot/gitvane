@@ -30,6 +30,7 @@ const OWNER_GAP_COUNT_OVERFLOW: &str = "ownership gap directory count overflowed
 const OWNER_GAP_CACHE_KEY_INVALID: &str = "ownership gap cache key cannot be encoded";
 const INVALID_HOTSPOT_PATH: &str = "hotspot file path is invalid";
 const GITHUB_USERNAME_MAX_LENGTH: usize = 39;
+const GITHUB_MANAGED_USER_SEPARATOR: char = '_';
 const GITLAB_OWNER_ROLES: [&str; 6] =
     ["developer", "developers", "maintainer", "maintainers", "owner", "owners"];
 
@@ -115,9 +116,20 @@ fn owner_handle(syntax: CodeownersSyntax, handle: &str) -> bool {
 }
 
 fn github_username(segment: &str) -> bool {
-    segment.len() <= GITHUB_USERNAME_MAX_LENGTH
-        && segment.split('-').all(|part| !part.is_empty())
-        && segment.chars().all(|character| character.is_ascii_alphanumeric() || character == '-')
+    match segment.split_once(GITHUB_MANAGED_USER_SEPARATOR) {
+        Some((login, shortcode)) => {
+            github_login(login)
+                && !shortcode.is_empty()
+                && shortcode.chars().all(|character| character.is_ascii_alphanumeric())
+        }
+        None => github_login(segment),
+    }
+}
+
+fn github_login(login: &str) -> bool {
+    login.len() <= GITHUB_USERNAME_MAX_LENGTH
+        && login.split('-').all(|part| !part.is_empty())
+        && login.chars().all(|character| character.is_ascii_alphanumeric() || character == '-')
 }
 
 fn github_team_slug(segment: &str) -> bool {

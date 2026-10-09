@@ -1,4 +1,4 @@
-const EXPECTED_COMMAND_COUNT: usize = 331;
+const EXPECTED_COMMAND_COUNT: usize = 334;
 const CHANGELOG_SIGNATURE: &str = "async getChangelog(repoPath: string, fromRef: string, toRef: string) : Promise<Result<ChangelogReport, IpcError>> {";
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";

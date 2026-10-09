@@ -106,6 +106,8 @@ mod diff_stats_symlink;
 mod diff_tree_to_workdir;
 #[path = "../e2e_fixtures.rs"]
 mod e2e_fixtures;
+#[path = "../file_inspection.rs"]
+mod file_inspection;
 #[path = "../first_parent_history.rs"]
 mod first_parent_history;
 #[allow(dead_code)]

@@ -22,6 +22,7 @@ mod credentials;
 mod diff;
 mod diff_context;
 mod diff_stats;
+mod file_inspection;
 mod git_directory_case;
 mod git_environment;
 mod graph_layout;
@@ -101,6 +102,7 @@ pub use branch_upstream::set_branch_upstream;
 pub use branches::{list_branch_refs_bounded, list_branches};
 pub use change_token::get_repository_change_token;
 pub use changelog::{ChangelogCommit, read_changelog_commits};
+pub use checkout::inspect_context_target;
 pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
 #[cfg(unix)]
 pub use clone_process::{
@@ -136,6 +138,7 @@ pub use diff::{
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::{MAX_STATS_PATHS, get_diff_file_stats, get_diff_file_stats_with_checkpoint};
+pub use file_inspection::{file_blame, file_history, file_history_with_index};
 pub use git_environment::GitEnvironmentPolicy;
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
@@ -381,7 +384,8 @@ pub use stack_view::read_stack_branch_summaries;
 mod branch_hygiene;
 pub use branch_hygiene::{
     BRANCH_HYGIENE_MAX_BRANCHES, BRANCH_HYGIENE_MAX_WALK_COMMITS, BRANCH_HYGIENE_MAX_WORKTREES,
-    BranchHygieneLimits, classify_local_branch, classify_local_branches,
+    BranchHygieneLimits, branch_divergences, branch_tip_activity, classify_local_branch,
+    classify_local_branches,
 };
 mod branch_removal;
 pub use branch_removal::{

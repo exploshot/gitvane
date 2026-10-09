@@ -2528,7 +2528,7 @@ fn positional_array_limits_include_separator_and_other_options() {
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 97, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
-    let log_options = ["limit", "cursor", "graph", "author", "since", "until", "oneline"];
+    let log_options = ["limit", "cursor", "graph", "author", "since", "until", "oneline", "follow"];
     let log = Cli::command().find_subcommand("log").unwrap().clone();
     let actual_options: BTreeSet<_> = log
         .get_arguments()

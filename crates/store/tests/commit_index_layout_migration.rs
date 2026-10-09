@@ -3,7 +3,10 @@ use redb::{Database, ReadableTableMetadata, TableDefinition, TableHandle};
 const V13: u32 = 13;
 const V14: u32 = 14;
 const V15: u32 = 15;
+const V16: u32 = 16;
 const AGENT_STATS_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("agent_run_stats_cache_v2");
+const OLD_AGENT_STATS_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("agent_run_stats_cache_v1");
 const GUI_CACHE_FILE: &str = "cache-gui.redb";
 const AFFECTED_TABLES: [&str; 7] = [
@@ -86,8 +89,8 @@ fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
         .expect("version")
         .expect("version row")
         .value();
-    assert_eq!(store::SCHEMA_VERSION, V15);
-    assert_eq!(version, V15);
+    assert_eq!(store::SCHEMA_VERSION, V16);
+    assert_eq!(version, V16);
     let durable = read.open_table(store::APP_SETTINGS_TABLE).expect("durable");
     assert_eq!(durable.get("durable").expect("sentinel").expect("retained").value(), b"preserved");
     drop(durable);
@@ -158,7 +161,7 @@ fn v13_gui_cache_reopened_after_adoption_is_migrated() {
     drop(db);
 
     let db = store::open_gui_cache_store(root.path(), &sql).expect("reopen");
-    assert_eq!(schema_version(&db), V15);
+    assert_eq!(schema_version(&db), V16);
     assert_eq!(affected_tables(&db), 0);
 }
 
@@ -177,9 +180,52 @@ fn v14_cache_migrates_to_rebuildable_agent_stats_table() {
     drop(db);
 
     let migrated = store::open_or_create(&path).expect("migrate");
-    assert_eq!(schema_version(&migrated), V15);
+    assert_eq!(schema_version(&migrated), V16);
     let read = migrated.begin_read().expect("read");
     let _table = read.open_table(AGENT_STATS_TABLE).expect("agent stats cache");
+}
+
+#[test]
+fn v15_agent_stats_cache_is_dropped_without_losing_durable_data() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = Database::create(&path).expect("db");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .insert(store::SCHEMA_VERSION_KEY, V15)
+        .expect("version");
+    write
+        .open_table(OLD_AGENT_STATS_TABLE)
+        .expect("old cache")
+        .insert("/repository", b"old statistics".as_slice())
+        .expect("old row");
+    write
+        .open_table(store::APP_SETTINGS_TABLE)
+        .expect("durable")
+        .insert("durable", b"preserved".as_slice())
+        .expect("sentinel");
+    write.commit().expect("commit");
+    drop(db);
+
+    let migrated = store::open_or_create(&path).expect("migrate");
+    assert_eq!(schema_version(&migrated), V16);
+    let read = migrated.begin_read().expect("read");
+    let cache = read.open_table(AGENT_STATS_TABLE).expect("new cache");
+    assert_eq!(cache.len().expect("cache rows"), 0);
+    let durable = read.open_table(store::APP_SETTINGS_TABLE).expect("durable");
+    assert_eq!(durable.get("durable").expect("sentinel").expect("value").value(), b"preserved");
+    drop(cache);
+    drop(durable);
+    drop(read);
+    let write = migrated.begin_write().expect("write");
+    let tables = write.list_tables().expect("tables").collect::<Vec<_>>();
+    let table_population = tables.len();
+    assert!(table_population > 0);
+    let old_count =
+        tables.iter().filter(|table| table.name() == OLD_AGENT_STATS_TABLE.name()).count();
+    assert_eq!(old_count, 0);
 }
 
 #[test]

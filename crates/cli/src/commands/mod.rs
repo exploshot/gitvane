@@ -534,6 +534,13 @@ pub(crate) async fn run_with_placement(
         &command,
         Command::Agent { command: agent::AgentCommand::Run { .. } | agent::AgentCommand::Stats }
     );
+    let agent_stats = matches!(
+        &command,
+        Command::Agent {
+            command: agent::AgentCommand::Stats
+                | agent::AgentCommand::Run { command: agent::RunCommand::Stats },
+        }
+    );
     if let Command::Agent { command: agent::AgentCommand::Bus { command } } = &command {
         if global.remote.is_some() {
             return Err(shared_errors::Error::Validation {
@@ -563,6 +570,13 @@ pub(crate) async fn run_with_placement(
     }
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
+        Err(Failure::Local(
+            shared_errors::Error::RepositoryPathUnavailable { .. }
+            | shared_errors::Error::Repo { .. },
+        )) if agent_stats => return agent::stats_unavailable(),
+        Err(error) if agent_stats && error.class() == shared_errors::ErrorClass::Transport => {
+            return agent::stats_unavailable();
+        }
         Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
             return Err(agent::host_unavailable());
         }

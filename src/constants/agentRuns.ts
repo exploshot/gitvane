@@ -101,6 +101,8 @@ export const AGENT_WORKBENCH_COPY = {
   reportedCost: 'Reported cost',
   costUnavailable: 'Amount not reported',
   reportedAmountRuns: 'runs reported an amount',
+  tokensUnavailable: 'Not reported',
+  reportedUsageRuns: 'runs reported usage',
   inputTokens: 'Input tokens',
   outputTokens: 'Output tokens',
   cachedInputTokens: 'Cached input tokens',

@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::path::Path;
 
-use redb::{Database, ReadableTable, TableHandle, WriteTransaction};
+use redb::{Database, ReadableTable, TableDefinition, TableHandle, WriteTransaction};
 use shared_errors::Error;
 
 use crate::error::store_err;
@@ -37,6 +37,9 @@ const SCHEMA_VERSION_ISSUE_TRACKERS: u32 = 11;
 const SCHEMA_VERSION_CACHE_ONLY: u32 = 12;
 const SCHEMA_VERSION_COMMIT_INDEX_V2: u32 = 13;
 const SCHEMA_VERSION_AGENT_RUN_STATS_CACHE: u32 = 14;
+const SCHEMA_VERSION_AGENT_RUN_STATS_CACHE_V1: u32 = 15;
+const AGENT_RUN_STATS_CACHE_V1_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("agent_run_stats_cache_v1");
 const LIST_TABLES_OPERATION: &str = "list_tables";
 const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
 const MISSING_SCHEMA_DETAIL: &str =
@@ -209,6 +212,15 @@ fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error
                 SCHEMA_VERSION_AGENT_RUN_STATS_CACHE
             }
             SCHEMA_VERSION_AGENT_RUN_STATS_CACHE => {
+                write_txn
+                    .open_table(AGENT_RUN_STATS_CACHE_V1_TABLE)
+                    .map_err(store_err("open_table", AGENT_RUN_STATS_CACHE_V1_TABLE.name()))?;
+                SCHEMA_VERSION_AGENT_RUN_STATS_CACHE_V1
+            }
+            SCHEMA_VERSION_AGENT_RUN_STATS_CACHE_V1 => {
+                write_txn
+                    .delete_table(AGENT_RUN_STATS_CACHE_V1_TABLE)
+                    .map_err(store_err("delete_table", AGENT_RUN_STATS_CACHE_V1_TABLE.name()))?;
                 write_txn
                     .open_table(AGENT_RUN_STATS_CACHE_TABLE)
                     .map_err(store_err("open_table", AGENT_RUN_STATS_CACHE_TABLE.name()))?;

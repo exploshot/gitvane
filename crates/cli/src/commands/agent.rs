@@ -97,6 +97,7 @@ const LIST_COMMAND: &str = "agent.run.list";
 const STATS_COMMAND: &str = "agent.stats";
 const STATS_REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
 const STATS_AMOUNT_NOT_REPORTED: &str = "amount not reported";
+const STATS_TOKENS_NOT_REPORTED: &str = "not reported";
 const STATS_USD_MICROS: u64 = 1_000_000;
 const STATS_USD_MICRO_DIGITS: usize = 6;
 const REPLAY_COMMAND: &str = "agent.run.replay";
@@ -355,7 +356,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
         match Remote::discover_for_repository(local.path()).await? {
             Some(remote) => return run_remote(command, &Target::Remote(Box::new(remote))).await,
             None if matches!(&command, RunCommand::Stats) => {
-                return stats_output(&RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
+                return stats_unavailable();
             }
             None if matches!(
                 &command,
@@ -515,17 +516,19 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
             .iter()
             .map(|row| {
                 format!(
-                    "{:?}\t{} runs\t{} completed\t{} failed\t{} cancelled\t{} ms\t{} input tokens\t{} output tokens\t{} cached input tokens\t{} cache creation tokens\t{}",
+                    "{:?}\t{} runs\t{} completed\t{} failed\t{} cancelled\t{} ms\t{} input tokens\t{} output tokens\t{} cached input tokens\t{} cache creation tokens\t{} / {} runs reported usage\t{}",
                     row.kind,
                     row.run_count,
                     row.completed_count,
                     row.failed_count,
                     row.cancelled_count,
                     row.total_duration_ms,
-                    row.input_tokens,
-                    row.output_tokens,
-                    row.cached_input_tokens,
-                    row.cache_creation_input_tokens,
+                    reported_tokens(row.input_tokens),
+                    reported_tokens(row.output_tokens),
+                    reported_tokens(row.cached_input_tokens),
+                    reported_tokens(row.cache_creation_input_tokens),
+                    row.measured_usage_count,
+                    row.run_count,
                     match row.cost_micros_usd {
                         Some(cost) => format!(
                             "${}.{:0width$} USD ({} / {} runs reported an amount)",
@@ -546,6 +549,17 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
         }
     };
     bounded_output(STATS_COMMAND, stats, text)
+}
+
+fn reported_tokens(tokens: Option<u64>) -> String {
+    match tokens {
+        Some(tokens) => tokens.to_string(),
+        None => STATS_TOKENS_NOT_REPORTED.to_owned(),
+    }
+}
+
+pub(crate) fn stats_unavailable() -> Result<Output, Failure> {
+    stats_output(&RepositoryAgentRunStatsOutcome::RepositoryUnavailable)
 }
 
 fn validated_output(output: &AgentRunOutput) -> Result<Output, Failure> {

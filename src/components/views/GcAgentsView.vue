@@ -1299,10 +1299,11 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 <span>{{ AGENT_WORKBENCH_COPY.averageDuration }}:
                   {{ entry.measuredDurationCount === 0 ? AGENT_WORKBENCH_COPY.unknown : `${Math.round(entry.totalDurationMs / entry.measuredDurationCount)} ${AGENT_WORKSPACE_COPY.milliseconds}` }}
                 </span>
-                <span>{{ AGENT_WORKBENCH_COPY.inputTokens }}: {{ entry.inputTokens }}</span>
-                <span>{{ AGENT_WORKBENCH_COPY.outputTokens }}: {{ entry.outputTokens }}</span>
-                <span>{{ AGENT_WORKBENCH_COPY.cachedInputTokens }}: {{ entry.cachedInputTokens }}</span>
-                <span>{{ AGENT_WORKBENCH_COPY.cacheCreationInputTokens }}: {{ entry.cacheCreationInputTokens }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.inputTokens }}: {{ entry.inputTokens ?? AGENT_WORKBENCH_COPY.tokensUnavailable }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.outputTokens }}: {{ entry.outputTokens ?? AGENT_WORKBENCH_COPY.tokensUnavailable }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.cachedInputTokens }}: {{ entry.cachedInputTokens ?? AGENT_WORKBENCH_COPY.tokensUnavailable }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.cacheCreationInputTokens }}: {{ entry.cacheCreationInputTokens ?? AGENT_WORKBENCH_COPY.tokensUnavailable }}</span>
+                <span>{{ entry.measuredUsageCount }} / {{ entry.runCount }} {{ AGENT_WORKBENCH_COPY.reportedUsageRuns }}</span>
                 <span>{{ AGENT_WORKBENCH_COPY.reportedCost }}:
                   {{ agentCost(entry.costMicrosUsd) }}
                   <template v-if="entry.measuredCostCount > 0">({{ entry.measuredCostCount }} / {{ entry.runCount }} {{ AGENT_WORKBENCH_COPY.reportedAmountRuns }})</template>

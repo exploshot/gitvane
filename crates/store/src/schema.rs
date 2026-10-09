@@ -4,7 +4,7 @@ use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 15;
+pub const SCHEMA_VERSION: u32 = 16;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -14,7 +14,7 @@ pub const CACHE_IDENTITY_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("cache_identity_v1");
 
 pub const AGENT_RUN_STATS_CACHE_TABLE: TableDefinition<&str, &[u8]> =
-    TableDefinition::new("agent_run_stats_cache_v1");
+    TableDefinition::new("agent_run_stats_cache_v2");
 
 pub const META_TABLE: TableDefinition<&str, u32> = TableDefinition::new("meta");
 

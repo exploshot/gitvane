@@ -34,6 +34,11 @@ fn add(value: &mut u64, increment: u64) -> Result<()> {
     Ok(())
 }
 
+fn add_reported(value: &mut Option<u64>, increment: u64) -> Result<()> {
+    let total = value.get_or_insert(0);
+    add(total, increment)
+}
+
 struct StatsAccumulator {
     repository_id: String,
     by_agent_type: [AgentTypeRunStats; AGENT_KINDS.len()],
@@ -50,10 +55,11 @@ impl StatsAccumulator {
             active_count: 0,
             total_duration_ms: 0,
             measured_duration_count: 0,
-            input_tokens: 0,
-            output_tokens: 0,
-            cached_input_tokens: 0,
-            cache_creation_input_tokens: 0,
+            input_tokens: None,
+            output_tokens: None,
+            cached_input_tokens: None,
+            cache_creation_input_tokens: None,
+            measured_usage_count: 0,
             cost_micros_usd: None,
             measured_cost_count: 0,
         });
@@ -74,10 +80,14 @@ impl StatsAccumulator {
                 if !usage.valid() {
                     return Err(invalid_stats());
                 }
-                add(&mut stats.input_tokens, usage.input_tokens)?;
-                add(&mut stats.output_tokens, usage.output_tokens)?;
-                add(&mut stats.cached_input_tokens, usage.cached_input_tokens)?;
-                add(&mut stats.cache_creation_input_tokens, usage.cache_creation_input_tokens)?;
+                add_reported(&mut stats.input_tokens, usage.input_tokens)?;
+                add_reported(&mut stats.output_tokens, usage.output_tokens)?;
+                add_reported(&mut stats.cached_input_tokens, usage.cached_input_tokens)?;
+                add_reported(
+                    &mut stats.cache_creation_input_tokens,
+                    usage.cache_creation_input_tokens,
+                )?;
+                add(&mut stats.measured_usage_count, 1)?;
                 if let Some(cost) = usage.cost_micros_usd {
                     let total = stats.cost_micros_usd.get_or_insert(0);
                     add(total, cost)?;

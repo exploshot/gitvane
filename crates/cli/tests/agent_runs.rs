@@ -1123,6 +1123,27 @@ fn agent_stats_without_host_returns_typed_repository_unavailable() {
     assert_eq!(reply["result"]["state"], "repositoryUnavailable");
 }
 
+#[test]
+fn agent_stats_with_missing_repository_returns_typed_repository_unavailable() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("missing-repository");
+    let commands: [&[&str]; 2] = [&["agents", "stats"], &["agents", "run", "stats"]];
+    let command_population = commands.len();
+    assert!(command_population > 0);
+    for command in commands {
+        let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(&missing)
+            .arg("--json")
+            .args(command)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reply["result"]["state"], "repositoryUnavailable");
+    }
+}
+
 #[tokio::test]
 async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     let fixture = run_fixture().await;
@@ -1160,6 +1181,9 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     assert_eq!(stats.by_agent_type[0].run_count, 1);
     assert_eq!(stats.by_agent_type[0].active_count, 1);
     assert_eq!(stats.by_agent_type[0].cost_micros_usd, None);
+    assert_eq!(stats.by_agent_type[0].input_tokens, None);
+    assert_eq!(stats.by_agent_type[0].measured_usage_count, 0);
+    assert!(stats_output.text.contains("not reported input tokens"));
     fixture
         .store
         .record_agent_run_usage(
@@ -1183,6 +1207,8 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     };
     assert!(reported.by_agent_type.len() >= 1);
     assert_eq!(reported.by_agent_type[0].cost_micros_usd, Some(125_000));
+    assert_eq!(reported.by_agent_type[0].input_tokens, Some(12));
+    assert_eq!(reported.by_agent_type[0].measured_usage_count, 1);
 
     let author = run_with_services(
         RunCommand::Author { run_id: run.run_id.to_hex() },

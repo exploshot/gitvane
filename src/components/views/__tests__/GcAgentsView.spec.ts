@@ -785,7 +785,8 @@ describe('GcAgentsView', () => {
       byAgentType: [{
         kind: 'reviewer', runCount: 3, completedCount: 1, failedCount: 1, cancelledCount: 0,
         activeCount: 1, totalDurationMs: 500, measuredDurationCount: 2,
-        inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, cacheCreationInputTokens: 0,
+        inputTokens: null, outputTokens: null, cachedInputTokens: null, cacheCreationInputTokens: null,
+        measuredUsageCount: 0,
         costMicrosUsd: null, measuredCostCount: 0,
       }],
     } })
@@ -798,6 +799,11 @@ describe('GcAgentsView', () => {
     expect(section.text()).toContain('50%')
     expect(section.text()).toContain('250 ms')
     expect(section.text()).toContain(AGENT_WORKBENCH_COPY.costUnavailable)
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.inputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.outputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.cachedInputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.cacheCreationInputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+    expect(section.text()).toContain(`0 / 3 ${AGENT_WORKBENCH_COPY.reportedUsageRuns}`)
     expect(mocks.getAgentRunStats).toHaveBeenCalledWith(AGENT_TEST_REPOSITORY)
   })
 
@@ -834,6 +840,7 @@ describe('GcAgentsView', () => {
         kind: 'reviewer', runCount: 1, completedCount: 1, failedCount: 0, cancelledCount: 0,
         activeCount: 0, totalDurationMs: 100, measuredDurationCount: 1,
         inputTokens: 12, outputTokens: 4, cachedInputTokens: 3, cacheCreationInputTokens: 2,
+        measuredUsageCount: 1,
         costMicrosUsd: 125000, measuredCostCount: 1,
       }],
     } })
@@ -846,8 +853,30 @@ describe('GcAgentsView', () => {
     expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.outputTokens}: 4`)
     expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.cachedInputTokens}: 3`)
     expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.cacheCreationInputTokens}: 2`)
+    expect(section.text()).toContain(`1 / 1 ${AGENT_WORKBENCH_COPY.reportedUsageRuns}`)
     expect(section.text()).toMatch(/0[.,]125/)
     expect(section.text()).not.toContain(AGENT_WORKBENCH_COPY.costUnavailable)
+  })
+
+  it('shows reported zero tokens separately from unreported usage', async () => {
+    mocks.getAgentRunStats.mockResolvedValueOnce({ state: 'ready', value: {
+      repositoryId: AGENT_TEST_REPOSITORY,
+      byAgentType: [{
+        kind: 'reviewer', runCount: 2, completedCount: 1, failedCount: 0, cancelledCount: 0,
+        activeCount: 1, totalDurationMs: 100, measuredDurationCount: 1,
+        inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, cacheCreationInputTokens: 0,
+        measuredUsageCount: 1, costMicrosUsd: null, measuredCostCount: 0,
+      }],
+    } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    await flushPromises()
+    const section = wrapper.get('[data-ui="agent-workspace.metrics.types"]')
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.inputTokens}: 0`)
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.outputTokens}: 0`)
+    expect(section.text()).toContain(`1 / 2 ${AGENT_WORKBENCH_COPY.reportedUsageRuns}`)
+    expect(section.text()).not.toContain(AGENT_WORKBENCH_COPY.tokensUnavailable)
   })
 
   it('renders the metrics panel content without an inert template element', async () => {

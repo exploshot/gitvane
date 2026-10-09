@@ -1648,6 +1648,33 @@ fn request(path: &std::path::Path) -> AgentRunRequest {
     .expect("valid run request")
 }
 
+#[tokio::test]
+async fn admitted_run_origin_survives_get_and_list() {
+    const DISPLAY_NAME: &str = "Ada Reviewer";
+    const PROVIDER: &str = "OpenAI";
+    const TICKET_REF: &str = "NGG-1729";
+    const LIST_LIMIT: u32 = 10;
+    let fixture = fixture().await;
+    let request = request(&fixture.path)
+        .with_origin(
+            Some(DISPLAY_NAME.to_owned()),
+            Some(PROVIDER.to_owned()),
+            Some(TICKET_REF.to_owned()),
+        )
+        .expect("run origin");
+    let admitted = fixture.services.admit_queued_for_test(request).await.expect("admit run");
+    assert_eq!(admitted.display_name.as_deref(), Some(DISPLAY_NAME));
+    assert_eq!(admitted.provider.as_deref(), Some(PROVIDER));
+    assert_eq!(admitted.ticket_ref.as_deref(), Some(TICKET_REF));
+    let read = fixture.services.get(admitted.run_id).await.expect("get run");
+    assert_eq!(read, admitted);
+    let path = fixture.path.to_str().expect("repository path").to_owned();
+    let page = fixture.services.list(path, None, LIST_LIMIT).await.expect("list runs");
+    assert!(page.rows.iter().any(|run| run.run_id == admitted.run_id));
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0], admitted);
+}
+
 fn hold_run_lease(fixture: &Fixture, run_id: AgentRunId) -> RepositoryLocalLeasePermit {
     let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
     let path = agent_worktree_path(fixture.path.to_str().expect("repository path"), run_id)

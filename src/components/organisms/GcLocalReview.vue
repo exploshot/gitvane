@@ -177,6 +177,9 @@ async function revise(threadId: string): Promise<void> {
       repositoryPath: props.review.identity.repoPath,
       kind: 'author',
       taskRef: `${AGENT_AUTHOR_REVISION_PREFIX}${record.id}:${record.revision_oid}:${record.head_oid}`,
+      displayName: null,
+      provider: null,
+      ticketRef: null,
       requiredIsolation: 'microVm',
       input: { instructions, contextRefs: [], providerModel: null, accountPin: null },
     })

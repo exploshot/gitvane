@@ -20,6 +20,9 @@ const WAITING_RESET_AT_MS = Date.UTC(2026, 9, 7, 12)
 const OTHER_REPOSITORY = '/work/other-repository'
 const LOCAL_REVIEW_ID = 'review-one'
 const PROVIDER_REVIEW_NUMBER = 1
+const ORIGIN_DISPLAY_NAME = 'Ada Reviewer'
+const ORIGIN_PROVIDER = 'OpenAI'
+const ORIGIN_TICKET_REF = 'NGG-1729'
 
 const mocks = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunReplay: vi.fn(),
@@ -94,6 +97,45 @@ function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: str
 }
 
 describe('GcAgentsView', () => {
+  it('shows run origin metadata in Map, inspector and Workbench', async () => {
+    const run = agentRun({ displayName: ORIGIN_DISPLAY_NAME, provider: ORIGIN_PROVIDER, ticketRef: ORIGIN_TICKET_REF })
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [run], nextCursor: null })
+    mocks.getAgentRunDetail.mockResolvedValueOnce({
+      run, worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null,
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    const node = wrapper.get('button.agents-map-node.run')
+    expect(node.text()).toContain(ORIGIN_DISPLAY_NAME)
+    expect(node.text()).toContain(ORIGIN_PROVIDER)
+    expect(node.text()).toContain(ORIGIN_TICKET_REF)
+    await node.trigger('click')
+    await flushPromises()
+    const inspector = wrapper.get('.agents-map-inspector')
+    expect(inspector.text()).toContain(ORIGIN_DISPLAY_NAME)
+    expect(inspector.text()).toContain(ORIGIN_PROVIDER)
+    expect(inspector.text()).toContain(ORIGIN_TICKET_REF)
+    await inspector.get('button').trigger('click')
+    expect(wrapper.get('.agents-detail-title').text()).toContain(ORIGIN_DISPLAY_NAME)
+    expect(wrapper.get('.agents-facts').text()).toContain(ORIGIN_PROVIDER)
+    expect(wrapper.get('.agents-ticket').text()).toContain(ORIGIN_TICKET_REF)
+  })
+
+  it('marks missing origin metadata unavailable in Map and inspector', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    const node = wrapper.get('button.agents-map-node.run')
+    expect(node.text()).toContain(AGENT_WORKBENCH_COPY.unknown)
+    expect(node.text()).not.toContain(ORIGIN_DISPLAY_NAME)
+    await node.trigger('click')
+    await flushPromises()
+    const inspector = wrapper.get('.agents-map-inspector')
+    expect(inspector.text()).toContain(`${AGENT_WORKBENCH_COPY.provider}: ${AGENT_WORKBENCH_COPY.unknown}`)
+    expect(inspector.text()).toContain(`${AGENT_WORKBENCH_COPY.ticket}: ${AGENT_WORKBENCH_COPY.unknown}`)
+  })
+
   it('tracks one agent run listing and omits the inline loading note', async () => {
     let finish!: (value: { rows: AgentRun[]; nextCursor: null }) => void
     mocks.listAgentRuns.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
@@ -452,6 +494,7 @@ describe('GcAgentsView', () => {
     expect(mocks.startAgentRun).toHaveBeenCalledWith(expect.objectContaining({
       repositoryPath: AGENT_TEST_REPOSITORY,
       kind: 'author', taskRef: `author:${'a'.repeat(40)}:Agent change`, requiredIsolation: 'microVm',
+      displayName: null, provider: null, ticketRef: null,
     }))
   })
 

@@ -52,7 +52,6 @@ const REMOTE_BRANCH_REVIEW_REPOSITORY_CHANGED: &str =
     "remote branch review repository identity changed during inspection";
 const GITHUB_CLOUD_HOST: &str = "github.com";
 const GITLAB_CLOUD_HOST: &str = "gitlab.com";
-const UNVERIFIED_REMOTE_COUNT: usize = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -945,43 +944,39 @@ pub async fn resolve_ownership_provider_kind(
     store: &store::SqlStore,
     remotes: &[git_engine::RemoteEntry],
 ) -> Result<Option<ProviderKind>, Error> {
-    let outcome = resolve_remote_forward_link(store, remotes).await?;
-    match outcome.resolution {
-        ForwardRepositoryLinkResolution::Unverified { .. }
-            if remotes.len() != UNVERIFIED_REMOTE_COUNT
-                || !outcome.unrecognized_remotes.is_empty()
-                || !outcome.unconnected_hosts.is_empty() =>
-        {
-            Ok(None)
-        }
-        ForwardRepositoryLinkResolution::Resolved { repository }
-        | ForwardRepositoryLinkResolution::Unverified { repository, .. } => {
-            let account_id = store::RecordId::parse(&repository.provider_account_id)?;
-            Ok(store.find_provider_account(account_id).await?.map(|account| {
-                crate::stack_convert::stored_provider_kind_to_dto(account.provider_kind)
-            }))
-        }
-        ForwardRepositoryLinkResolution::UnconnectedHost => {
-            let (identities, failures) = partition_remote_identities(remotes);
-            if !outcome.unrecognized_remotes.is_empty() || !failures.is_empty() {
+    let (identities, failures) = partition_remote_identities(remotes);
+    if !failures.is_empty() {
+        return Ok(None);
+    }
+    let mut kind = None;
+    for identity in identities {
+        let mut remote_kind = match identity.host.as_str() {
+            GITHUB_CLOUD_HOST => Some(ProviderKind::GitHub),
+            GITLAB_CLOUD_HOST => Some(ProviderKind::GitLab),
+            _ => None,
+        };
+        let host = store::ProviderHost::parse(&identity.host)?;
+        for account in store.find_provider_accounts_by_host(host).await? {
+            if !ports_match(identity.port, provider_origin_port(&account.origin)?, identity.is_ssh)
+            {
+                continue;
+            }
+            let account_kind =
+                crate::stack_convert::stored_provider_kind_to_dto(account.provider_kind);
+            if remote_kind.is_some_and(|previous| previous != account_kind) {
                 return Ok(None);
             }
-            let mut kind = None;
-            for identity in identities {
-                let current = match identity.host.as_str() {
-                    GITHUB_CLOUD_HOST => ProviderKind::GitHub,
-                    GITLAB_CLOUD_HOST => ProviderKind::GitLab,
-                    _ => return Ok(None),
-                };
-                if kind.is_some_and(|previous| previous != current) {
-                    return Ok(None);
-                }
-                kind = Some(current);
-            }
-            Ok(kind)
+            remote_kind = Some(account_kind);
         }
-        _ => Ok(None),
+        let Some(current) = remote_kind else {
+            return Ok(None);
+        };
+        if kind.is_some_and(|previous| previous != current) {
+            return Ok(None);
+        }
+        kind = Some(current);
     }
+    Ok(kind)
 }
 
 async fn resolve_forward_link_with_target(

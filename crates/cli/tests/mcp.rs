@@ -33,11 +33,14 @@ const LATE_PREVIEW_TARGET: &str = "refs/heads/zz-late-target";
 const PREVIEW_TARGET_LIMIT: usize = 1024;
 const HOST_FAILURE_CODE: &str = "runtime_host_unavailable";
 const COLLIDING_PATH: &str = "git-raw-path:747261636b65642e747874";
+const OWNERS_GITHUB_REMOTE: &str = "https://github.com/team/project.git";
+const OWNERS_REMOTE_NAME: &str = "origin";
 
 #[test]
 fn mcp_advertises_and_runs_repository_owner_coverage() {
     let fixture = common::repository();
-    let mut server = Server::start(&fixture.path);
+    fixture.repo.remote(OWNERS_REMOTE_NAME, OWNERS_GITHUB_REMOTE).expect("GitHub remote");
+    let mut server = Server::start_with_data_dir(&fixture.path, fixture.temp.path());
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1703, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().expect("MCP tools");
     assert!(!tools.is_empty());
@@ -46,6 +49,18 @@ fn mcp_advertises_and_runs_repository_owner_coverage() {
     let result = call_tool(&mut server, 1704, "insights.owners", json!({"since": 0}));
     assert_eq!(result["result"]["structuredContent"]["result"]["state"], "available");
     assert_eq!(result["result"]["structuredContent"]["command"], "insights.owners");
+}
+
+#[test]
+fn mcp_repository_owner_coverage_reports_unknown_without_a_remote() {
+    let fixture = common::repository();
+    let mut server = Server::start_with_data_dir(&fixture.path, fixture.temp.path());
+    let result = call_tool(&mut server, 1705, "insights.owners", json!({"since": 0}));
+    assert_eq!(result["result"]["structuredContent"]["result"]["state"], "unavailable");
+    assert_eq!(
+        result["result"]["structuredContent"]["result"]["reason"],
+        "ownership syntax unknown"
+    );
 }
 
 #[test]

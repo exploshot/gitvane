@@ -21,12 +21,17 @@ const modes: readonly MailboxMode[] = ['accept', 'hold', 'refuse']
 let generation = 0
 let writeRunId: AgentRunId | null = null
 let refreshAfterWrite = false
+let revisionRefreshInFlight = false
+let revisionRefreshQueued = false
+let disposed = false
 let checking = false
 let pollingFailure = false
 let mailboxPoll: ReturnType<typeof setInterval> | null = null
 
 async function refresh(runId: AgentRunId, snapshot?: BusMailbox[]): Promise<void> {
   const current = ++generation
+  const runRevision = props.runRevision
+  const isCurrent = () => generation === current && props.runId === runId && props.runRevision === runRevision
   mailboxes.value = []
   heldPages.value = {}
   loading.value = true
@@ -34,12 +39,12 @@ async function refresh(runId: AgentRunId, snapshot?: BusMailbox[]): Promise<void
   pollingFailure = false
   try {
     const loaded = snapshot ?? await getAgentBusMailboxes(runId)
-    if (generation !== current) return
+    if (!isCurrent()) return
     mailboxes.value = loaded
     const pages = await Promise.allSettled(loaded.map(async mailbox => [mailbox.principalId, await listAgentBusHeldDeliveries(runId, {
       recipient: mailbox.principalId, afterSeq: AGENT_BUS_INITIAL_SEQUENCE, limit: AGENT_BUS_PAGE_LIMIT,
     })] as const))
-    if (generation === current) {
+    if (isCurrent()) {
       const unavailable = pages.some(page => page.status === 'rejected'
         && page.reason instanceof AgentBusApiError && isUnavailable(page.reason))
       if (unavailable) {
@@ -52,9 +57,29 @@ async function refresh(runId: AgentRunId, snapshot?: BusMailbox[]): Promise<void
       if (pages.some(page => page.status === 'rejected')) failure.value = AGENT_BUS_COPY.heldUnavailable
     }
   } catch (reason) {
-    if (generation === current) failure.value = failureText(reason)
+    if (isCurrent()) failure.value = failureText(reason)
   } finally {
-    if (generation === current) loading.value = false
+    if (isCurrent()) loading.value = false
+  }
+}
+
+async function refreshRevision(): Promise<void> {
+  if (revisionRefreshInFlight) {
+    revisionRefreshQueued = true
+    mailboxes.value = []
+    heldPages.value = {}
+    loading.value = true
+    return
+  }
+  revisionRefreshInFlight = true
+  try {
+    await refresh(props.runId)
+  } finally {
+    revisionRefreshInFlight = false
+    if (revisionRefreshQueued && !disposed) {
+      revisionRefreshQueued = false
+      void refreshRevision()
+    }
   }
 }
 
@@ -92,6 +117,7 @@ async function pollMailboxRevisions(): Promise<void> {
 
 onMounted(() => { mailboxPoll = setInterval(() => { void pollMailboxRevisions() }, AGENT_BUS_MAILBOX_POLL_MS) })
 onBeforeUnmount(() => {
+  disposed = true
   generation += 1
   if (mailboxPoll !== null) clearInterval(mailboxPoll)
 })
@@ -101,7 +127,7 @@ watch(() => [props.runId, props.runRevision] as const, ([runId]) => {
     refreshAfterWrite = true
     return
   }
-  void refresh(runId)
+  void refreshRevision()
 }, { immediate: true })
 
 function failureText(reason: unknown): string {

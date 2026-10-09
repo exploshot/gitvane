@@ -57,7 +57,7 @@ impl ModelSecret {
         Ok(secret)
     }
 
-    fn header(&self, prefix: &[u8]) -> Result<HeaderValue> {
+    pub(crate) fn header(&self, prefix: &[u8]) -> Result<HeaderValue> {
         let mut value = Vec::with_capacity(prefix.len() + self.0.len());
         value.extend_from_slice(prefix);
         value.extend_from_slice(&self.0);

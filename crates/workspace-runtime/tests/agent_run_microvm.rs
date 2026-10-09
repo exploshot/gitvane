@@ -1,3 +1,4 @@
+use agents::microvm::session::ResourceLimits;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
@@ -7,6 +8,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 
 #[cfg(target_os = "linux")]
@@ -26,7 +28,7 @@ use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(target_os = "linux")]
-use std::time::{Duration, Instant};
+use std::time::Instant;
 #[cfg(target_os = "linux")]
 use workspace_runtime::agent_run_microvm::probe_linux_guest_task;
 
@@ -634,6 +636,23 @@ fn bundle_accepts_only_a_private_bounded_external_scratch_root() {
         assert!(result.success());
     }
     assert!(tested > 0);
+}
+
+#[test]
+fn bundle_accepts_bounded_trusted_resource_settings() {
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    fixture(&resource, &app_data);
+    let limits = ResourceLimits::new(1, 512 * 1024 * 1024, 4096, 4096, Duration::from_secs(60))
+        .expect("bounded limits");
+    let bundle =
+        MicroVmBundle::locate_with_limits(&resource, &app_data, limits).expect("configured bundle");
+    assert_eq!(bundle.limits().vcpus(), 1);
+    assert_eq!(bundle.limits().memory_bytes(), 512 * 1024 * 1024);
+    assert!(
+        ResourceLimits::new(0, 512 * 1024 * 1024, 4096, 4096, Duration::from_secs(60)).is_err()
+    );
 }
 
 #[test]

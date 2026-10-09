@@ -12,10 +12,10 @@ use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::session::McpHostChannel;
 use agents::{
-    AccountLeaseGuard, AgentCliDriver, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture,
-    ClaudeCodeDriver, CodexDriver, GuestMcpAdmission, LaneDispatcher, LaneLaunch, PoolAdmission,
-    PoolPackage, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    RunnerOutputStream,
+    ANTHROPIC_BASE_URL_KEY, AccountLeaseGuard, AgentCliDriver, AgentLaunchRequest,
+    AgentResumeRequest, AgentRunFuture, ClaudeCodeDriver, CodexDriver, GuestMcpAdmission,
+    LaneDispatcher, LaneLaunch, PoolAdmission, PoolPackage, RunnerControlFrame, RunnerExitEvidence,
+    RunnerLiveness, RunnerOutputFrame, RunnerOutputStream,
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, PublicationPermit,
@@ -43,9 +43,9 @@ use shared_types::agent_runtime::{
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
 use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
 use shared_types::agent_tooling::{CliSessionId, LimitSignal, ModelField};
-use shared_types::microvm::GuestExit;
 use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;
+use shared_types::microvm::{EGRESS_HTTPS_PORT, EgressDenyReason, EgressHost, GuestExit};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
     EffectiveConfiguration, ResolutionContext, resolve_configuration,
@@ -73,6 +73,8 @@ use crate::repository_scope::RepositoryAdmission;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
 pub const MAX_RETAINED_RUN_OUTPUTS: usize = 16;
+const INVALID_EGRESS_HOST: &str = "<invalid>";
+const EGRESS_EVENT_TRANSITION_RETRIES: usize = 3;
 const FIRST_REVISION: u64 = 0;
 const INBOX_START_SEQUENCE: i64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
@@ -343,6 +345,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     read_after_selection: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
+    output_before_finish: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
     idle_wake_after_resume: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     idle_wake_before_resume: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
@@ -513,6 +517,8 @@ impl RunServices {
             terminal_before_session: None,
             #[cfg(feature = "test-support")]
             read_after_selection: None,
+            #[cfg(feature = "test-support")]
+            output_before_finish: None,
             #[cfg(feature = "test-support")]
             idle_wake_after_resume: None,
             #[cfg(feature = "test-support")]
@@ -826,6 +832,12 @@ impl RunServices {
     ) -> Self {
         self.terminal_before_session = terminal;
         self.read_after_selection = read;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_output_before_finish_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.output_before_finish = Some(gate);
         self
     }
 
@@ -1528,7 +1540,12 @@ impl RunServices {
                 let request = AgentLaunchRequest::new(
                     input,
                     vec![model.clone()],
-                    command.environment.clone(),
+                    command
+                        .environment
+                        .iter()
+                        .filter(|(key, _)| key != ANTHROPIC_BASE_URL_KEY)
+                        .cloned()
+                        .collect(),
                 )?;
                 let tool = account_lease.as_ref().ok_or_else(persistence)?.leased_account()?.tool;
                 let driver: Box<dyn AgentCliDriver> = match tool {
@@ -1872,6 +1889,8 @@ impl RunServices {
                 let output_handle = Arc::clone(&handle);
                 let terminal_slot = Arc::clone(&slot);
                 let artifact_store = Arc::clone(&self.store);
+                #[cfg(feature = "test-support")]
+                let output_before_finish = self.output_before_finish.clone();
                 tokio::spawn(async move {
                     let result = async {
                         let mut stream = output_handle.take_output().await?;
@@ -1880,10 +1899,16 @@ impl RunServices {
                             &mut stream,
                             observe_cli_limits,
                             strict_cli_records,
+                            slot.artifact_root.as_ref().map(|_| Arc::clone(&artifact_store)),
                         )
                         .await
                     }
                     .await;
+                    #[cfg(feature = "test-support")]
+                    if let Some(gate) = output_before_finish {
+                        gate.reached.notify_one();
+                        gate.release.notified().await;
+                    }
                     let terminal_limit = matches!(&result, Ok((_, _, Some(_), _)));
                     let (output, raw_cli_output) = match result {
                         Ok((output, observed, terminal, raw_cli_output)) => {
@@ -1960,7 +1985,10 @@ impl RunServices {
                         return;
                     };
                     let terminal_confirmed = terminal_result.is_ok();
-                    let signals = if terminal_result.is_ok() && entry.account_lease.is_some() {
+                    if terminal_confirmed
+                        && (entry.account_lease.is_some()
+                            || entry.handle.isolation() == IsolationClass::MicroVm)
+                    {
                         loop {
                             let notified = terminal_slot.notify.notified();
                             tokio::pin!(notified);
@@ -1970,6 +1998,8 @@ impl RunServices {
                             }
                             notified.await;
                         }
+                    }
+                    let signals = if terminal_result.is_ok() && entry.account_lease.is_some() {
                         terminal_slot.limit_signals.lock().await.take()
                     } else {
                         None
@@ -2578,6 +2608,13 @@ impl RunServices {
     ) -> Result<(AgentRunRecord, RunHandle, Option<(RunToolGrant, EffectiveConfiguration)>)> {
         let RunGrant { permit, admission, repository_path, owner } = grant;
         let run_id = prepared.run.run_id;
+        let egress_account_id = match account_lease.as_ref() {
+            Some(lease) => {
+                let pool = self.current_account_pool()?.ok_or_else(persistence)?;
+                Some(pool.leased_account(lease)?.credential_id)
+            }
+            None => None,
+        };
         let needs_position = prepared.run.worktree_id.is_none();
         let prepared = if prepared.run.worktree_id.is_some() {
             prepared
@@ -2655,6 +2692,7 @@ impl RunServices {
             run_id,
             attempt: prepared.run.attempt,
             account_lease,
+            egress_account_id,
             worktree: identity,
             required_isolation: prepared.run.required_isolation,
             lease_fence: permit.grant().record().fence(),
@@ -4340,9 +4378,60 @@ pub async fn validate_runner_output(
     run_id: AgentRunId,
     stream: &mut RunnerOutputStream,
 ) -> Result<AgentRunOutput> {
-    validate_runner_output_with_limit(run_id, stream, false, false)
+    validate_runner_output_with_limit(run_id, stream, false, false, None)
         .await
         .and_then(|(output, _, _, _)| output)
+}
+
+pub fn validate_egress_denial_host(host: &EgressHost) -> Result<()> {
+    let value = host.as_str();
+    let ip = value.trim_start_matches('[').trim_end_matches(']');
+    let valid_domain = value.split('.').all(|label| {
+        !label.is_empty()
+            && label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            && label.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
+            && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    });
+    if value != INVALID_EGRESS_HOST && ip.parse::<std::net::IpAddr>().is_err() && !valid_domain {
+        return Err(run_error(AgentRunError::InvalidRequest));
+    }
+    Ok(())
+}
+
+pub async fn record_egress_denial(
+    store: Arc<SqlStore>,
+    run_id: AgentRunId,
+    host: &EgressHost,
+    reason: EgressDenyReason,
+) -> Result<()> {
+    validate_egress_denial_host(host)?;
+    let port = if host.as_str() == INVALID_EGRESS_HOST { None } else { Some(EGRESS_HTTPS_PORT) };
+    for _ in 0..EGRESS_EVENT_TRANSITION_RETRIES {
+        let current = store.get_agent_run(run_id).await?;
+        if current.run.state != RunState::Running {
+            return Ok(());
+        }
+        let now = now_ms()?.max(current.run.updated_at_ms);
+        let (next, step) = apply_run_transition(&current, &RunTransition::EgressDenied, now)?;
+        match store
+            .record_agent_egress_denial(
+                run_id,
+                current.run.revision,
+                next,
+                step,
+                host.as_str().to_owned(),
+                port,
+                reason,
+                now,
+            )
+            .await
+        {
+            Ok(()) => return Ok(()),
+            Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }))
 }
 
 fn redact_cli_session_ids(run_id: AgentRunId, text: &str) -> Result<String> {
@@ -4376,11 +4465,12 @@ fn redact_cli_session_ids(run_id: AgentRunId, text: &str) -> Result<String> {
     Ok(redacted)
 }
 
-async fn validate_runner_output_with_limit(
+pub async fn validate_runner_output_with_limit(
     run_id: AgentRunId,
     stream: &mut RunnerOutputStream,
     observe_cli_limits: bool,
     strict_cli_records: bool,
+    egress: Option<Arc<SqlStore>>,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
     let mut bytes = Vec::new();
     let mut invalid = false;
@@ -4409,13 +4499,23 @@ async fn validate_runner_output_with_limit(
             RunnerOutputFrame::Control(RunnerControlFrame::OutputFrameLimitExceeded) => {
                 invalid = true
             }
-            RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { .. }) => invalid = true,
+            RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { host, reason }) => {
+                if let Some(store) = &egress {
+                    record_egress_denial(Arc::clone(store), run_id, &host, reason).await?;
+                }
+                invalid = true;
+            }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed { .. }) => {}
             RunnerOutputFrame::Terminal(status) => break status,
         }
     };
     if invalid {
-        return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }));
+        return Ok((
+            Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() })),
+            None,
+            None,
+            None,
+        ));
     }
     let terminal = match terminal {
         RunnerLiveness::Exited(RunnerExitEvidence::Process(WorkerOutcome::Exited {

@@ -38,7 +38,7 @@ tempfile = { workspace = true }
 agents = { path = ".", features = ["test-support"] }
 diesel = { workspace = true }
 git2 = { workspace = true }
-tokio = { workspace = true, features = ["time", "macros"] }
+tokio = { workspace = true, features = ["time", "macros", "test-util"] }
 tempfile = { workspace = true }
 
 [[test]]

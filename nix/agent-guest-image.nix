@@ -175,6 +175,7 @@ PY
       done
       cp guest-manifest.json root/etc/gitvane/guest-manifest.json
       cp ${./guest-egress.py} root/etc/gitvane/egress.py
+      cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json
       cp ${init} root/init
       chmod 0555 root/init
       printf '::once:/bin/python3 /etc/gitvane/egress.py service\n::once:/bin/gitvane-task-service\n::once:/bin/gitvane-preview-proxy\n' > root/etc/inittab

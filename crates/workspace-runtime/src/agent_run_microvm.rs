@@ -19,6 +19,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 use store::SqlStore;
@@ -154,6 +155,33 @@ struct ApfsContainer {
     #[serde(rename = "PhysicalStores")]
     physical_stores: Vec<ApfsDevice>,
 }
+const VCPUS_ENV: &str = "GITVANE_MICROVM_VCPUS";
+const MEMORY_BYTES_ENV: &str = "GITVANE_MICROVM_MEMORY_BYTES";
+const SCRATCH_BYTES_ENV: &str = "GITVANE_MICROVM_SCRATCH_BYTES";
+const OUTPUT_BYTES_ENV: &str = "GITVANE_MICROVM_OUTPUT_BYTES";
+const RUNTIME_SECONDS_ENV: &str = "GITVANE_MICROVM_RUNTIME_SECONDS";
+
+fn resource_setting<T: FromStr>(name: &str, default: T) -> Result<T> {
+    match std::env::var(name) {
+        Ok(value) => value.parse().map_err(|_| resource_setting_error()),
+        Err(std::env::VarError::NotPresent) => Ok(default),
+        Err(std::env::VarError::NotUnicode(_)) => Err(resource_setting_error()),
+    }
+}
+
+fn resource_setting_error() -> Error {
+    Error::MicroVmRefused { stage: MicroVmStage::Preflight, reason: MicroVmRefusal::DiskLimit }
+}
+
+pub fn configured_resource_limits() -> Result<ResourceLimits> {
+    ResourceLimits::new(
+        resource_setting(VCPUS_ENV, DEFAULT_VCPUS)?,
+        resource_setting(MEMORY_BYTES_ENV, DEFAULT_MEMORY_BYTES)?,
+        resource_setting(SCRATCH_BYTES_ENV, DEFAULT_SCRATCH_BYTES)?,
+        resource_setting(OUTPUT_BYTES_ENV, DEFAULT_OUTPUT_BYTES)?,
+        Duration::from_secs(resource_setting(RUNTIME_SECONDS_ENV, DEFAULT_RUNTIME.as_secs())?),
+    )
+}
 
 pub struct MicroVmBundle {
     architecture: GuestArchitecture,
@@ -274,13 +302,26 @@ impl MicroVmBundle {
     }
 
     pub fn locate(resource_dir: &Path, app_data_dir: &Path) -> Result<Self> {
+        let limits = configured_resource_limits()?;
+        Self::locate_with_limits(resource_dir, app_data_dir, limits)
+    }
+
+    pub fn limits(&self) -> ResourceLimits {
+        self.limits
+    }
+
+    pub fn locate_with_limits(
+        resource_dir: &Path,
+        app_data_dir: &Path,
+        limits: ResourceLimits,
+    ) -> Result<Self> {
         #[cfg(target_os = "macos")]
         {
-            Self::locate_with_verifier(resource_dir, app_data_dir, verify_external_scratch)
+            Self::locate_with_verifier(resource_dir, app_data_dir, limits, verify_external_scratch)
         }
         #[cfg(not(target_os = "macos"))]
         {
-            Self::locate_with_verifier(resource_dir, app_data_dir, |_, _| Ok(()))
+            Self::locate_with_verifier(resource_dir, app_data_dir, limits, |_, _| Ok(()))
         }
     }
 
@@ -291,7 +332,8 @@ impl MicroVmBundle {
         app_device: u64,
         diskutil_path: &Path,
     ) -> Result<Self> {
-        Self::locate_with_verifier(resource_dir, app_data_dir, |_, root| {
+        let limits = configured_resource_limits()?;
+        Self::locate_with_verifier(resource_dir, app_data_dir, limits, |_, root| {
             verify_external_scratch_with(root, app_device, diskutil_path)
         })
     }
@@ -299,6 +341,7 @@ impl MicroVmBundle {
     fn locate_with_verifier<F>(
         resource_dir: &Path,
         app_data_dir: &Path,
+        limits: ResourceLimits,
         verify_scratch: F,
     ) -> Result<Self>
     where
@@ -354,13 +397,6 @@ impl MicroVmBundle {
         let scratch_directory = scratch_directory(app_data_dir)?;
         let scratch_root = ScratchRoot::new(scratch_directory)?;
         verify_scratch(app_data_dir, &scratch_root)?;
-        let limits = ResourceLimits::new(
-            DEFAULT_VCPUS,
-            DEFAULT_MEMORY_BYTES,
-            DEFAULT_SCRATCH_BYTES,
-            DEFAULT_OUTPUT_BYTES,
-            DEFAULT_RUNTIME,
-        )?;
         Ok(Self { architecture, manifest_digest, artifacts, scratch_root, limits })
     }
 

@@ -37,7 +37,8 @@ use shared_types::agent_tooling::{
     PositiveTimestamp, ResetTime, RunToolGrant, ToolApproval, ToolApprovalScope,
 };
 use shared_types::microvm::{
-    GuestArchitecture, MicroVmState, SessionDescription, SessionEvent, TeardownReport,
+    EgressDenyReason, EgressHost, GuestArchitecture, GuestExit, MicroVmState, SessionDescription,
+    SessionEvent, TeardownReport,
 };
 use shared_types::repository_configuration::{
     ConfigurationScope, McpDecision, McpPolicy, McpPolicyEntry, McpSecretReference,
@@ -111,6 +112,9 @@ const CONCURRENT_CRASH_RESTART_TEST: &str =
 const CRASH_RESTART_PATH_ENV: &str = "NGG_CRASH_RESTART_PATH";
 const CRASH_RESTART_MARKER_ENV: &str = "NGG_CRASH_RESTART_MARKER";
 const QUEUED_RETRY_WAIT: Duration = Duration::from_millis(30);
+const EGRESS_TEST_HOST: &str = "api.example.test";
+const EGRESS_DENIAL_SEQUENCE: u64 = 1;
+const EGRESS_EXIT_SEQUENCE: u64 = 2;
 const PROCESS_PROGRAM: &str = "/bin/sh";
 const PROCESS_ARGUMENT: &str = "read -r task || :; trap 'exit 0' TERM; while :; do sleep 1; done";
 const SHORT_PROCESS_ARGUMENT: &str = "read -r task || :; exit 0";
@@ -629,6 +633,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
 struct DoorbellRunner {
     revisions: mpsc::Sender<u64>,
     first_send_failure: Option<Arc<AtomicUsize>>,
+    control: Option<mpsc::Sender<(mpsc::Sender<SessionEvent>, watch::Sender<RunnerLiveness>)>>,
 }
 
 struct CompletedAuthorRunner;
@@ -706,10 +711,17 @@ impl AgentRunner for DoorbellRunner {
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let revisions = self.revisions.clone();
         let first_send_failure = self.first_send_failure.clone();
+        let control = self.control.clone();
         Box::pin(async move {
             assert!(context.guest_mcp.is_some());
             let (status, _) = watch::channel(RunnerLiveness::Alive);
             let (event_sender, events) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+            if let Some(control) = control {
+                control
+                    .send((event_sender.clone(), status.clone()))
+                    .await
+                    .expect("doorbell control");
+            }
             let guest = DoorbellGuest {
                 run_id: context.run_id,
                 fence: context.lease_fence,
@@ -747,7 +759,7 @@ struct AdmissionProbeRunner {
 }
 
 struct RecordingLaneRunner {
-    dispatches: Arc<Mutex<Vec<bool>>>,
+    dispatches: Arc<Mutex<Vec<(bool, Option<AccountId>, Option<AccountId>)>>>,
 }
 
 struct AccountSwitchRunner {
@@ -1126,12 +1138,14 @@ impl AgentRunner for RecordingLaneRunner {
         let dispatches = Arc::clone(&self.dispatches);
         Box::pin(async move {
             let is_api_lane = matches!(context.lane_launch, Some(LaneLaunch::ApiKey { .. }));
+            let leased_account =
+                context.account_lease.as_ref().map(|lease| lease.account_id.clone());
             dispatches
                 .lock()
                 .map_err(|_| Error::AgentTooling {
                     reason: AgentToolingRejection::ProtocolRejected,
                 })?
-                .push(is_api_lane);
+                .push((is_api_lane, leased_account, context.egress_account_id));
             Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
         })
     }
@@ -2046,6 +2060,78 @@ async fn inbox_only_launch_registers_a_host_grant_without_optional_servers() {
 }
 
 #[tokio::test]
+async fn microvm_settlement_waits_for_denial_output_ingestion() {
+    let fixture = microvm_fixture().await;
+    let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let services = fixture
+        .services
+        .with_mcp_host(Arc::new(RecordingMcpHost::default()))
+        .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
+        .with_runner_for_test(Arc::new(DoorbellRunner {
+            revisions,
+            first_send_failure: None,
+            control: Some(control),
+        }))
+        .with_history_root(fixture._scratch.path().to_path_buf())
+        .with_output_before_finish_for_test(Arc::clone(&gate));
+    let mut request = request(&fixture.path);
+    request.kind = RunKind::Reviewer;
+    request.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(request).await.expect("running guest");
+    assert_eq!(running.state, RunState::Running);
+    let (sender, status) = tokio::time::timeout(TEST_OPERATION_DEADLINE, controls.recv())
+        .await
+        .expect("control deadline")
+        .expect("guest control");
+    let host = EgressHost::try_from(EGRESS_TEST_HOST.to_owned()).expect("host");
+    sender
+        .send(SessionEvent::EgressDenied {
+            sequence: EGRESS_DENIAL_SEQUENCE,
+            host,
+            reason: EgressDenyReason::HostNotAllowed,
+        })
+        .await
+        .expect("denial event");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: EGRESS_EXIT_SEQUENCE,
+            outcome: GuestExit::Code { code: i32::from(SUCCESS_EXIT_CODE) },
+        })
+        .await
+        .expect("exit event");
+    status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+        code: i32::from(SUCCESS_EXIT_CODE),
+    })));
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, gate.reached.notified())
+        .await
+        .expect("output ingestion deadline");
+    tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+    assert_eq!(services.get(running.run_id).await.expect("held run").state, RunState::Running);
+    let detail = fixture
+        .store
+        .get_agent_run_detail(running.run_id, None, None, PAGE_LIMIT)
+        .await
+        .expect("held history");
+    assert!(!detail.steps.is_empty());
+    assert!(!detail.egress_denials.is_empty());
+    assert_eq!(
+        detail
+            .steps
+            .iter()
+            .filter(|step| step.kind == shared_types::agent_runtime::RunStepKind::EgressDenied)
+            .count(),
+        1
+    );
+    assert_eq!(detail.egress_denials.len(), 1);
+    assert_eq!(detail.egress_denials[0].count, 1);
+    gate.release.notify_one();
+    let completed = wait_for_state(&services, running.run_id, RunState::Completed).await;
+    assert_eq!(completed.state, RunState::Completed);
+}
+
+#[tokio::test]
 async fn running_guest_gets_doorbell_from_separate_bus_service_and_can_page_durable_inbox() {
     let mut launch = process_config(PROCESS_ARGUMENT);
     launch
@@ -2060,11 +2146,9 @@ async fn running_guest_gets_doorbell_from_separate_bus_service_and_can_page_dura
     let bus = BusService::new(fixture.store.bus().expect("bus store"));
     let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
-    let services = fixture
-        .services
-        .with_mcp_host(host)
-        .with_bus(bus.clone())
-        .with_runner_for_test(Arc::new(DoorbellRunner { revisions, first_send_failure: None }));
+    let services = fixture.services.with_mcp_host(host).with_bus(bus.clone()).with_runner_for_test(
+        Arc::new(DoorbellRunner { revisions, first_send_failure: None, control: None }),
+    );
     let mut reviewer = request(&fixture.path);
     reviewer.kind = RunKind::Reviewer;
     reviewer.required_isolation = IsolationClass::MicroVm;
@@ -2171,7 +2255,11 @@ async fn mailbox_mode_write_during_guest_startup_rings_durable_doorbell() {
         .with_mcp_host(host)
         .with_bus(bus.clone())
         .with_before_inbox_observe_for_test(Arc::clone(&gate))
-        .with_runner_for_test(Arc::new(DoorbellRunner { revisions, first_send_failure: None }));
+        .with_runner_for_test(Arc::new(DoorbellRunner {
+            revisions,
+            first_send_failure: None,
+            control: None,
+        }));
     let mut reviewer = request(&fixture.path);
     reviewer.kind = RunKind::Reviewer;
     reviewer.required_isolation = IsolationClass::MicroVm;
@@ -3401,11 +3489,9 @@ async fn queued_guest_mail_reaches_guest(first_send_failure: Option<Arc<AtomicUs
     let bus = BusService::new(fixture.store.bus().expect("bus store"));
     let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
-    let services = fixture
-        .services
-        .with_mcp_host(host)
-        .with_bus(bus.clone())
-        .with_runner_for_test(Arc::new(DoorbellRunner { revisions, first_send_failure }));
+    let services = fixture.services.with_mcp_host(host).with_bus(bus.clone()).with_runner_for_test(
+        Arc::new(DoorbellRunner { revisions, first_send_failure, control: None }),
+    );
     let mut reviewer = request(&fixture.path);
     reviewer.kind = RunKind::Reviewer;
     reviewer.required_isolation = IsolationClass::MicroVm;
@@ -3955,7 +4041,7 @@ async fn model_account_lease_releases_on_pause_resume_and_cancel() {
 }
 
 #[tokio::test]
-async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
+async fn run_services_binds_egress_to_credential_id_not_pool_account_id() {
     let mut launch = process_config(PROCESS_ARGUMENT);
     launch
         .insert_guest(
@@ -3982,7 +4068,7 @@ async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
         AccountPool::new(
             &registry,
             vec![ModelAccount {
-                id: account_id.clone(),
+                id: AccountId::try_from(FALLBACK_ACCOUNT_ID.to_owned()).expect("pool account ID"),
                 credential_id: account_id,
                 tool: AccountToolKind::Codex,
                 enabled: true,
@@ -4024,7 +4110,9 @@ async fn run_services_dispatches_an_api_lane_with_its_leased_account() {
     let dispatches = dispatches.lock().expect("recorded lane dispatches");
     assert!(!dispatches.is_empty());
     assert_eq!(dispatches.len(), EXPECTED_LANE_DISPATCHES);
-    assert!(dispatches[0]);
+    assert!(dispatches[0].0);
+    assert_eq!(dispatches[0].1.as_ref().expect("leased account").as_str(), FALLBACK_ACCOUNT_ID);
+    assert_eq!(dispatches[0].2.as_ref().expect("egress credential").as_str(), MODEL_ACCOUNT_ID);
     assert_account_available(&pool);
 }
 

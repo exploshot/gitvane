@@ -1,28 +1,45 @@
-use agents::microvm::session::SessionGateway;
+use agents::microvm::session::{
+    GatewayEgressMethod, GatewayEgressRequest, GatewayEgressVerdict, SessionGateway,
+};
 use gitvane_core::agent_run_egress::ProviderSessionGateway;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+};
+use shared_types::microvm::EgressDenyReason;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
 use std::sync::Arc;
+use store::AccountRegistryMutation;
 
 const SESSION_ONE: &str = "11111111111111111111111111111111";
 const SESSION_TWO: &str = "22222222222222222222222222222222";
 const NONCE_BYTES: usize = 32;
 const EGRESS_REVISION: u64 = 1;
 const SESSION_THREE: &str = "33333333333333333333333333333333";
+const ACCOUNT_ID: &str = "11111111-1111-1111-1111-111111111111";
+const OTHER_ACCOUNT_ID: &str = "22222222-2222-2222-2222-222222222222";
+const MODEL_URL: &str = "https://api.anthropic.com/v1/messages";
+const TEST_HANDLE: &str = "keychain:egress-test";
 const API_ORIGIN: &str = "https://api.github.com:443";
 const WEB_ORIGIN: &str = "https://github.com:443";
-const ACCOUNT_ID: &str = "101";
+const PROVIDER_ACCOUNT_ID: &str = "101";
 const PROXY_ORIGIN: &str = "https://proxy.example.test:443";
+const LOCAL_GITLAB_API_ORIGIN: &str = "https://localhost:443/api/v4";
+const LOCAL_GITLAB_WEB_ORIGIN: &str = "https://localhost:443";
+const LOCAL_GITLAB_REQUEST_URL: &str = "https://localhost/api/v4/projects";
+const INVALID_PROFILE_VERSION: u8 = u8::MAX;
+const INVALID_PROFILE_UPDATE: &str =
+    "UPDATE durable_provider_profiles SET payload = ?1 WHERE record_key = ?2";
 
 fn profile(proxy: Option<&str>) -> ProviderProfile {
     ProviderProfile {
         account: ProviderAccount {
-            connection_id: format!("github|{API_ORIGIN}|{ACCOUNT_ID}"),
+            connection_id: format!("github|{API_ORIGIN}|{PROVIDER_ACCOUNT_ID}"),
             kind: ProviderKind::GitHub,
             deployment: ProviderDeployment::Cloud,
-            account_id: ACCOUNT_ID.to_owned(),
+            account_id: PROVIDER_ACCOUNT_ID.to_owned(),
             login: "reviewer".to_owned(),
             api_origin: API_ORIGIN.to_owned(),
             web_origin: WEB_ORIGIN.to_owned(),
@@ -35,6 +52,30 @@ fn profile(proxy: Option<&str>) -> ProviderProfile {
     }
 }
 
+fn local_gitlab_profile() -> ProviderProfile {
+    let mut connected = profile(None);
+    connected.account.connection_id =
+        format!("gitlab|{LOCAL_GITLAB_API_ORIGIN}|{PROVIDER_ACCOUNT_ID}");
+    connected.account.kind = ProviderKind::GitLab;
+    connected.account.deployment = ProviderDeployment::SelfHosted;
+    connected.account.api_origin = LOCAL_GITLAB_API_ORIGIN.to_owned();
+    connected.account.web_origin = LOCAL_GITLAB_WEB_ORIGIN.to_owned();
+    connected
+}
+
+fn account(id: &str) -> AccountProfile {
+    AccountProfile {
+        id: AccountId::try_from(id.to_owned()).expect("account id"),
+        tool: AccountToolKind::ClaudeCode,
+        label: id.to_owned(),
+        credential: AccountCredentialReference::ApiKey { handle: TEST_HANDLE.to_owned() },
+        enabled: true,
+        concurrency_cap: 1,
+        created_at_unix_seconds: 1,
+        updated_at_unix_seconds: 1,
+    }
+}
+
 #[test]
 fn configured_gateway_loads_profiles_for_each_run_launch() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -42,19 +83,127 @@ fn configured_gateway_loads_profiles_for_each_run_launch() {
     let gateway = ProviderSessionGateway::configured(Arc::clone(&store));
     let nonce = [7_u8; NONCE_BYTES];
     let first = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("first session");
-    gateway.issue(&first, &nonce, EGRESS_REVISION).expect("empty profile launch");
+    gateway.issue(&first, &nonce, EGRESS_REVISION, None).expect("empty profile launch");
     store::put_provider_profile(&store, &profile(None)).expect("connected profile");
     let loaded = store::list_provider_profiles(&store).expect("listed profiles");
     assert_eq!(loaded.profiles.len(), 1);
     let second = MicroVmSessionId::try_from(SESSION_TWO.to_owned()).expect("second session");
-    gateway.issue(&second, &nonce, EGRESS_REVISION).expect("connected profile launch");
+    gateway.issue(&second, &nonce, EGRESS_REVISION, None).expect("connected profile launch");
     store::put_provider_profile(&store, &profile(Some(PROXY_ORIGIN)))
         .expect("unsupported profile update");
     let third = MicroVmSessionId::try_from(SESSION_THREE.to_owned()).expect("third session");
     assert!(matches!(
-        gateway.issue(&third, &nonce, EGRESS_REVISION),
+        gateway.issue(&third, &nonce, EGRESS_REVISION, None),
         Err(Error::MicroVmRefused { stage: MicroVmStage::Egress, .. })
     ));
+}
+
+#[tokio::test]
+async fn configured_gateway_applies_connected_gitlab_host_policy() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    store::put_provider_profile(&store, &local_gitlab_profile()).expect("connected profile");
+    let gateway = ProviderSessionGateway::configured(store);
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    let nonce = [7_u8; NONCE_BYTES];
+    let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("launch");
+    let outcome = gateway
+        .request(
+            session,
+            nonce,
+            EGRESS_REVISION,
+            GatewayEgressRequest {
+                capability,
+                url: LOCAL_GITLAB_REQUEST_URL.to_owned(),
+                method: GatewayEgressMethod::Get,
+                account_id: PROVIDER_ACCOUNT_ID.to_owned(),
+                body: Vec::new(),
+                headers: Vec::new(),
+            },
+        )
+        .await
+        .expect("egress outcome");
+    assert_eq!(outcome.decisions.len(), 1);
+    assert!(matches!(
+        &outcome.decisions[0].verdict,
+        GatewayEgressVerdict::Denied(EgressDenyReason::AddressForbidden)
+    ));
+    assert!(outcome.response.is_err());
+}
+
+#[test]
+fn configured_gateway_refuses_unavailable_profile_metadata() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    let connected = profile(None);
+    store::put_provider_profile(&store, &connected).expect("connected profile");
+    let sql = rusqlite::Connection::open(store::sql_database_path(root.path()))
+        .expect("profile database");
+    let updated = sql
+        .execute(
+            INVALID_PROFILE_UPDATE,
+            rusqlite::params![vec![INVALID_PROFILE_VERSION], connected.account.connection_id],
+        )
+        .expect("corrupt profile metadata");
+    assert_eq!(updated, 1);
+    let loaded = store::list_provider_profiles(&store).expect("loaded profiles");
+    assert_eq!(loaded.unavailable.len(), updated);
+    let gateway = ProviderSessionGateway::configured(store);
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    assert!(matches!(
+        gateway.issue(&session, &[7_u8; NONCE_BYTES], EGRESS_REVISION, None),
+        Err(Error::MicroVmRefused { stage: MicroVmStage::Egress, .. })
+    ));
+}
+
+#[tokio::test]
+async fn configured_gateway_denies_global_account_without_session_selection() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
+    store
+        .mutate_configured_account_registry(
+            revision,
+            AccountRegistryMutation::Add(account(ACCOUNT_ID)),
+        )
+        .expect("registered account");
+    let gateway = ProviderSessionGateway::configured(Arc::clone(&store));
+    let nonce = [7_u8; NONCE_BYTES];
+    let first = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("first session");
+    let capability = gateway.issue(&first, &nonce, EGRESS_REVISION, None).expect("guest session");
+    let outcome = gateway
+        .request(
+            first,
+            nonce,
+            EGRESS_REVISION,
+            GatewayEgressRequest {
+                capability,
+                url: MODEL_URL.to_owned(),
+                method: GatewayEgressMethod::Post,
+                account_id: ACCOUNT_ID.to_owned(),
+                body: b"{}".to_vec(),
+                headers: Vec::new(),
+            },
+        )
+        .await
+        .expect("egress outcome");
+    assert!(outcome.decisions.len() >= 1);
+    assert!(matches!(
+        &outcome.decisions[0].verdict,
+        GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed)
+    ));
+    assert!(outcome.response.is_err());
+    let other = AccountId::try_from(OTHER_ACCOUNT_ID.to_owned()).expect("other account");
+    let second = MicroVmSessionId::try_from(SESSION_TWO.to_owned()).expect("second session");
+    assert!(matches!(
+        gateway.issue(&second, &nonce, EGRESS_REVISION, Some(&other)),
+        Err(Error::MicroVmRefused { stage: MicroVmStage::Egress, .. })
+    ));
+    let selected = AccountId::try_from(ACCOUNT_ID.to_owned()).expect("selected account");
+    let third = MicroVmSessionId::try_from(SESSION_THREE.to_owned()).expect("third session");
+    gateway
+        .issue(&third, &nonce, EGRESS_REVISION, Some(&selected))
+        .expect("selected account session");
 }
 
 #[test]
@@ -64,11 +213,11 @@ fn gateway_capability_is_session_nonce_revision_bound_and_revoked() {
     let unknown = MicroVmSessionId::try_from(SESSION_TWO.to_owned()).expect("unknown");
     let nonce = [7_u8; NONCE_BYTES];
     let wrong_nonce = [8_u8; NONCE_BYTES];
-    let capability = gateway.issue(&session, &nonce, EGRESS_REVISION).expect("issue");
+    let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
     gateway.open(&session, &nonce, EGRESS_REVISION, &capability).expect("open");
     let attempts = [
-        gateway.issue(&session, &nonce, EGRESS_REVISION),
-        gateway.issue(&unknown, &[], EGRESS_REVISION),
+        gateway.issue(&session, &nonce, EGRESS_REVISION, None),
+        gateway.issue(&unknown, &[], EGRESS_REVISION, None),
         gateway.open(&unknown, &nonce, EGRESS_REVISION, &capability).map(|_| Vec::new()),
         gateway.open(&session, &wrong_nonce, EGRESS_REVISION, &capability).map(|_| Vec::new()),
         gateway.open(&session, &nonce, EGRESS_REVISION + 1, &capability).map(|_| Vec::new()),
@@ -91,7 +240,7 @@ fn gateway_capability_is_session_nonce_revision_bound_and_revoked() {
         Err(Error::MicroVmRefused { .. })
     ));
     assert!(matches!(
-        gateway.issue(&session, &nonce, EGRESS_REVISION),
+        gateway.issue(&session, &nonce, EGRESS_REVISION, None),
         Err(Error::MicroVmRefused { .. })
     ));
 }

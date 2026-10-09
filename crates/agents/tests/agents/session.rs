@@ -10,7 +10,7 @@ use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, mpsc};
 
 use agents::guest_mcp::{
     GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
@@ -24,9 +24,9 @@ use agents::microvm::protocol::{
     MountIdentity, PROTOCOL_VERSION, StdioChannel,
 };
 use agents::microvm::session::{
-    GatewayEgressDecision, GatewayEgressOutcome, GatewayEgressRequest, GatewayEgressResponse,
-    GatewayEgressVerdict, GatewayFuture, GuestTransport, MicroVmRunner, MicroVmSession,
-    MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits, SelectedCliProfile,
+    GatewayEgressBody, GatewayEgressDecision, GatewayEgressOutcome, GatewayEgressRequest,
+    GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture, GuestTransport, MicroVmRunner,
+    MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits, SelectedCliProfile,
     SessionArtifacts, SessionBackend, SessionCapacity, SessionClock, SessionFuture, SessionGateway,
     SessionRecords, SessionServices, SessionSpec, forward_worker_events,
     validate_preview_snapshot_mount, validate_worker_mount,
@@ -171,6 +171,11 @@ const TEST_ERROR: &str = "guest stderr";
 const TEST_DROPPED: u64 = 7;
 const TEST_EXIT_CODE: i32 = 12;
 const TEST_EGRESS_HOST: &str = "blocked.example";
+const LARGE_EGRESS_BYTES: usize = shared_types::microvm::MAX_SESSION_EVENT_BYTES * 2 + 17;
+const LARGE_EGRESS_URL: &str = "https://allowed.example.test/large";
+const TEST_EGRESS_MAILBOX_CREDITS: u32 = 64;
+const SLOW_EGRESS_CHUNK_INTERVAL: Duration = Duration::from_secs(100);
+const SLOW_EGRESS_RUNTIME: Duration = Duration::from_secs(5 * 60);
 const TEST_INVALID_OUTPUT: &[u8] = b"guest \xff";
 const TEST_LOSSY_OUTPUT: &str = "guest \u{fffd}";
 const MOUNT_LINK: &str = "outside-link";
@@ -1976,6 +1981,7 @@ impl SessionRecords for FakeRecords {
 
 struct FakeGateway {
     log: Log,
+    request_failure: bool,
 }
 
 struct PendingGateway {
@@ -1983,7 +1989,13 @@ struct PendingGateway {
 }
 
 impl SessionGateway for PendingGateway {
-    fn issue(&self, _session: &MicroVmSessionId, _nonce: &[u8], _revision: u64) -> Result<Vec<u8>> {
+    fn issue(
+        &self,
+        _session: &MicroVmSessionId,
+        _nonce: &[u8],
+        _revision: u64,
+        _account_id: Option<&shared_types::account_registry::AccountId>,
+    ) -> Result<Vec<u8>> {
         Ok(b"pending capability".to_vec())
     }
 
@@ -2007,7 +2019,13 @@ impl SessionGateway for PendingGateway {
 }
 
 impl SessionGateway for FakeGateway {
-    fn issue(&self, _session: &MicroVmSessionId, _nonce: &[u8], _revision: u64) -> Result<Vec<u8>> {
+    fn issue(
+        &self,
+        _session: &MicroVmSessionId,
+        _nonce: &[u8],
+        _revision: u64,
+        _account_id: Option<&shared_types::account_registry::AccountId>,
+    ) -> Result<Vec<u8>> {
         self.log.lock().expect("log").push("issue");
         Ok(b"fake capability".to_vec())
     }
@@ -2019,13 +2037,20 @@ impl SessionGateway for FakeGateway {
 
     fn request(
         &self,
-        _session: MicroVmSessionId,
+        session: MicroVmSessionId,
         _nonce: [u8; HOST_NONCE_BYTES],
         _revision: u64,
         request: GatewayEgressRequest,
     ) -> GatewayFuture<'_> {
         Box::pin(async move {
-            let allowed = request.url == "https://allowed.example.test/";
+            if self.request_failure {
+                return Err(Error::MicroVmFailed {
+                    stage: MicroVmStage::Egress,
+                    session_id: session,
+                });
+            }
+            let allowed =
+                request.url == "https://allowed.example.test/" || request.url == LARGE_EGRESS_URL;
             let host = if allowed { "allowed.example.test" } else { "denied.example.test" };
             let verdict = if allowed {
                 GatewayEgressVerdict::Allowed
@@ -2033,7 +2058,14 @@ impl SessionGateway for FakeGateway {
                 GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed)
             };
             let response = if allowed {
-                Ok(GatewayEgressResponse { status: 200, body: b"ok".to_vec() })
+                Ok(GatewayEgressResponse {
+                    status: 200,
+                    body: GatewayEgressBody::Complete(if request.url == LARGE_EGRESS_URL {
+                        vec![b'X'; LARGE_EGRESS_BYTES]
+                    } else {
+                        b"ok".to_vec()
+                    }),
+                })
             } else {
                 Err(Error::MicroVmRefused {
                     stage: MicroVmStage::Egress,
@@ -2051,14 +2083,99 @@ impl SessionGateway for FakeGateway {
     }
 }
 
+struct SlowCompleteGateway {
+    inner: FakeGateway,
+    started: Arc<Notify>,
+}
+
+impl SessionGateway for SlowCompleteGateway {
+    fn issue(
+        &self,
+        session: &MicroVmSessionId,
+        nonce: &[u8],
+        revision: u64,
+        account_id: Option<&shared_types::account_registry::AccountId>,
+    ) -> Result<Vec<u8>> {
+        self.inner.issue(session, nonce, revision, account_id)
+    }
+
+    fn revoke(&self, session: &MicroVmSessionId) -> Result<()> {
+        self.inner.revoke(session)
+    }
+
+    fn request(
+        &self,
+        session: MicroVmSessionId,
+        nonce: [u8; HOST_NONCE_BYTES],
+        revision: u64,
+        request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        Box::pin(async move {
+            self.started.notify_one();
+            tokio::time::sleep(SLOW_EGRESS_CHUNK_INTERVAL).await;
+            tokio::time::sleep(SLOW_EGRESS_CHUNK_INTERVAL).await;
+            self.inner.request(session, nonce, revision, request).await
+        })
+    }
+}
+
+struct StreamingGateway {
+    streams: Mutex<VecDeque<mpsc::Receiver<Result<Option<Vec<u8>>>>>>,
+}
+
+impl SessionGateway for StreamingGateway {
+    fn issue(
+        &self,
+        _session: &MicroVmSessionId,
+        _nonce: &[u8],
+        _revision: u64,
+        _account_id: Option<&shared_types::account_registry::AccountId>,
+    ) -> Result<Vec<u8>> {
+        Ok(b"stream capability".to_vec())
+    }
+
+    fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
+        Ok(())
+    }
+
+    fn request(
+        &self,
+        _session: MicroVmSessionId,
+        _nonce: [u8; HOST_NONCE_BYTES],
+        _revision: u64,
+        request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        Box::pin(async move {
+            let body = if request.url == "https://allowed.example.test/" {
+                GatewayEgressBody::Complete(b"ok".to_vec())
+            } else {
+                let stream =
+                    self.streams.lock().expect("stream lock").pop_front().expect("stream receiver");
+                GatewayEgressBody::Streaming(stream)
+            };
+            Ok(GatewayEgressOutcome {
+                decisions: vec![GatewayEgressDecision {
+                    host: EgressHost::try_from("allowed.example.test".to_owned())?,
+                    verdict: GatewayEgressVerdict::Allowed,
+                }],
+                response: Ok(GatewayEgressResponse { status: 200, body }),
+            })
+        })
+    }
+}
+
 struct FakeTransport {
     log: Log,
     failure: Option<Failure>,
     stream_frames: usize,
     empty_frame_channels: Vec<GuestChannel>,
     egress_payloads: Vec<Vec<u8>>,
+    trailing_frames: Vec<(GuestChannel, Vec<u8>)>,
+    egress_replies: Arc<Mutex<Vec<(u64, Vec<u8>)>>>,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     frames_drained: Arc<Notify>,
+    frames_available: Arc<Notify>,
+    guest_nonce: Arc<Mutex<Option<[u8; HOST_NONCE_BYTES]>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     mounted_root: Arc<Mutex<Option<MountIdentity>>>,
     exchange_active: Arc<AtomicBool>,
@@ -2084,6 +2201,7 @@ impl GuestTransport for FakeTransport {
         _mount_identity: &MountIdentity,
     ) -> Result<GuestHandshake> {
         self.log.lock().expect("log").push("handshake");
+        *self.guest_nonce.lock().expect("guest nonce") = Some(*nonce);
         let mut accepted = GuestHandshake {
             version: PROTOCOL_VERSION,
             session_id: description.session_id.clone(),
@@ -2139,10 +2257,28 @@ impl GuestTransport for FakeTransport {
             .expect("egress frame");
             self.frames.lock().expect("frames").push_back(frame);
         }
+        for (index, (channel, payload)) in self.trailing_frames.iter().enumerate() {
+            let frame = GuestFrame::new(
+                *channel,
+                description.session_id.clone(),
+                *nonce,
+                (self.empty_frame_channels.len() + self.egress_payloads.len() + index + 1) as u64,
+                payload.clone(),
+                agents::microvm::protocol::FrameLimits::default(),
+            )
+            .expect("trailing frame");
+            self.frames.lock().expect("frames").push_back(frame);
+        }
         Ok(accepted)
     }
 
     fn send(&self, frame: GuestFrame) -> Result<()> {
+        if frame.channel() == GuestChannel::Egress {
+            self.egress_replies
+                .lock()
+                .expect("egress replies")
+                .push((frame.sequence(), frame.payload().to_vec()));
+        }
         if frame.channel() == GuestChannel::Stdio(StdioChannel::Stdin) {
             self.log.lock().expect("log").push("stdin");
         }
@@ -2269,13 +2405,16 @@ impl GuestTransport for FakeTransport {
 
     fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>> {
         Box::pin(async move {
-            tokio::task::yield_now().await;
-            let frame = self.frames.lock().expect("frames").pop_front();
-            match frame {
-                Some(frame) => Ok(frame),
-                None => {
-                    self.frames_drained.notify_one();
-                    std::future::pending().await
+            loop {
+                let available = self.frames_available.notified();
+                tokio::task::yield_now().await;
+                let frame = self.frames.lock().expect("frames").pop_front();
+                match frame {
+                    Some(frame) => return Ok(frame),
+                    None => {
+                        self.frames_drained.notify_one();
+                        available.await;
+                    }
                 }
             }
         })
@@ -2403,10 +2542,14 @@ struct Fixture {
     log: Log,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
+    egress_replies: Arc<Mutex<Vec<(u64, Vec<u8>)>>>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
     blocked_guest_read: Arc<AtomicBool>,
     frames_drained: Arc<Notify>,
+    frames: Arc<Mutex<VecDeque<GuestFrame>>>,
+    frames_available: Arc<Notify>,
+    guest_nonce: Arc<Mutex<Option<[u8; HOST_NONCE_BYTES]>>>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     resume_record: Arc<Notify>,
     stop_fails: Arc<AtomicBool>,
@@ -2466,6 +2609,44 @@ impl Fixture {
         empty_frame_channels: Vec<GuestChannel>,
         egress_payloads: Vec<Vec<u8>>,
     ) -> Self {
+        Self::new_with_egress_payloads_and_frames(
+            failure,
+            stream_frames,
+            output_bytes,
+            empty_frame_channels,
+            egress_payloads,
+            Vec::new(),
+        )
+    }
+
+    fn new_with_egress_payloads_and_frames(
+        failure: Option<Failure>,
+        stream_frames: usize,
+        output_bytes: u64,
+        empty_frame_channels: Vec<GuestChannel>,
+        egress_payloads: Vec<Vec<u8>>,
+        trailing_frames: Vec<(GuestChannel, Vec<u8>)>,
+    ) -> Self {
+        Self::new_with_egress_payloads_and_frames_and_runtime(
+            failure,
+            stream_frames,
+            output_bytes,
+            empty_frame_channels,
+            egress_payloads,
+            trailing_frames,
+            RUNTIME,
+        )
+    }
+
+    fn new_with_egress_payloads_and_frames_and_runtime(
+        failure: Option<Failure>,
+        stream_frames: usize,
+        output_bytes: u64,
+        empty_frame_channels: Vec<GuestChannel>,
+        egress_payloads: Vec<Vec<u8>>,
+        trailing_frames: Vec<(GuestChannel, Vec<u8>)>,
+        runtime: Duration,
+    ) -> Self {
         let root = tempfile::tempdir().expect("temporary root");
         let path = root.path().canonicalize().expect("canonical temp root");
         let checkout = path.join("checkout");
@@ -2502,7 +2683,7 @@ impl Fixture {
             path.join("runtime"),
         )
         .expect("artifacts");
-        let limits = ResourceLimits::new(VCPUS, MEMORY_BYTES, SCRATCH_BYTES, output_bytes, RUNTIME)
+        let limits = ResourceLimits::new(VCPUS, MEMORY_BYTES, SCRATCH_BYTES, output_bytes, runtime)
             .expect("limits");
         let description = SessionDescription::new(
             AgentRunId::from_bytes(RUN_BYTES),
@@ -2524,11 +2705,14 @@ impl Fixture {
         let log = Arc::new(Mutex::new(Vec::new()));
         let records = Arc::new(Mutex::new(Vec::new()));
         let profile_frames = Arc::new(Mutex::new(Vec::new()));
+        let egress_replies = Arc::new(Mutex::new(Vec::new()));
         let doorbell_requests = Arc::new(Mutex::new(Vec::new()));
         let doorbell_reply = Arc::new(Mutex::new(DOORBELL_REPLY.to_vec()));
         let blocked_guest_read = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(Mutex::new(VecDeque::new()));
         let frames_drained = Arc::new(Notify::new());
+        let frames_available = Arc::new(Notify::new());
+        let guest_nonce = Arc::new(Mutex::new(None));
         let launch_gate = Arc::new((Mutex::new(false), Condvar::new()));
         let resume_record = Arc::new(Notify::new());
         let stop_fails = Arc::new(AtomicBool::new(false));
@@ -2560,15 +2744,19 @@ impl Fixture {
             resume_record: Arc::clone(&resume_record),
         });
         let gateway_service: Arc<dyn SessionGateway> =
-            Arc::new(FakeGateway { log: Arc::clone(&log) });
+            Arc::new(FakeGateway { log: Arc::clone(&log), request_failure: false });
         let transport_service: Arc<dyn GuestTransport> = Arc::new(FakeTransport {
             log: Arc::clone(&log),
             failure,
             stream_frames,
             empty_frame_channels,
             egress_payloads,
-            frames,
+            trailing_frames,
+            egress_replies: Arc::clone(&egress_replies),
+            frames: Arc::clone(&frames),
             frames_drained: Arc::clone(&frames_drained),
+            frames_available: Arc::clone(&frames_available),
+            guest_nonce: Arc::clone(&guest_nonce),
             profile_frames: Arc::clone(&profile_frames),
             mounted_root,
             exchange_active: Arc::clone(&exchange_active),
@@ -2587,10 +2775,14 @@ impl Fixture {
             log,
             records,
             profile_frames,
+            egress_replies,
             doorbell_requests,
             doorbell_reply,
             blocked_guest_read,
             frames_drained,
+            frames,
+            frames_available,
+            guest_nonce,
             launch_gate,
             resume_record,
             stop_fails,
@@ -3491,6 +3683,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             account_id: selected_account.clone(),
             generation: 1,
         }),
+        egress_account_id: Some(selected_account.clone()),
         worktree: fixture.worktree.clone(),
         required_isolation: IsolationClass::MicroVm,
         lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
@@ -3606,6 +3799,7 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
     let exit_notify = Arc::clone(&fixture.exit_notify);
     let context = RunContext {
         account_lease: None,
+        egress_account_id: None,
         run_id,
         attempt: RunAttempt::new(1),
         worktree: fixture.worktree.clone(),
@@ -4089,8 +4283,13 @@ async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
         "body": [],
     }))
     .expect("request");
-    let fixture =
-        Fixture::new_with_egress_payloads(None, 0, OUTPUT_BYTES, Vec::new(), vec![payload]);
+    let fixture = Fixture::new_with_egress_payloads(
+        None,
+        0,
+        OUTPUT_BYTES,
+        Vec::new(),
+        vec![egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS)],
+    );
     let started = Arc::new(Notify::new());
     let services = SessionServices::new(
         Arc::clone(&fixture.backend_service),
@@ -4114,8 +4313,105 @@ async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
 }
 
 #[tokio::test]
+async fn long_non_sse_gateway_response_completes_without_stopping_session() {
+    const EVENT_WAIT: Duration = Duration::from_secs(2);
+    const REQUEST_ID: u64 = 1;
+    const REPLY_FRAMES: usize = 1;
+    const OK_STATUS: u16 = 200;
+    const STATUS_BYTES: usize = std::mem::size_of::<u16>();
+    const RESPONSE_HEADER_BYTES: usize = STATUS_BYTES + std::mem::size_of::<u32>();
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"fake capability",
+        "account_id": "101",
+        "url": "https://allowed.example.test/",
+        "method": "GET",
+        "body": [],
+    }))
+    .expect("request");
+    let mut fixture = Fixture::new_with_egress_payloads_and_frames_and_runtime(
+        None,
+        0,
+        OUTPUT_BYTES,
+        Vec::new(),
+        vec![egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS)],
+        Vec::new(),
+        SLOW_EGRESS_RUNTIME,
+    );
+    let started = Arc::new(Notify::new());
+    fixture.gateway_service = Arc::new(SlowCompleteGateway {
+        inner: FakeGateway { log: Arc::clone(&fixture.log), request_failure: false },
+        started: Arc::clone(&started),
+    });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    tokio::time::timeout(EVENT_WAIT, started.notified()).await.expect("egress started");
+    tokio::time::pause();
+    tokio::time::advance(SLOW_EGRESS_CHUNK_INTERVAL).await;
+    tokio::task::yield_now().await;
+    tokio::time::advance(SLOW_EGRESS_CHUNK_INTERVAL).await;
+    let event = tokio::time::timeout(EVENT_WAIT, events.recv())
+        .await
+        .expect("egress event deadline")
+        .expect("egress event");
+    assert!(matches!(event, SessionEvent::EgressAllowed { .. }));
+    let frames = wait_for_egress_frames(&replies, REQUEST_ID, REPLY_FRAMES).await;
+    assert_eq!(frames.len(), REPLY_FRAMES);
+    assert_eq!(&frames[0][..STATUS_BYTES], &OK_STATUS.to_be_bytes());
+    assert_eq!(&frames[0][RESPONSE_HEADER_BYTES..], b"ok");
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn unavailable_gateway_replies_without_stopping_session() {
+    const UNAVAILABLE_STATUS: u16 = 503;
+    const REQUEST_ID: u64 = 1;
+    const REPLY_FRAMES: usize = 1;
+    const STATUS_BYTES: usize = std::mem::size_of::<u16>();
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"fake capability",
+        "account_id": "101",
+        "url": "https://allowed.example.test/",
+        "method": "GET",
+        "body": [],
+    }))
+    .expect("request");
+    let mut fixture = Fixture::new_with_egress_payloads(
+        None,
+        0,
+        OUTPUT_BYTES,
+        Vec::new(),
+        vec![egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS)],
+    );
+    fixture.gateway_service =
+        Arc::new(FakeGateway { log: Arc::clone(&fixture.log), request_failure: true });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let frames = wait_for_egress_frames(&replies, REQUEST_ID, REPLY_FRAMES).await;
+    assert_eq!(frames.len(), REPLY_FRAMES);
+    assert_eq!(&frames[0][..STATUS_BYTES], &UNAVAILABLE_STATUS.to_be_bytes());
+    assert!(events.try_recv().is_err());
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
 async fn fake_vsock_egress_allow_and_deny_reach_run_stream() {
-    let payloads = ["https://allowed.example.test/", "https://denied.example.test/"]
+    let payloads: Vec<Vec<u8>> = ["https://allowed.example.test/", "https://denied.example.test/"]
         .into_iter()
         .map(|url| {
             serde_json::to_vec(&serde_json::json!({
@@ -4127,6 +4423,10 @@ async fn fake_vsock_egress_allow_and_deny_reach_run_stream() {
             }))
             .expect("request")
         })
+        .collect();
+    let payloads = payloads
+        .into_iter()
+        .map(|payload| egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS))
         .collect();
     let fixture = Fixture::new_with_egress_payloads(None, 0, OUTPUT_BYTES, Vec::new(), payloads);
     let (session, mut events) =
@@ -4148,6 +4448,576 @@ async fn fake_vsock_egress_allow_and_deny_reach_run_stream() {
         ..
     } if host.as_str() == "denied.example.test"));
     session.stop(STOP_GRACE).await.expect("stop");
+}
+
+fn egress_json_with_credit(json: Vec<u8>, credit: u32) -> Vec<u8> {
+    let mut payload = vec![0];
+    payload.extend_from_slice(&credit.to_be_bytes());
+    payload.extend_from_slice(&json);
+    payload
+}
+
+fn egress_request_with_credit(url: &str, capability: &[u8], credit: u32) -> Vec<u8> {
+    egress_json_with_credit(
+        serde_json::to_vec(&serde_json::json!({
+            "capability": capability,
+            "account_id": "101",
+            "url": url,
+            "method": "GET",
+            "body": [],
+        }))
+        .expect("request"),
+        credit,
+    )
+}
+
+fn queue_egress_frame(
+    session: &MicroVmSession,
+    nonce: &Arc<Mutex<Option<[u8; HOST_NONCE_BYTES]>>>,
+    frames: &Arc<Mutex<VecDeque<GuestFrame>>>,
+    available: &Arc<Notify>,
+    sequence: u64,
+    payload: Vec<u8>,
+) {
+    let nonce = nonce.lock().expect("guest nonce").expect("handshake nonce");
+    let frame = GuestFrame::new(
+        GuestChannel::Egress,
+        session.description().session_id.clone(),
+        nonce,
+        sequence,
+        payload,
+        agents::microvm::protocol::FrameLimits::default(),
+    )
+    .expect("guest egress frame");
+    frames.lock().expect("guest frames").push_back(frame);
+    available.notify_one();
+}
+
+async fn wait_for_egress_frames(
+    replies: &Arc<Mutex<Vec<(u64, Vec<u8>)>>>,
+    request_id: u64,
+    count: usize,
+) -> Vec<Vec<u8>> {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let frames: Vec<_> = replies
+                .lock()
+                .expect("egress replies")
+                .iter()
+                .filter(|(_, payload)| payload.starts_with(&request_id.to_be_bytes()))
+                .map(|(_, payload)| payload[std::mem::size_of::<u64>()..].to_vec())
+                .collect();
+            if frames.len() >= count {
+                break frames;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("egress reply deadline")
+}
+
+#[tokio::test]
+async fn host_egress_credit_preserves_slow_stream_and_fast_peer() {
+    const STREAM_REQUEST_ID: u64 = 1;
+    const FAST_REQUEST_ID: u64 = 2;
+    const FIRST_EVENT: &[u8] = b"data: first\n\n";
+    const SECOND_EVENT: &[u8] = b"data: second\n\n";
+    let mut fixture = Fixture::new(None);
+    let (sender, receiver) = mpsc::channel(4);
+    fixture.gateway_service =
+        Arc::new(StreamingGateway { streams: Mutex::new(vec![receiver].into()) });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        STREAM_REQUEST_ID,
+        egress_request_with_credit(LARGE_EGRESS_URL, b"stream capability", 1),
+    );
+    let header = wait_for_egress_frames(&replies, STREAM_REQUEST_ID, 1).await;
+    assert_eq!(header.len(), 1);
+    sender.send(Ok(Some(FIRST_EVENT.to_vec()))).await.expect("first event");
+    sender.send(Ok(Some(SECOND_EVENT.to_vec()))).await.expect("second event");
+    sender.send(Ok(None)).await.expect("completion");
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        FAST_REQUEST_ID,
+        egress_request_with_credit("https://allowed.example.test/", b"stream capability", 1),
+    );
+    let fast = wait_for_egress_frames(&replies, FAST_REQUEST_ID, 1).await;
+    assert_eq!(fast.len(), 1);
+    assert_eq!(fast[0], [&200_u16.to_be_bytes()[..], &2_u32.to_be_bytes()[..], b"ok"].concat());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(wait_for_egress_frames(&replies, STREAM_REQUEST_ID, 1).await.len(), 1);
+    for (sequence, expected_count) in [(3, 2), (4, 3), (5, 4)] {
+        let mut credit = vec![1];
+        credit.extend_from_slice(&STREAM_REQUEST_ID.to_be_bytes());
+        credit.extend_from_slice(&1_u32.to_be_bytes());
+        queue_egress_frame(&session, &nonce, &frames, &available, sequence, credit);
+        let observed = wait_for_egress_frames(&replies, STREAM_REQUEST_ID, expected_count).await;
+        assert_eq!(observed.len(), expected_count);
+    }
+    let observed = wait_for_egress_frames(&replies, STREAM_REQUEST_ID, 4).await;
+    assert_eq!(&observed[0], &[&200_u16.to_be_bytes()[..], &u32::MAX.to_be_bytes()[..]].concat());
+    assert_eq!(observed[3], vec![0]);
+    let data: Vec<u8> =
+        observed[1..3].iter().flat_map(|frame| frame[1..].iter().copied()).collect();
+    assert!(!data.is_empty());
+    assert_eq!(data, [FIRST_EVENT, SECOND_EVENT].concat());
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn host_egress_cancel_releases_nine_abandoned_slots_before_tenth_request() {
+    const ABANDONED_REQUESTS: usize = 9;
+    let mut fixture = Fixture::new(None);
+    let (senders, receivers): (Vec<_>, Vec<_>) =
+        (0..ABANDONED_REQUESTS).map(|_| mpsc::channel(1)).unzip();
+    assert_eq!(senders.len(), ABANDONED_REQUESTS);
+    fixture.gateway_service = Arc::new(StreamingGateway { streams: Mutex::new(receivers.into()) });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    for index in 0..ABANDONED_REQUESTS {
+        let request_id = (index * 2 + 1) as u64;
+        queue_egress_frame(
+            &session,
+            &nonce,
+            &frames,
+            &available,
+            request_id,
+            egress_request_with_credit(LARGE_EGRESS_URL, b"stream capability", 1),
+        );
+        let header = wait_for_egress_frames(&replies, request_id, 1).await;
+        assert_eq!(header.len(), 1);
+        assert_eq!(&header[0], &[&200_u16.to_be_bytes()[..], &u32::MAX.to_be_bytes()[..]].concat());
+        let mut cancel = vec![2];
+        cancel.extend_from_slice(&request_id.to_be_bytes());
+        queue_egress_frame(&session, &nonce, &frames, &available, request_id + 1, cancel);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !senders[index].is_closed() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("abandoned upstream released");
+    }
+    assert_eq!(senders.iter().filter(|sender| sender.is_closed()).count(), ABANDONED_REQUESTS);
+    let tenth_id = (ABANDONED_REQUESTS * 2 + 1) as u64;
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        tenth_id,
+        egress_request_with_credit("https://allowed.example.test/", b"stream capability", 1),
+    );
+    let response = wait_for_egress_frames(&replies, tenth_id, 1).await;
+    assert_eq!(response.len(), 1);
+    assert_eq!(response[0], [&200_u16.to_be_bytes()[..], &2_u32.to_be_bytes()[..], b"ok"].concat());
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn host_egress_response_is_chunked_into_ordered_guest_frames() {
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"fake capability",
+        "account_id": "101",
+        "url": LARGE_EGRESS_URL,
+        "method": "POST",
+        "body": [],
+    }))
+    .expect("request");
+    let fixture = Fixture::new_with_egress_payloads(
+        None,
+        0,
+        OUTPUT_BYTES,
+        Vec::new(),
+        vec![egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS)],
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("event deadline")
+        .expect("event");
+    assert!(matches!(event, SessionEvent::EgressAllowed { .. }));
+    let frames = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let frames = replies.lock().expect("replies").clone();
+            if frames.len() >= 3 {
+                break frames;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("chunk deadline");
+    assert!(frames.len() >= 3);
+    assert!(frames.windows(2).all(|pair| pair[0].0 < pair[1].0));
+    let first = &frames[0].1;
+    assert!(first.len() >= 14);
+    assert!(frames.iter().all(|(_, payload)| payload[..8] == 1_u64.to_be_bytes()));
+    assert_eq!(u16::from_be_bytes([first[8], first[9]]), 200);
+    assert_eq!(
+        u32::from_be_bytes([first[10], first[11], first[12], first[13]]) as usize,
+        LARGE_EGRESS_BYTES
+    );
+    let mut body = first[14..].to_vec();
+    for (_, chunk) in &frames[1..] {
+        body.extend_from_slice(&chunk[8..]);
+    }
+    assert_eq!(body.len(), LARGE_EGRESS_BYTES);
+    assert!(body.iter().all(|byte| *byte == b'X'));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn host_egress_sends_first_stream_frame_before_completion() {
+    const FIRST_EVENT: &[u8] = b"data: one\n\n";
+    const STREAM_LENGTH: u32 = u32::MAX;
+    const STREAM_DATA: u8 = 1;
+    const STREAM_END: u8 = 0;
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"stream capability",
+        "account_id": "101",
+        "url": LARGE_EGRESS_URL,
+        "method": "POST",
+        "body": [],
+    }))
+    .expect("request");
+    let mut fixture = Fixture::new_with_egress_payloads(
+        None,
+        0,
+        OUTPUT_BYTES,
+        Vec::new(),
+        vec![egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS)],
+    );
+    let (sender, receiver) = mpsc::channel(1);
+    fixture.gateway_service =
+        Arc::new(StreamingGateway { streams: Mutex::new(vec![receiver].into()) });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    sender.send(Ok(Some(FIRST_EVENT.to_vec()))).await.expect("first event");
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("event deadline")
+        .expect("event");
+    assert!(matches!(event, SessionEvent::EgressAllowed { .. }));
+    let first_frames = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let frames = replies.lock().expect("replies").clone();
+            if frames.len() >= 2 {
+                break frames;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("first stream frame deadline");
+    assert_eq!(first_frames.len(), 2);
+    assert_eq!(first_frames[0].1[..8], 1_u64.to_be_bytes());
+    assert_eq!(first_frames[0].1[8..10], 200_u16.to_be_bytes());
+    assert_eq!(first_frames[0].1[10..], STREAM_LENGTH.to_be_bytes());
+    assert_eq!(first_frames[1].1[..8], 1_u64.to_be_bytes());
+    assert_eq!(first_frames[1].1[8], STREAM_DATA);
+    assert_eq!(&first_frames[1].1[9..], FIRST_EVENT);
+    sender.send(Ok(None)).await.expect("completion");
+    let frames = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let frames = replies.lock().expect("replies").clone();
+            if frames.len() >= 3 {
+                break frames;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("completion frame deadline");
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames[2].1, [&1_u64.to_be_bytes()[..], &[STREAM_END]].concat());
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn host_egress_completes_second_request_while_first_stream_is_open() {
+    const FIRST_EVENT: &[u8] = b"data: one\n\n";
+    let payloads: Vec<Vec<u8>> = [LARGE_EGRESS_URL, "https://allowed.example.test/"]
+        .into_iter()
+        .map(|url| {
+            serde_json::to_vec(&serde_json::json!({
+                "capability": b"stream capability",
+                "account_id": "101",
+                "url": url,
+                "method": "GET",
+                "body": [],
+            }))
+            .expect("request")
+        })
+        .collect();
+    let payloads = payloads
+        .into_iter()
+        .map(|payload| egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS))
+        .collect();
+    let mut fixture =
+        Fixture::new_with_egress_payloads(None, 0, OUTPUT_BYTES, Vec::new(), payloads);
+    let (sender, receiver) = mpsc::channel(1);
+    fixture.gateway_service =
+        Arc::new(StreamingGateway { streams: Mutex::new(vec![receiver].into()) });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    sender.send(Ok(Some(FIRST_EVENT.to_vec()))).await.expect("first event");
+    let frames = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let frames = replies.lock().expect("replies").clone();
+            let first = frames
+                .iter()
+                .filter(|(_, payload)| payload.starts_with(&1_u64.to_be_bytes()))
+                .count();
+            let second = frames
+                .iter()
+                .filter(|(_, payload)| payload.starts_with(&2_u64.to_be_bytes()))
+                .count();
+            if first >= 2 && second >= 1 {
+                break frames;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("second response deadline");
+    assert!(frames.len() >= 3);
+    let first: Vec<_> =
+        frames.iter().filter(|(_, payload)| payload.starts_with(&1_u64.to_be_bytes())).collect();
+    let second: Vec<_> =
+        frames.iter().filter(|(_, payload)| payload.starts_with(&2_u64.to_be_bytes())).collect();
+    assert_eq!(first.len(), 2);
+    assert_eq!(second.len(), 1);
+    assert_eq!(
+        &first[0].1[8..],
+        &[&200_u16.to_be_bytes()[..], &u32::MAX.to_be_bytes()[..]].concat()
+    );
+    assert_eq!(&first[1].1[8..], &[&[1_u8][..], FIRST_EVENT].concat());
+    assert_eq!(
+        &second[0].1[8..],
+        &[&200_u16.to_be_bytes()[..], &2_u32.to_be_bytes()[..], b"ok"].concat()
+    );
+    sender.send(Ok(None)).await.expect("completion");
+    let completed = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let frames = replies.lock().expect("replies").clone();
+            if frames
+                .iter()
+                .any(|(_, payload)| payload == &[&1_u64.to_be_bytes()[..], &[0_u8]].concat())
+            {
+                break frames;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("first completion deadline");
+    assert!(completed.len() >= 4);
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn saturated_egress_refuses_excess_request_and_delivers_output_and_exit() {
+    const EGRESS_CONCURRENCY_LIMIT: usize = 8;
+    const EGRESS_REPLY_ID_BYTES: usize = std::mem::size_of::<u64>();
+    const EGRESS_OK_STATUS: u16 = 200;
+    const EGRESS_CAPACITY_STATUS: u16 = 503;
+    const OUTPUT_AFTER_LIMIT: &[u8] = b"output after egress limit";
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"stream capability",
+        "account_id": "101",
+        "url": LARGE_EGRESS_URL,
+        "method": "GET",
+        "body": [],
+    }))
+    .expect("request");
+    let requests = vec![
+        egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS);
+        EGRESS_CONCURRENCY_LIMIT + 1
+    ];
+    let trailing_frames = vec![
+        (GuestChannel::Stdio(StdioChannel::Stdout), OUTPUT_AFTER_LIMIT.to_vec()),
+        (
+            GuestChannel::Control,
+            serde_json::to_vec(&GuestExit::Code { code: 0 }).expect("guest exit"),
+        ),
+    ];
+    let mut fixture = Fixture::new_with_egress_payloads_and_frames(
+        None,
+        0,
+        OUTPUT_BYTES,
+        Vec::new(),
+        requests,
+        trailing_frames,
+    );
+    let (senders, receivers): (Vec<_>, Vec<_>) =
+        (0..EGRESS_CONCURRENCY_LIMIT).map(|_| mpsc::channel(1)).unzip();
+    assert_eq!(senders.len(), EGRESS_CONCURRENCY_LIMIT);
+    fixture.gateway_service = Arc::new(StreamingGateway { streams: Mutex::new(receivers.into()) });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let frames_drained = Arc::clone(&fixture.frames_drained);
+    let early_exit = Arc::clone(&fixture.early_exit);
+    let exit_notify = Arc::clone(&fixture.exit_notify);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let responses = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let responses = replies.lock().expect("replies").clone();
+            if responses.len() >= EGRESS_CONCURRENCY_LIMIT + 1 {
+                break responses;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("saturated response deadline");
+    assert_eq!(responses.len(), EGRESS_CONCURRENCY_LIMIT + 1);
+    for request_id in 1..=EGRESS_CONCURRENCY_LIMIT {
+        let frames: Vec<_> = responses
+            .iter()
+            .filter(|(_, payload)| payload.starts_with(&(request_id as u64).to_be_bytes()))
+            .collect();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(
+            &frames[0].1[EGRESS_REPLY_ID_BYTES..],
+            &[&EGRESS_OK_STATUS.to_be_bytes()[..], &u32::MAX.to_be_bytes()[..]].concat()
+        );
+    }
+    let refused: Vec<_> = responses
+        .iter()
+        .filter(|(_, payload)| {
+            payload.starts_with(&((EGRESS_CONCURRENCY_LIMIT + 1) as u64).to_be_bytes())
+        })
+        .collect();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(
+        &refused[0].1[EGRESS_REPLY_ID_BYTES..],
+        &[&EGRESS_CAPACITY_STATUS.to_be_bytes()[..], &0_u32.to_be_bytes()[..]].concat()
+    );
+    let output = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match events.recv().await {
+                Some(SessionEvent::Stdout { bytes, .. }) => break bytes,
+                Some(_) => {}
+                None => panic!("missing output event"),
+            }
+        }
+    })
+    .await
+    .expect("output deadline");
+    assert_eq!(output.as_slice(), OUTPUT_AFTER_LIMIT);
+    tokio::time::timeout(Duration::from_secs(2), frames_drained.notified())
+        .await
+        .expect("guest frames drained");
+    early_exit.store(true, Ordering::Release);
+    exit_notify.notify_one();
+    let exit = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("exit deadline")
+        .expect("exit event");
+    assert!(matches!(exit, SessionEvent::Exited { outcome: GuestExit::Code { code: 0 }, .. }));
+    session.stop(STOP_GRACE).await.expect("stop");
+    drop(senders);
+}
+
+#[tokio::test]
+async fn host_egress_drops_open_stream_when_session_stops() {
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"stream capability",
+        "account_id": "101",
+        "url": LARGE_EGRESS_URL,
+        "method": "POST",
+        "body": [],
+    }))
+    .expect("request");
+    let mut fixture = Fixture::new_with_egress_payloads(
+        None,
+        0,
+        OUTPUT_BYTES,
+        Vec::new(),
+        vec![egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS)],
+    );
+    let (sender, receiver) = mpsc::channel(1);
+    fixture.gateway_service =
+        Arc::new(StreamingGateway { streams: Mutex::new(vec![receiver].into()) });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("event deadline")
+        .expect("event");
+    assert!(matches!(event, SessionEvent::EgressAllowed { .. }));
+    session.stop(STOP_GRACE).await.expect("stop");
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !sender.is_closed() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("stream released after stop");
 }
 
 #[tokio::test]

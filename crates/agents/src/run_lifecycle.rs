@@ -60,6 +60,8 @@ pub struct RunnerOutputStream {
     run_id: AgentRunId,
     last_sequence: u64,
     finished: bool,
+    #[cfg(feature = "test-support")]
+    after_empty_poll: Option<Box<dyn FnOnce() + Send>>,
 }
 
 enum RunnerOutputSource {
@@ -97,10 +99,22 @@ impl RunnerOutputStream {
             RunnerOutputSource::MicroVm(events, status) => loop {
                 match events.try_recv() {
                     Ok(event) => break map_vm_output(event, &mut self.last_sequence)?,
-                    Err(mpsc::error::TryRecvError::Disconnected)
-                    | Err(mpsc::error::TryRecvError::Empty) => {}
+                    Err(mpsc::error::TryRecvError::Disconnected) => {}
+                    Err(mpsc::error::TryRecvError::Empty) => {
+                        #[cfg(feature = "test-support")]
+                        if let Some(after_empty_poll) = self.after_empty_poll.take() {
+                            after_empty_poll();
+                        }
+                    }
                 }
-                match observed_liveness(IsolationClass::MicroVm, *status.borrow_and_update()) {
+                let liveness =
+                    observed_liveness(IsolationClass::MicroVm, *status.borrow_and_update());
+                match events.try_recv() {
+                    Ok(event) => break map_vm_output(event, &mut self.last_sequence)?,
+                    Err(mpsc::error::TryRecvError::Empty) => {}
+                    Err(mpsc::error::TryRecvError::Disconnected) => {}
+                }
+                match liveness {
                     RunnerLiveness::Exited(exit) => {
                         break RunnerOutputFrame::Terminal(RunnerLiveness::Exited(exit));
                     }
@@ -128,6 +142,11 @@ impl RunnerOutputStream {
             self.finished = true;
         }
         Ok(Some(frame))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn after_empty_poll_for_test(&mut self, callback: impl FnOnce() + Send + 'static) {
+        self.after_empty_poll = Some(Box::new(callback));
     }
 }
 
@@ -495,6 +514,8 @@ impl RunHandle {
                 run_id,
                 last_sequence: UNASSIGNED_EVENT_SEQUENCE,
                 finished: false,
+                #[cfg(feature = "test-support")]
+                after_empty_poll: None,
             })
         })
     }
@@ -646,6 +667,7 @@ pub struct RunContext {
     pub run_id: AgentRunId,
     pub attempt: RunAttempt,
     pub account_lease: Option<AccountLease>,
+    pub egress_account_id: Option<shared_types::account_registry::AccountId>,
     pub worktree: AgentWorktreeIdentity,
     pub required_isolation: IsolationClass,
     pub lease_fence: RepositoryLeaseFence,
@@ -1095,6 +1117,7 @@ pub enum RunTransition {
         owner_instance_id: String,
     },
     Started(IsolationClass),
+    EgressDenied,
     PauseRequested,
     Paused,
     ResumeQueued,
@@ -1137,6 +1160,7 @@ pub fn apply_run_transition(
             (Preparing, RunStepKind::WorktreeCreate)
         }
         (Preparing, RunTransition::Started(_)) => (Running, RunStepKind::RunnerStart),
+        (Running, RunTransition::EgressDenied) => (Running, RunStepKind::EgressDenied),
         (Running, RunTransition::PauseRequested) => (Pausing, RunStepKind::Pause),
         (Pausing, RunTransition::Paused) => (Paused, RunStepKind::Stop),
         (Paused | Idle, RunTransition::ResumeQueued) => (Queued, RunStepKind::Reconcile),

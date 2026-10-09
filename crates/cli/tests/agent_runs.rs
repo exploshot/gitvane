@@ -30,6 +30,7 @@ use shared_types::agent_runtime::{
     AgentWorktreeAvailability, AgentWorktreeOwnership, AgentWorktreeOwnershipSnapshot, BoundedText,
     IsolationClass, RunAttempt, RunKind, RunState, WorktreeId,
 };
+use shared_types::microvm::{EgressDenyReason, EgressHost};
 use shared_types::model_pool_history::ModelPoolObservability;
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -43,7 +44,7 @@ use store::{open_app_sql_store, open_peer_sql_store};
 use workspace_runtime::agent_author::{AuthorArtifact, AuthorArtifactUnavailableReason};
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices, record_egress_denial};
 use workspace_runtime::jobs::GitScheduler;
 
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -1305,6 +1306,65 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     assert_eq!(cancelled.state, RunState::Cancelled);
     assert!(fixture.runner.starts.load(Ordering::SeqCst) >= 2);
     assert!(fixture.runner.stops.load(Ordering::SeqCst) >= 2);
+}
+
+#[tokio::test]
+async fn run_detail_text_includes_egress_denial_counts_and_overflow() {
+    let fixture = run_fixture().await;
+    let request = request_for(&fixture, AgentRunId::from_bytes([3; 16]));
+    let started = run_command(
+        &fixture,
+        RunCommand::Start { request: serde_json::to_string(&request).unwrap() },
+    )
+    .await;
+    let run: AgentRun = serde_json::from_value(started.result).unwrap();
+    let capacity = usize::try_from(store::AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX).unwrap();
+    assert!(capacity > 1);
+    let first = EgressHost::try_from("first.example.test".to_owned()).unwrap();
+    for _ in 0..2 {
+        record_egress_denial(
+            Arc::clone(&fixture.store),
+            run.run_id,
+            &first,
+            EgressDenyReason::HostNotAllowed,
+        )
+        .await
+        .unwrap();
+    }
+    for index in 1..=capacity {
+        let host = EgressHost::try_from(format!("blocked-{index}.example.test")).unwrap();
+        record_egress_denial(
+            Arc::clone(&fixture.store),
+            run.run_id,
+            &host,
+            EgressDenyReason::HostNotAllowed,
+        )
+        .await
+        .unwrap();
+    }
+    let output = run_command(
+        &fixture,
+        RunCommand::Detail {
+            run_id: run.run_id.to_hex(),
+            after_step_sequence: None,
+            after_artifact_id: None,
+            limit: store::AGENT_RUN_PAGE_LIMIT,
+        },
+    )
+    .await;
+    assert_bounded(&output);
+    assert!(output.text.contains("first.example.test"));
+    assert!(output.text.contains("egress-denied-overflow\t1"));
+    let detail: AgentRunDetail = serde_json::from_value(output.result).unwrap();
+    assert!(!detail.egress_denials.is_empty());
+    let coalesced = detail
+        .egress_denials
+        .iter()
+        .find(|denial| denial.host == first.as_str())
+        .expect("coalesced denial");
+    assert_eq!(coalesced.count, 2);
+    assert_eq!(detail.egress_denial_overflow, 1);
+    fixture.services.cancel(run.run_id, detail.run.revision).await.unwrap();
 }
 
 #[tokio::test]

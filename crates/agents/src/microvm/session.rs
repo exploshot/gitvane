@@ -26,7 +26,7 @@ use shared_types::microvm::{
     SessionEvent, TeardownReport, TeardownResidue,
 };
 use store::{MicroVmRecord, NewMicroVmRecord, SqlStore};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 use crate::{
@@ -77,8 +77,14 @@ const GUEST_MCP_REVOKE_COMMAND: &[u8] = b"mcp-revoke:";
 const GUEST_MCP_REVOKED_REPLY: &[u8] = b"mcp-revoked:";
 const GUEST_MCP_RESIDUE: &str = "guest-mcp";
 const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
-const EGRESS_REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
-const MAX_PENDING_EGRESS_REQUESTS: usize = 1;
+const MAX_PENDING_EGRESS_REQUESTS: usize = 8;
+const MAX_QUEUED_EGRESS_REPLY_FRAMES: usize = 64;
+const EGRESS_REQUEST: u8 = 0;
+const EGRESS_CREDIT: u8 = 1;
+const EGRESS_CANCEL: u8 = 2;
+const EGRESS_OPCODE_BYTES: usize = std::mem::size_of::<u8>();
+const EGRESS_CREDIT_BYTES: usize = std::mem::size_of::<u32>();
+const EGRESS_ERROR_REPLY_CREDITS: usize = 1;
 const CONTROL_EXIT: &[u8] = b"exit";
 const CONTROL_CAPABILITY: &[u8] = b"capability:";
 const CONTROL_HELLO: &[u8] = b"hello:";
@@ -99,7 +105,19 @@ const MAX_CLI_ID_BYTES: usize = 64;
 const PROFILE_SEQUENCE: u64 = OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP;
 const PROFILE_RESIDUE: &str = "oauth-profile";
 const EGRESS_STATUS_BYTES: usize = 2;
+const EGRESS_LENGTH_BYTES: usize = 4;
+const EGRESS_REQUEST_ID_BYTES: usize = std::mem::size_of::<u64>();
+const EGRESS_RESPONSE_HEADER_BYTES: usize = EGRESS_STATUS_BYTES + EGRESS_LENGTH_BYTES;
+const EGRESS_RESPONSE_CHUNK_BYTES: usize = shared_types::microvm::MAX_SESSION_EVENT_BYTES
+    - EGRESS_REQUEST_ID_BYTES
+    - EGRESS_RESPONSE_HEADER_BYTES;
 const EGRESS_DENIED_STATUS: u16 = 403;
+const EGRESS_UNAVAILABLE_STATUS: u16 = 503;
+const EGRESS_STREAM_LENGTH: u32 = u32::MAX;
+const EGRESS_STREAM_DATA: u8 = 1;
+const EGRESS_STREAM_END: u8 = 0;
+const EGRESS_STREAM_FAILED: u8 = 2;
+const MAX_EGRESS_STREAM_BYTES: usize = 64 * 1024 * 1024;
 const CLEAN_CANCELLATION_RESIDUE_COUNT: usize = 1;
 const GATEWAY_RESIDUE: &str = "gateway";
 const STDIN_RESIDUE: &str = "stdin";
@@ -676,6 +694,14 @@ pub struct ResourceLimits {
 }
 
 impl ResourceLimits {
+    pub fn vcpus(&self) -> u8 {
+        self.vcpus
+    }
+
+    pub fn memory_bytes(&self) -> u64 {
+        self.memory_bytes
+    }
+
     pub fn new(
         vcpus: u8,
         memory_bytes: u64,
@@ -837,6 +863,7 @@ pub struct SessionSpec {
     scratch_root: ScratchRoot,
     limits: ResourceLimits,
     egress_revision: u64,
+    egress_account_id: Option<shared_types::account_registry::AccountId>,
     selected_cli_profile: Option<SelectedCliProfile>,
 }
 
@@ -879,12 +906,21 @@ impl SessionSpec {
             scratch_root: capacity.scratch_root,
             limits: capacity.limits,
             egress_revision,
+            egress_account_id: None,
             selected_cli_profile: None,
         })
     }
 
     pub fn with_selected_cli_profile(mut self, profile: SelectedCliProfile) -> Self {
         self.selected_cli_profile = Some(profile);
+        self
+    }
+
+    pub fn with_egress_account_id(
+        mut self,
+        account_id: Option<shared_types::account_registry::AccountId>,
+    ) -> Self {
+        self.egress_account_id = account_id;
         self
     }
 
@@ -972,7 +1008,13 @@ impl SessionRecords for SqlSessionRecords {
 }
 
 pub trait SessionGateway: Send + Sync {
-    fn issue(&self, session: &MicroVmSessionId, nonce: &[u8], revision: u64) -> Result<Vec<u8>>;
+    fn issue(
+        &self,
+        session: &MicroVmSessionId,
+        nonce: &[u8],
+        revision: u64,
+        account_id: Option<&shared_types::account_registry::AccountId>,
+    ) -> Result<Vec<u8>>;
     fn revoke(&self, session: &MicroVmSessionId) -> Result<()>;
     fn request(
         &self,
@@ -1001,11 +1043,18 @@ pub struct GatewayEgressRequest {
     pub method: GatewayEgressMethod,
     pub account_id: String,
     pub body: Vec<u8>,
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
 }
 
 pub struct GatewayEgressResponse {
     pub status: u16,
-    pub body: Vec<u8>,
+    pub body: GatewayEgressBody,
+}
+
+pub enum GatewayEgressBody {
+    Complete(Vec<u8>),
+    Streaming(mpsc::Receiver<Result<Option<Vec<u8>>>>),
 }
 
 pub enum GatewayEgressVerdict {
@@ -1178,6 +1227,7 @@ struct SessionInner {
     stopping: AtomicBool,
     terminal_event: AtomicBool,
     event_lock: Mutex<()>,
+    egress_send_lock: Mutex<()>,
     exit: Mutex<Option<GuestExit>>,
     report: Mutex<Option<TeardownReport>>,
     stop_lock: tokio::sync::Mutex<()>,
@@ -1536,6 +1586,7 @@ impl MicroVmSession {
             &spec.description.session_id,
             &nonce,
             spec.egress_revision,
+            spec.egress_account_id.as_ref(),
         ) {
             Ok(capability) => capability,
             Err(error) => return guard.abort(error).await,
@@ -1663,6 +1714,7 @@ impl MicroVmSession {
             stopping: AtomicBool::new(false),
             terminal_event: AtomicBool::new(false),
             event_lock: Mutex::new(()),
+            egress_send_lock: Mutex::new(()),
             exit: Mutex::new(None),
             report: Mutex::new(None),
             stop_lock: tokio::sync::Mutex::new(()),
@@ -2217,6 +2269,7 @@ async fn monitor(inner: Arc<SessionInner>) {
     let deadline = inner.services.clock.now() + inner.limits.runtime;
     let mut stopped = inner.stopped_tx.subscribe();
     let mut requests = tokio::task::JoinSet::new();
+    let mut egress_flows: BTreeMap<u64, Arc<EgressFlow>> = BTreeMap::new();
     let mut worktree_check = tokio::time::interval_at(
         tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL,
         WORKTREE_CHECK_INTERVAL,
@@ -2244,12 +2297,12 @@ async fn monitor(inner: Arc<SessionInner>) {
             }
             result = requests.join_next(), if !requests.is_empty() => {
                 match result {
-                    Some(Ok(Ok(()))) => {}
-                    Some(Ok(Err(error))) => break Err(error),
+                    Some(Ok((request_id, Ok(())))) => { egress_flows.remove(&request_id); }
+                    Some(Ok((_, Err(error)))) => break Err(error),
                     Some(Err(_)) | None => break Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
                 }
             }
-            frame = inner.services.transport.next(), if requests.len() < MAX_PENDING_EGRESS_REQUESTS => {
+            frame = inner.services.transport.next() => {
                 let result = match frame {
                     Ok(frame) if frame.channel() == GuestChannel::Egress => {
                         let validation = lock(&inner.event_lock, &inner.description.session_id)
@@ -2257,15 +2310,41 @@ async fn monitor(inner: Arc<SessionInner>) {
                                 lock(&inner.validator, &inner.description.session_id)?
                                     .accept(&frame)
                             });
-                        if validation.is_ok() {
-                            let request_inner = Arc::clone(&inner);
-                            requests.spawn(async move {
-                                tokio::time::timeout(EGRESS_REQUEST_TIMEOUT, accept_egress(&request_inner, frame))
-                                    .await
-                                    .map_err(|_| failed(MicroVmStage::Egress, &request_inner.description.session_id))?
-                            });
+                        if validation.is_ok() && matches!(frame.payload().first(), Some(&EGRESS_CREDIT) | Some(&EGRESS_CANCEL)) {
+                            accept_egress_control(&mut egress_flows, frame.payload())
+                        } else if validation.is_ok() && egress_flows.len() < MAX_PENDING_EGRESS_REQUESTS {
+                            let request_id = frame.sequence();
+                            match egress_initial_credit(frame.payload()) {
+                                Ok(credits) => {
+                                    let flow = Arc::new(EgressFlow::new(credits));
+                                    egress_flows.insert(request_id, Arc::clone(&flow));
+                                    let request_inner = Arc::clone(&inner);
+                                    requests.spawn(async move {
+                                        (request_id, accept_egress(&request_inner, frame, &flow).await)
+                                    });
+                                    validation
+                                }
+                                Err(_) => {
+                                    let flow = Arc::new(EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS));
+                                    egress_flows.insert(request_id, Arc::clone(&flow));
+                                    let request_inner = Arc::clone(&inner);
+                                    requests.spawn(async move {
+                                        (request_id, accept_egress(&request_inner, frame, &flow).await)
+                                    });
+                                    validation
+                                }
+                            }
+                        } else if validation.is_ok() {
+                            send_egress_response(
+                                &inner,
+                                frame.sequence(),
+                                Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
+                                &EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS),
+                            )
+                            .await
+                        } else {
+                            validation
                         }
-                        validation
                     }
                     Ok(frame) => accept_output(&inner, frame),
                     Err(error) => Err(error),
@@ -2292,21 +2371,123 @@ async fn monitor(inner: Arc<SessionInner>) {
     let _ = stop_inner_with_failure(&inner, DEFAULT_STOP_GRACE, failure).await;
 }
 
-async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<()> {
-    let outcome = match serde_json::from_slice::<GatewayEgressRequest>(frame.payload()) {
-        Ok(request) => {
-            inner
-                .services
-                .gateway
-                .request(
-                    inner.description.session_id.clone(),
-                    inner.nonce,
-                    inner.egress_revision,
-                    request,
-                )
-                .await?
+struct EgressFlow {
+    credits: Semaphore,
+    cancelled: watch::Sender<bool>,
+}
+
+impl EgressFlow {
+    fn new(credits: usize) -> Self {
+        let (cancelled, _) = watch::channel(false);
+        Self { credits: Semaphore::new(credits), cancelled }
+    }
+
+    async fn cancelled(&self) {
+        let mut receiver = self.cancelled.subscribe();
+        while !*receiver.borrow() {
+            if receiver.changed().await.is_err() {
+                return;
+            }
         }
-        Err(_) => GatewayEgressOutcome {
+    }
+
+    async fn reserve(
+        &self,
+        id: &MicroVmSessionId,
+    ) -> Result<Option<tokio::sync::SemaphorePermit<'_>>> {
+        tokio::select! {
+            biased;
+            () = self.cancelled() => Ok(None),
+            permit = self.credits.acquire() => permit.map(Some)
+                .map_err(|_| failed(MicroVmStage::Egress, id)),
+        }
+    }
+}
+
+fn egress_initial_credit(payload: &[u8]) -> Result<usize> {
+    let invalid = || refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol);
+    if payload.first() != Some(&EGRESS_REQUEST) {
+        return Err(invalid());
+    }
+    let bytes: [u8; EGRESS_CREDIT_BYTES] = payload
+        .get(EGRESS_OPCODE_BYTES..EGRESS_OPCODE_BYTES + EGRESS_CREDIT_BYTES)
+        .ok_or_else(invalid)?
+        .try_into()
+        .map_err(|_| invalid())?;
+    let credits = usize::try_from(u32::from_be_bytes(bytes)).map_err(|_| invalid())?;
+    if credits == 0 || credits > MAX_QUEUED_EGRESS_REPLY_FRAMES {
+        return Err(invalid());
+    }
+    Ok(credits)
+}
+
+fn accept_egress_control(flows: &mut BTreeMap<u64, Arc<EgressFlow>>, payload: &[u8]) -> Result<()> {
+    let request_id = payload
+        .get(EGRESS_OPCODE_BYTES..EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES)
+        .and_then(|bytes| bytes.try_into().ok())
+        .map(u64::from_be_bytes)
+        .ok_or_else(|| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
+    match payload.first() {
+        Some(&EGRESS_CANCEL) if payload.len() == EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES => {
+            if let Some(flow) = flows.remove(&request_id) {
+                flow.cancelled.send_replace(true);
+            }
+            Ok(())
+        }
+        Some(&EGRESS_CREDIT)
+            if payload.len()
+                == EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES + EGRESS_CREDIT_BYTES =>
+        {
+            let bytes: [u8; EGRESS_CREDIT_BYTES] = payload
+                [EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES..]
+                .try_into()
+                .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
+            let credits = usize::try_from(u32::from_be_bytes(bytes))
+                .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
+            if credits == 0 || credits > MAX_QUEUED_EGRESS_REPLY_FRAMES {
+                return Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol));
+            }
+            if let Some(flow) = flows.get(&request_id) {
+                if flow.credits.available_permits() + credits > MAX_QUEUED_EGRESS_REPLY_FRAMES {
+                    return Err(refused(
+                        MicroVmStage::Egress,
+                        MicroVmRefusal::InvalidGuestProtocol,
+                    ));
+                }
+                flow.credits.add_permits(credits);
+            }
+            Ok(())
+        }
+        _ => Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol)),
+    }
+}
+
+async fn accept_egress(
+    inner: &Arc<SessionInner>,
+    frame: GuestFrame,
+    flow: &EgressFlow,
+) -> Result<()> {
+    let request_id = frame.sequence();
+    let outcome = match frame
+        .payload()
+        .get(EGRESS_OPCODE_BYTES + EGRESS_CREDIT_BYTES..)
+        .filter(|_| egress_initial_credit(frame.payload()).is_ok())
+        .and_then(|payload| serde_json::from_slice::<GatewayEgressRequest>(payload).ok())
+    {
+        Some(request) => tokio::select! {
+            biased;
+            () = flow.cancelled() => return Ok(()),
+            result = inner.services.gateway.request(
+                inner.description.session_id.clone(),
+                inner.nonce,
+                inner.egress_revision,
+                request,
+            ) => match result {
+                Ok(outcome) => outcome,
+                Err(error) => return send_egress_response(inner, request_id, Err(error), flow).await,
+            },
+        },
+        None => GatewayEgressOutcome {
             decisions: vec![GatewayEgressDecision {
                 host: EgressHost::try_from("<invalid>".to_owned())?,
                 verdict: GatewayEgressVerdict::Denied(EgressDenyReason::InvalidRequest),
@@ -2317,26 +2498,152 @@ async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<(
     for decision in outcome.decisions {
         inner.emit_egress(decision).await?;
     }
-    let (status, body) = match outcome.response {
+    send_egress_response(inner, request_id, outcome.response, flow).await
+}
+
+async fn send_egress_response(
+    inner: &Arc<SessionInner>,
+    request_id: u64,
+    response: Result<GatewayEgressResponse>,
+    flow: &EgressFlow,
+) -> Result<()> {
+    let (status, body) = match response {
         Ok(response) => (response.status, response.body),
-        Err(_) => (EGRESS_DENIED_STATUS, Vec::new()),
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Egress, .. }) => {
+            (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new()))
+        }
+        Err(_) => (EGRESS_DENIED_STATUS, GatewayEgressBody::Complete(Vec::new())),
     };
-    let mut payload = Vec::with_capacity(EGRESS_STATUS_BYTES + body.len());
-    payload.extend_from_slice(&status.to_be_bytes());
-    payload.extend_from_slice(&body);
-    let reply = GuestFrame::new(
-        GuestChannel::Egress,
-        inner.description.session_id.clone(),
-        inner.nonce,
-        inner.next_sequence()?,
-        payload,
-        FrameLimits::default(),
-    )?;
+    match body {
+        GatewayEgressBody::Complete(body) => {
+            let length = u32::try_from(body.len())
+                .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
+            let mut chunks = body.chunks(EGRESS_RESPONSE_CHUNK_BYTES);
+            let mut first =
+                Vec::with_capacity(EGRESS_RESPONSE_HEADER_BYTES + EGRESS_RESPONSE_CHUNK_BYTES);
+            first.extend_from_slice(&status.to_be_bytes());
+            first.extend_from_slice(&length.to_be_bytes());
+            if let Some(chunk) = chunks.next() {
+                first.extend_from_slice(chunk);
+            }
+            if !send_egress_stream_frame(inner, request_id, first, flow).await? {
+                return Ok(());
+            }
+            for chunk in chunks {
+                if !send_egress_stream_frame(inner, request_id, chunk.to_vec(), flow).await? {
+                    return Ok(());
+                }
+            }
+            Ok(())
+        }
+        GatewayEgressBody::Streaming(mut receiver) => {
+            let mut first = Vec::with_capacity(EGRESS_RESPONSE_HEADER_BYTES);
+            first.extend_from_slice(&status.to_be_bytes());
+            first.extend_from_slice(&EGRESS_STREAM_LENGTH.to_be_bytes());
+            if !send_egress_stream_frame(inner, request_id, first, flow).await? {
+                return Ok(());
+            }
+            let mut total = 0_usize;
+            let mut stopped = inner.stopped_tx.subscribe();
+            loop {
+                if inner.stopping.load(Ordering::Acquire) || *stopped.borrow() {
+                    return Ok(());
+                }
+                let Some(permit) = flow.reserve(&inner.description.session_id).await? else {
+                    return Ok(());
+                };
+                let message = tokio::select! {
+                    message = receiver.recv() => message,
+                    () = flow.cancelled() => return Ok(()),
+                    changed = stopped.changed() => {
+                        if changed.is_err() || *stopped.borrow() {
+                            return Ok(());
+                        }
+                        continue;
+                    }
+                };
+                match message {
+                    Some(Ok(Some(chunk))) if !chunk.is_empty() => {
+                        total = match total.checked_add(chunk.len()) {
+                            Some(length) if length <= MAX_EGRESS_STREAM_BYTES => length,
+                            _ => {
+                                send_egress_frame(inner, request_id, vec![EGRESS_STREAM_FAILED])
+                                    .await?;
+                                permit.forget();
+                                break;
+                            }
+                        };
+                        let mut first_permit = Some(permit);
+                        for part in chunk.chunks(EGRESS_RESPONSE_CHUNK_BYTES - 1) {
+                            let mut payload = Vec::with_capacity(part.len() + 1);
+                            payload.push(EGRESS_STREAM_DATA);
+                            payload.extend_from_slice(part);
+                            if let Some(permit) = first_permit.take() {
+                                send_egress_frame(inner, request_id, payload).await?;
+                                permit.forget();
+                            } else if !send_egress_stream_frame(inner, request_id, payload, flow)
+                                .await?
+                            {
+                                return Ok(());
+                            }
+                        }
+                    }
+                    Some(Ok(None)) => {
+                        send_egress_frame(inner, request_id, vec![EGRESS_STREAM_END]).await?;
+                        permit.forget();
+                        break;
+                    }
+                    Some(Ok(Some(_))) | Some(Err(_)) | None => {
+                        send_egress_frame(inner, request_id, vec![EGRESS_STREAM_FAILED]).await?;
+                        permit.forget();
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+async fn send_egress_stream_frame(
+    inner: &Arc<SessionInner>,
+    request_id: u64,
+    payload: Vec<u8>,
+    flow: &EgressFlow,
+) -> Result<bool> {
+    let Some(permit) = flow.reserve(&inner.description.session_id).await? else {
+        return Ok(false);
+    };
+    send_egress_frame(inner, request_id, payload).await?;
+    permit.forget();
+    Ok(true)
+}
+
+async fn send_egress_frame(
+    inner: &Arc<SessionInner>,
+    request_id: u64,
+    payload: Vec<u8>,
+) -> Result<()> {
     let transport = Arc::clone(&inner.services.transport);
     let id = inner.description.session_id.clone();
-    tokio::task::spawn_blocking(move || transport.send(reply))
-        .await
-        .map_err(|_| failed(MicroVmStage::Egress, &id))?
+    let request_inner = Arc::clone(inner);
+    let mut addressed = Vec::with_capacity(EGRESS_REQUEST_ID_BYTES + payload.len());
+    addressed.extend_from_slice(&request_id.to_be_bytes());
+    addressed.extend_from_slice(&payload);
+    let failed_id = id.clone();
+    tokio::task::spawn_blocking(move || {
+        let _guard = lock(&request_inner.egress_send_lock, &id)?;
+        transport.send(GuestFrame::new(
+            GuestChannel::Egress,
+            id,
+            request_inner.nonce,
+            request_inner.next_sequence()?,
+            addressed,
+            FrameLimits::default(),
+        )?)
+    })
+    .await
+    .map_err(|_| failed(MicroVmStage::Egress, &failed_id))?
 }
 
 fn forward_cli_event(inner: &SessionInner, event: SessionEvent) -> Result<()> {
@@ -3463,6 +3770,7 @@ impl AgentRunner for MicroVmRunner {
             let repository_identity = context.worktree.repository_id.clone();
             let worktree_path = context.worktree.canonical_path.clone();
             let admission = context.guest_mcp;
+            let egress_account_id = context.egress_account_id;
             let mut spec = SessionSpec::new(
                 description,
                 fence,
@@ -3471,7 +3779,8 @@ impl AgentRunner for MicroVmRunner {
                 artifacts,
                 SessionCapacity::new(scratch_root, limits),
                 revision,
-            )?;
+            )?
+            .with_egress_account_id(egress_account_id);
             let mut guest_command = None;
             if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
                 let lease = context.account_lease.as_ref().ok_or_else(|| Error::AgentTooling {
@@ -3780,7 +4089,11 @@ impl GuestTransport for NativeGuestTransport {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         self.outbound_sequence.fetch_max(frame.sequence(), Ordering::AcqRel);
-        let bytes = frame.encode(FrameLimits::default())?;
+        let bytes = frame.encode(if frame.channel() == GuestChannel::Egress {
+            FrameLimits::egress()
+        } else {
+            FrameLimits::default()
+        })?;
         if frame.channel() == GuestChannel::Egress {
             let mut egress = self.egress.lock().map_err(|_| failed(MicroVmStage::Egress, &id))?;
             return egress
@@ -3945,7 +4258,7 @@ impl GuestTransport for NativeGuestTransport {
             .name(EGRESS_READER_NAME.to_owned())
             .spawn(move || {
                 loop {
-                    let frame = GuestFrame::read_from(&mut reader, FrameLimits::default());
+                    let frame = GuestFrame::read_from(&mut reader, FrameLimits::egress());
                     let failed = frame.is_err();
                     if sender.blocking_send(frame).is_err() || failed {
                         break;

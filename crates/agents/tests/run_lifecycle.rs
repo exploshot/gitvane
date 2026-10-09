@@ -25,8 +25,8 @@ const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
 const STATE_COUNT: usize = 12;
-const EVENT_COUNT: usize = 15;
-const LEGAL_COUNT: usize = 42;
+const EVENT_COUNT: usize = 16;
+const LEGAL_COUNT: usize = 43;
 const ILLEGAL_COUNT: usize = STATE_COUNT * EVENT_COUNT - LEGAL_COUNT;
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const OWNER: &str = "agent";
@@ -145,6 +145,7 @@ fn events() -> Vec<RunTransition> {
         RunTransition::Idle {
             session_id: CliSessionId::new(CLI_SESSION.to_owned()).expect("session ID"),
         },
+        RunTransition::EgressDenied,
     ]
 }
 
@@ -154,7 +155,7 @@ fn allowed(state: RunState, event: usize) -> bool {
         Queued => matches!(event, 0 | 6 | 7 | 9 | 10 | 11),
         WaitingForAccount => matches!(event, 6 | 9),
         Preparing => matches!(event, 1 | 2 | 6 | 9 | 10 | 13),
-        Running => matches!(event, 3 | 6 | 8 | 9 | 10 | 14),
+        Running => matches!(event, 3 | 6 | 8 | 9 | 10 | 14 | 15),
         Idle => matches!(event, 5 | 6 | 9 | 10),
         Pausing => matches!(event, 4 | 9 | 10),
         Paused => matches!(event, 5 | 6 | 9 | 10),
@@ -162,6 +163,17 @@ fn allowed(state: RunState, event: usize) -> bool {
         Completed | Failed | Cancelled => event == 12,
         RecoveryBlocked => matches!(event, 6 | 9 | 10 | 11 | 13),
     }
+}
+
+#[test]
+fn egress_denial_advances_a_running_run_with_a_durable_step() {
+    let running = record(RunState::Running, REPOSITORY_ID, Some(WORKTREE_CHECKOUT_PATH));
+    let (next, step) =
+        apply_run_transition(&running, &RunTransition::EgressDenied, NEXT_TIME).expect("denial");
+    assert_eq!(next.run.state, RunState::Running);
+    assert_eq!(next.run.revision, running.run.revision + 1);
+    assert_eq!(step.kind, RunStepKind::EgressDenied);
+    assert_eq!(step.revision, next.run.revision);
 }
 
 #[test]
@@ -564,6 +576,7 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
             repository_path: repository_text.to_owned(),
             worktree_handle,
             account_lease: None,
+            egress_account_id: None,
             owner: OWNER.to_owned(),
             task: TASK.to_owned(),
             input: AgentRunInput::new(

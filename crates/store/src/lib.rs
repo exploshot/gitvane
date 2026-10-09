@@ -47,7 +47,9 @@ mod secure_fs;
 mod secure_fs_tests;
 mod sql;
 pub use sql::PreviewRecoveryWorkspace;
-pub use sql::agent_history::AGENT_RETENTION_BATCH_MAX;
+pub use sql::agent_history::{
+    AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX,
+};
 pub use sql::agent_tooling::{
     get_tool_approval_scope, list_server_activations, matching_tool_approvals, put_tool_approval,
     revoke_tool_approval, set_tool_approval_policy_digest, set_tool_approval_scope,

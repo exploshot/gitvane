@@ -3,6 +3,8 @@ pub const SQL_DATABASE_SUBJECT: &str = "sql_database";
 pub const AGENT_RUNS_TABLE: &str = "agent_runs";
 pub const AGENT_RUN_PROCESS_IDENTITY_TABLE: &str = "agent_run_process_identity";
 pub const AGENT_ARTIFACTS_TABLE: &str = "agent_artifacts";
+pub const AGENT_EGRESS_DENIALS_TABLE: &str = "agent_egress_denials";
+pub const AGENT_EGRESS_DENIAL_OVERFLOW_TABLE: &str = "agent_egress_denial_overflow";
 pub const AGENT_RUN_STEPS_TABLE: &str = "agent_run_steps";
 pub const AGENT_RUN_PROVENANCE_TABLE: &str = "agent_run_provenance";
 pub const AGENT_TOOL_CALLS_TABLE: &str = "agent_tool_calls";
@@ -97,7 +99,7 @@ pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_
 pub const PREVIEW_SETTINGS_TABLE: &str = "preview_settings";
 pub const PREVIEW_SESSIONS_TABLE: &str = "preview_sessions";
 pub const PREVIEW_VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
-pub const SQL_TABLE_NAMES: [&str; 96] = [
+pub const SQL_TABLE_NAMES: [&str; 98] = [
     PREVIEW_SETTINGS_TABLE,
     PREVIEW_SESSIONS_TABLE,
     PREVIEW_VM_OWNERSHIP_TABLE,
@@ -108,6 +110,8 @@ pub const SQL_TABLE_NAMES: [&str; 96] = [
     AGENT_RUNS_TABLE,
     AGENT_RUN_PROCESS_IDENTITY_TABLE,
     AGENT_ARTIFACTS_TABLE,
+    AGENT_EGRESS_DENIALS_TABLE,
+    AGENT_EGRESS_DENIAL_OVERFLOW_TABLE,
     MODEL_ACCOUNT_POOL_TABLE,
     MODEL_POOL_BINDINGS_TABLE,
     MODEL_POOL_CAPACITY_SAMPLES_TABLE,

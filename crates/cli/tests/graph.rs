@@ -3,7 +3,7 @@ use crate::common;
 use clap::Parser;
 use common::{AUTHOR, EMAIL, assert_failure, gv_in, json_in};
 use gitvane_cli::commands::insights::{
-    GroupBy, activity, activity_read_failure, wait_for_activity,
+    GroupBy, activity, activity_read_failure, settle_activity, wait_for_activity,
 };
 use gitvane_cli::reply::EXIT_UNAVAILABLE;
 use gitvane_cli::target::Local;
@@ -127,6 +127,46 @@ async fn insights_activity_json_matches_the_indexed_repository_projection() {
 
     std::fs::rename(&moved, &fixture.path).expect("restore repository before closing");
     target.close().await.expect("close repository");
+}
+
+#[test]
+fn insights_activity_preserves_invalid_remote_token_and_grant_failures() {
+    let runtime = tempfile::tempdir().expect("remote runtime");
+    std::fs::write(runtime.path().join("token"), b"invalid token").expect("invalid remote token");
+    let response = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--remote")
+        .arg(runtime.path())
+        .arg("--grant")
+        .arg("missing-grant")
+        .arg("--json")
+        .args(["insights", "activity"])
+        .output()
+        .expect("activity reply");
+    let reply: serde_json::Value = serde_json::from_slice(&response.stdout).expect("JSON reply");
+    assert_eq!(response.status.code(), Some(2), "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
+
+    let grant_error = gitvane_cli::Failure::Local(shared_errors::Error::Validation {
+        reason: "the daemon grants no repository with this label".to_owned(),
+    });
+    let failure = activity_read_failure(grant_error, ActivityUnavailableReason::Repository)
+        .expect_err("invalid grant must remain a failure");
+    assert_eq!(failure.code(), "validation");
+}
+
+#[test]
+fn insights_activity_preserves_shutdown_failure_after_read_failure() {
+    let read_error = gitvane_cli::Failure::Local(shared_errors::Error::Repo {
+        operation: "activity_read",
+        path: None,
+        detail: "read failed".to_owned(),
+    });
+    let shutdown_error = shared_errors::Error::Ipc { detail: "shutdown failed".to_owned() };
+    let failure = settle_activity(Err(read_error), Err(shutdown_error))
+        .expect_err("read and shutdown failures must remain visible");
+    assert!(matches!(&failure, gitvane_cli::Failure::Settlement { .. }));
+    assert!(failure.message().contains("read failed"));
+    assert!(failure.message().contains("shutdown failed"));
 }
 
 #[tokio::test]

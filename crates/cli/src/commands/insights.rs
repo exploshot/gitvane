@@ -190,13 +190,19 @@ pub async fn activity_global(
     let query = activity_query(from_day, through_day, group_by)?;
     let target = match Target::open(global).await {
         Ok(target) => target,
-        Err(_) => return unavailable_activity(ActivityUnavailableReason::Repository),
+        Err(error) => {
+            return activity_read_failure(error, ActivityUnavailableReason::Repository);
+        }
     };
     let output = activity_for_query(query, &target).await;
-    match target.close().await {
-        Ok(()) => output,
-        Err(_) => unavailable_activity(ActivityUnavailableReason::Repository),
-    }
+    settle_activity(output, target.close().await)
+}
+
+pub fn settle_activity(
+    output: Result<Output, Failure>,
+    closed: Result<(), Error>,
+) -> Result<Output, Failure> {
+    Failure::settle(output, closed)
 }
 
 pub fn activity_read_failure(

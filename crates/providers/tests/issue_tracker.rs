@@ -89,7 +89,7 @@ fn issue_details_keep_full_description_comments_custom_fields_and_links() {
     assert_eq!(comments[0].body, "First **reply**");
     assert_eq!(comments[1].author.as_deref(), Some("Bob"));
     let fields = details.custom_fields.unwrap();
-    assert!(fields.len() >= 1);
+    assert!(!fields.is_empty());
     assert!(fields.iter().any(|field| field.name == "Team" && field.values == ["Platform"]));
     let links = details.linked_issues.unwrap();
     assert_eq!(links.len(), 1);

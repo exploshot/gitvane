@@ -372,7 +372,7 @@ async fn github_null_stack_entry_does_not_claim_unstacked_membership() {
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
-    assert!(page.items.len() >= 1);
+    assert!(!page.items.is_empty());
     assert_eq!(page.items.len(), 1);
     assert!(page.items[0].facts.presence.is_stacked);
     assert_eq!(page.items[0].facts.is_stacked, None);
@@ -420,7 +420,7 @@ async fn github_sync_populates_cached_display_fields() {
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
-    assert!(page.items.len() >= 1);
+    assert!(!page.items.is_empty());
     let display = &page.items[0].display;
     assert_eq!(display.draft, Some(true));
     assert_eq!(display.head_branch.as_deref(), Some("feature/cache"));
@@ -431,7 +431,7 @@ async fn github_sync_populates_cached_display_fields() {
         (Some(2), Some(1), Some(1))
     );
     let reviewers = display.reviewers.as_ref().expect("reviewers");
-    assert!(reviewers.len() >= 1);
+    assert!(!reviewers.is_empty());
     assert_eq!(reviewers[0].login, "reviewer");
     assert_eq!(reviewers[0].avatar_url.as_deref(), Some("https://example.com/reviewer.png"));
     assert_eq!(display.comment_count, Some(4));
@@ -439,7 +439,7 @@ async fn github_sync_populates_cached_display_fields() {
     assert_eq!(display.deletions, Some(3));
     assert_eq!(display.changed_file_count, Some(2));
     let labels = display.labels.as_ref().expect("labels");
-    assert!(labels.len() >= 1);
+    assert!(!labels.is_empty());
     assert_eq!(labels[0].color.as_deref(), Some("#abcdef"));
     assert_eq!(display.description.as_deref(), Some("Review this change"));
     assert_eq!(display.stack_position, Some(2));
@@ -503,7 +503,7 @@ async fn github_sync_preserves_user_and_team_with_the_same_reviewer_name() {
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
-    assert!(page.items.len() >= 1);
+    assert!(!page.items.is_empty());
     assert_eq!(page.items.len(), 1);
     let item = &page.items[0];
     let reviewers = item.reviewers.as_ref().expect("reviewer facts");
@@ -1657,7 +1657,7 @@ async fn gitlab_sync_populates_cached_display_and_preserves_unavailable_counts()
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
-    assert!(page.items.len() >= 1);
+    assert!(!page.items.is_empty());
     let display = &page.items[0].display;
     assert_eq!(display.draft, Some(false));
     assert_eq!(display.head_branch.as_deref(), Some("feature/cache"));
@@ -1668,20 +1668,20 @@ async fn gitlab_sync_populates_cached_display_and_preserves_unavailable_counts()
         (None, None, None)
     );
     let reviewers = display.reviewers.as_ref().expect("reviewers");
-    assert!(reviewers.len() >= 1);
+    assert!(!reviewers.is_empty());
     assert_eq!(reviewers[0].kind, Some(PullRequestReviewerDisplayKind::User));
     assert_eq!(reviewers[0].login, "reviewer");
     assert_eq!(reviewers[0].avatar_url.as_deref(), Some("https://example.com/reviewer.png"));
     assert_eq!(display.comment_count, Some(4));
     assert_eq!(display.changed_file_count, Some(2));
     let labels = display.labels.as_ref().expect("labels");
-    assert!(labels.len() >= 1);
+    assert!(!labels.is_empty());
     assert_eq!(labels[0].color.as_deref(), Some("#abcdef"));
     assert_eq!(display.description.as_deref(), Some("Review this change"));
     assert_eq!(display.stack_position, None);
     transport.assert_exhausted(2);
     let requests = transport.requests.lock().expect("requests");
-    assert!(requests.len() >= 1);
+    assert!(!requests.is_empty());
     let labels_flag = requests[0]
         .url()
         .query_pairs()

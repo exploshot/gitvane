@@ -37,6 +37,33 @@ class GuestEgressTests(unittest.TestCase):
         threading.Thread(target=bridge.read_responses, daemon=True).start()
         return bridge
 
+    def test_slow_client_drains_full_reply_mailbox_without_losing_frames(self):
+        mailbox = module.ReplyMailbox()
+        frames = [b'first', b'second', b'third']
+        self.assertGreater(len(frames), 0)
+        attempting_full_delivery = threading.Event()
+        delivered = threading.Event()
+
+        def produce():
+            for index, frame in enumerate(frames):
+                if index == len(frames) - 1:
+                    attempting_full_delivery.set()
+                mailbox.deliver(frame)
+            delivered.set()
+
+        with mock.patch.object(module, 'MAX_QUEUED_REPLY_FRAMES', len(frames) - 1):
+            worker = threading.Thread(target=produce)
+            worker.start()
+            self.assertTrue(attempting_full_delivery.wait(1))
+            self.assertFalse(delivered.wait(SOCKET_TIMEOUT_SECONDS))
+            received = [mailbox.receive()]
+            self.assertTrue(delivered.wait(1))
+            received.extend(mailbox.receive() for _ in range(len(frames) - 1))
+            worker.join(1)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(received, frames)
+        self.assertFalse(mailbox.failed)
+
     def test_incomplete_client_times_out_and_next_client_is_forwarded(self):
         host, remote = socket.socketpair()
         stalled, stalled_peer = socket.socketpair()

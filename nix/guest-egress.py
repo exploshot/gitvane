@@ -93,17 +93,23 @@ class ReplyMailbox:
         self.failed = False
 
     def deliver(self, frame):
+        deadline = time.monotonic() + HOST_TIMEOUT_SECONDS
         with self.condition:
-            if len(self.frames) >= MAX_QUEUED_REPLY_FRAMES:
-                self.failed = True
-            elif not self.failed:
+            while len(self.frames) >= MAX_QUEUED_REPLY_FRAMES and not self.failed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self.failed = True
+                    self.condition.notify_all()
+                    return
+                self.condition.wait(remaining)
+            if not self.failed:
                 self.frames.append(frame)
-            self.condition.notify()
+                self.condition.notify()
 
     def fail(self):
         with self.condition:
             self.failed = True
-            self.condition.notify()
+            self.condition.notify_all()
 
     def receive(self):
         deadline = time.monotonic() + HOST_TIMEOUT_SECONDS
@@ -114,7 +120,9 @@ class ReplyMailbox:
                     raise TimeoutError("egress response deadline elapsed")
                 self.condition.wait(remaining)
             if self.frames:
-                return self.frames.popleft()
+                frame = self.frames.popleft()
+                self.condition.notify()
+                return frame
             raise ValueError("egress host unavailable")
 
 

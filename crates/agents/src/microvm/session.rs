@@ -97,6 +97,7 @@ const EGRESS_RESPONSE_CHUNK_BYTES: usize = shared_types::microvm::MAX_SESSION_EV
     - EGRESS_REQUEST_ID_BYTES
     - EGRESS_RESPONSE_HEADER_BYTES;
 const EGRESS_DENIED_STATUS: u16 = 403;
+const EGRESS_UNAVAILABLE_STATUS: u16 = 503;
 const EGRESS_STREAM_LENGTH: u32 = u32::MAX;
 const EGRESS_STREAM_DATA: u8 = 1;
 const EGRESS_STREAM_END: u8 = 0;
@@ -2073,7 +2074,7 @@ async fn monitor(inner: Arc<SessionInner>) {
                     Some(Err(_)) | None => break Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
                 }
             }
-            frame = inner.services.transport.next(), if requests.len() < MAX_PENDING_EGRESS_REQUESTS => {
+            frame = inner.services.transport.next() => {
                 let result = match frame {
                     Ok(frame) if frame.channel() == GuestChannel::Egress => {
                         let validation = lock(&inner.event_lock, &inner.description.session_id)
@@ -2081,13 +2082,22 @@ async fn monitor(inner: Arc<SessionInner>) {
                                 lock(&inner.validator, &inner.description.session_id)?
                                     .accept(&frame)
                             });
-                        if validation.is_ok() {
+                        if validation.is_ok() && requests.len() < MAX_PENDING_EGRESS_REQUESTS {
                             let request_inner = Arc::clone(&inner);
                             requests.spawn(async move {
                                 accept_egress(&request_inner, frame).await
                             });
+                            validation
+                        } else if validation.is_ok() {
+                            send_egress_response(
+                                &inner,
+                                frame.sequence(),
+                                Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
+                            )
+                            .await
+                        } else {
+                            validation
                         }
-                        validation
                     }
                     Ok(frame) => accept_output(&inner, frame),
                     Err(error) => Err(error),
@@ -2139,8 +2149,19 @@ async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<(
     for decision in outcome.decisions {
         inner.emit_egress(decision).await?;
     }
-    let (status, body) = match outcome.response {
+    send_egress_response(inner, request_id, outcome.response).await
+}
+
+async fn send_egress_response(
+    inner: &Arc<SessionInner>,
+    request_id: u64,
+    response: Result<GatewayEgressResponse>,
+) -> Result<()> {
+    let (status, body) = match response {
         Ok(response) => (response.status, response.body),
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Egress, .. }) => {
+            (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new()))
+        }
         Err(_) => (EGRESS_DENIED_STATUS, GatewayEgressBody::Complete(Vec::new())),
     };
     match body {

@@ -11,21 +11,17 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
 COMMAND_COUNT = 335
-BASELINE_COMMAND_COUNT = 333
-PRIOR_COMMAND_COUNT = 330
+BASELINE_COMMAND_COUNT = 335
+PRIOR_COMMAND_COUNT = 333
 NEW_COMMANDS = (
-    "inspectContextTarget",
-    "getFileHistory",
-    "getFileBlame",
+    "getFileHotspots",
+    "getOwnershipGaps",
 )
 EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
     "setPoolHistoryRetention",
 )
-IN_FLIGHT_COMMANDS = (
-    ("getCommitIndexStatus", "getFileHotspots"),
-    ("getFileHotspots", "getOwnershipGaps"),
-)
+IN_FLIGHT_COMMANDS = ()
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"

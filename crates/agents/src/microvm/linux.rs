@@ -34,6 +34,7 @@ use super::backend::{
 const MANIFEST: &str = "manifest.json";
 const CLOUD_HYPERVISOR: &str = "cloud-hypervisor";
 const VIRTIOFSD: &str = "virtiofsd";
+const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
 const VIRTIO_SOCKET: &str = "virtiofs.sock";
 const VSOCK_SOCKET: &str = "vsock.sock";
 const API_SOCKET: &str = "api.sock";
@@ -361,7 +362,8 @@ impl LinuxDriver {
             .arg("--socket-path")
             .arg(&self.paths.virtiofs)
             .arg("--sandbox")
-            .arg("namespace");
+            .arg("namespace")
+            .arg(VIRTIO_DIRECT_IO_FLAG);
         if plan
             .devices()
             .iter()

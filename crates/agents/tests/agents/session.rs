@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::future::Future;
 use std::io::{Cursor, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -418,6 +418,7 @@ const GUEST_ACK: &[u8] = b"ACK1";
 const GUEST_EXIT_WITH_RESIDUE: [u8; 6] = [3, 0, 0, 0, 0, 1];
 const GUEST_TIMEOUT_FRAME: &[u8] = &[5];
 const MEASURED_IO_FILE: &str = "ngg-microvm-bench-payload";
+const MEASURED_IO_DIRECTORY_PREFIX: &str = "ngg-microvm-bench-";
 const MEASURED_IO_BYTE: u8 = b'Z';
 const MEASURED_IO_WRONG_BYTE: u8 = b'X';
 const MALFORMED_IO_TIMING: &[u8] = b"invalid timing";
@@ -1511,6 +1512,8 @@ enum Failure {
     MountMissing,
     MalformedGuestTiming,
     HostIoMismatch,
+    GuestIoProtocol,
+    GuestIoTimeout,
 }
 
 struct FakeBackend {
@@ -1698,6 +1701,44 @@ struct FakeDoorbellStream {
     worktree_path: PathBuf,
 }
 
+fn measured_payload_directory(worktree: &Path) -> PathBuf {
+    let directories: Vec<_> = fs::read_dir(worktree)
+        .expect("worktree entries")
+        .map(|entry| entry.expect("worktree entry"))
+        .filter(|entry| {
+            entry.file_name().to_string_lossy().starts_with(MEASURED_IO_DIRECTORY_PREFIX)
+                && entry.file_type().expect("entry type").is_dir()
+        })
+        .map(|entry| entry.path())
+        .collect();
+    assert_eq!(directories.len(), 1);
+    directories.into_iter().next().expect("private measurement directory")
+}
+
+fn assert_measured_payload_removed(worktree: &Path) {
+    let entries: Vec<_> = fs::read_dir(worktree)
+        .expect("worktree entries")
+        .map(|entry| entry.expect("worktree entry"))
+        .collect();
+    assert!(entries.len() >= 2);
+    assert!(!entries.iter().any(|entry| {
+        entry.file_name().to_string_lossy().starts_with(MEASURED_IO_DIRECTORY_PREFIX)
+            && entry.file_type().expect("entry type").is_dir()
+    }));
+}
+
+fn assert_guest_io_requested(requests: &[Vec<u8>]) {
+    let python =
+        agents::microvm::task_protocol::supported_executable(Path::new(MEASURED_IO_PROGRAM))
+            .expect("fixture command set");
+    assert!(requests.len() >= 2);
+    assert!(requests.iter().any(|request| {
+        request.get(GUEST_REQUEST_PREFIX_BYTES..GUEST_REQUEST_COMMAND_INDEX)
+            == Some(GUEST_REQUEST_MAGIC)
+            && request.get(GUEST_REQUEST_COMMAND_INDEX) == Some(&python)
+    }));
+}
+
 impl Read for FakeDoorbellStream {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
         if self.blocked_guest_read.load(Ordering::Acquire)
@@ -1719,25 +1760,28 @@ impl Write for FakeDoorbellStream {
             == Some(GUEST_REQUEST_MAGIC)
             && bytes.get(GUEST_REQUEST_COMMAND_INDEX) == Some(&python)
         {
-            let path = self.worktree_path.join(MEASURED_IO_FILE);
-            if path.exists() {
-                fs::remove_file(path)?;
+            let path = measured_payload_directory(&self.worktree_path).join(MEASURED_IO_FILE);
+            let content = if self.failure == Some(Failure::HostIoMismatch) {
+                MEASURED_IO_WRONG_BYTE
             } else {
-                let content = if self.failure == Some(Failure::HostIoMismatch) {
-                    MEASURED_IO_WRONG_BYTE
-                } else {
-                    MEASURED_IO_BYTE
-                };
-                fs::write(&path, vec![content; MEASURED_IO_BYTES])?;
-                fs::set_permissions(&path, fs::Permissions::from_mode(MEASURED_IO_MODE))?;
-                let timing = serde_json::json!({
-                    "write_start_ns": MEASURED_WRITE_START_NS,
-                    "write_end_ns": MEASURED_WRITE_END_NS,
-                    "read_start_ns": MEASURED_WRITE_END_NS,
-                    "read_end_ns": MEASURED_READ_END_NS,
-                    "bytes": MEASURED_IO_BYTES,
-                });
-                let mut reply = DOORBELL_REPLY[..GUEST_ACK_FRAME_BYTES].to_vec();
+                MEASURED_IO_BYTE
+            };
+            let mut file = OpenOptions::new().write(true).create_new(true).open(&path)?;
+            file.write_all(&vec![content; MEASURED_IO_BYTES])?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(MEASURED_IO_MODE))?;
+            let timing = serde_json::json!({
+                "write_start_ns": MEASURED_WRITE_START_NS,
+                "write_end_ns": MEASURED_WRITE_END_NS,
+                "read_start_ns": MEASURED_WRITE_END_NS,
+                "read_end_ns": MEASURED_READ_END_NS,
+                "bytes": MEASURED_IO_BYTES,
+            });
+            let mut reply = DOORBELL_REPLY[..GUEST_ACK_FRAME_BYTES].to_vec();
+            if self.failure == Some(Failure::GuestIoProtocol) {
+                reply.extend_from_slice(&GUEST_INVALID_LENGTH_FRAME);
+            } else if self.failure == Some(Failure::GuestIoTimeout) {
+                reply.extend_from_slice(&guest_frame(GUEST_TIMEOUT_FRAME));
+            } else {
                 let output = if self.failure == Some(Failure::MalformedGuestTiming) {
                     MALFORMED_IO_TIMING.to_vec()
                 } else {
@@ -1750,8 +1794,8 @@ impl Write for FakeDoorbellStream {
                 );
                 reply.extend_from_slice(&payload);
                 reply.extend_from_slice(&DOORBELL_REPLY[GUEST_ACK_FRAME_BYTES..]);
-                self.reply = Cursor::new(reply);
             }
+            self.reply = Cursor::new(reply);
         }
         Ok(bytes.len())
     }
@@ -4442,7 +4486,7 @@ async fn measured_cycle_uses_public_session_with_fake_services() {
     assert!(timings.first_output_bytes_per_second > 0);
     assert!(timings.teardown_ns > 0);
     assert_eq!(timings.virtiofs.bytes, MEASURED_IO_BYTES);
-    assert!(!fixture.worktree.canonical_path.join(MEASURED_IO_FILE).exists());
+    assert_measured_payload_removed(&fixture.worktree.canonical_path);
     assert_eq!(fixture.records.lock().expect("records").len(), 1);
 }
 
@@ -4464,7 +4508,7 @@ async fn measured_cycle_cleans_payload_after_malformed_guest_timing() {
         clock,
     );
     assert!(matches!(cycle.run().await, Err(MeasurementError::Invalid(_))));
-    assert!(!fixture.worktree.canonical_path.join(MEASURED_IO_FILE).exists());
+    assert_measured_payload_removed(&fixture.worktree.canonical_path);
 }
 
 #[tokio::test]
@@ -4485,7 +4529,73 @@ async fn measured_cycle_cleans_payload_after_host_file_mismatch() {
         clock,
     );
     assert!(matches!(cycle.run().await, Err(MeasurementError::Invalid(_))));
-    assert!(!fixture.worktree.canonical_path.join(MEASURED_IO_FILE).exists());
+    assert_measured_payload_removed(&fixture.worktree.canonical_path);
+}
+
+#[tokio::test]
+async fn measured_cycle_preserves_preexisting_payload_file() {
+    use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
+
+    let fixture = Fixture::new_with_stream(None, 1);
+    let existing = fixture.worktree.canonical_path.join(MEASURED_IO_FILE);
+    fs::write(&existing, b"existing payload").expect("existing file");
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    );
+    assert!(cycle.run().await.is_ok());
+    assert_eq!(fs::read(&existing).expect("existing file remains"), b"existing payload");
+    assert_measured_payload_removed(&fixture.worktree.canonical_path);
+}
+
+#[tokio::test]
+async fn measured_cycle_cleans_payload_after_guest_protocol_error() {
+    use measurement_harness::{
+        MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
+    };
+
+    let fixture = Fixture::new_with_stream(Some(Failure::GuestIoProtocol), 1);
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    );
+    assert!(matches!(cycle.run().await, Err(MeasurementError::Session(_))));
+    assert_guest_io_requested(&fixture.doorbell_requests.lock().expect("requests"));
+    assert_measured_payload_removed(&fixture.worktree.canonical_path);
+}
+
+#[tokio::test]
+async fn measured_cycle_cleans_payload_after_guest_timeout() {
+    use measurement_harness::{
+        MeasurementClock, MeasurementError, MicroVmCycle, MonotonicClock, SessionCycle,
+    };
+
+    let fixture = Fixture::new_with_stream(Some(Failure::GuestIoTimeout), 1);
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    );
+    assert!(matches!(cycle.run().await, Err(MeasurementError::Session(_))));
+    assert_guest_io_requested(&fixture.doorbell_requests.lock().expect("requests"));
+    assert_measured_payload_removed(&fixture.worktree.canonical_path);
 }
 
 #[tokio::test]

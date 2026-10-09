@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
-cd "$(dirname "$0")/../.."
+cd -P "$(dirname "$0")/../.."
 exec python3 "$PWD/tools/ci/cargo_snapshot.py" "$@"

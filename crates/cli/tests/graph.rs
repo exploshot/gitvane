@@ -125,9 +125,9 @@ async fn insights_activity_json_matches_the_indexed_repository_projection() {
     let transport_failure = gitvane_cli::Failure::Local(shared_errors::Error::RemoteTransport {
         reason: "session interrupted",
     });
-    let result = activity_read_failure(transport_failure)
-        .expect_err("mid-read transport failure must stay typed");
-    assert_eq!(result.code(), "remote_transport");
+    let result = activity_read_failure(transport_failure).expect("unavailable activity");
+    assert_eq!(result.result["state"], "unavailable");
+    assert_eq!(result.result["reason"], "repository");
 
     let fixture = common::repository();
     let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
@@ -182,8 +182,9 @@ async fn insights_activity_preserves_shutdown_failure_after_read_failure() {
     assert!(failure.message().contains("read failed"));
     assert!(failure.message().contains("shutdown failed"));
     let reply = crate::ci_insights::interrupted_remote_command(&["insights", "activity"]).await;
-    assert_eq!(reply["code"], "remote_transport");
-    assert_eq!(reply["class"], "transport");
+    assert_eq!(reply["command"], "insights.activity");
+    assert_eq!(reply["result"]["state"], "unavailable");
+    assert_eq!(reply["result"]["reason"], "repository");
 }
 
 #[tokio::test]

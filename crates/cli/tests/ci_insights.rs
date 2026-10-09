@@ -1,7 +1,6 @@
 use clap::{CommandFactory, Parser};
 use gitvane_cli::commands::{Command, insights::InsightsCommand};
 use gitvane_cli::reply::EXIT_INVALID_INPUT;
-use gitvane_cli::reply::EXIT_TRANSPORT;
 use gitvane_cli::{Cli, GlobalArgs};
 use gitvane_core::provider_adapter::Adapter;
 use gitvane_core::provider_service::{Connection, ProviderService};
@@ -337,8 +336,9 @@ async fn remote_ci_command_dispatch_reads_session_before_provider_unavailable() 
     assert_eq!(reply["result"]["data"]["reason"], "providerUnavailable");
     assert_eq!(reads.load(Ordering::SeqCst), 1);
     let interrupted = interrupted_remote_command(&["insights", "ci", "--number", "17"]).await;
-    assert_eq!(interrupted["code"], "remote_transport");
-    assert_eq!(interrupted["class"], "transport");
+    assert_eq!(interrupted["command"], "insights.ci");
+    assert_eq!(interrupted["result"]["kind"], "unavailable");
+    assert_eq!(interrupted["result"]["data"]["reason"], "repositoryUnavailable");
 }
 
 pub(super) async fn interrupted_remote_command(command: &[&str]) -> serde_json::Value {
@@ -385,6 +385,6 @@ pub(super) async fn interrupted_remote_command(command: &[&str]) -> serde_json::
         .await
         .expect("gv must finish")
         .expect("gv task");
-    assert_eq!(output.status.code(), Some(i32::from(EXIT_TRANSPORT)));
+    assert_eq!(output.status.code(), Some(0));
     serde_json::from_slice(&output.stdout).expect("gv reply")
 }

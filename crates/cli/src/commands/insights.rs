@@ -210,7 +210,8 @@ pub fn activity_read_failure(failure: Failure) -> Result<Output, Failure> {
         "repository_not_found"
         | "repository_path_unavailable"
         | "transport_repository_not_found"
-        | "remote_peer_closed" => unavailable_activity(ActivityUnavailableReason::Repository),
+        | "remote_peer_closed"
+        | "remote_transport" => unavailable_activity(ActivityUnavailableReason::Repository),
         _ => Err(failure),
     }
 }
@@ -304,7 +305,9 @@ fn ci_collect_failure(error: Failure) -> Result<Output, Failure> {
     match error.code() {
         "repository_not_found"
         | "repository_path_unavailable"
-        | "transport_repository_not_found" => {
+        | "transport_repository_not_found"
+        | "remote_peer_closed"
+        | "remote_transport" => {
             output(&unavailable(CiInsightsUnavailableReason::RepositoryUnavailable))
         }
         _ => Err(error),

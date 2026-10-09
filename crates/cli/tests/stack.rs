@@ -203,6 +203,82 @@ fn stacked_fixture() -> StackedFixture {
     stacked_fixture_with_node_edit("feature.txt", "feature\n")
 }
 
+fn verify_create_named_stack_matches_gui_creation_and_rejects_duplicate_branches() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let trunk = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("feature", &parent, false).unwrap();
+    commit_on_branch(&fixture, "feature", fixture.head, "feature work");
+
+    let arguments = [
+        "stack",
+        "create-named",
+        "--name",
+        "Delivery",
+        "--trunk-branch",
+        &trunk,
+        "--initial-branch",
+        "feature",
+    ];
+    let (exit, created) = json_data(data_dir.path(), &fixture.path, &arguments);
+    assert_eq!(exit, 0, "{created}");
+    assert_success(&created, "stack.create", "create");
+    assert_eq!(created["result"]["data"]["displayName"], "Delivery");
+    assert_eq!(created["result"]["data"]["nodes"].as_array().unwrap().len(), 1);
+
+    let (list_exit, listed) = json_data(data_dir.path(), &fixture.path, &["stack", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    assert_eq!(listed["result"]["data"].as_array().unwrap().len(), 1);
+
+    let (duplicate_exit, duplicate) = json_data(data_dir.path(), &fixture.path, &arguments);
+    assert_ne!(duplicate_exit, 0);
+    assert_failure(&duplicate, "stack", "refused");
+}
+
+fn verify_create_named_stack_rejects_invalid_name_without_persisting() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let trunk = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("feature", &parent, false).unwrap();
+    let (exit, rejected) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &[
+            "stack",
+            "create-named",
+            "--name",
+            "  ",
+            "--trunk-branch",
+            &trunk,
+            "--initial-branch",
+            "feature",
+        ],
+    );
+    assert_ne!(exit, 0);
+    assert_failure(&rejected, "validation", "invalid_input");
+    let (not_ahead_exit, not_ahead) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &[
+            "stack",
+            "create-named",
+            "--name",
+            "Delivery",
+            "--trunk-branch",
+            &trunk,
+            "--initial-branch",
+            "feature",
+        ],
+    );
+    assert_ne!(not_ahead_exit, 0);
+    assert_failure(&not_ahead, "validation", "invalid_input");
+    let (list_exit, listed) = json_data(data_dir.path(), &fixture.path, &["stack", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    assert_eq!(listed["result"]["data"].as_array().unwrap().len(), 0);
+}
+
 #[test]
 fn a_data_directory_without_a_database_is_initialized_for_stack_list() {
     let fixture = common::repository();
@@ -278,6 +354,8 @@ fn create_then_list_returns_exactly_one_stack() {
     assert_eq!(stacks.len(), 1, "expected exactly 1 stack after create, found {}", stacks.len());
     assert_eq!(stacks[0]["id"], stacked.stack_id);
     assert_eq!(stacks[0]["trunkBranch"], stacked.trunk_branch);
+    verify_create_named_stack_matches_gui_creation_and_rejects_duplicate_branches();
+    verify_create_named_stack_rejects_invalid_name_without_persisting();
 }
 
 #[test]
@@ -897,6 +975,29 @@ fn clap_parses_every_stack_subcommand_shape() {
     assert_eq!(
         cli.command,
         Command::Stack { command: StackCommand::Create { payload: "{}".to_owned() } }
+    );
+
+    let cli = gitvane_cli::Cli::try_parse_from([
+        "gv",
+        "stack",
+        "create-named",
+        "--name",
+        "Delivery",
+        "--trunk-branch",
+        "main",
+        "--initial-branch",
+        "feature",
+    ])
+    .unwrap();
+    assert_eq!(
+        cli.command,
+        Command::Stack {
+            command: StackCommand::CreateNamed {
+                name: "Delivery".to_owned(),
+                trunk_branch: "main".to_owned(),
+                initial_branch: "feature".to_owned(),
+            }
+        }
     );
 
     let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "delete", "s1"]).unwrap();

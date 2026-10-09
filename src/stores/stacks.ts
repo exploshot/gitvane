@@ -33,6 +33,7 @@ import type {
 } from '@/composables/useStackPlan'
 import {
   STACK_OPERATION_HISTORY_LIMIT,
+  STACK_INITIAL_NODE_COUNT,
   STACK_OID_PATTERN,
   STACK_COPY,
   STACK_JOB_RESTACK_PREFIX,
@@ -46,6 +47,7 @@ import {
 } from '@/constants/stacks'
 import { STACK_VIEW_COPY, STACK_ROW_PR_STATES, STACK_ROW_REVIEW_STATES, STACK_BRANCH_UNAVAILABLE_REASONS } from '@/constants/stackView'
 import { useRepositoryStore } from '@/stores/repository'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type {
@@ -106,6 +108,8 @@ interface StackRepoState {
   branchActionBusy: string | null
   renameBusy: boolean
   renameError: IpcError | null
+  createBusy: boolean
+  createError: IpcError | null
   lastRefreshedAt: number | null
   selectedStackId: string | null
 
@@ -180,7 +184,8 @@ function initialRepoState(): StackRepoState {
     loadState: 'idle', stacks: [], loadError: null, selectedStackId: null,
     reconciliationByStack: {}, reconciliationErrors: {}, reconciliationPending: {},
     branchSummaryState: 'idle', branchSummaries: [], branchSummaryError: null,
-    branchActionErrors: {}, branchActionBusy: null, renameBusy: false, renameError: null, lastRefreshedAt: null,
+    branchActionErrors: {}, branchActionBusy: null, renameBusy: false, renameError: null,
+    createBusy: false, createError: null, lastRefreshedAt: null,
     previewState: 'idle', preview: null, previewError: null,
     submissionPreviewState: 'idle', submissionPreview: null,
     submissionPreviewError: null, submissionBusy: false,
@@ -501,6 +506,46 @@ export const useStacksStore = defineStore('stacks', {
     async getStackProviderProjection(repoPath: string, stack: Stack) {
       return commands.getStackProviderProjection(repoPath, stack)
     },
+    async createStack(repoPath: string, displayName: string, trunkBranch: string, initialBranch: string): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      const repository = useRepositoryStore()
+      if (state.createBusy || state.loadState !== 'ready' || repository.repoPath !== repoPath || repository.loadState !== 'ready'
+        || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.createError?.code ?? '')) return false
+      state.createBusy = true
+      state.createError = null
+      try {
+        const result = await commands.createStack(repoPath, displayName, trunkBranch, initialBranch)
+        if (result.status === 'error') {
+          state.createError = result.error
+          return false
+        }
+        if (!isStack(result.data) || result.data.displayName !== displayName.trim() ||
+          result.data.trunkBranch !== trunkBranch || result.data.nodes.length !== STACK_INITIAL_NODE_COUNT ||
+          result.data.nodes[0]?.branchName !== initialBranch) {
+          state.createError = malformedPayloadError()
+          return false
+        }
+        try {
+          await this.reload(repoPath)
+        } catch (reason: unknown) {
+          state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)
+          state.loadState = 'error'
+        }
+        if (state.loadState === 'ready') {
+          if (state.stacks.some((candidate) => candidate.id === result.data.id)) this.selectStack(repoPath, result.data.id)
+          else {
+            state.loadError = malformedPayloadError()
+            state.loadState = 'error'
+          }
+        }
+        return true
+      } catch (reason: unknown) {
+        state.createError = toIpcError(reason, STACK_COPY.ipcFailed)
+        return false
+      } finally {
+        state.createBusy = false
+      }
+    },
     async renameStack(repoPath: string, stack: Stack, displayName: string): Promise<boolean> {
       const state = this.repoState(repoPath)
       if (state.renameBusy || state.loadState !== 'ready' ||
@@ -671,6 +716,7 @@ export const useStacksStore = defineStore('stacks', {
         }
         state.stacks = result.data
         state.loadState = 'ready'
+        if (state.createError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.createError.code)) state.createError = null
         if (!result.data.some((stack) => stack.id === state.selectedStackId)) this.selectStack(repoPath, result.data[0]?.id ?? null)
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== generation) return

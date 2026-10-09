@@ -35,6 +35,12 @@ const NON_UTF8_BRANCH_REASON: &str = "local branch name is not valid UTF-8";
 const NON_CANONICAL_OID_REASON: &str = "commit OID must be a full lowercase hex object id";
 const MIXED_REMOTE_REASON: &str =
     "provider base links must share one provider and remote repository";
+const STACK_NAME_MAX_CHARS: usize = 128;
+const INVALID_STACK_NAME: &str =
+    "stack name must be nonempty, at most 128 characters, and contain no controls";
+const SAME_INITIAL_BRANCH: &str = "initial branch must differ from trunk";
+const INITIAL_BRANCH_UNRELATED: &str = "initial branch and trunk have no common ancestor";
+const INITIAL_BRANCH_NOT_AHEAD: &str = "initial branch has no commits above trunk";
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -134,6 +140,59 @@ impl StackRepository {
 
     pub fn branch_tip(&self, branch_name: &str) -> Result<String, Error> {
         Ok(self.branch_tip_oid(branch_name)?.to_string())
+    }
+
+    pub fn create_initial_stack(
+        &self,
+        id: StackId,
+        repository_identity: String,
+        display_name: String,
+        trunk_branch: String,
+        initial_branch: String,
+    ) -> Result<Stack, Error> {
+        let name = display_name.trim();
+        if name.is_empty()
+            || name.chars().count() > STACK_NAME_MAX_CHARS
+            || display_name.chars().any(char::is_control)
+        {
+            return Err(Error::Validation { reason: INVALID_STACK_NAME.to_string() });
+        }
+        validated_branch_name(&trunk_branch)?;
+        validated_branch_name(&initial_branch)?;
+        if trunk_branch == initial_branch {
+            return Err(Error::Validation { reason: SAME_INITIAL_BRANCH.to_string() });
+        }
+        let trunk_tip = self.branch_tip(&trunk_branch)?;
+        let initial_tip = self.branch_tip(&initial_branch)?;
+        let fork_oid = self
+            .merge_base(&trunk_tip, &initial_tip)?
+            .ok_or_else(|| Error::Validation { reason: INITIAL_BRANCH_UNRELATED.to_string() })?;
+        if fork_oid == initial_tip {
+            return Err(Error::Validation { reason: INITIAL_BRANCH_NOT_AHEAD.to_string() });
+        }
+        let stack = Stack {
+            id,
+            repository_identity,
+            trunk_branch: trunk_branch.clone(),
+            display_name: Some(name.to_string()),
+            schema_version: STACK_SCHEMA_VERSION,
+            provenance: StackProvenance::Native {},
+            nodes: vec![StackNode {
+                branch_name: initial_branch.clone(),
+                tip_oid: initial_tip,
+                provider_binding: None,
+            }],
+            edges: vec![StackEdge {
+                child_branch: initial_branch,
+                parent_branch: trunk_branch,
+                fork_oid,
+                primary: true,
+            }],
+            native_chain_overrides: Vec::new(),
+            frozen_branches: Vec::new(),
+        };
+        validate_stack(&stack, self)?;
+        Ok(stack)
     }
 
     pub fn land_containment(&self, stack: &Stack, remote: &str) -> Result<String, Error> {

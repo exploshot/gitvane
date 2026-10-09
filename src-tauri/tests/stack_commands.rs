@@ -97,6 +97,7 @@ const STORE_RELEASE_POLL: Duration = Duration::from_millis(5);
 const UNKNOWN_COMMIT_OID: &str = "1234567890abcdef1234567890abcdef12345678";
 const BRANCH_A: &str = "stack/a";
 const BRANCH_B: &str = "stack/b";
+const MISSING_INITIAL_BRANCH: &str = "stack/missing-initial";
 const ANCHOR_BRANCH_CONTENT: &str = "branch layer\n";
 const ANCHOR_DESCENDANT_CONTENT: &str = "descendant edit\n";
 const ANCHOR_TRUNK_CONTENT: &str = "trunk edit\n";
@@ -1214,6 +1215,107 @@ async fn create_stack_persists_a_new_stack_and_rejects_recreation() {
         duplicate.refusal,
         Some(IpcRefusal::Stack { reason: IpcStackRefusal::StackAlreadyExists })
     ));
+    verify_named_stack_command_persists_selected_branches_and_rejects_duplicate_membership().await;
+    verify_named_stack_command_rejects_invalid_names_and_unavailable_repositories().await;
+}
+
+async fn verify_named_stack_command_persists_selected_branches_and_rejects_duplicate_membership() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    let created = ngg::stack_commands::create_stack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        " Delivery ".to_string(),
+        TRUNK_BRANCH.to_string(),
+        BRANCH_A.to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created.display_name.as_deref(), Some("Delivery"));
+    assert_eq!(created.trunk_branch, TRUNK_BRANCH);
+    assert_eq!(created.nodes.len(), 1);
+    assert_eq!(created.nodes[0].branch_name, BRANCH_A);
+    assert_eq!(created.edges.len(), 1);
+    assert_eq!(created.edges[0].parent_branch, TRUNK_BRANCH);
+
+    let reloaded = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
+        .await
+        .unwrap();
+    assert_eq!(reloaded.len(), 1);
+    assert_eq!(reloaded[0], created);
+
+    let duplicate = ngg::stack_commands::create_stack_impl(
+        None,
+        store,
+        repo_path,
+        "Another".to_string(),
+        TRUNK_BRANCH.to_string(),
+        BRANCH_A.to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(duplicate.code, IpcErrorCode::Stack);
+    assert!(matches!(
+        duplicate.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::BranchInTwoStacks })
+    ));
+}
+
+async fn verify_named_stack_command_rejects_invalid_names_and_unavailable_repositories() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    let invalid = ngg::stack_commands::create_stack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        " \n ".to_string(),
+        TRUNK_BRANCH.to_string(),
+        BRANCH_A.to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(invalid.code, IpcErrorCode::Validation);
+    let missing_branch = ngg::stack_commands::create_stack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        "Delivery".to_string(),
+        TRUNK_BRANCH.to_string(),
+        MISSING_INITIAL_BRANCH.to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(missing_branch.code, IpcErrorCode::GitRefNotFound);
+    let listed = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 0);
+
+    std::fs::remove_dir_all(path.join(GIT_DIRECTORY)).unwrap();
+    let unavailable = ngg::stack_commands::create_stack_impl(
+        None,
+        store,
+        repo_path,
+        "Delivery".to_string(),
+        TRUNK_BRANCH.to_string(),
+        BRANCH_A.to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(unavailable.code, IpcErrorCode::RepositoryPathUnavailable);
 }
 
 #[tokio::test]

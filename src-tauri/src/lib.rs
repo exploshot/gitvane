@@ -413,6 +413,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             stack_commands::get_stack,
             stack_commands::reconcile_stack,
             stack_commands::read_stack_branch_summaries,
+            stack_commands::create_stack,
             stack_commands::update_stack,
             stack_commands::preview_stack_restack,
             stack_commands::apply_stack_restack,

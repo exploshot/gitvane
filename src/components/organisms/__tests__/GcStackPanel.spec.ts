@@ -84,6 +84,7 @@ const mockCommands = vi.hoisted(() => ({
   reconcileStack: vi.fn(),
   readStackBranchSummaries: vi.fn(),
   updateStack: vi.fn(),
+  createStack: vi.fn(),
   openChangeRequestInBrowser: vi.fn(),
   listStacksForRepository: vi.fn(),
   stackRevision: vi.fn(),
@@ -700,15 +701,143 @@ describe('GcStackPanel', () => {
     expect(actions.filter((button) => button.props('variant') === 'primary')).toHaveLength(1)
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
     await wrapper.get('[data-stack-create]').trigger('click')
-    expect(wrapper.get('[data-stack-create-guide]').text()).toBe(STACK_VIEW_COPY.createStackGuide)
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(true)
+    expect(wrapper.get('[data-stack-create-trunk]').element).toHaveProperty('value', stack.trunkBranch)
     await wrapper.get('[data-stack-import]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-stack-import-unavailable]').text()).toBe(STACK_VIEW_COPY.importUnavailable)
     await wrapper.setProps({ repoPath: null })
     await wrapper.setProps({ repoPath })
     await flushPromises()
-    expect(wrapper.find('[data-stack-create-guide]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-import-unavailable]').exists()).toBe(false)
+  })
+
+  it('NGG-1730 creates a named stack from selected local branches and reloads it', async () => {
+    const created = linearStackFixture({
+      id: 'created-stack', displayName: 'Delivery',
+      nodes: [stackNode('feature/a', NODE_A_SHA)],
+      edges: [stackEdge('feature/a', 'main', TRUNK_SHA)],
+    })
+    let persisted = false
+    mockCommands.listStacksForRepository.mockImplementation(async () => ok(persisted ? [created] : []))
+    mockCommands.createStack.mockImplementation(async () => {
+      persisted = true
+      return ok(created)
+    })
+    const { wrapper, store } = panel()
+    await flushPromises()
+
+    await wrapper.get('[data-stack-create]').trigger('click')
+    await wrapper.get('[data-stack-create-name]').setValue('Delivery')
+    await wrapper.get('[data-stack-create-trunk]').setValue('main')
+    await wrapper.get('[data-stack-create-branch]').setValue('feature/a')
+    await wrapper.get('[data-stack-create-save]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.createStack).toHaveBeenCalledWith(repoPath, 'Delivery', 'main', 'feature/a')
+    expect(store.stateFor(repoPath).stacks).toEqual([created])
+    expect(store.selectedStack(repoPath)?.id).toBe(created.id)
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)
+  })
+
+  it('NGG-1730 validates the name and shows typed duplicate failures without retrying', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.createStack.mockResolvedValue({
+      status: 'error', error: {
+        code: 'stack', message: 'branch belongs to another stack',
+        refusal: { kind: 'stack', reason: 'branchInTwoStacks' },
+      },
+    })
+    const { wrapper, store } = panel()
+    await flushPromises()
+
+    await wrapper.get('[data-stack-create]').trigger('click')
+    await wrapper.get('[data-stack-create-save]').trigger('click')
+    expect(wrapper.get('[data-stack-create-error]').text()).toBe(STACK_VIEW_COPY.createStackNameRequired)
+    expect(mockCommands.createStack).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-stack-create-name]').setValue('Delivery')
+    await wrapper.get('[data-stack-create-save]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.createStack).toHaveBeenCalledTimes(1)
+    expect(store.stateFor(repoPath).createError?.code).toBe('stack')
+    expect(wrapper.get('[data-stack-create-error]').text()).toBe(STACK_VIEW_COPY.createStackDuplicate)
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(true)
+  })
+
+  it('NGG-1730 keeps branch loss unavailable and never submits stale selections', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    const { wrapper, repository } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-create]').trigger('click')
+    await wrapper.get('[data-stack-create-name]').setValue('Delivery')
+    repository.$patch({ branchesLoaded: false })
+    await flushPromises()
+
+    expect(wrapper.get('[data-stack-create-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.get('[data-stack-create-save]').attributes('disabled')).toBeDefined()
+    expect(mockCommands.createStack).not.toHaveBeenCalled()
+  })
+
+  it('NGG-1730 renders a typed unavailable state when the repository disappears during creation', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.createStack.mockResolvedValue({
+      status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
+    })
+    const { wrapper, store, toasts } = panel()
+    await flushPromises()
+
+    await wrapper.get('[data-stack-create]').trigger('click')
+    await wrapper.get('[data-stack-create-name]').setValue('Delivery')
+    await wrapper.get('[data-stack-create-save]').trigger('click')
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).createError?.code).toBe('repository_path_unavailable')
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-create-error]').exists()).toBe(false)
+    expect(mockCommands.createStack).toHaveBeenCalledTimes(1)
+    expect(toasts.items).toHaveLength(0)
+    expect(await store.createStack(repoPath, 'Delivery', 'main', 'feature/a')).toBe(false)
+    expect(mockCommands.createStack).toHaveBeenCalledTimes(1)
+    await store.reload(repoPath)
+    await flushPromises()
+    expect(store.stateFor(repoPath).createError).toBeNull()
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(true)
+  })
+
+  it('NGG-1730 closes a confirmed creation when reloading fails and does not invite a duplicate retry', async () => {
+    const created = linearStackFixture({
+      id: 'created-stack', displayName: 'Delivery',
+      nodes: [stackNode('feature/a', NODE_A_SHA)],
+      edges: [stackEdge('feature/a', 'main', TRUNK_SHA)],
+    })
+    mockCommands.listStacksForRepository
+      .mockResolvedValueOnce(ok([]))
+      .mockResolvedValueOnce(ipcFailure())
+      .mockResolvedValueOnce(ok([created]))
+    mockCommands.createStack.mockResolvedValue(ok(created))
+    const { wrapper, store } = panel()
+    const createAction = vi.spyOn(store, 'createStack')
+    await flushPromises()
+
+    await wrapper.get('[data-stack-create]').trigger('click')
+    await wrapper.get('[data-stack-create-name]').setValue('Delivery')
+    await wrapper.get('[data-stack-create-save]').trigger('click')
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).loadState).toBe('error')
+    expect(store.stateFor(repoPath).createError).toBeNull()
+    expect(createAction).toHaveBeenCalledTimes(1)
+    expect(await createAction.mock.results[0]?.value).toBe(true)
+    await store.reload(repoPath)
+    await flushPromises()
+    expect(store.stateFor(repoPath).loadState).toBe('ready')
+    expect(store.stateFor(repoPath).stacks).toHaveLength(1)
+    expect(store.stateFor(repoPath).stacks).toEqual([created])
+    expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)
+    expect(mockCommands.createStack).toHaveBeenCalledTimes(1)
   })
 
   it('NGG-1721 marks a stored trunk-only stack unavailable when its trunk disappears', async () => {
@@ -941,7 +1070,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(false)
-    expect(wrapper.get('[data-stack-empty]').text()).toBe(STACK_COPY.empty)
+    expect(wrapper.get('[data-stack-empty]').text()).toContain(STACK_COPY.empty)
     expect(STACK_COPY.empty).not.toMatch(/^Open a repository/)
   })
 
@@ -955,7 +1084,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-ui="stacks.import-offer"]').exists()).toBe(true)
-    expect(wrapper.get('[data-stack-empty]').text()).toBe('No stacks yet. Review the import offer above.')
+    expect(wrapper.get('[data-stack-empty]').text()).toContain('No stacks yet. Review the import offer above.')
   })
 
   it('shows frozen state beside the persisted branch', async () => {

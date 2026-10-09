@@ -20,7 +20,6 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(15);
 const PROBE_INTERVAL: Duration = Duration::from_millis(150);
 const ACCEPT_INTERVAL: Duration = Duration::from_millis(20);
 const RESPONSE_READ_TIMEOUT: Duration = Duration::from_millis(100);
-const HALF_CLOSED_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_HEAD_BYTES: usize = 32 * 1024;
 const MAX_CHUNK_LINE_BYTES: usize = 1024;
 const MAX_STATUS_LINE_BYTES: u64 = 128;
@@ -316,9 +315,7 @@ fn admit_authenticated_connection(
 ) -> Result<()> {
     let mut connections = connections.lock().map_err(|_| failure())?;
     let state = client_socket_state(client)?;
-    if state == ClientState::Closed
-        || (connections.len() > MAX_CONNECTIONS && state != ClientState::Open)
-    {
+    if state == ClientState::Closed {
         return Err(failure());
     }
     if connections.len() > MAX_CONNECTIONS {
@@ -706,7 +703,6 @@ fn transfer_response(
     id: usize,
 ) -> Result<()> {
     let mut bytes = [0; TRANSFER_BUFFER_BYTES];
-    let mut last_response_activity = Instant::now();
     loop {
         if stopping.load(Ordering::Acquire) {
             shutdown_guest_stream(source)?;
@@ -723,18 +719,13 @@ fn transfer_response(
                     return Err(failure());
                 }
                 record_activity(connections, id, false)?;
-                last_response_activity = Instant::now();
             }
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 if stopping.load(Ordering::Acquire) {
                     shutdown_guest_stream(source)?;
                     return Ok(());
                 }
-                let state = client_socket_state(client)?;
-                if state == ClientState::Closed
-                    || (state == ClientState::HalfClosed
-                        && last_response_activity.elapsed() >= HALF_CLOSED_IDLE_TIMEOUT)
-                {
+                if client_socket_state(client)? == ClientState::Closed {
                     shutdown_guest_stream(source)?;
                     return Ok(());
                 }

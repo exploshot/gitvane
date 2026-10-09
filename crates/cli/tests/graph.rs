@@ -50,6 +50,27 @@ fn insights_activity_json_matches_the_indexed_repository_projection() {
     assert!(result["volume"].as_array().expect("volume").len() >= 1);
     assert!(result["largest"].as_array().expect("largest").len() >= 1);
     assert!(!result.to_string().contains("author"));
+
+    let missing_repository = fixture.temp.path().join("missing-repository");
+    let (missing_exit, missing_reply) = json_in(&missing_repository, ["insights", "activity"]);
+    assert_eq!(missing_exit, 0, "{missing_reply}");
+    assert_eq!(missing_reply["result"]["state"], "unavailable");
+    assert_eq!(missing_reply["result"]["reason"], "repository");
+
+    let remote_runtime = fixture.temp.path().join("missing-remote-runtime");
+    let remote = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--remote")
+        .arg(remote_runtime)
+        .arg("--grant")
+        .arg("missing-grant")
+        .arg("--json")
+        .args(["insights", "activity"])
+        .output()
+        .unwrap();
+    let remote_reply: serde_json::Value = serde_json::from_slice(&remote.stdout).unwrap();
+    assert_eq!(remote.status.code(), Some(0), "{remote_reply}");
+    assert_eq!(remote_reply["result"]["state"], "unavailable");
+    assert_eq!(remote_reply["result"]["reason"], "repository");
 }
 
 #[tokio::test]

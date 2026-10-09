@@ -5,7 +5,9 @@ use shared_types::{CiInsights, CiInsightsUnavailableReason};
 use std::sync::Arc;
 
 use shared_errors::Error;
-use shared_types::repository_insights::{ActivityGrouping, ActivityQuery, RepositoryActivity};
+use shared_types::repository_insights::{
+    ActivityGrouping, ActivityQuery, ActivityUnavailableReason, RepositoryActivity,
+};
 use shared_types::{PrInsightsUnavailableReason, RepositoryPrInsightsState};
 use std::future::Future;
 use std::time::Duration;
@@ -109,19 +111,27 @@ pub async fn activity(
     };
     let query = ActivityQuery { from_day, through_day, grouping: group_by.into(), selection: None };
     workspace_runtime::repository_insights::validate_query(&query)?;
-    let indexed = target
+    let indexed = match target
         .indexed_read(
             ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
             None,
         )
-        .await?;
+        .await
+    {
+        Ok(indexed) => indexed,
+        Err(_) => return unavailable_activity(ActivityUnavailableReason::HistoryIndex),
+    };
     let ReadResult::CommitIndexStatus(mut status) = indexed else {
         return Err(result_mismatch(COMMAND));
     };
     while !status.is_complete {
-        let progress = target
+        let progress = match target
             .read(ReadOperation::CommitIndexProgress { snapshot: status.snapshot.clone() })
-            .await?;
+            .await
+        {
+            Ok(progress) => progress,
+            Err(_) => return unavailable_activity(ActivityUnavailableReason::HistoryIndex),
+        };
         let ReadResult::CommitIndexProgress(next) = progress else {
             return Err(result_mismatch(COMMAND));
         };
@@ -130,7 +140,7 @@ pub async fn activity(
             tokio::time::sleep(ACTIVITY_PROGRESS_POLL).await;
         }
     }
-    let activity = wait_for_activity(|| {
+    let activity = match wait_for_activity(|| {
         let snapshot = status.snapshot.clone();
         let query = query.clone();
         async move {
@@ -141,7 +151,11 @@ pub async fn activity(
             Ok(activity)
         }
     })
-    .await?;
+    .await
+    {
+        Ok(activity) => activity,
+        Err(_) => return unavailable_activity(ActivityUnavailableReason::Cache),
+    };
     let text = match &activity {
         RepositoryActivity::Ready { calendar, indexed_count, .. } => {
             format!("{indexed_count} commits indexed across {} active days\n", calendar.len())
@@ -150,6 +164,28 @@ pub async fn activity(
         RepositoryActivity::Unavailable { .. } => UNAVAILABLE.to_owned(),
     };
     Output::new(COMMAND, &activity, text)
+}
+
+pub async fn activity_global(
+    from_day: Option<i64>,
+    through_day: Option<i64>,
+    group_by: GroupBy,
+    global: &GlobalArgs,
+) -> Result<Output, Failure> {
+    let target = match Target::open(global).await {
+        Ok(target) => target,
+        Err(_) => return unavailable_activity(ActivityUnavailableReason::Repository),
+    };
+    let output = activity(from_day, through_day, group_by, &target).await;
+    match target.close().await {
+        Ok(()) => output,
+        Err(_) => unavailable_activity(ActivityUnavailableReason::Repository),
+    }
+}
+
+fn unavailable_activity(reason: ActivityUnavailableReason) -> Result<Output, Failure> {
+    let activity = RepositoryActivity::Unavailable { reason };
+    Output::new(COMMAND, &activity, UNAVAILABLE.to_owned())
 }
 async fn local_prs(global: &GlobalArgs) -> RepositoryPrInsightsState {
     let path = match &global.repo {

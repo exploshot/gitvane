@@ -548,6 +548,11 @@ pub(crate) async fn run_with_placement(
         Command::Insights { command: insights::InsightsCommand::Prs } => {
             return insights::prs(global).await;
         }
+        Command::Insights {
+            command: insights::InsightsCommand::Activity { from_day, through_day, group_by },
+        } => {
+            return insights::activity_global(from_day, through_day, group_by, global).await;
+        }
         Command::Pr { command } if command.detached() => {
             return pr::run_global(command, global, mcp).await;
         }

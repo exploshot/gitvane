@@ -1,8 +1,9 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcFlowsView from '@/components/organisms/GcFlowsView.vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
-import type { AgentRunDetail, FlowDefinition, FlowRecord, FlowSimulation } from '@/types/generated/bindings'
+import type { AgentRunDetail, FlowDefinition, FlowExecution, FlowRecord, FlowSimulation } from '@/types/generated/bindings'
 import { agentRun } from '@/tests/support/agentRunFixtures'
 
 const mocks = vi.hoisted(() => ({
@@ -10,7 +11,8 @@ const mocks = vi.hoisted(() => ({
   archiveFlow: vi.fn(), restoreFlow: vi.fn(), saveFlowDraft: vi.fn(),
   saveFlowVersion: vi.fn(), importFlowYaml: vi.fn(), exportFlowYaml: vi.fn(),
   validateFlow: vi.fn(), parseFlowYaml: vi.fn(), renderFlowYaml: vi.fn(),
-  simulateFlow: vi.fn(),
+  simulateFlow: vi.fn(), listFlowExecutions: vi.fn(), getFlowExecution: vi.fn(), getFlowExecutionForRun: vi.fn(),
+  startFlowExecution: vi.fn(), approveFlowExecution: vi.fn(), rejectFlowExecution: vi.fn(), stopFlowExecution: vi.fn(),
 }))
 
 vi.mock('@/api/flows', () => ({
@@ -45,6 +47,25 @@ function fixture(): FlowRecord {
   }
 }
 
+function executionFixture(): FlowExecution {
+  return {
+    id: 'execution-1', flowId: 'example', version: 1, definition: fixture().draft,
+    package: { repositoryPath: '/tmp/example', title: 'Implement issue', brief: 'Change code', targetBranch: 'main', plan: ['Work'] },
+    plan: ['Work'], state: 'waiting_review', currentNodeId: 'worker', revision: 4,
+    nodes: [
+      { nodeId: 'start', state: 'completed', attempts: 1, startedAtMs: 1_000, finishedAtMs: 2_000, agentRunIds: [], localPullRequestIds: [], reviewVerdicts: [], gateResults: [] },
+      { nodeId: 'worker', state: 'waiting', attempts: 2, startedAtMs: 2_000, finishedAtMs: null, agentRunIds: ['run-1'], localPullRequestIds: ['local-1'], reviewVerdicts: ['accepted'], gateResults: [] },
+      { nodeId: 'done', state: 'queued', attempts: 0, startedAtMs: null, finishedAtMs: null, agentRunIds: [], localPullRequestIds: [], reviewVerdicts: [], gateResults: [] },
+    ],
+    events: [
+      { sequence: 1, nodeId: 'start', state: 'completed', outcome: 'received', attempt: 1, atMs: 2_000 },
+      { sequence: 2, nodeId: 'worker', state: 'completed', outcome: 'completed', attempt: 1, atMs: 2_000 },
+      { sequence: 3, nodeId: 'worker', state: 'waiting', outcome: 'completed', attempt: 2, atMs: 3_000 },
+    ],
+    createdAtMs: 1_000, updatedAtMs: 3_000,
+  } as FlowExecution
+}
+
 async function openDesigner() {
   const wrapper = mount(GcFlowsView)
   await flushPromises()
@@ -56,8 +77,11 @@ async function openDesigner() {
 }
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   for (const mock of Object.values(mocks)) mock.mockReset()
   mocks.listFlows.mockResolvedValue([fixture().summary])
+  mocks.listFlowExecutions.mockResolvedValue([])
+  mocks.getFlowExecutionForRun.mockResolvedValue(null)
   mocks.getFlow.mockImplementation(async () => fixture())
   mocks.validateFlow.mockResolvedValue(undefined)
   mocks.renderFlowYaml.mockResolvedValue('version: 1\nid: example')
@@ -78,6 +102,65 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('GcFlowsView', () => {
+  it('opens a Workbench run on its pinned flow execution', async () => {
+    mocks.getFlowExecutionForRun.mockResolvedValue(executionFixture())
+    mocks.listFlowExecutions.mockResolvedValue([executionFixture()])
+    const wrapper = mount(GcFlowsView, { props: {
+      runId: 'run-1', runDetail: null, runHistoryPhase: 'ready', showRun: true,
+    } })
+    await flushPromises()
+    expect(mocks.getFlowExecutionForRun).toHaveBeenCalledWith('run-1')
+    expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="flow.selected-run"]').exists()).toBe(false)
+  })
+  it('draws pinned execution overlays, edge counts and clicked node data', async () => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    mocks.listFlowExecutions.mockResolvedValue([executionFixture()])
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    const graph = wrapper.getComponent(GcNodeCanvas).props('graph')
+    expect(graph.nodes).toHaveLength(3)
+    expect(graph.nodes.find(node => node.id === 'worker')?.attemptLabel).toBe('2/2')
+    expect(graph.nodes.find(node => node.id === 'worker')?.checkpoint).toBe(true)
+    expect(graph.edges.find(edge => edge.from === 'start')?.takenCount).toBe(1)
+    expect(graph.edges.find(edge => edge.from === 'worker' && edge.port === 'completed')?.takenCount).toBe(1)
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).toContain('Implement issue')
+    expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).toContain('run-1')
+    expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).toContain('accepted')
+  })
+
+  it('approves a checkpoint from the canvas with the pinned revision', async () => {
+    mocks.listFlowExecutions.mockResolvedValue([executionFixture()])
+    mocks.approveFlowExecution.mockResolvedValue(executionFixture())
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    await wrapper.get('[data-node="worker"] [aria-label="Approve"]').trigger('click')
+    await flushPromises()
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+  })
+
+  it('rejects a checkpoint from the node panel with the pinned revision', async () => {
+    mocks.listFlowExecutions.mockResolvedValue([executionFixture()])
+    mocks.rejectFlowExecution.mockResolvedValue(executionFixture())
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    await wrapper.get('[data-ui="flow.checkpoint-reject"]').trigger('click')
+    await flushPromises()
+    expect(mocks.rejectFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+  })
   it('shows the selected recorded run path and artifacts separately from flow definitions', async () => {
     const run = agentRun()
     const detail: AgentRunDetail = {

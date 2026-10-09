@@ -124,6 +124,13 @@ pub fn specta_builder() -> StableSpectaBuilder {
     let inner = tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             flow_commands::list_flows,
+            flow_commands::list_flow_executions,
+            flow_commands::get_flow_execution,
+            flow_commands::get_flow_execution_for_run,
+            flow_commands::start_flow_execution,
+            flow_commands::approve_flow_execution,
+            flow_commands::reject_flow_execution,
+            flow_commands::stop_flow_execution,
             flow_commands::get_flow,
             flow_commands::create_flow,
             flow_commands::duplicate_flow,

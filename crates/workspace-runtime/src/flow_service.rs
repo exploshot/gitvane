@@ -1,0 +1,161 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use shared_errors::{Error, FlowRejection, Result};
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
+
+use crate::flow_execution::{self, FlowNodeRunner, FlowProgress};
+use crate::flows;
+
+fn rejected(reason: FlowRejection) -> Error {
+    Error::Flow { reason }
+}
+
+fn now_ms() -> Result<i64> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
+    i64::try_from(elapsed.as_millis()).map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
+}
+
+pub struct FlowService {
+    store: Arc<store::SqlStore>,
+    runner: Arc<dyn FlowNodeRunner>,
+}
+
+struct StoreProgress {
+    store: Arc<store::SqlStore>,
+    revision: tokio::sync::Mutex<u64>,
+}
+
+impl StoreProgress {
+    fn new(store: Arc<store::SqlStore>, revision: u64) -> Self {
+        Self { store, revision: tokio::sync::Mutex::new(revision) }
+    }
+}
+
+impl FlowProgress for StoreProgress {
+    fn persist<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut revision = self.revision.lock().await;
+            self.store.update_flow_execution(execution.clone(), *revision).await?;
+            *revision = execution.revision;
+            Ok(())
+        })
+    }
+}
+
+impl FlowService {
+    pub fn new(store: Arc<store::SqlStore>, runner: Arc<dyn FlowNodeRunner>) -> Self {
+        Self { store, runner }
+    }
+
+    pub async fn start(
+        &self,
+        flow_id: String,
+        version: u32,
+        package: FlowPackage,
+    ) -> Result<FlowExecution> {
+        flows::ensure_builtin(self.store.as_ref()).await?;
+        let record = self.store.get_flow(flow_id).await?;
+        if record.summary.archived {
+            return Err(rejected(FlowRejection::Checkpoint));
+        }
+        let pinned = record
+            .versions
+            .into_iter()
+            .find(|entry| entry.number == version)
+            .ok_or_else(|| rejected(FlowRejection::VersionNotFound))?;
+        let id = AgentRunId::generate()?.to_hex();
+        let mut execution =
+            flow_execution::start(id, version, pinned.definition, package, now_ms()?)?;
+        self.store.create_flow_execution(execution.clone()).await?;
+        let progress = StoreProgress::new(Arc::clone(&self.store), execution.revision);
+        flow_execution::drive_with_progress(
+            self.runner.as_ref(),
+            &progress,
+            &mut execution,
+            now_ms()?,
+        )
+        .await?;
+        Ok(execution)
+    }
+
+    pub async fn get(&self, id: String) -> Result<FlowExecution> {
+        self.store.get_flow_execution(id).await
+    }
+
+    pub async fn list(&self, flow_id: String) -> Result<Vec<FlowExecution>> {
+        self.store.list_flow_executions(flow_id).await
+    }
+
+    async fn claim(&self, id: String, expected_revision: u64) -> Result<(FlowExecution, u64)> {
+        let execution = self.store.get_flow_execution(id).await?;
+        if execution.revision != expected_revision {
+            return Err(rejected(FlowRejection::ExecutionChanged));
+        }
+        if !matches!(
+            execution.state,
+            FlowExecutionState::WaitingReview
+                | FlowExecutionState::WaitingDelivery
+                | FlowExecutionState::WaitingGateRetry
+        ) {
+            return Err(rejected(FlowRejection::Checkpoint));
+        }
+        let mut claimed = execution.clone();
+        claimed.state = FlowExecutionState::Running;
+        claimed.revision = claimed
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| rejected(FlowRejection::ExecutionChanged))?;
+        claimed.updated_at_ms = now_ms()?;
+        self.store.update_flow_execution(claimed.clone(), expected_revision).await?;
+        Ok((execution, claimed.revision))
+    }
+
+    pub async fn approve(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        let (mut execution, claimed_revision) = self.claim(id, expected_revision).await?;
+        execution.revision = claimed_revision;
+        let progress = StoreProgress::new(Arc::clone(&self.store), claimed_revision);
+        flow_execution::approve_with_progress(
+            self.runner.as_ref(),
+            &progress,
+            &mut execution,
+            now_ms()?,
+        )
+        .await?;
+        Ok(execution)
+    }
+
+    pub async fn reject(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        let (mut execution, claimed_revision) = self.claim(id, expected_revision).await?;
+        execution.revision = claimed_revision;
+        let progress = StoreProgress::new(Arc::clone(&self.store), claimed_revision);
+        flow_execution::reject_with_progress(
+            self.runner.as_ref(),
+            &progress,
+            &mut execution,
+            now_ms()?,
+        )
+        .await?;
+        Ok(execution)
+    }
+
+    pub async fn stop(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        let mut execution = self.store.get_flow_execution(id).await?;
+        if execution.revision != expected_revision {
+            return Err(rejected(FlowRejection::ExecutionChanged));
+        }
+        if execution.state == FlowExecutionState::Running {
+            return Err(rejected(FlowRejection::Checkpoint));
+        }
+        flow_execution::stop(&mut execution, now_ms()?)?;
+        self.store.update_flow_execution(execution, expected_revision).await
+    }
+}

@@ -37,7 +37,7 @@ export const AGENT_WORKSPACE_SURFACES = ['workbench', 'map', 'metrics', 'flows']
 export type AgentWorkspaceSurface = typeof AGENT_WORKSPACE_SURFACES[number]
 export const AGENT_DETAIL_TABS = ['overview', 'timeline', 'events', 'messages', 'tools'] as const
 export const AGENT_CONSOLE_TABS = ['output', 'comments', 'raw'] as const
-export const AGENT_MAP_NODE_GAP = { top: 48, repoX: 32, runX: 620, worktreeX: 330, row: 104, nodeWidth: 260, nodeCenterY: 35, shortId: 8, canvasWidth: 960 } as const
+export const AGENT_MAP_NODE_GAP = { top: 48, repoX: 32, flowX: 330, runX: 620, worktreeX: 910, targetX: 1200, row: 104, nodeWidth: 260, nodeCenterY: 35, shortId: 8, canvasWidth: 1500, linkLimit: 100 } as const
 export const AGENT_MAP_ZOOM_MIN = 0.5
 export const AGENT_MAP_ZOOM_MAX = 1.5
 export const AGENT_MAP_ZOOM_STEP = 0.1
@@ -100,6 +100,8 @@ export const AGENT_WORKBENCH_COPY = {
 } as const
 
 export const AGENT_WORKSPACE_COPY = {
+  flowExecution: 'Flow execution',
+  target: 'Target',
   title: 'Agent workspace',
   returnToRepository: 'Return to repository',
   returnToHome: 'Return to home',

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { startAgentRun, getAgentAuthorArtifact, readAgentArtifactChunk } from '@/api/agentRuns'
+import { getFlowExecutionForRun } from '@/api/flows'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -23,6 +24,7 @@ import {
 } from '@/constants/agentRuns'
 import type { AgentWorkspaceSurface } from '@/constants/agentRuns'
 import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
+import { FLOW_COPY } from '@/constants/flows'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -33,7 +35,7 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { commands } from '@/types/generated/bindings'
-import type { AgentRun, AgentRunDetail, AgentRunId, BusPrincipalId } from '@/types/generated/bindings'
+import type { AgentRun, AgentRunDetail, AgentRunId, BusPrincipalId, FlowExecution } from '@/types/generated/bindings'
 import type { AgentRunAction } from '@/stores/agentRuns'
 
 const repository = useRepositoryStore()
@@ -66,6 +68,10 @@ const selectedRunId = ref<AgentRunId | null>(shell.agentRunTarget)
 shell.agentRunTarget = null
 const surface = ref<AgentWorkspaceSurface>('workbench')
 const showFlowRun = ref(false)
+const selectedFlowExecutionId = ref<string | null>(null)
+const flowLinks = ref<Record<string, FlowExecution>>({})
+const flowMapUnavailable = ref(false)
+let flowMapGeneration = 0
 const detailTab = ref<'overview' | 'timeline' | 'events' | 'messages' | 'tools'>('overview')
 const consoleTab = ref<'output' | 'comments' | 'raw'>('output')
 const runQuery = ref('')
@@ -121,23 +127,60 @@ const consoleLines = computed(() => {
 })
 const mapRuns = computed(() => runList.value.map((run, index) => ({ run, x: AGENT_MAP_NODE_GAP.runX, y: AGENT_MAP_NODE_GAP.top + index * AGENT_MAP_NODE_GAP.row })))
 const mapOwners = computed(() => agentRuns.owners.map((owner, index) => ({ owner, x: AGENT_MAP_NODE_GAP.worktreeX, y: AGENT_MAP_NODE_GAP.top + index * AGENT_MAP_NODE_GAP.row })))
+const mapFlows = computed(() => [...new Map(Object.values(flowLinks.value).map(execution => [execution.id, execution])).values()]
+  .map((execution, index) => ({ execution, x: AGENT_MAP_NODE_GAP.flowX, y: AGENT_MAP_NODE_GAP.top + index * AGENT_MAP_NODE_GAP.row })))
 const mapEdges = computed(() => {
   const edges: { fromX: number; fromY: number; toX: number; toY: number }[] = []
-  for (const entry of mapOwners.value) edges.push({
+  for (const flow of mapFlows.value) edges.push({
     fromX: AGENT_MAP_NODE_GAP.repoX + AGENT_MAP_NODE_GAP.nodeWidth,
     fromY: AGENT_MAP_NODE_GAP.top + AGENT_MAP_NODE_GAP.nodeCenterY,
-    toX: entry.x, toY: entry.y + AGENT_MAP_NODE_GAP.nodeCenterY,
+    toX: flow.x, toY: flow.y + AGENT_MAP_NODE_GAP.nodeCenterY,
   })
   for (const entry of mapRuns.value) {
+    const linked = flowLinks.value[entry.run.runId]
+    const flow = mapFlows.value.find(row => row.execution.id === linked?.id)
     const owner = mapOwners.value.find(row => row.owner.owner?.runId === entry.run.runId)
     edges.push({
-      fromX: owner === undefined ? AGENT_MAP_NODE_GAP.repoX + AGENT_MAP_NODE_GAP.nodeWidth : owner.x + AGENT_MAP_NODE_GAP.nodeWidth,
-      fromY: owner === undefined ? AGENT_MAP_NODE_GAP.top + AGENT_MAP_NODE_GAP.nodeCenterY : owner.y + AGENT_MAP_NODE_GAP.nodeCenterY,
+      fromX: flow === undefined ? AGENT_MAP_NODE_GAP.repoX + AGENT_MAP_NODE_GAP.nodeWidth : flow.x + AGENT_MAP_NODE_GAP.nodeWidth,
+      fromY: flow === undefined ? AGENT_MAP_NODE_GAP.top + AGENT_MAP_NODE_GAP.nodeCenterY : flow.y + AGENT_MAP_NODE_GAP.nodeCenterY,
       toX: entry.x, toY: entry.y + AGENT_MAP_NODE_GAP.nodeCenterY,
     })
+    if (owner !== undefined) edges.push({
+      fromX: entry.x + AGENT_MAP_NODE_GAP.nodeWidth,
+      fromY: entry.y + AGENT_MAP_NODE_GAP.nodeCenterY,
+      toX: owner.x, toY: owner.y + AGENT_MAP_NODE_GAP.nodeCenterY,
+    })
+    if (flow !== undefined) edges.push({
+      fromX: owner === undefined ? entry.x + AGENT_MAP_NODE_GAP.nodeWidth : owner.x + AGENT_MAP_NODE_GAP.nodeWidth,
+      fromY: owner === undefined ? entry.y + AGENT_MAP_NODE_GAP.nodeCenterY : owner.y + AGENT_MAP_NODE_GAP.nodeCenterY,
+      toX: AGENT_MAP_NODE_GAP.targetX, toY: flow.y + AGENT_MAP_NODE_GAP.nodeCenterY,
+    })
   }
+  for (const owner of mapOwners.value.filter(row => !mapRuns.value.some(run => run.run.runId === row.owner.owner?.runId))) edges.push({
+    fromX: AGENT_MAP_NODE_GAP.repoX + AGENT_MAP_NODE_GAP.nodeWidth,
+    fromY: AGENT_MAP_NODE_GAP.top + AGENT_MAP_NODE_GAP.nodeCenterY,
+    toX: owner.x, toY: owner.y + AGENT_MAP_NODE_GAP.nodeCenterY,
+  })
   return edges
 })
+watch(() => [surface.value, repository.repoPath, runList.value.map(run => run.runId).join('|')], async () => {
+  const generation = ++flowMapGeneration
+  flowLinks.value = {}
+  flowMapUnavailable.value = false
+  if (surface.value !== 'map' || repository.repoPath === null || agentRuns.phase !== 'ready') return
+  if (runList.value.length > AGENT_MAP_NODE_GAP.linkLimit) {
+    flowMapUnavailable.value = true
+    return
+  }
+  try {
+    const linked = await Promise.all(runList.value.map(async run => ({ runId: run.runId, execution: await getFlowExecutionForRun(run.runId) })))
+    if (generation !== flowMapGeneration) return
+    flowLinks.value = Object.fromEntries(linked.filter(item => item.execution !== null)
+      .map(item => [item.runId, item.execution as FlowExecution]))
+  } catch {
+    if (generation === flowMapGeneration) flowMapUnavailable.value = true
+  }
+}, { immediate: true })
 const metricIsolation = computed(() => {
   const counts = new Map<string, number>()
   for (const run of runList.value) {
@@ -302,6 +345,13 @@ async function openSelectedWorktree(): Promise<void> {
 
 function viewFlowExecution(): void {
   showFlowRun.value = true
+  selectedFlowExecutionId.value = null
+  surface.value = 'flows'
+}
+
+function openMapFlowExecution(id: string): void {
+  selectedFlowExecutionId.value = id
+  showFlowRun.value = false
   surface.value = 'flows'
 }
 
@@ -1052,9 +1102,9 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             </div>
           </div>
           <GcEmptyState
-            v-if="agentRuns.phase === 'repositoryUnavailable' || agentRuns.phase === 'error'"
+            v-if="agentRuns.phase === 'repositoryUnavailable' || agentRuns.phase === 'error' || flowMapUnavailable"
             icon="warning"
-            :line="AGENT_RUN_COPY.unavailable"
+            :line="flowMapUnavailable ? FLOW_COPY.executionUnavailable : AGENT_RUN_COPY.unavailable"
           />
           <div
             v-else
@@ -1075,7 +1125,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 <svg
                   class="agents-map-wires"
                   :width="AGENT_MAP_NODE_GAP.canvasWidth"
-                  :height="AGENT_MAP_NODE_GAP.top + (Math.max(mapRuns.length, mapOwners.length) + 1) * AGENT_MAP_NODE_GAP.row"
+                  :height="AGENT_MAP_NODE_GAP.top + (Math.max(mapRuns.length, mapOwners.length, mapFlows.length) + 1) * AGENT_MAP_NODE_GAP.row"
                   aria-hidden="true"
                 >
                   <path
@@ -1095,6 +1145,19 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                     {{ repository.repoPath === null ? AGENT_WORKBENCH_COPY.unknown : visibleRepositoryText(repository.repoPath) }}
                   </strong>
                 </div>
+                <button
+                  v-for="entry in mapFlows"
+                  :key="entry.execution.id"
+                  type="button"
+                  class="agents-map-node flow-execution"
+                  :data-flow-execution="entry.execution.id"
+                  :style="{ left: `${entry.x}px`, top: `${entry.y}px` }"
+                  @click="openMapFlowExecution(entry.execution.id)"
+                >
+                  <small>{{ AGENT_WORKSPACE_COPY.flowExecution }} · {{ entry.execution.state }}</small>
+                  <strong>{{ entry.execution.definition.name }}</strong>
+                  <span>{{ entry.execution.id }}</span>
+                </button>
                 <div
                   v-for="entry in mapOwners"
                   :key="entry.owner.worktree.path"
@@ -1127,6 +1190,15 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                     {{ entry.run.runId }}
                   </span>
                 </button>
+                <div
+                  v-for="entry in mapFlows"
+                  :key="`target-${entry.execution.id}`"
+                  class="agents-map-node target"
+                  :style="{ left: `${AGENT_MAP_NODE_GAP.targetX}px`, top: `${entry.y}px` }"
+                >
+                  <small>{{ AGENT_WORKSPACE_COPY.target }}</small>
+                  <strong>{{ entry.execution.package.targetBranch }}</strong>
+                </div>
               </div>
             </div>
             <aside class="agents-map-inspector">
@@ -1392,7 +1464,10 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
           </GcCard>
         </div>
         <GcFlowsView v-if="surface === 'flows'" :run-id="selectedRunId" :run-detail="detail"
-          :run-history-phase="selectedRunUnavailable ? 'unavailable' : history.phase" :show-run="showFlowRun" />
+          :execution-id="selectedFlowExecutionId"
+          :repository-path="repository.repoPath" :target-branch="repository.localBranches.find(branch => branch.isHead)?.name ?? null"
+          :run-history-phase="selectedRunUnavailable ? 'unavailable' : history.phase" :show-run="showFlowRun"
+          @open-run="selectedRunId = $event; surface = 'workbench'" />
       </div>
       <p
         v-if="authorMessage"

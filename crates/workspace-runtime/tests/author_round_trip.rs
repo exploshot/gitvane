@@ -254,6 +254,8 @@ async fn completed_author(
 struct RoundTrip {
     repository_path: String,
     store: Arc<store::SqlStore>,
+    services: RunServices,
+    author_run_ids: Vec<AgentRunId>,
     staged: LocalPullRequest,
     with_feedback: LocalPullRequest,
     feedback_thread: LocalReviewThread,
@@ -469,6 +471,8 @@ async fn reviewed_round_trip() -> RoundTrip {
     RoundTrip {
         repository_path: repository_path.to_owned(),
         store,
+        services,
+        author_run_ids: vec![author.run.run_id, revision.run.run_id],
         staged,
         with_feedback,
         feedback_thread: *feedback_thread,
@@ -477,6 +481,28 @@ async fn reviewed_round_trip() -> RoundTrip {
         revision_inputs,
         _scratch: scratch,
     }
+}
+
+#[tokio::test]
+async fn completed_flow_authors_remove_only_their_clean_worktrees() {
+    let round_trip = reviewed_round_trip().await;
+    assert_eq!(round_trip.author_run_ids.len(), 2);
+    for run_id in &round_trip.author_run_ids {
+        let before = round_trip.store.get_agent_run(*run_id).await.expect("author before cleanup");
+        assert_eq!(before.run.disposition, WorktreeDisposition::CleanRemovable);
+        let path = before.run.worktree_path.as_ref().expect("author path");
+        assert!(Path::new(path).is_dir());
+        let after = round_trip
+            .services
+            .remove_completed_author_worktree(*run_id)
+            .await
+            .expect("remove completed author worktree");
+        assert_eq!(after.disposition, WorktreeDisposition::Removed);
+        assert!(!Path::new(path).exists());
+    }
+    let rejected =
+        round_trip.services.remove_completed_author_worktree(round_trip.report.run_id).await;
+    assert!(rejected.is_err());
 }
 
 #[tokio::test]

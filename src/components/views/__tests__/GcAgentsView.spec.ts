@@ -36,6 +36,8 @@ const busMocks = vi.hoisted(() => ({
   getBusMailboxMode: vi.fn(), releaseHeldBusDelivery: vi.fn(), setBusMailboxMode: vi.fn(), subscribeBusChanges: vi.fn(),
 }))
 
+const flowMocks = vi.hoisted(() => ({ getFlowExecutionForRun: vi.fn() }))
+
 const commands = vi.hoisted(() => ({
   openLocalPullRequest: vi.fn(), createLocalPullRequest: vi.fn(), advanceLocalPullRequest: vi.fn(),
   resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(),
@@ -43,6 +45,7 @@ const commands = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api/agentRuns', () => ({ ...mocks, AgentRunApiError: class extends Error {} }))
+vi.mock('@/api/flows', () => flowMocks)
 vi.mock('@/api/agentBus', () => ({
   ...busMocks,
   AgentBusApiError: class extends Error {
@@ -61,6 +64,8 @@ vi.mock('@/types/generated/bindings', async () => {
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.unstubAllGlobals() })
 beforeEach(() => {
+  flowMocks.getFlowExecutionForRun.mockReset()
+  flowMocks.getFlowExecutionForRun.mockResolvedValue(null)
   for (const mock of Object.values(mocks)) mock.mockReset()
   for (const mock of Object.values(busMocks)) mock.mockReset()
   busMocks.getAgentBusMailboxes.mockResolvedValue([])
@@ -799,6 +804,23 @@ describe('GcAgentsView', () => {
     canvas.element.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
     await wrapper.get('[aria-label="Reset map"]').trigger('click')
     expect(wrapper.get('.agents-map-tools').text()).toContain('100%')
+  })
+
+  it('groups a linked run under its flow execution and target on the map', async () => {
+    const run = agentRun()
+    flowMocks.getFlowExecutionForRun.mockResolvedValue({
+      id: 'execution-1', flowId: 'implement-review-deliver', state: 'waiting_review',
+      definition: { name: 'Implement, review & deliver' },
+      package: { targetBranch: 'main' },
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    await flushPromises()
+    expect(flowMocks.getFlowExecutionForRun).toHaveBeenCalledWith(run.runId)
+    expect(wrapper.findAll('[data-flow-execution]')).toHaveLength(1)
+    expect(wrapper.get('[data-flow-execution="execution-1"]').text()).toContain('Implement, review & deliver')
+    expect(wrapper.get('.agents-map-node.target').text()).toContain('main')
   })
 
   it('keeps Map selected while inspecting another run until Open in Workbench', async () => {

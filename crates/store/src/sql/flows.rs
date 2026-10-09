@@ -2,7 +2,9 @@ use diesel::prelude::*;
 use diesel::sql_query;
 use diesel::sql_types::{BigInt, Text};
 use shared_errors::{Error, FlowRejection, Result};
-use shared_types::flow::{FlowDefinition, FlowRecord, FlowSimulation, FlowSummary, FlowVersion};
+use shared_types::flow::{
+    FlowDefinition, FlowExecution, FlowRecord, FlowSimulation, FlowSummary, FlowVersion,
+};
 
 use crate::sql::error::{sql_err, write_transaction};
 use crate::sql::worker::SqlStore;
@@ -10,6 +12,8 @@ use crate::sql::worker::SqlStore;
 const FLOW_TABLE: &str = "flow_definitions";
 const VERSION_TABLE: &str = "flow_versions";
 const SIMULATION_TABLE: &str = "flow_simulations";
+const EXECUTION_TABLE: &str = "flow_executions";
+const EXECUTION_RUN_TABLE: &str = "flow_execution_agent_runs";
 const LIST_OPERATION: &str = "flow_list";
 const GET_OPERATION: &str = "flow_get";
 const CREATE_OPERATION: &str = "flow_create";
@@ -20,6 +24,20 @@ const SIMULATION_OPERATION: &str = "flow_simulation_record";
 const MAX_STORED_FLOWS: i64 = 1_000;
 const MAX_RECORDED_SIMULATIONS: i64 = 100;
 const MAX_STORED_JSON_BYTES: usize = 250_000;
+const MAX_EXECUTION_JSON_BYTES: usize = 1_000_000;
+const MAX_LISTED_EXECUTIONS: i64 = 100;
+const EXECUTION_CREATE_OPERATION: &str = "flow_execution_create";
+const EXECUTION_GET_OPERATION: &str = "flow_execution_get";
+const EXECUTION_LIST_OPERATION: &str = "flow_execution_list";
+const EXECUTION_UPDATE_OPERATION: &str = "flow_execution_update";
+const EXECUTION_INSERT_SQL: &str = "INSERT INTO flow_executions (id, flow_id, created_at_ms, revision, execution_json) VALUES (?, ?, ?, ?, ?)";
+const EXECUTION_GET_SQL: &str = "SELECT execution_json FROM flow_executions WHERE id = ?";
+const EXECUTION_LIST_SQL: &str = "SELECT execution_json FROM flow_executions WHERE flow_id = ? ORDER BY created_at_ms DESC, id DESC LIMIT ?";
+const EXECUTION_UPDATE_SQL: &str =
+    "UPDATE flow_executions SET revision = ?, execution_json = ? WHERE id = ? AND revision = ?";
+const EXECUTION_RUN_INSERT_SQL: &str =
+    "INSERT INTO flow_execution_agent_runs (run_id, execution_id) VALUES (?, ?)";
+const EXECUTION_FOR_RUN_SQL: &str = "SELECT execution_json FROM flow_executions WHERE id = (SELECT execution_id FROM flow_execution_agent_runs WHERE run_id = ?)";
 
 const LIST_SQL: &str =
     "SELECT id, name, archived, latest_version FROM flow_definitions ORDER BY name, id LIMIT ?";
@@ -84,6 +102,156 @@ struct VersionRow {
 struct SimulationRow {
     #[diesel(sql_type = Text)]
     simulation_json: String,
+}
+
+#[derive(QueryableByName)]
+struct ExecutionRow {
+    #[diesel(sql_type = Text)]
+    execution_json: String,
+}
+
+fn execution_json(execution: &FlowExecution) -> Result<String> {
+    let json = serde_json::to_string(execution).map_err(|_| rejected(FlowRejection::Size))?;
+    if json.len() > MAX_EXECUTION_JSON_BYTES {
+        return Err(rejected(FlowRejection::Size));
+    }
+    Ok(json)
+}
+
+fn decode_execution(row: ExecutionRow) -> Result<FlowExecution> {
+    if row.execution_json.len() > MAX_EXECUTION_JSON_BYTES {
+        return Err(rejected(FlowRejection::Size));
+    }
+    serde_json::from_str(&row.execution_json).map_err(|_| rejected(FlowRejection::Yaml))
+}
+
+pub fn create_flow_execution(
+    connection: &mut SqliteConnection,
+    execution: &FlowExecution,
+) -> Result<FlowExecution> {
+    let record = get_flow(connection, &execution.flow_id)?;
+    if !record.versions.iter().any(|version| {
+        version.number == execution.version && version.definition == execution.definition
+    }) {
+        return Err(rejected(FlowRejection::VersionNotFound));
+    }
+    let json = execution_json(execution)?;
+    let revision =
+        i64::try_from(execution.revision).map_err(|_| rejected(FlowRejection::SimulationLimit))?;
+    sql_query(EXECUTION_INSERT_SQL)
+        .bind::<Text, _>(&execution.id)
+        .bind::<Text, _>(&execution.flow_id)
+        .bind::<BigInt, _>(execution.created_at_ms)
+        .bind::<BigInt, _>(revision)
+        .bind::<Text, _>(&json)
+        .execute(connection)
+        .map_err(sql_err(EXECUTION_CREATE_OPERATION, EXECUTION_TABLE))?;
+    Ok(execution.clone())
+}
+
+pub fn get_flow_execution(connection: &mut SqliteConnection, id: &str) -> Result<FlowExecution> {
+    let row: ExecutionRow = sql_query(EXECUTION_GET_SQL)
+        .bind::<Text, _>(id)
+        .get_result(connection)
+        .optional()
+        .map_err(sql_err(EXECUTION_GET_OPERATION, EXECUTION_TABLE))?
+        .ok_or_else(|| rejected(FlowRejection::ExecutionNotFound))?;
+    let execution = decode_execution(row)?;
+    if execution.id != id {
+        return Err(rejected(FlowRejection::Identity));
+    }
+    Ok(execution)
+}
+
+pub fn get_flow_execution_for_run(
+    connection: &mut SqliteConnection,
+    run_id: &str,
+) -> Result<Option<FlowExecution>> {
+    shared_types::agent_runtime::AgentRunId::try_from(run_id.to_owned())?;
+    let row: Option<ExecutionRow> = sql_query(EXECUTION_FOR_RUN_SQL)
+        .bind::<Text, _>(run_id)
+        .get_result(connection)
+        .optional()
+        .map_err(sql_err(EXECUTION_GET_OPERATION, EXECUTION_RUN_TABLE))?;
+    row.map(decode_execution).transpose()
+}
+
+pub fn list_flow_executions(
+    connection: &mut SqliteConnection,
+    flow_id: &str,
+) -> Result<Vec<FlowExecution>> {
+    get_flow(connection, flow_id)?;
+    let rows: Vec<ExecutionRow> = sql_query(EXECUTION_LIST_SQL)
+        .bind::<Text, _>(flow_id)
+        .bind::<BigInt, _>(MAX_LISTED_EXECUTIONS + 1)
+        .load(connection)
+        .map_err(sql_err(EXECUTION_LIST_OPERATION, EXECUTION_TABLE))?;
+    if i64::try_from(rows.len()).map_err(|_| rejected(FlowRejection::Size))? > MAX_LISTED_EXECUTIONS
+    {
+        return Err(rejected(FlowRejection::Size));
+    }
+    rows.into_iter()
+        .map(decode_execution)
+        .map(|result| {
+            let execution = result?;
+            if execution.flow_id != flow_id {
+                return Err(rejected(FlowRejection::Identity));
+            }
+            Ok(execution)
+        })
+        .collect()
+}
+
+pub fn update_flow_execution(
+    connection: &mut SqliteConnection,
+    execution: &FlowExecution,
+    expected_revision: u64,
+) -> Result<FlowExecution> {
+    let prior = get_flow_execution(connection, &execution.id)?;
+    if prior.flow_id != execution.flow_id
+        || prior.version != execution.version
+        || prior.definition != execution.definition
+        || prior.package != execution.package
+        || prior.revision != expected_revision
+        || execution.revision <= expected_revision
+        || !execution.events.starts_with(&prior.events)
+        || prior.nodes.len() != execution.nodes.len()
+        || prior.nodes.iter().zip(&execution.nodes).any(|(before, after)| {
+            before.node_id != after.node_id
+                || !after.agent_run_ids.starts_with(&before.agent_run_ids)
+                || !after.local_pull_request_ids.starts_with(&before.local_pull_request_ids)
+        })
+    {
+        return Err(rejected(FlowRejection::ExecutionChanged));
+    }
+    let json = execution_json(execution)?;
+    let revision =
+        i64::try_from(execution.revision).map_err(|_| rejected(FlowRejection::SimulationLimit))?;
+    let expected =
+        i64::try_from(expected_revision).map_err(|_| rejected(FlowRejection::SimulationLimit))?;
+    write_transaction(connection, EXECUTION_UPDATE_OPERATION, EXECUTION_TABLE, |connection| {
+        let changed = sql_query(EXECUTION_UPDATE_SQL)
+            .bind::<BigInt, _>(revision)
+            .bind::<Text, _>(&json)
+            .bind::<Text, _>(&execution.id)
+            .bind::<BigInt, _>(expected)
+            .execute(connection)
+            .map_err(sql_err(EXECUTION_UPDATE_OPERATION, EXECUTION_TABLE))?;
+        if changed != 1 {
+            return Err(rejected(FlowRejection::ExecutionChanged));
+        }
+        for (before, after) in prior.nodes.iter().zip(&execution.nodes) {
+            for run_id in &after.agent_run_ids[before.agent_run_ids.len()..] {
+                shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
+                sql_query(EXECUTION_RUN_INSERT_SQL)
+                    .bind::<Text, _>(run_id)
+                    .bind::<Text, _>(&execution.id)
+                    .execute(connection)
+                    .map_err(sql_err(EXECUTION_UPDATE_OPERATION, EXECUTION_RUN_TABLE))?;
+            }
+        }
+        Ok(execution.clone())
+    })
 }
 
 fn rejected(reason: FlowRejection) -> Error {
@@ -294,6 +462,36 @@ pub fn record_flow_simulation(
 }
 
 impl SqlStore {
+    pub async fn create_flow_execution(&self, execution: FlowExecution) -> Result<FlowExecution> {
+        self.call(move |connection| create_flow_execution(connection, &execution)).await
+    }
+
+    pub async fn get_flow_execution(&self, id: String) -> Result<FlowExecution> {
+        self.call(move |connection| get_flow_execution(connection, &id)).await
+    }
+
+    pub async fn get_flow_execution_for_run(
+        &self,
+        run_id: String,
+    ) -> Result<Option<FlowExecution>> {
+        self.call(move |connection| get_flow_execution_for_run(connection, &run_id)).await
+    }
+
+    pub async fn list_flow_executions(&self, flow_id: String) -> Result<Vec<FlowExecution>> {
+        self.call(move |connection| list_flow_executions(connection, &flow_id)).await
+    }
+
+    pub async fn update_flow_execution(
+        &self,
+        execution: FlowExecution,
+        expected_revision: u64,
+    ) -> Result<FlowExecution> {
+        self.call(move |connection| {
+            update_flow_execution(connection, &execution, expected_revision)
+        })
+        .await
+    }
+
     pub async fn list_flows(&self) -> Result<Vec<FlowSummary>> {
         self.call(list_flows).await
     }

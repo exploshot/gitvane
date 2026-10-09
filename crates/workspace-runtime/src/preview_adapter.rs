@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ use shared_types::preview::{
 const INVALID_ADAPTER_MESSAGE: &str = "invalid preview adapter message";
 const MAX_ADAPTER_VERSION_BYTES: usize = 64;
 const MAX_JAVASCRIPT_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+pub const MAX_REACT_SOURCE_PATHS: usize = 256;
 
 fn invalid() -> Error {
     Error::Validation { reason: INVALID_ADAPTER_MESSAGE.to_owned() }
@@ -89,9 +90,11 @@ fn source_identity(root: &Path, source: &PreviewSourceLocation) -> Result<Source
 fn validate_instance(
     root: &Path,
     capabilities: &[PreviewAdapterCapability],
+    allowed_sources: Option<&BTreeSet<String>>,
     instance: &PreviewRenderedInstance,
 ) -> Result<SourceIdentity> {
     if !valid_id(&instance.instance_id)
+        || allowed_sources.is_some_and(|paths| !paths.contains(&instance.source.path))
         || instance.root_id.as_deref().is_some_and(|id| {
             !capabilities.contains(&PreviewAdapterCapability::MultipleRoots) || !valid_id(id)
         })
@@ -141,11 +144,41 @@ pub struct PreviewAdapterState {
     snapshot: PreviewAdapterSnapshot,
     instances: BTreeMap<String, (PreviewRenderedInstance, SourceIdentity)>,
     route_sources: Vec<(PreviewSourceLocation, SourceIdentity)>,
+    allowed_sources: Option<BTreeSet<String>>,
     unavailable_source: Option<Error>,
     document_epoch: u64,
 }
 
 impl PreviewAdapterState {
+    pub fn source_paths(&mut self, paths: &[String]) -> Result<Vec<String>> {
+        if !self.ensure_root() {
+            return Err(Error::RepositoryPathUnavailable { path: self.root.clone() });
+        }
+        if paths.len() > MAX_REACT_SOURCE_PATHS {
+            return Err(invalid());
+        }
+        let root = &self.expected_root.as_ref().ok_or_else(invalid)?.path;
+        let mut sources = Vec::new();
+        for path in paths {
+            validate_preview_path(path).map_err(|_| invalid())?;
+            if path == "." {
+                return Err(invalid());
+            }
+            let source = PreviewSourceLocation {
+                path: path.clone(),
+                line: 1,
+                column: 1,
+                evidence: shared_types::preview::PreviewMappingEvidence::RuntimeComponent,
+            };
+            source_identity(root, &source)?;
+            if !sources.contains(path) {
+                sources.push(path.clone());
+            }
+        }
+        self.allowed_sources = Some(sources.iter().cloned().collect());
+        Ok(sources)
+    }
+
     pub fn unavailable() -> Self {
         Self {
             root: PathBuf::new(),
@@ -153,6 +186,7 @@ impl PreviewAdapterState {
             snapshot: empty_snapshot(PreviewAdapterStatus::Unavailable),
             instances: BTreeMap::new(),
             route_sources: Vec::new(),
+            allowed_sources: None,
             unavailable_source: None,
             document_epoch: 0,
         }
@@ -178,6 +212,7 @@ impl PreviewAdapterState {
             snapshot: empty_snapshot(status),
             instances: BTreeMap::new(),
             route_sources: Vec::new(),
+            allowed_sources: None,
             unavailable_source: None,
             document_epoch: 0,
         }
@@ -286,7 +321,12 @@ impl PreviewAdapterState {
             return Err(invalid());
         }
         let root = self.expected_root.as_ref().ok_or_else(invalid)?;
-        let identity = validate_instance(&root.path, &self.snapshot.capabilities, &instance)?;
+        let identity = validate_instance(
+            &root.path,
+            &self.snapshot.capabilities,
+            self.allowed_sources.as_ref(),
+            &instance,
+        )?;
         let mounted = self.instances.contains_key(&instance.instance_id);
         if mounted != reuse || !mounted && self.instances.len() >= MAX_PREVIEW_ADAPTER_INSTANCES {
             return Err(invalid());

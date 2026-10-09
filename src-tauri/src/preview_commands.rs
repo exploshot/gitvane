@@ -38,7 +38,7 @@ const PREVIEW_ADAPTER_GLOBAL: &str = "gitvanePreviewAdapter";
 const PREVIEW_ADAPTER_EPOCH_EVENT: &str = "gitvane-preview-epoch";
 const PREVIEW_ADAPTER_ACK_EVENT: &str = "gitvane-preview-ack";
 const PREVIEW_ADAPTER_FOCUS_EVENT: &str = "gitvane-preview-focus";
-const MAX_PREVIEW_ADAPTER_PENDING_MESSAGES: usize = 256;
+const MAX_PREVIEW_ADAPTER_PENDING_MESSAGES: usize = 1024;
 const PREVIEW_ADAPTER_URL_OVERHEAD_BYTES: usize = 128;
 const MAX_PREVIEW_ADAPTER_URL_BYTES: usize =
     MAX_PREVIEW_ADAPTER_MESSAGE_BYTES * 3 + PREVIEW_ADAPTER_URL_OVERHEAD_BYTES;
@@ -157,6 +157,8 @@ fn adapter_bridge_script(
     session_id: &str,
     revision: &str,
     endpoint: &tauri::Url,
+    source_paths: &[String],
+    project_root: &str,
 ) -> Result<String, IpcError> {
     let config = serde_json::json!({
         "sessionId": session_id,
@@ -172,10 +174,14 @@ fn adapter_bridge_script(
         "query": PREVIEW_ADAPTER_QUERY,
         "messageLimit": MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
         "pendingLimit": MAX_PREVIEW_ADAPTER_PENDING_MESSAGES,
+        "sourcePaths": source_paths,
+        "projectRoot": project_root,
+        "focusEvent": PREVIEW_ADAPTER_FOCUS_EVENT,
     });
     Ok(format!(
-        "{}\ninstallPreviewAdapterBridge(window,{config})",
-        include_str!("preview_adapter_bridge.js")
+        "{}\n{}\ninstallPreviewAdapterBridge(window,{config});installReactPreviewAdapter(window,{config})",
+        include_str!("preview_adapter_bridge.js"),
+        include_str!("../../crates/workspace-runtime/src/preview_react_adapter.js"),
     ))
 }
 
@@ -418,6 +424,7 @@ pub async fn set_preview_viewport(
 pub async fn open_preview_webview(
     session_id: String,
     owner: u64,
+    changed_paths: Vec<String>,
     app: tauri::AppHandle,
     service: State<'_, Arc<PreviewService>>,
     webviews: State<'_, PreviewWebviews>,
@@ -446,9 +453,20 @@ pub async fn open_preview_webview(
         return Err(refused());
     }
     let bounds = state.pending.get(&key).map(|(_, bounds)| *bounds).ok_or_else(refused)?;
-    let adapter_state = match service.live_revision_root(&key.identity, key.generation) {
+    let mut adapter_state = match service.live_revision_root(&key.identity, key.generation) {
         Ok(Some(root)) => PreviewAdapterState::new(root),
         Ok(None) | Err(_) => PreviewAdapterState::unavailable(),
+    };
+    let project_root = match service.settings(key.identity.clone()) {
+        Ok(Some(settings)) => settings.proposal.project_root,
+        Ok(None) | Err(_) => String::new(),
+    };
+    let source_paths = match adapter_state.source_paths(&changed_paths) {
+        Ok(paths) if !project_root.is_empty() => paths,
+        Ok(_) | Err(_) => {
+            adapter_state = PreviewAdapterState::unavailable();
+            Vec::new()
+        }
     };
     let adapter = Arc::new(Mutex::new(adapter_state));
     let adapter_receiver = Arc::clone(&adapter);
@@ -458,7 +476,13 @@ pub async fn open_preview_webview(
     let navigation_key = key.clone();
     let load_key = key.clone();
     let adapter_session_id = session_id.clone();
-    let bridge = adapter_bridge_script(&session_id, &key.identity.revision, &endpoint)?;
+    let bridge = adapter_bridge_script(
+        &session_id,
+        &key.identity.revision,
+        &endpoint,
+        &source_paths,
+        &project_root,
+    )?;
     let label = label()?;
     let adapter_label = label.clone();
     let adapter_app = app.clone();
@@ -476,7 +500,10 @@ pub async fn open_preview_webview(
         .initialization_script(bridge)
         .on_navigation(move |url| {
             if url.scheme() == PREVIEW_ADAPTER_SCHEME {
-                if matches!(live_endpoint(&navigation_key, &navigation_service), Ok(current) if current == navigation_origin) {
+                let origin_allowed = adapter_app.get_webview(&adapter_label).is_some_and(|webview| {
+                    webview.url().is_ok_and(|current| preview_navigation_allowed(&navigation_origin, &current))
+                });
+                if origin_allowed && matches!(live_endpoint(&navigation_key, &navigation_service), Ok(current) if current == navigation_origin) {
                     if let Ok(mut state) = adapter_receiver.lock() {
                         let acknowledged_epoch = receive_preview_adapter_navigation(
                             &mut state,

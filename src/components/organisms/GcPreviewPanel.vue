@@ -17,6 +17,8 @@ const props = defineProps<{
   pullRequestId: string | null
   revision: string
   width: number
+  changedPaths?: string[]
+  selectedPath?: string | null
 }>()
 const emit = defineEmits<{ close: []; resize: [width: number] }>()
 const store = usePreviewStore()
@@ -74,6 +76,10 @@ let panelClosing = false
 let dragX: number | null = null
 let dragWidth = 0
 const visibleAdapter = computed(() => browserReady.value && attachedSessionId === sessionId.value ? adapter.value : null)
+const visibleInstances = computed(() => visibleAdapter.value?.instances.filter(instance =>
+  props.selectedPath === null || props.selectedPath === undefined || instance.source.path === props.selectedPath) ?? [])
+const selectedSourceStatus = computed<'mounted' | 'unsupported'>(() =>
+  visibleInstances.value.length > 0 ? 'mounted' : 'unsupported')
 const adapterMessage = computed(() => {
   if (visibleAdapter.value === null) return copy.adapterUnavailable
   switch (visibleAdapter.value.status) {
@@ -132,7 +138,7 @@ async function attachBrowser(id: string, epoch: number): Promise<void> {
   if (epoch !== browserEpoch || sessionId.value !== id || !await updateViewport(id)) return
   if (epoch !== browserEpoch || sessionId.value !== id) return
   try {
-    await openPreviewWebview(id, webviewOwner)
+    await openPreviewWebview(id, webviewOwner, props.changedPaths ?? [])
     if (epoch !== browserEpoch || sessionId.value !== id) {
       await closePreviewWebview(id, webviewOwner)
       return
@@ -331,9 +337,9 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="visibleAdapter?.buildMode === 'productionNoMetadata'">{{ copy.adapterProduction }}</p>
       <template v-if="visibleAdapter?.status === 'available'">
         <p v-if="!visibleAdapter.capabilities.includes('focus')">{{ copy.adapterNoFocus }}</p>
-        <p v-if="visibleAdapter.instances.length === 0">{{ copy.adapterEmpty }}</p>
+        <p v-if="selectedSourceStatus === 'unsupported'" data-state="unsupported">{{ props.selectedPath ? copy.adapterSourceUnsupported : copy.adapterEmpty }}</p>
         <ul v-else>
-          <li v-for="instance in visibleAdapter.instances" :key="instance.instanceId">
+          <li v-for="instance in visibleInstances" :key="instance.instanceId">
             <code>{{ copy.adapterSource(instance.source.path, instance.source.line, instance.source.column) }}</code>
             <span>{{ instance.instanceId }}</span>
             <GcButton v-if="visibleAdapter.capabilities.includes('focus')" :aria-label="`${copy.adapterFocus}: ${instance.instanceId}`"

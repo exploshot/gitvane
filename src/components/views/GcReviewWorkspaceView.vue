@@ -703,6 +703,10 @@ watch(mode, (next) => {
             :repository-path="drafts.records[providerTab.id]?.repoPath ?? null"
             :pull-request-id="drafts.records[providerTab.id]?.pullRequestId ?? null"
             :revision="record.detail.request.headOid"
+            :changed-paths="record.detail.files.items
+              .filter(file => file.kind !== 'removed' && file.kind !== 'deleted')
+              .map(file => file.path)"
+            :selected-path="record.selectedPath"
             :width="previewWidth"
             @close="closePreview"
             @resize="previewWidth = $event"

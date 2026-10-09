@@ -185,6 +185,7 @@ fn preview_adapter_navigation_channel_accepts_only_bounded_messages() {
         .expect("adapter navigation boundary")
         .0;
     assert!(callback.contains("receive_preview_adapter_navigation("));
+    assert!(callback.contains("preview_navigation_allowed(&navigation_origin, &current)"));
     assert!(callback.contains("advance_document()"));
     assert!(source.contains(".on_page_load(move |webview, payload|"));
     assert!(source.contains("preview_adapter_epoch_script(state.document_epoch())"));

@@ -60,8 +60,8 @@ export async function setPreviewViewport(sessionId: string, bounds: PreviewBound
   await unwrapIpc(await commands.setPreviewViewport(sessionId, bounds, owner), PreviewApiError)
 }
 
-export async function openPreviewWebview(sessionId: string, owner: number): Promise<void> {
-  await unwrapIpc(await commands.openPreviewWebview(sessionId, owner), PreviewApiError)
+export async function openPreviewWebview(sessionId: string, owner: number, changedPaths: string[]): Promise<void> {
+  await unwrapIpc(await commands.openPreviewWebview(sessionId, owner, changedPaths), PreviewApiError)
 }
 
 export async function navigatePreview(sessionId: string, direction: PreviewNavigation): Promise<void> {

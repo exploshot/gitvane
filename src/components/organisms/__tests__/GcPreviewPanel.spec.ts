@@ -302,6 +302,25 @@ describe('GcPreviewPanel', () => {
     expect(browser.focusPreviewInstance).toHaveBeenCalledWith(expect.any(String), 'first')
   })
 
+  it('scopes React instances to the selected changed file and preserves manual preview for server-only files', async () => {
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValue({ status: 'available', adapterName: 'react',
+      adapterVersion: '19.1.1', buildMode: 'developmentSsrHydrated', capabilities: ['sourceMapping', 'focus'],
+      instances: [{ instanceId: 'react:1', source: { path: 'src/Counter.jsx', line: 5, column: 10,
+        evidence: 'runtimeComponent' }, rootId: 'root:1' }], routeCandidates: [] })
+    const wrapper = mount(GcPreviewPanel, { props: { ...props,
+      changedPaths: ['src/Counter.jsx', 'app/server/page.jsx'], selectedPath: 'src/Counter.jsx' } })
+    await flushPromises()
+    expect(browser.openPreviewWebview).toHaveBeenCalledWith(expect.any(String), expect.any(Number),
+      ['src/Counter.jsx', 'app/server/page.jsx'])
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain('src/Counter.jsx:5:10')
+    await wrapper.setProps({ selectedPath: 'app/server/page.jsx' })
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterSourceUnsupported)
+    expect(wrapper.find(`button[aria-label="${PREVIEW_COPY.adapterFocus}: react:1"]`).exists()).toBe(false)
+    expect(wrapper.find('[data-ui="preview.surface"]').exists()).toBe(true)
+  })
+
   it('clears mapped instances and focus when the child viewport fails', async () => {
     runningSession()
     measuredSurface()

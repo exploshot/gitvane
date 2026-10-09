@@ -68,6 +68,84 @@ fn adapter_root() -> tempfile::TempDir {
 }
 
 #[test]
+fn react_source_manifest_accepts_only_files_inside_the_live_revision() {
+    let root = adapter_root();
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    let accepted = vec!["src/App.vue".to_owned(), "src/App.vue".to_owned()];
+    assert!(accepted.len() >= 2);
+    assert_eq!(state.source_paths(&accepted).expect("revision paths"), vec!["src/App.vue"]);
+    let rejected = ["../secret", "/etc/passwd", "src/../App.vue"];
+    assert!(rejected.len() >= 2);
+    for path in rejected {
+        assert!(state.source_paths(&[path.to_owned()]).is_err());
+    }
+    std::os::unix::fs::symlink("/etc/passwd", root.path().join("src/escape.tsx"))
+        .expect("outside symlink");
+    assert!(state.source_paths(&["src/escape.tsx".to_owned()]).is_err());
+    std::fs::remove_dir_all(root.path().join("src")).expect("remove revision sources");
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Absent);
+    let deleted = vec!["src/App.vue".to_owned()];
+    assert_eq!(deleted.len(), 1);
+    assert!(matches!(
+        state.source_paths(&deleted),
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::NotFound,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn react_fixture_mapping_rejects_cross_revision_and_traversal_messages() {
+    let root = tempfile::tempdir().expect("react snapshot");
+    std::fs::create_dir(root.path().join("src")).expect("source directory");
+    let fixture = include_str!(
+        "../../../src/components/organisms/__tests__/fixtures/preview/react-vite/src/Counter.jsx"
+    );
+    assert!(!fixture.is_empty());
+    std::fs::write(root.path().join("src/Counter.jsx"), fixture).expect("source file");
+    std::fs::write(root.path().join("src/Hidden.jsx"), fixture).expect("other source file");
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    let paths = vec!["src/Counter.jsx".to_owned()];
+    assert_eq!(paths.len(), 1);
+    assert_eq!(state.source_paths(&paths).expect("source manifest"), paths);
+    let handshake = adapter_wire(serde_json::json!({"kind":"handshake", "value":{
+        "protocolVersion":1,"adapterName":"react","adapterVersion":"18.3.1",
+        "buildMode":"developmentClient","capabilities":["sourceMapping","focus","multipleRoots"]
+    }}));
+    state.accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("handshake");
+    let mounted = adapter_wire(serde_json::json!({"kind":"mounted", "value":{
+        "instanceId":"react:1","source":{"path":"src/Counter.jsx","line":5,"column":10,
+            "evidence":"runtimeComponent"},"rootId":"root:1"
+    }}));
+    let malicious = [
+        adapter_wire(serde_json::json!({"kind":"mounted", "value":{
+            "instanceId":"react:2","source":{"path":"../secret","line":1,"column":1,
+                "evidence":"runtimeComponent"},"rootId":"root:1"
+        }})),
+        adapter_wire(serde_json::json!({"kind":"mounted", "value":{
+            "instanceId":"react:2","source":{"path":"src/Hidden.jsx","line":1,"column":1,
+                "evidence":"runtimeComponent"},"rootId":"root:1"
+        }})),
+        adapter_wire(serde_json::json!({"kind":"mounted", "value":{
+            "instanceId":"react:2","source":{"path":"src/Counter.jsx","line":1,"column":1,
+                "evidence":"runtimeComponent"},"rootId":"root:1"
+        }}))
+        .replace(ADAPTER_REVISION, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+    ];
+    assert!(malicious.len() >= 3);
+    for raw in malicious {
+        state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("mounted");
+        assert_eq!(state.snapshot().instances.len(), 1);
+        assert!(state.can_focus("react:1").is_ok());
+        assert!(state.accept_raw(&raw, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err());
+        assert_eq!(state.snapshot().status, PreviewAdapterStatus::Error);
+        assert!(state.snapshot().instances.is_empty());
+        state.accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("restore");
+    }
+}
+
+#[test]
 fn preview_adapter_negotiates_capabilities_and_reports_unsupported_builds() {
     let root = adapter_root();
     let mut state = PreviewAdapterState::new(root.path().to_path_buf());

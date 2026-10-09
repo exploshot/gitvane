@@ -228,6 +228,33 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(shell.repositoryActionRequest).toBeNull()
   })
 
+  it('abandons a pending stash handoff when Home unmounts the sidebar before save settles', async () => {
+    const { pinia, wrapper } = mountSidebar(true)
+    const shell = useShellStore(pinia)
+    expect(shell.requestRepositoryAction('stash')).toBe(true)
+    await flushPromises()
+    await wrapper.get(ui('explorer-stashes.save-form')).trigger('submit')
+    await flushPromises()
+    expect(wrapper.emitted('saveStash')).toHaveLength(1)
+
+    await wrapper.setProps({ isSaveStashPending: true })
+    expect(shell.requestRepositoryAction('stash')).toBe(true)
+    await flushPromises()
+    expect(shell.repositoryActionRequest?.kind).toBe('stash')
+
+    shell.navigate({ view: 'home', surface: shell.repositorySurface })
+    wrapper.unmount()
+    expect(shell.repositoryActionRequest).toBeNull()
+
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    const reopened = mount(GcWorkspaceSidebar, {
+      props: { now: NOW, isSaveStashPending: false },
+      global: { plugins: [pinia], stubs: { teleport: true } },
+    })
+    await flushPromises()
+    expect(reopened.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
+  })
+
   it('reloads worktrees when the same repository gets a new grant', async () => {
     const { store } = mountSidebar(true)
     await flushPromises()

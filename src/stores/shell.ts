@@ -94,10 +94,10 @@ export const useShellStore = defineStore('shell', {
         || repository.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code)
         || repository.refreshState === 'error' && repository.refreshError !== null
           && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code)) return false
+      this.navigate({ view: 'repository', surface: kind === 'stash' ? DEFAULT_REPOSITORY_SURFACE : this.repositorySurface })
       this.repositoryActionRequest = {
         kind, repoPath: path, tabId: repository.activeTabId, loadGeneration: repository.loadGeneration,
       }
-      this.navigate({ view: 'repository', surface: kind === 'stash' ? DEFAULT_REPOSITORY_SURFACE : this.repositorySurface })
       return true
     },
     consumeRepositoryAction(kind: RepositoryPaletteAction): boolean {
@@ -110,7 +110,10 @@ export const useShellStore = defineStore('shell', {
     },
     setRepositorySurface(tabId: TabId, surface: RepositorySurface): boolean {
       if (this.activeTabId === tabId) {
-        if (this.repositorySurface !== surface) this.navigationRevision += 1
+        if (this.repositorySurface !== surface) {
+          this.navigationRevision += 1
+          this.repositoryActionRequest = null
+        }
         this.repositorySurface = surface
         return true
       }
@@ -133,6 +136,7 @@ export const useShellStore = defineStore('shell', {
       if (this.activeTabId === tabId) return true
       const incoming = this.tabStates[tabId]
       if (incoming === undefined) return false
+      this.repositoryActionRequest = null
       const previous = this.activeTabId
       if (previous !== null) {
         this.tabStates[previous] = snapshotTabState(this)
@@ -146,6 +150,7 @@ export const useShellStore = defineStore('shell', {
     discardTab(tabId: TabId): void {
       delete this.tabStates[tabId]
       if (this.activeTabId !== tabId) return
+      this.repositoryActionRequest = null
       this.activeTabId = null
       this.navigationRevision += 1
       applyTabState(this, initialTabState())
@@ -153,6 +158,7 @@ export const useShellStore = defineStore('shell', {
     navigate(entry: NavigationEntry): void {
       const previous: NavigationEntry = { view: this.activeView, surface: this.repositorySurface }
       const changed = previous.view !== entry.view || previous.surface !== entry.surface
+      if (changed) this.repositoryActionRequest = null
       this.activeView = entry.view
       this.repositorySurface = entry.surface
       this.navigationRevision += 1
@@ -183,6 +189,7 @@ export const useShellStore = defineStore('shell', {
       const current: NavigationEntry = { view: this.activeView, surface: this.repositorySurface }
       const previous = this.past.pop()
       if (previous === undefined) return
+      this.repositoryActionRequest = null
       this.future.push(current)
       this.activeView = previous.view
       this.repositorySurface = previous.surface
@@ -193,6 +200,7 @@ export const useShellStore = defineStore('shell', {
       const current: NavigationEntry = { view: this.activeView, surface: this.repositorySurface }
       const next = this.future.pop()
       if (next === undefined) return
+      this.repositoryActionRequest = null
       this.past.push(current)
       if (this.past.length > NAVIGATION_HISTORY_LIMIT) this.past.shift()
       this.activeView = next.view

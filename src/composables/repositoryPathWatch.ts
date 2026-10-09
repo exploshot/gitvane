@@ -1,9 +1,11 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { isRemoteRepository, isRemoteRepositoryEvent, REMOTE_EVENT_NAME } from '@/composables/remoteRepositoryEvents'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import type { OwnershipWatchReason } from '@/constants/reviewAnalysis'
 import { commands } from '@/types/generated/bindings'
 
-type WatchChange = 'changed' | 'unavailable'
+type WatchChange = { kind: 'changed' } | { kind: 'unavailable' } | { kind: 'degraded'; reason: OwnershipWatchReason }
 type Listener = (change: WatchChange) => void
 interface Entry {
   path: string
@@ -12,7 +14,7 @@ interface Entry {
   subscription: number | null
   sequence: number
   active: boolean
-  unavailable: boolean
+  lastChange: WatchChange | null
   stopInvalidations: (() => void) | null
   stopIndexProgress: (() => void) | null
   stopRemote: (() => void) | null
@@ -24,14 +26,22 @@ const WATCH_GENERATION = 0
 const OWNER_PREFIX = 'ownership-'
 const INVALIDATION_EVENT = 'repository-invalidated'
 const INDEX_PROGRESS_EVENT = 'history-index-progress'
+const WATCH_BUDGET_ERRORS = [
+  'repository exceeds the native watcher directory budget; token polling remains available',
+  'repository exceeds the native watcher scan budget; token polling remains available',
+]
 let nextOwner = 0
+
+export function isWatchBudgetError(message: string): boolean {
+  return WATCH_BUDGET_ERRORS.some(reason => message.endsWith(reason))
+}
 
 function unsigned(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_WATCH_NUMBER
 }
 
 function emit(entry: Entry, change: WatchChange): void {
-  entry.unavailable = change === 'unavailable'
+  entry.lastChange = change
   for (const listener of entry.listeners) listener(change)
 }
 
@@ -45,7 +55,7 @@ async function start(entry: Entry): Promise<void> {
       const stopRemote = await listen<unknown>(REMOTE_EVENT_NAME, event => {
         if (!entry.active || !isRemoteRepositoryEvent(event.payload) || event.payload.endpoint !== entry.path) return
         emit(entry, event.payload.event.type === 'disconnected' || event.payload.event.type === 'reconnecting'
-          ? 'unavailable' : 'changed')
+          ? { kind: 'unavailable' } : { kind: 'changed' })
       })
       if (!entry.active) { stopRemote(); return }
       entry.stopRemote = stopRemote
@@ -60,8 +70,11 @@ async function start(entry: Entry): Promise<void> {
         || !('sequence' in value) || !unsigned(value.sequence) || value.sequence <= entry.sequence
         || !('error' in value) || (value.error !== null && typeof value.error !== 'string')) return
       entry.sequence = value.sequence
-      emit(entry, value.error !== null || 'unavailableReason' in value
-        && value.unavailableReason !== null && value.unavailableReason !== undefined ? 'unavailable' : 'changed')
+      if ('unavailableReason' in value && value.unavailableReason !== null && value.unavailableReason !== undefined) {
+        emit(entry, { kind: 'unavailable' })
+      } else if (value.error !== null) {
+        emit(entry, { kind: 'degraded', reason: 'unavailable' })
+      } else emit(entry, { kind: 'changed' })
     })
     if (!entry.active) { stopInvalidations(); return }
     entry.stopInvalidations = stopInvalidations
@@ -69,26 +82,34 @@ async function start(entry: Entry): Promise<void> {
       const value = event.payload
       if (entry.active && typeof value === 'object' && value !== null
         && 'repoPath' in value && value.repoPath === entry.path
-        && 'isComplete' in value && value.isComplete === true) emit(entry, 'changed')
+        && 'isComplete' in value && value.isComplete === true) {
+        const previous = entry.lastChange
+        emit(entry, previous?.kind === 'degraded' ? previous : { kind: 'changed' })
+      }
     })
     if (!entry.active) { stopIndexProgress(); return }
     entry.stopIndexProgress = stopIndexProgress
     const result = await commands.watchRepository(entry.path, WATCH_GENERATION, entry.owner)
     if (result.status === 'error') {
-      if (entry.active) emit(entry, 'unavailable')
+      const failure = result.error
+      if (entry.active) emit(entry, REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)
+        ? { kind: 'unavailable' }
+        : { kind: 'degraded', reason: failure.code === 'validation' && isWatchBudgetError(failure.message)
+            ? 'budget' : 'unavailable' })
       return
     }
     const value: unknown = result.data
     if (typeof value !== 'object' || value === null || !('subscription' in value) || !unsigned(value.subscription)
       || !('repoPath' in value) || value.repoPath !== entry.path
       || !('generation' in value) || value.generation !== WATCH_GENERATION) {
-      if (entry.active) emit(entry, 'unavailable')
+      if (entry.active) emit(entry, { kind: 'degraded', reason: 'unavailable' })
       return
     }
     if (!entry.active) { await releaseSubscription(entry, value.subscription); return }
     entry.subscription = value.subscription
   } catch {
-    if (entry.active) emit(entry, 'unavailable')
+    if (entry.active) emit(entry, isRemoteRepository(entry.path) ? { kind: 'unavailable' }
+      : { kind: 'degraded', reason: 'unavailable' })
   }
 }
 
@@ -99,14 +120,14 @@ export function watchRepositoryPath(path: string, listener: Listener): () => voi
     nextOwner += 1
     entry = {
       path, owner: `${OWNER_PREFIX}${nextOwner}`, listeners: new Set(), subscription: null,
-      sequence: 0, active: true, unavailable: false,
+      sequence: 0, active: true, lastChange: null,
       stopInvalidations: null, stopIndexProgress: null, stopRemote: null,
     }
     entries.set(path, entry)
     void start(entry)
   }
   entry.listeners.add(listener)
-  if (entry.unavailable) listener('unavailable')
+  if (entry.lastChange !== null) listener(entry.lastChange)
   return () => {
     if (entry === undefined) return
     entry.listeners.delete(listener)

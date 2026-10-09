@@ -34,7 +34,7 @@ const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup];
 const store = useRepositoryStore()
 const historyPurge = useHistoryPurgeStore()
 const { loadState, error, repoPath, status, stagingPending, stagingError, stagingBatch } = storeToRefs(store)
-const ownershipResult = useOwnershipGaps(() => repoPath.value)
+const ownership = useOwnershipGaps(() => repoPath.value)
 const { valid, rows, clean } = useWorkingTreeRows()
 const { query: fileQuery, filtered } = useFuzzyFileSearch(rows, row => [row.entry.path, row.entry.origPath].filter((path): path is string => typeof path === 'string'))
 watch(() => props.query, value => { if (value !== undefined) fileQuery.value = value }, { immediate: true })
@@ -135,7 +135,7 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
       </div>
       <p v-if="workdirFileError" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
     <template v-if="loadState === 'ready' && valid">
-      <GcOwnershipGaps :result="ownershipResult" />
+      <GcOwnershipGaps :result="ownership.result.value" :freshness="ownership.freshness.value" />
       <GcFileSearch v-if="!knownClean" v-model="fileQuery" :matched="filtered.length" :total="rows.length" />
       <p v-if="!clean && fileQuery.trim() && !filtered.length" class="p-gc-12 text-gc-12 text-tx3">{{ FILE_SEARCH_COPY.empty }}</p>
       <GcWorkingTreeHeader v-if="!knownClean" :style="{ marginRight: `${scrollbarWidth}px` }" />

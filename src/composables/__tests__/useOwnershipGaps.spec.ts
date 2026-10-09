@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 
 import { getOwnershipGaps } from '@/api/ownershipGaps'
+import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
 import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
 import { REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS } from '@/constants/reviewAnalysis'
+import { REPOSITORY_REFRESH, REPOSITORY_WATCH_COPY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 
 const mocks = vi.hoisted(() => ({ listen: vi.fn(), watch: vi.fn(), unwatch: vi.fn() }))
@@ -22,6 +24,7 @@ const REMOTE_SESSION = 'session_a_1234567'
 const REMOTE_INCARNATION = 'incarnation_12345'
 const REMOTE_GRANT = 'grant_12345678901'
 const REMOTE_REPO = `remote://${REMOTE_SESSION.length}-${REMOTE_SESSION}-${REMOTE_INCARNATION}/${REMOTE_GRANT}`
+const WATCH_BUDGET_ERROR = 'validation rejected input: repository exceeds the native watcher directory budget; token polling remains available'
 const eventListeners = new Map<string, Set<(event: { payload: unknown }) => void>>()
 const wrappers: VueWrapper[] = []
 let nextSubscription: number
@@ -37,10 +40,9 @@ function available(file: string) {
 function render(path = ref<string | null>(REPO)) {
   const wrapper = mount(defineComponent({
     setup() {
-      const result = useOwnershipGaps(() => path.value)
-      return () => h('div', { 'data-state': result.value?.state ?? 'loading' },
-        result.value?.state === 'available' ? result.value.files.map(file => file.path).join(',')
-          : result.value?.state === 'unavailable' ? result.value.reason : '')
+      const ownership = useOwnershipGaps(() => path.value)
+      return () => h('div', { 'data-state': ownership.result.value?.state ?? 'loading' },
+        h(GcOwnershipGaps, { result: ownership.result.value, freshness: ownership.freshness.value }))
     },
   }))
   wrappers.push(wrapper)
@@ -142,6 +144,20 @@ describe('linked review repository ownership without a repository tab', () => {
     expect(wrapper.text()).toContain('src/replaced.ts')
   })
 
+  it('clears linked coverage when a periodic read finds repository loss without a watch event', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.mocked(getOwnershipGaps)
+      .mockResolvedValueOnce(available('src/original.ts'))
+      .mockResolvedValueOnce({ state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable })
+    const { wrapper } = render()
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+  })
+
   it('shares the path watcher and releases it after the last consumer leaves', async () => {
     const first = render()
     const second = render()
@@ -171,6 +187,21 @@ describe('linked review repository ownership without a repository tab', () => {
     expect(wrapper.text()).toContain('src/changed.ts')
   })
 
+  it('keeps tab coverage visible with a budget reason when its native watch falls back to polling', async () => {
+    const store = useRepositoryStore()
+    store.registerTab('linked-tab')
+    store.$patch({ repoPath: REPO, loadState: 'ready' })
+    const { wrapper } = render()
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    store.watchStatus = { kind: 'polling', message: `${REPOSITORY_WATCH_COPY.polling} ${WATCH_BUDGET_ERROR}` }
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(wrapper.get('.review-analysis-owners-not-live').text())
+      .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.budget))
+    expect(mocks.watch).not.toHaveBeenCalled()
+  })
+
   it('clears linked remote coverage when its session disconnects', async () => {
     const { wrapper } = render(ref<string | null>(REMOTE_REPO))
     await flushPromises()
@@ -197,7 +228,83 @@ describe('linked review repository ownership without a repository tab', () => {
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
   })
 
-  it('shows typed unavailable when the linked path watcher cannot subscribe', async () => {
+  it('clears a matching remote tab on reconnecting and reloads on reconnect', async () => {
+    const store = useRepositoryStore()
+    store.registerTab('remote-review')
+    store.$patch({ repoPath: REMOTE_REPO, loadState: 'ready' })
+    const { wrapper } = render(ref<string | null>(REMOTE_REPO))
+    await flushPromises()
+    expect(mocks.watch).not.toHaveBeenCalled()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(wrapper.text()).toContain('src/original.ts')
+
+    send('remote-repository-event', {
+      schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
+      event: { type: 'reconnecting' },
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+
+    send('remote-repository-event', {
+      schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
+      event: { type: 'reconnected', catalog: {
+        schemaVersion: 1, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
+        daemonVersion: 'daemon-1', repositories: [{
+          endpoint: REMOTE_REPO, grantId: REMOTE_GRANT, label: 'linked review', repositoryPath: '/repository',
+        }],
+      } },
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(wrapper.text()).toContain('src/original.ts')
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps readable coverage visible as not live when the watcher budget is exceeded', async () => {
+    mocks.watch.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'validation', message: WATCH_BUDGET_ERROR,
+    } })
+    const { wrapper } = render()
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(wrapper.text()).toContain('src/original.ts')
+    expect(wrapper.get('.review-analysis-owners-not-live').text())
+      .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.budget))
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    send('history-index-progress', {
+      repoPath: REPO, snapshot: 'ready', indexedCount: 1, isComplete: true, totalCount: 1,
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(wrapper.get('.review-analysis-owners-not-live').text())
+      .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.budget))
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps coverage visible as not live when an active watcher reports an error', async () => {
+    const { wrapper } = render()
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    send('repository-invalidated', {
+      subscription: 1, repoPath: REPO, generation: 0, sequence: 1, error: 'watch failed', unavailableReason: null,
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(wrapper.get('.review-analysis-owners-not-live').text())
+      .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable))
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    send('history-index-progress', {
+      repoPath: REPO, snapshot: 'ready', indexedCount: 1, isComplete: true, totalCount: 1,
+    })
+    await flushPromises()
+    expect(wrapper.get('.review-analysis-owners-not-live').text())
+      .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable))
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(3)
+  })
+
+  it('shows typed unavailable when the linked repository is missing during subscription', async () => {
     mocks.watch.mockResolvedValueOnce({ status: 'error', error: { code: 'repository_not_found', message: 'Gone' } })
     const { wrapper } = render()
     await flushPromises()

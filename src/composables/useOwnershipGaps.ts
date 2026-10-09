@@ -1,17 +1,22 @@
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { getOwnershipGaps } from '@/api/ownershipGaps'
 import type { OwnershipGaps } from '@/api/ownershipGaps'
 import { REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS, REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND, REVIEW_HOTSPOT_WINDOW_SECONDS } from '@/constants/reviewAnalysis'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
-import { watchRepositoryPath } from '@/composables/repositoryPathWatch'
+import type { OwnershipWatchReason } from '@/constants/reviewAnalysis'
+import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { isWatchBudgetError, watchRepositoryPath } from '@/composables/repositoryPathWatch'
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RepositoryTabSlice } from '@/stores/repository'
+
+export type OwnershipFreshness = { kind: 'live' } | { kind: 'degraded'; reason: OwnershipWatchReason }
 
 export function useOwnershipGaps(repositoryPath: () => string | null | undefined) {
   const store = useRepositoryStore()
   const result = ref<OwnershipGaps | null>(null)
   const watchRevision = ref(0)
-  const watchUnavailable = ref(false)
+  const pathAvailability = ref<'available' | 'unavailable'>('available')
+  const pathFreshness = ref<OwnershipFreshness>({ kind: 'live' })
   let request = 0
 
   function watchedRepository(path: string): RepositoryTabSlice | null {
@@ -28,12 +33,17 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
     const path = repositoryPath()
     return [path, path === null || path === undefined ? null : watchedRepository(path) !== null] as const
   }, ([path, hasTab], _previous, onCleanup) => {
-    watchUnavailable.value = false
-    if (path === null || path === undefined || hasTab) return
+    pathAvailability.value = 'available'
+    pathFreshness.value = { kind: 'live' }
+    if (path === null || path === undefined || (hasTab && !isRemoteRepository(path))) return
     const stop = watchRepositoryPath(path, change => {
-      if (change === 'unavailable') watchUnavailable.value = true
-      else {
-        watchUnavailable.value = false
+      if (change.kind === 'unavailable') pathAvailability.value = 'unavailable'
+      else if (change.kind === 'degraded') {
+        pathFreshness.value = change
+        watchRevision.value += 1
+      } else {
+        pathAvailability.value = 'available'
+        pathFreshness.value = { kind: 'live' }
         watchRevision.value += 1
       }
     })
@@ -49,15 +59,15 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
         && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(watched.state.refreshError.code))
     return [path, watched?.state.loadState, watched?.handles.loadGeneration,
       watched?.state.loadChangeToken, watched?.state.refreshRevision,
-      unavailable, watchUnavailable.value, watchRevision.value] as const
-  }, async ([path, loadState, , , , tabUnavailable, pathUnavailable], _previous, onCleanup) => {
+      unavailable, watched === null, pathAvailability.value, watchRevision.value] as const
+  }, async ([path, loadState, , , , tabUnavailable, standalone, pathUnavailable], _previous, onCleanup) => {
     const currentRequest = ++request
     let timer: ReturnType<typeof setTimeout> | null = null
     onCleanup(() => {
       request += 1
       if (timer !== null) clearTimeout(timer)
     })
-    const unavailable = tabUnavailable || pathUnavailable
+    const unavailable = tabUnavailable || pathUnavailable === 'unavailable'
     result.value = path === null || path === undefined || unavailable
       ? { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
       : null
@@ -68,14 +78,25 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
         const response = await getOwnershipGaps(path, since)
         if (currentRequest !== request) return
         result.value = response
-        if (response.state === 'indexBuilding' || response.state === 'snapshotReplaced') {
-          timer = setTimeout(() => { timer = null; void read() }, REVIEW_HOTSPOT_INDEX_POLL_MS)
-        }
+        const delay = response.state === 'indexBuilding' || response.state === 'snapshotReplaced'
+          ? REVIEW_HOTSPOT_INDEX_POLL_MS : standalone ? REPOSITORY_REFRESH.intervalMs : null
+        if (delay !== null) timer = setTimeout(() => { timer = null; void read() }, delay)
       } catch {
-        if (currentRequest === request) result.value = { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
+        if (currentRequest === request) {
+          result.value = { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
+          if (standalone) timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
+        }
       }
     }
     await read()
   }, { immediate: true })
-  return result
+  const freshness = computed<OwnershipFreshness>(() => {
+    const path = repositoryPath()
+    const watched = path === null || path === undefined ? null : watchedRepository(path)
+    if (pathFreshness.value.kind === 'degraded') return pathFreshness.value
+    return watched?.state.watchStatus.kind === 'polling'
+      ? { kind: 'degraded', reason: isWatchBudgetError(watched.state.watchStatus.message) ? 'budget' : 'unavailable' }
+      : { kind: 'live' }
+  })
+  return { result, freshness }
 }

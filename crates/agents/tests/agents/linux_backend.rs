@@ -85,6 +85,7 @@ struct FakeHost {
     calls: Mutex<Vec<&'static str>>,
     fails_at: Option<&'static str>,
     missing_child_profile: Option<&'static [u8]>,
+    apparmor_enabled: bool,
     parent_profile: &'static str,
 }
 
@@ -94,6 +95,7 @@ impl FakeHost {
             calls: Mutex::new(Vec::new()),
             fails_at: None,
             missing_child_profile: None,
+            apparmor_enabled: true,
             parent_profile: ENFORCED_PARENT_PROFILE,
         }
     }
@@ -103,6 +105,7 @@ impl FakeHost {
             calls: Mutex::new(Vec::new()),
             fails_at: Some(stage),
             missing_child_profile: None,
+            apparmor_enabled: true,
             parent_profile: ENFORCED_PARENT_PROFILE,
         }
     }
@@ -112,12 +115,17 @@ impl FakeHost {
             calls: Mutex::new(Vec::new()),
             fails_at: None,
             missing_child_profile: Some(profile),
+            apparmor_enabled: true,
             parent_profile: ENFORCED_PARENT_PROFILE,
         }
     }
 
     fn with_parent_profile(parent_profile: &'static str) -> Self {
         Self { parent_profile, ..Self::new() }
+    }
+
+    fn without_apparmor() -> Self {
+        Self { apparmor_enabled: false, parent_profile: UNCONFINED_PARENT_PROFILE, ..Self::new() }
     }
 }
 
@@ -154,6 +162,9 @@ impl LinuxHost for FakeHost {
     }
     fn enter_user_namespace(&self) -> bool {
         false
+    }
+    fn apparmor_enabled(&self) -> Result<bool> {
+        Ok(self.apparmor_enabled)
     }
     fn current_apparmor_label(&self) -> Result<String> {
         Ok(self.parent_profile.to_owned())
@@ -383,6 +394,56 @@ fn parent_apparmor_label_must_be_gitvane_enforce_before_launch() {
     let handle = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
         .expect("enforced parent launches");
     handle.stop(Duration::from_secs(1)).expect("stop");
+}
+
+#[test]
+fn apparmor_absent_launches_after_kvm_and_user_namespace_preflight() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let mut host = FakeHost::without_apparmor();
+    host.missing_child_profile = Some(VIRTIO_CHILD_PROFILE);
+    let handle = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("unconfined host without AppArmor launches");
+    assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch", "kvm", "userns"]);
+    assert!(fixture.root.path().join("virtiofsd.pid").exists());
+    assert!(fixture.root.path().join("cloud-hypervisor.pid").exists());
+    handle.stop(Duration::from_secs(1)).expect("stop");
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+}
+
+#[test]
+fn restricted_user_namespace_without_packaged_profile_refuses_before_launch() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let mut host = FakeHost::with_parent_profile(UNCONFINED_PARENT_PROFILE);
+    host.fails_at = Some("userns");
+    assert!(matches!(
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InsufficientIsolation
+        })
+    ));
+    assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch"]);
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.root.path().join("virtiofsd.pid").exists());
+    assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
+
+    let mut host = FakeHost::without_apparmor();
+    host.fails_at = Some("userns");
+    assert!(matches!(
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::UserNamespaceDenied
+        })
+    ));
+    assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch", "kvm", "userns"]);
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.root.path().join("virtiofsd.pid").exists());
+    assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
 }
 
 #[test]

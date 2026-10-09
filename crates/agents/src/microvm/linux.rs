@@ -59,6 +59,8 @@ const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda ro";
 const CHILD_PATH: &str = "/usr/bin:/bin";
 const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
 const APPARMOR_ENABLED: &str = "/sys/module/apparmor/parameters/enabled";
+const APPARMOR_ENABLED_VALUE: &str = "Y";
+const APPARMOR_DISABLED_VALUE: &str = "N";
 const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
 const APPARMOR_PARENT_PROFILE: &str = "gitvane (enforce)";
 const APPARMOR_EXEC: &[u8] = b"/proc/self/attr/apparmor/exec\0";
@@ -179,6 +181,7 @@ pub trait LinuxHost: Send + Sync {
     fn check_architecture(&self, plan: &DevicePlan) -> Result<()>;
     fn check_kvm(&self) -> Result<()>;
     fn check_user_namespace(&self) -> Result<()>;
+    fn apparmor_enabled(&self) -> Result<bool>;
     fn current_apparmor_label(&self) -> Result<String>;
     fn enter_user_namespace(&self) -> bool;
     fn require_apparmor_profile(&self, profile: &'static [u8]) -> Result<bool>;
@@ -223,17 +226,23 @@ impl LinuxHost for RealLinuxHost {
         true
     }
 
+    fn apparmor_enabled(&self) -> Result<bool> {
+        match std::fs::read_to_string(APPARMOR_ENABLED) {
+            Ok(enabled) if enabled.trim_end() == APPARMOR_ENABLED_VALUE => Ok(true),
+            Ok(enabled) if enabled.trim_end() == APPARMOR_DISABLED_VALUE => Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Ok(_) | Err(_) => {
+                Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))
+            }
+        }
+    }
+
     fn current_apparmor_label(&self) -> Result<String> {
         std::fs::read_to_string(APPARMOR_CURRENT)
             .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))
     }
 
     fn require_apparmor_profile(&self, _profile: &'static [u8]) -> Result<bool> {
-        let enabled = std::fs::read_to_string(APPARMOR_ENABLED)
-            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
-        if !enabled.starts_with('Y') {
-            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
-        }
         Ok(true)
     }
 }
@@ -266,11 +275,16 @@ impl LinuxBackend {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
         }
         host.check_architecture(plan)?;
-        require_parent_profile(&host.current_apparmor_label()?)?;
+        let apparmor_enabled = host.apparmor_enabled()?;
+        if apparmor_enabled {
+            require_parent_profile(&host.current_apparmor_label()?)?;
+        }
         host.check_kvm()?;
         host.check_user_namespace()?;
-        let virtio_profile_required = host.require_apparmor_profile(APPARMOR_VIRTIO)?;
-        let vm_profile_required = host.require_apparmor_profile(APPARMOR_CLOUD)?;
+        let virtio_profile_required =
+            apparmor_enabled && host.require_apparmor_profile(APPARMOR_VIRTIO)?;
+        let vm_profile_required =
+            apparmor_enabled && host.require_apparmor_profile(APPARMOR_CLOUD)?;
         let session_id = plan.session_id().clone();
         let directory = private_runtime_dir(runtime_dir, &session_id)?;
         let mut driver = LinuxDriver {

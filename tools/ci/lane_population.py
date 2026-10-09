@@ -29,14 +29,14 @@ CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 218),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 884),
-    'ngg': ('ngg_integration', 530),
+    'ngg': ('ngg_integration', 531),
     'providers': ('providers_integration', 848),
     'shared-errors': ('shared_errors_integration', 24),
     'shared-types': ('shared_types_integration', 412),
     'workspace-runtime': ('workspace_runtime_integration', 789),
     'gitvane-cli': ('gitvane_cli_integration', 1050),
 }
-MACOS_CONSOLIDATED_TESTS = {'ngg': 528}
+MACOS_CONSOLIDATED_TESTS = {'ngg': 530}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
     ('gitvane-core', 'stack_import_binding', 23),
@@ -72,7 +72,7 @@ EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': '11183174a337a4f2d20e17977cc9837f2629bdfbe0def68d12855ef4e1dba975',
     'agents': '1eee2b81296d7de2fd6f100ec41980cd3ad0db80d50d03c0289646dac4d31c2c',
-    'ngg': 'c69488fbdd4026de627cbec0d32894f380e425a66dcdc201981465121e64cd63',
+    'ngg': '2b81d2aa327254e165dc503d058a36cdce1536726d79edec750285c3c5f27200',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
     'gitvane-core/stack_import_binding': '74fbd6048733c71e398f8e9adc448a3b880f6ed85f6a8c93509f71603ef963f7',
@@ -91,7 +91,7 @@ EXPECTED_NAME_DIGESTS = {
     'workspace-runtime+lease-test-support': 'c4471b459c11c856e7bac4ec752d9622568a6c097e374a713d2ab67c63bd2934',
     'gitvane-cli': '4d77f6e3dc2c295ccbbe3c61f47e10f4e59442bfae96170a7ae3b38108894565',
 }
-MACOS_NAME_DIGESTS = {'ngg': '1b62561cf19da7bddb70250fc3752bce24798efbc2ca5492493dcd45b26ae2e7'}
+MACOS_NAME_DIGESTS = {'ngg': '8542ef888f932ed9089898c5ea66016c8e3efea1260adcbbefd019b9388bb8a7'}
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2133),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 883),

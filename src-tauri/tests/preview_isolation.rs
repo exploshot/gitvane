@@ -131,6 +131,14 @@ async fn preview_reopened_child_survives_stale_installation_and_cleanup() {
     );
 }
 
+#[test]
+fn preview_cleanup_borrows_named_registry_guards() {
+    let source = include_str!("../src/preview_commands.rs");
+    let calls = source.matches("close_registered(&mut state,").count();
+    assert!(calls > 0);
+    assert!(!source.contains("&mut webviews.inner.lock()"));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn preview_media_capture_permission_callback_returns_deny() {
@@ -154,6 +162,16 @@ fn preview_media_capture_permission_callback_returns_deny() {
     );
     assert!(source.contains("view.setUIDelegate(Some(protocol));"));
     assert!(source.contains("OBJC_ASSOCIATION_RETAIN_NONATOMIC"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn preview_delegate_initializes_ivars_and_handles_nil_init() {
+    let source = include_str!("../src/preview_commands.rs");
+    assert!(source.contains("Self::alloc(mtm).set_ivars(())"));
+    assert!(source.contains("let initialized: Option<Retained<Self>>"));
+    assert!(source.contains("initialized.ok_or_else(refused)"));
+    assert!(source.contains("PreviewPermissionDelegate::new(mtm)?"));
 }
 
 #[cfg(target_os = "linux")]

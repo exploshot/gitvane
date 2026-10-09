@@ -142,9 +142,10 @@ define_class!(
 
 #[cfg(target_os = "macos")]
 impl PreviewPermissionDelegate {
-    fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let delegate = Self::alloc(mtm);
-        unsafe { msg_send![super(delegate), init] }
+    fn new(mtm: MainThreadMarker) -> Result<Retained<Self>, IpcError> {
+        let delegate = Self::alloc(mtm).set_ivars(());
+        let initialized: Option<Retained<Self>> = unsafe { msg_send![super(delegate), init] };
+        initialized.ok_or_else(refused)
     }
 }
 
@@ -159,7 +160,7 @@ fn install_preview_permission_handler(
 ) -> Result<(), IpcError> {
     let mtm = MainThreadMarker::new().ok_or_else(failed)?;
     let view = unsafe { platform.inner().cast::<WKWebView>().as_ref() }.ok_or_else(failed)?;
-    let delegate = PreviewPermissionDelegate::new(mtm);
+    let delegate = PreviewPermissionDelegate::new(mtm)?;
     let protocol = ProtocolObject::from_ref(&*delegate);
     unsafe {
         objc_setAssociatedObject(
@@ -530,7 +531,8 @@ pub async fn set_preview_viewport(
 ) -> Result<(), IpcError> {
     let key = preview_session_key(&session_id)?;
     if let Err(error) = live_endpoint(&key, &service) {
-        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key, None)?;
+        let mut state = webviews.inner.lock().map_err(|_| failed())?;
+        close_registered(&mut state, &key, None)?;
         return Err(error);
     }
     let bounds = window_bounds(&app, bounds)?;
@@ -647,11 +649,8 @@ pub async fn open_preview_webview(
         })
         .is_err()
     {
-        close_registered(
-            &mut webviews.inner.lock().map_err(|_| failed())?,
-            &key,
-            Some(&registration),
-        )?;
+        let mut state = webviews.inner.lock().map_err(|_| failed())?;
+        close_registered(&mut state, &key, Some(&registration))?;
         return Err(failed());
     }
     let mut state = match await_preview_installation(receiver, &webviews.inner, |state| {
@@ -661,11 +660,8 @@ pub async fn open_preview_webview(
     {
         Ok(state) => state,
         Err(error) => {
-            close_registered(
-                &mut webviews.inner.lock().map_err(|_| failed())?,
-                &key,
-                Some(&registration),
-            )?;
+            let mut state = webviews.inner.lock().map_err(|_| failed())?;
+            close_registered(&mut state, &key, Some(&registration))?;
             return Err(error);
         }
     };
@@ -694,7 +690,8 @@ pub async fn navigate_preview(
 ) -> Result<(), IpcError> {
     let key = preview_session_key(&session_id)?;
     if let Err(error) = live_endpoint(&key, &service) {
-        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key, None)?;
+        let mut state = webviews.inner.lock().map_err(|_| failed())?;
+        close_registered(&mut state, &key, None)?;
         return Err(error);
     }
     let state = webviews.inner.lock().map_err(|_| failed())?;

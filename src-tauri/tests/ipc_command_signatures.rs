@@ -1,4 +1,4 @@
-const EXPECTED_COMMAND_COUNT: usize = 333;
+const EXPECTED_COMMAND_COUNT: usize = 336;
 const REPOSITORY_PR_INSIGHTS_SIGNATURE: &str =
     "async getRepositoryPrInsights(repoPath: string) : Promise<RepositoryPrInsightsState> {";
 const CI_INSIGHTS_SIGNATURE: &str = "async getCiInsights(repository: ProviderRepository, number: number) : Promise<Result<CiInsights, IpcError>> {";

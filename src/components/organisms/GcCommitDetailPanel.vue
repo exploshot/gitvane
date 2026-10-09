@@ -10,6 +10,7 @@ import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
 import GcCommitHash from '@/components/molecules/GcCommitHash.vue'
 import GcCommitIdentity from '@/components/molecules/GcCommitIdentity.vue'
+import GcFileInspection from '@/components/molecules/GcFileInspection.vue'
 import GcCommitStatSummary from '@/components/molecules/GcCommitStatSummary.vue'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { commitDiffTarget } from '@/composables/useDiffTarget'
@@ -282,6 +283,12 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           v-else-if="inlineDiff"
           icon="file"
           :line="REPOSITORY_COPY.noFileSelection"
+        />
+        <GcFileInspection
+          :repo-path="store.repoPath"
+          :path="selectedPath"
+          :revision="selectedCommit.sha"
+          @navigate="emit('navigate', $event)"
         />
       </template>
     </template>

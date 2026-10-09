@@ -5,6 +5,7 @@ import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullR
 import type { IconName } from '@/constants/shell'
 import { STACK_COPY } from '@/constants/stacks'
 import { INSIGHTS_COPY } from '@/constants/repositoryInsights'
+import { BRANCH_HEALTH_COPY } from '@/constants/branchHealth'
 import type { DiffLineOrigin } from '@/types/generated/bindings'
 
 export type RefTone = 'head' | 'tracked' | 'untracked' | 'remote' | 'tag' | 'pending'
@@ -82,6 +83,7 @@ export const REPOSITORY_SURFACES = [
   { id: 'pullRequests', label: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, icon: 'pullRequests' },
   { id: 'issues', label: REPOSITORY_ISSUES_COPY.navigation, icon: 'circleDot' },
   { id: 'stacks', label: STACK_COPY.heading, icon: 'layers' },
+  { id: 'branchHealth', label: BRANCH_HEALTH_COPY.heading, icon: 'branch' },
 ] as const satisfies readonly { id: string; label: string; icon: IconName }[]
 
 export type RepositorySurface = typeof REPOSITORY_SURFACES[number]['id']

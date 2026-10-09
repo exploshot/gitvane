@@ -12,15 +12,15 @@ function mountSwitcher(props: { surface: RepositorySurface; conflicts?: boolean;
 }
 
 describe('repository view switcher', () => {
-  it('renders the four views as a tablist with one selected, tabbable tab', () => {
+  it('renders branch health among the five views with one selected, tabbable tab', () => {
     const wrapper = mountSwitcher({ surface: 'stacks' })
     const tabs = wrapper.findAll('[role="tab"]')
-    expect(REPOSITORY_VIEW_TABS).toHaveLength(4)
+    expect(REPOSITORY_VIEW_TABS).toHaveLength(5)
     expect(tabs).toHaveLength(REPOSITORY_VIEW_TABS.length)
     expect(wrapper.get('[role="tablist"]').attributes('aria-label')).toBe(REPOSITORY_HEADER_COPY.views)
-    expect(tabs.map(tab => tab.text())).toEqual(['History', 'PRs', 'Stacks', 'Issues'])
-    expect(tabs.map(tab => tab.attributes('aria-selected'))).toEqual(['false', 'false', 'true', 'false'])
-    expect(tabs.map(tab => tab.attributes('tabindex'))).toEqual(['-1', '-1', '0', '-1'])
+    expect(tabs.map(tab => tab.text())).toEqual(['History', 'PRs', 'Stacks', 'Branches', 'Issues'])
+    expect(tabs.map(tab => tab.attributes('aria-selected'))).toEqual(['false', 'false', 'true', 'false', 'false'])
+    expect(tabs.map(tab => tab.attributes('tabindex'))).toEqual(['-1', '-1', '0', '-1', '-1'])
     expect(tabs.map(tab => tab.attributes('data-repository-surface'))).toEqual(REPOSITORY_VIEW_TABS.map(tab => tab.id))
   })
 
@@ -47,7 +47,7 @@ describe('repository view switcher', () => {
     await tabs[0]!.trigger('keydown', { key: 'ArrowLeft' })
     expect(document.activeElement).toBe(tabs[tabs.length - 1]!.element)
     expect(wrapper.emitted('select')).toBeUndefined()
-    expect(tabs.map(tab => tab.attributes('aria-selected'))).toEqual(['true', 'false', 'false', 'false'])
+    expect(tabs.map(tab => tab.attributes('aria-selected'))).toEqual(['true', 'false', 'false', 'false', 'false'])
     await tabs[tabs.length - 1]!.trigger('keydown', { key: 'Enter' })
     expect(wrapper.emitted('select')).toEqual([['issues']])
     await tabs[1]!.trigger('click')

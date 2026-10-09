@@ -4,7 +4,7 @@ use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 16;
+pub const SCHEMA_VERSION: u32 = 17;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -26,6 +26,9 @@ pub const PR_FLOW_INSIGHTS_CACHE_TABLE: TableDefinition<&str, &[u8]> =
 
 pub const CI_INSIGHTS_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("ci_insights_cache_v1");
+
+pub const BRANCH_HEALTH_CACHE_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("branch_health_cache_v1");
 
 pub const CACHE_ENTRY_BYTES_TABLE: TableDefinition<&[u8], u64> =
     TableDefinition::new("cache_entry_bytes_v1");

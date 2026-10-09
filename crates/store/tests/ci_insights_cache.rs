@@ -4,6 +4,7 @@ use shared_types::CiCheckAttempt;
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PRE_CI_SCHEMA_VERSION: u32 = 14;
 const BRANCH_CACHE_SCHEMA_VERSION: u32 = 15;
+const PREVIOUS_CI_SCHEMA_VERSION: u32 = 16;
 const FIRST_PR: u64 = 7;
 const REUSED_BRANCH_PR: u64 = 8;
 
@@ -138,6 +139,54 @@ fn version_fifteen_cache_migration_discards_old_ci_scope_and_preserves_graph_cac
     )
     .expect("rebuilt CI cache");
     assert_eq!(rebuilt, previous);
+}
+
+#[test]
+fn version_sixteen_cache_migration_keeps_branch_health_and_rebuilds_ci() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let database = store::open_or_create(&path).expect("cache");
+    store::put_branch_health_cache(&database, "/repo", "tip", &[(1, 2)]).expect("branch cache");
+    let previous = vec![attempt("old-failure", "failure", 20)];
+    assert_eq!(previous.len(), 1);
+    store::merge_ci_check_attempts(
+        &database,
+        "repository-a",
+        "feature",
+        FIRST_PR,
+        &[HEAD.to_owned()],
+        &previous,
+    )
+    .expect("CI cache");
+    let write = database.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .insert(store::SCHEMA_VERSION_KEY, PREVIOUS_CI_SCHEMA_VERSION)
+        .expect("version");
+    write.commit().expect("commit");
+    drop(database);
+
+    let database = store::open_or_create(&path).expect("migrate");
+    let read = database.begin_read().expect("read");
+    let version = read
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .get(store::SCHEMA_VERSION_KEY)
+        .expect("get version")
+        .expect("version row")
+        .value();
+    assert_eq!(version, store::SCHEMA_VERSION);
+    drop(read);
+    assert_eq!(
+        store::get_branch_health_cache(&database, "/repo", "tip").expect("branch cache"),
+        Some(vec![(1, 2)])
+    );
+    assert!(
+        store::get_ci_check_attempts(&database, "repository-a", "feature", FIRST_PR)
+            .expect("CI cache")
+            .is_empty()
+    );
 }
 
 #[test]

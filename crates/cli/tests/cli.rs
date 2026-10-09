@@ -369,7 +369,9 @@ fn coupling_missing_explicit_repository_is_typed_unavailable() {
 #[test]
 fn explicit_repository_permission_and_other_io_errors_are_not_unavailable() {
     let selected = Path::new("denied-repository");
-    for kind in [IoErrorKind::PermissionDenied, IoErrorKind::NotADirectory] {
+    let kinds = [IoErrorKind::PermissionDenied, IoErrorKind::NotADirectory];
+    assert!(!kinds.is_empty());
+    for kind in kinds {
         let error = gitvane_cli::target::canonicalized_repository_path(
             selected,
             Err(std::io::Error::from(kind)),

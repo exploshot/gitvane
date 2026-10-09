@@ -43,7 +43,9 @@ fn registered_repository_metadata_errors_only_mark_missing_paths_unavailable() {
         matches!(missing, Error::RepositoryPathUnavailable { path } if path.as_path() == selected)
     );
 
-    for kind in [std::io::ErrorKind::PermissionDenied, std::io::ErrorKind::NotADirectory] {
+    let kinds = [std::io::ErrorKind::PermissionDenied, std::io::ErrorKind::NotADirectory];
+    assert!(!kinds.is_empty());
+    for kind in kinds {
         let error = classify_registered_repository_metadata_error(
             selected,
             std::io::Error::from(kind),
@@ -58,6 +60,23 @@ fn registered_repository_metadata_errors_only_mark_missing_paths_unavailable() {
             } if path.as_path() == selected && !detail.is_empty()
         ));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn admission_marks_missing_git_directory_unavailable() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let checkout = root.path().join("checkout");
+    git2::Repository::init(&checkout).expect("checkout");
+    let scope = RepositoryScope::default();
+    enroll(&scope, &checkout);
+    std::fs::rename(checkout.join(".git"), root.path().join("removed-git"))
+        .expect("remove Git metadata");
+
+    assert!(matches!(
+        scope.admit(&checkout),
+        Err(Error::RepositoryPathUnavailable { path }) if path == checkout
+    ));
 }
 
 #[cfg(unix)]

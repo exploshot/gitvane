@@ -19,13 +19,13 @@ pub fn repository_metadata_is_not_found(error: &std::io::Error) -> bool {
 }
 
 pub fn unavailable_for_scope_refusal(
-    refusal: Error,
+    refusal: IpcError,
     metadata: std::io::Result<()>,
 ) -> Result<CouplingReport, IpcError> {
     if metadata.is_err_and(|error| repository_metadata_is_not_found(&error)) {
         Ok(coupling_unavailable())
     } else {
-        Err(IpcError::from(refusal))
+        Err(refusal)
     }
 }
 
@@ -35,14 +35,18 @@ pub fn validate_coupling_read(
 ) -> Result<CouplingReport, IpcError> {
     let result = match result {
         Ok(result) => result,
-        Err(error) => match error.into_shared_error() {
-            Error::RepositoryPathUnavailable { .. } => return Ok(coupling_unavailable()),
-            Error::RepositoryNotInSession { path: Some(path) } => {
-                let refusal = Error::RepositoryNotInSession { path: Some(path.clone()) };
-                return unavailable_for_scope_refusal(refusal, path.metadata().map(|_| ()));
+        Err(error) => {
+            if error.code == crate::error::IpcErrorCode::RepositoryPathUnavailable {
+                return Ok(coupling_unavailable());
             }
-            error => return Err(IpcError::from(error)),
-        },
+            if let Some(source) = error.source.as_deref()
+                && let Error::RepositoryNotInSession { path: Some(path) } = source
+            {
+                let metadata = path.metadata().map(|_| ());
+                return unavailable_for_scope_refusal(error, metadata);
+            }
+            return Err(error);
+        }
     };
     result.coupling_report(selected).map_err(IpcError::from)
 }

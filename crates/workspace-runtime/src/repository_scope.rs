@@ -994,6 +994,14 @@ impl RepositoryScope {
     }
 
     pub fn admit(&self, path: &Path) -> shared_errors::Result<RepositoryAdmission> {
+        self.admit_with_metadata(path, git_engine::repository_metadata)
+    }
+
+    fn admit_with_metadata(
+        &self,
+        path: &Path,
+        repository_metadata: impl FnOnce(&str) -> shared_errors::Result<git_engine::RepositoryMetadata>,
+    ) -> shared_errors::Result<RepositoryAdmission> {
         let grant = match self.authorize_repository(path) {
             Ok(grant) => grant,
             Err(shared_errors::Error::RepositoryNotInSession { .. }) => {
@@ -1010,12 +1018,7 @@ impl RepositoryScope {
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
-        let metadata = git_engine::repository_metadata(text).map_err(|error| match error {
-            shared_errors::Error::Repo { .. } => {
-                shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
-            }
-            other => other,
-        })?;
+        let metadata = repository_metadata(text)?;
         #[cfg(unix)]
         let (directory_identity, directory_pin) =
             pin_authorized_directory(path, &canonical, &grant)?;
@@ -1097,12 +1100,7 @@ impl RepositoryScope {
                 path: Some(admission.local.clone()),
                 detail: error.to_string(),
             })?;
-        let metadata = git_engine::repository_metadata(text).map_err(|error| match error {
-            shared_errors::Error::Repo { .. } => {
-                shared_errors::Error::RepositoryPathUnavailable { path: admission.local.clone() }
-            }
-            other => other,
-        })?;
+        let metadata = git_engine::repository_metadata(text)?;
         let directory_identity = RepositoryIdentity::from_directory(&admission.canonical)
             .map_err(|_| refuse_repository(&admission.local))?;
         if current != admission.canonical
@@ -1120,3 +1118,7 @@ impl RepositoryScope {
 #[cfg(all(test, unix))]
 #[path = "../tests/unit/directory_pins.rs"]
 mod directory_pin_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/admission.rs"]
+mod admission_tests;

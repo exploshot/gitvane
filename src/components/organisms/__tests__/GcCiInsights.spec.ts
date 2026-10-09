@@ -71,6 +71,16 @@ describe('GcCiInsights', () => {
     expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
   })
 
+  it('renders unavailable when the remote session closes during a CI read', async () => {
+    commands.getCiInsights.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Remote session closed',
+    } })
+    const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="ci-insights.failure"]').exists()).toBe(false)
+  })
+
   it('keeps a newer CI result after an older request rejects', async () => {
     let rejectOld: (reason: unknown) => void = () => {}
     commands.getCiInsights.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectOld = reject }))

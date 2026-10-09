@@ -100,6 +100,17 @@ describe('repository insights', () => {
     expect(commands.getRepositoryActivity).not.toHaveBeenCalled()
   })
 
+  it('renders unavailable when the remote session closes during an activity read', async () => {
+    commands.getRepositoryActivity.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'transport', message: 'Remote session closed',
+    } })
+    const wrapper = mountInsights()
+    await flushPromises()
+    expect(commands.getRepositoryActivity).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-ui="insights.unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="insights.failure"]').exists()).toBe(false)
+  })
+
   it('preserves a typed status failure instead of reporting repository loss', async () => {
     commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: {
       code: 'validation', message: 'Invalid index request',

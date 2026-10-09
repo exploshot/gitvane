@@ -128,10 +128,10 @@ pub fn coupling_sample_at_head(
         (fresh.head, fresh.commits.into_iter().take(git_engine::COUPLING_WINDOW).collect())
     };
     let snapshot = CouplingSnapshot { head, commits };
-    if let Some(database) = cache {
-        if store::put_coupling_snapshot(database, &repository, &snapshot).is_err() {
-            return CouplingSample::Unavailable { reason: CouplingUnavailableReason::Cache };
-        }
+    if let Some(database) = cache
+        && store::put_coupling_snapshot(database, &repository, &snapshot).is_err()
+    {
+        return CouplingSample::Unavailable { reason: CouplingUnavailableReason::Cache };
     }
     sample(&snapshot.commits)
 }

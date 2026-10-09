@@ -65,7 +65,6 @@ fn date_brush_uses_indexed_author_dates_and_rebuilds_after_append() {
 #[test]
 fn every_timestamp_is_inside_its_assigned_bin() {
     let cases = [(0, 100), (-100, 100), (i64::MIN, i64::MIN + 100), (i64::MAX - 100, i64::MAX)];
-    assert!(!cases.is_empty());
     for (earliest, latest) in cases {
         let layout = store::GraphDateBins::new(earliest, latest).expect("date bins");
         assert!(layout.bin_count() > 0);
@@ -112,7 +111,7 @@ fn heat_cache_is_repository_scoped_and_rebuildable() {
 
 #[test]
 fn schema_fifteen_adds_rebuildable_insight_tables() {
-    use redb::{ReadableTable, TableDefinition};
+    use redb::TableDefinition;
 
     let directory = tempfile::tempdir().expect("directory");
     let path = directory.path().join("state.redb");

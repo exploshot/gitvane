@@ -93,6 +93,19 @@ function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: str
   return { wrapper, repository, pinia }
 }
 
+function firstEgressArtifactPage() {
+  const artifacts = Array.from({ length: AGENT_RUN_PAGE_LIMIT }, (_, index) => ({
+    id: (index + 1).toString(16).padStart(32, '0'), runId: agentRun().runId,
+    stepSequence: null, kind: 'snapshot', sha256Hex: 'a'.repeat(64), sizeBytes: 0,
+    createdAtMs: index, expiresAtMs: null,
+  }))
+  const lastArtifactId = artifacts.at(-1)?.id ?? null
+  expect(artifacts.length).toBeGreaterThan(0)
+  expect(lastArtifactId).not.toBeNull()
+  return { run: agentRun(), worktreeAvailability: 'none', steps: [], artifacts,
+    nextStepSequence: null, nextArtifactId: lastArtifactId }
+}
+
 describe('GcAgentsView', () => {
   it('shows a denied egress host and reason after replay without showing request secrets', async () => {
     const artifactId = 'e'.repeat(32)
@@ -142,6 +155,37 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-workspace.egress-denied"]').text()).toContain(AGENT_EGRESS_DENIAL_COPY.unavailable)
     expect(wrapper.text()).not.toContain('Artifact missing')
+  })
+
+  it('loads a denied egress host and reason from a later artifact page', async () => {
+    const first = firstEgressArtifactPage()
+    const artifactId = 'f'.repeat(32)
+    const host = 'later.example.test'
+    const payload = JSON.stringify({ host, reason: 'hostNotAllowed' })
+    mocks.getAgentRunDetail.mockResolvedValueOnce(first).mockResolvedValueOnce({
+      run: agentRun(), worktreeAvailability: 'none', steps: [],
+      artifacts: [{ id: artifactId, runId: agentRun().runId, stepSequence: null,
+        kind: 'egress-denied', sha256Hex: 'b'.repeat(64), sizeBytes: new TextEncoder().encode(payload).length,
+        createdAtMs: AGENT_RUN_PAGE_LIMIT + 1, expiresAtMs: null }],
+      nextStepSequence: null, nextArtifactId: null,
+    })
+    mocks.readAgentArtifactChunk.mockResolvedValue({ artifactId, offset: 0,
+      bytes: Array.from(new TextEncoder().encode(payload)), eof: true })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(agentRun().runId, null, first.nextArtifactId)
+    expect(wrapper.get('[data-ui="agent-workspace.egress-denied"]').text()).toContain(host)
+    expect(wrapper.get('[data-ui="agent-workspace.egress-denied"]').text()).toContain(AGENT_EGRESS_DENIAL_COPY.reasons.hostNotAllowed)
+  })
+
+  it('shows unavailable egress detail when a later artifact page cannot be read', async () => {
+    const first = firstEgressArtifactPage()
+    mocks.getAgentRunDetail.mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('Page unavailable'))
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(mocks.getAgentRunDetail).toHaveBeenCalledWith(agentRun().runId, null, first.nextArtifactId)
+    expect(wrapper.get('[data-ui="agent-workspace.egress-denied"]').text()).toContain(AGENT_EGRESS_DENIAL_COPY.unavailable)
+    expect(wrapper.text()).not.toContain('Page unavailable')
   })
 
   it('tracks one agent run listing and omits the inline loading note', async () => {
@@ -685,7 +729,7 @@ describe('GcAgentsView', () => {
     const lastArtifactId = AGENT_RUN_PAGE_LIMIT.toString(16).padStart(32, '0')
     mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none',
       steps, artifacts, nextStepSequence: AGENT_RUN_PAGE_LIMIT, nextArtifactId: lastArtifactId })
-      .mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none',
+      .mockResolvedValue({ run: agentRun(), worktreeAvailability: 'none',
         steps: [{ ...steps[0], sequence: AGENT_RUN_PAGE_LIMIT + 1, kind: 'execution' }],
         artifacts: [{ id: logId, runId: agentRun().runId, stepSequence: AGENT_RUN_PAGE_LIMIT + 1,
           kind: 'log', sha256Hex: 'c'.repeat(64), sizeBytes: new TextEncoder().encode(log).length,
@@ -717,7 +761,7 @@ describe('GcAgentsView', () => {
       steps: [], artifacts: [{ id: firstId, runId: agentRun().runId, stepSequence: null,
         kind: 'snapshot', sha256Hex: 'c'.repeat(64), sizeBytes: 0, createdAtMs: 1, expiresAtMs: null }],
       nextStepSequence: null, nextArtifactId: firstId })
-      .mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none', steps: [],
+      .mockResolvedValue({ run: agentRun(), worktreeAvailability: 'none', steps: [],
         artifacts: [{ id: logId, runId: agentRun().runId, stepSequence: null, kind: 'log',
           sha256Hex: 'd'.repeat(64), sizeBytes: new TextEncoder().encode(log).length,
           createdAtMs: 2, expiresAtMs: null }], nextStepSequence: null, nextArtifactId: null })

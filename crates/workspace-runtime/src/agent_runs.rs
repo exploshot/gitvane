@@ -345,6 +345,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     read_after_selection: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
+    output_before_finish: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
     idle_wake_after_resume: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     idle_wake_before_resume: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
@@ -515,6 +517,8 @@ impl RunServices {
             terminal_before_session: None,
             #[cfg(feature = "test-support")]
             read_after_selection: None,
+            #[cfg(feature = "test-support")]
+            output_before_finish: None,
             #[cfg(feature = "test-support")]
             idle_wake_after_resume: None,
             #[cfg(feature = "test-support")]
@@ -828,6 +832,12 @@ impl RunServices {
     ) -> Self {
         self.terminal_before_session = terminal;
         self.read_after_selection = read;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_output_before_finish_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.output_before_finish = Some(gate);
         self
     }
 
@@ -1879,6 +1889,8 @@ impl RunServices {
                 let output_handle = Arc::clone(&handle);
                 let terminal_slot = Arc::clone(&slot);
                 let artifact_store = Arc::clone(&self.store);
+                #[cfg(feature = "test-support")]
+                let output_before_finish = self.output_before_finish.clone();
                 tokio::spawn(async move {
                     let result = async {
                         let mut stream = output_handle.take_output().await?;
@@ -1894,6 +1906,11 @@ impl RunServices {
                         .await
                     }
                     .await;
+                    #[cfg(feature = "test-support")]
+                    if let Some(gate) = output_before_finish {
+                        gate.reached.notify_one();
+                        gate.release.notified().await;
+                    }
                     let terminal_limit = matches!(&result, Ok((_, _, Some(_), _)));
                     let (output, raw_cli_output) = match result {
                         Ok((output, observed, terminal, raw_cli_output)) => {

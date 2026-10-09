@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { startAgentRun, getAgentAuthorArtifact, readAgentArtifactChunk } from '@/api/agentRuns'
+import { startAgentRun, getAgentAuthorArtifact, getAgentRunDetail, readAgentArtifactChunk } from '@/api/agentRuns'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -169,25 +169,44 @@ async function loadEgressDenials(value: AgentRunDetail | null): Promise<void> {
   const generation = ++egressGeneration
   egressDenials.value = []
   egressUnavailable.value = false
-  const artifacts = value?.artifacts.filter(artifact => artifact.kind === AGENT_EGRESS_DENIAL_ARTIFACT_KIND) ?? []
-  for (const artifact of artifacts) {
+  if (value === null) return
+  let page = value
+  let afterStepSequence = page.nextStepSequence ?? page.steps.at(-1)?.sequence ?? null
+  while (true) {
+    const artifacts = page.artifacts.filter(artifact => artifact.kind === AGENT_EGRESS_DENIAL_ARTIFACT_KIND)
+    for (const artifact of artifacts) {
+      try {
+        if (artifact.sizeBytes > AGENT_EGRESS_DENIAL_MAX_BYTES) throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
+        const chunk = await readAgentArtifactChunk(artifact.id, 0, AGENT_EGRESS_DENIAL_MAX_BYTES)
+        if (!chunk.eof || chunk.bytes.length !== artifact.sizeBytes) throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
+        const record: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(chunk.bytes)))
+        if (typeof record !== 'object' || record === null || Array.isArray(record)) throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
+        const host = (record as Record<string, unknown>).host
+        const reason = (record as Record<string, unknown>).reason
+        if (typeof host !== 'string' || !AGENT_EGRESS_HOST_PATTERN.test(host)
+          || typeof reason !== 'string' || !Object.hasOwn(AGENT_EGRESS_DENIAL_COPY.reasons, reason)) {
+          throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
+        }
+        if (generation !== egressGeneration) return
+        egressDenials.value.push({ host, reason: reason as EgressReason })
+      } catch {
+        if (generation !== egressGeneration) return
+        egressUnavailable.value = true
+      }
+    }
+    const cursor = page.nextArtifactId
+    if (cursor === null) return
     try {
-      if (artifact.sizeBytes > AGENT_EGRESS_DENIAL_MAX_BYTES) throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
-      const chunk = await readAgentArtifactChunk(artifact.id, 0, AGENT_EGRESS_DENIAL_MAX_BYTES)
-      if (!chunk.eof || chunk.bytes.length !== artifact.sizeBytes) throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
-      const record: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(chunk.bytes)))
-      if (typeof record !== 'object' || record === null || Array.isArray(record)) throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
-      const host = (record as Record<string, unknown>).host
-      const reason = (record as Record<string, unknown>).reason
-      if (typeof host !== 'string' || !AGENT_EGRESS_HOST_PATTERN.test(host)
-        || typeof reason !== 'string' || !Object.hasOwn(AGENT_EGRESS_DENIAL_COPY.reasons, reason)) {
+      page = await getAgentRunDetail(value.run.runId, afterStepSequence, cursor)
+      if (generation !== egressGeneration) return
+      if (page.nextArtifactId !== null && (page.artifacts.length === 0 || page.nextArtifactId <= cursor)) {
         throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
       }
-      if (generation !== egressGeneration) return
-      egressDenials.value.push({ host, reason: reason as EgressReason })
+      afterStepSequence = page.nextStepSequence ?? afterStepSequence
     } catch {
       if (generation !== egressGeneration) return
       egressUnavailable.value = true
+      return
     }
   }
 }

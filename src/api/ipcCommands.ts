@@ -1,6 +1,5 @@
 import { commands as generatedCommands } from '@/types/generated/bindings'
 import { SHELL_COPY } from '@/constants/copy'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { isBindingsOutOfDate, toIpcError } from '@/utils/ipcError'
 import type { IpcError } from '@/types/generated/bindings'
 
@@ -16,9 +15,6 @@ export function setIpcFailureObserver(next: FailureObserver): void {
 function classifiedFailure(reason: unknown): IpcError | null {
   if (typeof reason === 'object' && reason !== null && 'code' in reason
     && 'message' in reason && typeof reason.code === 'string' && typeof reason.message === 'string') {
-    if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(reason.code)) {
-      return { code: reason.code as IpcError['code'], message: reason.message }
-    }
     if (reason.code === 'ipc') {
       const classified = toIpcError(reason.message, SHELL_COPY.ipcFailed)
       return isBindingsOutOfDate(classified) ? classified : null

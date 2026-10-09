@@ -10,8 +10,9 @@ import { childCommit, makeBranch } from '@/components/molecules/__tests__/reposi
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
+import { commands as observedCommands } from '@/api/ipcCommands'
 
-const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 afterEach(() => clearGraphPins())
@@ -31,6 +32,23 @@ const startupCommands = [
 
 it('has startup IPC coverage', () => {
   expect(new Set(startupCommands).size).toBeGreaterThan(0)
+})
+
+it('keeps a loaded repository available when a linked worktree path becomes unavailable', async () => {
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  store.repoPath = '/repo'
+  store.loadState = 'ready'
+  commands.getWorktreeState.mockResolvedValueOnce({ status: 'error', error: {
+    code: 'repository_path_unavailable', message: 'Linked worktree is unavailable.',
+  } })
+
+  const result = await observedCommands.getWorktreeState('/repo', '/linked')
+
+  expect(result.status).toBe('error')
+  expect(store.loadState).toBe('ready')
+  expect(store.error).toBeNull()
 })
 
 it.each(startupCommands)('marks bindings unavailable when startup %s rejects', async command => {

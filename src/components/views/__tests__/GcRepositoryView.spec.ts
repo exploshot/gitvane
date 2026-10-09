@@ -61,6 +61,7 @@ const commands = vi.hoisted(() => ({
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
   getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(),
   getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), listProviderAccounts: vi.fn(),
+  listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(),
   listRemotes: vi.fn(), listStashes: vi.fn(), issueJobSequence: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 }, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
@@ -98,6 +99,8 @@ beforeEach(() => {
   commands.getStoreIdentity.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'unavailable' } })
   commands.getApplicationIdentity.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'unavailable' } })
   commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [], unavailable: [] } })
+  commands.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [] })
+  commands.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [], lookupFailures: [] } })
   commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
   commands.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 })
   commands.listStashes.mockResolvedValue({ status: 'ok', data: { entries: [] } })

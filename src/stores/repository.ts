@@ -669,8 +669,7 @@ export const useRepositoryStore = defineStore('repository', {
       return true
     },
     registerTab(tabId: TabId): boolean {
-      setIpcFailureObserver(args => {
-        const requestedPath = typeof args[0] === 'string' ? args[0] : null
+      setIpcFailureObserver(() => {
         const tabIds = this.activeTabId === null ? Object.keys(this.tabStates) : [this.activeTabId, ...Object.keys(this.tabStates)]
         const snapshots = tabIds.flatMap(id => {
           const tab = this.resolveTab(id)
@@ -678,10 +677,8 @@ export const useRepositoryStore = defineStore('repository', {
           return [{ id, path: tab.state.repoPath, generation: tab.handles.loadGeneration }]
         })
         return error => {
-          const contractMismatch = isBindingsOutOfDate(error)
-          if (!contractMismatch && (requestedPath === null || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code))) return
+          if (!isBindingsOutOfDate(error)) return
           for (const snapshot of snapshots) {
-            if (!contractMismatch && snapshot.path !== requestedPath) continue
             const live = this.resolveTab(snapshot.id)
             if (live !== null && live.state.repoPath === snapshot.path
               && live.handles.loadGeneration === snapshot.generation) transitionRepositoryUnavailable(live.state, error)

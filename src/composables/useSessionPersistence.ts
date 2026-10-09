@@ -82,8 +82,7 @@ export function persistSession(): Promise<boolean> {
   return saveInFlight
 }
 
-async function readSession(): Promise<WorkspaceSession | null | undefined> {
-  const settings = useSettingsStore()
+async function readSession(settings: ReturnType<typeof useSettingsStore>): Promise<WorkspaceSession | null | undefined> {
   try {
     const result = await commands.getWorkspaceSession()
     if (result.status === 'error') {
@@ -97,20 +96,21 @@ async function readSession(): Promise<WorkspaceSession | null | undefined> {
   }
 }
 
-async function readSessionWithRetry(): Promise<WorkspaceSession | null | undefined> {
+async function readSessionWithRetry(settings: ReturnType<typeof useSettingsStore>): Promise<WorkspaceSession | null | undefined> {
   let attempt = 0
   let outcome: WorkspaceSession | null | undefined
   while (attempt < SESSION_READ_MAX_ATTEMPTS) {
-    outcome = await readSession()
+    outcome = await readSession(settings)
     if (outcome !== undefined) return outcome
     attempt += 1
   }
   return outcome
 }
 
-async function activateRestoredTab(tabId: TabId, repositoryPath: string): Promise<boolean> {
-  const workspace = useWorkspaceStore()
-  const repository = useRepositoryStore()
+async function activateRestoredTab(
+  workspace: ReturnType<typeof useWorkspaceStore>, repository: ReturnType<typeof useRepositoryStore>,
+  tabId: TabId, repositoryPath: string,
+): Promise<boolean> {
   workspace.activateTab(tabId)
   await repository.loadRepository(repositoryPath, tabId)
   const available = repository.loadState !== 'error'
@@ -120,12 +120,15 @@ async function activateRestoredTab(tabId: TabId, repositoryPath: string): Promis
 
 export async function restoreSession(): Promise<boolean> {
   const settings = useSettingsStore()
+  const workspace = useWorkspaceStore()
+  const shell = useShellStore()
+  const repository = useRepositoryStore()
   if (!settings.loaded) return false
   if (!settings.restoreSessionOnLaunch) {
     restoreSettled = true
     return false
   }
-  const session = await readSessionWithRetry()
+  const session = await readSessionWithRetry(settings)
   if (session === undefined) return false
   if (session === null || session.tabs.length === 0) {
     restoreSettled = true
@@ -143,8 +146,6 @@ export async function restoreSession(): Promise<boolean> {
     settings.reportSessionError()
     return false
   }
-  const workspace = useWorkspaceStore()
-  const shell = useShellStore()
   const restored = new Map<string, TabId>()
   for (const tab of session.tabs) {
     let id: TabId
@@ -166,7 +167,7 @@ export async function restoreSession(): Promise<boolean> {
   let restoredAvailable = true
   if (target !== undefined) {
     const tab = workspace.tabFor(target)
-    if (tab?.kind === 'repository') restoredAvailable = await activateRestoredTab(target, tab.repoPath)
+    if (tab?.kind === 'repository') restoredAvailable = await activateRestoredTab(workspace, repository, target, tab.repoPath)
     else if (tab?.kind === 'review') {
       workspace.activateTab(target)
       shell.navigate({ view: 'review', surface: shell.repositorySurface })

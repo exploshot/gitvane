@@ -145,6 +145,23 @@ describe('session restore', () => {
     expect(useRepositoryStore().loadRepository).toHaveBeenCalledWith(ABSENT_REPO, active?.id)
   })
 
+  it('keeps restoration on its original workspace when the active Pinia changes during the read', async () => {
+    const original = createPinia()
+    setActivePinia(original)
+    enableRestore()
+    stubLoadRepository(null)
+    const pendingRead = { resolve: (_value: unknown): void => {} }
+    commands.getWorkspaceSession.mockImplementationOnce(() => new Promise(resolve => { pendingRead.resolve = resolve }))
+    const restoring = restoreSession()
+    expect(commands.getWorkspaceSession).toHaveBeenCalledTimes(1)
+    setActivePinia(createPinia())
+    pendingRead.resolve({ status: 'ok', data: { ...session, activeTabId: 'tab-2' } })
+    expect(await restoring).toBe(true)
+    expect(session.tabs.length).toBeGreaterThanOrEqual(SESSION_TAB_POPULATION_FLOOR)
+    expect(useWorkspaceStore(original).tabCount).toBe(session.tabs.length)
+    expect(useWorkspaceStore(original).activeTab?.repoPath).toBe(ABSENT_REPO)
+  })
+
   it('restores different surfaces to each tab when the first tab is active', async () => {
     enableRestore()
     stubLoadRepository(null)

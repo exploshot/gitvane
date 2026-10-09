@@ -2,15 +2,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::RepositoryIdentity;
 use shared_types::preview::{
-    PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase,
-    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettingsOutcome,
-    PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
+    PREVIEW_DEFAULT_MEMORY_BYTES, PreviewComparison, PreviewComparisonIdentityOutcome,
+    PreviewComparisonOutcome, PreviewComparisonSide, PreviewIdentity, PreviewIdentityOutcome,
+    PreviewLocalAuthorization, PreviewPhase, PreviewProposalLayer, PreviewRouteAvailability,
+    PreviewRouteReport, PreviewRouteSession, PreviewSession, PreviewSessionOutcome,
+    PreviewSettingsOutcome, PreviewStartOutcome, PreviewTeardownReport, PreviewTeardownSession,
+    PreviewUnavailable, StartPreviewRequest, validate_preview_route,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use workspace_runtime::preview::{PreviewService, cleanup_pending};
@@ -27,6 +30,27 @@ const STATUS: &str = "preview.status";
 const STOP: &str = "preview.stop";
 const LOGS: &str = "preview.logs";
 const ENDPOINT: &str = "preview.endpoint";
+const COMPARE: &str = "preview.compare";
+const ROUTE: &str = "preview.route";
+const INVALID_ROUTE: &str = "invalid preview route";
+const PREVIEW_COMPARISON_CONCURRENT_SESSIONS: usize = 2;
+const PREVIEW_COMPARISON_ON_DEMAND_SESSIONS: usize = 1;
+const PREVIEW_COMPARISON_MEMORY_FRACTION_DIVISOR: u64 = 4;
+#[cfg(target_os = "linux")]
+const PREVIEW_MEMORY_KIB_BYTES: u64 = 1024;
+#[cfg(target_os = "linux")]
+const LINUX_AVAILABLE_MEMORY_LABEL: &str = "MemAvailable:";
+#[cfg(target_os = "linux")]
+const LINUX_MEMORY_INFORMATION: &str = "/proc/meminfo";
+#[cfg(target_os = "macos")]
+const MACOS_MEMORY_COMMAND: &str = "sysctl";
+#[cfg(target_os = "macos")]
+const MACOS_MEMORY_FLAG: &str = "-n";
+#[cfg(target_os = "macos")]
+const MACOS_MEMORY_KEY: &str = "hw.memsize";
+const COMPARE_PREPARED: &str = "preview comparison prepared\n";
+const STOP_PAIR_COMPLETED: &str = "preview sessions stopped\n";
+const STOP_PAIR_UNAVAILABLE: &str = "preview sessions unavailable\n";
 const INVALID_IDENTITY: &str = "identity must be a PreviewIdentity JSON object";
 const INVALID_LAYERS: &str = "layers must be a PreviewProposalLayer JSON array";
 const INVALID_CONTEXT: &str = "context must be a ResolutionContext JSON object";
@@ -45,6 +69,59 @@ const SIGNAL_UNAVAILABLE: &str = "preview signal handler is unavailable";
 const ENDPOINT_UNAVAILABLE: &str = "endpoint unavailable";
 const PREVIEW_STREAM_INTERVAL: Duration = Duration::from_secs(1);
 const PREVIEW_STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct LiveComparison {
+    service: PreviewService,
+    store: Arc<store::SqlStore>,
+    common: PathBuf,
+    pull_request_id: String,
+    comparison: PreviewComparison,
+    sessions: Vec<(PreviewIdentity, u64)>,
+}
+
+fn comparison_session_capacity() -> usize {
+    comparison_capacity_for_memory(available_preview_memory_bytes())
+}
+
+pub fn comparison_capacity_for_memory(memory: Option<u64>) -> usize {
+    let required = PREVIEW_DEFAULT_MEMORY_BYTES
+        .saturating_mul(PREVIEW_COMPARISON_CONCURRENT_SESSIONS as u64)
+        .saturating_mul(PREVIEW_COMPARISON_MEMORY_FRACTION_DIVISOR);
+    if memory.is_some_and(|bytes| bytes >= required) {
+        PREVIEW_COMPARISON_CONCURRENT_SESSIONS
+    } else {
+        PREVIEW_COMPARISON_ON_DEMAND_SESSIONS
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn available_preview_memory_bytes() -> Option<u64> {
+    std::fs::read_to_string(LINUX_MEMORY_INFORMATION)
+        .ok()?
+        .lines()
+        .find_map(|line| {
+            let amount = line.strip_prefix(LINUX_AVAILABLE_MEMORY_LABEL)?;
+            amount.split_whitespace().next()?.parse::<u64>().ok()
+        })?
+        .checked_mul(PREVIEW_MEMORY_KIB_BYTES)
+}
+
+#[cfg(target_os = "macos")]
+fn available_preview_memory_bytes() -> Option<u64> {
+    let output = std::process::Command::new(MACOS_MEMORY_COMMAND)
+        .args([MACOS_MEMORY_FLAG, MACOS_MEMORY_KEY])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    std::str::from_utf8(&output.stdout).ok()?.trim().parse().ok()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn available_preview_memory_bytes() -> Option<u64> {
+    None
+}
 
 fn session_exit_class(session: &PreviewSession, must_be_stopped: bool) -> Option<ErrorClass> {
     (session.phase == PreviewPhase::Failed
@@ -262,6 +339,8 @@ pub enum PreviewCommand {
     Stop {
         #[arg(value_parser = crate::parse_text)]
         session_id: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        other: Option<String>,
     },
     #[command(about = "Show preview session logs")]
     Logs {
@@ -273,6 +352,36 @@ pub enum PreviewCommand {
         #[arg(value_parser = crate::parse_text)]
         session_id: String,
     },
+    #[command(about = "Prepare exact base and head preview sessions")]
+    Compare {
+        #[arg(value_parser = crate::parse_text)]
+        pull_request_id: String,
+        #[arg(long, value_enum, default_value = "after")]
+        side: ComparisonSide,
+    },
+    #[command(about = "Probe a route for one or two preview sessions")]
+    Route {
+        #[arg(value_parser = crate::parse_text)]
+        session_id: String,
+        #[arg(value_parser = crate::parse_text)]
+        path: String,
+        #[arg(long, value_parser = crate::parse_text)]
+        other: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ComparisonSide {
+    Before,
+    After,
+}
+
+pub fn comparison_launch_sides(requested: ComparisonSide, capacity: usize) -> Vec<ComparisonSide> {
+    let ordered = match requested {
+        ComparisonSide::Before => [ComparisonSide::Before, ComparisonSide::After],
+        ComparisonSide::After => [ComparisonSide::After, ComparisonSide::Before],
+    };
+    ordered.into_iter().take(capacity).collect()
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -415,11 +524,20 @@ fn session_output(
 }
 
 pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    if let PreviewCommand::Compare { pull_request_id, side } = &command {
+        return run_compare(global, pull_request_id, *side).await;
+    }
+    if let PreviewCommand::Route { session_id, path, other } = &command {
+        return run_route(global, session_id, path, other.as_deref()).await;
+    }
     if let PreviewCommand::Identity { pull_request_id, revision } = &command {
         return run_identity(global, pull_request_id, revision).await;
     }
-    if let PreviewCommand::Stop { session_id } = &command {
-        return run_session_command(STOP, session_id, global).await;
+    if let PreviewCommand::Stop { session_id, other } = &command {
+        return match other {
+            Some(other) => run_stop_pair(global, session_id, other).await,
+            None => run_session_command(STOP, session_id, global).await,
+        };
     }
     if let PreviewCommand::Logs { session_id } = &command {
         return run_session_command(LOGS, session_id, global).await;
@@ -438,7 +556,9 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         PreviewCommand::Identity { .. }
         | PreviewCommand::Stop { .. }
         | PreviewCommand::Logs { .. }
-        | PreviewCommand::Endpoint { .. } => {
+        | PreviewCommand::Endpoint { .. }
+        | PreviewCommand::Compare { .. }
+        | PreviewCommand::Route { .. } => {
             return unavailable_for(STATUS, PreviewUnavailable::Session);
         }
     };
@@ -527,7 +647,9 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         PreviewCommand::Identity { .. }
         | PreviewCommand::Stop { .. }
         | PreviewCommand::Logs { .. }
-        | PreviewCommand::Endpoint { .. } => unavailable_for(name, PreviewUnavailable::Session),
+        | PreviewCommand::Endpoint { .. }
+        | PreviewCommand::Compare { .. }
+        | PreviewCommand::Route { .. } => unavailable_for(name, PreviewUnavailable::Session),
     }
 }
 
@@ -628,6 +750,449 @@ fn unavailable_for(command: &'static str, reason: PreviewUnavailable) -> Result<
         }
         IDENTITY => unavailable(command, &PreviewIdentityOutcome::Unavailable(reason), reason),
         START => unavailable(command, &PreviewStartOutcome::Unavailable(reason), reason),
+        COMPARE => unavailable(command, &PreviewComparisonOutcome::Unavailable(reason), reason),
         _ => unavailable(command, &PreviewSessionOutcome::Unavailable(reason), reason),
     }
+}
+
+fn comparison_side(
+    identity: PreviewIdentityOutcome,
+    service: &PreviewService,
+    store: &store::SqlStore,
+) -> PreviewComparisonSide {
+    let settings = match &identity {
+        PreviewIdentityOutcome::Identity(identity) => {
+            Some(service.settings_outcome(identity.clone()))
+        }
+        PreviewIdentityOutcome::Unavailable(_) => None,
+    };
+    let (settings, configuration_sha256) = match settings {
+        Some(PreviewSettingsOutcome::Settings(settings)) => match settings.proposal.digest() {
+            Ok(digest) => (Some(PreviewSettingsOutcome::Settings(settings)), Some(digest)),
+            Err(_) => {
+                (Some(PreviewSettingsOutcome::Unavailable(PreviewUnavailable::Configuration)), None)
+            }
+        },
+        other => (other, None),
+    };
+    let (session, session_id) = match &identity {
+        PreviewIdentityOutcome::Identity(identity) => match service.session(identity.clone()) {
+            Ok(PreviewSessionOutcome::Session(session)) => {
+                let session_id = match store.get_durable_preview_session(identity.clone()) {
+                    Ok(Some(record)) if record.session.generation == session.generation => {
+                        record.session_id
+                    }
+                    Ok(_) => None,
+                    Err(_) => {
+                        return PreviewComparisonSide {
+                            identity: identity.clone(),
+                            settings: settings.clone(),
+                            configuration_sha256,
+                            session: Some(PreviewStartOutcome::Unavailable(
+                                PreviewUnavailable::Storage,
+                            )),
+                            session_id: None,
+                        };
+                    }
+                };
+                (Some(PreviewStartOutcome::Session(session)), session_id)
+            }
+            Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session)) => (None, None),
+            Ok(PreviewSessionOutcome::Unavailable(reason)) => {
+                (Some(PreviewStartOutcome::Unavailable(reason)), None)
+            }
+            Ok(PreviewSessionOutcome::Absent) => (None, None),
+            Err(_) => (Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage)), None),
+        },
+        PreviewIdentityOutcome::Unavailable(_) => (None, None),
+    };
+    PreviewComparisonSide { identity, settings, configuration_sha256, session, session_id }
+}
+
+fn ready_to_start(side: &PreviewComparisonSide) -> Option<PreviewIdentity> {
+    match (&side.identity, &side.settings) {
+        (
+            PreviewIdentityOutcome::Identity(identity),
+            Some(PreviewSettingsOutcome::Settings(settings)),
+        ) if settings.local_authorization.is_some() => Some(identity.clone()),
+        _ => None,
+    }
+}
+
+fn active_comparison_session(side: &PreviewComparisonSide) -> bool {
+    matches!(
+        &side.session,
+        Some(PreviewStartOutcome::Session(session))
+            if matches!(session.phase, PreviewPhase::Starting | PreviewPhase::Running | PreviewPhase::Ready | PreviewPhase::Stopping)
+                || session.guest_running == Some(true)
+    )
+}
+
+fn comparison_side_unavailable(side: &PreviewComparisonSide) -> bool {
+    matches!(&side.identity, PreviewIdentityOutcome::Unavailable(_))
+        || matches!(&side.session, Some(PreviewStartOutcome::Unavailable(_)))
+        || (side.session.is_none()
+            && matches!(&side.settings, Some(PreviewSettingsOutcome::Unavailable(_))))
+}
+
+pub async fn run_compare(
+    global: &GlobalArgs,
+    pull_request_id: &str,
+    side: ComparisonSide,
+) -> Result<Output, Failure> {
+    let (output, _) = prepare_comparison(global, pull_request_id, side, false).await?;
+    Ok(output)
+}
+
+pub async fn run_foreground_compare(
+    global: &GlobalArgs,
+    pull_request_id: &str,
+    side: ComparisonSide,
+    mut emit: impl FnMut(Output) -> Result<(), Failure>,
+) -> Result<u8, Failure> {
+    let (output, live) = prepare_comparison(global, pull_request_id, side, true).await?;
+    let code = output.exit_code();
+    emit(output)?;
+    let Some(mut live) = live else {
+        return Ok(code);
+    };
+    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+        .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
+    let mut interval = tokio::time::interval(PREVIEW_STREAM_INTERVAL);
+    loop {
+        let stop_requested = tokio::select! {
+            _ = interval.tick() => false,
+            _ = interrupt.recv() => true,
+            _ = terminate.recv() => true,
+        };
+        if stop_requested {
+            for (identity, generation) in &live.sessions {
+                live.service.stop(identity.clone(), *generation)?;
+            }
+        }
+        if !live.comparison.stale {
+            let current = PreviewService::peer(Arc::clone(&live.store))
+                .resolve_comparison(&live.common, &live.pull_request_id)
+                .await;
+            if comparison_is_stale(&current, &live.comparison) {
+                live.comparison.stale = true;
+                emit(Output::new(
+                    COMPARE,
+                    &PreviewComparisonOutcome::Comparison(Box::new(live.comparison.clone())),
+                    COMPARE_PREPARED.to_owned(),
+                )?)?;
+            }
+        }
+        let mut complete = 0;
+        let mut failed = false;
+        for (identity, _) in &live.sessions {
+            match live.service.session(identity.clone())? {
+                PreviewSessionOutcome::Session(session)
+                    if foreground_session_complete(&session) =>
+                {
+                    complete += 1;
+                    failed |= session_exit_class(&session, true).is_some();
+                }
+                PreviewSessionOutcome::Unavailable(reason) => {
+                    for (identity, generation) in &live.sessions {
+                        live.service.stop(identity.clone(), *generation)?;
+                    }
+                    let output = unavailable_for(COMPARE, reason)?;
+                    let code = output.exit_code();
+                    emit(output)?;
+                    return Ok(code);
+                }
+                _ => {}
+            }
+        }
+        if complete == live.sessions.len() {
+            return Ok(if failed || code != crate::reply::EXIT_SUCCESS {
+                crate::reply::exit_code(ErrorClass::Unavailable)
+            } else {
+                crate::reply::EXIT_SUCCESS
+            });
+        }
+    }
+}
+
+pub fn comparison_is_stale(
+    current: &PreviewComparisonIdentityOutcome,
+    comparison: &PreviewComparison,
+) -> bool {
+    match current {
+        PreviewComparisonIdentityOutcome::Comparison(pair) => {
+            pair.before != comparison.before.identity || pair.after != comparison.after.identity
+        }
+        PreviewComparisonIdentityOutcome::Unavailable(_) => true,
+    }
+}
+
+async fn prepare_comparison(
+    global: &GlobalArgs,
+    pull_request_id: &str,
+    side: ComparisonSide,
+    launch: bool,
+) -> Result<(Output, Option<LiveComparison>), Failure> {
+    let Some((repository_path, common)) = repository_location(global) else {
+        return Ok((unavailable_for(COMPARE, PreviewUnavailable::Repository)?, None));
+    };
+    if git_engine::preview_source_context(&repository_path).is_err() {
+        return Ok((unavailable_for(COMPARE, PreviewUnavailable::Repository)?, None));
+    }
+    let directory = match crate::data_dir::app_data_dir() {
+        Ok(directory) => directory,
+        Err(_) => return Ok((unavailable_for(COMPARE, PreviewUnavailable::Storage)?, None)),
+    };
+    let store = match store::open_peer_sql_store(&directory) {
+        Ok(store) => Arc::new(store),
+        Err(_) => return Ok((unavailable_for(COMPARE, PreviewUnavailable::Storage)?, None)),
+    };
+    let peer = PreviewService::peer(Arc::clone(&store));
+    let identities = match peer.resolve_comparison(&common, pull_request_id).await {
+        PreviewComparisonIdentityOutcome::Comparison(identities) => identities,
+        PreviewComparisonIdentityOutcome::Unavailable(reason) => {
+            return Ok((unavailable_for(COMPARE, reason)?, None));
+        }
+    };
+    let capacity = comparison_session_capacity();
+    let mut comparison = PreviewComparison {
+        before: comparison_side(identities.before, &peer, &store),
+        after: comparison_side(identities.after, &peer, &store),
+        on_demand: capacity == PREVIEW_COMPARISON_ON_DEMAND_SESSIONS,
+        stale: false,
+    };
+    if launch && comparison.on_demand {
+        let (requested, other) = match side {
+            ComparisonSide::Before => (&mut comparison.before, &mut comparison.after),
+            ComparisonSide::After => (&mut comparison.after, &mut comparison.before),
+        };
+        if ready_to_start(requested).is_some()
+            && !active_comparison_session(requested)
+            && active_comparison_session(other)
+        {
+            let stopped = match &other.session_id {
+                Some(session_id) => run_session_command(STOP, session_id, global).await,
+                None => {
+                    requested.session =
+                        Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
+                    return comparison_output(comparison, None);
+                }
+            };
+            match stopped {
+                Ok(output) if output.exit_code() == crate::reply::EXIT_SUCCESS => {
+                    *other = comparison_side(other.identity.clone(), &peer, &store);
+                }
+                Ok(_) => {
+                    requested.session =
+                        Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest));
+                    return comparison_output(comparison, None);
+                }
+                Err(_) => {
+                    requested.session =
+                        Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Workspace));
+                    return comparison_output(comparison, None);
+                }
+            }
+        }
+    }
+    let active_count = usize::from(active_comparison_session(&comparison.before))
+        + usize::from(active_comparison_session(&comparison.after));
+    let available_slots = capacity.saturating_sub(active_count);
+    let owner = if launch && available_slots > 0 {
+        let resource_dir = resource_dir();
+        Some(PreviewService::from_resources(
+            Arc::clone(&store),
+            &directory,
+            resource_dir.as_deref(),
+        ))
+    } else {
+        None
+    };
+    let mut started_sessions = Vec::new();
+    for selected in comparison_launch_sides(side, capacity) {
+        let side = match selected {
+            ComparisonSide::Before => &mut comparison.before,
+            ComparisonSide::After => &mut comparison.after,
+        };
+        if started_sessions.len() >= available_slots || side.session.is_some() {
+            continue;
+        }
+        let Some(identity) = ready_to_start(side) else {
+            continue;
+        };
+        let Some(service) = &owner else {
+            continue;
+        };
+        let started = service
+            .start(StartPreviewRequest {
+                repository_path: repository_path.clone(),
+                identity: identity.clone(),
+            })
+            .await?;
+        if let PreviewStartOutcome::Session(session) = &started {
+            match store.get_durable_preview_session(identity) {
+                Ok(Some(record)) if record.session.generation == session.generation => {
+                    side.session_id = record.session_id;
+                }
+                Ok(_) => {
+                    side.session =
+                        Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session))
+                }
+                Err(_) => {
+                    side.session =
+                        Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Storage))
+                }
+            }
+            if side.session_id.is_some() {
+                started_sessions.push((session.identity.clone(), session.generation));
+            } else {
+                service.stop(session.identity.clone(), session.generation)?;
+            }
+        }
+        if side.session.is_none() {
+            side.session = Some(started);
+        }
+    }
+    let live = owner.filter(|_| !started_sessions.is_empty()).map(|service| LiveComparison {
+        service,
+        store,
+        common,
+        pull_request_id: pull_request_id.to_owned(),
+        comparison: comparison.clone(),
+        sessions: started_sessions,
+    });
+    comparison_output(comparison, live)
+}
+
+fn comparison_output(
+    comparison: PreviewComparison,
+    live: Option<LiveComparison>,
+) -> Result<(Output, Option<LiveComparison>), Failure> {
+    let outcome = PreviewComparisonOutcome::Comparison(Box::new(comparison));
+    let output = Output::new(COMPARE, &outcome, COMPARE_PREPARED.to_owned())?;
+    let output = match &outcome {
+        PreviewComparisonOutcome::Comparison(pair)
+            if comparison_side_unavailable(&pair.before)
+                || comparison_side_unavailable(&pair.after) =>
+        {
+            output.with_exit_class(ErrorClass::Unavailable)
+        }
+        _ => output,
+    };
+    Ok((output, live))
+}
+
+async fn probe_session_route(
+    store: &Arc<store::SqlStore>,
+    global: &GlobalArgs,
+    session_id: &str,
+    path: &str,
+) -> PreviewRouteSession {
+    let availability = match store.get_durable_preview_session_by_id(session_id.to_owned()) {
+        Ok(Some(record)) if selected_repository(global, &record.session.identity).is_some() => {
+            let session = PreviewService::peer(Arc::clone(store)).session(record.session.identity);
+            match session {
+                Ok(PreviewSessionOutcome::Session(session))
+                    if session.generation == record.session.generation
+                        && matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
+                        && session.connection
+                            == shared_types::preview::PreviewConnection::Connected =>
+                {
+                    match session.endpoint {
+                        Some(endpoint) => {
+                            providers::preview_route::probe_preview_route(&endpoint, path).await
+                        }
+                        None => PreviewRouteAvailability::Unavailable,
+                    }
+                }
+                _ => PreviewRouteAvailability::Unavailable,
+            }
+        }
+        _ => PreviewRouteAvailability::Unavailable,
+    };
+    PreviewRouteSession { session_id: session_id.to_owned(), availability }
+}
+
+async fn run_route(
+    global: &GlobalArgs,
+    session_id: &str,
+    path: &str,
+    other: Option<&str>,
+) -> Result<Output, Failure> {
+    validate_preview_route(path)
+        .map_err(|_| Error::Validation { reason: INVALID_ROUTE.to_owned() })?;
+    let session_ids = match other {
+        Some(other) => vec![session_id, other],
+        None => vec![session_id],
+    };
+    let Some((repository_path, _)) = repository_location(global) else {
+        return unavailable_route_output(path, &session_ids);
+    };
+    if git_engine::preview_source_context(&repository_path).is_err() {
+        return unavailable_route_output(path, &session_ids);
+    }
+    let directory = match crate::data_dir::app_data_dir() {
+        Ok(directory) => directory,
+        Err(_) => return unavailable_route_output(path, &session_ids),
+    };
+    let store = match store::open_peer_sql_store(&directory) {
+        Ok(store) => Arc::new(store),
+        Err(_) => return unavailable_route_output(path, &session_ids),
+    };
+    let mut sessions = Vec::new();
+    for id in session_ids {
+        sessions.push(probe_session_route(&store, global, id, path).await);
+    }
+    route_output(path, sessions)
+}
+
+fn unavailable_route_output(path: &str, session_ids: &[&str]) -> Result<Output, Failure> {
+    route_output(
+        path,
+        session_ids
+            .iter()
+            .map(|session_id| PreviewRouteSession {
+                session_id: (*session_id).to_owned(),
+                availability: PreviewRouteAvailability::Unavailable,
+            })
+            .collect(),
+    )
+}
+
+fn route_output(path: &str, sessions: Vec<PreviewRouteSession>) -> Result<Output, Failure> {
+    let unavailable = sessions
+        .iter()
+        .any(|session| session.availability == PreviewRouteAvailability::Unavailable);
+    let report = PreviewRouteReport { path: path.to_owned(), sessions };
+    let output = Output::new(ROUTE, &report, format!("{report:?}\n"))?;
+    Ok(if unavailable { output.with_exit_class(ErrorClass::Unavailable) } else { output })
+}
+
+async fn run_stop_pair(
+    global: &GlobalArgs,
+    session_id: &str,
+    other: &str,
+) -> Result<Output, Failure> {
+    let mut sessions = Vec::new();
+    let mut unavailable = false;
+    for id in [session_id, other] {
+        let outcome = match run_session_command(STOP, id, global).await {
+            Ok(output) => {
+                unavailable |= output.exit_code() != crate::reply::EXIT_SUCCESS;
+                serde_json::from_value(output.result)
+                    .map_err(|_| Error::Ipc { detail: SESSION_ID_MISSING.to_owned() })?
+            }
+            Err(_) => {
+                unavailable = true;
+                PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace)
+            }
+        };
+        sessions.push(PreviewTeardownSession { session_id: id.to_owned(), outcome });
+    }
+    let report = PreviewTeardownReport { sessions };
+    let text = if unavailable { STOP_PAIR_UNAVAILABLE } else { STOP_PAIR_COMPLETED };
+    let output = Output::new(STOP, &report, text.to_owned())?;
+    Ok(if unavailable { output.with_exit_class(ErrorClass::Unavailable) } else { output })
 }

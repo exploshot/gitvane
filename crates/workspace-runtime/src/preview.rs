@@ -15,11 +15,11 @@ use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
-    GuestLiveness, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
-    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession,
-    PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome, PreviewStartAuthorization,
-    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
-    preview_revision_is_current, resolve_preview_proposal,
+    GuestLiveness, PreviewComparisonIdentities, PreviewComparisonIdentityOutcome, PreviewFailure,
+    PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase,
+    PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
+    PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
+    PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
@@ -715,6 +715,40 @@ impl PreviewService {
             return PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision);
         }
         PreviewIdentityOutcome::Identity(identity)
+    }
+
+    pub async fn resolve_comparison(
+        &self,
+        common: &Path,
+        pull_request_id: &str,
+    ) -> PreviewComparisonIdentityOutcome {
+        let Ok(id) = RecordId::parse(pull_request_id) else {
+            return PreviewComparisonIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest);
+        };
+        let pull_request = match self.store.find_pull_request(id).await {
+            Ok(Some(pull_request)) => pull_request,
+            Ok(None) => {
+                return PreviewComparisonIdentityOutcome::Unavailable(
+                    PreviewUnavailable::PullRequest,
+                );
+            }
+            Err(_) => {
+                return PreviewComparisonIdentityOutcome::Unavailable(PreviewUnavailable::Storage);
+            }
+        };
+        let after =
+            self.resolve_identity(common, pull_request_id, pull_request.head_oid.as_str()).await;
+        if let PreviewIdentityOutcome::Unavailable(reason) = &after {
+            return PreviewComparisonIdentityOutcome::Unavailable(*reason);
+        }
+        let before = match pull_request.base_oid {
+            Some(base) => self.resolve_identity(common, pull_request_id, base.as_str()).await,
+            None => PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision),
+        };
+        PreviewComparisonIdentityOutcome::Comparison(Box::new(PreviewComparisonIdentities {
+            before,
+            after,
+        }))
     }
 
     pub fn session(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {

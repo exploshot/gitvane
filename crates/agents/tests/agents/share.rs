@@ -2,7 +2,7 @@ use agents::RepositoryLeaseFence;
 use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
 use git_engine::AgentWorktreeIdentity;
 use git2::{Index, Repository, Signature};
-use rustix::fs::{Mode, OFlags, mkdirat, open, openat};
+use rustix::fs::{Mode, OFlags, mkdirat, open, openat, renameat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
@@ -428,6 +428,7 @@ fn repository_fixture_uses_original_root_after_source_path_swap() {
                     .expect("replacement tracked file");
             },
             || {},
+            || {},
         )
     });
     assert_ne!(fs::read(destination.join(INITIAL_FILE)).ok(), Some(outside.to_vec()));
@@ -454,6 +455,7 @@ fn repository_fixture_does_not_follow_swapped_destination_root() {
                 fs::rename(&destination, &moved).expect("move destination directory");
                 symlink(&outside, &destination).expect("replace destination with symlink");
             },
+            || {},
         )
     });
     assert_eq!(fs::read(outside.join(INITIAL_FILE)).expect("outside file"), secret);
@@ -485,6 +487,7 @@ fn repository_fixture_uses_held_index_during_transient_source_swap() {
             fs::remove_dir_all(&fixture.checkout).expect("remove replacement repository");
             fs::rename(&moved, &fixture.checkout).expect("restore original repository");
         },
+        || {},
         || {},
     );
     assert!(!manifest.files.is_empty());
@@ -522,6 +525,27 @@ fn repository_fixture_refuses_destination_moved_into_active_checkout() {
             || {},
             || {},
             || fs::rename(&destination, &moved).expect("move destination to active checkout"),
+            || {},
+        )
+    });
+    assert!(result.is_err());
+    assert!(moved.is_dir());
+    assert!(!moved.join(INITIAL_FILE).exists());
+}
+
+#[test]
+fn repository_fixture_does_not_write_after_destination_check_moves_into_active_checkout() {
+    let fixture = Fixture::new();
+    let destination = fixture.identity.canonical_path.join("fixture-copy");
+    let moved = fixture.checkout.join("moved-fixture-copy");
+    let result = std::panic::catch_unwind(|| {
+        copy_repository_files_with_hooks(
+            &fixture.checkout,
+            &destination,
+            || {},
+            || {},
+            || {},
+            || fs::rename(&destination, &moved).expect("move checked destination"),
         )
     });
     assert!(result.is_err());
@@ -548,7 +572,7 @@ fn transfer_output_verification_rejects_corruption_and_omission() {
 }
 
 fn copy_repository_files(source: &Path, destination: &Path) -> TransferManifest {
-    copy_repository_files_with_hooks(source, destination, || {}, || {}, || {})
+    copy_repository_files_with_hooks(source, destination, || {}, || {}, || {}, || {})
 }
 
 fn copy_repository_files_with_hooks(
@@ -557,6 +581,7 @@ fn copy_repository_files_with_hooks(
     before_index: impl FnOnce(),
     after_index: impl FnOnce(),
     after_destination_open: impl FnOnce(),
+    after_destination_check: impl FnOnce(),
 ) -> TransferManifest {
     let directory =
         File::from(open(source, DIRECTORY_FLAGS, Mode::empty()).expect("repository directory"));
@@ -574,6 +599,12 @@ fn copy_repository_files_with_hooks(
     after_index();
     let output_directory = open_destination_directory(destination);
     after_destination_open();
+    output_directory.current().expect("fixture directory in share");
+    after_destination_check();
+    let staging = tempfile::tempdir_in(destination.parent().expect("destination parent"))
+        .expect("staged fixture directory");
+    let staging_directory =
+        File::from(open(staging.path(), DIRECTORY_FLAGS, Mode::empty()).expect("staged directory"));
     let mut files = BTreeMap::new();
     let mut bytes = 0;
     for entry in index.iter() {
@@ -582,16 +613,25 @@ fn copy_repository_files_with_hooks(
         }
         let relative = Path::new(OsStr::from_bytes(&entry.path));
         let mut input = open_anchored_file(&directory, relative).expect("regular tracked file");
-        let current_output_directory =
-            output_directory.current().expect("fixture directory in share");
         let mut output =
-            open_anchored_output_file(&current_output_directory, relative).expect("fixture file");
+            open_anchored_output_file(&staging_directory, relative).expect("fixture file");
         let evidence = copy_with_evidence(&mut input, &mut output).expect("fixture bytes");
         bytes += evidence.bytes;
         assert!(files.insert(relative.to_path_buf(), evidence).is_none());
     }
     assert!(!files.is_empty());
     output_directory.current().expect("fixture directory remains in share");
+    staging_directory
+        .set_permissions(fs::Permissions::from_mode(EXECUTABLE_MODE))
+        .expect("staged fixture permissions");
+    renameat(
+        &output_directory.parent,
+        staging.path().file_name().expect("staged fixture name"),
+        &output_directory.parent,
+        output_directory.name.as_os_str(),
+    )
+    .expect("publish fixture directory");
+    let _ = staging.keep();
     TransferManifest { files, bytes }
 }
 

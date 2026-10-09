@@ -15,9 +15,10 @@ use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
-    GuestLiveness, PreviewAdapterSnapshot, PreviewConfigurationOutcome, PreviewFailure,
-    PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase,
-    PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
+    GuestLiveness, PreviewAdapterSnapshot, PreviewComparisonIdentities,
+    PreviewComparisonIdentityOutcome, PreviewConfigurationOutcome, PreviewFailure, PreviewIdentity,
+    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
+    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
     PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
     PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
@@ -86,6 +87,17 @@ fn state_error() -> Error {
 
 pub fn cleanup_pending(session: &PreviewSession) -> bool {
     session.cleanup_error
+}
+
+pub fn active_preview_session_count(store: &SqlStore) -> Result<usize> {
+    Ok(store
+        .list_preview_sessions_for_recovery()?
+        .into_iter()
+        .filter(|record| {
+            !matches!(record.session.phase, PreviewPhase::Failed | PreviewPhase::Stopped)
+                || record.session.guest_running == Some(true)
+        })
+        .count())
 }
 
 pub fn prepare_preview_workspace(
@@ -845,6 +857,40 @@ impl PreviewService {
         PreviewIdentityOutcome::Identity(identity)
     }
 
+    pub async fn resolve_comparison(
+        &self,
+        common: &Path,
+        pull_request_id: &str,
+    ) -> PreviewComparisonIdentityOutcome {
+        let Ok(id) = RecordId::parse(pull_request_id) else {
+            return PreviewComparisonIdentityOutcome::Unavailable(PreviewUnavailable::PullRequest);
+        };
+        let pull_request = match self.store.find_pull_request(id).await {
+            Ok(Some(pull_request)) => pull_request,
+            Ok(None) => {
+                return PreviewComparisonIdentityOutcome::Unavailable(
+                    PreviewUnavailable::PullRequest,
+                );
+            }
+            Err(_) => {
+                return PreviewComparisonIdentityOutcome::Unavailable(PreviewUnavailable::Storage);
+            }
+        };
+        let after =
+            self.resolve_identity(common, pull_request_id, pull_request.head_oid.as_str()).await;
+        if let PreviewIdentityOutcome::Unavailable(reason) = &after {
+            return PreviewComparisonIdentityOutcome::Unavailable(*reason);
+        }
+        let before = match pull_request.base_oid {
+            Some(base) => self.resolve_identity(common, pull_request_id, base.as_str()).await,
+            None => PreviewIdentityOutcome::Unavailable(PreviewUnavailable::Revision),
+        };
+        PreviewComparisonIdentityOutcome::Comparison(Box::new(PreviewComparisonIdentities {
+            before,
+            after,
+        }))
+    }
+
     pub fn session(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
         if self.peer {
             return Ok(match self.store.get_durable_preview_session(identity) {
@@ -1218,6 +1264,22 @@ impl PreviewService {
     }
 
     pub async fn start(&self, request: StartPreviewRequest) -> Result<PreviewStartOutcome> {
+        self.start_inner(request, None).await
+    }
+
+    pub async fn start_with_capacity(
+        &self,
+        request: StartPreviewRequest,
+        capacity: usize,
+    ) -> Result<PreviewStartOutcome> {
+        self.start_inner(request, Some(capacity)).await
+    }
+
+    async fn start_inner(
+        &self,
+        request: StartPreviewRequest,
+        capacity: Option<usize>,
+    ) -> Result<PreviewStartOutcome> {
         if request.validate().is_err() {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
         }
@@ -1280,13 +1342,27 @@ impl PreviewService {
             if live.contains_key(&request.identity) {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
             }
-            let session = match self.store.begin_preview_session_for_pull_request_with_owner(
-                request.identity.clone(),
-                Some(owner_process_identity.clone()),
-            ) {
-                Ok(Some(session)) => session,
-                Ok(None) => {
-                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Revision));
+            let admitted = match capacity {
+                Some(capacity) => self.store.begin_preview_session_with_capacity(
+                    request.identity.clone(),
+                    owner_process_identity.clone(),
+                    capacity,
+                ),
+                None => self
+                    .store
+                    .begin_preview_session_for_pull_request_with_owner(
+                        request.identity.clone(),
+                        Some(owner_process_identity.clone()),
+                    )
+                    .map(|session| match session {
+                        Some(session) => PreviewStartOutcome::Session(session),
+                        None => PreviewStartOutcome::Unavailable(PreviewUnavailable::Revision),
+                    }),
+            };
+            let session = match admitted {
+                Ok(PreviewStartOutcome::Session(session)) => session,
+                Ok(PreviewStartOutcome::Unavailable(reason)) => {
+                    return Ok(PreviewStartOutcome::Unavailable(reason));
                 }
                 Err(Error::Validation { .. }) => {
                     return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));

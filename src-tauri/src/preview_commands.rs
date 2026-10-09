@@ -778,6 +778,8 @@ pub async fn set_preview_viewport(
     }
     if let Some(bounds) = bounds {
         state.pending.insert(key, (owner, bounds));
+    } else if let Some((current, _)) = state.pending.get_mut(&key) {
+        *current = owner;
     }
     Ok(())
 }

@@ -86,6 +86,7 @@ const REVIEW_DRAFT_PAYLOAD_ARG: &str = "payload";
 const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "preview.config.authorize",
     "preview.config.approve",
+    "preview.compare",
     "account.provider.connect",
     "account.provider.disconnect",
     "account.provider.oauth.availability",

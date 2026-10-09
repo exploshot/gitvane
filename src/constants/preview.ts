@@ -1,5 +1,7 @@
 import type { PreviewFailure, PreviewUnavailable } from '@/types/generated/bindings'
 
+const PREVIEW_CAPACITY_UNAVAILABLE = 'No preview VM slot is available. Stop an existing preview before starting this side.'
+
 export const PREVIEW_POLL_MS = 2_000
 export const PREVIEW_ADAPTER_PROTOCOL_VERSION = 1
 export const PREVIEW_LOG_CHAR_LIMIT = 16_384
@@ -55,6 +57,7 @@ export const PREVIEW_COPY = {
   approvalFailed: 'Preview approval is unavailable.',
   exportFailed: 'Preview configuration export is unavailable.',
   authorization: 'Preview configuration needs local authorization.',
+  capacity: PREVIEW_CAPACITY_UNAVAILABLE,
   unsupported: 'This configuration does not support a browser preview.',
   browserUnavailable: 'The embedded preview browser is unavailable.',
   endpointUnavailable: 'The preview endpoint is unavailable.',
@@ -79,7 +82,8 @@ export const PREVIEW_COPY = {
   running: 'Guest ready',
   error: 'Preview information could not be loaded.',
   failure: (reason: PreviewFailure) => `Preview failed during ${reason}.`,
-  unavailableReason: (reason: PreviewUnavailable) => `Preview unavailable: ${reason}.`,
+  unavailableReason: (reason: PreviewUnavailable) => reason === 'capacity'
+    ? PREVIEW_CAPACITY_UNAVAILABLE : `Preview unavailable: ${reason}.`,
   before: 'Before',
   after: 'After',
   identicalRevisions: 'Identical revisions',

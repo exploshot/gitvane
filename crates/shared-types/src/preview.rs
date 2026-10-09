@@ -639,6 +639,7 @@ pub enum PreviewUnavailable {
     Revision,
     Configuration,
     Authorization,
+    Capacity,
     Session,
     Workspace,
     Guest,
@@ -652,6 +653,20 @@ pub enum PreviewRouteAvailability {
     NotFoundByProbe,
     Unknown,
     Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewRouteSession {
+    pub session_id: String,
+    pub availability: PreviewRouteAvailability,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewRouteReport {
+    pub path: String,
+    pub sessions: Vec<PreviewRouteSession>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -676,11 +691,64 @@ pub enum PreviewIdentityOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewComparisonIdentities {
+    pub before: PreviewIdentityOutcome,
+    pub after: PreviewIdentityOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewComparisonIdentityOutcome {
+    Comparison(Box<PreviewComparisonIdentities>),
+    Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewComparisonSide {
+    pub identity: PreviewIdentityOutcome,
+    pub settings: Option<PreviewSettingsOutcome>,
+    pub configuration_sha256: Option<String>,
+    pub session: Option<PreviewStartOutcome>,
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewComparison {
+    pub before: PreviewComparisonSide,
+    pub after: PreviewComparisonSide,
+    pub on_demand: bool,
+    pub stale: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewComparisonOutcome {
+    Comparison(Box<PreviewComparison>),
+    Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum PreviewSessionOutcome {
     Session(PreviewSession),
     Absent,
     Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewTeardownSession {
+    pub session_id: String,
+    pub outcome: PreviewSessionOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewTeardownReport {
+    pub sessions: Vec<PreviewTeardownSession>,
 }
 
 impl PreviewSettings {

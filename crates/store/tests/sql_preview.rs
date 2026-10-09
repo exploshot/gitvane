@@ -4,7 +4,8 @@ use diesel_migrations::MigrationHarness;
 use shared_types::preview::{
     GuestLiveness, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure,
     PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewReadiness, PreviewStopReason, resolve_preview_proposal,
+    PreviewProposalLayer, PreviewReadiness, PreviewStartOutcome, PreviewStopReason,
+    PreviewUnavailable, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::open_app_sql_store;
@@ -40,6 +41,7 @@ const CURRENT_PREVIEW_OWNER: &str = "current-preview-owner";
 const OTHER_PREVIEW_OWNER: &str = "other-preview-owner";
 const LARGE_LAYER_POPULATION: usize = 40;
 const LARGE_LAYER_ARGUMENT_BYTES: usize = 2048;
+const SINGLE_VM_CAPACITY: usize = 1;
 
 #[derive(QueryableByName)]
 struct StoredSettings {
@@ -819,6 +821,76 @@ fn clean_failed_preview_restarts_for_same_owner_only_after_residue_is_cleared() 
         .expect("restart after cleanup")
         .expect("matching head");
     assert_eq!(clean.generation, restarted.generation + 1);
+}
+
+#[test]
+fn concurrent_preview_admissions_reserve_the_only_host_slot() {
+    use std::sync::{Arc, Barrier};
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("aa"));
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let provider = PROVIDER_REPOSITORY_ID_SEED
+        .repeat(store::RECORD_ID_LENGTH / PROVIDER_REPOSITORY_ID_SEED.len());
+    let pull_request =
+        PULL_REQUEST_ID_SEED.repeat(store::RECORD_ID_LENGTH / PULL_REQUEST_ID_SEED.len());
+    let identities = [
+        identity("directory:1:2", &provider, &pull_request),
+        identity("directory:3:4", &provider, &pull_request),
+    ];
+    let configured = proposal();
+    for identity in &identities {
+        put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+        store
+            .set_preview_authorization(identity.clone(), authorization(&configured))
+            .expect("authorization");
+    }
+    let worker_count = identities.len();
+    let barrier = Arc::new(Barrier::new(worker_count));
+    let peers = (0..worker_count)
+        .map(|_| store::open_peer_sql_store(directory.path()).expect("peer"))
+        .collect::<Vec<_>>();
+    let workers = identities
+        .into_iter()
+        .zip(peers)
+        .map(|(identity, peer)| {
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                peer.begin_preview_session_with_capacity(
+                    identity,
+                    CURRENT_PREVIEW_OWNER.to_owned(),
+                    SINGLE_VM_CAPACITY,
+                )
+                .expect("admission")
+            })
+        })
+        .collect::<Vec<_>>();
+    let outcomes =
+        workers.into_iter().map(|worker| worker.join().expect("worker")).collect::<Vec<_>>();
+    assert_eq!(outcomes.len(), worker_count);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, PreviewStartOutcome::Session(_)))
+            .count(),
+        SINGLE_VM_CAPACITY
+    );
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(
+                outcome,
+                PreviewStartOutcome::Unavailable(PreviewUnavailable::Capacity)
+            ))
+            .count(),
+        SINGLE_VM_CAPACITY
+    );
+    let sessions = store.list_preview_sessions_for_recovery().expect("sessions");
+    assert_eq!(sessions.len(), SINGLE_VM_CAPACITY);
+    assert_eq!(sessions[0].session.phase, PreviewPhase::Preparing);
 }
 
 #[test]

@@ -1357,6 +1357,7 @@ fn wdio_preview_fixture_exposes_only_a_valid_loopback_session() {
     );
     assert_eq!(service.bootstrap_url(&identity, 2).expect("stale bootstrap"), None);
 }
+const SINGLE_PREVIEW_SESSION: usize = 1;
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");
@@ -1424,6 +1425,37 @@ fn begin_authorized_session(store: &store::SqlStore, identity: PreviewIdentity) 
         )
         .expect("authorize");
     store.begin_preview_session(identity).expect("begin")
+}
+
+#[test]
+fn host_preview_capacity_counts_preparing_and_installing_sessions() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = open_app_sql_store(data.path()).expect("store");
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "provider".to_owned(),
+        pull_request_id: "request".to_owned(),
+        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+    };
+    let session = begin_authorized_session(&store, identity.clone());
+    assert_eq!(
+        workspace_runtime::preview::active_preview_session_count(&store).expect("count"),
+        SINGLE_PREVIEW_SESSION
+    );
+    store
+        .advance_preview_session(
+            identity,
+            session.generation,
+            PreviewPhase::Installing,
+            None,
+            None,
+            false,
+        )
+        .expect("installing");
+    assert_eq!(
+        workspace_runtime::preview::active_preview_session_count(&store).expect("count"),
+        SINGLE_PREVIEW_SESSION
+    );
 }
 
 #[test]

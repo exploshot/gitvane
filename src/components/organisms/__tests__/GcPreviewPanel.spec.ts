@@ -171,6 +171,14 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.emitted('resize')?.[0]).toEqual([PREVIEW_PANEL_DEFAULT_WIDTH_PX + PREVIEW_RESIZE_STEP_PX])
   })
 
+  it('explains preview capacity when no VM slot is available', () => {
+    preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null, session: null,
+      staleRevision: null, unavailable: 'capacity', error: null, loading: false, starting: false, stopping: false }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.capacity)
+    expect(preview.start).not.toHaveBeenCalled()
+  })
+
   it('disables browser execution when the configuration does not support it', () => {
     preview.records.review = { key: 'review', revision: REVISION, identity: null,
       staleRevision: null, status: { kind: 'configured', session: null }, starting: false, stopping: false,

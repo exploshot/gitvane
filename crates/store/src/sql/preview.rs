@@ -4,8 +4,8 @@ use shared_errors::{Error, Result};
 use shared_types::preview::{
     GuestLiveness, PREVIEW_SCHEMA_VERSION, PREVIEW_SHA256_HEX_BYTES, PreviewAdapterSnapshot,
     PreviewConnection, PreviewFailure, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase,
-    PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSettings, PreviewStopReason,
-    resolve_preview_proposal,
+    PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSettings, PreviewStartOutcome,
+    PreviewStopReason, PreviewUnavailable, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::{MAX_CONFIGURATION_LAYERS, ResolutionContext};
 
@@ -154,6 +154,12 @@ struct SessionIdentityRow {
     pull_request_id: String,
     #[diesel(sql_type = Text)]
     revision: String,
+}
+
+#[derive(QueryableByName)]
+struct PreviewAdmissionCount {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
 }
 
 #[derive(QueryableByName)]
@@ -894,6 +900,49 @@ impl SqlStore {
                     return Ok(None);
                 }
                 begin_on_connection(connection, identity, owner_process_identity).map(Some)
+            })
+        })
+    }
+
+    pub fn begin_preview_session_with_capacity(
+        &self,
+        identity: PreviewIdentity,
+        owner_process_identity: String,
+        capacity: usize,
+    ) -> Result<PreviewStartOutcome> {
+        valid_identity(&identity)?;
+        self.call_blocking(move |connection| {
+            write_transaction(connection, SESSION_OPERATION, SESSIONS_TABLE, |connection| {
+                let revisions: Option<PreviewRevisionsRow> = diesel::sql_query(
+                    "SELECT head_oid, base_oid FROM pull_request WHERE id = ? AND provider_repository_id = ?",
+                )
+                .bind::<Text, _>(&identity.pull_request_id)
+                .bind::<Text, _>(&identity.provider_repository_id)
+                .get_result(connection)
+                .optional()
+                .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+                if !revisions.is_some_and(|revisions| {
+                    shared_types::preview::preview_revision_is_current(
+                        &identity.revision,
+                        &revisions.head_oid,
+                        revisions.base_oid.as_deref(),
+                    )
+                }) {
+                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Revision));
+                }
+                let count: PreviewAdmissionCount = diesel::sql_query(
+                    "SELECT COUNT(*) AS count FROM preview_sessions WHERE phase NOT IN (?, ?) OR EXISTS (SELECT 1 FROM preview_vm_ownership AS vm WHERE vm.repository_identity = preview_sessions.repository_identity AND vm.provider_repository_id = preview_sessions.provider_repository_id AND vm.pull_request_id = preview_sessions.pull_request_id AND vm.revision = preview_sessions.revision)",
+                )
+                .bind::<Text, _>(enum_text(&PreviewPhase::Failed)?)
+                .bind::<Text, _>(enum_text(&PreviewPhase::Stopped)?)
+                .get_result(connection)
+                .map_err(|error| sql_error(SESSION_OPERATION, SESSIONS_TABLE, error))?;
+                let occupied = usize::try_from(count.count).map_err(|_| corrupt(SESSIONS_TABLE))?;
+                if occupied >= capacity {
+                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Capacity));
+                }
+                begin_on_connection(connection, identity, Some(owner_process_identity))
+                    .map(PreviewStartOutcome::Session)
             })
         })
     }

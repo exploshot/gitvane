@@ -76,7 +76,6 @@ const GUEST_MCP_REVOKE_COMMAND: &[u8] = b"mcp-revoke:";
 const GUEST_MCP_REVOKED_REPLY: &[u8] = b"mcp-revoked:";
 const GUEST_MCP_RESIDUE: &str = "guest-mcp";
 const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
-const EGRESS_REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_PENDING_EGRESS_REQUESTS: usize = 8;
 const MAX_QUEUED_EGRESS_REPLY_FRAMES: usize = 64;
 const EGRESS_REQUEST: u8 = 0;
@@ -2257,15 +2256,15 @@ async fn accept_egress(
         Some(request) => tokio::select! {
             biased;
             () = flow.cancelled() => return Ok(()),
-            result = tokio::time::timeout(
-            EGRESS_REQUEST_TIMEOUT,
-            inner.services.gateway.request(
+            result = inner.services.gateway.request(
                 inner.description.session_id.clone(),
                 inner.nonce,
                 inner.egress_revision,
                 request,
-            ),
-            ) => result.map_err(|_| failed(MicroVmStage::Egress, &inner.description.session_id))??,
+            ) => match result {
+                Ok(outcome) => outcome,
+                Err(error) => return send_egress_response(inner, request_id, Err(error), flow).await,
+            },
         },
         None => GatewayEgressOutcome {
             decisions: vec![GatewayEgressDecision {

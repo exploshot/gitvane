@@ -11,6 +11,7 @@ use tokio::sync::Notify;
 use tokio::time::{Instant, timeout};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::error::{Error as WebSocketError, ProtocolError};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 pub(crate) const ENDPOINT: &str = "/gitvane";
@@ -208,13 +209,38 @@ pub(crate) async fn send(socket: &mut Socket, message: Message) -> Result<()> {
     timeout(HANDSHAKE_TIMEOUT, socket.send(message))
         .await
         .map_err(|_| transport("socket write timed out"))?
-        .map_err(|_| transport("socket closed during write"))
+        .map_err(|error| socket_failure(error, "socket write failed"))
 }
 
 pub(crate) async fn text(socket: &mut Socket) -> Result<Vec<u8>> {
     match timeout(HANDSHAKE_TIMEOUT, socket.next()).await {
         Ok(Some(Ok(Message::Text(text)))) => Ok(text.as_bytes().to_vec()),
+        Ok(Some(Ok(Message::Close(_))) | None) => Err(Error::RemotePeerClosed),
+        Ok(Some(Err(error))) => {
+            Err(socket_failure(error, "expected a bounded handshake text frame"))
+        }
         _ => Err(transport("expected a bounded handshake text frame")),
+    }
+}
+
+pub(crate) fn socket_failure(error: WebSocketError, reason: &'static str) -> Error {
+    match error {
+        WebSocketError::ConnectionClosed
+        | WebSocketError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => {
+            Error::RemotePeerClosed
+        }
+        WebSocketError::Io(source)
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+                    | std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            Error::RemotePeerClosed
+        }
+        _ => transport(reason),
     }
 }
 

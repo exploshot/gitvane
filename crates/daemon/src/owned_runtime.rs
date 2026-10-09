@@ -284,9 +284,10 @@ pub async fn abort_and_join_connections(
     while let Some(joined) = connections.join_next().await {
         let joined = match joined {
             Ok(Ok(())) => Ok(()),
+            Ok(Err(shared_errors::Error::RemotePeerClosed)) => Ok(()),
             Ok(Err(error)) => {
                 eprintln!("{CONNECTION_FAILED}: {error}");
-                Ok(())
+                Err(lifecycle(error))
             }
             Err(error) if error.is_cancelled() => Ok(()),
             Err(error) => Err(Error::ConnectionTaskFailed { reason: error.to_string() }),

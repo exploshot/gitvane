@@ -31,6 +31,7 @@ const REQUEST_BUFFER_COPIES: usize = 2;
 const CONCURRENT_LARGE_REQUESTS: usize = 2;
 const LARGE_REQUEST_PADDING_FRAMES: usize = 5;
 const SESSION_CLOSE_LIMIT: Duration = Duration::from_millis(750);
+const AUTH_SECRET_BYTES: usize = 32;
 const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
 const CONNECTION_CLOSED: &str = "remote connection closed";
 const ADMISSION_TIMED_OUT: &str = "client request admission timed out";
@@ -313,7 +314,9 @@ async fn wrong_token_and_origin_never_open_a_session() -> TestResult {
     assert_eq!(reason, "HTTP authentication or upgrade failed");
     let (stream, task) = pair(server).await?;
     let mut request = "ws://localhost/gitvane".into_client_request()?;
-    request.headers_mut().insert("authorization", format!("Bearer {}", "07".repeat(32)).parse()?);
+    request
+        .headers_mut()
+        .insert("authorization", format!("Bearer {}", "07".repeat(AUTH_SECRET_BYTES)).parse()?);
     request.headers_mut().insert("origin", "https://untrusted.example".parse()?);
     let upgrade = tokio_tungstenite::client_async(request, stream).await;
     let Err(error) = upgrade else { panic!("wrong origin must not upgrade") };
@@ -329,6 +332,24 @@ async fn wrong_token_and_origin_never_open_a_session() -> TestResult {
     assert_eq!(reason, "HTTP authentication or upgrade failed");
     assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
     assert_eq!(state.started.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn authenticated_client_close_before_hello_is_typed() -> TestResult {
+    let state = Arc::new(State::default());
+    let server = server(Arc::clone(&state), limits())?;
+    let (stream, task) = pair(server).await?;
+    let mut request = "ws://localhost/gitvane".into_client_request()?;
+    request
+        .headers_mut()
+        .insert("authorization", format!("Bearer {}", "07".repeat(AUTH_SECRET_BYTES)).parse()?);
+    let (mut socket, _) = tokio_tungstenite::client_async(request, stream).await?;
+    socket.send(Message::Close(None)).await?;
+    drop(socket);
+    let observed = timeout(WAIT, task).await??;
+    assert!(matches!(observed, Err(Error::RemotePeerClosed)));
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
     Ok(())
 }
 

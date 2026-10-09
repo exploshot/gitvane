@@ -6,7 +6,7 @@ use shared_errors::{
     PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 279;
+const EXPECTED_ERROR_CODE_COUNT: usize = 280;
 const EXPECTED_CLASS_COUNT: usize = 9;
 const PROVIDER_RESPONSE_CODE: &str = "provider_response";
 const HELPER_MISSING: &str = "missing";
@@ -108,6 +108,7 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Refused,
         ),
         (Error::RemoteCleanupLockPoisoned, "remote_cleanup_lock_poisoned", ErrorClass::Internal),
+        (Error::RemotePeerClosed, "remote_peer_closed", ErrorClass::Transport),
         (
             Error::RemoteConnection { message: "consent missing".into() },
             "remote_connect",

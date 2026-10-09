@@ -119,21 +119,46 @@ fn uncertain_drain_retains_runtime_lock_until_executor_workers_exit() {
 }
 
 #[tokio::test]
-async fn shutdown_ignores_completed_client_errors_but_reports_panics() {
+async fn shutdown_ignores_typed_client_close() {
+    let mut closed = tokio::task::JoinSet::new();
+    let closed_task = closed.spawn(async { Err(shared_errors::Error::RemotePeerClosed) });
+    while !closed_task.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    assert!(!closed.is_empty());
+    assert!(owned_runtime::abort_and_join_connections(&mut closed).await.is_ok());
+}
+
+#[tokio::test]
+async fn shutdown_propagates_completed_connection_failure() {
     let mut failed = tokio::task::JoinSet::new();
     let failed_task = failed.spawn(async {
-        Err(shared_errors::Error::Validation { reason: "connection failed".to_owned() })
+        Err(shared_errors::Error::Validation { reason: "watch setup failed".to_owned() })
     });
     while !failed_task.is_finished() {
         tokio::task::yield_now().await;
     }
-    assert!(owned_runtime::abort_and_join_connections(&mut failed).await.is_ok());
+    assert!(!failed.is_empty());
+    let failure = owned_runtime::abort_and_join_connections(&mut failed).await;
+    match failure {
+        Err(shared_errors::DaemonBootstrapError::Io { source, .. }) => {
+            assert!(matches!(
+                source.get_ref().and_then(|error| error.downcast_ref::<shared_errors::Error>()),
+                Some(shared_errors::Error::Validation { reason }) if reason == "watch setup failed"
+            ));
+        }
+        other => panic!("unexpected connection failure: {other:?}"),
+    }
+}
 
+#[tokio::test]
+async fn shutdown_reports_panics_and_tolerates_abort_cancellation() {
     let mut panicked = tokio::task::JoinSet::new();
     let panicked_task = panicked.spawn(async { panic!("connection task panicked") });
     while !panicked_task.is_finished() {
         tokio::task::yield_now().await;
     }
+    assert!(!panicked.is_empty());
     let failure = owned_runtime::abort_and_join_connections(&mut panicked).await;
     assert!(matches!(
         failure,
@@ -142,5 +167,6 @@ async fn shutdown_ignores_completed_client_errors_but_reports_panics() {
 
     let mut cancelled = tokio::task::JoinSet::new();
     cancelled.spawn(std::future::pending::<shared_errors::Result<()>>());
+    assert!(!cancelled.is_empty());
     assert!(owned_runtime::abort_and_join_connections(&mut cancelled).await.is_ok());
 }

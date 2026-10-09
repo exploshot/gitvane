@@ -1,5 +1,6 @@
 use clap::Subcommand;
 use shared_errors::{Error, ErrorClass};
+use shared_types::history_purge::RefScope;
 use shared_types::repository_insights::{HistorySizeOutcome, HistorySizeUnavailable};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -23,17 +24,18 @@ pub enum InsightsCommand {
 pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         InsightsCommand::Size => {
-            let result = match target.read(ReadOperation::HistorySize {}).await {
-                Ok(result) => result,
-                Err(error) if unavailable_read(&error) => {
-                    return unavailable(if matches!(target, Target::Remote(_)) {
-                        HistorySizeUnavailable::RemoteSession
-                    } else {
-                        HistorySizeUnavailable::Repository
-                    });
-                }
-                Err(error) => return Err(error),
-            };
+            let result =
+                match target.read(ReadOperation::HistorySize { scope: RefScope::All }).await {
+                    Ok(result) => result,
+                    Err(error) if unavailable_read(&error) => {
+                        return unavailable(if matches!(target, Target::Remote(_)) {
+                            HistorySizeUnavailable::RemoteSession
+                        } else {
+                            HistorySizeUnavailable::Repository
+                        });
+                    }
+                    Err(error) => return Err(error),
+                };
             let ReadResult::HistorySize(outcome) = result else {
                 return Err(result_mismatch(SIZE_COMMAND));
             };

@@ -11,6 +11,8 @@ export const HISTORY_PURGE_COPY = {
   sizeAuditFirst: 'First commit',
   sizeAuditLast: 'Last commit',
   sizeAuditApply: 'Add selected paths',
+  auditedPaths: 'Selected exact paths',
+  removeAuditedPath: 'Remove exact path',
   pathHelp: 'Enter one repository-relative path per line. Globs such as **/.env and *.pem match paths throughout history.',
   refs: 'References',
   allRefs: 'All local branches, tags, stash and notes',

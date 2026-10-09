@@ -1,19 +1,18 @@
 use git2::{ErrorCode, ObjectType, Oid, Sort, TreeWalkMode, TreeWalkResult};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
+use shared_types::history_purge::RefScope;
 use shared_types::repository_insights::SIZE_INSIGHT_PATH_BYTES;
 
+use crate::history_purge::{commit_target, selected_refs};
 use crate::repository::{git_err, open_repository};
 
 const OPERATION: &str = "history_blob_headers";
 const MAX_COMMITS: usize = 200_000;
 pub const PATH_UNAVAILABLE: &str = "history contains a path that cannot be represented";
-pub const WORKTREE_UNAVAILABLE: &str = "history contains an unavailable worktree";
 const SCAN_LIMIT: &str = "history size scan exceeds its commit limit";
 const FIELD_SEPARATOR: u8 = 0;
-const WORKTREE_TIP_PREFIX: &str = "worktree:";
 const REPOSITORY_ID_UNAVAILABLE: &str = "repository path is not UTF-8";
-const REFERENCE_NAME_UNAVAILABLE: &str = "reference name is not UTF-8";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryBlobSnapshot {
@@ -32,7 +31,10 @@ pub struct HistoryBlobHeader<'a> {
     pub at_head: bool,
 }
 
-pub fn capture_history_blob_snapshot(repo_path: &str) -> Result<HistoryBlobSnapshot> {
+pub fn capture_history_blob_snapshot(
+    repo_path: &str,
+    scope: &RefScope,
+) -> Result<HistoryBlobSnapshot> {
     let repository = open_repository(repo_path)?;
     let repository_id = repository.path().to_str().ok_or_else(|| Error::Git {
         operation: OPERATION,
@@ -43,40 +45,21 @@ pub fn capture_history_blob_snapshot(repo_path: &str) -> Result<HistoryBlobSnaps
         Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
         Err(error) => return Err(git_err(OPERATION, error)),
     };
-    let mut references = Vec::new();
-    for next in repository.references().map_err(|error| git_err(OPERATION, error))? {
-        let reference = next.map_err(|error| git_err(OPERATION, error))?;
-        let name = reference.name().ok_or_else(|| Error::Git {
-            operation: OPERATION,
-            detail: REFERENCE_NAME_UNAVAILABLE.to_owned(),
-        })?;
-        let object = reference.peel(ObjectType::Any).map_err(|error| git_err(OPERATION, error))?;
-        if object.kind() == Some(ObjectType::Commit) {
-            references.push((name.to_owned(), object.id()));
-        }
-    }
-    for worktree in crate::list_worktrees(repo_path).map_err(|_| worktree_unavailable())? {
-        if worktree.unavailable_reason.is_some() {
-            return Err(worktree_unavailable());
-        }
-        if let Some(head) = worktree.head_oid {
-            let oid = Oid::from_str(&head).map_err(|_| worktree_unavailable())?;
-            references.push((format!("{WORKTREE_TIP_PREFIX}{}", worktree.path), oid));
-        }
-    }
-    references.sort_unstable();
+    let references =
+        if head_oid.is_some() { selected_refs(&repository, scope)? } else { Vec::new() };
     let mut hasher = Sha256::new();
-    let mut tips = Vec::with_capacity(references.len() + usize::from(head_oid.is_some()));
+    let mut tips = Vec::with_capacity(references.len());
     for (name, oid) in &references {
         hasher.update(name.as_bytes());
         hasher.update([FIELD_SEPARATOR]);
         hasher.update(oid.as_bytes());
         hasher.update([FIELD_SEPARATOR]);
-        tips.push(oid.to_string());
+        if let Some(commit) = commit_target(&repository, *oid)? {
+            tips.push(commit.to_string());
+        }
     }
     if let Some(head) = head_oid.as_ref() {
         hasher.update(head.as_bytes());
-        tips.push(head.to_string());
     }
     let shallow = repository.is_shallow();
     Ok(HistoryBlobSnapshot {
@@ -176,8 +159,4 @@ fn scan_limit() -> Error {
 
 fn path_unavailable() -> Error {
     Error::Validation { reason: PATH_UNAVAILABLE.to_owned() }
-}
-
-fn worktree_unavailable() -> Error {
-    Error::Validation { reason: WORKTREE_UNAVAILABLE.to_owned() }
 }

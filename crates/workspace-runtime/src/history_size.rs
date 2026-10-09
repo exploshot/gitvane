@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use shared_errors::{Error, Result};
+use shared_types::history_purge::RefScope;
 use shared_types::repository_insights::{
     HistorySizeOutcome, HistorySizeReport, HistorySizeUnavailable, LargeHistoryBlob,
     SIZE_INSIGHT_LIMIT, SIZE_INSIGHT_SCHEMA_VERSION,
@@ -9,21 +10,25 @@ use shared_types::repository_insights::{
 
 pub fn audit(
     repo_path: &str,
+    scope: &RefScope,
     cache: Option<&store::StoreHandle>,
     checkpoint: &impl Fn() -> Result<()>,
 ) -> Result<HistorySizeOutcome> {
-    let snapshot = match git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path)
-    {
-        Ok(snapshot) => snapshot,
-        Err(Error::Validation { reason })
-            if reason == git_engine::history_blob_headers::WORKTREE_UNAVAILABLE =>
-        {
-            return Ok(HistorySizeOutcome::Unavailable {
-                reason: HistorySizeUnavailable::Repository,
-            });
-        }
-        Err(error) => return Err(error),
-    };
+    let snapshot =
+        match git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path, scope) {
+            Ok(snapshot) => snapshot,
+            Err(
+                Error::Git { .. }
+                | Error::Repo { .. }
+                | Error::RepositoryNotFound { .. }
+                | Error::RepositoryPathUnavailable { .. },
+            ) => {
+                return Ok(HistorySizeOutcome::Unavailable {
+                    reason: HistorySizeUnavailable::Repository,
+                });
+            }
+            Err(error) => return Err(error),
+        };
     if snapshot.head_oid.is_none() {
         return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Head });
     }
@@ -81,17 +86,21 @@ pub fn audit(
     if !complete {
         return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::ScanLimit });
     }
-    let current = match git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path) {
-        Ok(snapshot) => snapshot,
-        Err(Error::Validation { reason })
-            if reason == git_engine::history_blob_headers::WORKTREE_UNAVAILABLE =>
-        {
-            return Ok(HistorySizeOutcome::Unavailable {
-                reason: HistorySizeUnavailable::Repository,
-            });
-        }
-        Err(error) => return Err(error),
-    };
+    let current =
+        match git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path, scope) {
+            Ok(snapshot) => snapshot,
+            Err(
+                Error::Git { .. }
+                | Error::Repo { .. }
+                | Error::RepositoryNotFound { .. }
+                | Error::RepositoryPathUnavailable { .. },
+            ) => {
+                return Ok(HistorySizeOutcome::Unavailable {
+                    reason: HistorySizeUnavailable::Repository,
+                });
+            }
+            Err(error) => return Err(error),
+        };
     if current != snapshot {
         return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Changed });
     }

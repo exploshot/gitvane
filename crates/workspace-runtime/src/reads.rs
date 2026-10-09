@@ -1,6 +1,6 @@
 use shared_types::StashListing;
 use shared_types::SubtreeListing;
-use shared_types::history_purge::PurgeManifest;
+use shared_types::history_purge::{PurgeManifest, RefScope};
 use shared_types::repository_insights::HistorySizeOutcome;
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
 use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
@@ -123,7 +123,9 @@ pub enum ReadOperation {
     Subtrees {},
     Stashes {},
     HistoryPurges {},
-    HistorySize {},
+    HistorySize {
+        scope: RefScope,
+    },
     StashShowConfig {},
     StashShowPatch {
         old_sha: Option<String>,
@@ -889,13 +891,14 @@ fn dispatch_read(
             git_engine::history_purge::list_history_purges(Path::new(path))
                 .map(ReadResult::HistoryPurges)
         }
-        ReadOperation::HistorySize {} => {
+        ReadOperation::HistorySize { scope } => {
             let outcome = crate::history_size::audit(
                 path,
+                &scope,
                 services.graph_cache.as_deref().map(GraphCacheService::database),
                 checkpoint,
             )?;
-            validated(ReadResult::HistorySize(outcome), &ReadOperation::HistorySize {})
+            validated(ReadResult::HistorySize(outcome), &ReadOperation::HistorySize { scope })
         }
         ReadOperation::StashShowConfig {} => {
             git_engine::stash_show_config(path).map(ReadResult::StashShowConfig)

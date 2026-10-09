@@ -1,5 +1,5 @@
 use shared_types::JobId;
-use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest};
+use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::repository_insights::{HistorySizeOutcome, HistorySizeUnavailable};
 use tauri::State;
 use workspace_runtime::mutations::MutationOperation;
@@ -97,6 +97,7 @@ pub async fn list_history_purges(
 #[specta::specta]
 pub async fn get_history_size(
     repo_path: String,
+    scope: RefScope,
     job: JobId,
     graph_cache: State<'_, std::sync::Arc<crate::graph_cache::GraphCacheService>>,
     window: tauri::Window,
@@ -106,7 +107,7 @@ pub async fn get_history_size(
     let read = run_repository_read(
         route(&window, &remote, &windows),
         repo_path,
-        ReadOperation::HistorySize {},
+        ReadOperation::HistorySize { scope },
         ReadServices {
             graph_cache: Some(std::sync::Arc::clone(graph_cache.inner())),
             ..ReadServices::default()

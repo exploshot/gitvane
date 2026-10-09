@@ -1,3 +1,4 @@
+use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
 use shared_types::repository_insights::{
     HistorySizeOutcome, HistorySizeUnavailable, SIZE_INSIGHT_LIMIT,
 };
@@ -56,7 +57,8 @@ fn known_blob_sizes_rank_with_first_last_and_head_membership() {
     add(&repo, "big.bin", b"123456789012");
     let last = commit(&repo, "third");
 
-    let outcome = audit(directory.path().to_str().unwrap(), None, &|| Ok(())).unwrap();
+    let outcome =
+        audit(directory.path().to_str().unwrap(), &RefScope::All, None, &|| Ok(())).unwrap();
     let report = ready(outcome);
     let head = repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
     assert!(head.len() > 0);
@@ -81,10 +83,10 @@ fn cache_snapshot_changes_when_history_gains_a_larger_blob() {
     commit(&repo, "first");
     let cache = store::open_in_memory().unwrap();
     let path = directory.path().to_str().unwrap();
-    let before = ready(audit(path, Some(&cache), &|| Ok(())).unwrap());
+    let before = ready(audit(path, &RefScope::All, Some(&cache), &|| Ok(())).unwrap());
     add(&repo, "second.bin", b"12345678");
     commit(&repo, "second");
-    let after = ready(audit(path, Some(&cache), &|| Ok(())).unwrap());
+    let after = ready(audit(path, &RefScope::All, Some(&cache), &|| Ok(())).unwrap());
     assert!(
         after.blobs.len() >= repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap().len()
     );
@@ -107,7 +109,7 @@ fn reachable_history_includes_stash_and_notes_refs() {
     repo.reference("refs/notes/fixture", note, false, "fixture note").unwrap();
 
     let path = directory.path().to_str().unwrap();
-    let report = ready(audit(path, None, &|| Ok(())).unwrap());
+    let report = ready(audit(path, &RefScope::All, None, &|| Ok(())).unwrap());
     assert!(report.blobs.len() >= 3);
     assert!(report.blobs.iter().any(|blob| blob.path == "stash.bin" && blob.oid.len() == 40));
     assert!(report.blobs.iter().any(|blob| blob.path == "note.bin" && blob.oid.len() == 40));
@@ -115,10 +117,67 @@ fn reachable_history_includes_stash_and_notes_refs() {
     assert_eq!(report.blobs[1].path, "stash.bin");
 
     repo.find_reference("refs/notes/fixture").unwrap().delete().unwrap();
-    let changed = ready(audit(path, None, &|| Ok(())).unwrap());
+    let changed = ready(audit(path, &RefScope::All, None, &|| Ok(())).unwrap());
     assert!(changed.blobs.len() >= 2);
     assert_ne!(changed.snapshot, report.snapshot);
     assert!(!changed.blobs.iter().any(|blob| blob.path == "note.bin"));
+}
+
+#[test]
+fn audit_uses_the_same_default_and_explicit_refs_as_purge() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(directory.path()).unwrap();
+    add(&repo, "local.bin", b"a");
+    commit(&repo, "local");
+    add(&repo, "remote.bin", b"remote bytes");
+    let remote = unattached_commit(&repo, "remote only");
+    repo.reference("refs/remotes/origin/only", remote, false, "fixture remote").unwrap();
+    remove(&repo, "remote.bin");
+    add(&repo, "custom.bin", b"custom bytes");
+    let custom = unattached_commit(&repo, "custom only");
+    repo.reference("refs/custom/only", custom, false, "fixture custom").unwrap();
+    remove(&repo, "custom.bin");
+
+    let path = directory.path().to_str().unwrap();
+    let cache = store::open_in_memory().unwrap();
+    let default = ready(audit(path, &RefScope::All, Some(&cache), &|| Ok(())).unwrap());
+    assert_eq!(default.blobs.len(), 1);
+    assert_eq!(default.blobs[0].path, "local.bin");
+
+    let remote_scope = RefScope::Explicit { refs: vec!["refs/remotes/origin/only".to_owned()] };
+    let remote_report = ready(audit(path, &remote_scope, Some(&cache), &|| Ok(())).unwrap());
+    assert_eq!(remote_report.blobs.len(), 2);
+    assert!(remote_report.blobs.iter().any(|blob| blob.path == "remote.bin"));
+    assert_ne!(remote_report.snapshot, default.snapshot);
+
+    let custom_scope = RefScope::Explicit { refs: vec!["refs/custom/only".to_owned()] };
+    let custom_report = ready(audit(path, &custom_scope, Some(&cache), &|| Ok(())).unwrap());
+    assert_eq!(custom_report.blobs.len(), 2);
+    assert!(custom_report.blobs.iter().any(|blob| blob.path == "custom.bin"));
+    assert_ne!(custom_report.snapshot, remote_report.snapshot);
+
+    let mut request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b"remote.bin".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: true,
+        add_to_gitignore: false,
+        expected_plan_fingerprint: None,
+    };
+    let default_preview = git_engine::history_purge::purge_history(
+        directory.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(default_preview, Err(shared_errors::Error::HistoryPurgeRefused { .. })));
+    request.refs = remote_scope;
+    let explicit_preview = git_engine::history_purge::purge_history(
+        directory.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(explicit_preview.is_ok());
 }
 
 #[test]
@@ -137,12 +196,12 @@ fn detached_linked_worktree_history_is_included_or_typed_unavailable() {
 
     let path = main_path.to_str().unwrap();
     let cache = store::open_in_memory().unwrap();
-    let report = ready(audit(path, Some(&cache), &|| Ok(())).unwrap());
+    let report = ready(audit(path, &RefScope::All, Some(&cache), &|| Ok(())).unwrap());
     assert!(report.blobs.len() >= 2);
     assert!(report.blobs.iter().any(|blob| blob.path == "detached.bin"));
 
     std::fs::remove_dir_all(&linked_path).unwrap();
-    let outcome = audit(path, Some(&cache), &|| Ok(())).unwrap();
+    let outcome = audit(path, &RefScope::All, Some(&cache), &|| Ok(())).unwrap();
     assert_eq!(
         outcome,
         HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Repository }
@@ -157,7 +216,8 @@ fn ranking_keeps_only_the_largest_bounded_set() {
         add(&repo, &format!("file-{index:02}.bin"), &vec![b'x'; index + 1]);
     }
     commit(&repo, "many blobs");
-    let report = ready(audit(directory.path().to_str().unwrap(), None, &|| Ok(())).unwrap());
+    let report =
+        ready(audit(directory.path().to_str().unwrap(), &RefScope::All, None, &|| Ok(())).unwrap());
     let head = repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
     assert!(head.len() > SIZE_INSIGHT_LIMIT);
     assert_eq!(report.blobs.len(), SIZE_INSIGHT_LIMIT);
@@ -168,8 +228,20 @@ fn ranking_keeps_only_the_largest_bounded_set() {
 fn unborn_head_is_typed_unavailable() {
     let directory = tempfile::tempdir().unwrap();
     git2::Repository::init(directory.path()).unwrap();
-    let outcome = audit(directory.path().to_str().unwrap(), None, &|| Ok(())).unwrap();
+    let outcome =
+        audit(directory.path().to_str().unwrap(), &RefScope::All, None, &|| Ok(())).unwrap();
     assert_eq!(outcome, HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Head });
+}
+
+#[test]
+fn missing_repository_is_typed_unavailable() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("missing");
+    let outcome = audit(missing.to_str().unwrap(), &RefScope::All, None, &|| Ok(())).unwrap();
+    assert_eq!(
+        outcome,
+        HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Repository }
+    );
 }
 
 #[test]
@@ -178,7 +250,8 @@ fn unrepresentable_history_path_is_typed_unavailable() {
     let repo = git2::Repository::init(directory.path()).unwrap();
     add(&repo, "line\nbreak.bin", b"value");
     commit(&repo, "path with newline");
-    let outcome = audit(directory.path().to_str().unwrap(), None, &|| Ok(())).unwrap();
+    let outcome =
+        audit(directory.path().to_str().unwrap(), &RefScope::All, None, &|| Ok(())).unwrap();
     assert_eq!(outcome, HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Path });
 }
 
@@ -189,7 +262,8 @@ fn backslash_history_path_is_typed_unavailable() {
     let repo = git2::Repository::init(directory.path()).unwrap();
     add(&repo, "back\\slash.bin", b"value");
     commit(&repo, "path with backslash");
-    let outcome = audit(directory.path().to_str().unwrap(), None, &|| Ok(())).unwrap();
+    let outcome =
+        audit(directory.path().to_str().unwrap(), &RefScope::All, None, &|| Ok(())).unwrap();
     assert_eq!(outcome, HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Path });
 }
 
@@ -210,5 +284,9 @@ fn untrusted_history_size_paths_cannot_escape_the_repository() {
     };
     assert!(!report.blobs.is_empty());
     let result = ReadResult::HistorySize(HistorySizeOutcome::Ready(report));
-    assert!(result.validate_indexed_history(&ReadOperation::HistorySize {}).is_err());
+    assert!(
+        result
+            .validate_indexed_history(&ReadOperation::HistorySize { scope: RefScope::All })
+            .is_err()
+    );
 }

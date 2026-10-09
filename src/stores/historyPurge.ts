@@ -38,9 +38,8 @@ function secretLines(value: string): string[] {
   return value.split(/\r?\n/u).filter(line => line.length > 0)
 }
 
-function pathMatcher(path: string, exact: boolean): PathMatcher {
+function pathMatcher(path: string): PathMatcher {
   const bytes = Array.from(new TextEncoder().encode(path))
-  if (exact) return { kind: 'exact', path: bytes }
   if (path.includes('*') || path.includes('?') || path.includes('[')) return { kind: 'glob', pattern: bytes }
   if (path.endsWith('/')) return { kind: 'directory', path: Array.from(new TextEncoder().encode(path.slice(0, -1))) }
   return { kind: 'exact', path: bytes }
@@ -72,15 +71,17 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   const repositoryName = computed(() => repoPath.value === null ? null : repositoryPathSegment(repoPath.value))
   const canConfirm = computed(() => step.value === 'confirm' && previewReport.value !== null
     && repositoryName.value !== null && confirmationName.value === repositoryName.value)
-  const validInput = computed(() => (lines(pathsText.value).length > 0 || secretLines(secretsText.value).length > 0)
+  const validInput = computed(() => (lines(pathsText.value).length > 0 || exactAuditPaths.value.length > 0 || secretLines(secretsText.value).length > 0)
     && (allRefs.value || lines(refsText.value).length > 0))
 
   watch([pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore], () => {
-    exactAuditPaths.value = exactAuditPaths.value.filter(path => lines(pathsText.value).includes(path))
     if (step.value === 'result') return
     previewReport.value = null
     confirmationName.value = ''
     step.value = 'paths'
+  }, { flush: 'sync' })
+  watch([refsText, allRefs], () => {
+    exactAuditPaths.value = []
   }, { flush: 'sync' })
 
   function open(path: string, initialPaths: string[] = []): void {
@@ -132,7 +133,10 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     const refs: RefScope = allRefs.value ? { kind: 'all' } : { kind: 'explicit', refs: lines(refsText.value) }
     const replaceText: SecretPattern[] = secretLines(secretsText.value).map(secret => ({ kind: 'literal', bytes: Array.from(new TextEncoder().encode(secret)) }))
     return {
-      paths: lines(pathsText.value).map(path => pathMatcher(path, exactAuditPaths.value.includes(path))), refs, replaceText,
+      paths: [
+        ...lines(pathsText.value).map(pathMatcher),
+        ...exactAuditPaths.value.map(path => ({ kind: 'exact' as const, path: Array.from(new TextEncoder().encode(path)) })),
+      ], refs, replaceText,
       pruneEmpty: keepEmpty.value ? 'keep' : 'drop', dryRun,
       addToGitignore: addToGitignore.value,
       expectedPlanFingerprint: null,
@@ -140,10 +144,17 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
   }
 
   function addAuditedPaths(paths: string[]): void {
-    const existing = lines(pathsText.value)
-    const added = paths.filter(path => !existing.includes(path))
-    pathsText.value = [...existing, ...added].join('\n')
     exactAuditPaths.value = [...new Set([...exactAuditPaths.value, ...paths])]
+    previewReport.value = null
+    confirmationName.value = ''
+    step.value = 'paths'
+  }
+
+  function removeAuditedPath(path: string): void {
+    exactAuditPaths.value = exactAuditPaths.value.filter(entry => entry !== path)
+    previewReport.value = null
+    confirmationName.value = ''
+    step.value = 'paths'
   }
 
   function newJob(): Promise<JobId> {
@@ -321,8 +332,8 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     }
   }
 
-  return { sessionId, repoPath, step, pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
+  return { sessionId, repoPath, step, pathsText, exactAuditPaths, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
     confirmationName, finalizeConfirmed, busy, purgeJob, progress, cancelling, error, previewReport, report, purges, existing,
-    repositoryName, canConfirm, validInput, open, close, request, addAuditedPaths, preview, continueToConfirmation,
+    repositoryName, canConfirm, validInput, open, close, request, addAuditedPaths, removeAuditedPath, preview, continueToConfirmation,
     purge, cancelPurge, undo, finalize, list, openExisting }
 })

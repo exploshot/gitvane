@@ -15,7 +15,7 @@ import { toIpcError } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 
 const purge = useHistoryPurgeStore()
-const { sessionId, repoPath, step, pathsText, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
+const { sessionId, repoPath, step, pathsText, exactAuditPaths, refsText, allRefs, secretsText, keepEmpty, addToGitignore,
   confirmationName, finalizeConfirmed, busy, purgeJob, progress, cancelling, error, previewReport, report, repositoryName,
   canConfirm, validInput, purges, existing } = storeToRefs(purge)
 const selectedRemote = ref<RemoteRef | null>(null)
@@ -26,6 +26,7 @@ const pushedRefs = ref<string[]>([])
 const sizeAudit = ref<HistorySizeOutcome | null>(null)
 const sizeAuditBusy = ref(false)
 const selectedAuditPaths = ref<string[]>([])
+let auditScopeVersion = 0
 const activeReport = computed(() => step.value === 'result' ? report.value : previewReport.value)
 const readySizeAudit = computed(() => {
   const outcome = sizeAudit.value
@@ -75,6 +76,11 @@ watch(sessionId, () => {
   sizeAuditBusy.value = false
   selectedAuditPaths.value = []
 })
+watch([allRefs, refsText], () => {
+  auditScopeVersion += 1
+  sizeAudit.value = null
+  selectedAuditPaths.value = []
+}, { flush: 'sync' })
 watch(selectedRemote, () => { remoteConfirmed.value = false; pushError.value = null })
 
 async function pushRemote(): Promise<void> {
@@ -109,16 +115,18 @@ async function loadSizeAudit(): Promise<void> {
   const path = repoPath.value
   if (path === null || sizeAuditBusy.value) return
   const activeSession = sessionId.value
+  const activeScopeVersion = auditScopeVersion
+  const scope = purge.request(true).refs
   sizeAuditBusy.value = true
   try {
     const job = await issueJobId(`${HISTORY_SIZE_JOB_PREFIX}${crypto.randomUUID()}`)
-    if (sessionId.value !== activeSession) return
-    const result = await commands.getHistorySize(path, job)
-    if (sessionId.value !== activeSession) return
+    if (sessionId.value !== activeSession || auditScopeVersion !== activeScopeVersion) return
+    const result = await commands.getHistorySize(path, scope, job)
+    if (sessionId.value !== activeSession || auditScopeVersion !== activeScopeVersion) return
     sizeAudit.value = result.status === 'ok' && isHistorySizeOutcome(result.data)
       ? result.data : { status: 'unavailable', data: { reason: 'repository' } }
   } catch {
-    if (sessionId.value === activeSession) sizeAudit.value = { status: 'unavailable', data: { reason: 'repository' } }
+    if (sessionId.value === activeSession && auditScopeVersion === activeScopeVersion) sizeAudit.value = { status: 'unavailable', data: { reason: 'repository' } }
   } finally {
     if (sessionId.value === activeSession) sizeAuditBusy.value = false
   }
@@ -149,6 +157,13 @@ function addSelectedAuditPaths(): void {
         <label class="flex flex-col gap-gc-4 text-gc-12">{{ copy.paths }}
           <textarea v-model="pathsText" rows="4" data-ui="history-purge.paths" class="rounded-gc-6 border border-bd bg-elev p-gc-8 font-mono text-gc-12" />
         </label>
+        <section v-if="exactAuditPaths.length > 0" data-ui="history-purge.exact-paths" class="flex flex-col gap-gc-4 text-gc-12">
+          <h3>{{ copy.auditedPaths }}</h3>
+          <div v-for="path in exactAuditPaths" :key="path" class="flex items-center justify-between gap-gc-6">
+            <span class="min-w-0 break-all font-mono">{{ path }}</span>
+            <button type="button" :aria-label="`${copy.removeAuditedPath}: ${path}`" class="shrink-0 rounded-gc-6 border border-bd px-gc-8 py-gc-4" @click="purge.removeAuditedPath(path)">{{ copy.removeAuditedPath }}</button>
+          </div>
+        </section>
         <p class="text-gc-11 text-tx3">{{ copy.pathHelp }}</p>
         <button type="button" data-ui="history-purge.size-audit" :disabled="sizeAuditBusy" class="self-start rounded-gc-6 border border-bd px-gc-12 py-gc-6" @click="loadSizeAudit">{{ copy.sizeAudit }}</button>
         <p v-if="sizeAudit?.status === 'unavailable'" data-ui="history-purge.size-unavailable" class="text-gc-12 text-tx2">{{ copy.sizeAuditUnavailable }}</p>

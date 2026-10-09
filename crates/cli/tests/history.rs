@@ -37,6 +37,29 @@ fn insights_size_json_reports_repository_scoped_blobs() {
 }
 
 #[test]
+fn insights_size_json_excludes_remote_only_history_by_default() {
+    let fixture = repository();
+    std::fs::write(fixture.path.join("remote.bin"), b"remote only bytes").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("remote.bin")).unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let remote = fixture
+        .repo
+        .commit(None, &signature, &signature, "remote only", &tree, &[&parent])
+        .unwrap();
+    fixture.repo.reference("refs/remotes/origin/only", remote, false, "fixture").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["insights", "size"]);
+    let blobs = reply["result"]["data"]["blobs"].as_array().unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(reply["result"]["status"], "ready");
+    assert!(!blobs.is_empty());
+    assert!(!blobs.iter().any(|blob| blob["path"] == "remote.bin"));
+}
+
+#[test]
 fn insights_size_json_marks_a_missing_repository_unavailable() {
     let fixture = repository();
     let missing = fixture.path.join("missing");

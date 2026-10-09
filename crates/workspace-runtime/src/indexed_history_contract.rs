@@ -148,7 +148,7 @@ impl ReadOperation {
             | Self::GraphPage { .. }
             | Self::LogPage { .. }
             | Self::HistoryPurges {}
-            | Self::HistorySize {} => true,
+            | Self::HistorySize { .. } => true,
             Self::ResolveRevision { revision, .. } => {
                 !revision.is_empty()
                     && revision.len() <= REVISION_BYTES
@@ -211,7 +211,9 @@ impl ReadResult {
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
             (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),
             (Self::ResolveMergeBase(oid), ReadOperation::ResolveMergeBase { .. }) => sha(oid),
-            (Self::HistorySize(outcome), ReadOperation::HistorySize {}) => history_size(outcome),
+            (Self::HistorySize(outcome), ReadOperation::HistorySize { .. }) => {
+                history_size(outcome)
+            }
             (
                 Self::Remotes(_)
                 | Self::ResolveRepositoryProviderLink(_)

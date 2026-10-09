@@ -118,6 +118,13 @@ fn commit_index_status_accepts_canonical_commit_seed() {
     };
     assert!(short.validate_indexed_history().is_err());
 }
+
+#[test]
+fn changelog_is_not_an_indexed_history_read() {
+    ReadOperation::Changelog { from_ref: "v1.0".into(), to_ref: "main".into() }
+        .validate_indexed_history()
+        .unwrap();
+}
 #[test]
 fn context_target_request_and_response_pass_remote_read_validation() {
     let operation =

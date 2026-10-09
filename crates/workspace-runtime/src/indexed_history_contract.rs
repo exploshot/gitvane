@@ -134,6 +134,7 @@ impl ReadOperation {
             | Self::StashShowPatch { .. }
             | Self::GraphPage { .. }
             | Self::LogPage { .. }
+            | Self::Changelog { .. }
             | Self::HistoryPurges {} => true,
             Self::ResolveRevision { revision, .. } => {
                 !revision.is_empty()

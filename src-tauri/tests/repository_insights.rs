@@ -1,7 +1,69 @@
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::repository_insights_commands::{unavailable_for_scope_refusal, validate_coupling_read};
+use tauri::Manager;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::ReadResult;
+
+#[tokio::test]
+async fn remote_repository_pr_insights_returns_typed_session_unavailable() {
+    let directory = tempfile::tempdir().expect("directory");
+    let sql = store::open_peer_sql_store(directory.path()).expect("SQL store");
+    let instance = store::CacheInstance::cli().expect("cache instance");
+    let (cache, _) = store::open_cache_store(directory.path(), &instance).expect("cache store");
+    let app = tauri::test::mock_app();
+    assert!(app.manage(std::sync::Arc::new(sql)));
+    assert!(app.manage(std::sync::Arc::new(cache)));
+
+    let state = ngg::repository_insights_commands::get_repository_pr_insights(
+        "remote://review-host/worktree".to_owned(),
+        app.state::<std::sync::Arc<store::SqlStore>>(),
+        app.state::<std::sync::Arc<store::StoreHandle>>(),
+    )
+    .await
+    .expect("remote session state");
+
+    assert!(matches!(
+        state,
+        shared_types::RepositoryPrInsightsState::Unavailable {
+            reason: shared_types::PrInsightsUnavailableReason::RemoteSession
+        }
+    ));
+}
+
+#[test]
+fn repository_insight_reads_report_missing_paths_without_hiding_denials() {
+    let missing = IpcError::repository_path_unavailable("repository disappeared");
+    let activity = ngg::repository_insights_commands::unavailable_activity_read(Err(missing))
+        .expect("typed activity");
+    assert!(matches!(
+        activity,
+        shared_types::repository_insights::RepositoryActivity::Unavailable {
+            reason: shared_types::repository_insights::ActivityUnavailableReason::Repository
+        }
+    ));
+
+    let missing = IpcError::from(shared_errors::Error::RepositoryNotFound {
+        path: std::path::PathBuf::from("missing"),
+    });
+    let hotspots = ngg::repository_insights_commands::unavailable_hotspots_read(Err(missing))
+        .expect("typed hotspots");
+    assert!(matches!(hotspots, FileHotspots::Unavailable { .. }));
+
+    let denied = IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None });
+    assert_eq!(
+        ngg::repository_insights_commands::unavailable_activity_read(Err(denied))
+            .expect_err("denied activity")
+            .code,
+        IpcErrorCode::RepositoryNotInSession
+    );
+    let denied = IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None });
+    assert_eq!(
+        ngg::repository_insights_commands::unavailable_hotspots_read(Err(denied))
+            .expect_err("denied hotspots")
+            .code,
+        IpcErrorCode::RepositoryNotInSession
+    );
+}
 
 #[test]
 fn denied_coupling_read_remains_an_ipc_error() {
@@ -21,6 +83,23 @@ fn remote_repository_loss_is_typed_unavailable() {
     let lost = Err(IpcError::repository_path_unavailable("remote repository is missing"));
 
     let report = validate_coupling_read(lost, &selected).expect("unavailable report");
+
+    assert!(matches!(
+        report,
+        shared_types::repository_insights::CouplingReport::Unavailable {
+            reason: shared_types::repository_insights::CouplingUnavailableReason::Repository
+        }
+    ));
+}
+
+#[test]
+fn non_repository_coupling_read_is_typed_unavailable() {
+    let selected = vec!["src/a.ts".to_owned()];
+    let missing = Err(IpcError::from(shared_errors::Error::RepositoryNotFound {
+        path: std::path::PathBuf::from("non-repository"),
+    }));
+
+    let report = validate_coupling_read(missing, &selected).expect("unavailable report");
 
     assert!(matches!(
         report,
@@ -87,6 +166,21 @@ fn denied_metadata_error_does_not_mark_repository_unavailable() {
         .expect_err("permission errors must preserve the scope refusal");
 
     assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
+}
+
+#[test]
+fn replaced_worktree_parent_reports_coupling_unavailable() {
+    let refusal = IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None });
+    let missing = std::io::Error::from(std::io::ErrorKind::NotADirectory);
+
+    let report = unavailable_for_scope_refusal(refusal, Err(missing)).expect("unavailable report");
+
+    assert!(matches!(
+        report,
+        shared_types::repository_insights::CouplingReport::Unavailable {
+            reason: shared_types::repository_insights::CouplingUnavailableReason::Repository
+        }
+    ));
 }
 
 #[test]

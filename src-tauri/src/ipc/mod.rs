@@ -2353,28 +2353,25 @@ pub async fn get_file_hotspots(
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<FileHotspots, IpcError> {
-    if remote_routing::is_remote(&repo_path)? {
+    let result = if remote_routing::is_remote(&repo_path)? {
         let target = route(&window, &remote, &windows);
-        return remote_routing::read(
-            target,
-            &repo_path,
-            ReadOperation::CurrentFileHotspots { since },
-        )
-        .await?
-        .into_file_hotspots()
-        .map_err(IpcError::from);
-    }
-    let query_path = repo_path.clone();
-    let service = Arc::clone(history.inner());
-    dispatch::run_history_query(query_path, GitOperationKind::HeavyRead, move |admission| {
-        service.runtime_service().current_file_hotspots(
-            &repo_path,
-            &admission.runtime_admission()?,
-            since,
-            &|| admission.checkpoint(),
-        )
-    })
-    .await
+        remote_routing::read(target, &repo_path, ReadOperation::CurrentFileHotspots { since })
+            .await
+            .and_then(|read| read.into_file_hotspots().map_err(IpcError::from))
+    } else {
+        let query_path = repo_path.clone();
+        let service = Arc::clone(history.inner());
+        dispatch::run_history_query(query_path, GitOperationKind::HeavyRead, move |admission| {
+            service.runtime_service().current_file_hotspots(
+                &repo_path,
+                &admission.runtime_admission()?,
+                since,
+                &|| admission.checkpoint(),
+            )
+        })
+        .await
+    };
+    crate::repository_insights_commands::unavailable_hotspots_read(result)
 }
 
 #[tauri::command]
@@ -2443,19 +2440,20 @@ pub async fn get_repository_activity(
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<RepositoryActivity, IpcError> {
     workspace_runtime::repository_insights::validate_query(&query)?;
-    if remote_routing::is_remote(&repo_path)? {
+    let result = if remote_routing::is_remote(&repo_path)? {
         let operation = ReadOperation::RepositoryActivity { snapshot, query };
         let target = route(&window, &remote, &windows);
-        return remote_routing::read(target, &repo_path, operation)
-            .await?
-            .into_repository_activity()
-            .map_err(IpcError::from);
-    }
-    let service = Arc::clone(history.inner());
-    dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
-        service.activity(&admission, &snapshot, &query)
-    })
-    .await
+        remote_routing::read(target, &repo_path, operation)
+            .await
+            .and_then(|read| read.into_repository_activity().map_err(IpcError::from))
+    } else {
+        let service = Arc::clone(history.inner());
+        dispatch::run_history_query(repo_path, GitOperationKind::IndexedRead, move |admission| {
+            service.activity(&admission, &snapshot, &query)
+        })
+        .await
+    };
+    crate::repository_insights_commands::unavailable_activity_read(result)
 }
 
 #[tauri::command]

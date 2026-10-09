@@ -54,6 +54,25 @@ fn hotspots_json_reports_unavailable_when_repository_path_is_missing() {
 }
 
 #[test]
+fn insights_on_a_non_repository_return_typed_unavailable() {
+    let directory = tempfile::tempdir().expect("directory");
+    let cases: &[(&[&str], &str, &str)] = &[
+        (&["insights", "activity"], "state", "unavailable"),
+        (&["insights", "hotspots", "--since", "0"], "state", "unavailable"),
+        (&["insights", "coupling", "file.txt"], "status", "unavailable"),
+        (&["insights", "prs"], "kind", "unavailable"),
+        (&["insights", "ci", "--number", "1"], "kind", "unavailable"),
+    ];
+    assert!(!cases.is_empty());
+    for (command, field, expected) in cases {
+        let (exit, reply) = common::json_in(directory.path(), *command);
+        assert_eq!(exit, 0, "{reply}");
+        assert_eq!(reply["status"], "success", "{reply}");
+        assert_eq!(reply["result"][*field], *expected, "{reply}");
+    }
+}
+
+#[test]
 fn hotspots_json_reports_unavailable_when_history_status_fails() {
     let fixture = common::repository();
     let reference = fixture.path.join(".git/refs/heads/broken");
@@ -203,6 +222,18 @@ async fn coupling_remote_session_loss_is_typed_unavailable() {
     assert_eq!(opened.result["status"], "unavailable");
     assert_eq!(opened.result["reason"], "repository");
     assert_eq!(opened.exit_code(), 0);
+}
+
+#[test]
+fn coupling_remote_connection_loss_is_typed_unavailable() {
+    let lost =
+        shared_errors::Error::RemoteConnection { message: "remote session unavailable".to_owned() };
+
+    let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
+        .expect("typed session loss must be unavailable");
+
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "repository");
 }
 
 #[test]

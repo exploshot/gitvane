@@ -11,6 +11,8 @@ use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::service::RemoteConnectionService;
 use shared_errors::Error;
 use shared_types::repository_insights::CouplingReport;
+use shared_types::repository_insights::{ActivityUnavailableReason, RepositoryActivity};
+use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
@@ -21,19 +23,28 @@ pub async fn get_repository_pr_insights(
     sql: State<'_, Arc<store::SqlStore>>,
     cache: State<'_, Arc<store::StoreHandle>>,
 ) -> Result<RepositoryPrInsightsState, IpcError> {
+    repository_pr_insights_state(&repo_path, sql.inner(), cache.inner()).await
+}
+
+pub async fn repository_pr_insights_state(
+    repo_path: &str,
+    sql: &store::SqlStore,
+    cache: &store::StoreHandle,
+) -> Result<RepositoryPrInsightsState, IpcError> {
+    if crate::remote_routing::is_remote(repo_path)? {
+        return Ok(RepositoryPrInsightsState::Unavailable {
+            reason: PrInsightsUnavailableReason::RemoteSession,
+        });
+    }
     if let Err(error) =
-        dispatch::run_repository_operation(repo_path.clone(), GitOperationKind::Read, || Ok(()))
+        dispatch::run_repository_operation(repo_path.to_owned(), GitOperationKind::Read, || Ok(()))
             .await
     {
         return admission_failure(error);
     }
-    workspace_runtime::pr_flow_insights::load(
-        std::path::Path::new(&repo_path),
-        sql.inner(),
-        cache.inner(),
-    )
-    .await
-    .map_err(IpcError::from)
+    workspace_runtime::pr_flow_insights::load(std::path::Path::new(repo_path), sql, cache)
+        .await
+        .map_err(IpcError::from)
 }
 
 pub fn admission_failure(error: IpcError) -> Result<RepositoryPrInsightsState, IpcError> {
@@ -50,9 +61,36 @@ pub fn admission_failure(error: IpcError) -> Result<RepositoryPrInsightsState, I
     }
 }
 const INVALID_SELECTION: &str = "coupling selection exceeds its path limits";
+const REPOSITORY_INSIGHT_UNAVAILABLE: &str = "repository is unavailable";
+
+pub fn unavailable_activity_read(
+    result: Result<RepositoryActivity, IpcError>,
+) -> Result<RepositoryActivity, IpcError> {
+    match result {
+        Err(error) if repository_is_unavailable(&error) => {
+            Ok(RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Repository })
+        }
+        other => other,
+    }
+}
+
+pub fn unavailable_hotspots_read(
+    result: Result<FileHotspots, IpcError>,
+) -> Result<FileHotspots, IpcError> {
+    match result {
+        Err(error) if repository_is_unavailable(&error) => {
+            Ok(FileHotspots::Unavailable { reason: REPOSITORY_INSIGHT_UNAVAILABLE.to_owned() })
+        }
+        other => other,
+    }
+}
+
+fn repository_is_unavailable(error: &IpcError) -> bool {
+    matches!(error.code, IpcErrorCode::RepositoryNotFound | IpcErrorCode::RepositoryPathUnavailable)
+}
 
 pub fn repository_metadata_is_not_found(error: &std::io::Error) -> bool {
-    error.kind() == std::io::ErrorKind::NotFound
+    matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
 }
 
 pub fn unavailable_for_scope_refusal(
@@ -73,7 +111,7 @@ pub fn validate_coupling_read(
     let result = match result {
         Ok(result) => result,
         Err(error) => {
-            if error.code == crate::error::IpcErrorCode::RepositoryPathUnavailable {
+            if repository_is_unavailable(&error) {
                 return Ok(coupling_unavailable());
             }
             if let Some(source) = error.source.as_deref()

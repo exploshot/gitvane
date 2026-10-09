@@ -572,7 +572,10 @@ pub async fn run_history(command: InsightsCommand, target: &Target) -> Result<Ou
 }
 
 async fn coupling(path: String, target: &Target) -> Result<Output, Failure> {
-    let path = target.path_argument(&path)?;
+    let path = match target.path_argument(&path) {
+        Ok(path) => path,
+        Err(error) => return unavailable_for_coupling(error),
+    };
     let result = target.read(ReadOperation::Coupling { paths: vec![path.clone()] }).await;
     present_coupling(result, &path)
 }
@@ -617,10 +620,23 @@ pub fn present_coupling(
 
 fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {
     match error {
-        Failure::Local(Error::RepositoryPathUnavailable { .. } | Error::RemoteTransport { .. })
-        | Failure::Remote { code: "repository_path_unavailable" | "remote_transport", .. } => {
-            coupling_unavailable()
-        }
+        Failure::Local(
+            Error::RepositoryNotFound { .. }
+            | Error::RepositoryPathUnavailable { .. }
+            | Error::RemoteConnection { .. }
+            | Error::RemotePeerClosed
+            | Error::RemoteTransport { .. },
+        )
+        | Failure::Remote {
+            code:
+                "repository_not_found"
+                | "repository_path_unavailable"
+                | "transport_repository_not_found"
+                | "remote_connect"
+                | "remote_peer_closed"
+                | "remote_transport",
+            ..
+        } => coupling_unavailable(),
         error => Err(error),
     }
 }

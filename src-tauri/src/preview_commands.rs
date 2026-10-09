@@ -237,7 +237,8 @@ pub async fn set_preview_viewport(
 ) -> Result<(), IpcError> {
     let key = preview_session_key(&session_id)?;
     if let Err(error) = live_endpoint(&key, &service) {
-        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key)?;
+        let mut state = webviews.inner.lock().map_err(|_| failed())?;
+        close_registered(&mut state, &key)?;
         return Err(error);
     }
     let bounds = window_bounds(&app, bounds)?;
@@ -326,7 +327,8 @@ pub async fn navigate_preview(
 ) -> Result<(), IpcError> {
     let key = preview_session_key(&session_id)?;
     if let Err(error) = live_endpoint(&key, &service) {
-        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key)?;
+        let mut state = webviews.inner.lock().map_err(|_| failed())?;
+        close_registered(&mut state, &key)?;
         return Err(error);
     }
     let state = webviews.inner.lock().map_err(|_| failed())?;

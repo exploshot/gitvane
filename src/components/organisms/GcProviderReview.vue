@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -112,10 +112,16 @@ async function reopenDraftSubmission(): Promise<void> {
   try { await drafts.reopenDraft(props.id) } finally { unconfirmedBusy.value = false }
 }
 const confirmingDiscardReview = ref(false)
-function requestDiscardReview(): void { confirmingDiscardReview.value = true }
+watch(isDraftUnavailable, unavailable => {
+  if (unavailable) confirmingDiscardReview.value = false
+}, { flush: 'sync' })
+function requestDiscardReview(): void {
+  if (!isDraftUnavailable.value) confirmingDiscardReview.value = true
+}
 function cancelDiscardReview(): void { confirmingDiscardReview.value = false }
 async function confirmDiscardReview(): Promise<void> {
   confirmingDiscardReview.value = false
+  if (isDraftUnavailable.value) return
   await drafts.discardDraft(props.id)
 }
 const localSection = ref<ReviewTabSection>('files')

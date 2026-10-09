@@ -374,6 +374,35 @@ describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () =>
     wrapper.unmount()
   })
 
+  it('closes an open discard confirmation when repository access fails', async () => {
+    seedProviderRepository()
+    seedRecord({ draft: {
+      id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), state: 'submitting', verdict: 'commented', body: 'summary', updatedAt: 0,
+      comments: [],
+    } })
+    commands.reconcileReviewDraftSubmission.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_path_unavailable', message: 'Repository folder is missing',
+    } })
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitLab', busy: false, submitting: false, receipt: null },
+    })
+
+    await wrapper.get('[data-ui="review-draft.discard-interrupted"]').trigger('click')
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true)
+    const store = useReviewDraftsStore()
+    expect(await store.reconcileSubmission('tab-1')).toBe(false)
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.get('[data-ui="review-draft.unavailable"]').text()).toContain('Repository folder is missing')
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(commands.discardReviewDraft).not.toHaveBeenCalled()
+    store.records['tab-1']!.syncState = 'unsynced'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('hides provider recovery actions after an unavailable repository response', async () => {
     seedProviderRepository()
     seedRecord({ draft: {

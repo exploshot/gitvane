@@ -328,6 +328,34 @@ describe('useReviewDraftsStore register', () => {
     expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
     expect(store.records[TAB_ID]?.error).toBe('Repository folder is missing')
   })
+
+  it('keeps a newer repository failure when refresh starts unavailable', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      repoPath: '/path', pullRequestId: 'pr-1', syncState: 'unavailable',
+      error: 'Repository access was lost', draft: { ...draft(), state: 'submitting' },
+    })
+    seedProviderRepository()
+    let resolveRepository: (value: { status: 'ok'; data: { localRepositoryId: string; repoPath: string; grantRecoveryCount: number } }) => void = () => {}
+    commands.resolveReviewTabRepository.mockImplementationOnce(() => new Promise((resolve) => { resolveRepository = resolve }))
+    commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pr-1' })
+    commands.reconcileReviewDraftSubmission.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_path_unavailable', message: 'Repository folder is still missing',
+    } })
+
+    const refreshing = store.refreshRepository(TAB_ID)
+    const generationAtRefresh = store.records[TAB_ID]?.saveGeneration
+    expect(await store.reconcileSubmission(TAB_ID)).toBe(false)
+    expect(store.records[TAB_ID]?.saveGeneration).toBeGreaterThan(generationAtRefresh!)
+    resolveRepository({ status: 'ok', data: {
+      localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, repoPath: '/path', grantRecoveryCount: 0,
+    } })
+    await refreshing
+
+    expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
+    expect(store.records[TAB_ID]?.error).toBe('Repository folder is still missing')
+    expect(commands.saveReviewDraft).not.toHaveBeenCalled()
+  })
 })
 
 describe('useReviewDraftsStore session comments', () => {
@@ -1103,6 +1131,57 @@ describe('useReviewDraftsStore partial submission and reconcileSubmission (NGG-1
 })
 
 describe('useReviewDraftsStore discardDraft (NGG-341-gated)', () => {
+  it('refuses to discard while repository access is unavailable', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      draft: draft(), syncState: 'unavailable', error: 'Repository folder is missing',
+    })
+
+    expect(await store.discardDraft(TAB_ID)).toBe(false)
+    expect(commands.discardReviewDraft).not.toHaveBeenCalled()
+    expect(store.records[TAB_ID]?.draft?.id).toBe('draft-1')
+    expect(store.records[TAB_ID]?.error).toBe('Repository folder is missing')
+  })
+
+  it('keeps a draft when another request loses repository access during discard', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: { ...draft(), state: 'submitting' }, syncState: 'saved' })
+    seedProviderRepository()
+    let resolveDiscard: (value: { status: 'ok'; data: null }) => void = () => {}
+    commands.discardReviewDraft.mockImplementationOnce(() => new Promise((resolve) => { resolveDiscard = resolve }))
+    commands.reconcileReviewDraftSubmission.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_not_found', message: 'Repository folder is missing',
+    } })
+
+    const discarding = store.discardDraft(TAB_ID)
+    expect(await store.reconcileSubmission(TAB_ID)).toBe(false)
+    resolveDiscard({ status: 'ok', data: null })
+
+    expect(await discarding).toBe(false)
+    expect(store.records[TAB_ID]?.draft?.id).toBe('draft-1')
+    expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
+    expect(store.records[TAB_ID]?.error).toBe('Repository folder is missing')
+  })
+
+  it('does not discard after a pending save loses repository access', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft(), syncState: 'unsynced' })
+    let resolveSave: (value: { status: 'error'; error: { code: string; message: string } }) => void = () => {}
+    commands.saveReviewDraft.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+
+    const saving = store.saveDraftNow(TAB_ID)
+    const discarding = store.discardDraft(TAB_ID)
+    resolveSave({ status: 'error', error: {
+      code: 'repository_path_unavailable', message: 'Repository folder is missing',
+    } })
+
+    expect(await saving).toBe(false)
+    expect(await discarding).toBe(false)
+    expect(commands.discardReviewDraft).not.toHaveBeenCalled()
+    expect(store.records[TAB_ID]?.draft?.id).toBe('draft-1')
+    expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
+  })
+
   it('marks a stranded draft unavailable when discard loses repository access', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { draft: { ...draft(), state: 'submitting' }, syncState: 'saved' })

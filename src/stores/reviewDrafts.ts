@@ -271,12 +271,14 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const record = this.records[id]
       if (record === undefined) return
       const wasUnavailable = record.syncState === 'unavailable'
+      const saveGeneration = record.saveGeneration
       const refreshGeneration = (this.refreshGenerations[id] ?? 0) + 1
       this.refreshGenerations[id] = refreshGeneration
       const [{ id: localRepositoryId, error: repoError, repoPath }, { id: pullRequestId, error: pullRequestError }] = await Promise.all([
         resolveLocalRepositoryId(record.context), resolvePullRequestId(record.context),
       ])
       if (this.records[id] !== record || this.refreshGenerations[id] !== refreshGeneration
+        || (record.syncState === 'unavailable' && record.saveGeneration !== saveGeneration)
         || (!wasUnavailable && record.syncState === 'unavailable')) return
       if (record.localRepositoryId === localRepositoryId && record.repoPath === repoPath
         && record.pullRequestId === pullRequestId && record.syncState !== 'unavailable') return
@@ -585,15 +587,16 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     async discardDraft(id: string): Promise<boolean> {
       const record = this.records[id]
       const draft = record?.draft
-      if (record === undefined || draft === undefined || draft === null) return false
+      if (record === undefined || draft === undefined || draft === null || record.syncState === 'unavailable') return false
       const preceding = draftSaveTails.get(record)
       const discard = async (): Promise<boolean> => {
         if (preceding !== undefined) await preceding
-        if (this.records[id] !== record || record.draft?.id !== draft.id) return false
+        if (this.records[id] !== record || record.draft?.id !== draft.id || record.syncState === 'unavailable') return false
         record.saveGeneration += 1
         record.error = null
         try {
           const result = await commands.discardReviewDraft(draft.id)
+          if (this.records[id] !== record || record.syncState === 'unavailable') return false
           if (result.status === 'error') {
             if (!markRepositoryUnavailable(record, result.error)) record.error = result.error.message
             return false

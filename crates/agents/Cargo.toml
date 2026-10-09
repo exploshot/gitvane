@@ -38,6 +38,9 @@ tempfile = { workspace = true }
 agents = { path = ".", features = ["test-support"] }
 diesel = { workspace = true }
 git2 = { workspace = true }
+gitvane-core = { workspace = true }
+providers = { workspace = true }
+reqwest = { workspace = true }
 tokio = { workspace = true, features = ["time", "macros", "test-util"] }
 tempfile = { workspace = true }
 

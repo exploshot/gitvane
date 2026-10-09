@@ -1,4 +1,4 @@
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import type {
   FlowDefinition, FlowExecution, FlowPackage, FlowRecord, FlowSimulation, FlowSummary, FlowVersion,

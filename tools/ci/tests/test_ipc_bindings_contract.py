@@ -113,7 +113,7 @@ tauri_specta::collect_commands![
         )
         self.assertGreaterEqual(len(contract["commands"]), 300)
         self.assertEqual(contract["commandCount"], len(contract["commands"]))
-        self.assertTrue(set(contract["commands"]).issubset(registered))
+        self.assertEqual(contract["commands"], registered)
         self.assertIn("list_provider_issues", contract["commands"])
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"

@@ -40,16 +40,26 @@ impl AdvisoryPublication {
         lease_id: LeaseId,
     ) -> WorkerResult<Self> {
         let directory = directory.try_clone().map_err(fault)?;
-        let publication_lock = lock_directory(&directory)?;
-        let owner_descriptor = openat(
-            &directory,
-            ADVISORY_OWNER_LOCK,
-            OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::RUSR | Mode::WUSR,
-        )
-        .map_err(fault)?;
-        let mut owner_lock = File::from(owner_descriptor);
-        flock(&owner_lock, FlockOperation::NonBlockingLockExclusive).map_err(fault)?;
+        let started = Instant::now();
+        let (publication_lock, mut owner_lock) = loop {
+            let publication_lock = lock_directory_from(&directory, started)?;
+            let owner_descriptor = openat(
+                &directory,
+                ADVISORY_OWNER_LOCK,
+                OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            )
+            .map_err(fault)?;
+            let owner_lock = File::from(owner_descriptor);
+            match flock(&owner_lock, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => break (publication_lock, owner_lock),
+                Err(Errno::WOULDBLOCK) => {
+                    drop(publication_lock);
+                    retry_lock(started)?;
+                }
+                Err(error) => return Err(fault(error)),
+            }
+        };
         owner_lock.set_len(0).map_err(fault)?;
         owner_lock.write_all(lease_id.to_hex().as_bytes()).map_err(fault)?;
         owner_lock.sync_all().map_err(fault)?;
@@ -180,6 +190,10 @@ impl AdvisoryPublication {
 }
 
 fn lock_directory(directory: &File) -> WorkerResult<File> {
+    lock_directory_from(directory, Instant::now())
+}
+
+fn lock_directory_from(directory: &File, started: Instant) -> WorkerResult<File> {
     let descriptor = openat(
         directory,
         ADVISORY_LOCK,
@@ -188,20 +202,27 @@ fn lock_directory(directory: &File) -> WorkerResult<File> {
     )
     .map_err(fault)?;
     let file = File::from(descriptor);
-    let started = Instant::now();
+    lock_file(&file, started)?;
+    Ok(file)
+}
+
+fn lock_file(file: &File, started: Instant) -> WorkerResult<()> {
     loop {
-        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => return Ok(file),
-            Err(Errno::WOULDBLOCK) => {
-                let remaining = ADVISORY_LOCK_TIMEOUT.saturating_sub(started.elapsed());
-                if remaining.is_zero() {
-                    return Err(WorkerError::AdvisoryLockTimedOut);
-                }
-                thread::sleep(ADVISORY_LOCK_RETRY.min(remaining));
-            }
+        match flock(file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(()),
+            Err(Errno::WOULDBLOCK) => retry_lock(started)?,
             Err(error) => return Err(fault(error)),
         }
     }
+}
+
+fn retry_lock(started: Instant) -> WorkerResult<()> {
+    let remaining = ADVISORY_LOCK_TIMEOUT.saturating_sub(started.elapsed());
+    if remaining.is_zero() {
+        return Err(WorkerError::AdvisoryLockTimedOut);
+    }
+    thread::sleep(ADVISORY_LOCK_RETRY.min(remaining));
+    Ok(())
 }
 
 impl Drop for AdvisoryPublication {

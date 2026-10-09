@@ -18,7 +18,7 @@ use providers_remote::{
     RemoteClient, RemoteServer, TransportLimits, WORKER_OUTPUT_STREAM_CLOSED,
 };
 use shared_errors::{
-    Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, WorkerError, WorkerResult,
+    Error, ErrorClass, MicroVmRefusal, MicroVmSessionId, MicroVmStage, WorkerError, WorkerResult,
 };
 use shared_types::microvm::{EventBytes, SessionEvent, TeardownReport};
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
@@ -71,6 +71,7 @@ const STREAM_MARKER: &str = "stream-now";
 const FRAME: &str = "frame\n";
 const ADVISORY_FILE: &str = "gitvane-lease.json";
 const ADVISORY_LOCK_FILE: &str = "gitvane-lease.lock";
+const ADVISORY_OWNER_LOCK_FILE: &str = "gitvane-lease.owner.lock";
 const RELEASE_EXIT_CODE: u8 = 0;
 const FAST_TEXT: &str = "fast\n";
 const READY: &str = "ready\n";
@@ -563,6 +564,81 @@ async fn fast_output_follows_the_acknowledgement_and_terminal_follows_lease_rele
     assert_eq!(listed[0].lease_id, sleeper.as_str());
     assert_ne!(listed[0].lease_id, fast.as_str());
     assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn launch_waits_for_advisory_owner_lock_then_publishes_worker() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
+    let metadata = git_engine::worktree_metadata_directory(worktree)?;
+    let owner = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(metadata.join(ADVISORY_OWNER_LOCK_FILE))?;
+    rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
+    let lease = {
+        let launch = daemon.launched(&agent, FAST, "task-owner-wait", "input");
+        tokio::pin!(launch);
+        assert!(timeout(PUBLICATION_RELEASE_DELAY, &mut launch).await.is_err());
+        let publication = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(metadata.join(ADVISORY_LOCK_FILE))?;
+        timeout(WAIT, async {
+            loop {
+                match rustix::fs::flock(
+                    &publication,
+                    rustix::fs::FlockOperation::NonBlockingLockExclusive,
+                ) {
+                    Ok(()) => return Ok(()),
+                    Err(rustix::io::Errno::WOULDBLOCK) => {
+                        tokio::time::sleep(PUBLICATION_LOCK_RETRY).await;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        })
+        .await??;
+        drop(owner);
+        drop(publication);
+        timeout(WAIT, &mut launch).await??
+    };
+    let frames = daemon.until_terminal(&lease).await?;
+    assert_eq!(stdout(&frames), FAST_TEXT);
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Exited { code: 0 });
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn advisory_owner_lock_timeout_is_a_typed_busy_refusal() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
+    let metadata = git_engine::worktree_metadata_directory(worktree)?;
+    let owner = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(metadata.join(ADVISORY_OWNER_LOCK_FILE))?;
+    rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
+    let response =
+        timeout(WAIT, daemon.request(&agent, launch(FAST, "task-owner-timeout", "input")?))
+            .await??;
+    let refused = failure(response)?;
+    let typed = refused.typed.as_ref().ok_or("missing typed failure")?;
+    assert_eq!(typed.code()?, Error::AgentLeaseAdvisoryBusy.code());
+    assert_eq!(typed.class()?, ErrorClass::Busy);
+    drop(owner);
+    let lease = daemon.launched(&agent, FAST, "task-owner-retry", "input").await?;
+    let frames = daemon.until_terminal(&lease).await?;
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Exited { code: 0 });
     daemon.disconnect_and_drain().await
 }
 

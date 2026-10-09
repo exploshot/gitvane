@@ -172,6 +172,8 @@ pub enum Error {
     RepositoryLeaseHandoffRefused,
     #[error("repository scope is busy")]
     RepositoryScopeBusy,
+    #[error("agent lease advisory is busy")]
+    AgentLeaseAdvisoryBusy,
     #[error("an advisory corpus sync is already running")]
     AdvisoryCorpusSyncBusy,
     #[error("repository lease state is unavailable")]

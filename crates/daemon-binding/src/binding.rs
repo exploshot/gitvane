@@ -1834,6 +1834,7 @@ fn worker_error(error: WorkerError) -> Error {
             }
         }
         WorkerError::Operation(error) => error,
+        WorkerError::AdvisoryLockTimedOut => Error::AgentLeaseAdvisoryBusy,
         WorkerError::StoppingFailed { cause, completion }
             if agents::cancellation_refusal(&cause) =>
         {

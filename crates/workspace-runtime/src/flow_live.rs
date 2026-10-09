@@ -22,7 +22,8 @@ use shared_types::{
 use crate::agent_author::AuthorArtifact as RuntimeAuthorArtifact;
 use crate::agent_runs::RunServices;
 use crate::flow_execution::{
-    FlowNodeResult, FlowNodeRunner, FlowProgress, OUTCOME_COMPLETED, OUTCOME_FAILED, OUTCOME_PASSED,
+    FlowNodeResult, FlowNodeRunner, FlowProgress, OUTCOME_ACCEPTED, OUTCOME_CHANGES_NEEDED,
+    OUTCOME_COMPLETED, OUTCOME_FAILED, OUTCOME_PASSED,
 };
 use crate::flows::MAX_FLOW_AGENTS;
 use crate::local_agent_review::{
@@ -36,8 +37,6 @@ const AUTHOR_PROMPT: &str = "Implement the task in your isolated worktree and co
 const ROLE_LABEL: &str = "Role: ";
 const TASK_LABEL: &str = "\nTask: ";
 const FEEDBACK_LABEL: &str = "\nReview feedback: ";
-const REVIEW_VERDICT_ACCEPTED: &str = "accepted";
-const REVIEW_VERDICT_CHANGES: &str = "changes_needed";
 const DEFAULT_PROVIDER: &str = "auto";
 const RUN_POLL: Duration = Duration::from_millis(500);
 const RUN_WAIT: Duration = Duration::from_secs(3600);
@@ -472,7 +471,7 @@ impl LiveFlowRunner {
         execution: &FlowExecution,
         progress: &dyn FlowProgress,
     ) -> Result<FlowNodeResult> {
-        let mut result = FlowNodeResult::new(REVIEW_VERDICT_ACCEPTED);
+        let mut result = FlowNodeResult::new(OUTCOME_ACCEPTED);
         let mut feedback = Vec::new();
         for pull_request in self.pull_requests(execution)? {
             progress.ensure_active()?;
@@ -506,7 +505,7 @@ impl LiveFlowRunner {
                 LocalAgentReviewOutcome::Available(report) => {
                     result.agent_run_ids.push(report.run_id.to_hex());
                     if !report.suggestions.is_empty() {
-                        result.outcome = REVIEW_VERDICT_CHANGES.to_owned();
+                        result.outcome = OUTCOME_CHANGES_NEEDED.to_owned();
                     }
                     feedback.push(serde_json::to_string(&report).map_err(|_| unavailable())?);
                 }

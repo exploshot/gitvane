@@ -12,8 +12,8 @@ use shared_types::flow::{
 use crate::flows;
 
 pub(crate) const OUTCOME_COMPLETED: &str = "completed";
-const OUTCOME_ACCEPTED: &str = "accepted";
-const OUTCOME_CHANGES_NEEDED: &str = "changes_needed";
+pub(crate) const OUTCOME_ACCEPTED: &str = "accepted";
+pub(crate) const OUTCOME_CHANGES_NEEDED: &str = "changes_needed";
 pub(crate) const OUTCOME_PASSED: &str = "passed";
 pub(crate) const OUTCOME_FAILED: &str = "failed";
 const OUTCOME_RETRY: &str = "retry";

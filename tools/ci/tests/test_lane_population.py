@@ -561,7 +561,11 @@ pub(crate) fn conditional() {}
         root = Path(__file__).resolve().parents[3]
         execution = repin.tokens((root / 'crates/workspace-runtime/src/flow_execution.rs').read_text())
         live = repin.tokens((root / 'crates/workspace-runtime/src/flow_live.rs').read_text())
-        names = {'OUTCOME_COMPLETED', 'OUTCOME_PASSED', 'OUTCOME_FAILED'}
+        graph = repin.tokens((root / 'crates/workspace-runtime/src/flows.rs').read_text())
+        names = {
+            'OUTCOME_COMPLETED', 'OUTCOME_ACCEPTED', 'OUTCOME_CHANGES_NEEDED',
+            'OUTCOME_PASSED', 'OUTCOME_FAILED',
+        }
         definitions = {
             execution[index + 1]: execution[index + 6]
             for index in range(len(execution) - 6)
@@ -578,8 +582,11 @@ pub(crate) fn conditional() {}
         ]
         self.assertGreater(len(definitions), 0)
         self.assertEqual(set(definitions), names)
+        self.assertGreater(len(graph), 0)
         self.assertGreater(len(producers), 0)
         self.assertEqual(len(producers), EXPECTED_LIVE_OUTCOME_PRODUCERS)
         for name, literal in definitions.items():
             self.assertIn(name, live)
             self.assertNotIn(literal, live)
+            self.assertIn(name, graph)
+            self.assertNotIn(literal, graph)

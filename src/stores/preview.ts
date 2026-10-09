@@ -14,6 +14,8 @@ export interface PreviewState {
   context: ResolutionContext | null
   status: PreviewStatus
   draftText: string | null
+  draftRevision: number
+  savedDraftRevision: number
   staleRevision: string | null
   error: string | null
   starting: boolean
@@ -40,6 +42,8 @@ const PREVIEW_STATUS_PRECEDENCE = {
   unavailable: { read: 'replace', poll: 'recoverSession', action: 'keep' },
   none: { read: 'replace', poll: 'keep', action: 'keep' },
 } as const
+
+const INITIAL_DRAFT_REVISION = 0
 
 export function transitionPreviewStatus(status: PreviewStatus, event: PreviewStatusEvent): PreviewStatus {
   const precedence = PREVIEW_STATUS_PRECEDENCE[status.kind][event.kind]
@@ -72,6 +76,12 @@ function identityMatches(left: PreviewIdentity, right: PreviewIdentity): boolean
     && left.revision === right.revision
 }
 
+function unsavedDraft(state: PreviewState): boolean {
+  return state.source === 'detected' && state.settings !== null
+    && (state.draftRevision !== state.savedDraftRevision
+      || state.draftText !== JSON.stringify(state.settings.proposal, null, 2))
+}
+
 export const usePreviewStore = defineStore('preview', () => {
   const records = ref<Record<string, PreviewState>>({})
 
@@ -86,6 +96,7 @@ export const usePreviewStore = defineStore('preview', () => {
     const staleRevision = force || prior === undefined ? null : previewSession(prior.status)?.identity.revision ?? prior.staleRevision
     const state = reactive<PreviewState>({
       key, revision, identity: null, settings: null, source: null, context: null, status: { kind: 'loading' }, draftText: null,
+      draftRevision: INITIAL_DRAFT_REVISION, savedDraftRevision: INITIAL_DRAFT_REVISION,
       staleRevision,
       error: null, starting: false, stopping: false, cancelRequested: false,
     })
@@ -144,18 +155,29 @@ export const usePreviewStore = defineStore('preview', () => {
     }
   }
 
+  function editDraft(tabId: string, draftText: string): void {
+    const state = records.value[tabId]
+    if (state === undefined || state.source !== 'detected' || state.draftText === draftText) return
+    state.draftText = draftText
+    ++state.draftRevision
+  }
+
   async saveDetectedDraft(tabId: string): Promise<void> {
     const state = records.value[tabId]
     if (state === undefined || state.source !== 'detected' || state.identity === null || state.context === null || state.draftText === null) return
     try {
       const proposal = JSON.parse(state.draftText) as PreviewProposal
+      const draftRevision = state.draftRevision
       const layers: PreviewProposalLayer[] = [{ scope: { kind: 'repository' }, proposal }]
       await savePreviewProposal(state.identity, layers, state.context)
       const result = await getPreviewConfiguration(state.identity)
       if (!current(tabId, state)) return
       if (result.kind === 'unavailable') { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: result.value } }); return }
       state.settings = result.value
-      state.draftText = JSON.stringify(result.value.proposal, null, 2)
+      if (state.draftRevision === draftRevision) {
+        state.draftText = JSON.stringify(result.value.proposal, null, 2)
+        state.savedDraftRevision = draftRevision
+      }
       state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: previewSession(state.status) } })
       state.error = null
     } catch {
@@ -169,7 +191,7 @@ export const usePreviewStore = defineStore('preview', () => {
   async approve(tabId: string): Promise<void> {
     const state = records.value[tabId]
     if (state === undefined || state.status.kind !== 'configured' || state.identity === null || state.settings === null
-      || (state.source === 'detected' && state.draftText !== JSON.stringify(state.settings.proposal, null, 2))) return
+      || unsavedDraft(state)) return
     try {
       await approvePreviewConfiguration(state.identity)
       const result = await getPreviewConfiguration(state.identity)
@@ -190,7 +212,7 @@ export const usePreviewStore = defineStore('preview', () => {
   async function exportDraft(tabId: string, repositoryPath: string): Promise<string | null> {
     const state = records.value[tabId]
     if (state === undefined || state.status.kind !== 'configured' || state.settings === null
-      || (state.source === 'detected' && state.draftText !== JSON.stringify(state.settings.proposal, null, 2))) return null
+      || unsavedDraft(state)) return null
     try {
       const yaml = await exportPreviewConfiguration(state.settings.proposal)
       const outcome = await writePreviewConfiguration(repositoryPath, state.settings.proposal)
@@ -233,7 +255,7 @@ export const usePreviewStore = defineStore('preview', () => {
     const state = records.value[tabId]
     const identity = state?.identity
     if (state === undefined || identity === null || state.status.kind !== 'configured' || state.settings?.localAuthorization == null || state.starting
-      || (state.source === 'detected' && state.draftText !== JSON.stringify(state.settings.proposal, null, 2))) return
+      || unsavedDraft(state)) return
     state.starting = true
     state.error = null
     state.cancelRequested = false
@@ -299,5 +321,5 @@ export const usePreviewStore = defineStore('preview', () => {
     }
   }
 
-  return { records, open, refresh, start, stop, saveDetectedDraft, approve, exportDraft }
+  return { records, open, refresh, start, stop, editDraft, saveDetectedDraft, approve, exportDraft }
 })

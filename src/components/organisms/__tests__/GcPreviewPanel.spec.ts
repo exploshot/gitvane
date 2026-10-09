@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, PREVIEW_RESIZE_STEP_PX, PREVIEW_VIEWPORT_THROTTLE_MS } from '@/constants/preview'
 
-const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn(), saveDetectedDraft: vi.fn(), approve: vi.fn(), exportDraft: vi.fn() }))
+const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn(), editDraft: vi.fn(), saveDetectedDraft: vi.fn(), approve: vi.fn(), exportDraft: vi.fn() }))
 const browser = vi.hoisted(() => ({
     owner: 0,
     nextPreviewWebviewOwner: vi.fn(),
@@ -82,6 +82,8 @@ describe('GcPreviewPanel', () => {
     const wrapper = mount(GcPreviewPanel, { props })
     expect(wrapper.text()).toContain(PREVIEW_COPY.sourceDetected)
     expect(wrapper.find('[data-ui="preview.draft"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="preview.draft"]').setValue(JSON.stringify({ ...proposal, projectRoot: 'web' }))
+    expect(preview.editDraft).toHaveBeenCalledWith(props.tabId, JSON.stringify({ ...proposal, projectRoot: 'web' }))
     await wrapper.get('[data-ui="preview.save-draft"]').trigger('click')
     expect(preview.saveDetectedDraft).toHaveBeenCalledWith(props.tabId)
     expect(preview.approve).not.toHaveBeenCalled()
@@ -97,6 +99,16 @@ describe('GcPreviewPanel', () => {
     const wrapper = mount(GcPreviewPanel, { props })
     expect(wrapper.get('[data-ui="preview.approve"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-ui="preview.start"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="preview.export-draft"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('keeps approval disabled for a newer unsaved draft revision', () => {
+    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: 'web' }
+    preview.records.review = { status: { kind: 'configured', session: null }, source: 'detected',
+      identity: { repositoryIdentity: 'directory:1:2' }, draftText: JSON.stringify(proposal, null, 2),
+      draftRevision: 2, savedDraftRevision: 1, settings: { localAuthorization: null, proposal }, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.approve"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-ui="preview.export-draft"]').attributes('disabled')).toBeDefined()
   })
 

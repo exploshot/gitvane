@@ -26,12 +26,13 @@ const session = computed(() => {
 })
 const editor = computed({
   get: () => state.value?.draftText ?? '',
-  set: (value: string) => { if (state.value !== null) state.value.draftText = value },
+  set: (value: string) => { store.editDraft(props.tabId, value) },
 })
 const unsavedDraft = computed(() => {
   const current = state.value
   return current !== null && current.source === 'detected' && current.settings !== null
-    && current.draftText !== JSON.stringify(current.settings.proposal, null, 2)
+    && (current.draftRevision !== current.savedDraftRevision
+      || current.draftText !== JSON.stringify(current.settings.proposal, null, 2))
 })
 const exportText = ref<string | null>(null)
 const closeButton = ref<InstanceType<typeof GcButton> | null>(null)

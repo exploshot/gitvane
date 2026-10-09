@@ -210,7 +210,7 @@ describe('preview store', () => {
   it('saves a local edit and approves the stored digest only on reviewer action', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
-    store.records[TAB]!.draftText = JSON.stringify({ ...settings.proposal, projectRoot: 'web' })
+    store.editDraft(TAB, JSON.stringify({ ...settings.proposal, projectRoot: 'web' }))
     api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
       ...settings, proposal: { ...settings.proposal, projectRoot: 'web' }, localAuthorization: null,
     } })
@@ -223,15 +223,74 @@ describe('preview store', () => {
     expect(api.approvePreviewConfiguration).toHaveBeenCalledWith(identity)
   })
 
+  it('preserves an edit made while a detected draft save is pending and blocks approval until saved', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const savedProposal = { ...settings.proposal, projectRoot: 'web' }
+    const newerProposal = { ...settings.proposal, projectRoot: 'app' }
+    store.editDraft(TAB, JSON.stringify(savedProposal))
+    const pendingSave = deferred<undefined>()
+    api.savePreviewProposal.mockReturnValueOnce(pendingSave.promise)
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, proposal: savedProposal, localAuthorization: null,
+    } })
+
+    const saving = store.saveDetectedDraft(TAB)
+    expect(api.savePreviewProposal).toHaveBeenCalledWith(identity,
+      [{ scope: { kind: 'repository' }, proposal: savedProposal }],
+      { branchName: null, worktreeIdentity: null })
+    store.editDraft(TAB, JSON.stringify(newerProposal))
+    pendingSave.resolve(undefined)
+    await saving
+
+    expect(store.records[TAB]?.draftText).toBe(JSON.stringify(newerProposal))
+    expect(store.records[TAB]?.settings?.proposal).toEqual(savedProposal)
+    expect(store.records[TAB]?.draftRevision).toBeGreaterThan(store.records[TAB]!.savedDraftRevision)
+    await store.approve(TAB)
+    expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
+
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, proposal: newerProposal, localAuthorization: null,
+    } })
+    await store.saveDetectedDraft(TAB)
+    expect(store.records[TAB]?.draftRevision).toBe(store.records[TAB]?.savedDraftRevision)
+    await store.approve(TAB)
+    expect(api.approvePreviewConfiguration).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a draft unsaved when edits return to the saved text during an in-flight save', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const proposal = { ...settings.proposal, projectRoot: 'web' }
+    const draftText = JSON.stringify(proposal, null, 2)
+    store.editDraft(TAB, draftText)
+    const pendingSave = deferred<undefined>()
+    api.savePreviewProposal.mockReturnValueOnce(pendingSave.promise)
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, proposal, localAuthorization: null,
+    } })
+
+    const saving = store.saveDetectedDraft(TAB)
+    store.editDraft(TAB, JSON.stringify({ ...settings.proposal, projectRoot: 'app' }))
+    store.editDraft(TAB, draftText)
+    pendingSave.resolve(undefined)
+    await saving
+
+    expect(store.records[TAB]?.draftText).toBe(draftText)
+    expect(store.records[TAB]?.draftRevision).toBeGreaterThan(store.records[TAB]!.savedDraftRevision)
+    await store.approve(TAB)
+    expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
+  })
+
   it('accepts a corrected detected draft after local validation rejects it', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
-    store.records[TAB]!.draftText = '{'
+    store.editDraft(TAB, '{')
     await store.saveDetectedDraft(TAB)
     expect(store.records[TAB]?.status).toEqual({ kind: 'rejected', reason: 'invalidConfiguration' })
     expect(api.savePreviewProposal).not.toHaveBeenCalled()
 
-    store.records[TAB]!.draftText = JSON.stringify(settings.proposal)
+    store.editDraft(TAB, JSON.stringify(settings.proposal))
     await store.saveDetectedDraft(TAB)
     expect(store.records[TAB]?.status).toEqual({ kind: 'configured', session: null })
     expect(api.savePreviewProposal).toHaveBeenCalledOnce()

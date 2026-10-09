@@ -35,7 +35,7 @@ fn pr_show_marks_unknown_cached_reviewer_kind_unavailable() {
         },
     };
     let reviewers = request.display.reviewers.as_ref().expect("reviewer display");
-    assert!(reviewers.len() >= 1);
+    assert!(!reviewers.is_empty());
     let text = gitvane_cli::views::pull_request_show(&request);
     assert!(text.contains("Reviewers: unavailable: platform\n"));
 }
@@ -299,7 +299,6 @@ fn pr_list_and_show_use_existing_link_with_two_cached_remotes() {
                     }]),
                     description: Some("Review this change".to_owned()),
                     stack_position: Some(2),
-                    ..Default::default()
                 },
             }],
             next_cursor: None,

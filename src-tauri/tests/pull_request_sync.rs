@@ -590,6 +590,7 @@ fn make_test_item(id: i64, number: u32, title: &str) -> PullRequestSyncItem {
         labels: vec![PullRequestLabel::new("bug").unwrap()],
         reviewers: None,
         facts: Default::default(),
+        display: Default::default(),
         updated_at: Timestamp::from_epoch_seconds(BASE_TIMESTAMP).unwrap(),
     }
 }

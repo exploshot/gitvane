@@ -356,6 +356,7 @@ fn target() -> ResolvedReviewTarget {
             review_decision: None,
             provider_updated_at: None,
             facts: Default::default(),
+            display: Default::default(),
         },
         repository_access: None,
     }

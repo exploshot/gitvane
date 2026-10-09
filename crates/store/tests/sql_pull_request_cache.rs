@@ -47,7 +47,7 @@ fn provider_display_survives_cache_reopen_and_old_rows_remain_unavailable() {
         provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
     };
     let old = read_pull_request_cache(&mut connection, &scope, None).expect("old cache row");
-    assert!(old.items.len() >= 1);
+    assert!(!old.items.is_empty());
     assert_eq!(old.items[0].display, PullRequestDisplay::default());
 
     let mut record = pull_request(&head);
@@ -79,7 +79,7 @@ fn provider_display_survives_cache_reopen_and_old_rows_remain_unavailable() {
     drop(connection);
     let mut reopened = open_in(directory.path());
     let snapshot = read_pull_request_cache(&mut reopened, &scope, None).expect("reopened cache");
-    assert!(snapshot.items.len() >= 1);
+    assert!(!snapshot.items.is_empty());
     let restored = snapshot.items.iter().find(|item| item.id == record.id).expect("record");
     assert_eq!(restored.display, record.display);
 }
@@ -99,7 +99,7 @@ fn cached_reviewer_without_kind_remains_readable_as_unavailable() {
     store::upsert_pull_request(&mut connection, &record).expect("write display");
     let mut old_display = serde_json::to_value(&record.display).expect("display JSON");
     let reviewers = old_display["reviewers"].as_array_mut().expect("reviewer array");
-    assert!(reviewers.len() >= 1);
+    assert!(!reviewers.is_empty());
     reviewers[0].as_object_mut().expect("reviewer object").remove("kind").expect("kind field");
     let old_json = serde_json::to_string(&old_display).expect("old display JSON");
     use store::sql_schema::pull_request::dsl as pr_dsl;
@@ -114,10 +114,10 @@ fn cached_reviewer_without_kind_remains_readable_as_unavailable() {
         provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
     };
     let snapshot = read_pull_request_cache(&mut connection, &scope, None).expect("read old cache");
-    assert!(snapshot.items.len() >= 1);
+    assert!(!snapshot.items.is_empty());
     let restored = snapshot.items.iter().find(|item| item.id == record.id).expect("record");
     let reviewers = restored.display.reviewers.as_ref().expect("reviewers");
-    assert!(reviewers.len() >= 1);
+    assert!(!reviewers.is_empty());
     assert_eq!(reviewers[0].login, "platform");
     assert_eq!(reviewers[0].kind, None);
 }
@@ -139,7 +139,7 @@ fn invalid_provider_display_counts_and_colors_are_rejected_before_cache_write() 
         name: "ready".to_owned(),
         color: Some("#nothex".to_owned()),
     }]);
-    assert!(record.display.labels.as_ref().expect("labels").len() >= 1);
+    assert!(!record.display.labels.as_ref().expect("labels").is_empty());
     assert!(matches!(
         store::upsert_pull_request(&mut connection, &record),
         Err(Error::Validation { .. })

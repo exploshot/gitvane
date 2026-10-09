@@ -93,9 +93,7 @@ pub async fn save_flow_version(
     id: String,
 ) -> Result<FlowVersion, IpcError> {
     flows::ensure_builtin(&store).await?;
-    let record = store.get_flow(id.clone()).await?;
-    flows::validate(&record.draft)?;
-    store.save_flow_version(id).await.map_err(IpcError::from)
+    store.save_flow_version(id, flows::validate).await.map_err(IpcError::from)
 }
 
 #[tauri::command]

@@ -378,7 +378,7 @@ pub async fn ensure_builtin(sql: &store::SqlStore) -> Result<()> {
         Err(Error::Flow { reason: FlowRejection::NotFound }) => {
             match sql.create_flow(built_in).await {
                 Ok(record) => {
-                    sql.save_flow_version(record.summary.id).await?;
+                    sql.save_flow_version(record.summary.id, validate).await?;
                     Ok(())
                 }
                 Err(Error::Flow { reason: FlowRejection::DuplicateId }) => Ok(()),

@@ -226,9 +226,14 @@ pub fn save_flow_draft(
     })
 }
 
-pub fn save_flow_version(connection: &mut SqliteConnection, id: &str) -> Result<FlowVersion> {
+pub fn save_flow_version(
+    connection: &mut SqliteConnection,
+    id: &str,
+    validate: fn(&FlowDefinition) -> Result<()>,
+) -> Result<FlowVersion> {
     write_transaction(connection, VERSION_OPERATION, VERSION_TABLE, |connection| {
         let record = get_flow(connection, id)?;
+        validate(&record.draft)?;
         let number = record
             .summary
             .latest_version
@@ -310,8 +315,12 @@ impl SqlStore {
         self.call(move |connection| save_flow_draft(connection, &definition)).await
     }
 
-    pub async fn save_flow_version(&self, id: String) -> Result<FlowVersion> {
-        self.call(move |connection| save_flow_version(connection, &id)).await
+    pub async fn save_flow_version(
+        &self,
+        id: String,
+        validate: fn(&FlowDefinition) -> Result<()>,
+    ) -> Result<FlowVersion> {
+        self.call(move |connection| save_flow_version(connection, &id, validate)).await
     }
 
     pub async fn set_flow_archived(&self, id: String, archived: bool) -> Result<FlowSummary> {

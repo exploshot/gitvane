@@ -123,6 +123,9 @@ impl LinuxHost for FakeHost {
     fn enter_user_namespace(&self) -> bool {
         false
     }
+    fn require_apparmor_profiles(&self) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 struct Fixture {

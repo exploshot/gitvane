@@ -58,6 +58,12 @@ const PIDFD_FLAGS: libc::c_uint = 0;
 const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda ro";
 const CHILD_PATH: &str = "/usr/bin:/bin";
 const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
+const APPARMOR_ENABLED: &str = "/sys/module/apparmor/parameters/enabled";
+const APPARMOR_EXEC: &[u8] = b"/proc/self/attr/apparmor/exec\0";
+const APPARMOR_CLOUD: &[u8] = b"exec gitvane-cloud-hypervisor";
+const APPARMOR_VIRTIO: &[u8] = b"exec gitvane-virtiofsd";
+const APPARMOR_CLOUD_CURRENT: &str = "gitvane-cloud-hypervisor (enforce)";
+const APPARMOR_VIRTIO_CURRENT: &str = "gitvane-virtiofsd (enforce)";
 const HELD_SHARE_PATH: &str = ".";
 const VSOCK_OK_PREFIX: &[u8] = b"OK ";
 const POWER_BUTTON_SUCCESS: &[u8] = b"HTTP/1.1 204 ";
@@ -172,6 +178,7 @@ pub trait LinuxHost: Send + Sync {
     fn check_kvm(&self) -> Result<()>;
     fn check_user_namespace(&self) -> Result<()>;
     fn enter_user_namespace(&self) -> bool;
+    fn require_apparmor_profiles(&self) -> Result<bool>;
 }
 
 pub struct RealLinuxHost;
@@ -209,6 +216,14 @@ impl LinuxHost for RealLinuxHost {
     fn enter_user_namespace(&self) -> bool {
         true
     }
+
+    fn require_apparmor_profiles(&self) -> Result<bool> {
+        match std::fs::read_to_string(APPARMOR_ENABLED) {
+            Ok(value) => Ok(value.starts_with('Y')),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(_) => Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)),
+        }
+    }
 }
 
 pub struct LinuxBackend;
@@ -234,6 +249,7 @@ impl LinuxBackend {
         host.check_architecture(plan)?;
         host.check_kvm()?;
         host.check_user_namespace()?;
+        let profiles_required = host.require_apparmor_profiles()?;
         let session_id = plan.session_id().clone();
         let directory = private_runtime_dir(runtime_dir, &session_id)?;
         let mut driver = LinuxDriver {
@@ -242,7 +258,7 @@ impl LinuxBackend {
             directory,
             state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
         };
-        let result = driver.launch(plan, sidecars, host.enter_user_namespace());
+        let result = driver.launch(plan, sidecars, host.enter_user_namespace(), profiles_required);
         if let Err(error) = result {
             match driver.cleanup(Duration::ZERO, false) {
                 Ok(_) => return Err(error),
@@ -352,6 +368,7 @@ impl LinuxDriver {
         plan: &DevicePlan,
         sidecars: &LinuxSidecars,
         namespace: bool,
+        profiles_required: bool,
     ) -> Result<()> {
         let share = plan.share_file();
         let mut virtio = verified_command(&sidecars.virtiofsd);
@@ -369,17 +386,53 @@ impl LinuxDriver {
         {
             virtio.arg("--readonly");
         }
-        prepare_child(&mut virtio, &[&sidecars.virtiofsd], namespace, Some(share));
-        let child = virtio.spawn().map_err(|_| failed(MicroVmStage::Mount, &self.session_id))?;
+        prepare_child(
+            &mut virtio,
+            &[&sidecars.virtiofsd],
+            namespace,
+            Some(share),
+            profiles_required.then_some(APPARMOR_VIRTIO),
+        );
+        let child = virtio.spawn().map_err(|_| {
+            if profiles_required {
+                refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
+            } else {
+                failed(MicroVmStage::Mount, &self.session_id)
+            }
+        })?;
+        let virtio_pid = child.id();
         self.lock()?.virtiofsd = Some(child);
+        if profiles_required {
+            verify_child_profile(virtio_pid, APPARMOR_VIRTIO_CURRENT)?;
+        }
         self.await_socket(&self.paths.virtiofs, false)?;
 
         let mut vm = verified_command(&sidecars.cloud);
         let (kernel, base, scratch) = plan.artifact_files();
         build_vm_args(&mut vm, plan, &self.paths, [kernel, base, scratch], &self.session_id)?;
         vm.stdout(Stdio::piped()).stderr(Stdio::null());
-        prepare_child(&mut vm, &[&sidecars.cloud, kernel, base, scratch], false, None);
-        let mut child = vm.spawn().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        prepare_child(
+            &mut vm,
+            &[&sidecars.cloud, kernel, base, scratch],
+            false,
+            None,
+            profiles_required.then_some(APPARMOR_CLOUD),
+        );
+        let child = vm.spawn().map_err(|_| {
+            if profiles_required {
+                refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation)
+            } else {
+                failed(MicroVmStage::Boot, &self.session_id)
+            }
+        })?;
+        let vm_pid = child.id();
+        self.lock()?.vm = Some(child);
+        if profiles_required {
+            verify_child_profile(vm_pid, APPARMOR_CLOUD_CURRENT)?;
+        }
+        let mut state = self.lock()?;
+        let child =
+            state.vm.as_mut().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
         if let Some(mut output) = child.stdout.take() {
             std::thread::spawn(move || {
                 let mut buffer = [0_u8; HASH_BUFFER_BYTES];
@@ -390,7 +443,7 @@ impl LinuxDriver {
                 }
             });
         }
-        self.lock()?.vm = Some(child);
+        drop(state);
         self.await_socket(&self.paths.api, true)?;
         self.await_socket(&self.paths.vsock, true)?;
         Ok(())
@@ -731,6 +784,7 @@ fn prepare_child(
     files: &[&File],
     user_namespace: bool,
     working_directory: Option<&File>,
+    apparmor_profile: Option<&'static [u8]>,
 ) {
     command.env_clear().env("PATH", CHILD_PATH);
     let descriptors: Vec<i32> = files.iter().map(|file| file.as_raw_fd()).collect();
@@ -775,9 +829,21 @@ fn prepare_child(
                 write_proc(b"/proc/self/uid_map\0", &uid_map)?;
                 write_proc(b"/proc/self/gid_map\0", &gid_map)?;
             }
+            if let Some(profile) = apparmor_profile {
+                write_proc(APPARMOR_EXEC, profile)?;
+            }
             Ok(())
         });
     }
+}
+
+fn verify_child_profile(pid: u32, expected: &str) -> Result<()> {
+    let current = std::fs::read_to_string(format!("/proc/{pid}/attr/current"))
+        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))?;
+    if current.trim_end() != expected {
+        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+    }
+    Ok(())
 }
 
 fn write_proc(path: &[u8], bytes: &[u8]) -> io::Result<()> {

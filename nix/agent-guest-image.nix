@@ -54,7 +54,7 @@ let
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static -D_GNU_SOURCE -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} ${./guest-task-service.c} -o gitvane-task-service
+      $CC -O2 -Wall -Wextra -Werror -static -D_GNU_SOURCE -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} -include ${./guest-sha256.h} -include ${./guest-profile-control.h} ${./guest-task-service.c} -o gitvane-task-service
       $CC -O2 -Wall -Wextra -Werror -static ${./guest-preview-proxy.c} -o gitvane-preview-proxy
     '';
     installPhase = ''
@@ -94,6 +94,7 @@ let
     CONFIG_VIRTIO_VSOCKETS=y
     CONFIG_CGROUPS=y
     CONFIG_CGROUP_PIDS=y
+    CONFIG_MEMCG=y
     CONFIG_BINFMT_ELF=y
     CONFIG_BINFMT_SCRIPT=y
     CONFIG_NET=y
@@ -240,7 +241,7 @@ let
     step cgroup
     ${busybox}/bin/mkdir -p /sys/fs/cgroup
     ${busybox}/bin/mount -t cgroup2 none /sys/fs/cgroup
-    printf '+pids' > /sys/fs/cgroup/cgroup.subtree_control
+    printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control
     step loopback
     ${busybox}/bin/ip link set lo up
     step scratch-format
@@ -287,7 +288,7 @@ pkgs.stdenvNoCC.mkDerivation {
     nativeBuildInputs = [ pkgs.e2fsprogs pkgs.fakeroot pkgs.gzip pkgs.libfaketime pkgs.proot pkgs.python3 ];
     buildPhase = ''
       export LC_ALL=C
-      for option in CGROUPS CGROUP_PIDS DEVTMPFS EXT4_FS FUSE_FS HW_RANDOM HW_RANDOM_VIRTIO PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MENU VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
+      for option in CGROUPS CGROUP_PIDS MEMCG DEVTMPFS EXT4_FS FUSE_FS HW_RANDOM HW_RANDOM_VIRTIO PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MENU VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
         grep -qx "CONFIG_$option=y" ${kernel.configfile}
       done
       grep -qx '# CONFIG_MODULES is not set' ${kernel.configfile}
@@ -310,6 +311,7 @@ PY
       done
       cp guest-manifest.json root/etc/gitvane/guest-manifest.json
       cp ${./guest-egress.py} root/etc/gitvane/egress.py
+      cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json
       cp ${init} root/init
       chmod 0555 root/init
       cp ${startService} root/etc/gitvane/start-service

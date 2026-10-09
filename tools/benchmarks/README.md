@@ -119,8 +119,8 @@ contract tests run under `measurement::` in `agents_integration`;
 `session::measured_cycle_uses_public_session_with_fake_services`
 checks the real `MicroVmSession` API with fake backend, records, gateway and transport.
 Run the KVM-free tests with `agents_integration measurement::`. The live
-runner is the ignored `session::live_microvm_measurement` test in the
-`agents_integration` binary. On x86_64 Linux, the orchestrator exports it with
+runner executes the four ignored native session tests in the `agents_integration`
+binary. On x86_64 Linux, the orchestrator exports it with
 `make microvm-measurement-testbin` to `dist/microvm/agents_integration`. On
 Apple Silicon, `make microvm-measurement-macos-testbin` exports
 `dist/microvm/agents_integration-macos-arm64`; sign it with
@@ -136,7 +136,7 @@ NGG_MICROVM_BENCH_KERNEL=/absolute/path/to/kernel \
 NGG_MICROVM_BENCH_KERNEL_SHA256=<64-lowercase-hex> \
 NGG_MICROVM_BENCH_ROOTFS=/absolute/path/to/rootfs \
 NGG_MICROVM_BENCH_ROOTFS_SHA256=<64-lowercase-hex> \
-"$MICROVM_TEST_BIN" --ignored --exact session::live_microvm_measurement --nocapture
+MICROVM_TEST_BIN=/absolute/path/to/agents_integration python3 tools/benchmarks/microvm/run_live_tests.py
 ```
 
 On Linux, also set `NGG_MICROVM_BENCH_SIDECAR_DIR` and

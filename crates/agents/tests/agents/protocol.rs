@@ -100,10 +100,8 @@ fn every_channel_round_trips_with_exact_payload() {
 
 #[test]
 fn guest_session_hello_matches_c_service_golden_bytes() {
-    let original = frame(
-        GuestChannel::Control,
-        b"hello:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    );
+    let payload = format!("hello:{}", "a".repeat(MANIFEST_DIGEST_HEX_BYTES * 2));
+    let original = frame(GuestChannel::Control, payload.as_bytes());
     let bytes = include_bytes!("../fixtures/guest_session_hello.bin");
     assert_eq!(original.encode(FrameLimits::default()).expect("encode"), bytes);
     assert_eq!(GuestFrame::decode(bytes, FrameLimits::default()).expect("decode"), original);
@@ -115,6 +113,33 @@ fn guest_session_output_registration_matches_c_service_golden_bytes() {
     let bytes = include_bytes!("../fixtures/guest_session_output.bin");
     assert_eq!(original.encode(FrameLimits::default()).expect("encode"), bytes);
     assert_eq!(GuestFrame::decode(bytes, FrameLimits::default()).expect("decode"), original);
+}
+
+#[test]
+fn large_egress_frame_does_not_expand_stdio_or_control_limits() {
+    const LARGE_EGRESS_BYTES: usize = 128 * 1024;
+    let payload = vec![b'x'; LARGE_EGRESS_BYTES];
+    assert!(payload.len() > FrameLimits::default().max_payload_bytes());
+    let egress = GuestFrame::new(
+        GuestChannel::Egress,
+        MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
+        [0x5a; HOST_NONCE_BYTES],
+        1,
+        payload.clone(),
+        FrameLimits::egress(),
+    )
+    .expect("large egress");
+    let bytes = egress.encode(FrameLimits::egress()).expect("encoded egress");
+    assert_eq!(GuestFrame::decode(&bytes, FrameLimits::egress()).expect("decoded egress"), egress);
+    assert_stream_refusal(GuestFrame::decode(&bytes, FrameLimits::default()));
+    assert_stream_refusal(GuestFrame::new(
+        GuestChannel::Control,
+        MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
+        [0x5a; HOST_NONCE_BYTES],
+        1,
+        payload,
+        FrameLimits::egress(),
+    ));
 }
 
 #[test]

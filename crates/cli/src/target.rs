@@ -602,8 +602,12 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBu
     })?;
     match &global.repo {
         Some(path) => {
-            let selected = path.canonicalize().map_err(|error| Error::Validation {
-                reason: format!("{REPOSITORY_UNREADABLE}: {error}"),
+            let selected = path.canonicalize().map_err(|error| {
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) {
+                    Error::RepositoryPathUnavailable { path: path.clone() }
+                } else {
+                    Error::Validation { reason: format!("{REPOSITORY_UNREADABLE}: {error}") }
+                }
             })?;
             let root = git_engine::discover_repository_root(&selected, false)?;
             Ok((root, selected, current))
@@ -630,8 +634,12 @@ impl Local {
         honor_repository_environment: bool,
         lease: Option<Arc<RepositoryLeaseHandoff>>,
     ) -> Result<Self, Failure> {
-        let canonical = std::fs::canonicalize(&repository).map_err(|error| Error::Validation {
-            reason: format!("{REPOSITORY_UNREADABLE}: {error}"),
+        let canonical = std::fs::canonicalize(&repository).map_err(|error| {
+            if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) {
+                Error::RepositoryPathUnavailable { path: repository.clone() }
+            } else {
+                Error::Validation { reason: format!("{REPOSITORY_UNREADABLE}: {error}") }
+            }
         })?;
         git_engine::configure_repository_selection(&canonical, honor_repository_environment)?;
         let identity = repository_identity_from_directory(&canonical)?;

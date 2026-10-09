@@ -12,7 +12,8 @@ use providers::review_capture::{
 };
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
-    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, reconcile_review_capture,
+    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReviewAnalysisCallbacks,
+    reconcile_review_capture,
 };
 use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
@@ -585,9 +586,11 @@ async fn publish(
                 &table_source,
                 saved_at,
                 &|| checkpoint(worker_cancellation.as_ref()),
-                &mut report,
-                &mut begin,
-                &mut publish,
+                ReviewAnalysisCallbacks {
+                    progress: &mut report,
+                    begin: &mut begin,
+                    publish: &mut publish,
+                },
             )?;
             checkpoint(worker_cancellation.as_ref())?;
             let generation =

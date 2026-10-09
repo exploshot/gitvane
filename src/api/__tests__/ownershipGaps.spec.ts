@@ -22,10 +22,21 @@ describe('repository ownership gaps IPC', () => {
     expect(result.directories).toHaveLength(1)
   })
 
-  it('returns typed unavailable when the IPC session fails or payload is invalid', async () => {
+  it('returns a retryable ownership read error when IPC rejects or its payload is invalid', async () => {
     vi.mocked(invoke).mockRejectedValueOnce(new Error('session lost'))
-    expect((await getOwnershipGaps('/repository', 0)).state).toBe('unavailable')
+    expect((await getOwnershipGaps('/repository', 0)).state).toBe('readError')
     vi.mocked(invoke).mockResolvedValueOnce({ state: 'available', files: [] })
-    expect((await getOwnershipGaps('/repository', 0)).state).toBe('unavailable')
+    expect((await getOwnershipGaps('/repository', 0)).state).toBe('readError')
+  })
+
+  it('preserves typed repository loss from the ownership IPC preflight', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({
+      state: 'repositoryUnavailable',
+      reason: 'ownership insights unavailable: repository is unavailable',
+    })
+    expect(await getOwnershipGaps('/repository', 0)).toEqual({
+      state: 'repositoryUnavailable',
+      reason: 'ownership insights unavailable: repository is unavailable',
+    })
   })
 })

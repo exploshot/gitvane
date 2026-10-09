@@ -2,27 +2,30 @@
 
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService, MicroVmBackendHandle,
-    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, SystemLeaseClock,
+    RunContext, RunHandle, RunTransition, RunnerLiveness, RunnerStopReport, SystemLeaseClock,
+    apply_run_transition,
 };
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
-    MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunKind, RunState, RunTerminal,
+    MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunKind, RunState, RunStepKind, RunTerminal,
 };
 use shared_types::microvm::{
-    EventBytes, GuestExit, MicroVmSessionId, SessionEvent, TeardownReport,
+    EGRESS_HTTPS_PORT, EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmSessionId,
+    SessionEvent, TeardownReport,
 };
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use store::{open_app_sql_store, sql_database_path};
+use store::{AgentEgressDenialRecordInput, open_app_sql_store, sql_database_path};
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{
-    DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunServices, validate_runner_output,
+    DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunServices, record_egress_denial,
+    validate_egress_denial_host, validate_runner_output, validate_runner_output_with_limit,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
@@ -59,6 +62,18 @@ const FIRST_RUN_BYTE: u8 = 1;
 const SECOND_RUN_BYTE: u8 = 2;
 const EXIT_CODE: i32 = 0;
 const INITIAL_ATTEMPT: u64 = 1;
+const RUN_DETAIL_PAGE_LIMIT: u32 = 10;
+const INITIAL_EVENT_CURSOR: u64 = 0;
+
+#[test]
+fn egress_denial_host_validation_rejects_request_secrets() {
+    let host = EgressHost::try_from("api.example.test".to_owned()).expect("host");
+    assert!(validate_egress_denial_host(&host).is_ok());
+    let credential_host = EgressHost::try_from("user@api.example.test".to_owned()).expect("host");
+    assert!(validate_egress_denial_host(&credential_host).is_err());
+    let invalid_host = EgressHost::try_from("<invalid>".to_owned()).expect("invalid host marker");
+    assert!(validate_egress_denial_host(&invalid_host).is_ok());
+}
 
 struct RecordingRunner {
     direct: DirectProcessRunner,
@@ -399,6 +414,145 @@ async fn validated_run_output_is_a_durable_verified_artifact() {
             .await
             .expect("verified artifact");
         assert_eq!(chunk.bytes, COMPLETE_OUTPUT.as_bytes());
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn egress_denial_frame_is_visible_in_live_and_replayed_run_history() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = fixture_with_argument(LONG_RUNNING_ARGUMENT).await;
+        let request = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        let running = fixture.services.submit(request.clone()).await.expect("running run");
+        assert_eq!(running.state, RunState::Running);
+        let path = fixture.path.to_str().expect("repository path").to_owned();
+        let initial = fixture
+            .services
+            .events_since(path.clone(), INITIAL_EVENT_CURSOR)
+            .await
+            .expect("initial events");
+        assert!(!initial.is_empty());
+        let before = initial.last().expect("last initial event").sequence;
+        let host = EgressHost::try_from("api.example.test".to_owned()).expect("host");
+        let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+        sender
+            .send(SessionEvent::EgressDenied {
+                sequence: FIRST_SEQUENCE,
+                host,
+                reason: EgressDenyReason::HostNotAllowed,
+            })
+            .await
+            .expect("denial frame");
+        sender
+            .send(SessionEvent::Exited {
+                sequence: SECOND_SEQUENCE,
+                outcome: GuestExit::Code { code: EXIT_CODE },
+            })
+            .await
+            .expect("terminal frame");
+        let mut stream = handle.take_output().await.expect("stream");
+        let (output, _, _, _) = validate_runner_output_with_limit(
+            request.run_id,
+            &mut stream,
+            false,
+            false,
+            Some(Arc::clone(&fixture.store)),
+        )
+        .await
+        .expect("ingest denial frame");
+        assert!(matches!(
+            output,
+            Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
+        ));
+        let replay = fixture.services.replay_events_since(path, before).await.expect("replay");
+        assert_eq!(replay.events.len(), 1);
+        assert_eq!(replay.events[0].state, RunState::Running);
+        assert_eq!(replay.events[0].revision, running.revision + 1);
+        let detail = fixture
+            .store
+            .get_agent_run_detail(request.run_id, None, None, RUN_DETAIL_PAGE_LIMIT)
+            .await
+            .expect("detail");
+        assert!(!detail.steps.is_empty());
+        let denial_steps: Vec<_> =
+            detail.steps.iter().filter(|step| step.kind == RunStepKind::EgressDenied).collect();
+        assert_eq!(denial_steps.len(), 1);
+        assert!(!detail.egress_denials.is_empty());
+        assert_eq!(detail.egress_denials.len(), 1);
+        assert_eq!(detail.egress_denials[0].host, "api.example.test");
+        assert_eq!(detail.egress_denials[0].port, Some(EGRESS_HTTPS_PORT));
+        assert_eq!(detail.egress_denials[0].reason, EgressDenyReason::HostNotAllowed);
+        assert_eq!(detail.egress_denials[0].count, 1);
+        fixture.services.cancel(request.run_id, detail.run.revision).await.expect("cancel");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn cancelled_run_does_not_record_an_orphaned_egress_denial() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = fixture_with_argument(LONG_RUNNING_ARGUMENT).await;
+        let request = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        let running = fixture.services.submit(request.clone()).await.expect("running run");
+        assert_eq!(running.state, RunState::Running);
+        let record = fixture.store.get_agent_run(request.run_id).await.expect("running record");
+        let (stale_next, stale_step) =
+            apply_run_transition(&record, &RunTransition::EgressDenied, record.run.updated_at_ms)
+                .expect("denial transition");
+        let path = fixture.path.to_str().expect("repository path").to_owned();
+        let cancelled =
+            fixture.services.cancel(request.run_id, running.revision).await.expect("cancel");
+        assert_eq!(cancelled.state, RunState::Cancelled);
+        fixture.services.read_validated_output(request.run_id).await.expect("cancelled output");
+        let before = fixture
+            .services
+            .replay_events_since(path.clone(), INITIAL_EVENT_CURSOR)
+            .await
+            .expect("events");
+        assert!(!before.events.is_empty());
+        let host = EgressHost::try_from("api.example.test".to_owned()).expect("host");
+        assert!(matches!(
+            fixture
+                .store
+                .record_agent_egress_denial(
+                    request.run_id,
+                    record.run.revision,
+                    stale_next,
+                    stale_step,
+                    AgentEgressDenialRecordInput {
+                        host: host.as_str().to_owned(),
+                        port: Some(EGRESS_HTTPS_PORT),
+                        reason: EgressDenyReason::HostNotAllowed,
+                        seen_at_ms: record.run.updated_at_ms,
+                    },
+                )
+                .await,
+            Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
+        ));
+        record_egress_denial(
+            Arc::clone(&fixture.store),
+            request.run_id,
+            &host,
+            EgressDenyReason::HostNotAllowed,
+        )
+        .await
+        .expect("late denial");
+        let after = fixture
+            .services
+            .replay_events_since(path, INITIAL_EVENT_CURSOR)
+            .await
+            .expect("replayed events");
+        assert_eq!(after.events.len(), before.events.len());
+        let detail = fixture
+            .store
+            .get_agent_run_detail(request.run_id, None, None, RUN_DETAIL_PAGE_LIMIT)
+            .await
+            .expect("detail");
+        assert!(!detail.steps.is_empty());
+        assert!(detail.egress_denials.is_empty());
+        assert_eq!(detail.egress_denial_overflow, 0);
     })
     .await
     .expect("test operation deadline");
@@ -861,6 +1015,10 @@ struct FakeBackend {
 }
 
 impl MicroVmBackendHandle for FakeBackend {
+    fn probe_liveness(&self) -> AgentRunFuture<bool> {
+        Box::pin(async { Ok(true) })
+    }
+
     fn session_id(&self) -> MicroVmSessionId {
         MicroVmSessionId::try_from(self.run_id.to_hex()).expect("session id")
     }
@@ -884,6 +1042,7 @@ impl MicroVmBackendHandle for FakeBackend {
         Box::pin(async move {
             Ok(TeardownReport {
                 session_id,
+                scratch_used_bytes: None,
                 guest_stopped: true,
                 sidecars_reaped: true,
                 mounts_released: true,

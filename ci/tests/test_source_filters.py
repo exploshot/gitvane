@@ -1,4 +1,5 @@
 import ast
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,7 @@ HOOKS_DIRECTORY = ROOT / '.claude/hooks'
 HOOK_MODULE_IMPORT = re.compile(r'^\s*from (\w+) import', re.M)
 REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
                   '.claude/hooks/session-start.sh'}
-PUBLIC_SOURCE_FUNCTIONS = 62
+PUBLIC_SOURCE_FUNCTIONS = 63
 
 
 class SourceFilters(unittest.TestCase):
@@ -63,7 +64,50 @@ class SourceFilters(unittest.TestCase):
         self.assertNotIn('.claude/hooks/git/pre-push', includes)
         self.assertIn('tools/e2e/**', includes)
         self.assertIn('nix/guest-inbox.h', includes)
+        self.assertIn('nix/guest-profile-control.h', includes)
         self.assertIn('nix/guest-mcp-relay.c', includes)
+
+    def test_guest_c_dependencies_are_in_every_build_source_filter(self):
+        sources = sorted((ROOT / 'nix').glob('*.c'))
+        self.assertGreater(len(sources), 0)
+        dependencies = {source.relative_to(ROOT).as_posix() for source in sources}
+        for source in sources:
+            local_headers = re.findall(
+                r'(?m)^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', source.read_text())
+            for header in local_headers:
+                dependency = source.parent / header
+                self.assertTrue(dependency.is_file(), dependency)
+                dependencies.add(dependency.relative_to(ROOT).as_posix())
+
+        image = (ROOT / 'nix/agent-guest-image.nix').read_text()
+        forced_headers = {
+            f'nix/{header}'
+            for line in image.splitlines()
+            if re.search(r'\$\{\./[^}]+\.c\}', line)
+            for header in re.findall(r'-include\s+\$\{\./([^}]+\.h)\}', line)
+        }
+        self.assertGreater(len(forced_headers), 0)
+        dependencies.update(forced_headers)
+        self.assertGreater(len(dependencies), 0)
+
+        filters = {
+            'RUST_SOURCE': self.ci_array('RUST_SOURCE'),
+            'CI_TEST_SOURCE': self.ci_array('CI_TEST_SOURCE'),
+            'GUEST_SOURCE': self.read_array(
+                (ROOT / 'ci/src/guest_image.ts').read_text(),
+                r'const GUEST_SOURCE = (\[[^\]]*\])'),
+            'SIDECAR_SOURCE': self.read_array(
+                (ROOT / 'ci/src/sidecar_bundle.ts').read_text(),
+                r'const SIDECAR_SOURCE = (\[[^\]]*\])'),
+        }
+        self.assertGreater(len(filters), 0)
+        for name, includes in filters.items():
+            with self.subTest(filter=name):
+                missing = {
+                    dependency for dependency in dependencies
+                    if not any(fnmatch.fnmatchcase(dependency, pattern) for pattern in includes)
+                }
+                self.assertEqual(missing, set())
 
     def test_claude_worktree_directory_and_descendants_are_excluded(self):
         ignores = self.ci_array('SOURCE_IGNORE')

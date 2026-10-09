@@ -11,29 +11,58 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::{
     Url,
-    header::{AUTHORIZATION, HeaderName, HeaderValue, LOCATION},
+    header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION},
     redirect::Policy,
 };
+use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
-use shared_types::microvm::{MAX_EGRESS_HOST_BYTES, MAX_SESSION_EVENT_BYTES};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId as ModelAccountId, AccountRegistry, AccountToolKind,
+};
+use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
 use shared_types::provider::{ProviderProfile, ProviderTokenKind};
+use tokio::sync::mpsc;
 
 use crate::contract::auth::{
     ApiCredentialStore, AuthScheme, BoundCredential, GITLAB_PRIVATE_TOKEN_HEADER,
     OsApiCredentialStore,
 };
 use crate::contract::identity::{AccountId, AccountScope, ProviderInstance};
+use crate::model_lanes::{ModelKeychain, OsModelKeychain};
 use crate::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use crate::transport::origin::InstanceOrigin;
 
 const NONCE_BYTES: usize = 32;
 pub const MAX_EGRESS_EVENTS: usize = 256;
-const HTTPS_PORT: u16 = 443;
+const HTTPS_PORT: u16 = shared_types::microvm::EGRESS_HTTPS_PORT;
 const MAX_REDIRECTS: usize = 5;
-const RESPONSE_STATUS_BYTES: usize = 2;
-const MAX_RESPONSE_BYTES: usize = MAX_SESSION_EVENT_BYTES - RESPONSE_STATUS_BYTES;
-const MAX_REQUEST_BODY_BYTES: usize = 16 * 1024;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+pub const MAX_EGRESS_BODY_BYTES: usize = 512 * 1024;
+const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_REQUEST_BODY_BYTES: usize = MAX_EGRESS_BODY_BYTES;
+const MODEL_OPENAI_HOST: &str = "api.openai.com";
+const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
+const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
+const MODEL_CHATGPT_PATH: &str = "/backend-api/codex/";
+const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
+const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
+const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
+const ACCEPT_HEADER: &str = "accept";
+const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
+const MAX_GUEST_HEADERS: usize = 8;
+const MAX_GUEST_HEADER_VALUE_BYTES: usize = 4096;
+const ANTHROPIC_VERSION: &str = "2023-06-01";
+const JSON_CONTENT_TYPE: &str = "application/json";
+const BEARER_PREFIX: &[u8] = b"Bearer ";
+const PACKAGE_HOSTS: &[&str] = &[
+    "index.crates.io",
+    "static.crates.io",
+    "registry.npmjs.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+];
+const STREAM_CHANNEL_CAPACITY: usize = 1;
+const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+const EVENT_STREAM_CONTENT_TYPE: &str = "text/event-stream";
 const REDIRECT_STATUSES: &[u16] = &[301, 302, 303, 307, 308];
 const INVALID_EVENT_HOST: &str = "<invalid>";
 const MAX_DNS_LABEL_BYTES: usize = 63;
@@ -54,6 +83,33 @@ const NON_GLOBAL_V4_NETWORKS: &[(Ipv4Addr, u8)] = &[
     (Ipv4Addr::new(203, 0, 113, 0), 24),
     (Ipv4Addr::new(240, 0, 0, 0), 4),
 ];
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EgressTimeoutContract {
+    pub first_reply_seconds: u64,
+    pub inter_chunk_seconds: u64,
+    pub total_seconds: u64,
+    pub allowed_chunk_count: u64,
+}
+
+pub fn egress_timeout_contract() -> Result<EgressTimeoutContract> {
+    let contract: EgressTimeoutContract =
+        serde_json::from_str(include_str!("../../../nix/egress-timeouts.json"))
+            .map_err(|_| refused())?;
+    let body_chunk_count = contract.allowed_chunk_count.checked_sub(1).ok_or_else(refused)?;
+    let body_budget =
+        contract.inter_chunk_seconds.checked_mul(body_chunk_count).ok_or_else(refused)?;
+    let first_reply_budget =
+        contract.inter_chunk_seconds.checked_add(contract.total_seconds).ok_or_else(refused)?;
+    if contract.inter_chunk_seconds == 0
+        || contract.total_seconds != body_budget
+        || contract.first_reply_seconds <= first_reply_budget
+    {
+        return Err(refused());
+    }
+    Ok(contract)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EgressMethod {
@@ -157,17 +213,23 @@ pub struct EgressRequest {
     pub url: String,
     pub method: EgressMethod,
     pub account_id: String,
+    pub headers: Vec<(String, String)>,
 }
 
 pub struct EgressResponse {
     pub status: u16,
-    pub body: Vec<u8>,
+    pub body: EgressBody,
 }
 
 pub struct HttpResponse {
     pub status: u16,
     pub location: Option<String>,
-    pub body: Vec<u8>,
+    pub body: EgressBody,
+}
+
+pub enum EgressBody {
+    Complete(Vec<u8>),
+    Streaming(mpsc::Receiver<Result<Option<Vec<u8>>>>),
 }
 
 pub type HttpFuture<'a> = Pin<Box<dyn Future<Output = Result<HttpResponse>> + Send + 'a>>;
@@ -193,11 +255,13 @@ impl HttpTransport for PinnedHttpsTransport {
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {
         Box::pin(async move {
+            let timeouts = egress_timeout_contract()?;
+            let inter_chunk_timeout = Duration::from_secs(timeouts.inter_chunk_seconds);
             let client = reqwest::Client::builder()
                 .https_only(true)
                 .no_proxy()
                 .redirect(Policy::none())
-                .timeout(REQUEST_TIMEOUT)
+                .connect_timeout(inter_chunk_timeout)
                 .resolve(destination.tls_host(), destination.address())
                 .build()
                 .map_err(|_| refused())?;
@@ -205,35 +269,126 @@ impl HttpTransport for PinnedHttpsTransport {
                 EgressMethod::Get => client.get(&request.url),
                 EgressMethod::Post => client.post(&request.url).body(body.to_vec()),
             };
+            if request.method == EgressMethod::Post {
+                builder = builder.header(CONTENT_TYPE, JSON_CONTENT_TYPE);
+            }
+            let has_authorization = authorization.is_some();
             if let Some((name, value)) = authorization {
                 if name != AUTHORIZATION
                     && name != HeaderName::from_static(GITLAB_PRIVATE_TOKEN_HEADER)
+                    && name != HeaderName::from_static(ANTHROPIC_KEY_HEADER)
                 {
                     return Err(refused());
                 }
+                if name == HeaderName::from_static(ANTHROPIC_KEY_HEADER) {
+                    builder = builder.header(ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION);
+                }
                 builder = builder.header(name, value);
             }
-            let mut response = builder.send().await.map_err(|_| refused())?;
-            let status = response.status().as_u16();
-            let location = response
-                .headers()
-                .get(LOCATION)
-                .map(|value| value.to_str().map(str::to_owned).map_err(|_| refused()))
-                .transpose()?;
-            if REDIRECT_STATUSES.contains(&status) && location.is_some() {
-                return Ok(HttpResponse { status, location, body: Vec::new() });
-            }
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(|_| refused())? {
-                let length = bytes.len().checked_add(chunk.len()).ok_or_else(refused)?;
-                if length > MAX_RESPONSE_BYTES {
-                    return Err(refused());
+            for (name, value) in &request.headers {
+                let name = HeaderName::try_from(name.as_str()).map_err(|_| refused())?;
+                if has_authorization
+                    && (name == AUTHORIZATION || name.as_str() == ANTHROPIC_KEY_HEADER)
+                {
+                    continue;
                 }
-                bytes.extend_from_slice(&chunk);
+                let value = HeaderValue::try_from(value.as_str()).map_err(|_| refused())?;
+                builder = builder.header(name, value);
             }
-            Ok(HttpResponse { status, location, body: bytes })
+            let response = tokio::time::timeout(inter_chunk_timeout, builder.send())
+                .await
+                .map_err(|_| refused())?
+                .map_err(|_| refused())?;
+            receive_upstream_response_with_contract(response, timeouts).await
         })
     }
+}
+
+pub async fn receive_upstream_response(response: reqwest::Response) -> Result<HttpResponse> {
+    receive_upstream_response_with_contract(response, egress_timeout_contract()?).await
+}
+
+async fn receive_upstream_response_with_contract(
+    mut response: reqwest::Response,
+    timeouts: EgressTimeoutContract,
+) -> Result<HttpResponse> {
+    let status = response.status().as_u16();
+    let location = response
+        .headers()
+        .get(LOCATION)
+        .map(|value| value.to_str().map(str::to_owned).map_err(|_| refused()))
+        .transpose()?;
+    if REDIRECT_STATUSES.contains(&status) && location.is_some() {
+        return Ok(HttpResponse { status, location, body: EgressBody::Complete(Vec::new()) });
+    }
+    let streaming = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .map(|value| {
+            value
+                .to_str()
+                .map(|text| {
+                    text.split(';').next().is_some_and(|kind| {
+                        kind.trim().eq_ignore_ascii_case(EVENT_STREAM_CONTENT_TYPE)
+                    })
+                })
+                .map_err(|_| refused())
+        })
+        .transpose()?
+        == Some(true);
+    if streaming {
+        let (sender, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+        let inter_chunk_timeout = Duration::from_secs(timeouts.inter_chunk_seconds);
+        tokio::spawn(async move {
+            let mut total = 0_usize;
+            loop {
+                let chunk = tokio::time::timeout(inter_chunk_timeout, response.chunk()).await;
+                let chunk = match chunk {
+                    Ok(Ok(Some(chunk))) => chunk,
+                    Ok(Ok(None)) => break,
+                    Ok(Err(_)) | Err(_) => {
+                        let _ = sender.send(Err(refused())).await;
+                        return;
+                    }
+                };
+                total = match total.checked_add(chunk.len()) {
+                    Some(length) if length <= MAX_RESPONSE_BYTES => length,
+                    _ => {
+                        let _ = sender.send(Err(refused())).await;
+                        return;
+                    }
+                };
+                for part in chunk.chunks(STREAM_CHUNK_BYTES) {
+                    if sender.send(Ok(Some(part.to_vec()))).await.is_err() {
+                        return;
+                    }
+                }
+            }
+            let _ = sender.send(Ok(None)).await;
+        });
+        return Ok(HttpResponse { status, location, body: EgressBody::Streaming(receiver) });
+    }
+    let bytes = tokio::time::timeout(Duration::from_secs(timeouts.total_seconds), async {
+        let mut bytes = Vec::new();
+        while let Some(chunk) = tokio::time::timeout(
+            Duration::from_secs(timeouts.inter_chunk_seconds),
+            response.chunk(),
+        )
+        .await
+        .map_err(|_| refused())?
+        .map_err(|_| refused())?
+        {
+            let length = bytes.len().checked_add(chunk.len()).ok_or_else(refused)?;
+            if length > MAX_RESPONSE_BYTES {
+                return Err(refused());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    })
+    .await
+    .map_err(|_| refused())??;
+    Ok(HttpResponse { status, location, body: EgressBody::Complete(bytes) })
 }
 
 pub struct EgressExchange {
@@ -269,8 +424,16 @@ struct ProfileCredential {
     token_kind: ProviderTokenKind,
 }
 
+struct ModelCredential {
+    host: &'static str,
+    account_id: String,
+    handle: Option<String>,
+}
+
 pub struct ProfileCredentials {
     entries: Vec<ProfileCredential>,
+    model_entries: Vec<ModelCredential>,
+    model_keychain: Arc<dyn ModelKeychain>,
 }
 
 impl ProfileCredentials {
@@ -310,7 +473,68 @@ impl ProfileCredentials {
                 token_kind: profile.token_kind,
             });
         }
-        Ok((EgressPolicy::new(hosts), Self { entries }))
+        Ok((
+            EgressPolicy::new(hosts),
+            Self { entries, model_entries: Vec::new(), model_keychain: Arc::new(OsModelKeychain) },
+        ))
+    }
+
+    pub fn from_configuration(
+        profiles: &[ProviderProfile],
+        registry: &AccountRegistry,
+        selected_account: Option<&ModelAccountId>,
+    ) -> Result<(EgressPolicy, Self)> {
+        Self::from_configuration_with_keychain(
+            profiles,
+            registry,
+            selected_account,
+            Arc::new(OsModelKeychain),
+        )
+    }
+
+    pub fn from_configuration_with_keychain(
+        profiles: &[ProviderProfile],
+        registry: &AccountRegistry,
+        selected_account: Option<&ModelAccountId>,
+        model_keychain: Arc<dyn ModelKeychain>,
+    ) -> Result<(EgressPolicy, Self)> {
+        let (mut policy, mut credentials) = Self::from_profiles(profiles)?;
+        credentials.model_keychain = model_keychain;
+        for host in PACKAGE_HOSTS {
+            if !policy.hosts.iter().any(|allowed| allowed.host() == *host) {
+                policy.hosts.push(AllowedHost::new(host, vec![EgressMethod::Get])?);
+            }
+        }
+        if let Some(selected_account) = selected_account {
+            let account = registry
+                .accounts()
+                .iter()
+                .find(|account| &account.id == selected_account && account.enabled)
+                .ok_or_else(refused)?;
+            let host = match account.tool {
+                AccountToolKind::ClaudeCode => MODEL_ANTHROPIC_HOST,
+                AccountToolKind::Codex => match &account.credential {
+                    AccountCredentialReference::SubscriptionProfile => MODEL_CHATGPT_HOST,
+                    _ => MODEL_OPENAI_HOST,
+                },
+            };
+            let handle = match &account.credential {
+                AccountCredentialReference::ApiKey { handle } => Some(handle.clone()),
+                AccountCredentialReference::SubscriptionProfile => None,
+                AccountCredentialReference::Endpoint { .. } => return Err(refused()),
+            };
+            if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
+                policy
+                    .hosts
+                    .push(AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])?);
+            }
+            credentials.model_entries.push(ModelCredential {
+                host,
+                account_id: account.id.as_str().to_owned(),
+                handle,
+            });
+        }
+        Ok((policy, credentials))
     }
 }
 
@@ -321,6 +545,27 @@ impl CredentialAttachment for ProfileCredentials {
         account_id: &str,
         url: &Url,
     ) -> Result<Option<(HeaderName, HeaderValue)>> {
+        if PACKAGE_HOSTS.contains(&host) {
+            return Ok(None);
+        }
+        if let Some(entry) = self
+            .model_entries
+            .iter()
+            .find(|entry| entry.host == host && entry.account_id == account_id)
+        {
+            return match &entry.handle {
+                Some(handle) => {
+                    let secret = self.model_keychain.read(handle).map_err(|_| refused())?;
+                    let (name, prefix) = if host == MODEL_ANTHROPIC_HOST {
+                        (HeaderName::from_static(ANTHROPIC_KEY_HEADER), &b""[..])
+                    } else {
+                        (AUTHORIZATION, BEARER_PREFIX)
+                    };
+                    Ok(Some((name, secret.header(prefix).map_err(|_| refused())?)))
+                }
+                None => Ok(None),
+            };
+        }
         let entry = self
             .entries
             .iter()
@@ -431,6 +676,35 @@ impl EgressService {
         credentials: &(impl CredentialAttachment + ?Sized),
     ) -> Result<EgressResponse> {
         let session = &proxy.session.clone();
+        let header_host =
+            Url::parse(&request.url).ok().and_then(|url| url.host_str().map(str::to_owned));
+        if request.headers.len() > MAX_GUEST_HEADERS
+            || request.headers.iter().any(|(name, value)| {
+                !matches!(
+                    name.as_str(),
+                    "authorization"
+                        | ANTHROPIC_KEY_HEADER
+                        | ANTHROPIC_VERSION_HEADER
+                        | ANTHROPIC_BETA_HEADER
+                        | ACCEPT_HEADER
+                        | CHATGPT_ACCOUNT_HEADER
+                ) || (name == CHATGPT_ACCOUNT_HEADER
+                    && header_host.as_deref() != Some(MODEL_CHATGPT_HOST))
+                    || value.len() > MAX_GUEST_HEADER_VALUE_BYTES
+                    || HeaderValue::try_from(value.as_str()).is_err()
+            })
+            || (!request.headers.is_empty()
+                && !matches!(
+                    header_host.as_deref(),
+                    Some(MODEL_OPENAI_HOST | MODEL_ANTHROPIC_HOST | MODEL_CHATGPT_HOST)
+                ))
+        {
+            proxy.record(
+                &event_host(&request.url),
+                EgressDecision::Refused(EgressRefusal::InvalidRequest),
+            );
+            return Err(refused());
+        }
         if body.len() > MAX_REQUEST_BODY_BYTES
             || (request.method == EgressMethod::Get && !body.is_empty())
         {
@@ -469,7 +743,10 @@ impl EgressService {
             if REDIRECT_STATUSES.contains(&reply.status)
                 && let Some(location) = reply.location
             {
-                if hop == MAX_REDIRECTS || request.method != EgressMethod::Get {
+                if hop == MAX_REDIRECTS
+                    || request.method != EgressMethod::Get
+                    || !request.headers.is_empty()
+                {
                     proxy.record(
                         pinned.tls_host(),
                         EgressDecision::Refused(EgressRefusal::RedirectNotAllowed),
@@ -629,6 +906,9 @@ impl EgressProxy {
             Some(host) if valid_host(host) && host.parse::<IpAddr>().is_err() => host,
             _ => return Err(EgressRefusal::InvalidRequest),
         };
+        if host == MODEL_CHATGPT_HOST && !url.path().starts_with(MODEL_CHATGPT_PATH) {
+            return Err(EgressRefusal::HostNotAllowed);
+        }
         let authority = request
             .url
             .strip_prefix("https://")

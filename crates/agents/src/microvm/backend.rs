@@ -162,8 +162,6 @@ pub struct DevicePlan {
     kernel_sha256: [u8; SHA256_BYTES],
     #[cfg(target_os = "macos")]
     base_disk_sha256: [u8; SHA256_BYTES],
-    #[cfg(target_os = "macos")]
-    scratch_bytes: u64,
 }
 
 impl DevicePlan {
@@ -244,8 +242,6 @@ impl DevicePlan {
             kernel_sha256: spec.kernel_sha256,
             #[cfg(target_os = "macos")]
             base_disk_sha256: spec.base_disk_sha256,
-            #[cfg(target_os = "macos")]
-            scratch_bytes: spec.scratch_bytes,
         })
     }
 
@@ -270,10 +266,6 @@ impl DevicePlan {
     #[cfg(target_os = "macos")]
     pub(crate) fn artifact_digests(&self) -> ([u8; SHA256_BYTES], [u8; SHA256_BYTES]) {
         (self.kernel_sha256, self.base_disk_sha256)
-    }
-    #[cfg(target_os = "macos")]
-    pub(crate) fn scratch_bytes(&self) -> u64 {
-        self.scratch_bytes
     }
 }
 
@@ -396,6 +388,7 @@ pub type GuestExitFuture<'a> = Pin<Box<dyn Future<Output = Result<GuestExit>> + 
 pub trait BackendDriver: Send + Sync {
     fn stop(&self, grace: Duration) -> Result<GuestExit>;
     fn wait(&self) -> GuestExitFuture<'_>;
+    fn probe_liveness(&self) -> Result<bool>;
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>>;
     fn share_binding(&self) -> ShareBinding {
         ShareBinding::GuestAttestation
@@ -428,6 +421,9 @@ impl BackendHandle {
     pub async fn wait(&self) -> Result<GuestExit> {
         self.inner.wait().await
     }
+    pub fn probe_liveness(&self) -> Result<bool> {
+        self.inner.probe_liveness()
+    }
     pub fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
         if port != RELAY_PORT && port != EGRESS_PORT && port != PREVIEW_PORT {
             return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
@@ -454,6 +450,20 @@ impl BackendHandle {
 #[cfg(target_os = "macos")]
 pub fn start_macos(plan: &DevicePlan) -> Result<BackendHandle> {
     super::macos::VzActor::start(plan)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn stage_macos_artifacts_for_test(
+    plan: &DevicePlan,
+) -> Result<(tempfile::TempDir, super::overlay::StagedScratch, Vec<Device>)> {
+    super::macos::stage_artifacts(plan)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn release_macos_staged_scratch_for_test(
+    directory: &super::overlay::StagedScratch,
+) -> Result<()> {
+    directory.release()
 }
 
 #[cfg(target_os = "linux")]

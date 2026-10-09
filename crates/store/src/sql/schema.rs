@@ -272,6 +272,25 @@ diesel::table! {
 }
 
 diesel::table! {
+    agent_egress_denials (run_id, host, port, reason) {
+        run_id -> Text,
+        host -> Text,
+        port -> Integer,
+        reason -> Text,
+        count -> BigInt,
+        first_seen_at_ms -> BigInt,
+        last_seen_at_ms -> BigInt,
+    }
+}
+
+diesel::table! {
+    agent_egress_denial_overflow (run_id) {
+        run_id -> Text,
+        count -> BigInt,
+    }
+}
+
+diesel::table! {
     agent_run_unread_output (run_id) {
         run_id -> Text,
         state -> Text,
@@ -1140,6 +1159,8 @@ diesel::joinable!(worktree -> repository (repository_id));
 diesel::joinable!(agent_run_steps -> agent_runs (run_id));
 diesel::joinable!(agent_run_process_identity -> agent_runs (run_id));
 diesel::joinable!(agent_artifacts -> agent_runs (run_id));
+diesel::joinable!(agent_egress_denials -> agent_runs (run_id));
+diesel::joinable!(agent_egress_denial_overflow -> agent_runs (run_id));
 diesel::joinable!(agent_run_provenance -> agent_runs (run_id));
 diesel::joinable!(agent_tool_calls -> agent_runs (run_id));
 diesel::joinable!(agent_run_unread_output -> agent_runs (run_id));
@@ -1170,6 +1191,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     pool_history_retention_settings,
     agent_run_steps,
     agent_artifacts,
+    agent_egress_denials,
+    agent_egress_denial_overflow,
     agent_run_provenance,
     agent_tool_calls,
     mcp_server_activations,

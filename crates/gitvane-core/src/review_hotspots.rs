@@ -1,10 +1,9 @@
 use review_analysis::{
-    ReviewAnalysisPhaseDurations, ReviewHotspotInput, analyze_pull_request_with_rules_and_hotspots,
+    ReviewAnalysisCallbacks, ReviewAnalysisPhaseDurations, ReviewHotspotInput,
+    analyze_pull_request_with_rules_and_hotspots,
 };
 use shared_errors::{Error, Result, ReviewOrderRuleSource, ReviewRepositoryRejection};
-use shared_types::{
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewOrderRuleTable,
-};
+use shared_types::{ReviewAnalysis, ReviewAnalysisInventory, ReviewOrderRuleTable};
 use workspace_runtime::file_hotspots::{FileHotspots, from_indexed_commits};
 
 const REVIEW_HOTSPOT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
@@ -28,9 +27,7 @@ pub fn analyze_with_repository_hotspots(
     table_source: &ReviewOrderRuleSource,
     analyzed_at: i64,
     checkpoint: &dyn Fn() -> Result<()>,
-    progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
-    begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
-    publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
+    callbacks: ReviewAnalysisCallbacks<'_>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
     let since = analyzed_at.checked_sub(REVIEW_HOTSPOT_WINDOW_SECONDS).ok_or_else(|| {
         shared_errors::Error::Validation { reason: REVIEW_HOTSPOT_TIME_OUT_OF_RANGE.to_owned() }
@@ -47,9 +44,7 @@ pub fn analyze_with_repository_hotspots(
                 rule_table,
                 table_source,
                 &availability,
-                progress,
-                begin,
-                publish,
+                callbacks,
             );
         }
     };
@@ -81,8 +76,6 @@ pub fn analyze_with_repository_hotspots(
         rule_table,
         table_source,
         &availability,
-        progress,
-        begin,
-        publish,
+        callbacks,
     )
 }

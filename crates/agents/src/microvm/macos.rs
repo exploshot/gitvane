@@ -30,6 +30,7 @@ use super::backend::{
     BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, EGRESS_PORT, GuestExitFuture,
     RELAY_PORT, SHA256_BYTES, ShareBinding, VmStream, verify_digest,
 };
+use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 
 const QUEUE_LABEL: &str = "com.gitvane.microvm";
 const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda ro";
@@ -41,7 +42,6 @@ const VSOCK_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const CONSOLE_READER_NAME: &str = "gitvane-vm-console";
 const KERNEL_NAME: &str = "kernel";
 const BASE_DISK_NAME: &str = "base-disk";
-const SCRATCH_DISK_NAME: &str = "scratch-disk";
 
 pub struct VzActor {
     queue: DispatchRetained<DispatchQueue>,
@@ -50,12 +50,13 @@ pub struct VzActor {
     console_output: UnixStream,
     console_tail: Arc<ConsoleTail>,
     staged_artifacts: Option<TempDir>,
+    staged_scratch: Option<StagedScratch>,
 }
 
 impl VzActor {
     pub fn start(plan: &DevicePlan) -> Result<BackendHandle> {
         let queue = DispatchQueue::new(QUEUE_LABEL, None);
-        let (staged_artifacts, devices) = stage_artifacts(plan)?;
+        let (staged_artifacts, staged_scratch, devices) = stage_artifacts(plan)?;
         let vcpus = plan.vcpus();
         let memory_bytes = plan.memory_bytes();
         let session_id = plan.session_id().clone();
@@ -93,13 +94,14 @@ impl VzActor {
             build_rx.recv().map_err(|_| failure(MicroVmStage::Boot, &session_id))??;
         let console_tail = Arc::new(ConsoleTail::new(session_id.clone()));
         let reader_tail = Arc::clone(&console_tail);
-        let actor = Self {
+        let mut actor = Self {
             queue,
             machine: pointer,
             session_id: session_id.clone(),
             console_output,
             console_tail,
             staged_artifacts: Some(staged_artifacts),
+            staged_scratch: Some(staged_scratch),
         };
         let _ = std::thread::Builder::new()
             .name(CONSOLE_READER_NAME.to_owned())
@@ -126,6 +128,12 @@ impl VzActor {
             }
             return Err(failure(MicroVmStage::Boot, &session_id));
         }
+        let staged = actor
+            .staged_scratch
+            .as_ref()
+            .ok_or_else(|| failure(MicroVmStage::Mount, &session_id))?;
+        staged.release()?;
+        actor.staged_scratch = None;
         Ok(BackendHandle::from_driver(Box::new(actor)))
     }
 
@@ -209,6 +217,10 @@ impl BackendDriver for VzActor {
         })
     }
 
+    fn probe_liveness(&self) -> Result<bool> {
+        Ok(matches!(self.state()?, VZVirtualMachineState::Running | VZVirtualMachineState::Paused))
+    }
+
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
         if port != RELAY_PORT && port != EGRESS_PORT && port != super::backend::PREVIEW_PORT {
             return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
@@ -286,6 +298,9 @@ impl Drop for VzActor {
             if let Some(artifacts) = self.staged_artifacts.take() {
                 std::mem::forget(artifacts);
             }
+            if let Some(scratch) = self.staged_scratch.take() {
+                std::mem::forget(scratch);
+            }
             return;
         }
         self.queue.exec_sync(move || {
@@ -294,7 +309,7 @@ impl Drop for VzActor {
     }
 }
 
-fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, Vec<Device>)> {
+pub(crate) fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, StagedScratch, Vec<Device>)> {
     let stage = MicroVmStage::Artifact;
     let session_id = plan.session_id();
     let directory = tempfile::tempdir().map_err(|_| failure(stage, session_id))?;
@@ -302,10 +317,18 @@ fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, Vec<Device>)> {
     let (kernel_digest, base_digest) = plan.artifact_digests();
     let kernel_path = directory.path().join(KERNEL_NAME);
     let base_path = directory.path().join(BASE_DISK_NAME);
-    let scratch_path = directory.path().join(SCRATCH_DISK_NAME);
-    stage_file(kernel, &kernel_path, Some(kernel_digest), None, session_id)?;
-    stage_file(base, &base_path, Some(base_digest), None, session_id)?;
-    stage_file(scratch, &scratch_path, None, Some(plan.scratch_bytes()), session_id)?;
+    stage_file(kernel, &kernel_path, kernel_digest, session_id)?;
+    stage_file(base, &base_path, base_digest, session_id)?;
+    let original_scratch_path = plan
+        .devices()
+        .iter()
+        .find_map(|device| match device {
+            Device::ScratchDisk { path, .. } => Some(path.as_path()),
+            _ => None,
+        })
+        .ok_or_else(|| failure(MicroVmStage::Mount, session_id))?;
+    let scratch_directory = StagedScratch::create(original_scratch_path, scratch)?;
+    let scratch_path = scratch_directory.path().join(STAGED_SCRATCH_FILE_NAME);
     let mut devices = plan.devices().to_vec();
     for device in &mut devices {
         match device {
@@ -315,23 +338,19 @@ fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, Vec<Device>)> {
             _ => {}
         }
     }
-    Ok((directory, devices))
+    Ok((directory, scratch_directory, devices))
 }
 
 fn stage_file(
     original: &File,
     target: &Path,
-    digest: Option<[u8; SHA256_BYTES]>,
-    expected_size: Option<u64>,
+    digest: [u8; SHA256_BYTES],
     session_id: &MicroVmSessionId,
 ) -> Result<()> {
-    let stage = if digest.is_some() { MicroVmStage::Artifact } else { MicroVmStage::Mount };
+    let stage = MicroVmStage::Artifact;
     let mut source = original.try_clone().map_err(|_| failure(stage, session_id))?;
     source.seek(SeekFrom::Start(0)).map_err(|_| failure(stage, session_id))?;
-    let size = match expected_size {
-        Some(size) => size,
-        None => source.metadata().map_err(|_| failure(stage, session_id))?.len(),
-    };
+    let size = source.metadata().map_err(|_| failure(stage, session_id))?.len();
     let mut output = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -343,10 +362,8 @@ fn stage_file(
     if copied != size {
         return Err(failure(stage, session_id));
     }
-    if let Some(expected) = digest {
-        output.seek(SeekFrom::Start(0)).map_err(|_| failure(stage, session_id))?;
-        verify_digest(&mut output, expected)?;
-    }
+    output.seek(SeekFrom::Start(0)).map_err(|_| failure(stage, session_id))?;
+    verify_digest(&mut output, digest)?;
     output.flush().map_err(|_| failure(stage, session_id))?;
     Ok(())
 }

@@ -1,4 +1,4 @@
-use redb::{ReadableTable, TableDefinition};
+use redb::TableDefinition;
 use shared_types::repository_insights::{OwnershipGapDirectory, OwnershipGapFile, OwnershipGaps};
 
 const SINCE: i64 = 1_700_000_000;

@@ -11,7 +11,7 @@ use shared_types::account_registry::{
 use shared_types::agent_tooling::{AgentStreamEvent, LimitSignal, ModelField, ModelLane};
 use url::Url;
 
-use crate::cli_driver::{CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY};
+use crate::cli_driver::{CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY};
 use crate::{
     AccountLeaseGuard, AccountPool, AgentCliDriver, AgentLaunchRequest, ClaudeCodeDriver,
     CodexDriver, CodexLocalProvider, GuestCommandSpec, PoolAdmission, PoolPackage,
@@ -210,7 +210,10 @@ impl ModelLaneAdapter for SubscriptionLane {
         };
         let directory =
             directory.to_str().ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?;
-        let request = request.with_environment(vec![(key.to_owned(), directory.to_owned())])?;
+        let request = request.with_environment(vec![
+            (key.to_owned(), directory.to_owned()),
+            (GUEST_EGRESS_ACCOUNT_KEY.to_owned(), profile.id.as_str().to_owned()),
+        ])?;
         Ok(LaneLaunch::Subscription(driver.guest_launch(&request)?))
     }
 }

@@ -1,7 +1,11 @@
 use crate::agent_run_egress::ProviderSessionGateway;
-use agents::microvm::session::MicroVmRunner;
-use agents::{ContainedWorkerBackend, LeaseService};
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use crate::model_providers::model_provider_profile_root;
+use agents::microvm::session::{MicroVmRunner, SelectedCliProfile, SelectedCliProfileLoader};
+use agents::{ContainedWorkerBackend, LeaseService, read_selected_cli_credential};
+use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
+};
 use shared_types::agent_runtime::{AgentRun, AgentRunRequest};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,6 +22,8 @@ const GUEST_MANIFEST_PATH: &str = "guest-image/manifest.json";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const EXECUTABLE_LOCATION_FAILED: &str = "locate executable for packaged resources";
 const ISOLATION_UNAVAILABLE: &str = "agent run isolation unavailable";
+const CODEX_CLI: &str = "codex";
+const CLAUDE_CLI: &str = "claude";
 #[cfg(target_os = "macos")]
 const MACOS_EXECUTABLE_DIRECTORY: &str = "MacOS";
 #[cfg(target_os = "macos")]
@@ -144,6 +150,32 @@ pub struct RunServiceIntegrations {
     pub bus: Option<BusService>,
 }
 
+pub fn selected_cli_profile_for_account(
+    registry: &AccountRegistry,
+    app_data_dir: &Path,
+    account_id: &AccountId,
+) -> Result<SelectedCliProfile> {
+    let profile = registry
+        .accounts()
+        .iter()
+        .find(|profile| &profile.id == account_id)
+        .filter(|profile| {
+            profile.enabled
+                && matches!(&profile.credential, AccountCredentialReference::SubscriptionProfile)
+        })
+        .ok_or(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
+    let cli = match profile.tool {
+        AccountToolKind::Codex => CODEX_CLI,
+        AccountToolKind::ClaudeCode => CLAUDE_CLI,
+    };
+    let profile_root = model_provider_profile_root(app_data_dir);
+    let directory = profile_root.join(profile.directory_name());
+    let bytes = read_selected_cli_credential(profile.tool, &profile_root, &directory)
+        .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
+    SelectedCliProfile::new(cli.to_owned(), bytes)
+        .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+}
+
 pub fn initialize_run_services(
     store: Arc<SqlStore>,
     app_data_dir: &Path,
@@ -185,6 +217,14 @@ pub fn initialize_run_services(
     }
 
     let gateway = Arc::new(ProviderSessionGateway::configured(Arc::clone(&store)));
+    let selected_profile_store = Arc::clone(&store);
+    let selected_profile_data_dir = app_data_dir.to_path_buf();
+    let profile_loader: Arc<SelectedCliProfileLoader> = Arc::new(move |account_id| {
+        let (registry, _) = selected_profile_store
+            .load_configured_account_registry_revision()
+            .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
+        selected_cli_profile_for_account(&registry, &selected_profile_data_dir, account_id)
+    });
     let isolated = resource_dir
         .and_then(|directory| {
             directory
@@ -192,7 +232,15 @@ pub fn initialize_run_services(
                 .transpose()
                 .map(Option::flatten)
         })
-        .and_then(|bundle| bundle.map(|bundle| bundle.runner(store, gateway)).transpose());
+        .and_then(|bundle| {
+            bundle
+                .map(|bundle| {
+                    bundle.runner(store, gateway).map(|runner| {
+                        Arc::new(runner.with_selected_cli_profile(Arc::clone(&profile_loader)))
+                    })
+                })
+                .transpose()
+        });
     let mut local_check_vm = None;
     match isolated {
         Ok(Some(runner)) => {

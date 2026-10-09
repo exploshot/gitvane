@@ -8,6 +8,8 @@ import {
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_INVALID_ARTIFACT,
   AGENT_HISTORY_INVALID_ARTIFACT_RESPONSE, AGENT_HISTORY_INVALID_CURSOR,
   AGENT_HISTORY_INVALID_RESPONSE, AGENT_HISTORY_WORKTREE_AVAILABILITY,
+  AGENT_EGRESS_DENIAL_COPY, AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX,
+  AGENT_EGRESS_HOST_PATTERN, AGENT_EGRESS_PORT_MAX,
 } from '@/constants/agentRuns'
 import { LOCAL_PULL_REQUEST_ID_MAX_LENGTH, LOCAL_PULL_REQUEST_ID_PATTERN, LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
 import type { AgentArtifactChunk, AgentRun, AgentRunDetail, AgentRunEvent, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest, AgentWorktreeOwnershipSnapshot, AuthorArtifact, ModelPoolObservability } from '@/types/generated/bindings'
@@ -87,6 +89,16 @@ export async function getAgentRunDetail(
   if (detail.run.runId !== runId ||
     !AGENT_HISTORY_WORKTREE_AVAILABILITY.includes(detail.worktreeAvailability) ||
     detail.steps.length > limit || detail.artifacts.length > limit ||
+    !Array.isArray(detail.egressDenials) ||
+    detail.egressDenials.length > AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX ||
+    detail.egressDenials.some(denial => denial === null || typeof denial !== 'object' ||
+      typeof denial.host !== 'string' || !AGENT_EGRESS_HOST_PATTERN.test(denial.host) ||
+      (denial.port !== null && (!Number.isSafeInteger(denial.port) || denial.port < 1 || denial.port > AGENT_EGRESS_PORT_MAX)) ||
+      typeof denial.reason !== 'string' || !Object.hasOwn(AGENT_EGRESS_DENIAL_COPY.reasons, denial.reason) ||
+      !Number.isSafeInteger(denial.count) || denial.count < 1 ||
+      !Number.isSafeInteger(denial.firstSeenAtMs) ||
+      !Number.isSafeInteger(denial.lastSeenAtMs) || denial.firstSeenAtMs > denial.lastSeenAtMs) ||
+    !Number.isSafeInteger(detail.egressDenialOverflow) || detail.egressDenialOverflow < 0 ||
     detail.steps.some(step => step.runId !== runId || !Number.isSafeInteger(step.sequence)) ||
     detail.artifacts.some(artifact => artifact.runId !== runId || !/^[0-9a-f]{32}$/.test(artifact.id) ||
       !/^[0-9a-f]{64}$/.test(artifact.sha256Hex) || !Number.isSafeInteger(artifact.sizeBytes) || artifact.sizeBytes < 0)) {

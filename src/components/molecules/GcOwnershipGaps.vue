@@ -20,5 +20,5 @@ defineProps<{ result: OwnershipGaps | null; freshness: OwnershipFreshness }>()
       </li>
     </ul>
   </section>
-  <p v-else-if="result?.state === 'unavailable'" class="review-analysis-owners-unavailable" role="status">{{ copy.ownersUnavailable }}</p>
+  <p v-else-if="result?.state === 'unavailable' || result?.state === 'repositoryUnavailable' || result?.state === 'readError'" class="review-analysis-owners-unavailable" role="status">{{ copy.ownersUnavailable }}</p>
 </template>

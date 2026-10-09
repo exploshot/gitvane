@@ -17,6 +17,9 @@ use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::process::{Command, Stdio};
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 use store::SqlStore;
@@ -48,8 +51,37 @@ const SIDECAR_DIRECTORY: &str = "sidecars";
 const MANIFEST_FILE: &str = "manifest.json";
 const KERNEL_FILE: &str = "kernel";
 const BASE_DISK_FILE: &str = "rootfs.img.gz";
+#[cfg(not(target_os = "macos"))]
 const SCRATCH_DIRECTORY: &str = "microvm-scratch";
 const SCRATCH_ROOT_ENVIRONMENT: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+#[cfg(target_os = "macos")]
+const DISKUTIL_PATH: &str = "/usr/sbin/diskutil";
+#[cfg(target_os = "macos")]
+const PLUTIL_PATH: &str = "/usr/bin/plutil";
+#[cfg(target_os = "macos")]
+const EXTERNAL_DISK_VALUE: &str = "false";
+#[cfg(target_os = "macos")]
+const DISKUTIL_EXTERNAL_PHYSICAL_ARGS: [&str; 4] = ["list", "-plist", "external", "physical"];
+#[cfg(target_os = "macos")]
+const DISK_DEVICE_PREFIX: &str = "/dev/disk";
+#[cfg(target_os = "macos")]
+const DISK_DEVICE_DIRECTORY_PREFIX: &str = "/dev/";
+#[cfg(target_os = "macos")]
+const DISK_INTERNAL_KEY: &str = "Internal";
+#[cfg(target_os = "macos")]
+const DISK_DEVICE_KEY: &str = "DeviceNode";
+#[cfg(target_os = "macos")]
+const DISK_LIST_KEY: &str = "AllDisks";
+#[cfg(target_os = "macos")]
+const APFS_CONTAINERS_KEY: &str = "Containers";
+#[cfg(target_os = "macos")]
+const DISKUTIL_INFO_ARGS: [&str; 2] = ["info", "-plist"];
+#[cfg(target_os = "macos")]
+const DISKUTIL_APFS_LIST_ARGS: [&str; 3] = ["apfs", "list", "-plist"];
+#[cfg(target_os = "macos")]
+const PLUTIL_RAW_FORMAT: &str = "raw";
+#[cfg(target_os = "macos")]
+const PLUTIL_JSON_FORMAT: &str = "json";
 const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
 const RUNTIME_DIRECTORY: &str = "microvm-runtime";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -106,6 +138,49 @@ pub struct LinuxProbeReport {
     pub vm_profile: String,
     pub virtio_profile: String,
     pub exit: GuestExit,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(serde::Deserialize)]
+struct ApfsDevice {
+    #[serde(rename = "DeviceIdentifier")]
+    identifier: String,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(serde::Deserialize)]
+struct ApfsContainer {
+    #[serde(rename = "Volumes")]
+    volumes: Vec<ApfsDevice>,
+    #[serde(rename = "PhysicalStores")]
+    physical_stores: Vec<ApfsDevice>,
+}
+const VCPUS_ENV: &str = "GITVANE_MICROVM_VCPUS";
+const MEMORY_BYTES_ENV: &str = "GITVANE_MICROVM_MEMORY_BYTES";
+const SCRATCH_BYTES_ENV: &str = "GITVANE_MICROVM_SCRATCH_BYTES";
+const OUTPUT_BYTES_ENV: &str = "GITVANE_MICROVM_OUTPUT_BYTES";
+const RUNTIME_SECONDS_ENV: &str = "GITVANE_MICROVM_RUNTIME_SECONDS";
+
+fn resource_setting<T: FromStr>(name: &str, default: T) -> Result<T> {
+    match std::env::var(name) {
+        Ok(value) => value.parse().map_err(|_| resource_setting_error()),
+        Err(std::env::VarError::NotPresent) => Ok(default),
+        Err(std::env::VarError::NotUnicode(_)) => Err(resource_setting_error()),
+    }
+}
+
+fn resource_setting_error() -> Error {
+    Error::MicroVmRefused { stage: MicroVmStage::Preflight, reason: MicroVmRefusal::DiskLimit }
+}
+
+pub fn configured_resource_limits() -> Result<ResourceLimits> {
+    ResourceLimits::new(
+        resource_setting(VCPUS_ENV, DEFAULT_VCPUS)?,
+        resource_setting(MEMORY_BYTES_ENV, DEFAULT_MEMORY_BYTES)?,
+        resource_setting(SCRATCH_BYTES_ENV, DEFAULT_SCRATCH_BYTES)?,
+        resource_setting(OUTPUT_BYTES_ENV, DEFAULT_OUTPUT_BYTES)?,
+        Duration::from_secs(resource_setting(RUNTIME_SECONDS_ENV, DEFAULT_RUNTIME.as_secs())?),
+    )
 }
 
 pub struct MicroVmBundle {
@@ -202,6 +277,11 @@ impl MicroVmBundle {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn scratch_device(&self) -> Result<u64> {
+        self.scratch_root.device()
+    }
+
     pub fn preview_launcher(&self) -> MicroVmPreviewLauncher {
         MicroVmPreviewLauncher::new(
             self.architecture,
@@ -222,6 +302,51 @@ impl MicroVmBundle {
     }
 
     pub fn locate(resource_dir: &Path, app_data_dir: &Path) -> Result<Self> {
+        let limits = configured_resource_limits()?;
+        Self::locate_with_limits(resource_dir, app_data_dir, limits)
+    }
+
+    pub fn limits(&self) -> ResourceLimits {
+        self.limits
+    }
+
+    pub fn locate_with_limits(
+        resource_dir: &Path,
+        app_data_dir: &Path,
+        limits: ResourceLimits,
+    ) -> Result<Self> {
+        #[cfg(target_os = "macos")]
+        {
+            Self::locate_with_verifier(resource_dir, app_data_dir, limits, verify_external_scratch)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self::locate_with_verifier(resource_dir, app_data_dir, limits, |_, _| Ok(()))
+        }
+    }
+
+    #[cfg(all(target_os = "macos", feature = "test-support"))]
+    pub fn locate_with_diskutil_for_test(
+        resource_dir: &Path,
+        app_data_dir: &Path,
+        app_device: u64,
+        diskutil_path: &Path,
+    ) -> Result<Self> {
+        let limits = configured_resource_limits()?;
+        Self::locate_with_verifier(resource_dir, app_data_dir, limits, |_, root| {
+            verify_external_scratch_with(root, app_device, diskutil_path)
+        })
+    }
+
+    fn locate_with_verifier<F>(
+        resource_dir: &Path,
+        app_data_dir: &Path,
+        limits: ResourceLimits,
+        verify_scratch: F,
+    ) -> Result<Self>
+    where
+        F: FnOnce(&Path, &ScratchRoot) -> Result<()>,
+    {
         if !resource_dir.is_absolute() || !app_data_dir.is_absolute() {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
         }
@@ -259,7 +384,6 @@ impl MicroVmBundle {
             manifest.rootfs_uncompressed_bytes(),
             &runtime_directory,
         )?;
-        let scratch_root = ScratchRoot::new(scratch_directory(app_data_dir)?)?;
         let artifacts = SessionArtifacts::new(
             manifest_path,
             guest_dir.join(KERNEL_FILE),
@@ -270,13 +394,9 @@ impl MicroVmBundle {
             runtime_directory,
         )?;
         artifacts.verify(architecture, &manifest_digest)?;
-        let limits = ResourceLimits::new(
-            DEFAULT_VCPUS,
-            DEFAULT_MEMORY_BYTES,
-            DEFAULT_SCRATCH_BYTES,
-            DEFAULT_OUTPUT_BYTES,
-            DEFAULT_RUNTIME,
-        )?;
+        let scratch_directory = scratch_directory(app_data_dir)?;
+        let scratch_root = ScratchRoot::new(scratch_directory)?;
+        verify_scratch(app_data_dir, &scratch_root)?;
         Ok(Self { architecture, manifest_digest, artifacts, scratch_root, limits })
     }
 
@@ -284,7 +404,7 @@ impl MicroVmBundle {
         self,
         store: Arc<SqlStore>,
         gateway: Arc<dyn SessionGateway>,
-    ) -> Result<Arc<MicroVmRunner>> {
+    ) -> Result<MicroVmRunner> {
         let services = SessionServices::new(
             Arc::new(NativeSessionBackend),
             Arc::new(SqlSessionRecords::new(store)),
@@ -295,7 +415,7 @@ impl MicroVmBundle {
         .with_transport_factory(Arc::new(|| -> Arc<dyn GuestTransport> {
             Arc::new(NativeGuestTransport::new())
         }));
-        Ok(Arc::new(MicroVmRunner::new(
+        MicroVmRunner::new(
             self.architecture,
             self.manifest_digest,
             self.artifacts,
@@ -303,7 +423,7 @@ impl MicroVmBundle {
             self.limits,
             EGRESS_REVISION,
             services,
-        )?))
+        )
     }
 }
 
@@ -484,7 +604,12 @@ fn secure_directory(path: PathBuf) -> Result<PathBuf> {
 }
 
 fn scratch_directory(app_data_dir: &Path) -> Result<PathBuf> {
+    #[cfg(target_os = "macos")]
+    let _ = app_data_dir;
     let Some(raw) = std::env::var_os(SCRATCH_ROOT_ENVIRONMENT) else {
+        #[cfg(target_os = "macos")]
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+        #[cfg(not(target_os = "macos"))]
         return secure_directory(app_data_dir.join(SCRATCH_DIRECTORY));
     };
     let path = PathBuf::from(raw);
@@ -498,6 +623,155 @@ fn scratch_directory(app_data_dir: &Path) -> Result<PathBuf> {
         return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
     }
     Ok(path)
+}
+
+#[cfg(target_os = "macos")]
+fn verify_external_scratch(app_data_dir: &Path, root: &ScratchRoot) -> Result<()> {
+    let app_device = fs::metadata(app_data_dir)
+        .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?
+        .dev();
+    verify_external_scratch_with(root, app_device, Path::new(DISKUTIL_PATH))
+}
+
+#[cfg(target_os = "macos")]
+fn run_diskutil(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let output = Command::new(path)
+        .args(args)
+        .output()
+        .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    if !output.status.success() {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    Ok(output.stdout)
+}
+
+#[cfg(target_os = "macos")]
+fn verify_external_scratch_with(
+    root: &ScratchRoot,
+    app_device: u64,
+    diskutil_path: &Path,
+) -> Result<()> {
+    let scratch_device = root.device()?;
+    if scratch_device == app_device {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    let mounted_device = root.mounted_device()?;
+    if !valid_disk_device(&mounted_device) {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    let info_args = [DISKUTIL_INFO_ARGS[0], DISKUTIL_INFO_ARGS[1], mounted_device.as_str()];
+    let info = run_diskutil(diskutil_path, &info_args)?;
+    let external = disk_property(&info, DISK_INTERNAL_KEY)?;
+    let device = disk_property(&info, DISK_DEVICE_KEY)?;
+    let physical = run_diskutil(diskutil_path, &DISKUTIL_EXTERNAL_PHYSICAL_ARGS)?;
+    let physical_devices: Vec<String> = disk_array_property(&physical, DISK_LIST_KEY)?;
+    let mounted_identifier = mounted_device
+        .strip_prefix(DISK_DEVICE_DIRECTORY_PREFIX)
+        .ok_or_else(|| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    let stores = if physical_devices.iter().any(|device| device == mounted_identifier) {
+        Vec::new()
+    } else {
+        let apfs = run_diskutil(diskutil_path, &DISKUTIL_APFS_LIST_ARGS)?;
+        apfs_physical_stores(&apfs, mounted_identifier)?
+    };
+    verify_external_scratch_device(
+        app_device,
+        scratch_device,
+        &mounted_device,
+        &device,
+        &external,
+        &physical_devices,
+        &stores,
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn apfs_physical_stores(plist: &[u8], mounted_identifier: &str) -> Result<Vec<String>> {
+    let containers: Vec<ApfsContainer> = disk_array_property(plist, APFS_CONTAINERS_KEY)?;
+    let mut matches = containers.into_iter().filter(|container| {
+        container.volumes.iter().any(|volume| volume.identifier == mounted_identifier)
+    });
+    let container = matches.next().ok_or_else(|| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    if matches.next().is_some() {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    Ok(container.physical_stores.into_iter().map(|store| store.identifier).collect())
+}
+
+#[cfg(target_os = "macos")]
+pub fn verify_external_scratch_device(
+    app_device: u64,
+    scratch_device: u64,
+    mounted_device: &str,
+    reported_device: &str,
+    internal: &str,
+    physical_devices: &[String],
+    apfs_stores: &[String],
+) -> Result<()> {
+    let identifier = mounted_device.strip_prefix(DISK_DEVICE_DIRECTORY_PREFIX);
+    if scratch_device == app_device
+        || !valid_disk_device(mounted_device)
+        || mounted_device != reported_device
+        || internal != EXTERNAL_DISK_VALUE
+        || !identifier.is_some_and(|identifier| {
+            physical_devices.iter().any(|device| device == identifier)
+                || (!apfs_stores.is_empty()
+                    && apfs_stores.iter().all(|store| {
+                        valid_disk_device(&format!("{DISK_DEVICE_DIRECTORY_PREFIX}{store}"))
+                            && physical_devices.iter().any(|device| device == store)
+                    }))
+        })
+    {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn valid_disk_device(device: &str) -> bool {
+    let Some(suffix) = device.strip_prefix(DISK_DEVICE_PREFIX) else {
+        return false;
+    };
+    let mut sections = suffix.split('s');
+    sections.next().is_some_and(|section| {
+        !section.is_empty() && section.bytes().all(|byte| byte.is_ascii_digit())
+    }) && sections
+        .all(|section| !section.is_empty() && section.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+#[cfg(target_os = "macos")]
+fn disk_property(plist: &[u8], key: &str) -> Result<String> {
+    let output = plist_extract(plist, key, PLUTIL_RAW_FORMAT)?;
+    let value =
+        String::from_utf8(output).map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    Ok(value.trim().to_owned())
+}
+
+#[cfg(target_os = "macos")]
+fn disk_array_property<T: serde::de::DeserializeOwned>(plist: &[u8], key: &str) -> Result<T> {
+    let output = plist_extract(plist, key, PLUTIL_JSON_FORMAT)?;
+    serde_json::from_slice(&output).map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))
+}
+
+#[cfg(target_os = "macos")]
+fn plist_extract(plist: &[u8], key: &str, format: &str) -> Result<Vec<u8>> {
+    let mut child = Command::new(PLUTIL_PATH)
+        .args(["-extract", key, format, "-o", "-", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    let mut stdin =
+        child.stdin.take().ok_or_else(|| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    let written = stdin.write_all(plist);
+    drop(stdin);
+    let output =
+        child.wait_with_output().map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    written.map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    if !output.status.success() {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    Ok(output.stdout)
 }
 
 fn host_architecture() -> Result<GuestArchitecture> {

@@ -29,6 +29,10 @@ const capacitySeries = computed(() => [...(availablePool.value?.capacity ?? [])]
 let generation = 0
 let poolGeneration = 0
 let poolPendingGeneration: number | null = null
+let poolReloadQueued = false
+let historyReloadInFlight = false
+let historyReloadQueued = false
+let disposed = false
 let poolRefreshTimer: ReturnType<typeof setInterval> | null = null
 
 function formatTime(value: number | null): string {
@@ -44,24 +48,37 @@ function formatReset(reset: LimitSignal['reset']): string {
 }
 
 async function loadPool(reset = true): Promise<void> {
-  if (!reset && poolPendingGeneration !== null) return
+  if (poolPendingGeneration !== null) {
+    if (reset) {
+      poolReloadQueued = true
+      pool.value = null
+      poolPhase.value = 'loading'
+    }
+    return
+  }
   const current = ++poolGeneration
+  const runId = props.runId
+  const revision = props.revision
   poolPendingGeneration = current
   if (reset) {
     pool.value = null
     poolPhase.value = 'loading'
   }
   try {
-    const result = await getModelPoolObservability(props.runId)
-    if (current !== poolGeneration) return
+    const result = await getModelPoolObservability(runId)
+    if (current !== poolGeneration || runId !== props.runId || revision !== props.revision || poolReloadQueued) return
     pool.value = result
     poolPhase.value = result === 'unavailable' ? 'unavailable' : 'ready'
   } catch {
-    if (current !== poolGeneration) return
+    if (current !== poolGeneration || runId !== props.runId || revision !== props.revision || poolReloadQueued) return
     pool.value = null
     poolPhase.value = 'unavailable'
   } finally {
     if (poolPendingGeneration === current) poolPendingGeneration = null
+    if (poolReloadQueued && !disposed) {
+      poolReloadQueued = false
+      void loadPool()
+    }
   }
 }
 useBackgroundStatusTask({ kind: 'component-progress', active: () => phase.value === 'loading',
@@ -71,6 +88,8 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => phase.value 
 async function load(reset = true): Promise<void> {
   if (!reset && (loadingMore.value || detail.value === null)) return
   const current = ++generation
+  const runId = props.runId
+  const revision = props.revision
   if (reset) {
     loadingMore.value = false
     detail.value = null
@@ -83,11 +102,11 @@ async function load(reset = true): Promise<void> {
     const lastStep = currentDetail === null ? undefined : currentDetail.steps[currentDetail.steps.length - 1]
     const lastArtifact = currentDetail === null ? undefined : currentDetail.artifacts[currentDetail.artifacts.length - 1]
     const page = await getAgentRunDetail(
-      props.runId,
+      runId,
       reset ? null : currentDetail?.nextStepSequence ?? lastStep?.sequence ?? null,
       reset ? null : currentDetail?.nextArtifactId ?? lastArtifact?.id ?? null,
     )
-    if (current !== generation) return
+    if (current !== generation || runId !== props.runId || revision !== props.revision) return
     detail.value = reset || detail.value === null ? page : {
       ...page,
       steps: [...detail.value.steps, ...page.steps],
@@ -96,7 +115,7 @@ async function load(reset = true): Promise<void> {
     phase.value = 'ready'
     emit('state', { phase: 'ready', detail: detail.value })
   } catch (reason) {
-    if (current !== generation) return
+    if (current !== generation || runId !== props.runId || revision !== props.revision) return
     const code = typeof reason === 'object' && reason !== null && 'ipcError' in reason
       ? (reason.ipcError as { code?: string }).code : null
     error.value = reason instanceof Error ? reason.message : AGENT_RUN_COPY.historyFailed
@@ -105,6 +124,23 @@ async function load(reset = true): Promise<void> {
     emit('state', { phase: phase.value, detail: detail.value })
   } finally {
     if (current === generation) loadingMore.value = false
+  }
+}
+
+async function reloadHistory(): Promise<void> {
+  if (historyReloadInFlight) {
+    historyReloadQueued = true
+    return
+  }
+  historyReloadInFlight = true
+  try {
+    await load()
+  } finally {
+    historyReloadInFlight = false
+    if (historyReloadQueued && !disposed) {
+      historyReloadQueued = false
+      void reloadHistory()
+    }
   }
 }
 
@@ -142,13 +178,14 @@ async function download(artifact: AgentArtifact): Promise<void> {
 }
 
 watch(() => [props.runId, props.revision] as const, () => {
-  void load()
+  void reloadHistory()
   void loadPool()
 }, { immediate: true })
 onMounted(() => {
   poolRefreshTimer = setInterval(() => { void loadPool(false) }, AGENT_POOL_OBSERVABILITY_REFRESH_MS)
 })
 onBeforeUnmount(() => {
+  disposed = true
   generation += 1
   poolGeneration += 1
   if (poolRefreshTimer !== null) clearInterval(poolRefreshTimer)

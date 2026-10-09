@@ -14,7 +14,7 @@ use agents::microvm::backend::{
     BackendDriver, BackendHandle, GuestExitFuture, ShareBinding, VmStream,
 };
 use agents::microvm::overlay::ScratchLayer;
-use agents::microvm::protocol::{GuestFrame, GuestHandshake, HOST_NONCE_BYTES};
+use agents::microvm::protocol::{GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity};
 use agents::microvm::session::{
     GuestTransport, MicroVmSession, SessionBackend, SessionClock, SessionGateway, SessionRecords,
     SessionServices, SessionSpec,
@@ -630,6 +630,10 @@ impl BackendDriver for MeasuredDriver {
     fn console_tail(&self) -> Result<Option<Vec<u8>>> {
         self.inner.console_tail()
     }
+
+    fn probe_liveness(&self) -> Result<bool> {
+        self.inner.probe_liveness()
+    }
     fn share_binding(&self) -> ShareBinding {
         self.inner.share_binding()
     }
@@ -669,8 +673,9 @@ impl GuestTransport for MeasuredTransport {
         backend: &BackendHandle,
         description: &SessionDescription,
         nonce: &[u8; HOST_NONCE_BYTES],
+        mount_identity: &MountIdentity,
     ) -> Result<GuestHandshake> {
-        let handshake = self.inner.handshake(backend, description, nonce)?;
+        let handshake = self.inner.handshake(backend, description, nonce, mount_identity)?;
         mark(Milestone::Handshake, &self.marks, self.clock.as_ref())?;
         let probe = self
             .resource_probe

@@ -25,6 +25,7 @@ const BASE_DIGEST_ENVIRONMENT: &str = "NGG_MICROVM_BENCH_ROOTFS_SHA256";
 const PYTHON: &str = "/bin/python3";
 const GUEST_FIXTURE: &str = "/worktree/guest_filesystem.py";
 const FIXTURE_BYTES: &str = include_str!("guest_filesystem.py");
+const PACKAGE_BYTES: &str = "NAME = 'gitvane_guest_fixture'\nVALUE = 'installed'\n";
 const SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_RUNTIME: Duration = Duration::from_secs(120);
 const STOP_GRACE: Duration = Duration::from_secs(5);
@@ -66,6 +67,7 @@ pub fn external_scratch_root() -> ScratchRoot {
 
 pub fn install_fixture(worktree: &Path) {
     fs::write(worktree.join("guest_filesystem.py"), FIXTURE_BYTES).expect("guest fixture");
+    fs::write(worktree.join("gitvane_guest_fixture.py"), PACKAGE_BYTES).expect("guest package");
 }
 
 impl LiveGuest {
@@ -116,6 +118,10 @@ impl LiveGuest {
 
     pub fn scratch_path(&self) -> PathBuf {
         self.layer.scratch_path()
+    }
+
+    pub fn scratch_used_bytes(&self) -> shared_errors::Result<u64> {
+        self.layer.used_bytes()
     }
 
     pub fn recovery_identity(&self) -> Option<String> {

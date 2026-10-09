@@ -689,6 +689,21 @@ impl BackendDriver for LinuxDriver {
         })
     }
 
+    fn probe_liveness(&self) -> Result<bool> {
+        let mut state = self.lock()?;
+        if state.exit.is_some() {
+            return Ok(false);
+        }
+        let vm = state.vm.as_mut().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
+        match vm.try_wait().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))? {
+            Some(status) => {
+                state.exit = Some(map_exit(status));
+                Ok(false)
+            }
+            None => Ok(true),
+        }
+    }
+
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
         let mut stream = UnixStream::connect(&self.paths.vsock)
             .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;

@@ -18,6 +18,8 @@ export type OwnershipGaps =
   | { state: 'indexBuilding' }
   | { state: 'snapshotReplaced' }
   | { state: 'unavailable'; reason: string }
+  | { state: 'repositoryUnavailable'; reason: string }
+  | { state: 'readError'; reason: string }
 
 function fields(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -40,7 +42,9 @@ function directory(value: unknown): value is OwnershipGapDirectory {
 function ownershipGaps(value: unknown): value is OwnershipGaps {
   if (!fields(value)) return false
   if (value.state === 'indexBuilding' || value.state === 'snapshotReplaced') return true
-  if (value.state === 'unavailable') return typeof value.reason === 'string' && value.reason.length > 0
+  if (value.state === 'unavailable' || value.state === 'repositoryUnavailable') {
+    return typeof value.reason === 'string' && value.reason.length > 0
+  }
   return value.state === 'available' && Number.isSafeInteger(value.since)
     && (value.codeownersPath === null || typeof value.codeownersPath === 'string')
     && Array.isArray(value.files) && value.files.every(file)
@@ -52,7 +56,7 @@ export async function getOwnershipGaps(repoPath: string, since: number): Promise
     const result = await invoke<unknown>('get_ownership_gaps', { repoPath, since })
     if (ownershipGaps(result)) return result
   } catch {
-    return { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
+    return { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
   }
-  return { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
+  return { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
 }

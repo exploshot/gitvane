@@ -1,4 +1,5 @@
 use sha2::{Digest, Sha256};
+use shared_errors::Error;
 use shared_types::provider::ProviderKind;
 use shared_types::repository_insights::OwnershipGaps;
 use workspace_runtime::file_hotspots::{FileHotspot, FileHotspots};
@@ -483,7 +484,7 @@ fn uncovered_hotspots_group_into_directories_and_cache_tracks_codeowners_edits()
 }
 
 #[test]
-fn missing_repository_is_typed_unavailable_even_with_cached_hotspots() {
+fn missing_repository_is_typed_repository_unavailable_even_with_cached_hotspots() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let database = store::open_in_memory().expect("cache opened");
     let result = from_hotspots(
@@ -493,7 +494,65 @@ fn missing_repository_is_typed_unavailable_even_with_cached_hotspots() {
         FileHotspots::Available { since: SINCE, files: vec![hotspot("src/lib.rs")] },
     )
     .expect("typed result");
+    assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
+    let directory = github_codeowners_repository();
+    let database = store::open_in_memory().expect("cache opened");
+    std::fs::remove_dir_all(directory.path().join(".git")).expect("remove Git metadata");
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        Some(ProviderKind::GitHub),
+        FileHotspots::Available { since: SINCE, files: vec![hotspot("src/lib.rs")] },
+    )
+    .expect("typed result");
+    assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
+    std::fs::write(directory.path().join(".git"), "invalid Git metadata")
+        .expect("replace Git metadata");
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        Some(ProviderKind::GitHub),
+        FileHotspots::Available { since: SINCE, files: vec![hotspot("src/lib.rs")] },
+    );
+    assert!(matches!(result, Err(Error::Repo { .. })));
+    let result = from_hotspots(
+        &database,
+        "\0",
+        Some(ProviderKind::GitHub),
+        FileHotspots::Available { since: SINCE, files: vec![hotspot("src/lib.rs")] },
+    );
+    assert!(matches!(result, Err(Error::Validation { .. })));
+}
+
+#[test]
+fn missing_repository_from_hotspot_read_is_typed_repository_unavailable() {
+    let database = store::open_in_memory().expect("cache opened");
+    let result = from_hotspots(
+        &database,
+        "/missing-repository",
+        Some(ProviderKind::GitHub),
+        FileHotspots::Unavailable { reason: "repository is unavailable".to_owned() },
+    )
+    .expect("typed result");
+    assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
+    let directory = github_codeowners_repository();
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        Some(ProviderKind::GitHub),
+        FileHotspots::Unavailable { reason: "repository is unavailable".to_owned() },
+    )
+    .expect("typed result");
     assert!(matches!(result, OwnershipGaps::Unavailable { .. }));
+    std::fs::remove_dir_all(directory.path().join(".git")).expect("remove Git metadata");
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        Some(ProviderKind::GitHub),
+        FileHotspots::Unavailable { reason: "repository is unavailable".to_owned() },
+    )
+    .expect("typed result");
+    assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
 }
 
 #[test]

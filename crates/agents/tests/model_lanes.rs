@@ -95,7 +95,11 @@ fn subscription_profiles_isolate_claude_and_codex_environments() {
         else {
             panic!("subscription launch");
         };
-        assert_eq!(command.environment.len(), 1);
+        let expected_environment_count = match profile.tool {
+            AccountToolKind::ClaudeCode => 3,
+            AccountToolKind::Codex => 2,
+        };
+        assert_eq!(command.environment.len(), expected_environment_count);
         assert_eq!(command.environment[0].1, path.to_string_lossy());
         let expected_key = match profile.tool {
             AccountToolKind::ClaudeCode => "CLAUDE_CONFIG_DIR",
@@ -106,6 +110,52 @@ fn subscription_profiles_isolate_claude_and_codex_environments() {
     }
     assert_eq!(paths.len(), 2);
     assert_ne!(paths[0], paths[1]);
+}
+
+#[test]
+fn subscription_cli_model_urls_use_selected_guest_egress_account() {
+    let root = tempfile::tempdir().expect("profile root");
+    let profiles = [
+        profile(
+            SUBSCRIPTION_ID,
+            AccountToolKind::ClaudeCode,
+            AccountCredentialReference::SubscriptionProfile,
+        ),
+        profile(CODEX_ID, AccountToolKind::Codex, AccountCredentialReference::SubscriptionProfile),
+    ];
+    assert_eq!(profiles.len(), 2);
+    let model = ModelField::new(MODEL.to_owned()).expect("model");
+    for profile in &profiles {
+        std::fs::create_dir(root.path().join(profile.directory_name())).expect("profile directory");
+        let LaneLaunch::Subscription(command) = SubscriptionLane
+            .prepare(profile, &model, &request().expect("request"), root.path())
+            .expect("launch")
+        else {
+            panic!("subscription launch")
+        };
+        assert!(command.environment.len() >= 2);
+        assert!(!command.arguments.is_empty());
+        assert!(
+            command
+                .environment
+                .iter()
+                .any(|(key, value)| key == "GITVANE_EGRESS_ACCOUNT_ID"
+                    && value == profile.id.as_str())
+        );
+        match profile.tool {
+            AccountToolKind::ClaudeCode => {
+                assert!(command.environment.iter().any(|(key, value)| key == "ANTHROPIC_BASE_URL"
+                    && value
+                        == &format!("http://127.0.0.1:43175/anthropic/{}", profile.id.as_str())))
+            }
+            AccountToolKind::Codex => {
+                assert!(command.arguments.iter().any(|value| value.contains(&format!("/openai/{}/v1", profile.id.as_str()))));
+                assert!(command.arguments.iter().any(|value| {
+                    value.contains(&format!("/chatgpt/{}/backend-api", profile.id.as_str()))
+                }));
+            }
+        }
+    }
 }
 
 #[test]

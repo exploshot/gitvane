@@ -116,17 +116,19 @@ const view = useReviewDensity(
 const hotspotResult = ref<FileHotspots | null>(null)
 const ownership = useOwnershipGaps(() => props.repositoryPath)
 let hotspotRequest = 0
-watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, async ([path], _previous, onCleanup) => {
+watch(() => [props.repositoryPath, props.analysis?.scope.headOid,
+  ownership.repositoryAvailable.value, ownership.repositoryRevision.value] as const,
+async ([path, , repositoryAvailable], _previous, onCleanup) => {
   const request = ++hotspotRequest
   let timer: ReturnType<typeof setTimeout> | null = null
   onCleanup(() => {
     hotspotRequest += 1
     if (timer !== null) clearTimeout(timer)
   })
-  hotspotResult.value = path === null || path === undefined
+  hotspotResult.value = path === null || path === undefined || !repositoryAvailable
     ? { state: 'unavailable', reason: copy.hotspotsRepositoryUnavailable }
     : null
-  if (path === null || path === undefined) return
+  if (path === null || path === undefined || !repositoryAvailable) return
   const current = (): boolean => request === hotspotRequest
   const since = Math.floor(Date.now() / REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
   async function readHotspots(): Promise<void> {

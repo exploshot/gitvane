@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from io import BytesIO
 from unittest.mock import patch
 
 
@@ -14,9 +15,47 @@ IO_BYTES = 4096
 IO_MODE = 0o644
 IO_BYTE = ord("Z")
 TEST_DIRECT_FLAG = 1 << 30
+OUTPUT_BYTES = 3 * 16384 + 17
+MEMORY_CEILING_BYTES = 5 * 4096
+MEMORY_STEP_BYTES = 4096
 
 
 class MicroVmGuestIo(unittest.TestCase):
+    def test_memory_limit_reads_the_task_cgroup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            group = root / "gitvane-task-123"
+            group.mkdir()
+            (group / "memory.max").write_text(str(MEMORY_CEILING_BYTES))
+            membership = root / "self.cgroup"
+            membership.write_text("0::/gitvane-task-123\n")
+            self.assertEqual(
+                guest_io.task_memory_limit(membership, root), MEMORY_CEILING_BYTES
+            )
+
+    def test_stdout_payload_exceeds_frame_and_preserves_order(self):
+        output = BytesIO()
+        guest_io.emit_stdout(OUTPUT_BYTES, IO_BYTE, output)
+        expected = bytes((IO_BYTE + index) % 256 for index in range(OUTPUT_BYTES))
+        self.assertEqual(output.getvalue(), expected)
+        self.assertGreater(OUTPUT_BYTES, 16384)
+
+    def test_memory_probe_reaches_past_ceiling(self):
+        allocations = []
+
+        def allocate(size):
+            allocations.append(size)
+            if sum(allocations) > MEMORY_CEILING_BYTES:
+                raise MemoryError
+            return bytearray(size)
+
+        with self.assertRaises(MemoryError):
+            guest_io.exceed_memory(
+                MEMORY_CEILING_BYTES, MEMORY_STEP_BYTES, allocate
+            )
+        self.assertGreater(sum(allocations), MEMORY_CEILING_BYTES)
+        self.assertTrue(all(size == MEMORY_STEP_BYTES for size in allocations))
+
     def test_existing_file_is_not_truncated(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "payload"

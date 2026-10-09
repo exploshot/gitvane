@@ -20,6 +20,26 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
   const listenerUnavailable = ref(false)
   let request = 0
 
+  const repositoryAvailable = computed(() => {
+    const path = repositoryPath()
+    if (path === null || path === undefined || pathAvailability.value !== 'available'
+      || result.value?.state === 'repositoryUnavailable') return false
+    const watched = watchedRepository(path)
+    if (watched === null) return true
+    const unavailable = watched.state.loadState === 'error'
+      || (watched.state.refreshState === 'error'
+        && watched.state.refreshError !== null
+        && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(watched.state.refreshError.code))
+    return watched.state.loadState === 'ready' && !unavailable
+  })
+
+  const repositoryRevision = computed(() => {
+    const path = repositoryPath()
+    const watched = path === null || path === undefined ? null : watchedRepository(path)
+    return [watched?.handles.loadGeneration, watched?.state.loadChangeToken,
+      watched?.state.refreshRevision, watchRevision.value] as const
+  })
+
   function watchedRepository(path: string): RepositoryTabSlice | null {
     if (store.repoPath === path) return { state: store, handles: store }
     for (const [tabId, state] of Object.entries(store.tabStates)) {
@@ -89,20 +109,19 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       try {
         const response = await getOwnershipGaps(path, since)
         if (currentRequest !== request) return
-        if (recoveringPath && response.state !== 'unavailable') {
+        if (recoveringPath && response.state !== 'repositoryUnavailable' && response.state !== 'readError') {
           pathAvailability.value = 'available'
         }
         result.value = response
         const delay = response.state === 'indexBuilding' || response.state === 'snapshotReplaced'
           ? REVIEW_HOTSPOT_INDEX_POLL_MS
-          : standalone || recoveringPath || listenerFailed ? REPOSITORY_REFRESH.intervalMs : null
+          : standalone || recoveringPath || listenerFailed || response.state === 'readError'
+            ? REPOSITORY_REFRESH.intervalMs : null
         if (delay !== null) timer = setTimeout(() => { timer = null; void read() }, delay)
       } catch {
         if (currentRequest === request) {
-          result.value = { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
-          if (standalone || recoveringPath || listenerFailed) {
-            timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
-          }
+          result.value = { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
+          timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
         }
       }
     }
@@ -118,5 +137,5 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       ? { kind: 'degraded', reason: isWatchBudgetError(watched.state.watchStatus.message) ? 'budget' : 'unavailable' }
       : { kind: 'live' }
   })
-  return { result, freshness }
+  return { result, freshness, repositoryAvailable, repositoryRevision }
 }

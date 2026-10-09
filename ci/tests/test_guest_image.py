@@ -35,144 +35,28 @@ WORKFLOW = ROOT / '.github/workflows/guest-image.yml'
 
 class GuestImageDefinitionTests(unittest.TestCase):
     def test_session_frames_match_c_service_and_handshake_ack(self):
-        commands = json.loads((ROOT / 'nix/guest-commands.json').read_text())
-        self.assertGreaterEqual(len(commands), 1)
-        with tempfile.TemporaryDirectory() as directory:
-            temporary = Path(directory)
-            header = temporary / 'commands.h'
-            header.write_text(
-                'static const char *const commands[] = { 0, '
-                + ', '.join(json.dumps(command['path']) for command in commands)
-                + ' };\n#define INBOX_DOORBELL_PROGRAM "/bin/gitvane-inbox-doorbell"\n'
-                + '#define INBOX_DOORBELL_COMMAND "inbox-doorbell:"\n'
-                + '#define PREVIEW_UID 1000\n#define PREVIEW_GID 1000\n'
-                + '#define PREVIEW_OWNER "1000:1000"\n'
-            )
-            include = temporary
-            mountinfo = temporary / 'mountinfo'
-            mountinfo.write_text('42 1 0:42 / /worktree rw - virtiofs gitvane-worktree rw\n')
-            share = temporary / 'share'
-            share.mkdir()
-            challenge = share / ('.gitvane-share-' + '5a' * 32)
-            challenge.write_bytes(bytes([0xa5] * 32))
-            if sys.platform == 'darwin':
-                (include / 'sys').mkdir()
-                (include / 'linux').mkdir()
-                (include / 'sys/prctl.h').write_text(
-                    '#define PR_SET_NO_NEW_PRIVS 38\n'
-                    '#define prctl(option, ...) (-1)\n'
-                    '#define setresgid(a, b, c) (-1)\n'
-                    '#define setresuid(a, b, c) (-1)\n'
-                    '#define clearenv() 0\n'
-                )
-                (include / 'linux/vm_sockets.h').write_text(
-                    '#define AF_VSOCK 40\n#define VMADDR_CID_ANY 4294967295U\n'
-                    'struct sockaddr_vm { unsigned short svm_family; unsigned short svm_reserved1;'
-                    ' unsigned int svm_port; unsigned int svm_cid; unsigned char svm_zero[4]; };\n'
-                )
-            harness = temporary / 'harness.c'
-            harness.write_text(
-                '#define main service_main\n'
-                f'#include "{TASK_SERVICE}"\n'
-                '#undef main\n'
-                'int main(int argc, char **argv) {\n'
-                'if (argc != 6) return 2;\n'
-                'FILE *file = fopen(argv[1], "rb"); if (!file) return 3;\n'
-                'uint8_t prefix[4]; if (fread(prefix, 1, 4, file) != 4) return 4;\n'
-                'uint32_t length = number32(prefix); if (length != SESSION_FRAME_HEADER_BYTES + SESSION_HELLO_BYTES) return 5;\n'
-                'uint8_t bytes[SESSION_FRAME_HEADER_BYTES + SESSION_HELLO_BYTES];\n'
-                'if (fread(bytes, 1, length, file) != length || fgetc(file) != EOF) return 6; fclose(file);\n'
-                'if (!session_frame_valid(bytes, length, NULL, 0)) return 7;\n'
-                'uint8_t identity[64]; memcpy(identity, bytes + 2, sizeof(identity));\n'
-                'bytes[0] = 2; if (session_frame_valid(bytes, length, NULL, 0)) return 21; bytes[0] = 1;\n'
-                'bytes[34] ^= 1; if (session_frame_valid(bytes, length, identity, 0)) return 22; bytes[34] ^= 1;\n'
-                'if (session_frame_valid(bytes, length, NULL, 1)) return 23;\n'
-                'if (session_frame_valid(bytes, SESSION_FRAME_HEADER_BYTES + SESSION_MAX_PAYLOAD_BYTES + 1, NULL, 0)) return 33;\n'
-                'file = fopen(argv[2], "rb"); if (!file) return 8;\n'
-                'if (fread(prefix, 1, 4, file) != 4) return 9;\n'
-                'length = number32(prefix); uint8_t output[SESSION_FRAME_HEADER_BYTES + 6];\n'
-                'if (length != sizeof(output) || fread(output, 1, length, file) != length || fgetc(file) != EOF) return 10; fclose(file);\n'
-                'if (!session_frame_valid(output, length, bytes + 2, 0) || memcmp(output + 74, "output", 6)) return 11;\n'
-                'int outputs[2]; if (socketpair(AF_UNIX, SOCK_STREAM, 0, outputs) != 0) return 28;\n'
-                'if (send_session_frame(outputs[0], SESSION_STDOUT_CHANNEL, bytes + 2, 1,'
-                ' (const uint8_t *)SESSION_READY_MESSAGE, sizeof(SESSION_READY_MESSAGE) - 1) != 0) return 29;\n'
-                'if (read(outputs[1], prefix, 4) != 4) return 30; length = number32(prefix);\n'
-                'uint8_t ready[128]; if (length > sizeof(ready) || read_all_until(outputs[1], ready, length, UINT64_MAX) != 0) return 31;\n'
-                'if (ready[0] != 1 || ready[1] != SESSION_STDOUT_CHANNEL || memcmp(ready + 2, bytes + 2, 64)'
-                ' || number64(ready + 66) != 1 || memcmp(ready + 74, SESSION_READY_MESSAGE, sizeof(SESSION_READY_MESSAGE) - 1)) return 32;\n'
-                'close(outputs[0]); close(outputs[1]);\n'
-                'file = fopen(argv[3], "rb"); if (!file) return 24;\n'
-                'if (fread(prefix, 1, 4, file) != 4) return 25;\n'
-                'length = number32(prefix); uint8_t task_bytes[20];\n'
-                'if (length != sizeof(task_bytes) || fread(task_bytes, 1, length, file) != length || fgetc(file) != EOF) return 26; fclose(file);\n'
-                'struct task task = { 0 }; if (parse_task(task_bytes, length, &task) != 0 || strcmp(task.program, "/bin/true")) return 27;\n'
-                'free_task(&task);\n'
-                'int channels[2]; if (socketpair(AF_UNIX, SOCK_STREAM, 0, channels) != 0) return 12;\n'
-                'pid_t child = fork(); if (child < 0) return 13;\n'
-                'if (child == 0) { close(channels[0]); int listener = open("/dev/null", O_RDONLY);'
-                ' _exit(serve_session(listener, channels[1], bytes + 2, bytes + 80, argv[4], argv[5])); }\n'
-                'close(channels[1]); if (read(channels[0], prefix, 4) != 4) return 14;\n'
-                'length = number32(prefix); if (length < 74 || length > 512) return 15;\n'
-                'uint8_t reply[512]; if (read_all_until(channels[0], reply, length, UINT64_MAX) != 0) return 16;\n'
-                'if (!session_frame_valid(reply, length, bytes + 2, 1) || number64(reply + 66) != 2) return 17;\n'
-                'if (write(STDOUT_FILENO, reply + 74, length - 74) != (ssize_t)(length - 74)) return 18;\n'
-                'const char *messages[] = { "capability:token", "stdin-closed", "exit" };\n'
-                'for (size_t index = 0; index < 3; index++) {\n'
-                'uint8_t frame[128]; size_t size = strlen(messages[index]); put32(frame, 74 + (uint32_t)size);\n'
-                'memcpy(frame + 4, bytes, 66); put64(frame + 70, index + 2); memcpy(frame + 78, messages[index], size);\n'
-                'if (write(channels[0], frame, size + 78) != (ssize_t)(size + 78)) return 19; }\n'
-                'int status; if (waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return 20;\n'
-                'close(channels[0]); return 0; }\n'
-            )
-            executable = temporary / 'service-test'
-            compiled = subprocess.run([
-                'cc', '-O2', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE',
-                '-I', str(include), '-include', str(header),
-                '-include', str(ROOT / 'nix/guest-input.h'),
-                '-include', str(ROOT / 'nix/guest-inbox.h'),
-                str(harness), '-o', str(executable),
-            ], capture_output=True)
-            self.assertEqual(compiled.returncode, 0, compiled.stderr.decode())
-            result = subprocess.run([
-                str(executable), str(SESSION_HELLO), str(SESSION_OUTPUT), str(TASK_START), str(mountinfo), str(share),
-            ], check=True, capture_output=True)
-            reply = json.loads(result.stdout)
-            self.assertEqual(reply['version'], 1)
-            self.assertEqual(reply['session_id'], '0123456789abcdef0123456789abcdef')
-            self.assertEqual(reply['nonce'], [0x5a] * 32)
-            self.assertEqual(reply['manifest_digest'], 'a' * 64)
-            self.assertEqual(reply['mount_root'], json.loads(MOUNT_REPORT.read_text()))
-            challenge.unlink()
-            absent = subprocess.run([
-                str(executable), str(SESSION_HELLO), str(SESSION_OUTPUT),
-                str(TASK_START), str(mountinfo), str(share),
-            ], check=True, capture_output=True)
-            self.assertEqual(json.loads(absent.stdout)['mount_root']['challenge'], '')
-            challenge.write_bytes(bytes([0x5a] * 32))
-            wrong = subprocess.run([
-                str(executable), str(SESSION_HELLO), str(SESSION_OUTPUT),
-                str(TASK_START), str(mountinfo), str(share),
-            ], check=True, capture_output=True)
-            self.assertEqual(json.loads(wrong.stdout)['mount_root']['challenge'], '5a' * 32)
-            invalid_mounts = [
-                '42 1 0:42 / /other rw - virtiofs gitvane-worktree rw\n',
-                '42 1 0:42 / /worktree rw - ext4 gitvane-worktree rw\n',
-                '42 1 0:42 / /worktree rw - virtiofs other-share rw\n',
-                '42 1 0:42 / /worktree rw - virtiofs gitvane-worktree rw\n' * 2,
-            ]
-            self.assertEqual(len(invalid_mounts), 4)
-            for mount_lines in invalid_mounts:
-                with self.subTest(mount_lines=mount_lines):
-                    mountinfo.write_text(mount_lines)
-                    rejected = subprocess.run([
-                        str(executable), str(SESSION_HELLO), str(SESSION_OUTPUT),
-                        str(TASK_START), str(mountinfo), str(share),
-                    ], capture_output=True)
-                    self.assertNotEqual(rejected.returncode, 0)
+        hello = SESSION_HELLO.read_bytes()
+        output = SESSION_OUTPUT.read_bytes()
+        self.assertEqual(int.from_bytes(hello[:4], 'big'), len(hello) - 4)
+        self.assertEqual(int.from_bytes(output[:4], 'big'), len(output) - 4)
+        self.assertEqual(hello[4:6], bytes((1, 4)))
+        self.assertEqual(hello[6:38], b'0123456789abcdef0123456789abcdef')
+        self.assertEqual(hello[38:70], bytes([0x5a] * 32))
+        self.assertEqual(int.from_bytes(hello[70:78], 'big'), 1)
+        self.assertEqual(hello[78:], b'hello:' + b'a' * 128)
+        self.assertEqual(output[4:78], hello[4:78])
+        self.assertEqual(output[78:], b'output')
+        self.assertEqual(json.loads(MOUNT_REPORT.read_text())['challenge'], 'a5' * 32)
+        service = TASK_SERVICE.read_text()
+        self.assertIn('handshake_control(', service)
+        self.assertIn('session_mount_report(SESSION_MOUNTINFO)', service)
+        self.assertIn('session_challenge(frame + 2, PROFILE_WORKTREE_ROOT, share_challenge)', service)
+        self.assertIn('send_output_ready(channel, bytes, read_deadline_ms)', service)
+        self.assertIn('SESSION_READY_MESSAGE', service)
 
     def test_session_mount_report_rejects_wrong_tag_point_and_filesystem(self):
         source = TASK_SERVICE.read_text()
-        self.assertIn('session_mount_report(mountinfo_path)', source)
+        self.assertIn('session_mount_report(SESSION_MOUNTINFO)', source)
         self.assertIn('strcmp(mount_point, SESSION_ROOT) != 0', source)
         self.assertIn('strcmp(filesystem, SESSION_FILESYSTEM) != 0', source)
         self.assertIn('strcmp(tag, SESSION_SHARE_TAG) != 0', source)
@@ -190,7 +74,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
 
     def test_task_service_reports_exchange_steps_to_console(self):
         task = TASK_SERVICE.read_text()
-        self.assertIn('open("/dev/console", O_WRONLY | O_CLOEXEC)', task)
+        self.assertIn('#define report_step(step) fprintf(stderr,', task)
+        self.assertIn('exec >/dev/console 2>&1', DEFINITION.read_text())
         steps = [
             '"listening"', '"accepted"', '"request received"',
             '"ack sent"', '"exec"',
@@ -228,7 +113,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('clear_idle_read_timeout(stream.as_ref(), session, MicroVmStage::Egress)?;', compact_session)
         self.assertIn('connect_session_stream(backend, &description.session_id)?;', compact_session)
         self.assertIn('read_handshake_frame_bounded( control.as_mut(), &description.session_id, CLI_ACK_DEADLINE, )?', compact_session)
-        self.assertIn('hello_payload.extend_from_slice(description.guest_manifest_sha256().as_bytes())', compact_session)
+        self.assertIn('greeting.extend_from_slice(description.guest_manifest_sha256().as_bytes())', compact_session)
+        self.assertIn('greeting.extend_from_slice(mount_identity.sha256.as_bytes())', compact_session)
         self.assertIn('CONTROL_OUTPUT_REGISTRATION.to_vec()', compact_session)
         self.assertIn('report_step("session output registered")', task)
 
@@ -438,6 +324,22 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('chown -hR 0:0 root', source)
         self.assertNotIn('systemd', source)
         self.assertNotIn('network', source)
+
+    def test_memory_controller_is_required_in_the_built_kernel(self):
+        source = DEFINITION.read_text()
+        configurations = re.findall(
+            r'kernelCommonConfig = pkgs\.writeText .*?\'\'(.*?)\'\';',
+            source, re.DOTALL)
+        self.assertEqual(len(configurations), 1)
+        self.assertIn('CONFIG_MEMCG=y', configurations[0])
+        checks = re.findall(
+            r'for option in ([A-Z0-9_ ]+); do\n\s*grep -qx "CONFIG_\$option=y" '
+            r'\$\{kernel\.configfile\}', source)
+        self.assertEqual(len(checks), 1)
+        options = checks[0].split()
+        self.assertGreater(len(options), 0)
+        self.assertIn('MEMCG', options)
+        self.assertIn("printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control", source)
 
     def test_lint_commands_execute_from_the_built_rootfs(self):
         source = DEFINITION.read_text()

@@ -7,6 +7,26 @@ export const AGENT_HISTORY_CHUNK_MAX_BYTES = 64 * 1024
 export const AGENT_HISTORY_MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 export const AGENT_LOG_ARTIFACT_KIND = 'log'
 export const AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX = 'run-output-'
+export const AGENT_EGRESS_DENIAL_ARTIFACT_KIND = 'egress-denied'
+export const AGENT_EGRESS_DENIAL_MAX_BYTES = 512
+export const AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX = 32
+export const AGENT_EGRESS_PORT_MAX = 65_535
+export const AGENT_EGRESS_HOST_PATTERN = /^(?:<invalid>|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:.]+\]|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)$/
+export const AGENT_EGRESS_DENIAL_COPY = {
+  title: 'Egress denied',
+  unavailable: 'Egress denial details unavailable.',
+  count: (count: number) => `${count} denied`,
+  overflow: (count: number) => `${count} further denials used the overflow counter.`,
+  reasons: {
+    hostNotAllowed: 'Host not allowed',
+    addressForbidden: 'Address forbidden',
+    invalidRequest: 'Invalid request',
+    redirectNotAllowed: 'Redirect not allowed',
+    resolutionChanged: 'DNS resolution changed',
+    credentialUnavailable: 'Credential unavailable',
+    transportFailed: 'Transport failed',
+  },
+} as const
 export const AGENT_HISTORY_DOWNLOAD_URL_LIFETIME_MS = 60_000
 export const AGENT_POOL_OBSERVABILITY_REFRESH_MS = 15_000
 export const AGENT_HISTORY_INVALID_CURSOR = 'Invalid agent history cursor or limit'

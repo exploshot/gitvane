@@ -20,7 +20,8 @@ use shared_types::agent_runtime::{
     RunKind, RunState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::microvm::{
-    EventBytes, GuestExit, MAX_SESSION_EVENT_BYTES, SessionEvent, TeardownReport,
+    EgressDenyReason, EgressHost, EventBytes, GuestExit, MAX_SESSION_EVENT_BYTES, SessionEvent,
+    TeardownReport,
 };
 use shared_types::remote_workers::WorkerOutcome;
 use std::path::{Path, PathBuf};
@@ -156,6 +157,7 @@ fn context(path: &Path, text: &str, id: u8) -> RunContext {
         service.register_worktree(Arc::new(Authority(path.clone()))).expect("worktree handle");
     RunContext {
         account_lease: None,
+        egress_account_id: None,
         run_id: AgentRunId::from_bytes([id; 16]),
         attempt: RunAttempt::new(RUN_ATTEMPT),
         worktree: AgentWorktreeIdentity {
@@ -197,6 +199,10 @@ struct FakeBackend {
 }
 
 impl MicroVmBackendHandle for FakeBackend {
+    fn probe_liveness(&self) -> AgentRunFuture<bool> {
+        Box::pin(async { Ok(true) })
+    }
+
     fn session_id(&self) -> MicroVmSessionId {
         MicroVmSessionId::try_from(self.run_id.to_hex()).expect("session id")
     }
@@ -226,6 +232,7 @@ impl MicroVmBackendHandle for FakeBackend {
         Box::pin(async move {
             Ok(TeardownReport {
                 session_id,
+                scratch_used_bytes: None,
                 guest_stopped: true,
                 sidecars_reaped: true,
                 mounts_released: true,
@@ -800,4 +807,42 @@ async fn terminal_status_survives_a_full_output_queue() {
         ))))
     );
     assert_eq!(stream.recv().await.expect("closed"), None);
+}
+
+#[tokio::test]
+async fn denial_queued_after_empty_poll_precedes_terminal_status() {
+    let (handle, sender, status) = fake_handle_with_status(FRAME_LIMIT_RUN_BYTE);
+    let host = EgressHost::try_from("api.example.test".to_owned()).expect("host");
+    let mut stream = handle.take_output().await.expect("take output");
+    stream.after_empty_poll_for_test(move || {
+        sender
+            .try_send(SessionEvent::EgressDenied {
+                sequence: FIRST_SEQUENCE,
+                host,
+                reason: EgressDenyReason::HostNotAllowed,
+            })
+            .expect("denial in empty-poll gap");
+        sender
+            .try_send(SessionEvent::Exited {
+                sequence: SECOND_SEQUENCE,
+                outcome: GuestExit::Code { code: EXIT_CODE },
+            })
+            .expect("exit in empty-poll gap");
+        status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+            code: EXIT_CODE,
+        })));
+    });
+    assert_eq!(
+        stream.recv().await.expect("denial"),
+        Some(RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied {
+            host: EgressHost::try_from("api.example.test".to_owned()).expect("host"),
+            reason: EgressDenyReason::HostNotAllowed,
+        }))
+    );
+    assert_eq!(
+        stream.recv().await.expect("terminal"),
+        Some(RunnerOutputFrame::Terminal(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+            GuestExit::Code { code: EXIT_CODE }
+        ))))
+    );
 }

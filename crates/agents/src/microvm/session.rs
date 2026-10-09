@@ -19,13 +19,14 @@ use shared_errors::microvm::ResidueKind;
 use shared_errors::{
     AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
 };
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmState, SessionDescription,
     SessionEvent, TeardownReport, TeardownResidue,
 };
 use store::{MicroVmRecord, NewMicroVmRecord, SqlStore};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 use crate::{
@@ -46,7 +47,7 @@ use super::backend::{
 use super::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use super::protocol::{
     FrameLimits, GuestChannel, GuestFrame, GuestFrameValidator, GuestHandshake, HOST_NONCE_BYTES,
-    StdioChannel,
+    MountIdentity, StdioChannel,
 };
 use super::share::{WorktreeShare, scan_held_tree};
 use super::task_protocol::{self, GuestTaskProtocol};
@@ -76,22 +77,48 @@ const GUEST_MCP_REVOKE_COMMAND: &[u8] = b"mcp-revoke:";
 const GUEST_MCP_REVOKED_REPLY: &[u8] = b"mcp-revoked:";
 const GUEST_MCP_RESIDUE: &str = "guest-mcp";
 const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
-const EGRESS_REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
-const MAX_PENDING_EGRESS_REQUESTS: usize = 1;
+const MAX_PENDING_EGRESS_REQUESTS: usize = 8;
+const MAX_QUEUED_EGRESS_REPLY_FRAMES: usize = 64;
+const EGRESS_REQUEST: u8 = 0;
+const EGRESS_CREDIT: u8 = 1;
+const EGRESS_CANCEL: u8 = 2;
+const EGRESS_OPCODE_BYTES: usize = std::mem::size_of::<u8>();
+const EGRESS_CREDIT_BYTES: usize = std::mem::size_of::<u32>();
+const EGRESS_ERROR_REPLY_CREDITS: usize = 1;
 const CONTROL_EXIT: &[u8] = b"exit";
 const CONTROL_CAPABILITY: &[u8] = b"capability:";
-const CONTROL_HELLO: &[u8] = b"hello";
+const CONTROL_HELLO: &[u8] = b"hello:";
 const CONTROL_OUTPUT_REGISTRATION: &[u8] = b"output";
 const CONTROL_STDIN_CLOSED: &[u8] = b"stdin-closed";
 const CONTROL_PROFILE_INSTALL: &[u8] = b"oauth-install:";
 const CONTROL_PROFILE_INSTALLED: &[u8] = b"oauth-installed:";
 const CONTROL_PROFILE_REVOKE: &[u8] = b"oauth-revoke:";
 const CONTROL_PROFILE_REVOKED: &[u8] = b"oauth-revoked:";
+const CODEX_PROGRAM: &str = "/bin/codex";
+const CLAUDE_PROGRAM: &str = "/bin/claude";
+const CODEX_CLI: &str = "codex";
+const CLAUDE_CLI: &str = "claude";
+const CODEX_HOME_KEY: &str = "CODEX_HOME";
+const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
+const CODEX_GUEST_PROFILE: &str = "/run/gitvane/codex";
+const CLAUDE_GUEST_PROFILE: &str = "/run/gitvane/claude";
 const MAX_CLI_ID_BYTES: usize = 64;
 const PROFILE_SEQUENCE: u64 = OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP;
 const PROFILE_RESIDUE: &str = "oauth-profile";
 const EGRESS_STATUS_BYTES: usize = 2;
+const EGRESS_LENGTH_BYTES: usize = 4;
+const EGRESS_REQUEST_ID_BYTES: usize = std::mem::size_of::<u64>();
+const EGRESS_RESPONSE_HEADER_BYTES: usize = EGRESS_STATUS_BYTES + EGRESS_LENGTH_BYTES;
+const EGRESS_RESPONSE_CHUNK_BYTES: usize = shared_types::microvm::MAX_SESSION_EVENT_BYTES
+    - EGRESS_REQUEST_ID_BYTES
+    - EGRESS_RESPONSE_HEADER_BYTES;
 const EGRESS_DENIED_STATUS: u16 = 403;
+const EGRESS_UNAVAILABLE_STATUS: u16 = 503;
+const EGRESS_STREAM_LENGTH: u32 = u32::MAX;
+const EGRESS_STREAM_DATA: u8 = 1;
+const EGRESS_STREAM_END: u8 = 0;
+const EGRESS_STREAM_FAILED: u8 = 2;
+const MAX_EGRESS_STREAM_BYTES: usize = 64 * 1024 * 1024;
 const CLEAN_CANCELLATION_RESIDUE_COUNT: usize = 1;
 const GATEWAY_RESIDUE: &str = "gateway";
 const STDIN_RESIDUE: &str = "stdin";
@@ -136,6 +163,8 @@ struct WorkerVmConfig {
 struct WorkerVmState {
     backend: Option<Arc<BackendHandle>>,
     scratch: Option<ScratchLayer>,
+    scratch_used_bytes: Option<u64>,
+    scratch_usage_failed: bool,
     attempted_launch: bool,
     cleaned: bool,
     guest_residue: bool,
@@ -416,6 +445,8 @@ impl ContainedWorkerBackend for MicroVmWorkerBackend {
             let state = Arc::new(Mutex::new(WorkerVmState {
                 backend: None,
                 scratch: None,
+                scratch_used_bytes: None,
+                scratch_usage_failed: false,
                 attempted_launch: false,
                 cleaned: false,
                 guest_residue: false,
@@ -451,7 +482,7 @@ impl ContainedWorkerBackend for MicroVmWorkerBackend {
             let state = lock(&self.sessions, &id)?.get(&id).cloned();
             let report = match state {
                 Some(state) => stop_worker_state(&state, &id, DEFAULT_STOP_GRACE)?,
-                None => empty_worker_report(id.clone()),
+                None => empty_worker_report(id.clone(), None),
             };
             if clean(&report) {
                 let _removed = lock(&self.sessions, &id)?.remove(&id);
@@ -609,14 +640,29 @@ fn connect_guest_stream(
     }
 }
 
-fn empty_worker_report(id: MicroVmSessionId) -> TeardownReport {
+fn empty_worker_report(id: MicroVmSessionId, scratch_used_bytes: Option<u64>) -> TeardownReport {
     TeardownReport {
         session_id: id,
+        scratch_used_bytes,
         guest_stopped: true,
         sidecars_reaped: true,
         mounts_released: true,
         overlay_removed: true,
         residue: Vec::new(),
+    }
+}
+
+fn scratch_usage_or_residue(
+    usage: Result<u64>,
+    id: &MicroVmSessionId,
+    residue: &mut Vec<TeardownResidue>,
+) -> Option<u64> {
+    match usage {
+        Ok(bytes) => Some(bytes),
+        Err(_) => {
+            residue.push(residue_item(ResidueKind::Overlay, id));
+            None
+        }
     }
 }
 
@@ -628,7 +674,11 @@ fn stop_worker_state(
     let (backend, guest_residue) = {
         let state = lock(state, id)?;
         if state.cleaned {
-            return Ok(empty_worker_report(id.clone()));
+            let mut report = empty_worker_report(id.clone(), state.scratch_used_bytes);
+            if state.scratch_usage_failed {
+                report.residue.push(residue_item(ResidueKind::Overlay, id));
+            }
+            return report_result(report);
         }
         if state.attempted_launch && state.backend.is_none() {
             return Err(Error::MicroVmTeardown {
@@ -650,15 +700,30 @@ fn stop_worker_state(
         }
         lock(state, id)?.backend = None;
     }
-    let residue = match lock(state, id)?.scratch.take() {
-        Some(scratch) => scratch.discard()?,
-        None => Vec::new(),
+    let scratch = { lock(state, id)?.scratch.take() };
+    let mut residue = if lock(state, id)?.scratch_usage_failed {
+        vec![residue_item(ResidueKind::Overlay, id)]
+    } else {
+        Vec::new()
     };
-    if !residue.is_empty() {
+    let mut overlay_removed = true;
+    if let Some(scratch) = scratch {
+        let usage = scratch_usage_or_residue(scratch.used_bytes(), id, &mut residue);
+        let mut state = lock(state, id)?;
+        state.scratch_used_bytes = usage;
+        state.scratch_usage_failed = usage.is_none();
+        drop(state);
+        let discarded = scratch.discard()?;
+        overlay_removed = discarded.is_empty();
+        residue.extend(discarded);
+    }
+    if !overlay_removed {
         return Err(Error::MicroVmTeardown { session_id: id.clone(), residue });
     }
     lock(state, id)?.cleaned = true;
-    Ok(empty_worker_report(id.clone()))
+    let mut report = empty_worker_report(id.clone(), lock(state, id)?.scratch_used_bytes);
+    report.residue = residue;
+    report_result(report)
 }
 
 #[derive(Clone, Copy)]
@@ -671,6 +736,14 @@ pub struct ResourceLimits {
 }
 
 impl ResourceLimits {
+    pub fn vcpus(&self) -> u8 {
+        self.vcpus
+    }
+
+    pub fn memory_bytes(&self) -> u64 {
+        self.memory_bytes
+    }
+
     pub fn new(
         vcpus: u8,
         memory_bytes: u64,
@@ -832,6 +905,7 @@ pub struct SessionSpec {
     scratch_root: ScratchRoot,
     limits: ResourceLimits,
     egress_revision: u64,
+    egress_account_id: Option<shared_types::account_registry::AccountId>,
     selected_cli_profile: Option<SelectedCliProfile>,
 }
 
@@ -874,12 +948,21 @@ impl SessionSpec {
             scratch_root: capacity.scratch_root,
             limits: capacity.limits,
             egress_revision,
+            egress_account_id: None,
             selected_cli_profile: None,
         })
     }
 
     pub fn with_selected_cli_profile(mut self, profile: SelectedCliProfile) -> Self {
         self.selected_cli_profile = Some(profile);
+        self
+    }
+
+    pub fn with_egress_account_id(
+        mut self,
+        account_id: Option<shared_types::account_registry::AccountId>,
+    ) -> Self {
+        self.egress_account_id = account_id;
         self
     }
 
@@ -967,7 +1050,13 @@ impl SessionRecords for SqlSessionRecords {
 }
 
 pub trait SessionGateway: Send + Sync {
-    fn issue(&self, session: &MicroVmSessionId, nonce: &[u8], revision: u64) -> Result<Vec<u8>>;
+    fn issue(
+        &self,
+        session: &MicroVmSessionId,
+        nonce: &[u8],
+        revision: u64,
+        account_id: Option<&shared_types::account_registry::AccountId>,
+    ) -> Result<Vec<u8>>;
     fn revoke(&self, session: &MicroVmSessionId) -> Result<()>;
     fn request(
         &self,
@@ -996,11 +1085,18 @@ pub struct GatewayEgressRequest {
     pub method: GatewayEgressMethod,
     pub account_id: String,
     pub body: Vec<u8>,
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
 }
 
 pub struct GatewayEgressResponse {
     pub status: u16,
-    pub body: Vec<u8>,
+    pub body: GatewayEgressBody,
+}
+
+pub enum GatewayEgressBody {
+    Complete(Vec<u8>),
+    Streaming(mpsc::Receiver<Result<Option<Vec<u8>>>>),
 }
 
 pub enum GatewayEgressVerdict {
@@ -1036,6 +1132,7 @@ pub trait GuestTransport: Send + Sync {
         backend: &BackendHandle,
         description: &SessionDescription,
         nonce: &[u8; HOST_NONCE_BYTES],
+        mount_identity: &MountIdentity,
     ) -> Result<GuestHandshake>;
     fn send(&self, frame: GuestFrame) -> Result<()>;
     fn exchange(&self, frame: GuestFrame) -> Result<GuestFrame>;
@@ -1172,6 +1269,7 @@ struct SessionInner {
     stopping: AtomicBool,
     terminal_event: AtomicBool,
     event_lock: Mutex<()>,
+    egress_send_lock: Mutex<()>,
     exit: Mutex<Option<GuestExit>>,
     report: Mutex<Option<TeardownReport>>,
     stop_lock: tokio::sync::Mutex<()>,
@@ -1503,14 +1601,15 @@ impl MicroVmSession {
         let handshake_transport = Arc::clone(&services.transport);
         let handshake_backend = Arc::clone(&backend);
         let handshake_description = spec.description.clone();
-        if let Err(error) = guard
+        let mount_identity = match guard
             .share
             .as_ref()
             .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch))
             .and_then(WorktreeShare::mount_identity)
         {
-            return guard.abort(error).await;
-        }
+            Ok(identity) => identity,
+            Err(error) => return guard.abort(error).await,
+        };
         let binding = backend.share_binding();
         guard.challenge = if binding == ShareBinding::GuestAttestation {
             match guard
@@ -1526,7 +1625,12 @@ impl MicroVmSession {
             None
         };
         let handshake = tokio::task::spawn_blocking(move || {
-            handshake_transport.handshake(&handshake_backend, &handshake_description, &nonce)
+            handshake_transport.handshake(
+                &handshake_backend,
+                &handshake_description,
+                &nonce,
+                &mount_identity,
+            )
         })
         .await
         .map_err(|_| failed(MicroVmStage::Handshake, &spec.description.session_id))
@@ -1551,13 +1655,19 @@ impl MicroVmSession {
             }
             guard.challenge = None;
         }
-        if let Err(error) = handshake {
+        let cleared = guard
+            .share
+            .as_mut()
+            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch))
+            .and_then(WorktreeShare::clear_mount_identity);
+        if let Err(error) = handshake.and(cleared) {
             return guard.abort(error).await;
         }
         let capability = match services.gateway.issue(
             &spec.description.session_id,
             &nonce,
             spec.egress_revision,
+            spec.egress_account_id.as_ref(),
         ) {
             Ok(capability) => capability,
             Err(error) => return guard.abort(error).await,
@@ -1685,6 +1795,7 @@ impl MicroVmSession {
             stopping: AtomicBool::new(false),
             terminal_event: AtomicBool::new(false),
             event_lock: Mutex::new(()),
+            egress_send_lock: Mutex::new(()),
             exit: Mutex::new(None),
             report: Mutex::new(None),
             stop_lock: tokio::sync::Mutex::new(()),
@@ -1838,6 +1949,12 @@ impl MicroVmSession {
             }
         });
         flight.await.map_err(|_| failed(MicroVmStage::Stream, &flight_id))?
+    }
+
+    pub fn scratch_used_bytes(&self) -> Result<u64> {
+        let id = &self.inner.description.session_id;
+        let scratch = lock(&self.inner.scratch, id)?;
+        scratch.as_ref().ok_or_else(|| failed(MicroVmStage::Stop, id))?.used_bytes()
     }
 
     pub fn record_egress_denial(&self, host: EgressHost, reason: EgressDenyReason) -> Result<()> {
@@ -2233,6 +2350,7 @@ async fn monitor(inner: Arc<SessionInner>) {
     let deadline = inner.services.clock.now() + inner.limits.runtime;
     let mut stopped = inner.stopped_tx.subscribe();
     let mut requests = tokio::task::JoinSet::new();
+    let mut egress_flows: BTreeMap<u64, Arc<EgressFlow>> = BTreeMap::new();
     let mut worktree_check = tokio::time::interval_at(
         tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL,
         WORKTREE_CHECK_INTERVAL,
@@ -2260,12 +2378,12 @@ async fn monitor(inner: Arc<SessionInner>) {
             }
             result = requests.join_next(), if !requests.is_empty() => {
                 match result {
-                    Some(Ok(Ok(()))) => {}
-                    Some(Ok(Err(error))) => break Err(error),
+                    Some(Ok((request_id, Ok(())))) => { egress_flows.remove(&request_id); }
+                    Some(Ok((_, Err(error)))) => break Err(error),
                     Some(Err(_)) | None => break Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
                 }
             }
-            frame = inner.services.transport.next(), if requests.len() < MAX_PENDING_EGRESS_REQUESTS => {
+            frame = inner.services.transport.next() => {
                 let result = match frame {
                     Ok(frame) if frame.channel() == GuestChannel::Egress => {
                         let validation = lock(&inner.event_lock, &inner.description.session_id)
@@ -2273,15 +2391,41 @@ async fn monitor(inner: Arc<SessionInner>) {
                                 lock(&inner.validator, &inner.description.session_id)?
                                     .accept(&frame)
                             });
-                        if validation.is_ok() {
-                            let request_inner = Arc::clone(&inner);
-                            requests.spawn(async move {
-                                tokio::time::timeout(EGRESS_REQUEST_TIMEOUT, accept_egress(&request_inner, frame))
-                                    .await
-                                    .map_err(|_| failed(MicroVmStage::Egress, &request_inner.description.session_id))?
-                            });
+                        if validation.is_ok() && matches!(frame.payload().first(), Some(&EGRESS_CREDIT) | Some(&EGRESS_CANCEL)) {
+                            accept_egress_control(&mut egress_flows, frame.payload())
+                        } else if validation.is_ok() && egress_flows.len() < MAX_PENDING_EGRESS_REQUESTS {
+                            let request_id = frame.sequence();
+                            match egress_initial_credit(frame.payload()) {
+                                Ok(credits) => {
+                                    let flow = Arc::new(EgressFlow::new(credits));
+                                    egress_flows.insert(request_id, Arc::clone(&flow));
+                                    let request_inner = Arc::clone(&inner);
+                                    requests.spawn(async move {
+                                        (request_id, accept_egress(&request_inner, frame, &flow).await)
+                                    });
+                                    validation
+                                }
+                                Err(_) => {
+                                    let flow = Arc::new(EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS));
+                                    egress_flows.insert(request_id, Arc::clone(&flow));
+                                    let request_inner = Arc::clone(&inner);
+                                    requests.spawn(async move {
+                                        (request_id, accept_egress(&request_inner, frame, &flow).await)
+                                    });
+                                    validation
+                                }
+                            }
+                        } else if validation.is_ok() {
+                            send_egress_response(
+                                &inner,
+                                frame.sequence(),
+                                Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
+                                &EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS),
+                            )
+                            .await
+                        } else {
+                            validation
                         }
-                        validation
                     }
                     Ok(frame) => accept_output(&inner, frame),
                     Err(error) => Err(error),
@@ -2308,21 +2452,123 @@ async fn monitor(inner: Arc<SessionInner>) {
     let _ = stop_inner_with_failure(&inner, DEFAULT_STOP_GRACE, failure).await;
 }
 
-async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<()> {
-    let outcome = match serde_json::from_slice::<GatewayEgressRequest>(frame.payload()) {
-        Ok(request) => {
-            inner
-                .services
-                .gateway
-                .request(
-                    inner.description.session_id.clone(),
-                    inner.nonce,
-                    inner.egress_revision,
-                    request,
-                )
-                .await?
+struct EgressFlow {
+    credits: Semaphore,
+    cancelled: watch::Sender<bool>,
+}
+
+impl EgressFlow {
+    fn new(credits: usize) -> Self {
+        let (cancelled, _) = watch::channel(false);
+        Self { credits: Semaphore::new(credits), cancelled }
+    }
+
+    async fn cancelled(&self) {
+        let mut receiver = self.cancelled.subscribe();
+        while !*receiver.borrow() {
+            if receiver.changed().await.is_err() {
+                return;
+            }
         }
-        Err(_) => GatewayEgressOutcome {
+    }
+
+    async fn reserve(
+        &self,
+        id: &MicroVmSessionId,
+    ) -> Result<Option<tokio::sync::SemaphorePermit<'_>>> {
+        tokio::select! {
+            biased;
+            () = self.cancelled() => Ok(None),
+            permit = self.credits.acquire() => permit.map(Some)
+                .map_err(|_| failed(MicroVmStage::Egress, id)),
+        }
+    }
+}
+
+fn egress_initial_credit(payload: &[u8]) -> Result<usize> {
+    let invalid = || refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol);
+    if payload.first() != Some(&EGRESS_REQUEST) {
+        return Err(invalid());
+    }
+    let bytes: [u8; EGRESS_CREDIT_BYTES] = payload
+        .get(EGRESS_OPCODE_BYTES..EGRESS_OPCODE_BYTES + EGRESS_CREDIT_BYTES)
+        .ok_or_else(invalid)?
+        .try_into()
+        .map_err(|_| invalid())?;
+    let credits = usize::try_from(u32::from_be_bytes(bytes)).map_err(|_| invalid())?;
+    if credits == 0 || credits > MAX_QUEUED_EGRESS_REPLY_FRAMES {
+        return Err(invalid());
+    }
+    Ok(credits)
+}
+
+fn accept_egress_control(flows: &mut BTreeMap<u64, Arc<EgressFlow>>, payload: &[u8]) -> Result<()> {
+    let request_id = payload
+        .get(EGRESS_OPCODE_BYTES..EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES)
+        .and_then(|bytes| bytes.try_into().ok())
+        .map(u64::from_be_bytes)
+        .ok_or_else(|| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
+    match payload.first() {
+        Some(&EGRESS_CANCEL) if payload.len() == EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES => {
+            if let Some(flow) = flows.remove(&request_id) {
+                flow.cancelled.send_replace(true);
+            }
+            Ok(())
+        }
+        Some(&EGRESS_CREDIT)
+            if payload.len()
+                == EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES + EGRESS_CREDIT_BYTES =>
+        {
+            let bytes: [u8; EGRESS_CREDIT_BYTES] = payload
+                [EGRESS_OPCODE_BYTES + EGRESS_REQUEST_ID_BYTES..]
+                .try_into()
+                .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
+            let credits = usize::try_from(u32::from_be_bytes(bytes))
+                .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
+            if credits == 0 || credits > MAX_QUEUED_EGRESS_REPLY_FRAMES {
+                return Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol));
+            }
+            if let Some(flow) = flows.get(&request_id) {
+                if flow.credits.available_permits() + credits > MAX_QUEUED_EGRESS_REPLY_FRAMES {
+                    return Err(refused(
+                        MicroVmStage::Egress,
+                        MicroVmRefusal::InvalidGuestProtocol,
+                    ));
+                }
+                flow.credits.add_permits(credits);
+            }
+            Ok(())
+        }
+        _ => Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol)),
+    }
+}
+
+async fn accept_egress(
+    inner: &Arc<SessionInner>,
+    frame: GuestFrame,
+    flow: &EgressFlow,
+) -> Result<()> {
+    let request_id = frame.sequence();
+    let outcome = match frame
+        .payload()
+        .get(EGRESS_OPCODE_BYTES + EGRESS_CREDIT_BYTES..)
+        .filter(|_| egress_initial_credit(frame.payload()).is_ok())
+        .and_then(|payload| serde_json::from_slice::<GatewayEgressRequest>(payload).ok())
+    {
+        Some(request) => tokio::select! {
+            biased;
+            () = flow.cancelled() => return Ok(()),
+            result = inner.services.gateway.request(
+                inner.description.session_id.clone(),
+                inner.nonce,
+                inner.egress_revision,
+                request,
+            ) => match result {
+                Ok(outcome) => outcome,
+                Err(error) => return send_egress_response(inner, request_id, Err(error), flow).await,
+            },
+        },
+        None => GatewayEgressOutcome {
             decisions: vec![GatewayEgressDecision {
                 host: EgressHost::try_from("<invalid>".to_owned())?,
                 verdict: GatewayEgressVerdict::Denied(EgressDenyReason::InvalidRequest),
@@ -2333,26 +2579,152 @@ async fn accept_egress(inner: &Arc<SessionInner>, frame: GuestFrame) -> Result<(
     for decision in outcome.decisions {
         inner.emit_egress(decision).await?;
     }
-    let (status, body) = match outcome.response {
+    send_egress_response(inner, request_id, outcome.response, flow).await
+}
+
+async fn send_egress_response(
+    inner: &Arc<SessionInner>,
+    request_id: u64,
+    response: Result<GatewayEgressResponse>,
+    flow: &EgressFlow,
+) -> Result<()> {
+    let (status, body) = match response {
         Ok(response) => (response.status, response.body),
-        Err(_) => (EGRESS_DENIED_STATUS, Vec::new()),
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Egress, .. }) => {
+            (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new()))
+        }
+        Err(_) => (EGRESS_DENIED_STATUS, GatewayEgressBody::Complete(Vec::new())),
     };
-    let mut payload = Vec::with_capacity(EGRESS_STATUS_BYTES + body.len());
-    payload.extend_from_slice(&status.to_be_bytes());
-    payload.extend_from_slice(&body);
-    let reply = GuestFrame::new(
-        GuestChannel::Egress,
-        inner.description.session_id.clone(),
-        inner.nonce,
-        inner.next_sequence()?,
-        payload,
-        FrameLimits::default(),
-    )?;
+    match body {
+        GatewayEgressBody::Complete(body) => {
+            let length = u32::try_from(body.len())
+                .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol))?;
+            let mut chunks = body.chunks(EGRESS_RESPONSE_CHUNK_BYTES);
+            let mut first =
+                Vec::with_capacity(EGRESS_RESPONSE_HEADER_BYTES + EGRESS_RESPONSE_CHUNK_BYTES);
+            first.extend_from_slice(&status.to_be_bytes());
+            first.extend_from_slice(&length.to_be_bytes());
+            if let Some(chunk) = chunks.next() {
+                first.extend_from_slice(chunk);
+            }
+            if !send_egress_stream_frame(inner, request_id, first, flow).await? {
+                return Ok(());
+            }
+            for chunk in chunks {
+                if !send_egress_stream_frame(inner, request_id, chunk.to_vec(), flow).await? {
+                    return Ok(());
+                }
+            }
+            Ok(())
+        }
+        GatewayEgressBody::Streaming(mut receiver) => {
+            let mut first = Vec::with_capacity(EGRESS_RESPONSE_HEADER_BYTES);
+            first.extend_from_slice(&status.to_be_bytes());
+            first.extend_from_slice(&EGRESS_STREAM_LENGTH.to_be_bytes());
+            if !send_egress_stream_frame(inner, request_id, first, flow).await? {
+                return Ok(());
+            }
+            let mut total = 0_usize;
+            let mut stopped = inner.stopped_tx.subscribe();
+            loop {
+                if inner.stopping.load(Ordering::Acquire) || *stopped.borrow() {
+                    return Ok(());
+                }
+                let Some(permit) = flow.reserve(&inner.description.session_id).await? else {
+                    return Ok(());
+                };
+                let message = tokio::select! {
+                    message = receiver.recv() => message,
+                    () = flow.cancelled() => return Ok(()),
+                    changed = stopped.changed() => {
+                        if changed.is_err() || *stopped.borrow() {
+                            return Ok(());
+                        }
+                        continue;
+                    }
+                };
+                match message {
+                    Some(Ok(Some(chunk))) if !chunk.is_empty() => {
+                        total = match total.checked_add(chunk.len()) {
+                            Some(length) if length <= MAX_EGRESS_STREAM_BYTES => length,
+                            _ => {
+                                send_egress_frame(inner, request_id, vec![EGRESS_STREAM_FAILED])
+                                    .await?;
+                                permit.forget();
+                                break;
+                            }
+                        };
+                        let mut first_permit = Some(permit);
+                        for part in chunk.chunks(EGRESS_RESPONSE_CHUNK_BYTES - 1) {
+                            let mut payload = Vec::with_capacity(part.len() + 1);
+                            payload.push(EGRESS_STREAM_DATA);
+                            payload.extend_from_slice(part);
+                            if let Some(permit) = first_permit.take() {
+                                send_egress_frame(inner, request_id, payload).await?;
+                                permit.forget();
+                            } else if !send_egress_stream_frame(inner, request_id, payload, flow)
+                                .await?
+                            {
+                                return Ok(());
+                            }
+                        }
+                    }
+                    Some(Ok(None)) => {
+                        send_egress_frame(inner, request_id, vec![EGRESS_STREAM_END]).await?;
+                        permit.forget();
+                        break;
+                    }
+                    Some(Ok(Some(_))) | Some(Err(_)) | None => {
+                        send_egress_frame(inner, request_id, vec![EGRESS_STREAM_FAILED]).await?;
+                        permit.forget();
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+async fn send_egress_stream_frame(
+    inner: &Arc<SessionInner>,
+    request_id: u64,
+    payload: Vec<u8>,
+    flow: &EgressFlow,
+) -> Result<bool> {
+    let Some(permit) = flow.reserve(&inner.description.session_id).await? else {
+        return Ok(false);
+    };
+    send_egress_frame(inner, request_id, payload).await?;
+    permit.forget();
+    Ok(true)
+}
+
+async fn send_egress_frame(
+    inner: &Arc<SessionInner>,
+    request_id: u64,
+    payload: Vec<u8>,
+) -> Result<()> {
     let transport = Arc::clone(&inner.services.transport);
     let id = inner.description.session_id.clone();
-    tokio::task::spawn_blocking(move || transport.send(reply))
-        .await
-        .map_err(|_| failed(MicroVmStage::Egress, &id))?
+    let request_inner = Arc::clone(inner);
+    let mut addressed = Vec::with_capacity(EGRESS_REQUEST_ID_BYTES + payload.len());
+    addressed.extend_from_slice(&request_id.to_be_bytes());
+    addressed.extend_from_slice(&payload);
+    let failed_id = id.clone();
+    tokio::task::spawn_blocking(move || {
+        let _guard = lock(&request_inner.egress_send_lock, &id)?;
+        transport.send(GuestFrame::new(
+            GuestChannel::Egress,
+            id,
+            request_inner.nonce,
+            request_inner.next_sequence()?,
+            addressed,
+            FrameLimits::default(),
+        )?)
+    })
+    .await
+    .map_err(|_| failed(MicroVmStage::Egress, &failed_id))?
 }
 
 fn forward_cli_event(inner: &SessionInner, event: SessionEvent) -> Result<()> {
@@ -2640,8 +3012,12 @@ async fn stop_inner_with_failure(
             residue.push(residue_item(ResidueKind::VirtioFsProcess, id));
         }
     }
-    let (overlay_removed, mounts_released) = if guest_stopped {
+    let (overlay_removed, mounts_released, scratch_used_bytes) = if guest_stopped {
         let scratch = lock(&inner.scratch, id)?.take();
+        let scratch_used_bytes = match scratch.as_ref() {
+            Some(layer) => scratch_usage_or_residue(layer.used_bytes(), id, &mut residue),
+            None => None,
+        };
         let overlay_removed = match scratch {
             Some(scratch) => match scratch.discard() {
                 Ok(items) => {
@@ -2660,11 +3036,11 @@ async fn stop_inner_with_failure(
         if !mounts_released {
             residue.push(residue_item(ResidueKind::Mount, id));
         }
-        (overlay_removed, mounts_released)
+        (overlay_removed, mounts_released, scratch_used_bytes)
     } else {
         residue.push(residue_item(ResidueKind::Overlay, id));
         residue.push(residue_item(ResidueKind::Mount, id));
-        (false, false)
+        (false, false, None)
     };
     let outcome = match lock(&inner.exit, id)?.as_ref() {
         Some(exit) => *exit,
@@ -2681,6 +3057,7 @@ async fn stop_inner_with_failure(
     }
     let mut report = TeardownReport {
         session_id: id.clone(),
+        scratch_used_bytes,
         guest_stopped,
         sidecars_reaped: guest_stopped,
         mounts_released,
@@ -2897,6 +3274,20 @@ fn profile_control_payload(prefix: &[u8], cli: &str) -> Vec<u8> {
     payload
 }
 
+fn guest_subscription_command(command: &GuestCommandSpec, cli: &str) -> Result<GuestCommandSpec> {
+    let (key, path) = match cli {
+        CODEX_CLI => (CODEX_HOME_KEY, CODEX_GUEST_PROFILE),
+        CLAUDE_CLI => (CLAUDE_CONFIG_DIR_KEY, CLAUDE_GUEST_PROFILE),
+        _ => return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol)),
+    };
+    if command.environment.len() != 1 || command.environment[0].0 != key {
+        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol));
+    }
+    let mut guest = command.clone();
+    guest.environment[0].1 = path.to_owned();
+    Ok(guest)
+}
+
 fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
     Error::MicroVmRefused { stage, reason }
 }
@@ -3022,13 +3413,23 @@ impl SessionBackend for NativeSessionBackend {
         if record.session.state == MicroVmState::Preparing
             && record.process_identity == format!("{RECORD_IDENTITY_PREFIX}{id}")
         {
-            let residue = ScratchLayer::reclaim_recorded(id, Path::new(&record.scratch_path))
-                .map_err(|_| Error::MicroVmTeardown {
-                    session_id: id.clone(),
-                    residue: vec![residue_item(ResidueKind::Overlay, id)],
-                })?;
+            let mut residue = Vec::new();
+            let scratch_used_bytes = scratch_usage_or_residue(
+                ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)),
+                id,
+                &mut residue,
+            );
+            residue.extend(
+                ScratchLayer::reclaim_recorded(id, Path::new(&record.scratch_path)).map_err(
+                    |_| Error::MicroVmTeardown {
+                        session_id: id.clone(),
+                        residue: vec![residue_item(ResidueKind::Overlay, id)],
+                    },
+                )?,
+            );
             return report_result(TeardownReport {
                 session_id: id.clone(),
+                scratch_used_bytes,
                 guest_stopped: true,
                 sidecars_reaped: true,
                 mounts_released: true,
@@ -3085,6 +3486,15 @@ fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Tea
         .iter()
         .all(|item| !matches!(item.kind, ResidueKind::VmProcess | ResidueKind::VirtioFsProcess));
     let runtime_removed = residue.iter().all(|item| item.kind != ResidueKind::Socket);
+    let scratch_used_bytes = if stopped && runtime_removed {
+        scratch_usage_or_residue(
+            ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)),
+            id,
+            &mut residue,
+        )
+    } else {
+        None
+    };
     let overlay_removed = if stopped && runtime_removed {
         match ScratchLayer::reclaim_recorded(id, Path::new(&record.scratch_path)) {
             Ok(items) => {
@@ -3103,6 +3513,7 @@ fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Tea
     };
     report_result(TeardownReport {
         session_id: id.clone(),
+        scratch_used_bytes,
         guest_stopped: stopped,
         sidecars_reaped: stopped,
         mounts_released: stopped,
@@ -3270,8 +3681,10 @@ pub struct MicroVmRunner {
     limits: ResourceLimits,
     egress_revision: u64,
     services: SessionServices,
-    selected_cli_profile: Option<SelectedCliProfile>,
+    selected_cli_profile: Option<Arc<SelectedCliProfileLoader>>,
 }
+
+pub type SelectedCliProfileLoader = dyn Fn(&AccountId) -> Result<SelectedCliProfile> + Send + Sync;
 
 impl MicroVmRunner {
     pub fn new(
@@ -3304,8 +3717,8 @@ impl MicroVmRunner {
         })
     }
 
-    pub fn with_selected_cli_profile(mut self, profile: SelectedCliProfile) -> Self {
-        self.selected_cli_profile = Some(profile);
+    pub fn with_selected_cli_profile(mut self, loader: Arc<SelectedCliProfileLoader>) -> Self {
+        self.selected_cli_profile = Some(loader);
         self
     }
 }
@@ -3318,6 +3731,22 @@ struct RunnerVmHandle {
 }
 
 impl MicroVmBackendHandle for RunnerVmHandle {
+    fn probe_liveness(&self) -> AgentRunFuture<bool> {
+        let inner = Arc::clone(&self.session.inner);
+        Box::pin(async move {
+            if inner.stopping.load(Ordering::Acquire)
+                || lock(&inner.report, &inner.description.session_id)?.is_some()
+            {
+                return Ok(false);
+            }
+            let probe_inner = Arc::clone(&inner);
+            let live = tokio::task::spawn_blocking(move || probe_inner.backend.probe_liveness())
+                .await
+                .map_err(|_| failed(MicroVmStage::Boot, &inner.description.session_id))??;
+            Ok(live && !inner.stopping.load(Ordering::Acquire))
+        })
+    }
+
     fn send_inbox_doorbell(
         &self,
         run_id: AgentRunId,
@@ -3422,6 +3851,7 @@ impl AgentRunner for MicroVmRunner {
             let repository_identity = context.worktree.repository_id.clone();
             let worktree_path = context.worktree.canonical_path.clone();
             let admission = context.guest_mcp;
+            let egress_account_id = context.egress_account_id;
             let mut spec = SessionSpec::new(
                 description,
                 fence,
@@ -3430,8 +3860,34 @@ impl AgentRunner for MicroVmRunner {
                 artifacts,
                 SessionCapacity::new(scratch_root, limits),
                 revision,
-            )?;
-            if let Some(profile) = selected_cli_profile {
+            )?
+            .with_egress_account_id(egress_account_id);
+            let mut guest_command = None;
+            if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
+                let lease = context.account_lease.as_ref().ok_or(Error::AgentTooling {
+                    reason: AgentToolingRejection::ModelUnavailable,
+                })?;
+                let loader = selected_cli_profile.as_ref().ok_or(Error::AgentTooling {
+                    reason: AgentToolingRejection::ModelUnavailable,
+                })?;
+                let profile = loader(&lease.account_id)?;
+                let expected_program = match profile.cli.as_str() {
+                    CODEX_CLI => CODEX_PROGRAM,
+                    CLAUDE_CLI => CLAUDE_PROGRAM,
+                    _ => {
+                        return Err(refused(
+                            MicroVmStage::Preflight,
+                            MicroVmRefusal::InvalidGuestProtocol,
+                        ));
+                    }
+                };
+                if command.program != expected_program {
+                    return Err(refused(
+                        MicroVmStage::Preflight,
+                        MicroVmRefusal::InvalidGuestProtocol,
+                    ));
+                }
+                guest_command = Some(guest_subscription_command(command, &profile.cli)?);
                 spec = spec.with_selected_cli_profile(profile);
             }
             let attempt = context.attempt;
@@ -3466,7 +3922,7 @@ impl AgentRunner for MicroVmRunner {
             } else {
                 None
             };
-            if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
+            if let Some(command) = guest_command.as_ref() {
                 if let Err(error) = session.launch_cli(command).await {
                     session.stop(DEFAULT_STOP_GRACE).await?;
                     return Err(error);
@@ -3653,17 +4109,23 @@ impl GuestTransport for NativeGuestTransport {
         backend: &BackendHandle,
         description: &SessionDescription,
         nonce: &[u8; HOST_NONCE_BYTES],
+        mount_identity: &MountIdentity,
     ) -> Result<GuestHandshake> {
         let mut control = connect_session_stream(backend, &description.session_id)?;
-        let mut hello_payload = CONTROL_HELLO.to_vec();
-        hello_payload.push(b':');
-        hello_payload.extend_from_slice(description.guest_manifest_sha256().as_bytes());
+        let mut greeting = Vec::with_capacity(
+            CONTROL_HELLO.len()
+                + description.guest_manifest_sha256().len()
+                + mount_identity.sha256.len(),
+        );
+        greeting.extend_from_slice(CONTROL_HELLO);
+        greeting.extend_from_slice(description.guest_manifest_sha256().as_bytes());
+        greeting.extend_from_slice(mount_identity.sha256.as_bytes());
         let hello = GuestFrame::new(
             GuestChannel::Control,
             description.session_id.clone(),
             *nonce,
             OUTPUT_SEQUENCE_STEP,
-            hello_payload,
+            greeting,
             FrameLimits::default(),
         )?;
         control
@@ -3735,7 +4197,11 @@ impl GuestTransport for NativeGuestTransport {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         self.outbound_sequence.fetch_max(frame.sequence(), Ordering::AcqRel);
-        let bytes = frame.encode(FrameLimits::default())?;
+        let bytes = frame.encode(if frame.channel() == GuestChannel::Egress {
+            FrameLimits::egress()
+        } else {
+            FrameLimits::default()
+        })?;
         if frame.channel() == GuestChannel::Egress {
             let mut egress = self.egress.lock().map_err(|_| failed(MicroVmStage::Egress, &id))?;
             return egress
@@ -3901,7 +4367,7 @@ impl GuestTransport for NativeGuestTransport {
             .name(EGRESS_READER_NAME.to_owned())
             .spawn(move || {
                 loop {
-                    let frame = GuestFrame::read_from(&mut reader, FrameLimits::default());
+                    let frame = GuestFrame::read_from(&mut reader, FrameLimits::egress());
                     let failed = frame.is_err();
                     if sender.blocking_send(frame).is_err() || failed {
                         break;

@@ -15,6 +15,7 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::transport::{ApiClient, HttpTransport, ResponseFuture, origin::InstanceOrigin};
 use reqwest::Request;
+use review_analysis::ReviewAnalysisCallbacks;
 use shared_errors::Error;
 use shared_errors::ReviewOrderRuleSource;
 use shared_types::{
@@ -143,11 +144,13 @@ fn repository_hotspots_change_order_and_broken_history_records_unavailability() 
         &ReviewOrderRuleSource::Global,
         HOTSPOT_REVIEW_TIME,
         &|| Ok(()),
-        &mut |_, _, _, _| Ok(()),
-        &mut |_| Ok("generation".to_owned()),
-        &mut |page| {
-            published.push(page);
-            Ok(())
+        ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| Ok("generation".to_owned()),
+            publish: &mut |page| {
+                published.push(page);
+                Ok(())
+            },
         },
     )
     .expect("published review analysis");
@@ -175,12 +178,14 @@ fn repository_hotspots_change_order_and_broken_history_records_unavailability() 
         &ReviewOrderRuleSource::Global,
         HOTSPOT_REVIEW_TIME,
         &|| Ok(()),
-        &mut |_, _, _, _| Ok(()),
-        &mut |partition| {
-            published_summary = Some(partition.summary.clone());
-            Ok("degraded-generation".to_owned())
+        ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |partition| {
+                published_summary = Some(partition.summary.clone());
+                Ok("degraded-generation".to_owned())
+            },
+            publish: &mut |_| Ok(()),
         },
-        &mut |_| Ok(()),
     )
     .expect("published review without hotspot history");
     assert_eq!(degraded.files.len(), inventory.files.len());

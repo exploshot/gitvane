@@ -1,13 +1,15 @@
 use crate::RepositoryLeaseFence;
 use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
-use rustix::fs::{AtFlags, Mode, OFlags, open, openat, unlinkat};
+use rustix::fs::{
+    AtFlags, FileType, Mode, OFlags, RawMode, fchmod, open, openat, statat, unlinkat,
+};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use std::collections::BTreeMap;
 #[cfg(target_os = "linux")]
 use std::fs;
 use std::fs::File;
-use std::io::Read;
-use std::io::Write;
+use std::io::{Read, Write};
 #[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::MetadataExt;
@@ -16,8 +18,7 @@ use std::time::SystemTime;
 
 mod scan;
 
-use super::protocol::HOST_NONCE_BYTES;
-use super::protocol::MountIdentity;
+use super::protocol::{HOST_NONCE_BYTES, MountIdentity};
 pub(crate) use scan::scan_held_tree;
 
 const DIRECTORY_FLAGS: OFlags =
@@ -25,6 +26,8 @@ const DIRECTORY_FLAGS: OFlags =
 const FILE_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
 const CHALLENGE_FILE_PREFIX: &str = ".gitvane-share-";
+const MOUNT_NONCE_FILE: &str = ".gitvane-mount-nonce";
+const MOUNT_NONCE_MODE: RawMode = 0o600;
 
 pub struct ShareChallenge {
     directory: File,
@@ -62,6 +65,7 @@ pub struct WorktreeShare {
     inode: u64,
     owner: u32,
     directories: BTreeMap<PathBuf, (u64, u64)>,
+    mount_nonce: Option<[u8; HOST_NONCE_BYTES]>,
 }
 
 pub struct AnchoredReader<'a> {
@@ -98,7 +102,7 @@ impl WorktreeShare {
             metadata.dev(),
             MicroVmStage::Preflight,
         )?;
-        Ok(Self {
+        let mut share = Self {
             identity: identity.clone(),
             active_checkout: active_checkout.to_path_buf(),
             fence,
@@ -107,7 +111,10 @@ impl WorktreeShare {
             inode: metadata.ino(),
             owner: metadata.uid(),
             directories,
-        })
+            mount_nonce: None,
+        };
+        share.create_mount_nonce()?;
+        Ok(share)
     }
 
     pub fn revalidate(&self) -> Result<()> {
@@ -151,13 +158,62 @@ impl WorktreeShare {
         self.fence
     }
 
+    // see NGG-68
     pub fn mount_identity(&self) -> Result<MountIdentity> {
-        let metadata =
-            self.directory.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
-        if metadata.dev() != self.device || metadata.ino() != self.inode {
+        let nonce =
+            self.mount_nonce.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
+        let mounted = self.reader().read(Path::new(MOUNT_NONCE_FILE))?;
+        if mounted.bytes.len() != nonce.len()
+            || mounted.bytes.iter().zip(nonce).fold(0_u8, |difference, (a, b)| difference | (a ^ b))
+                != 0
+        {
             return Err(unsafe_worktree(MicroVmStage::Mount));
         }
-        Ok(MountIdentity { device: metadata.dev(), inode: metadata.ino() })
+        Ok(MountIdentity { sha256: format!("{:x}", Sha256::digest(nonce)) })
+    }
+
+    pub fn clear_mount_identity(&mut self) -> Result<()> {
+        if self.mount_nonce.is_some() {
+            unlinkat(&self.directory, MOUNT_NONCE_FILE, AtFlags::empty())
+                .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+            self.mount_nonce = None;
+        }
+        Ok(())
+    }
+
+    fn create_mount_nonce(&mut self) -> Result<()> {
+        self.remove_stale_mount_nonce()?;
+        let mut nonce = [0_u8; HOST_NONCE_BYTES];
+        getrandom::fill(&mut nonce).map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        let mut file = File::from(
+            openat(
+                &self.directory,
+                MOUNT_NONCE_FILE,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::from_raw_mode(MOUNT_NONCE_MODE),
+            )
+            .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?,
+        );
+        self.mount_nonce = Some(nonce);
+        fchmod(&file, Mode::from_raw_mode(MOUNT_NONCE_MODE))
+            .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        file.write_all(&nonce).map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        file.sync_all().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        Ok(())
+    }
+
+    fn remove_stale_mount_nonce(&self) -> Result<()> {
+        let existing = match statat(&self.directory, MOUNT_NONCE_FILE, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(existing) => existing,
+            Err(rustix::io::Errno::NOENT) => return Ok(()),
+            Err(_) => return Err(unsafe_worktree(MicroVmStage::Mount)),
+        };
+        if FileType::from_raw_mode(existing.st_mode) != FileType::RegularFile {
+            return Err(unsafe_worktree(MicroVmStage::Mount));
+        }
+        unlinkat(&self.directory, MOUNT_NONCE_FILE, AtFlags::empty())
+            .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        Ok(())
     }
 
     pub fn challenge(&self, session_nonce: &[u8; HOST_NONCE_BYTES]) -> Result<ShareChallenge> {
@@ -170,7 +226,7 @@ impl WorktreeShare {
             &directory,
             name.as_str(),
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::from_raw_mode(0o600),
+            Mode::from_raw_mode(MOUNT_NONCE_MODE),
         )
         .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
         let mut challenge = ShareChallenge { directory, name, expected: hex_bytes(&contents) };
@@ -200,6 +256,14 @@ fn hex_bytes(bytes: &[u8]) -> String {
         hex.push(DIGITS[(byte & 0x0f) as usize] as char);
     }
     hex
+}
+
+impl Drop for WorktreeShare {
+    fn drop(&mut self) {
+        if self.mount_nonce.is_some() {
+            let _ = unlinkat(&self.directory, MOUNT_NONCE_FILE, AtFlags::empty());
+        }
+    }
 }
 
 fn validate_contents(

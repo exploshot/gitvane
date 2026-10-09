@@ -41,8 +41,8 @@ const INDEX_FILE_NAME: &str = "index";
 #[cfg(unix)]
 const PINNED_PATH_NOT_UTF8: &str = "pinned directory path is not valid UTF-8";
 const OBJECTS_DIRECTORY_NAME: &str = "objects";
-#[cfg(unix)]
 const GIT_DIRECTORY_ENTRY: &str = ".git";
+const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir:";
 #[cfg(unix)]
 const LOCAL_CHECK_HEAD: &str = "HEAD";
 #[cfg(unix)]
@@ -837,10 +837,12 @@ fn open_repository_at(path: &Path) -> Result<Repository, Error> {
         Some(git_dir) => git_dir.as_path(),
         None => path,
     };
-    let repository = Repository::open(open_path).map_err(|err| Error::Repo {
-        operation: OPEN_OPERATION,
-        path: Some(open_path.to_path_buf()),
-        detail: err.message().to_string(),
+    let repository = Repository::open(open_path).map_err(|error| {
+        let git_entry = match selection.and_then(|selection| selection.git_dir.as_ref()) {
+            Some(git_dir) => git_dir.clone(),
+            None => path.join(GIT_DIRECTORY_ENTRY),
+        };
+        repository_open_error(path, open_path, &git_entry, error)
     })?;
     if selection.is_some_and(|selection| selection.git_dir.is_some()) {
         repository.set_workdir(path, false).map_err(|error| git_err(SELECT_OPERATION, error))?;
@@ -870,6 +872,52 @@ fn open_repository_at(path: &Path) -> Result<Repository, Error> {
         }
     }
     Ok(repository)
+}
+
+fn repository_open_error(
+    path: &Path,
+    open_path: &Path,
+    git_entry: &Path,
+    error: git2::Error,
+) -> Error {
+    if error.code() == ErrorCode::NotFound {
+        match std::fs::metadata(git_entry) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Error::RepositoryNotFound { path: path.to_path_buf() };
+            }
+            Err(error) => return repository_directory_error(git_entry, error),
+            Ok(metadata) if metadata.is_file() => {
+                let contents = match std::fs::read_to_string(git_entry) {
+                    Ok(contents) => contents,
+                    Err(error) => return repository_directory_error(git_entry, error),
+                };
+                if let Some(target) = contents
+                    .lines()
+                    .next()
+                    .and_then(|line| line.strip_prefix(GIT_DIRECTORY_POINTER_PREFIX))
+                    .map(str::trim)
+                    .filter(|target| !target.is_empty())
+                {
+                    let target = Path::new(target);
+                    let target =
+                        if target.is_absolute() { target.to_path_buf() } else { path.join(target) };
+                    match std::fs::metadata(&target) {
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            return Error::RepositoryNotFound { path: path.to_path_buf() };
+                        }
+                        Err(error) => return repository_directory_error(&target, error),
+                        Ok(_) => {}
+                    }
+                }
+            }
+            Ok(_) => {}
+        }
+    }
+    Error::Repo {
+        operation: OPEN_OPERATION,
+        path: Some(open_path.to_path_buf()),
+        detail: error.message().to_string(),
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

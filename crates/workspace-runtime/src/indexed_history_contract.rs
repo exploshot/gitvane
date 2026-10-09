@@ -215,7 +215,10 @@ impl ReadResult {
             ) => true,
             (
                 Self::OwnershipGaps(
-                    shared_types::repository_insights::OwnershipGaps::Unavailable { reason },
+                    shared_types::repository_insights::OwnershipGaps::Unavailable { reason }
+                    | shared_types::repository_insights::OwnershipGaps::RepositoryUnavailable {
+                        reason,
+                    },
                 ),
                 ReadOperation::CurrentOwnershipGaps { .. },
             ) => {

@@ -10,7 +10,7 @@ CREATE TABLE agent_run_usage (
 ) STRICT;
 
 INSERT INTO agent_run_usage (run_id, input_tokens, output_tokens, cached_input_tokens, cache_creation_input_tokens, cost_micros_usd)
-SELECT run_id, input_tokens, output_tokens, cached_input_tokens, cache_creation_input_tokens, cost_micros_usd
+SELECT run_id, COALESCE(input_tokens, 0), COALESCE(output_tokens, 0), COALESCE(cached_input_tokens, 0), COALESCE(cache_creation_input_tokens, 0), cost_micros_usd
 FROM agent_run_usage_nullable;
 
 DROP TABLE agent_run_usage_nullable;

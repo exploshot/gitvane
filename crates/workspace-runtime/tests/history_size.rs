@@ -76,6 +76,47 @@ fn known_blob_sizes_rank_with_first_last_and_head_membership() {
 }
 
 #[test]
+fn scoped_audit_checks_blob_path_membership_in_the_head_tree() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(directory.path()).unwrap();
+    add(&repo, "shared.bin", b"same blob");
+    let scanned = commit(&repo, "scanned");
+    add(&repo, "head-only.bin", b"head");
+    commit(&repo, "head");
+    repo.reference("refs/custom/audit", scanned, false, "fixture ref").unwrap();
+
+    let scope = RefScope::Explicit { refs: vec!["refs/custom/audit".to_owned()] };
+    let report =
+        ready(audit(directory.path().to_str().unwrap(), &scope, None, &|| Ok(())).unwrap());
+    let shared_rows: Vec<_> =
+        report.blobs.iter().filter(|blob| blob.path == "shared.bin").collect();
+    assert!(!shared_rows.is_empty());
+    assert!(shared_rows.iter().all(|blob| blob.at_head));
+}
+
+#[test]
+fn reclaimable_bytes_exclude_blobs_retained_at_another_head_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(directory.path()).unwrap();
+    add(&repo, "removed.bin", b"shared retained blob");
+    commit(&repo, "removed path");
+    remove(&repo, "removed.bin");
+    add(&repo, "retained.bin", b"shared retained blob");
+    commit(&repo, "retained under another path");
+
+    let report =
+        ready(audit(directory.path().to_str().unwrap(), &RefScope::All, None, &|| Ok(())).unwrap());
+    let removed_rows: Vec<_> =
+        report.blobs.iter().filter(|blob| blob.path == "removed.bin").collect();
+    let retained_rows: Vec<_> =
+        report.blobs.iter().filter(|blob| blob.path == "retained.bin").collect();
+    assert!(!removed_rows.is_empty());
+    assert!(!retained_rows.is_empty());
+    assert_eq!(removed_rows[0].oid, retained_rows[0].oid);
+    assert_eq!(report.estimated_reclaimable_bytes, 0);
+}
+
+#[test]
 fn cache_snapshot_changes_when_history_gains_a_larger_blob() {
     let directory = tempfile::tempdir().unwrap();
     let repo = git2::Repository::init(directory.path()).unwrap();

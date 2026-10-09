@@ -72,7 +72,7 @@ fn agent_run_usage_migration_is_additive_and_reversible() {
 }
 
 #[test]
-fn agent_run_usage_nullable_migration_preserves_existing_rows() {
+fn agent_run_usage_nullable_migration_preserves_rows_and_rolls_back_partial_usage() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, USAGE_VERSION);
@@ -103,6 +103,21 @@ fn agent_run_usage_nullable_migration_preserves_existing_rows() {
         .expect("unreported token fields")
         .count;
     assert_eq!(missing, 1);
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("rollback nullable usage");
+    assert_eq!(reverted.to_string(), LATEST_VERSION);
+    let rolled_back =
+        diesel::sql_query("SELECT input_tokens AS count FROM agent_run_usage WHERE run_id = ?")
+            .bind::<Text, _>(second.run.run_id.to_hex())
+            .get_result::<RowCount>(&mut connection)
+            .expect("rolled back partial usage")
+            .count;
+    assert_eq!(rolled_back, 5);
+    let zeroed: i64 = diesel::sql_query("SELECT output_tokens + cached_input_tokens + cache_creation_input_tokens AS count FROM agent_run_usage WHERE run_id = ?")
+        .bind::<Text, _>(second.run.run_id.to_hex())
+        .get_result::<RowCount>(&mut connection)
+        .expect("rolled back omitted usage")
+        .count;
+    assert_eq!(zeroed, 0);
 }
 
 #[tokio::test]

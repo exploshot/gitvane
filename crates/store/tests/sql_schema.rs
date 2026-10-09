@@ -33,6 +33,8 @@ use store::sql_schema::{
 use crate::sql_support::{open_in, scratch, user_table_names};
 
 const ZERO_ROWS: i64 = 0;
+const USAGE_RUN_ID: &str = "schema-usage-run";
+const EXPECTED_USAGE_INPUT_TOKENS: i64 = 13;
 
 #[test]
 fn artifact_table_is_in_the_complete_sql_catalog() {
@@ -121,6 +123,27 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(process_identity_rows.is_empty());
     covered += 1;
 
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind::<diesel::sql_types::Text, _>(USAGE_RUN_ID)
+        .bind::<diesel::sql_types::Text, _>("schema-usage-group")
+        .bind::<diesel::sql_types::Text, _>("schema-usage-repository")
+        .bind::<diesel::sql_types::Text, _>("local_task")
+        .bind::<diesel::sql_types::Text, _>("schema-usage-task")
+        .bind::<diesel::sql_types::Text, _>("queued")
+        .bind::<diesel::sql_types::Text, _>("direct_process")
+        .bind::<diesel::sql_types::BigInt, _>(0)
+        .bind::<diesel::sql_types::BigInt, _>(0)
+        .bind::<diesel::sql_types::Text, _>("none")
+        .bind::<diesel::sql_types::BigInt, _>(0)
+        .bind::<diesel::sql_types::BigInt, _>(0)
+        .execute(&mut connection)
+        .expect("usage projection run");
+    diesel::sql_query("INSERT INTO agent_run_usage (run_id, input_tokens) VALUES (?, ?)")
+        .bind::<diesel::sql_types::Text, _>(USAGE_RUN_ID)
+        .bind::<diesel::sql_types::BigInt, _>(EXPECTED_USAGE_INPUT_TOKENS)
+        .execute(&mut connection)
+        .expect("usage projection row");
+
     let usage_rows = agent_run_usage::table
         .select((
             agent_run_usage::run_id,
@@ -130,12 +153,14 @@ fn every_declared_column_survives_the_applied_migrations() {
             agent_run_usage::cache_creation_input_tokens,
             agent_run_usage::cost_micros_usd,
         ))
-        .limit(ZERO_ROWS)
         .load::<(String, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>)>(
             &mut connection,
         )
         .expect("agent run usage projection");
-    assert!(usage_rows.is_empty());
+    assert!(!usage_rows.is_empty());
+    assert_eq!(usage_rows.len(), 1);
+    assert_eq!(usage_rows[0].1, Some(EXPECTED_USAGE_INPUT_TOKENS));
+    assert_eq!(usage_rows[0].2, None);
     covered += 1;
 
     let unread_output_rows = agent_run_unread_output::table

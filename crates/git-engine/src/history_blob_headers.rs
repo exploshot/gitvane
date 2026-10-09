@@ -3,6 +3,8 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::history_purge::RefScope;
 use shared_types::repository_insights::SIZE_INSIGHT_PATH_BYTES;
+use std::collections::HashSet;
+use std::path::Path;
 
 use crate::history_purge::{commit_target, selected_refs};
 use crate::repository::{git_err, open_repository};
@@ -29,6 +31,7 @@ pub struct HistoryBlobHeader<'a> {
     pub size_bytes: u64,
     pub commit_oid: Oid,
     pub at_head: bool,
+    pub reachable_at_head: bool,
 }
 
 pub fn capture_history_blob_snapshot(
@@ -84,6 +87,32 @@ pub fn walk_history_blob_headers(
         .map(Oid::from_str)
         .transpose()
         .map_err(|error| git_err(OPERATION, error))?;
+    let mut head_paths = std::collections::HashMap::new();
+    let mut head_blobs = HashSet::new();
+    if let Some(head_oid) = head {
+        let head_commit =
+            repository.find_commit(head_oid).map_err(|error| git_err(OPERATION, error))?;
+        let head_tree = head_commit.tree().map_err(|error| git_err(OPERATION, error))?;
+        let mut failure = None;
+        let walked = head_tree.walk(TreeWalkMode::PreOrder, |root, entry| {
+            if let Err(error) = checkpoint() {
+                failure = Some(error);
+                return TreeWalkResult::Abort;
+            }
+            if entry.kind() == Some(ObjectType::Blob) {
+                head_blobs.insert(entry.id());
+                if let Some(name) = entry.name() {
+                    let path = format!("{root}{name}");
+                    head_paths.insert(path, entry.id());
+                }
+            }
+            TreeWalkResult::Ok
+        });
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        walked.map_err(|error| git_err(OPERATION, error))?;
+    }
     let odb = repository.odb().map_err(|error| git_err(OPERATION, error))?;
     let mut walk = repository.revwalk().map_err(|error| git_err(OPERATION, error))?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
@@ -102,7 +131,6 @@ pub fn walk_history_blob_headers(
         let oid = next.map_err(|error| git_err(OPERATION, error))?;
         let commit = repository.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         let tree = commit.tree().map_err(|error| git_err(OPERATION, error))?;
-        let at_head = head.as_ref() == Some(&oid);
         let mut failure = None;
         let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
             if entry.kind() != Some(ObjectType::Blob) {
@@ -129,12 +157,15 @@ pub fn walk_history_blob_headers(
                     });
                 }
                 let size_bytes = u64::try_from(size).map_err(|_| scan_limit())?;
+                let at_head = head_paths.get(&path) == Some(&entry.id());
+                let reachable_at_head = head_blobs.contains(&entry.id());
                 visit(HistoryBlobHeader {
                     path: &path,
                     oid: entry.id(),
                     size_bytes,
                     commit_oid: oid,
                     at_head,
+                    reachable_at_head,
                 })
             })();
             match outcome {

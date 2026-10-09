@@ -42,12 +42,16 @@ pub fn audit(
         return Ok(HistorySizeOutcome::Ready(report));
     }
     let mut blobs: Vec<LargeHistoryBlob> = Vec::with_capacity(SIZE_INSIGHT_LIMIT);
+    let mut reachable_at_head = BTreeSet::new();
     let complete = git_engine::history_blob_headers::walk_history_blob_headers(
         repo_path,
         &snapshot,
         checkpoint,
         &mut |header| {
             let oid = header.oid.to_string();
+            if header.reachable_at_head {
+                reachable_at_head.insert(oid.clone());
+            }
             if let Some(existing) =
                 blobs.iter_mut().find(|row| row.path == header.path && row.oid == oid)
             {
@@ -107,7 +111,11 @@ pub fn audit(
     blobs.sort_by(rank);
     let mut counted = BTreeSet::new();
     let estimated_reclaimable_bytes = blobs.iter().fold(0u64, |total, row| {
-        if counted.insert(row.oid.as_str()) { total.saturating_add(row.size_bytes) } else { total }
+        if !reachable_at_head.contains(&row.oid) && counted.insert(row.oid.as_str()) {
+            total.saturating_add(row.size_bytes)
+        } else {
+            total
+        }
     });
     let report = HistorySizeReport {
         schema_version: SIZE_INSIGHT_SCHEMA_VERSION,

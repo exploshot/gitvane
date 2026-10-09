@@ -116,9 +116,8 @@ pub fn score(commits: &[CouplingCommit], paths: &[String]) -> CouplingReport {
             }
         }
     }
-    if selected.iter().any(|path| !appearances.contains_key(*path)) {
-        return CouplingReport::Unavailable { reason: CouplingUnavailableReason::Path };
-    }
+    let (observed_paths, unobserved_paths): (Vec<_>, Vec<_>) =
+        selected.iter().partition(|path| appearances.contains_key(**path));
     let mut relations = Vec::new();
     for ((path, companion), support) in pairs {
         if !selected.contains(path) || support < COUPLING_MIN_SUPPORT {
@@ -142,7 +141,8 @@ pub fn score(commits: &[CouplingCommit], paths: &[String]) -> CouplingReport {
     CouplingReport::Ready {
         window_commits: commits.len() as u32,
         eligible_commits: eligible,
-        observed_paths: selected.into_iter().map(str::to_owned).collect(),
+        observed_paths: observed_paths.into_iter().map(|path| (*path).to_owned()).collect(),
+        unobserved_paths: unobserved_paths.into_iter().map(|path| (*path).to_owned()).collect(),
         relations,
         missing,
     }

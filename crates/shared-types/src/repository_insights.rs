@@ -31,6 +31,7 @@ pub enum CouplingReport {
         window_commits: u32,
         eligible_commits: u32,
         observed_paths: Vec<String>,
+        unobserved_paths: Vec<String>,
         relations: Vec<CouplingRelation>,
         missing: Vec<CouplingRelation>,
     },
@@ -43,6 +44,5 @@ pub enum CouplingReport {
 #[serde(rename_all = "camelCase")]
 pub enum CouplingUnavailableReason {
     Repository,
-    Path,
     Cache,
 }

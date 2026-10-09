@@ -1,7 +1,7 @@
 use crate::common;
 
 use clap::{Parser, error::ErrorKind};
-use common::{assert_failure, gv, json_in};
+use common::{assert_failure, gv, gv_in, json_in};
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, GlobalArgs};
 use std::ffi::OsString;
@@ -89,11 +89,17 @@ fn global_options_parse_before_or_after_the_subcommand() {
     assert_eq!(reply["result"]["status"], "ready");
     assert_eq!(reply["result"]["windowCommits"], 1);
     assert_eq!(reply["result"]["eligibleCommits"], 1);
+    assert_eq!(reply["result"]["observedPaths"], serde_json::json!([common::TRACKED]));
+    assert_eq!(reply["result"]["unobservedPaths"], serde_json::json!([]));
     assert_eq!(reply["result"]["relations"].as_array().expect("relations").len(), 0);
     let (status, missing) = json_in(&fixture.path, ["insights", "coupling", "missing.txt"]);
     assert_eq!(status, 0);
-    assert_eq!(missing["result"]["status"], "unavailable");
-    assert_eq!(missing["result"]["reason"], "path");
+    assert_eq!(missing["result"]["status"], "ready");
+    assert_eq!(missing["result"]["observedPaths"], serde_json::json!([]));
+    assert_eq!(missing["result"]["unobservedPaths"], serde_json::json!(["missing.txt"]));
+    let missing_text = gv_in(&fixture.path, ["insights", "coupling", "missing.txt"]);
+    assert!(missing_text.status.success());
+    assert_eq!(missing_text.stdout, b"Coupling unavailable\n");
     let unavailable_path = fixture.path.join("missing-repository");
     let output = gv([
         "insights",

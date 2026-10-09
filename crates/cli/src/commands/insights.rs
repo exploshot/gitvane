@@ -23,10 +23,11 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
     match command {
         InsightsCommand::Coupling { path } => {
             let path = target.path_argument(&path)?;
-            let result = match target.read(ReadOperation::Coupling { paths: vec![path] }).await {
-                Ok(result) => result,
-                Err(_) => return unavailable(),
-            };
+            let result =
+                match target.read(ReadOperation::Coupling { paths: vec![path.clone()] }).await {
+                    Ok(result) => result,
+                    Err(_) => return unavailable(),
+                };
             let ReadResult::Coupling(report) = &result else {
                 return Err(result_mismatch(COMMAND));
             };
@@ -34,6 +35,10 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
                 shared_types::repository_insights::CouplingReport::Unavailable { .. } => {
                     UNAVAILABLE.to_owned()
                 }
+                shared_types::repository_insights::CouplingReport::Ready {
+                    unobserved_paths,
+                    ..
+                } if unobserved_paths.contains(&path) => UNAVAILABLE.to_owned(),
                 shared_types::repository_insights::CouplingReport::Ready { relations, .. } => {
                     let mut lines = vec![READY.to_owned()];
                     lines.extend(relations.iter().map(|relation| {

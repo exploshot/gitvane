@@ -277,6 +277,7 @@ impl Script {
                     window_commits: COUPLING_WINDOW_COMMITS,
                     eligible_commits: COUPLING_WINDOW_COMMITS,
                     observed_paths: paths.clone(),
+                    unobserved_paths: Vec::new(),
                     relations: vec![CouplingRelation {
                         path: COUPLING_SOURCE.to_owned(),
                         companion: COUPLING_COMPANION.to_owned(),
@@ -291,6 +292,7 @@ impl Script {
                 window_commits: 1,
                 eligible_commits: 1,
                 observed_paths: Vec::new(),
+                unobserved_paths: Vec::new(),
                 relations: Vec::new(),
                 missing: Vec::new(),
             }),

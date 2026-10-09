@@ -50,7 +50,7 @@ beforeEach(() => {
   commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account, { ...account, connectionId: 'second' }], unavailable: [] } })
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: '/repo' } })
   commands.resolveMergeBase.mockImplementation((_path, baseOid) => Promise.resolve({ status: 'ok', data: baseOid }))
-  commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, observedPaths: ['first.ts'], relations: [], missing: [] } })
+  commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, observedPaths: ['first.ts'], unobservedPaths: [], relations: [], missing: [] } })
 })
 describe('independent provider review tabs', () => {
   it('checks coupling for the complete PR file set', async () => {
@@ -78,7 +78,7 @@ describe('independent provider review tabs', () => {
     commands.getRepositoryCoupling.mockImplementation((_repoPath: string, paths: string[]) => {
       const relation = { path: 'first.ts', companion: 'companion.ts', score: 0.75, support: 3, pathCommits: 4 }
       return Promise.resolve({ status: 'ok', data: { status: 'ready', windowCommits: 4,
-        eligibleCommits: 4, observedPaths: paths, relations: [relation],
+        eligibleCommits: 4, observedPaths: paths, unobservedPaths: [], relations: [relation],
         missing: paths.includes('companion.ts') ? [] : [relation] } })
     })
     const id = open()
@@ -106,7 +106,7 @@ describe('independent provider review tabs', () => {
     const relation = { path: 'first.ts', companion: 'companion.ts', score: 0.75, support: 3, pathCommits: 4 }
     commands.getRepositoryCoupling.mockImplementation((_repoPath: string, paths: string[]) =>
       Promise.resolve({ status: 'ok', data: { status: 'ready', windowCommits: 4,
-        eligibleCommits: 4, observedPaths: paths, relations: [relation], missing: [relation] } }))
+        eligibleCommits: 4, observedPaths: ['first.ts'], unobservedPaths: [newPath], relations: [relation], missing: [relation] } }))
     const id = open()
     await useReviewTabsStore().load(id)
     const pinia = getActivePinia()
@@ -118,7 +118,9 @@ describe('independent provider review tabs', () => {
     expect(paths.length).toBe(detail.files.items.length)
     expect(paths).toEqual(['first.ts', newPath])
     expect(commands.getRepositoryCoupling).toHaveBeenCalledWith('/repo', paths)
-    expect(wrapper.get('[data-ui="coupling"]').text()).toBe(COUPLING_COPY.reviewWarning('first.ts', 'companion.ts'))
+    expect(wrapper.get('[data-ui="coupling"]').attributes('data-state')).toBe('partial')
+    expect(wrapper.get('[data-ui="coupling"]').text()).toContain(COUPLING_COPY.reviewWarning('first.ts', 'companion.ts'))
+    expect(wrapper.get('[data-ui="coupling"]').text()).toContain(COUPLING_COPY.unobservedPath(newPath))
     wrapper.unmount()
   })
   it('routes review workspace operations through store actions', async () => {

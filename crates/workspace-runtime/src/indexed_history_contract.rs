@@ -131,24 +131,27 @@ impl ReadResult {
                     window_commits,
                     eligible_commits,
                     observed_paths,
+                    unobserved_paths,
                     relations,
                     ..
                 } => {
                     *window_commits <= git_engine::COUPLING_WINDOW as u32
                         && eligible_commits <= window_commits
+                        && observed_paths.iter().all(|path| paths.contains(path))
+                        && unobserved_paths.iter().all(|path| paths.contains(path))
                         && observed_paths
-                            == &paths
-                                .iter()
-                                .collect::<std::collections::BTreeSet<_>>()
-                                .into_iter()
-                                .cloned()
-                                .collect::<Vec<_>>()
+                            .iter()
+                            .chain(unobserved_paths)
+                            .collect::<std::collections::BTreeSet<_>>()
+                            == paths.iter().collect::<std::collections::BTreeSet<_>>()
+                        && observed_paths.len() + unobserved_paths.len()
+                            == paths.iter().collect::<std::collections::BTreeSet<_>>().len()
                         && relations.iter().all(|relation| {
                             crate::repository_insights::valid_selection_path(&relation.path)
                                 && crate::repository_insights::valid_selection_path(
                                     &relation.companion,
                                 )
-                                && paths.contains(&relation.path)
+                                && observed_paths.contains(&relation.path)
                                 && relation.score.is_finite()
                                 && (crate::repository_insights::COUPLING_MIN_SCORE..=1.0)
                                     .contains(&relation.score)

@@ -45,6 +45,7 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
         window_commits,
         eligible_commits,
         observed_paths,
+        unobserved_paths,
         relations,
         missing,
     } = first
@@ -54,6 +55,8 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
     assert_eq!(window_commits, 5);
     assert_eq!(eligible_commits, 4);
     assert_eq!(observed_paths, selected);
+    assert_eq!(selected.len(), 1);
+    assert!(unobserved_paths.is_empty());
     assert_eq!(relations.len(), 1);
     assert_eq!(missing.len(), 1);
     assert_eq!(relations[0].path, SOURCE);
@@ -99,7 +102,7 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
 }
 
 #[test]
-fn unavailable_repository_and_path_are_typed() {
+fn unavailable_repository_and_unobserved_path_are_typed() {
     let directory = tempfile::tempdir().expect("directory");
     let missing = directory.path().join("missing");
     let report = workspace_runtime::repository_insights::coupling(
@@ -118,22 +121,87 @@ fn unavailable_repository_and_path_are_typed() {
         &["absent.txt".to_owned()],
         None,
     );
-    assert_eq!(report, CouplingReport::Unavailable { reason: CouplingUnavailableReason::Path });
+    let CouplingReport::Ready { observed_paths, unobserved_paths, relations, missing, .. } = report
+    else {
+        panic!("expected path-level unavailability");
+    };
+    assert_eq!(unobserved_paths, vec!["absent.txt".to_owned()]);
+    assert_eq!(unobserved_paths.len(), 1);
+    assert!(observed_paths.is_empty());
+    assert!(relations.is_empty());
+    assert!(missing.is_empty());
 }
 
 #[test]
-fn mixed_known_and_missing_paths_are_unavailable() {
+fn copied_unseen_pr_path_preserves_known_companion_warning() {
     let directory = tempfile::tempdir().expect("directory");
     let repo = Repository::init(directory.path()).expect("repository");
     for sequence in 0..3 {
         commit(&repo, directory.path(), &[SOURCE, COMPANION], sequence);
     }
+    let copied = "copied.txt";
+    std::fs::write(directory.path().join(SOURCE), "pr change").expect("change source");
+    std::fs::copy(directory.path().join(COMPANION), directory.path().join(copied))
+        .expect("copy unchanged companion");
+    let selected = vec![SOURCE.to_owned(), copied.to_owned()];
     let report = workspace_runtime::repository_insights::coupling(
         directory.path().to_str().expect("path"),
-        &[SOURCE.to_owned(), "new.txt".to_owned()],
+        &selected,
         None,
     );
-    assert_eq!(report, CouplingReport::Unavailable { reason: CouplingUnavailableReason::Path });
+    let request = workspace_runtime::reads::ReadOperation::Coupling { paths: selected.clone() };
+    assert!(
+        workspace_runtime::reads::ReadResult::Coupling(report.clone())
+            .reconciled_indexed_history(&request)
+            .is_ok()
+    );
+    let CouplingReport::Ready { observed_paths, unobserved_paths, relations, missing, .. } = report
+    else {
+        panic!("expected mixed path report");
+    };
+    assert_eq!(selected.len(), 2);
+    assert_eq!(observed_paths, vec![SOURCE.to_owned()]);
+    assert_eq!(unobserved_paths, vec![copied.to_owned()]);
+    assert_eq!(relations.len(), 1);
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].path, SOURCE);
+    assert_eq!(missing[0].companion, COMPANION);
+}
+
+#[test]
+fn mixed_path_coverage_rejects_missing_and_overlapping_remote_paths() {
+    let selected = vec![SOURCE.to_owned(), "new.txt".to_owned()];
+    let commits =
+        vec![CouplingCommit { oid: "observed".to_owned(), files: vec![SOURCE.to_owned()] }];
+    let report = workspace_runtime::repository_insights::score(&commits, &selected);
+    let request = workspace_runtime::reads::ReadOperation::Coupling { paths: selected.clone() };
+    assert_eq!(selected.len(), 2);
+    assert_eq!(commits.len(), 1);
+    assert!(
+        workspace_runtime::reads::ReadResult::Coupling(report.clone())
+            .validate_indexed_history(&request)
+            .is_ok()
+    );
+    let mut missing = report.clone();
+    let CouplingReport::Ready { unobserved_paths, .. } = &mut missing else {
+        panic!("expected mixed path report");
+    };
+    unobserved_paths.clear();
+    assert!(
+        workspace_runtime::reads::ReadResult::Coupling(missing)
+            .validate_indexed_history(&request)
+            .is_err()
+    );
+    let mut overlapping = report;
+    let CouplingReport::Ready { observed_paths, .. } = &mut overlapping else {
+        panic!("expected mixed path report");
+    };
+    observed_paths.push(selected[1].clone());
+    assert!(
+        workspace_runtime::reads::ReadResult::Coupling(overlapping)
+            .validate_indexed_history(&request)
+            .is_err()
+    );
 }
 
 #[test]
@@ -156,6 +224,7 @@ fn ready_without_relations_requires_observed_selected_paths() {
         window_commits,
         eligible_commits,
         observed_paths,
+        unobserved_paths,
         relations,
         missing,
     } = report.clone()
@@ -166,6 +235,8 @@ fn ready_without_relations_requires_observed_selected_paths() {
     assert!(eligible_commits > 0);
     assert!(!selected.is_empty());
     assert_eq!(observed_paths, selected);
+    assert_eq!(selected.len(), 1);
+    assert!(unobserved_paths.is_empty());
     assert!(relations.is_empty());
     assert!(missing.is_empty());
     let request = workspace_runtime::reads::ReadOperation::Coupling { paths: selected };

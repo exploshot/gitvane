@@ -1,11 +1,12 @@
 function installPreviewAdapterBridge(window, config) {
-  if (window.location.origin !== config.origin) return
+  if (window.location.origin !== config.origin || Object.hasOwn(window, config.global)) return false
   let epoch = null
   let inFlight = false
   let failed = false
   const pending = []
   const drain = () => {
     if (epoch === null || inFlight || pending.length === 0) return
+    if (window.location.origin !== config.origin) return
     const message = pending.shift()
     const payload = JSON.stringify({
       sessionId: config.sessionId,
@@ -28,7 +29,7 @@ function installPreviewAdapterBridge(window, config) {
     drain()
   }
   const send = (message) => {
-    if (failed) return
+    if (failed || window.location.origin !== config.origin) return
     if (pending.length >= config.pendingLimit) {
       fail()
       return
@@ -46,14 +47,19 @@ function installPreviewAdapterBridge(window, config) {
     inFlight = false
     drain()
   })
-  Object.defineProperty(window, config.global, {
-    value: Object.freeze({
-      sessionId: config.sessionId,
-      revision: config.revision,
-      protocolVersion: config.protocolVersion,
-      hostCapabilities: config.hostCapabilities,
-      send,
-    }),
-    configurable: false,
-  })
+  try {
+    Object.defineProperty(window, config.global, {
+      value: Object.freeze({
+        sessionId: config.sessionId,
+        revision: config.revision,
+        protocolVersion: config.protocolVersion,
+        hostCapabilities: config.hostCapabilities,
+        send,
+      }),
+      configurable: false,
+    })
+    return true
+  } catch {
+    return false
+  }
 }

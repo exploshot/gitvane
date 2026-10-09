@@ -20,7 +20,8 @@ vi.mock('@/api/preview', () => browser)
 
 const OID_LENGTH = 40
 const REVISION = 'a'.repeat(OID_LENGTH)
-const props = { tabId: 'review', repositoryPath: '/repo', pullRequestId: 'pull:1', revision: REVISION, width: PREVIEW_PANEL_DEFAULT_WIDTH_PX }
+const props = { tabId: 'review', repositoryPath: '/repo', pullRequestId: 'pull:1', revision: REVISION,
+  width: PREVIEW_PANEL_DEFAULT_WIDTH_PX, changedPaths: ['src/App.vue'] }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 enableAutoUnmount(afterEach)
 
@@ -300,6 +301,45 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain('/account')
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.adapterFocus}: first"]`).trigger('click')
     expect(browser.focusPreviewInstance).toHaveBeenCalledWith(expect.any(String), 'first')
+  })
+
+  it('shows only changed revision files and keeps manual navigation for an unmapped Vue file', async () => {
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'vue',
+      adapterVersion: '1.0', buildMode: 'developmentClient', capabilities: ['sourceMapping', 'focus'],
+      instances: [
+        { instanceId: 'changed', source: { path: 'src/App.vue', line: 1, column: 1, evidence: 'runtimeComponent' }, rootId: 'vue-1' },
+        { instanceId: 'other', source: { path: 'src/Other.vue', line: 1, column: 1, evidence: 'runtimeComponent' }, rootId: 'vue-1' },
+      ], routeCandidates: [] })
+    const wrapper = mount(GcPreviewPanel, { props: { ...props, changedPaths: ['src/App.vue', 'src/Server.vue'] } })
+    await flushPromises()
+    const adapter = wrapper.get('[data-ui="preview.adapter"]')
+    expect(adapter.attributes('data-mapping-status')).toBe('available')
+    expect(adapter.findAll('li').length).toBeGreaterThan(0)
+    expect(adapter.text()).toContain('src/App.vue')
+    expect(adapter.text()).not.toContain('src/App.vue:1:1')
+    expect(adapter.text()).not.toContain('src/Other.vue')
+    expect(adapter.text()).toContain(PREVIEW_COPY.adapterUnmappedChanged(1))
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.back}"]`).trigger('click')
+    expect(browser.navigatePreview).toHaveBeenCalled()
+  })
+
+  it('marks a changed server-only or unopened Vue file as unsupported without hiding manual preview', async () => {
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'vue',
+      adapterVersion: '1.0', buildMode: 'developmentSsrHydrated', capabilities: ['sourceMapping', 'focus'],
+      instances: [{ instanceId: 'other', source: { path: 'src/Other.vue', line: 1, column: 1,
+        evidence: 'runtimeComponent' }, rootId: 'vue-1' }], routeCandidates: [] })
+    const wrapper = mount(GcPreviewPanel, { props: { ...props, changedPaths: ['src/Server.vue'] } })
+    await flushPromises()
+    const adapter = wrapper.get('[data-ui="preview.adapter"]')
+    expect(adapter.attributes('data-mapping-status')).toBe('unsupported')
+    expect(adapter.text()).toContain(PREVIEW_COPY.adapterNoChangedInstances)
+    expect(wrapper.find(`button[aria-label="${PREVIEW_COPY.adapterFocus}: other"]`).exists()).toBe(false)
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).trigger('click')
+    expect(browser.navigatePreview).toHaveBeenCalled()
   })
 
   it('clears mapped instances and focus when the child viewport fails', async () => {

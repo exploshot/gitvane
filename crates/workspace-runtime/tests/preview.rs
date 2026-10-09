@@ -104,6 +104,46 @@ fn preview_adapter_negotiates_capabilities_and_reports_unsupported_builds() {
 }
 
 #[test]
+fn vue_preview_adapter_messages_stay_within_revision_and_project_source_root() {
+    let root = adapter_root();
+    std::fs::create_dir_all(root.path().join("apps/site/src")).expect("nested source directory");
+    std::fs::write(root.path().join("apps/site/src/Card.vue"), "component")
+        .expect("nested source file");
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    let handshake = adapter_wire(serde_json::json!({"kind":"handshake","value":{
+        "protocolVersion":1,"adapterName":"vue","adapterVersion":"1.0",
+        "buildMode":"developmentClient",
+        "capabilities":["sourceMapping","focus","multipleRoots"]
+    }}));
+    state.accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("vue handshake");
+    let mounted = adapter_wire(serde_json::json!({"kind":"mounted","value":{
+        "instanceId":"vue-1:3","rootId":"vue-1",
+        "source":{"path":"apps/site/src/Card.vue","line":1,"column":1,
+            "evidence":"runtimeComponent"}
+    }}));
+    state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("mounted source");
+    let snapshot = state.snapshot();
+    assert!(snapshot.instances.len() > 0);
+    assert_eq!(snapshot.instances[0].source.path, "apps/site/src/Card.vue");
+    assert!(state.can_focus("vue-1:3").is_ok());
+    let mut stale = PreviewAdapterState::new(root.path().to_path_buf());
+    stale.accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("stale handshake");
+    assert!(stale.accept_raw(&mounted, ADAPTER_SESSION_ID, "other-revision").is_err());
+    assert_eq!(stale.snapshot().status, PreviewAdapterStatus::Error);
+    let mut malicious = PreviewAdapterState::new(root.path().to_path_buf());
+    malicious
+        .accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION)
+        .expect("malicious handshake");
+    let traversal = adapter_wire(serde_json::json!({"kind":"mounted","value":{
+        "instanceId":"vue-1:4","rootId":"vue-1",
+        "source":{"path":"apps/site/../secret.vue","line":1,"column":1,
+            "evidence":"runtimeComponent"}
+    }}));
+    assert!(malicious.accept_raw(&traversal, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err());
+    assert_eq!(malicious.snapshot().status, PreviewAdapterStatus::Error);
+}
+
+#[test]
 fn preview_adapter_tracks_multiple_mounts_unmounts_and_reuse() {
     let root = adapter_root();
     let mut state = PreviewAdapterState::new(root.path().to_path_buf());

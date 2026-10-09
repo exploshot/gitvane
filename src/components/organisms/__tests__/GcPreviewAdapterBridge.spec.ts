@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 
 const source = readFileSync(new URL('../../../../src-tauri/src/preview_adapter_bridge.js', import.meta.url), 'utf8')
-const install = new Function('window', 'config', `${source}\ninstallPreviewAdapterBridge(window, config)`)
+const install = new Function('window', 'config', `${source}\nreturn installPreviewAdapterBridge(window, config)`)
 
 describe('preview adapter bridge', () => {
   it('delivers a queued handshake and several mounts after each host acknowledgement', () => {
@@ -65,5 +65,43 @@ describe('preview adapter bridge', () => {
     expect(navigations).toHaveLength(2)
     const message = JSON.parse(new URL(navigations[1] ?? '').searchParams.get('payload') ?? '').message
     expect(message).toEqual({ kind: 'error' })
+  })
+
+  it('does not send a queued guest message after its origin changes', () => {
+    const listeners = new Map<string, (event: { detail: number }) => void>()
+    const navigations: string[] = []
+    const page = {
+      location: { origin: 'http://127.0.0.1:45678', assign: (url: string) => { navigations.push(url) } },
+      addEventListener: (name: string, listener: (event: { detail: number }) => void) => { listeners.set(name, listener) },
+    }
+    install(page, {
+      sessionId: 'session', revision: 'revision', origin: page.location.origin,
+      protocolVersion: 1, hostCapabilities: ['sourceMapping'], epochEvent: 'epoch', ackEvent: 'ack',
+      global: 'gitvanePreviewAdapter', scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
+      messageLimit: 8192, pendingLimit: 256,
+    })
+    const bridge = Reflect.get(page, 'gitvanePreviewAdapter') as { send: (message: unknown) => void }
+    bridge.send({ kind: 'error' })
+    page.location.origin = 'http://foreign.invalid'
+    listeners.get('epoch')?.({ detail: 1 })
+    expect(listeners.size).toBeGreaterThan(0)
+    expect(navigations).toHaveLength(0)
+  })
+
+  it('leaves a conflicting guest global untouched and keeps the page available', () => {
+    const original = { untrusted: true }
+    const page = {
+      location: { origin: 'http://127.0.0.1:45678' },
+      addEventListener: vi.fn(),
+      gitvanePreviewAdapter: original,
+    }
+    const result = install(page, {
+      sessionId: 'session', revision: 'revision', origin: page.location.origin,
+      protocolVersion: 1, hostCapabilities: ['sourceMapping'], epochEvent: 'epoch', ackEvent: 'ack',
+      global: 'gitvanePreviewAdapter', scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
+      messageLimit: 8192, pendingLimit: 256,
+    })
+    expect(result).toBe(false)
+    expect(page.gitvanePreviewAdapter).toBe(original)
   })
 })

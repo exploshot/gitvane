@@ -17,6 +17,7 @@ const props = defineProps<{
   pullRequestId: string | null
   revision: string
   width: number
+  changedPaths?: string[] | null
 }>()
 const emit = defineEmits<{ close: []; resize: [width: number] }>()
 const store = usePreviewStore()
@@ -74,6 +75,20 @@ let panelClosing = false
 let dragX: number | null = null
 let dragWidth = 0
 const visibleAdapter = computed(() => browserReady.value && attachedSessionId === sessionId.value ? adapter.value : null)
+const mappedInstances = computed(() => {
+  if (visibleAdapter.value?.status !== 'available' || props.changedPaths === null || props.changedPaths === undefined) return []
+  const changed = new Set(props.changedPaths)
+  return visibleAdapter.value.instances.filter(instance => changed.has(instance.source.path))
+})
+const unmappedPaths = computed(() => {
+  if (props.changedPaths === null || props.changedPaths === undefined || visibleAdapter.value?.status !== 'available') return []
+  const mapped = new Set(mappedInstances.value.map(instance => instance.source.path))
+  return [...new Set(props.changedPaths.filter(path => path.endsWith('.vue') && !mapped.has(path)))]
+})
+const changedMappingStatus = computed<'available' | 'unsupported' | 'unavailable'>(() => {
+  if (visibleAdapter.value?.status !== 'available' || props.changedPaths === null || props.changedPaths === undefined) return 'unavailable'
+  return mappedInstances.value.length > 0 ? 'available' : 'unsupported'
+})
 const adapterMessage = computed(() => {
   if (visibleAdapter.value === null) return copy.adapterUnavailable
   switch (visibleAdapter.value.status) {
@@ -322,7 +337,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="status && !browserReady">{{ status }}</p>
       <p v-if="active && endpoint !== null && browserUnavailable">{{ copy.browserUnavailable }}</p>
     </div>
-    <section class="preview-adapter" :aria-label="copy.adapter" data-ui="preview.adapter">
+    <section class="preview-adapter" :aria-label="copy.adapter" :data-mapping-status="changedMappingStatus" data-ui="preview.adapter">
       <h3>{{ copy.adapter }}</h3>
       <p>{{ copy.adapterProtocol(PREVIEW_ADAPTER_PROTOCOL_VERSION) }}</p>
       <p>{{ adapterMessage }}</p>
@@ -331,15 +346,17 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="visibleAdapter?.buildMode === 'productionNoMetadata'">{{ copy.adapterProduction }}</p>
       <template v-if="visibleAdapter?.status === 'available'">
         <p v-if="!visibleAdapter.capabilities.includes('focus')">{{ copy.adapterNoFocus }}</p>
-        <p v-if="visibleAdapter.instances.length === 0">{{ copy.adapterEmpty }}</p>
+        <p v-if="changedPaths === null || changedPaths === undefined">{{ copy.adapterChangedFilesUnavailable }}</p>
+        <p v-else-if="mappedInstances.length === 0">{{ copy.adapterNoChangedInstances }}</p>
         <ul v-else>
-          <li v-for="instance in visibleAdapter.instances" :key="instance.instanceId">
-            <code>{{ copy.adapterSource(instance.source.path, instance.source.line, instance.source.column) }}</code>
+          <li v-for="instance in mappedInstances" :key="instance.instanceId">
+            <code>{{ instance.source.evidence === 'runtimeComponent' ? instance.source.path : copy.adapterSource(instance.source.path, instance.source.line, instance.source.column) }}</code>
             <span>{{ instance.instanceId }}</span>
             <GcButton v-if="visibleAdapter.capabilities.includes('focus')" :aria-label="`${copy.adapterFocus}: ${instance.instanceId}`"
               @click="focusInstance(instance.instanceId)">{{ copy.adapterFocus }}</GcButton>
           </li>
         </ul>
+        <p v-if="unmappedPaths.length > 0">{{ copy.adapterUnmappedChanged(unmappedPaths.length) }}</p>
         <div v-if="visibleAdapter.routeCandidates.length > 0">
           <h4>{{ copy.adapterRoutes }}</h4>
           <p>{{ copy.adapterRoutesHint }}</p>

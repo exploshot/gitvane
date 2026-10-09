@@ -704,6 +704,7 @@ watch(mode, (next) => {
             :pull-request-id="drafts.records[providerTab.id]?.pullRequestId ?? null"
             :revision="record.detail.request.headOid"
             :width="previewWidth"
+            :changed-paths="record.detail.files.nextCursor === null && !record.filesTruncated ? record.detail.files.items.map(file => file.path) : null"
             @close="closePreview"
             @resize="previewWidth = $event"
           />

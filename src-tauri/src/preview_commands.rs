@@ -157,6 +157,7 @@ fn adapter_bridge_script(
     session_id: &str,
     revision: &str,
     endpoint: &tauri::Url,
+    source_prefix: Option<&str>,
 ) -> Result<String, IpcError> {
     let config = serde_json::json!({
         "sessionId": session_id,
@@ -172,10 +173,12 @@ fn adapter_bridge_script(
         "query": PREVIEW_ADAPTER_QUERY,
         "messageLimit": MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
         "pendingLimit": MAX_PREVIEW_ADAPTER_PENDING_MESSAGES,
+        "sourcePrefix": source_prefix,
     });
     Ok(format!(
-        "{}\ninstallPreviewAdapterBridge(window,{config})",
-        include_str!("preview_adapter_bridge.js")
+        "{}\n{}\nif(installPreviewAdapterBridge(window,{config})){{try{{installVuePreviewAdapter(window,{config})}}catch{{window.gitvanePreviewAdapter.send({{kind:'error'}})}}}}",
+        include_str!("preview_adapter_bridge.js"),
+        include_str!("../../crates/workspace-runtime/src/vue_preview_adapter.js")
     ))
 }
 
@@ -446,10 +449,18 @@ pub async fn open_preview_webview(
         return Err(refused());
     }
     let bounds = state.pending.get(&key).map(|(_, bounds)| *bounds).ok_or_else(refused)?;
-    let adapter_state = match service.live_revision_root(&key.identity, key.generation) {
-        Ok(Some(root)) => PreviewAdapterState::new(root),
-        Ok(None) | Err(_) => PreviewAdapterState::unavailable(),
+    let source_prefix = match service.settings(key.identity.clone()) {
+        Ok(Some(settings)) if settings.proposal.project_root != "." => {
+            Some(format!("{}/", settings.proposal.project_root))
+        }
+        Ok(Some(_)) => Some(String::new()),
+        Ok(None) | Err(_) => None,
     };
+    let adapter_state =
+        match (service.live_revision_root(&key.identity, key.generation), source_prefix.as_ref()) {
+            (Ok(Some(root)), Some(_)) => PreviewAdapterState::new(root),
+            _ => PreviewAdapterState::unavailable(),
+        };
     let adapter = Arc::new(Mutex::new(adapter_state));
     let adapter_receiver = Arc::clone(&adapter);
     let adapter_loader = Arc::clone(&adapter);
@@ -458,7 +469,12 @@ pub async fn open_preview_webview(
     let navigation_key = key.clone();
     let load_key = key.clone();
     let adapter_session_id = session_id.clone();
-    let bridge = adapter_bridge_script(&session_id, &key.identity.revision, &endpoint)?;
+    let bridge = adapter_bridge_script(
+        &session_id,
+        &key.identity.revision,
+        &endpoint,
+        source_prefix.as_deref(),
+    )?;
     let label = label()?;
     let adapter_label = label.clone();
     let adapter_app = app.clone();

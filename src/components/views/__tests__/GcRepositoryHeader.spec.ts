@@ -4,13 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 
 import { childCommit, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
+import GcRebaseModeBar from '@/components/organisms/GcRebaseModeBar.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
-import { REPOSITORY_HEADER_COMPACT_BELOW_PX, REPOSITORY_HEADER_COPY, REPOSITORY_VIEW_TABS } from '@/constants/repositoryHeader'
+import { REBASE_MODE_SURFACE, REPOSITORY_HEADER_COMPACT_BELOW_PX, REPOSITORY_HEADER_COPY, REPOSITORY_VIEW_TABS } from '@/constants/repositoryHeader'
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { COMMIT_ACTION_IDS } from '@/constants/commitActions'
-import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
+import { DETAIL_SHA_LENGTH, REF_ICONS, REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
@@ -173,6 +175,19 @@ describe('merged repository header', () => {
     expect(rebase.sessionFor('/repo').plan).toBeNull()
     expect(wrapper.find('[data-ui="repo.view-switcher"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="repo.mode"]').exists()).toBe(false)
+  })
+
+  it('renders the rebase surface icon in the mode bar instead of the branch icon', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    await openBranchMenu(wrapper)
+    clickMenuItem('repo.branch-menu.rebase')
+    await flushPromises()
+    const matchingSurfaces = REPOSITORY_SURFACES.filter(surface => surface.id === REBASE_MODE_SURFACE)
+    expect(matchingSurfaces).toHaveLength(1)
+    const icon = wrapper.getComponent(GcRebaseModeBar).getComponent(GcIcon).props('name')
+    expect(icon).toBe(matchingSurfaces[0]!.icon)
+    expect(icon).not.toBe(REF_ICONS.head)
   })
 
   it('enters rebase mode from the commit context menu with a prepared plan', async () => {

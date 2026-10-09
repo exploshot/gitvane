@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick, type EffectScope } from 'vue'
 
 import {
   persistSession,
@@ -35,6 +35,17 @@ const session = {
   ],
   activeTabId: 'tab-2',
 }
+let persistenceScope: EffectScope | null = null
+
+function watchSession(): void {
+  persistenceScope = effectScope()
+  persistenceScope.run(useSessionPersistence)
+}
+
+afterEach(() => {
+  persistenceScope?.stop()
+  persistenceScope = null
+})
 
 function stubLoadRepository(failingPath: string | null): void {
   const repository = useRepositoryStore()
@@ -68,7 +79,7 @@ beforeEach(() => {
 describe('session restore', () => {
   it('keeps persistence disarmed when settings could not be read', async () => {
     useSettingsStore().loaded = false
-    useSessionPersistence()
+    watchSession()
     expect(await restoreSession()).toBe(false)
     useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
     await nextTick()
@@ -80,7 +91,7 @@ describe('session restore', () => {
     enableRestore()
     stubLoadRepository(null)
     commands.getWorkspaceSession.mockRejectedValue(new Error('corrupt record'))
-    useSessionPersistence()
+    watchSession()
     expect(await restoreSession()).toBe(false)
     expect(commands.getWorkspaceSession).toHaveBeenCalledTimes(SESSION_READ_MAX_ATTEMPTS)
     useWorkspaceStore().openRepositoryTab('/Volumes/repos/new-work')
@@ -132,6 +143,24 @@ describe('session restore', () => {
     expect(shell.repositorySurface).toBe('conflicts')
     expect(shell.tabStates[workspace.repositoryTabFor(PRESENT_REPO)?.id ?? '']?.repositorySurface).toBe('rebase')
     expect(useRepositoryStore().loadRepository).toHaveBeenCalledWith(ABSENT_REPO, active?.id)
+  })
+
+  it('keeps restoration on its original workspace when the active Pinia changes during the read', async () => {
+    const original = createPinia()
+    setActivePinia(original)
+    useSettingsStore(original).loaded = true
+    enableRestore()
+    stubLoadRepository(null)
+    const pendingRead = { resolve: (_value: unknown): void => {} }
+    commands.getWorkspaceSession.mockImplementationOnce(() => new Promise(resolve => { pendingRead.resolve = resolve }))
+    const restoring = restoreSession()
+    expect(commands.getWorkspaceSession).toHaveBeenCalledTimes(1)
+    setActivePinia(createPinia())
+    pendingRead.resolve({ status: 'ok', data: { ...session, activeTabId: 'tab-2' } })
+    expect(await restoring).toBe(true)
+    expect(session.tabs.length).toBeGreaterThanOrEqual(SESSION_TAB_POPULATION_FLOOR)
+    expect(useWorkspaceStore(original).tabCount).toBe(session.tabs.length)
+    expect(useWorkspaceStore(original).activeTab?.repoPath).toBe(ABSENT_REPO)
   })
 
   it('restores different surfaces to each tab when the first tab is active', async () => {
@@ -309,7 +338,7 @@ describe('session persistence', () => {
   it('does not write a partial session before restoration has settled', async () => {
     enableRestore()
     stubLoadRepository(null)
-    useSessionPersistence()
+    watchSession()
 
     useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
     await nextTick()

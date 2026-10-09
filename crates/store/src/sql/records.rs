@@ -12,6 +12,7 @@ use crate::sql::types::{
 };
 
 use shared_types::LocalPullRequestRecord;
+use shared_types::PullRequestDisplay;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 pub const MAX_TEXT_FIELD_BYTES: usize = shared_types::PR_QUERY_MAX_TEXT_BYTES;
@@ -41,6 +42,100 @@ const HTTPS_SCHEME: &str = "https";
 const MAX_PROVIDER_ORIGIN_BYTES: usize = 512;
 const MAX_PROVIDER_BASE_PATH_SEGMENTS: usize = 8;
 const INVALID_PROVIDER_ORIGIN: &str = "provider account origin is not canonical for its host";
+const MAX_PULL_REQUEST_DISPLAY_BYTES: usize = 524_288;
+const MAX_AVATAR_URL_BYTES: usize = 2_048;
+const LABEL_COLOR_BYTES: usize = 7;
+const INVALID_PULL_REQUEST_DISPLAY: &str = "pull request display payload is invalid";
+
+pub(crate) fn serialize_pull_request_display(display: &PullRequestDisplay) -> Result<String> {
+    validate_pull_request_display(display)?;
+    let raw = serde_json::to_string(display).map_err(|error| Error::Validation {
+        reason: format!("{INVALID_PULL_REQUEST_DISPLAY}: {error}"),
+    })?;
+    if raw.len() > MAX_PULL_REQUEST_DISPLAY_BYTES {
+        return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+    }
+    Ok(raw)
+}
+
+pub(crate) fn deserialize_pull_request_display(raw: &str) -> Result<PullRequestDisplay> {
+    if raw.len() > MAX_PULL_REQUEST_DISPLAY_BYTES {
+        return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+    }
+    let display = serde_json::from_str(raw).map_err(|error| Error::Validation {
+        reason: format!("{INVALID_PULL_REQUEST_DISPLAY}: {error}"),
+    })?;
+    validate_pull_request_display(&display)?;
+    Ok(display)
+}
+
+fn validate_pull_request_display(display: &PullRequestDisplay) -> Result<()> {
+    for text in [
+        display.head_branch.as_deref(),
+        display.base_branch.as_deref(),
+        display.ci_rollup.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        validate_text_field(text, MAX_TEXT_FIELD_BYTES)?;
+    }
+    if let Some(description) = &display.description {
+        validate_body_field(description)?;
+    }
+    for count in [
+        display.ci_success_count,
+        display.ci_failure_count,
+        display.ci_pending_count,
+        display.comment_count,
+        display.additions,
+        display.deletions,
+        display.changed_file_count,
+        display.stack_position,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if count < 0 {
+            return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+        }
+    }
+    if let Some(reviewers) = &display.reviewers {
+        if reviewers.len() > MAX_PULL_REQUEST_REVIEWERS {
+            return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+        }
+        for reviewer in reviewers {
+            validate_login(&reviewer.login)?;
+            if let Some(avatar_url) = &reviewer.avatar_url {
+                validate_text_field(avatar_url, MAX_AVATAR_URL_BYTES)?;
+                let parsed = url::Url::parse(avatar_url).map_err(|_| Error::Validation {
+                    reason: INVALID_PULL_REQUEST_DISPLAY.to_owned(),
+                })?;
+                if parsed.scheme() != "https" && parsed.scheme() != "http" {
+                    return Err(Error::Validation {
+                        reason: INVALID_PULL_REQUEST_DISPLAY.to_owned(),
+                    });
+                }
+            }
+        }
+    }
+    if let Some(labels) = &display.labels {
+        if labels.len() > MAX_PULL_REQUEST_LABELS {
+            return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+        }
+        for label in labels {
+            validate_text_field(&label.name, MAX_LABEL_BYTES)?;
+            if let Some(color) = &label.color
+                && (color.len() != LABEL_COLOR_BYTES
+                    || !color.starts_with('#')
+                    || !color[1..].bytes().all(|byte| byte.is_ascii_hexdigit()))
+            {
+                return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+            }
+        }
+    }
+    Ok(())
+}
 
 pub(crate) fn validate_provider_origin(host: &ProviderHost, origin: &str) -> Result<()> {
     validate_text_field(origin, MAX_PROVIDER_ORIGIN_BYTES)?;
@@ -154,6 +249,7 @@ pub struct PullRequestRecord {
     pub review_decision: Option<PullRequestReviewDecision>,
     pub provider_updated_at: Option<i64>,
     pub facts: PullRequestFacts,
+    pub display: shared_types::PullRequestDisplay,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -457,7 +553,8 @@ impl PullRequestRecord {
         validate_text_field(&self.remote_pull_request_id, MAX_TEXT_FIELD_BYTES)?;
         validate_text_field(&self.title, MAX_TEXT_FIELD_BYTES)?;
         validate_rich_pr_fields(&self.author, &self.labels, self.provider_updated_at)?;
-        self.facts.validated()
+        self.facts.validated()?;
+        validate_pull_request_display(&self.display)
     }
 }
 

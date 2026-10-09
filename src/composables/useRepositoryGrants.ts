@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 
 import { worktreeError } from '@/composables/useWorktrees'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { IpcError, RepositoryGrantView } from '@/types/generated/bindings'
 
 export function useRepositoryGrants() {

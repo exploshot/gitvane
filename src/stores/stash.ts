@@ -6,7 +6,7 @@ import { SHELL_COPY } from '@/constants/copy'
 import { STASH_COPY, STASH_LIST_JOB_PREFIX } from '@/constants/stash'
 import { useRepositoryStore } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { IpcError, JobId, StashEntry, StashListing } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
 

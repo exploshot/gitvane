@@ -1,4 +1,5 @@
 import type { IpcError } from '@/types/generated/bindings'
+import { IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS } from '@/constants/ipcContract'
 
 export function errorMessage(reason: unknown, fallback: string): string
 export function errorMessage(reason: unknown, fallback: string | null): string | null
@@ -9,5 +10,15 @@ export function errorMessage(reason: unknown, fallback: string | null): string |
 }
 
 export function toIpcError(reason: unknown, fallback: string): IpcError {
-  return { code: 'ipc', message: errorMessage(reason, fallback) }
+  const message = errorMessage(reason, fallback)
+  const contractMessage = typeof reason === 'string' ? reason : message
+  if ((reason instanceof Error || typeof reason === 'string')
+    && IPC_CONTRACT_MISMATCH_PATTERNS.some(pattern => pattern.test(contractMessage))) {
+    return { code: 'ipc', message: IPC_CONTRACT_COPY.recovery }
+  }
+  return { code: 'ipc', message }
+}
+
+export function isBindingsOutOfDate(error: IpcError): boolean {
+  return error.code === 'ipc' && error.message === IPC_CONTRACT_COPY.recovery
 }

@@ -10,6 +10,37 @@ use gitvane_cli::{
 };
 
 #[test]
+fn pr_show_marks_unknown_cached_reviewer_kind_unavailable() {
+    let request = shared_types::NormalizedPullRequest {
+        id: "pull-request".to_owned(),
+        provider_repository_id: "repository".to_owned(),
+        remote_pull_request_id: "remote-request".to_owned(),
+        number: 1,
+        title: "Review".to_owned(),
+        state: shared_types::PrQueryState::Open,
+        head_oid: "a".repeat(40),
+        fetched_at: 1,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        display: shared_types::PullRequestDisplay {
+            reviewers: Some(vec![shared_types::PullRequestReviewerDisplay {
+                kind: None,
+                login: "platform".to_owned(),
+                avatar_url: None,
+            }]),
+            ..Default::default()
+        },
+    };
+    let reviewers = request.display.reviewers.as_ref().expect("reviewer display");
+    assert!(!reviewers.is_empty());
+    let text = gitvane_cli::views::pull_request_show(&request);
+    assert!(text.contains("Reviewers: unavailable: platform\n"));
+}
+
+#[test]
 fn provider_command_tree_parses_all_requested_paths() {
     let examples: &[&[&str]] = &[
         &["gv", "pr", "list"],
@@ -232,6 +263,43 @@ fn pr_list_and_show_use_existing_link_with_two_cached_remotes() {
                 provider_updated_at: Some(11),
                 reviewers: None,
                 facts: Default::default(),
+
+                display: shared_types::PullRequestDisplay {
+                    draft: Some(true),
+                    head_branch: Some("feature/cache".to_owned()),
+                    base_branch: Some("main".to_owned()),
+                    ci_rollup: Some("success".to_owned()),
+                    ci_success_count: Some(3),
+                    ci_failure_count: Some(0),
+                    ci_pending_count: Some(1),
+                    reviewers: Some(vec![
+                        shared_types::PullRequestReviewerDisplay {
+                            kind: Some(shared_types::PullRequestReviewerDisplayKind::User),
+                            login: "reviewer".to_owned(),
+                            avatar_url: Some("https://example.com/reviewer.png".to_owned()),
+                        },
+                        shared_types::PullRequestReviewerDisplay {
+                            kind: Some(shared_types::PullRequestReviewerDisplayKind::User),
+                            login: "platform".to_owned(),
+                            avatar_url: None,
+                        },
+                        shared_types::PullRequestReviewerDisplay {
+                            kind: Some(shared_types::PullRequestReviewerDisplayKind::Team),
+                            login: "platform".to_owned(),
+                            avatar_url: None,
+                        },
+                    ]),
+                    comment_count: Some(4),
+                    additions: Some(12),
+                    deletions: Some(3),
+                    changed_file_count: Some(2),
+                    labels: Some(vec![shared_types::PullRequestLabelDisplay {
+                        name: "ready".to_owned(),
+                        color: Some("#abcdef".to_owned()),
+                    }]),
+                    description: Some("Review this change".to_owned()),
+                    stack_position: Some(2),
+                },
             }],
             next_cursor: None,
             observed_at: 11,
@@ -260,8 +328,10 @@ fn pr_list_and_show_use_existing_link_with_two_cached_remotes() {
     assert!(text.contains("open"));
     assert!(text.contains("tester"));
     assert!(text.contains("bug"));
-    assert!(text.contains(&"b".repeat(40)));
-    assert!(text.contains(&"a".repeat(40)));
+    assert!(text.contains("feature/cache"));
+    assert!(text.contains("main"));
+    assert!(text.contains("COMMENTS"));
+    assert!(text.contains("4"));
     assert!(text.contains("approved"));
     assert!(text.contains("11"));
     assert_eq!(text.matches("Fix cached output").count(), population);
@@ -289,6 +359,21 @@ fn pr_list_and_show_use_existing_link_with_two_cached_remotes() {
     assert!(text.contains("Labels: bug"));
     assert!(text.contains("Fetched at: 11"));
     assert!(text.contains("Updated at: 11"));
+    assert!(text.contains("Draft: true"));
+    assert!(text.contains("Head branch: feature/cache"));
+    assert!(text.contains("Base branch: main"));
+    assert!(text.contains("CI rollup: success"));
+    assert!(text.contains("CI success: 3"));
+    assert!(text.contains("CI failure: 0"));
+    assert!(text.contains("CI pending: 1"));
+    assert!(text.contains("Reviewers: user: reviewer (https://example.com/reviewer.png), user: platform, team: platform\n"));
+    assert!(text.contains("Comments: 4"));
+    assert!(text.contains("Additions: 12"));
+    assert!(text.contains("Deletions: 3"));
+    assert!(text.contains("Changed files: 2"));
+    assert!(text.contains("Label colors: ready (#abcdef)"));
+    assert!(text.contains("Description: Review this change"));
+    assert!(text.contains("Stack position: 2"));
 
     fixture.repo.remote("secondary", "https://github.com/other/repo.git").unwrap();
     let sql = store::open_app_sql_store(&data_dir).unwrap();
@@ -411,6 +496,8 @@ fn pr_list_uses_existing_link_when_two_cached_remotes_match() {
                 provider_updated_at: None,
                 reviewers: None,
                 facts: Default::default(),
+
+                display: Default::default(),
             }],
             next_cursor: None,
             observed_at: 11,

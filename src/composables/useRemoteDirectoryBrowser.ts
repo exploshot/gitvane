@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 
 import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_SCHEMA_VERSION } from '@/constants/remoteConnect'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { IpcErrorCode, RemoteDirectoryListing, RemoteDirectoryRequest } from '@/types/generated/bindings'
 import { toIpcError } from '@/utils/ipcError'
 

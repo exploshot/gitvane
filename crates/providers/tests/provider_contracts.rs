@@ -237,40 +237,97 @@ fn github_repository(instance: &ProviderInstance) -> Value {
 }
 
 #[tokio::test]
-async fn single_issue_endpoints_read_closed_issues_without_page_scans() {
+async fn single_issue_endpoints_read_closed_issues_and_complete_details() {
     let github_scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let mut github_comment_page = response(json!([{"body":"First reply","user":{"login":"reviewer"},"created_at":"2026-10-07T09:30:00Z"}])).unwrap();
+    github_comment_page.headers.insert("link", HeaderValue::from_static("<https://api.github.com/repos/group/project/issues/973/comments?per_page=100&page=2>; rel=\"next\""));
     let github_transport = ScriptedTransport::new(vec![
         response(github_repository(github_scope.instance())),
         response(json!({"number": 973, "state": "closed", "title": "Closed GitHub issue",
             "user": {"login": "author"}, "assignee": {"login": "reviewer"},
-            "html_url": "https://github.com/group/project/issues/973"})),
+            "html_url": "https://github.com/group/project/issues/973", "body":"Full issue", "comments":2})),
+        Ok(github_comment_page),
+        response(
+            json!([{"body":"Second reply","user":{"login":"reviewer"},"created_at":"2026-10-07T10:30:00Z"}]),
+        ),
+        response(
+            json!([{"event":"cross-referenced","source":{"type":"issue","issue":{"number":974,"title":"Fix","html_url":"https://github.com/group/project/pull/974","pull_request":{}}}}]),
+        ),
     ]);
     let github =
         GithubAdapter::new(client(github_scope.clone(), github_transport.clone())).unwrap();
     let github_issue = github.issue(&identity(&github_scope), 973).await.unwrap();
     assert_eq!(github_issue.state, shared_types::provider::ProviderRequestState::Closed);
     assert_eq!(github_issue.assignee.as_deref(), Some("reviewer"));
-    github_transport.assert_exhausted(2);
+    let github_details = github_issue.details.as_ref().unwrap();
+    assert_eq!(github_details.comments.as_ref().unwrap().len(), 2);
+    assert_eq!(github_details.linked_pull_requests.as_ref().unwrap().len(), 1);
+    github_transport.assert_exhausted(5);
     assert_eq!(
         github_transport.requests.lock().unwrap()[1].url().path(),
         "/repos/group/project/issues/973"
     );
+    assert_eq!(
+        github_transport.requests.lock().unwrap()[2].url().path(),
+        "/repos/group/project/issues/973/comments"
+    );
+    assert_eq!(
+        github_transport.requests.lock().unwrap()[4].url().path(),
+        "/repos/group/project/issues/973/timeline"
+    );
+    assert_eq!(
+        github_transport.requests.lock().unwrap()[3]
+            .url()
+            .query_pairs()
+            .find(|(key, _)| key == "page")
+            .unwrap()
+            .1,
+        "2"
+    );
 
     let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
-    let gitlab_transport = ScriptedTransport::new(vec![response(json!({
-        "iid": 973, "state": "closed", "title": "Closed GitLab issue",
-        "author": {"username": "author"}, "assignee": {"username": "reviewer"},
-        "web_url": "https://gitlab.com/group/project/-/issues/973"
-    }))]);
+    let gitlab_transport = ScriptedTransport::new(vec![
+        response(json!({
+            "iid": 973, "state": "closed", "title": "Closed GitLab issue",
+            "author": {"username": "author"}, "assignee": {"username": "reviewer"},
+            "web_url": "https://gitlab.com/group/project/-/issues/973", "description":"Full issue", "weight":3
+        })),
+        response(
+            json!([{"body":"Reply","author":{"username":"reviewer"},"created_at":"2026-10-07T09:30:00Z"}]),
+        ),
+        response(
+            json!([{"iid":974,"title":"Related","web_url":"https://gitlab.com/group/project/-/issues/974","link_type":"blocks"}]),
+        ),
+        response(
+            json!([{"iid":975,"title":"MR","web_url":"https://gitlab.com/group/project/-/merge_requests/975","references":{"full":"group/project!975"}}]),
+        ),
+    ]);
     let gitlab =
         GitlabAdapter::new(client(gitlab_scope.clone(), gitlab_transport.clone())).unwrap();
     let gitlab_issue = gitlab.issue(&identity(&gitlab_scope), 973).await.unwrap();
     assert_eq!(gitlab_issue.state, shared_types::provider::ProviderRequestState::Closed);
     assert_eq!(gitlab_issue.assignee.as_deref(), Some("reviewer"));
-    gitlab_transport.assert_exhausted(1);
+    let gitlab_details = gitlab_issue.details.as_ref().unwrap();
+    assert_eq!(gitlab_details.comments.as_ref().unwrap().len(), 1);
+    assert_eq!(gitlab_details.custom_fields.as_ref().unwrap()[0].values, ["3"]);
+    assert_eq!(gitlab_details.linked_issues.as_ref().unwrap().len(), 1);
+    assert_eq!(gitlab_details.linked_pull_requests.as_ref().unwrap()[0].id, "group/project!975");
+    gitlab_transport.assert_exhausted(4);
     assert_eq!(
         gitlab_transport.requests.lock().unwrap()[0].url().path(),
         "/api/v4/projects/42/issues/973"
+    );
+    assert_eq!(
+        gitlab_transport.requests.lock().unwrap()[1].url().path(),
+        "/api/v4/projects/42/issues/973/notes"
+    );
+    assert_eq!(
+        gitlab_transport.requests.lock().unwrap()[2].url().path(),
+        "/api/v4/projects/42/issues/973/links"
+    );
+    assert_eq!(
+        gitlab_transport.requests.lock().unwrap()[3].url().path(),
+        "/api/v4/projects/42/issues/973/related_merge_requests"
     );
 }
 

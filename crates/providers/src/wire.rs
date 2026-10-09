@@ -108,7 +108,7 @@ pub fn optional_patch(value: &Value, field: &str) -> Result<Option<String>> {
     }
 }
 
-fn bounded_prose(raw: &str, field: &str, limit: usize) -> Result<String> {
+pub(crate) fn bounded_prose(raw: &str, field: &str, limit: usize) -> Result<String> {
     let printable = raw.chars().all(|character| {
         !character.is_control()
             || character == LINE_FEED

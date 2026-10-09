@@ -336,6 +336,10 @@ const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: St
         number
         title
         state
+        isDraft
+        body
+        changedFiles
+        totalCommentsCount
         headRefOid
         baseRefOid
         headRefName
@@ -348,8 +352,8 @@ const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: St
         additions
         deletions
         mergeable
-        statusCheckRollup { state }
-        stackEntry { __typename }
+        statusCheckRollup { state contexts { checkRunCountsByState { state count } statusContextCountsByState { state count } } }
+        stackEntry { position }
         reviewDecision
         updatedAt
         createdAt
@@ -360,16 +364,16 @@ const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: St
           nodes { submittedAt }
         }
         labels(first: $labelSize) {
-          nodes { name }
+          nodes { name color }
           pageInfo { hasNextPage }
         }
         reviewRequests(first: $reviewerSize) {
           nodes {
             requestedReviewer {
               __typename
-              ... on User { login }
-              ... on Bot { login }
-              ... on Mannequin { login }
+              ... on User { login avatarUrl }
+              ... on Bot { login avatarUrl }
+              ... on Mannequin { login avatarUrl }
               ... on Team { slug }
             }
           }
@@ -378,7 +382,7 @@ const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: St
         latestReviews(first: $reviewerSize) {
           nodes {
             state
-            author { login }
+            author { login avatarUrl }
           }
           pageInfo { hasNextPage }
         }

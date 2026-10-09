@@ -175,6 +175,7 @@ pub(crate) struct DbPullRequest {
     pub(crate) closed_at: Option<i64>,
     pub(crate) first_review_at: Option<i64>,
     pub(crate) review_rounds: Option<i64>,
+    pub(crate) display_json: Option<String>,
 }
 
 #[derive(Debug, Queryable, Selectable)]
@@ -522,6 +523,10 @@ impl DbPullRequest {
                 head_ref_name: self.head_ref_name,
                 base_ref_name: self.base_ref_name,
             },
+            display: match self.display_json {
+                Some(raw) => crate::sql::records::deserialize_pull_request_display(&raw)?,
+                None => shared_types::PullRequestDisplay::default(),
+            },
         };
         record.validated()?;
         Ok(record)
@@ -577,6 +582,9 @@ impl DbPullRequest {
             closed_at: record.facts.closed_at,
             first_review_at: record.facts.first_review_at,
             review_rounds: record.facts.review_rounds,
+            display_json: Some(crate::sql::records::serialize_pull_request_display(
+                &record.display,
+            )?),
         })
     }
 }

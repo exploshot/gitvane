@@ -208,6 +208,7 @@ pub struct PullRequestSyncItem {
     pub reviewers: Option<Vec<PullRequestReviewer>>,
     pub facts: PullRequestSyncFacts,
     pub updated_at: Timestamp,
+    pub display: shared_types::PullRequestDisplay,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

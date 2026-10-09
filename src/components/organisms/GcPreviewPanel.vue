@@ -104,7 +104,7 @@ const unmappedSveltePaths = computed(() => {
   const paths = svelteChangedPaths.value
   if (paths === null) return []
   const root = state.value?.settings?.proposal.projectRoot
-  if (root === undefined || root === null) return paths
+  if (root === undefined || root === null) return []
   const prefix = root === '.' ? '' : `${root}/`
   const mapped = new Set(mappedInstances.value.map(instance => `${prefix}${instance.source.path}`))
   return paths.filter(path => !mapped.has(path))
@@ -357,6 +357,8 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <template v-if="visibleAdapter?.status === 'available'">
         <p v-if="!visibleAdapter.capabilities.includes('focus')">{{ copy.adapterNoFocus }}</p>
         <p v-if="visibleAdapter.adapterName === 'svelte' && svelteChangedPaths === null">{{ copy.adapterChangedFilesUnavailable }}</p>
+        <p v-else-if="visibleAdapter.adapterName === 'svelte' && state?.settings?.proposal.projectRoot == null">{{ copy.adapterUnavailable }}</p>
+        <p v-else-if="mappedInstances.length === 0 && visibleAdapter.instances.length > 0">{{ copy.adapterNoChangedInstances }}</p>
         <p v-else-if="mappedInstances.length === 0">{{ copy.adapterEmpty }}</p>
         <ul v-else>
           <li v-for="instance in mappedInstances" :key="instance.instanceId">

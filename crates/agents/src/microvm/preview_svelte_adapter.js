@@ -10,6 +10,7 @@ function installSveltePreviewAdapter(window, document) {
   const highlightColor = '#4e9cff'
   const highlightWidthPx = 2
   const highlightZIndex = '2147483647'
+  const coordinateOffset = 1
   const nodes = new Map()
   const ids = new WeakMap()
   const observedRoots = new WeakSet()
@@ -23,13 +24,17 @@ function installSveltePreviewAdapter(window, document) {
 
   const source = (element) => {
     const location = element.__svelte_meta?.loc
-    if (!location || typeof location.file !== 'string'
-      || !Number.isSafeInteger(location.line) || location.line < 0
+    if (!location || typeof location !== 'object') return null
+    const svelteFour = Object.hasOwn(location, 'char')
+    if (typeof location.file !== 'string'
+      || !Number.isSafeInteger(location.line) || location.line < (svelteFour ? 0 : coordinateOffset)
       || !Number.isSafeInteger(location.column) || location.column < 0) return null
+    if (svelteFour && (!Number.isSafeInteger(location.char) || location.char < 0)) return null
     const path = location.file.startsWith(root) ? location.file.slice(root.length) : location.file
     if (!path || path.startsWith('/') || path.split('/').some((part) => part === '..' || part === '.')
       || !path.endsWith('.svelte')) return null
-    return { path, line: location.line + 1, column: location.column + 1, evidence: 'compilerSourceMap' }
+    return { path, line: location.line + (svelteFour ? coordinateOffset : 0),
+      column: location.column + coordinateOffset, evidence: 'compilerSourceMap' }
   }
 
   const elements = () => {

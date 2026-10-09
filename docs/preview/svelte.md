@@ -14,7 +14,9 @@ checkout and production build configuration are untouched.
 | SvelteKit dev with Svelte 5 | `crates/agents/tests/fixtures/preview_svelte_kit5` | Guest `src/app.html` injection is covered; hydrated client regions use the same DOM protocol | Not run |
 
 The browser reports each mounted DOM region with a stable ID, its source file,
-line and column. Multiple regions from the same component remain distinct.
+line and column. Svelte 4 metadata lines are converted from zero-based values;
+Svelte 5 metadata lines are already one-based. Both metadata columns are converted
+to one-based values. Multiple regions from the same component remain distinct.
 Fragments, portals and shadow roots are found by scanning the live document.
 Removed regions are withdrawn after DOM mutations. Focus scrolls to a live
 region and draws a temporary overlay without remounting the application, so
@@ -23,7 +25,8 @@ context, stores and router state stay in place.
 The review panel shows only source paths in the complete changed-file set for
 the selected PR revision. A changed Svelte path without a mounted client
 region is labeled unsupported. This includes server-only output and hydration
-gaps. Missing metadata reports an unsupported adapter state; manual browser
+gaps. If the current page reports only instances from other files, the panel says so.
+Missing metadata reports an unsupported adapter state; manual browser
 navigation remains available. Route hints are not emitted because DOM source
 locations do not establish route reachability.
 

@@ -95,7 +95,7 @@ describe('Svelte preview adapter', () => {
     const buttons = [...document.querySelectorAll('button')]
     expect(buttons.length).toBeGreaterThan(0)
     for (const button of buttons) Object.assign(button, {
-      __svelte_meta: { loc: { file: '/scratch/src/Item.svelte', line: 2, column: 4 } },
+      __svelte_meta: { loc: { file: '/scratch/src/Item.svelte', line: 2, column: 4, char: 25 } },
     })
     installSvelte(window, document)
     await settleSvelte()
@@ -112,6 +112,32 @@ describe('Svelte preview adapter', () => {
     window.dispatchEvent(new Event('pagehide'))
   })
 
+  it('preserves one-based Svelte 5 metadata lines while converting columns', async () => {
+    const send = vi.fn()
+    Object.defineProperty(window, 'gitvanePreviewAdapter', { configurable: true,
+      value: { protocolVersion: 1, send } })
+    document.body.innerHTML = '<main><button></button><button></button><button></button></main>'
+    const buttons = [...document.querySelectorAll('button')]
+    expect(buttons.length).toBeGreaterThan(2)
+    Object.assign(buttons[0], {
+      __svelte_meta: { parent: null, loc: { file: '/scratch/src/Item.svelte', line: 3, column: 4 } },
+    })
+    Object.assign(buttons[1], {
+      __svelte_meta: { parent: null, loc: { file: '/scratch/src/Item.svelte', line: 0, column: 4 } },
+    })
+    Object.assign(buttons[2], {
+      __svelte_meta: { loc: { file: '/scratch/src/Item.svelte', line: 3, column: 4, char: -1 } },
+    })
+    installSvelte(window, document)
+    await settleSvelte()
+    const mounts = send.mock.calls.map(([message]) => message).filter((message) => message.kind === 'mounted')
+    expect(mounts.length).toBeGreaterThan(0)
+    expect(mounts).toHaveLength(1)
+    expect(mounts[0].value.source).toEqual({ path: 'src/Item.svelte', line: 3, column: 5,
+      evidence: 'compilerSourceMap' })
+    window.dispatchEvent(new Event('pagehide'))
+  })
+
   it('reports missing metadata as unsupported and recovers after hydration', async () => {
     const send = vi.fn()
     Object.defineProperty(window, 'gitvanePreviewAdapter', { configurable: true,
@@ -122,7 +148,7 @@ describe('Svelte preview adapter', () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ kind: 'handshake',
       value: expect.objectContaining({ buildMode: 'developmentClient', capabilities: [] }) }))
     const item = document.createElement('section')
-    Object.assign(item, { __svelte_meta: { loc: { file: 'src/App.svelte', line: 0, column: 0 } } })
+    Object.assign(item, { __svelte_meta: { parent: null, loc: { file: 'src/App.svelte', line: 1, column: 0 } } })
     document.body.append(item)
     await settleSvelte()
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ kind: 'handshake',
@@ -139,7 +165,7 @@ describe('Svelte preview adapter', () => {
       value: { protocolVersion: 1, send } })
     document.body.innerHTML = '<button></button>'
     Object.assign(document.querySelector('button'), {
-      __svelte_meta: { loc: { file: '/scratch/../active/src/App.svelte', line: 0, column: 0 } },
+      __svelte_meta: { parent: null, loc: { file: '/scratch/../active/src/App.svelte', line: 1, column: 0 } },
     })
     installSvelte(window, document)
     await settleSvelte()
@@ -158,7 +184,7 @@ describe('Svelte preview adapter', () => {
     expect(button).not.toBeNull()
     if (button === null) return
     button.scrollIntoView = vi.fn()
-    Object.assign(button, { __svelte_meta: { loc: { file: 'src/Item.svelte', line: 0, column: 0 } } })
+    Object.assign(button, { __svelte_meta: { parent: null, loc: { file: 'src/Item.svelte', line: 1, column: 0 } } })
     installSvelte(window, document)
     await settleSvelte()
     const mounts = send.mock.calls.map(([message]) => message).filter((message) => message.kind === 'mounted')
@@ -182,7 +208,7 @@ describe('Svelte preview adapter', () => {
     if (host === null) return
     const shadow = host.attachShadow({ mode: 'open' })
     const region = document.createElement('p')
-    Object.assign(region, { __svelte_meta: { loc: { file: 'src/Portal.svelte', line: 0, column: 0 } } })
+    Object.assign(region, { __svelte_meta: { parent: null, loc: { file: 'src/Portal.svelte', line: 1, column: 0 } } })
     shadow.append(region)
     installSvelte(window, document)
     await settleSvelte()

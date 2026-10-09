@@ -16,7 +16,9 @@ use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRetentionPolicy,
     AgentRetentionSweep, AgentRunDetail,
 };
-use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, WorktreeDisposition};
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, AgentRunStep, RunStepKind, WorktreeDisposition,
+};
 
 use crate::secure_fs::{create_private_directory, create_private_staging_file};
 use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRepository};
@@ -444,6 +446,8 @@ impl SqlStore {
             created_at_ms,
             expires_at_ms: None,
         };
+        let is_egress_denial =
+            transition.as_ref().is_some_and(|(_, _, step)| step.kind == RunStepKind::EgressDenied);
         let result = self
             .call(move |connection| {
                 write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
@@ -454,13 +458,15 @@ impl SqlStore {
                     } else {
                         AgentRunRepository::get(connection, run_id)?;
                     }
-                    let count: i64 = agent_artifacts::table
-                        .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
-                        .count()
-                        .get_result(connection)
-                        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                    if count >= AGENT_ARTIFACTS_PER_RUN_MAX {
-                        return Err(invalid());
+                    if !is_egress_denial {
+                        let count: i64 = agent_artifacts::table
+                            .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
+                            .count()
+                            .get_result(connection)
+                            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                        if count >= AGENT_ARTIFACTS_PER_RUN_MAX {
+                            return Err(invalid());
+                        }
                     }
                     diesel::insert_into(agent_artifacts::table)
                         .values(&row)

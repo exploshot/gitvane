@@ -13,7 +13,10 @@ use shared_types::agent_runtime::{
     RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::CliSessionId;
-use store::{AgentRunRecord, AgentRunRepository, MIGRATIONS, open_migrated, sql_database_path};
+use store::{
+    AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRepository,
+    MIGRATIONS, open_migrated, sql_database_path,
+};
 
 use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
@@ -67,6 +70,10 @@ const HISTORY_PAGE_LIMIT: u32 = 10;
 const HISTORY_BATCH_LIMIT: u32 = 2;
 const HISTORY_AGE_MS: i64 = 100;
 const HISTORY_ARTIFACT_BYTES: &[u8] = b"durable artifact";
+const HISTORY_EGRESS_DENIAL_BYTES: &[u8] =
+    b"{\"host\":\"blocked.example.test\",\"reason\":\"hostNotAllowed\"}";
+const HISTORY_EGRESS_DENIAL_KIND: &str = "egress-denied";
+const HISTORY_EGRESS_DENIAL_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
 const ARTIFACT_MIGRATION_PREVIOUS_VERSION: &str = "00000000000080";
 const ARTIFACT_MIGRATION_VERSION: &str = "00000000000081";
 const ARTIFACT_TABLE: &str = "agent_artifacts";
@@ -775,6 +782,147 @@ fn run_history_and_artifacts_survive_restart_and_removed_worktree() {
         .block_on(reopened.read_agent_artifact_chunk(directory.path(), artifact.id, 0, 1024))
         .expect("artifact after restart");
     assert_eq!(chunk.bytes, HISTORY_ARTIFACT_BYTES);
+}
+
+#[tokio::test]
+async fn egress_denial_transition_persists_after_regular_artifact_capacity() {
+    let directory = scratch();
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let initial = record(ARTIFACT_OWNER_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    let run_id = initial.run.run_id;
+    store.insert_agent_run(initial.clone()).await.expect("run");
+    let (preparing, admission) =
+        advance(&initial, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
+    store
+        .transition_agent_run(run_id, initial.run.revision, preparing.clone(), admission)
+        .await
+        .expect("preparing");
+    let (running, started) = advance(
+        &preparing,
+        RunState::Running,
+        RunStepKind::RunnerStart,
+        SECOND_TRANSITION_SEQUENCE,
+    );
+    store
+        .transition_agent_run(run_id, preparing.run.revision, running.clone(), started)
+        .await
+        .expect("running");
+
+    let capacity = usize::try_from(AGENT_ARTIFACTS_PER_RUN_MAX).expect("artifact capacity");
+    assert!(capacity >= AGENT_RUN_PAGE_LIMIT as usize);
+    let mut regular = Vec::with_capacity(capacity);
+    for _ in 0..capacity {
+        regular.push(
+            store
+                .write_agent_artifact(
+                    directory.path(),
+                    run_id,
+                    None,
+                    "log".to_owned(),
+                    HISTORY_ARTIFACT_BYTES.to_vec(),
+                    running.run.updated_at_ms,
+                )
+                .await
+                .expect("regular artifact"),
+        );
+    }
+    assert_eq!(regular.len(), capacity);
+    let overflow = store
+        .write_agent_artifact(
+            directory.path(),
+            run_id,
+            None,
+            "log".to_owned(),
+            HISTORY_ARTIFACT_BYTES.to_vec(),
+            running.run.updated_at_ms,
+        )
+        .await;
+    assert!(matches!(
+        overflow,
+        Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest })
+    ));
+
+    let (execution, execution_step) = advance(
+        &running,
+        RunState::Running,
+        RunStepKind::Execution,
+        HISTORY_EGRESS_DENIAL_SEQUENCE,
+    );
+    let execution_overflow = store
+        .write_agent_artifact_with_transition(
+            directory.path(),
+            run_id,
+            running.run.revision,
+            execution,
+            execution_step,
+            "log".to_owned(),
+            HISTORY_ARTIFACT_BYTES.to_vec(),
+            running.run.updated_at_ms,
+        )
+        .await;
+    assert!(matches!(
+        execution_overflow,
+        Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest })
+    ));
+    assert_eq!(store.get_agent_run(run_id).await.expect("unchanged run"), running);
+
+    let (next, step) = advance(
+        &running,
+        RunState::Running,
+        RunStepKind::EgressDenied,
+        HISTORY_EGRESS_DENIAL_SEQUENCE,
+    );
+    let denial = store
+        .write_agent_artifact_with_transition(
+            directory.path(),
+            run_id,
+            running.run.revision,
+            next.clone(),
+            step.clone(),
+            HISTORY_EGRESS_DENIAL_KIND.to_owned(),
+            HISTORY_EGRESS_DENIAL_BYTES.to_vec(),
+            next.run.updated_at_ms,
+        )
+        .await
+        .expect("denial survives regular capacity");
+    assert_eq!(denial.step_sequence, Some(step.sequence));
+    assert_eq!(store.get_agent_run(run_id).await.expect("advanced run"), next);
+
+    let mut cursor = None;
+    let mut artifacts = Vec::new();
+    let mut page_count = 0;
+    loop {
+        let page = store
+            .get_agent_run_detail(run_id, None, cursor, AGENT_RUN_PAGE_LIMIT)
+            .await
+            .expect("artifact page");
+        assert!(!page.steps.is_empty());
+        assert!(page.steps.iter().any(|entry| {
+            entry.kind == RunStepKind::EgressDenied
+                && entry.sequence == step.sequence
+                && entry.revision == step.revision
+        }));
+        assert!(!page.artifacts.is_empty());
+        page_count += 1;
+        artifacts.extend(page.artifacts);
+        match page.next_artifact_id {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    assert!(page_count > 1);
+    assert_eq!(artifacts.len(), regular.len() + 1);
+    assert_eq!(artifacts.iter().filter(|artifact| artifact.id == denial.id).count(), 1);
+    let chunk = store
+        .read_agent_artifact_chunk(
+            directory.path(),
+            denial.id,
+            0,
+            u32::try_from(HISTORY_EGRESS_DENIAL_BYTES.len()).expect("denial size"),
+        )
+        .await
+        .expect("durable denial payload");
+    assert_eq!(chunk.bytes, HISTORY_EGRESS_DENIAL_BYTES);
 }
 
 #[test]

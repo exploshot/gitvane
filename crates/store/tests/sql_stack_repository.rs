@@ -20,6 +20,28 @@ const STACK_TIMESTAMP_INCREMENT: i64 = 1;
 const DISPLAY_NAME: &str = "Phase 4 delivery";
 const ADVANCED_TIP: &str = "03";
 
+fn verify_named_stack_create_is_atomic_and_visible_after_reopening_store() {
+    let directory = scratch();
+    let mut writer = open_in(directory.path());
+    let mut named = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "02")],
+        vec![stack_edge("feature", "main", true)],
+    );
+    named.display_name = Some(DISPLAY_NAME.to_string());
+    assert!(store::create_stack(&mut writer, &named, None).expect("create named stack"));
+    assert!(!store::create_stack(&mut writer, &named, None).expect("reject duplicate"));
+
+    let mut reader = open_in(directory.path());
+    let listed = store::list_stacks_for_repository(&mut reader, STACK_REPOSITORY_IDENTITY)
+        .expect("reload stacks");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].display_name.as_deref(), Some(DISPLAY_NAME));
+    assert_eq!(listed[0].nodes.len(), 1);
+    assert_eq!(listed[0].nodes[0].branch_name, "feature");
+}
+
 #[test]
 fn stack_display_name_migration_is_in_the_embedded_version_inventory() {
     const DISPLAY_NAME_MIGRATION: &str = "00000000000103";
@@ -73,6 +95,7 @@ fn stack_display_name_migration_preserves_existing_rows_and_persists_renames() {
 
     record.display_name = Some(" ".to_string());
     assert!(matches!(record.validated(), Err(Error::Validation { .. })));
+    verify_named_stack_create_is_atomic_and_visible_after_reopening_store();
 }
 
 #[test]

@@ -27,6 +27,7 @@ const DISCOVER_LOCAL_ABOUT: &str = "Discover stacks from local branches";
 const DISCOVER_PROVIDER_ABOUT: &str = "Discover stacks from provider branch links";
 const SHOW_ABOUT: &str = "Show a stack and its branches";
 const CREATE_ABOUT: &str = "Create a stack from a JSON payload";
+const CREATE_NAMED_ABOUT: &str = "Create a named stack from a trunk and initial local branch";
 const UPDATE_ABOUT: &str = "Update a stack from a JSON payload";
 const RENAME_ABOUT: &str = "Rename a stack without replacing its branches or bindings";
 const DELETE_ABOUT: &str = "Delete a stack";
@@ -58,6 +59,8 @@ const EDGE_JSON_HELP: &str = "Stack edge as a JSON-encoded shared_types::StackEd
 const CHOICES_JSON_HELP: &str = "Membership choices as a JSON-encoded array";
 
 const CREATE_JSON_HELP: &str = "The stack as a JSON-encoded shared_types::Stack payload";
+const CREATE_NAME_HELP: &str = "Name of the new stack";
+const CREATE_INITIAL_BRANCH_HELP: &str = "First local branch in the stack";
 const UPDATE_JSON_HELP: &str = "Updated stack as a JSON-encoded shared_types::Stack payload";
 const RENAME_NAME_HELP: &str = "New stack name";
 const TRUNK_BRANCH_HELP: &str = "Trunk branch the discovered stacks are based on";
@@ -219,6 +222,15 @@ pub enum StackCommand {
     Create {
         #[arg(long, value_name = "JSON", help = CREATE_JSON_HELP, value_parser = crate::parse_text)]
         payload: String,
+    },
+    #[command(about = CREATE_NAMED_ABOUT)]
+    CreateNamed {
+        #[arg(long, help = CREATE_NAME_HELP, value_parser = crate::parse_text)]
+        name: String,
+        #[arg(long, help = TRUNK_BRANCH_HELP, value_parser = crate::parse_text)]
+        trunk_branch: String,
+        #[arg(long, help = CREATE_INITIAL_BRANCH_HELP, value_parser = crate::parse_text)]
+        initial_branch: String,
     },
     #[command(about = UPDATE_ABOUT)]
     Update {
@@ -522,6 +534,9 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         }
         StackCommand::Show { stack_id } => show(local, stack_id).await,
         StackCommand::Create { payload } => create(local, payload).await,
+        StackCommand::CreateNamed { name, trunk_branch, initial_branch } => {
+            create_named(local, name, trunk_branch, initial_branch).await
+        }
         StackCommand::Update { stack_id, payload } => update(local, stack_id, payload).await,
         StackCommand::Rename { stack_id, name } => rename(local, stack_id, name).await,
         StackCommand::Delete { stack_id } => delete(local, stack_id).await,
@@ -708,6 +723,31 @@ async fn create(local: &Local, payload: String) -> Result<Output, Failure> {
                 repo_path,
                 stack,
                 canonical,
+                &job_context,
+            )
+        })
+        .await?;
+    let text = views::stack::create(&created);
+    let result = StackResult::Create(created);
+    Output::new(CREATE_COMMAND, &result, text)
+}
+
+async fn create_named(
+    local: &Local,
+    name: String,
+    trunk_branch: String,
+    initial_branch: String,
+) -> Result<Output, Failure> {
+    let store = open_store().await?;
+    let created = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
+            stack_commands::create_named_stack_impl(
+                &STACK_SERVICES,
+                store,
+                canonical,
+                name,
+                trunk_branch,
+                initial_branch,
                 &job_context,
             )
         })

@@ -273,6 +273,28 @@ pub async fn update_stack_impl(
     .await
 }
 
+pub async fn create_stack_impl(
+    route: Option<RemoteRoute<'_>>,
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    display_name: String,
+    trunk_branch: String,
+    initial_branch: String,
+) -> Result<Stack, IpcError> {
+    dispatch::run_repository_stack_mutation(route, repo_path, None, move |canonical, context| {
+        gitvane_core::stack_commands::create_named_stack_impl(
+            &STACK_SERVICES,
+            store,
+            canonical,
+            display_name,
+            trunk_branch,
+            initial_branch,
+            &context,
+        )
+    })
+    .await
+}
+
 pub async fn preview_stack_restack_impl(
     repo_path: String,
     stack: Stack,
@@ -851,6 +873,29 @@ pub async fn read_stack_branch_summaries(
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Vec<StackBranchSummary>, IpcError> {
     read_stack_branch_summaries_impl(repo_path, stack, store.inner()).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn create_stack(
+    repo_path: String,
+    display_name: String,
+    trunk_branch: String,
+    initial_branch: String,
+    store: State<'_, Arc<store::SqlStore>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Stack, IpcError> {
+    create_stack_impl(
+        crate::ipc::route(&window, &remote, &windows),
+        Arc::clone(store.inner()),
+        repo_path,
+        display_name,
+        trunk_branch,
+        initial_branch,
+    )
+    .await
 }
 
 #[tauri::command]

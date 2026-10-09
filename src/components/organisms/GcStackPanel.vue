@@ -232,7 +232,61 @@ const titleDraft = ref('')
 const titleRequired = ref(false)
 const renameAttempted = ref(false)
 const importReview = ref(false)
-const createStackGuide = ref(false)
+const createStackOpen = ref(false)
+const createStackName = ref('')
+const createStackTrunk = ref('')
+const createStackBranch = ref('')
+const createStackAttempted = ref(false)
+const createStackLocalError = ref<string | null>(null)
+const createStackBranches = computed(() => repositoryReady.value && repository.branchesLoaded && repository.branchLoadError === null
+  ? repository.localBranches.map((branch) => branch.name) : [])
+const createStackAvailabilityCopy = computed(() => !repository.branchesLoaded || repository.branchLoadError !== null
+  ? STACK_VIEW_COPY.repositoryUnavailable : STACK_VIEW_COPY.createStackNoBranches)
+const createStackInitialBranches = computed(() => createStackBranches.value.filter((branch) =>
+  branch !== createStackTrunk.value && !state.value.stacks.some((candidate) => candidate.nodes.some((node) => node.branchName === branch))))
+watch(createStackTrunk, () => {
+  if (!createStackInitialBranches.value.includes(createStackBranch.value)) {
+    createStackBranch.value = createStackInitialBranches.value[0] ?? ''
+  }
+})
+useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.createBusy,
+  repoPath: () => props.repoPath, subject: () => STACK_VIEW_COPY.createStackProgress,
+  failure: () => state.value.createError?.message ?? null })
+
+function openCreateStack(): void {
+  createStackOpen.value = true
+  createStackName.value = ''
+  createStackAttempted.value = false
+  createStackLocalError.value = null
+  createStackTrunk.value = stack.value?.trunkBranch ?? createStackBranches.value[0] ?? ''
+  createStackBranch.value = createStackInitialBranches.value[0] ?? ''
+}
+
+async function submitCreateStack(): Promise<void> {
+  if (props.repoPath === null || !repositoryReady.value) return
+  createStackAttempted.value = true
+  const name = createStackName.value.trim()
+  if (name.length === 0) {
+    createStackLocalError.value = STACK_VIEW_COPY.createStackNameRequired
+    return
+  }
+  if (!createStackBranches.value.includes(createStackTrunk.value) ||
+    !createStackInitialBranches.value.includes(createStackBranch.value)) {
+    createStackLocalError.value = STACK_VIEW_COPY.createStackBranchRequired
+    return
+  }
+  createStackLocalError.value = null
+  if (await stacks.createStack(props.repoPath, name, createStackTrunk.value, createStackBranch.value)) {
+    createStackOpen.value = false
+  }
+}
+const createStackErrorMessage = computed(() => {
+  const error = state.value.createError
+  if (error?.refusal?.kind === 'stack' && error.refusal.reason === 'branchInTwoStacks') {
+    return STACK_VIEW_COPY.createStackDuplicate
+  }
+  return errorMessage(error) ?? STACK_VIEW_COPY.createStackFailed
+})
 const importStackUnavailable = ref(false)
 const previewDismissed = ref(false)
 const resolverOpen = ref(false)
@@ -411,7 +465,7 @@ watch(() => props.repoPath, async (repoPath, _, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
   importReview.value = false
-  createStackGuide.value = false
+  createStackOpen.value = false
   importStackUnavailable.value = false
   if (repoPath === null) {
     showRecoveries.value = false
@@ -446,7 +500,7 @@ watch(() => stack.value?.id, () => {
   renameAttempted.value = false
   previewDismissed.value = false
   resolverOpen.value = false
-  createStackGuide.value = false
+  createStackOpen.value = false
   importStackUnavailable.value = false
 }, { immediate: true, flush: 'post' })
 watch(() => state.value.preview, () => { previewDismissed.value = false })
@@ -744,11 +798,10 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                 <h2>{{ STACK_VIEW_COPY.trunkOnlyHeading }}</h2>
                 <p>{{ STACK_VIEW_COPY.trunkOnlyDetail(stack.trunkBranch) }}</p>
                 <div class="sp-empty-actions">
-                  <GcButton data-stack-create variant="primary" @click="createStackGuide = !createStackGuide">{{ STACK_VIEW_COPY.createStack }}</GcButton>
+                  <GcButton data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
                   <GcButton data-stack-import variant="secondary" @click="openImport">{{ STACK_VIEW_COPY.importStack }}</GcButton>
                 </div>
                 <p class="sp-import-hint">{{ STACK_VIEW_COPY.importHint }}</p>
-                <p v-if="createStackGuide" data-stack-create-guide class="text-gc-12 text-tx2">{{ STACK_VIEW_COPY.createStackGuide }}</p>
                 <p v-if="importStackUnavailable" data-stack-import-unavailable class="text-gc-12 text-tx2">{{ STACK_VIEW_COPY.importUnavailable }}</p>
               </div>
               <div class="sp-trunk-illustration" :aria-label="STACK_VIEW_COPY.trunkCard(stack.trunkBranch)">
@@ -759,11 +812,21 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             </div>
             <div class="sp-empty-bottom"><GcStatusPill tone="passed" :label="STACK_VIEW_COPY.healthyTrunk" /><span>{{ STACK_VIEW_COPY.readyForBranch }}</span></div>
           </GcIsland>
-          <GcEmptyState
-            v-else-if="state.loadState !== 'loading' && state.stacks.length === 0" icon="branch"
-            :line="state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty"
-            data-stack-empty
-          />
+          <div v-else-if="state.loadState !== 'loading' && state.stacks.length === 0" data-stack-empty>
+            <GcEmptyState icon="branch" :line="state.importDetection.kind === 'importable' ? STACK_COPY.emptyWithImportOffer : STACK_COPY.empty" />
+            <GcButton data-stack-create variant="primary" @click="openCreateStack">{{ STACK_VIEW_COPY.createStack }}</GcButton>
+          </div>
+
+      <form v-if="createStackOpen && repositoryReady && state.loadState === 'ready'" data-stack-create-form class="sp-create-form" @submit.prevent="submitCreateStack">
+        <label>{{ STACK_VIEW_COPY.createStackName }}<input v-model="createStackName" data-stack-create-name :disabled="state.createBusy" /></label>
+        <label>{{ STACK_VIEW_COPY.createStackTrunk }}<select v-model="createStackTrunk" data-stack-create-trunk :disabled="state.createBusy || createStackBranches.length === 0"><option v-for="branch in createStackBranches" :key="branch" :value="branch">{{ branch }}</option></select></label>
+        <label>{{ STACK_VIEW_COPY.createStackInitialBranch }}<select v-model="createStackBranch" data-stack-create-branch :disabled="state.createBusy || createStackInitialBranches.length === 0"><option v-for="branch in createStackInitialBranches" :key="branch" :value="branch">{{ branch }}</option></select></label>
+        <p v-if="createStackInitialBranches.length === 0" data-stack-create-unavailable>{{ createStackAvailabilityCopy }}</p>
+        <p v-if="createStackLocalError !== null" role="alert" data-stack-create-error>{{ createStackLocalError }}</p>
+        <p v-else-if="createStackAttempted && state.createError !== null" role="alert" data-stack-create-error>{{ createStackErrorMessage }}</p>
+        <GcButton data-stack-create-save variant="primary" :disabled="state.createBusy || createStackInitialBranches.length === 0" @click="submitCreateStack">{{ STACK_VIEW_COPY.createStackSave }}</GcButton>
+        <GcButton data-stack-create-cancel variant="ghost" :disabled="state.createBusy" @click="createStackOpen = false">{{ STACK_VIEW_COPY.createStackCancel }}</GcButton>
+      </form>
 
       <template v-if="repositoryReady && state.loadState === 'ready' && stack !== null && stack.nodes.length > 0">
         <GcIsland as="header" class="sp-title"><div class="sp-title-meta">
@@ -1165,6 +1228,10 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
 .sp-title-name h2 { min-width: 0; overflow-wrap: anywhere; }
 .sp-name-editor { margin-top: var(--gc-size-8); }
 .sp-name-editor input { min-width: var(--gc-size-180); padding: var(--gc-size-6) var(--gc-size-8); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-elev); color: var(--gc-tx); }
+.sp-create-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--gc-size-8); padding: var(--gc-size-18); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); }
+.sp-create-form label { display: flex; flex-direction: column; gap: var(--gc-size-6); color: var(--gc-tx2); font-size: var(--gc-size-12); }
+.sp-create-form input, .sp-create-form select { min-width: var(--gc-size-180); padding: var(--gc-size-6) var(--gc-size-8); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-bg); color: var(--gc-tx); }
+.sp-create-form p { flex-basis: 100%; color: var(--gc-tx2); font-size: var(--gc-size-12); }
 .sp-title .sp-tools { margin-top: var(--gc-size-14); }
 .sp-title .sp-more { margin-left: auto; }
 .sp-lanes { padding: 0; margin: 0; border: 0; border-radius: 0; box-shadow: none; }

@@ -273,6 +273,7 @@ async markDroppedEntityChangeReviewed(repoPath: string, stackId: string, id: num
 async getStack(repoPath: string, stackId: string) : Promise<Result<Stack, IpcError>> {
 async reconcileStack(repoPath: string, stack: Stack) : Promise<Result<StackReconciliation[], IpcError>> {
 async readStackBranchSummaries(repoPath: string, stack: Stack) : Promise<Result<StackBranchSummary[], IpcError>> {
+async createStack(repoPath: string, displayName: string, trunkBranch: string, initialBranch: string) : Promise<Result<Stack, IpcError>> {
 async updateStack(repoPath: string, stack: Stack, displayName: string | null) : Promise<Result<Stack, IpcError>> {
 async previewStackRestack(repoPath: string, stack: Stack, rootBranch: string | null) : Promise<Result<StackPreview, IpcError>> {
 async applyStackRestack(repoPath: string, stack: Stack, preview: StackPreview, job: JobId) : Promise<Result<StackOperation, IpcError>> {

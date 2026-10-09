@@ -1216,6 +1216,31 @@ pub fn create_stack_impl(
     Ok(stack)
 }
 
+pub fn create_named_stack_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    canonical: PathBuf,
+    display_name: String,
+    trunk_branch: String,
+    initial_branch: String,
+    job_context: &dyn StackJobContext,
+) -> shared_errors::Result<Stack> {
+    let workspace = restack_workspace(&canonical)?;
+    let repository = git_engine::StackRepository::open(
+        &workspace.repo_path,
+        git_engine::STACK_ANCESTRY_MAX_COMMITS,
+    )?;
+    let id = StackId::new(store::RecordId::generate()?.as_str().to_string());
+    let stack = repository.create_initial_stack(
+        id,
+        workspace.repository_identity,
+        display_name,
+        trunk_branch,
+        initial_branch,
+    )?;
+    create_stack_impl(services, store, workspace.repo_path, stack, canonical, job_context)
+}
+
 pub fn preview_stack_import_impl(
     services: &StackServices,
     store: Arc<store::SqlStore>,

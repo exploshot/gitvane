@@ -17,6 +17,7 @@ import { pluralize, pluralNoun } from '@/utils/pluralize'
 export type StackTone = StatusTone
 
 export const STACK_LIST_LABEL = 'Stacks'
+export const STACK_INITIAL_NODE_COUNT = 1
 export const STACK_NODE_INDENT_PX = 16
 export const STACK_OID_PATTERN = /^[0-9a-f]{40}$/
 export const STACK_SUBMISSION_RECOVERY_TOAST_PREFIX = 'stack-submission-recovery:'

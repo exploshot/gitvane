@@ -4,7 +4,7 @@ use std::{
     os::fd::AsRawFd,
     os::unix::net::UnixStream,
     path::Path,
-    sync::mpsc,
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
@@ -27,8 +27,8 @@ use shared_types::microvm::GuestExit;
 use tempfile::TempDir;
 
 use super::backend::{
-    BackendDriver, BackendHandle, Device, DevicePlan, EGRESS_PORT, GuestExitFuture, RELAY_PORT,
-    SHA256_BYTES, ShareBinding, VmStream, verify_digest,
+    BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, EGRESS_PORT, GuestExitFuture,
+    RELAY_PORT, SHA256_BYTES, ShareBinding, VmStream, verify_digest,
 };
 
 const QUEUE_LABEL: &str = "com.gitvane.microvm";
@@ -48,6 +48,7 @@ pub struct VzActor {
     machine: usize,
     session_id: MicroVmSessionId,
     console_output: UnixStream,
+    console_tail: Arc<ConsoleTail>,
     staged_artifacts: Option<TempDir>,
 }
 
@@ -90,20 +91,28 @@ impl VzActor {
         });
         let (pointer, mut console_input, console_output) =
             build_rx.recv().map_err(|_| failure(MicroVmStage::Boot, &session_id))??;
+        let console_tail = Arc::new(ConsoleTail::new(session_id.clone()));
+        let reader_tail = Arc::clone(&console_tail);
         let actor = Self {
             queue,
             machine: pointer,
             session_id: session_id.clone(),
             console_output,
+            console_tail,
             staged_artifacts: Some(staged_artifacts),
         };
         let _ = std::thread::Builder::new()
             .name(CONSOLE_READER_NAME.to_owned())
             .spawn(move || {
                 let mut bytes = [0_u8; 4096];
-                while let Ok(count) = console_input.read(&mut bytes) {
-                    if count == 0 {
-                        break;
+                loop {
+                    match console_input.read(&mut bytes) {
+                        Ok(0) | Err(_) => break,
+                        Ok(count) => {
+                            if reader_tail.record(&bytes[..count]).is_err() {
+                                break;
+                            }
+                        }
                     }
                 }
             })
@@ -133,6 +142,9 @@ impl VzActor {
 }
 
 impl BackendDriver for VzActor {
+    fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        self.console_tail.snapshot().map(Some)
+    }
     fn share_binding(&self) -> ShareBinding {
         ShareBinding::GuestAttestation
     }

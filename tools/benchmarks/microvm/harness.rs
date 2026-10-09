@@ -627,6 +627,9 @@ struct MeasuredDriver {
 }
 
 impl BackendDriver for MeasuredDriver {
+    fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        self.inner.console_tail()
+    }
     fn share_binding(&self) -> ShareBinding {
         self.inner.share_binding()
     }
@@ -730,6 +733,7 @@ pub struct MicroVmCycle {
     resource_probe: Arc<Mutex<Option<Arc<dyn ResourceProbe>>>>,
     in_cycle: Arc<Mutex<Option<ResourceSnapshot>>>,
     launched: Arc<Mutex<Option<Arc<BackendHandle>>>>,
+    console_capture: Option<Arc<Mutex<Option<Vec<u8>>>>>,
 }
 
 impl MicroVmCycle {
@@ -764,7 +768,21 @@ impl MicroVmCycle {
             }),
             session_clock,
         );
-        Self { spec: Some(spec), services, clock, marks, resource_probe, in_cycle, launched }
+        Self {
+            spec: Some(spec),
+            services,
+            clock,
+            marks,
+            resource_probe,
+            in_cycle,
+            launched,
+            console_capture: None,
+        }
+    }
+
+    pub fn with_console_capture(mut self, capture: Arc<Mutex<Option<Vec<u8>>>>) -> Self {
+        self.console_capture = Some(capture);
+        self
     }
 
     pub fn with_resource_probe(self, probe: Arc<dyn ResourceProbe>) -> MeasurementResult<Self> {
@@ -955,6 +973,17 @@ impl SessionCycle for MicroVmCycle {
                 })
             }
             .await;
+            if let Some(capture) = &self.console_capture {
+                let launched = self
+                    .launched
+                    .lock()
+                    .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
+                    .clone();
+                if let Some(backend) = launched {
+                    *capture.lock().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))? =
+                        backend.console_tail()?;
+                }
+            }
             payload_dir.close().map_err(|_| MeasurementError::Invalid(HOST_IO_INVALID))?;
             outcome
         })

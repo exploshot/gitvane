@@ -217,8 +217,8 @@ let
   init = pkgs.writeScript "gitvane-guest-init" ''
     #!${busybox}/bin/sh
     set -eu
-    ${busybox}/bin/mount -o remount,ro /
     ${busybox}/bin/mount -t proc proc /proc
+    ${busybox}/bin/mount -o remount,ro /
     ${busybox}/bin/mount -t sysfs sysfs /sys
     ${busybox}/bin/mkdir -p /sys/fs/cgroup
     ${busybox}/bin/mount -t cgroup2 none /sys/fs/cgroup

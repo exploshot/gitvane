@@ -13,6 +13,7 @@ DAGGER = ROOT / 'ci/src/guest_image.ts'
 SIDECAR_DAGGER = ROOT / 'ci/src/sidecar_bundle.ts'
 RELAY = ROOT / 'nix/guest-mcp-relay.c'
 TASK_SERVICE = ROOT / 'nix/guest-task-service.c'
+SESSION_BACKEND = ROOT / 'crates/agents/src/microvm/session.rs'
 PREVIEW_PROXY = ROOT / 'nix/guest-preview-proxy.c'
 PREVIEW_BACKEND = ROOT / 'crates/agents/src/microvm/backend.rs'
 PREVIEW_LAUNCHER = ROOT / 'crates/agents/src/microvm/preview.rs'
@@ -22,6 +23,26 @@ WORKFLOW = ROOT / '.github/workflows/guest-image.yml'
 
 
 class GuestImageDefinitionTests(unittest.TestCase):
+    def test_guest_task_transport_uses_built_in_vsock_and_idle_safe_host_readers(self):
+        image = DEFINITION.read_text()
+        task = TASK_SERVICE.read_text()
+        backend = PREVIEW_BACKEND.read_text()
+        session = SESSION_BACKEND.read_text()
+        compact_session = ' '.join(session.split())
+        macos = MACOS_BACKEND.read_text()
+        guest_port = re.findall(r'^#define TASK_PORT (\d+)$', task, re.MULTILINE)
+        host_port = re.findall(r'^pub const RELAY_PORT: u32 = (\d+);$', backend, re.MULTILINE)
+        self.assertEqual(len(guest_port), 1)
+        self.assertEqual(len(host_port), 1)
+        self.assertEqual(guest_port, host_port)
+        self.assertIn('CONFIG_VSOCKETS=y', image)
+        self.assertIn('CONFIG_VIRTIO_VSOCKETS=y', image)
+        self.assertIn('grep -qx "CONFIG_$option=y" ${kernel.configfile}', image)
+        self.assertIn("::once:/bin/gitvane-task-service", image)
+        self.assertIn('console=hvc0 root=/dev/vda ro', macos)
+        self.assertIn('clear_idle_read_timeout(output.as_ref(), &description.session_id, MicroVmStage::Handshake)?;', compact_session)
+        self.assertIn('clear_idle_read_timeout(stream.as_ref(), session, MicroVmStage::Egress)?;', compact_session)
+
     def test_nix_source_mounts_cover_local_flake_references(self):
         required = {'flake.nix', 'flake.lock'}
         pending = [FLAKE]
@@ -123,11 +144,11 @@ class GuestImageDefinitionTests(unittest.TestCase):
 
     def test_manifest_contains_every_runtime_and_required_field(self):
         source = DEFINITION.read_text()
-        package_names = re.findall(r'\{ name = "([a-z0-9-]+)"; package = [a-zA-Z0-9]+; (?:version = "[0-9]+"; )?\}', source)
+        package_names = re.findall(r'\{ name = "([a-z0-9-]+)"; package = [a-zA-Z0-9.]+; (?:version = "[0-9]+"; )?\}', source)
         self.assertGreater(len(package_names), 0)
-        self.assertEqual(len(package_names), 11)
+        self.assertEqual(len(package_names), 12)
         self.assertEqual(set(package_names),
-                         {'busybox', 'cc', 'git', 'nodejs', 'python3', 'claude-code',
+                         {'busybox', 'cc', 'e2fsprogs', 'git', 'nodejs', 'python3', 'claude-code',
                           'codex', 'gitvane-mcp-relay', 'gitvane-task-service', 'gitvane-egress',
                           'rust-toolchain'})
         expected_packages = re.search(r'const EXPECTED_GUEST_PACKAGES = (\d+)', DAGGER.read_text())
@@ -151,9 +172,11 @@ class GuestImageDefinitionTests(unittest.TestCase):
 
     def test_rootfs_and_kernel_are_direct_boot_artifacts(self):
         source = DEFINITION.read_text()
-        self.assertIn('if system == "x86_64-linux" then "${kernel.dev}/vmlinux" else "${kernel}/Image";', source)
-        self.assertIn('PVH = yes;', source)
-        self.assertIn('VIRTIO_FS = yes;', source)
+        self.assertIn('if system == "x86_64-linux" then "${kernel}/vmlinux" else "${kernel}/Image";', source)
+        self.assertIn('cp vmlinux "$out/vmlinux"', source)
+        self.assertIn('cp ${kernelImage} "$out/kernel"', source)
+        self.assertIn('CONFIG_PVH=y', source)
+        self.assertIn('CONFIG_VIRTIO_FS=y', source)
         self.assertIn('grep -qx "CONFIG_$option=y" ${kernel.configfile}', source)
         self.assertIn('mkfs.ext4', source)
         self.assertIn('hash_seed=${filesystemUuid}', source)
@@ -171,6 +194,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('filesystemHeadroomBytes = 134217728;', source)
         self.assertNotIn('filesystemCapacityFactor', source)
         self.assertIn('mount -o remount,ro /', source)
+        self.assertLess(source.index('mount -t proc proc /proc'), source.index('mount -o remount,ro /'))
         self.assertIn('root/bin/gitvane-mcp-relay', source)
         self.assertIn('chown -hR 0:0 root', source)
         self.assertNotIn('systemd', source)

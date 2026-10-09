@@ -1,5 +1,6 @@
 use agents::ContainedWorkerBackend;
 use agents::microvm::overlay::ScratchRoot;
+use agents::microvm::preview::MicroVmPreviewLauncher;
 use agents::microvm::session::{
     GuestTransport, MicroVmRunner, MicroVmWorkerBackend, NativeGuestTransport,
     NativeSessionBackend, ResourceLimits, SessionArtifacts, SessionGateway, SessionServices,
@@ -52,6 +53,15 @@ pub struct MicroVmBundle {
 }
 
 impl MicroVmBundle {
+    pub fn preview_launcher(&self) -> MicroVmPreviewLauncher {
+        MicroVmPreviewLauncher::new(
+            self.architecture,
+            &self.manifest_digest,
+            self.artifacts.clone(),
+            self.scratch_root.clone(),
+        )
+    }
+
     pub fn worker_backend(&self) -> Result<Arc<dyn ContainedWorkerBackend>> {
         Ok(Arc::new(MicroVmWorkerBackend::new(
             self.architecture,

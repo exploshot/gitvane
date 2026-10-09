@@ -295,7 +295,7 @@ impl AnchoredReader<'_> {
                     return Err(unsafe_worktree(MicroVmStage::Mount));
                 }
                 let mut bytes = Vec::new();
-                file.by_ref()
+                Read::by_ref(&mut file)
                     .take(MAX_ANCHORED_FILE_BYTES + 1)
                     .read_to_end(&mut bytes)
                     .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;

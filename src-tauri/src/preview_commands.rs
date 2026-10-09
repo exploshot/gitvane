@@ -503,7 +503,9 @@ pub async fn open_preview_webview(
             }
             let allowed = preview_navigation_allowed(&navigation_origin, url);
             if allowed {
-                return matches!(adapter_receiver.lock(), Ok(mut state) if state.advance_document().is_ok());
+                return adapter_receiver
+                    .lock()
+                    .is_ok_and(|mut state| state.advance_document().is_ok());
             }
             allowed
         })

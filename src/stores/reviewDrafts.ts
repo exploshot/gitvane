@@ -78,6 +78,7 @@ interface ComposerDraft {
 
 function markRepositoryUnavailable(record: ReviewDraftTabState, error: { code: string, message: string }): boolean {
   if (!REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) return false
+  record.saveGeneration += 1
   record.syncState = 'unavailable'
   record.error = error.message
   record.submitError = null
@@ -269,12 +270,14 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     async refreshRepository(id: string): Promise<void> {
       const record = this.records[id]
       if (record === undefined) return
+      const wasUnavailable = record.syncState === 'unavailable'
       const refreshGeneration = (this.refreshGenerations[id] ?? 0) + 1
       this.refreshGenerations[id] = refreshGeneration
       const [{ id: localRepositoryId, error: repoError, repoPath }, { id: pullRequestId, error: pullRequestError }] = await Promise.all([
         resolveLocalRepositoryId(record.context), resolvePullRequestId(record.context),
       ])
-      if (this.records[id] !== record || this.refreshGenerations[id] !== refreshGeneration) return
+      if (this.records[id] !== record || this.refreshGenerations[id] !== refreshGeneration
+        || (!wasUnavailable && record.syncState === 'unavailable')) return
       if (record.localRepositoryId === localRepositoryId && record.repoPath === repoPath
         && record.pullRequestId === pullRequestId && record.syncState !== 'unavailable') return
       const bindingChanged = record.localRepositoryId !== localRepositoryId || record.pullRequestId !== pullRequestId
@@ -291,7 +294,8 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       record.pullRequestId = pullRequestId
       record.syncState = localRepositoryId === null || pullRequestId === null ? 'unavailable' : 'unsynced'
       record.error = repoError ?? pullRequestError
-      if (bindingChanged && record.draft !== null && localRepositoryId !== null && pullRequestId !== null) {
+      if (record.draft !== null && localRepositoryId !== null && pullRequestId !== null
+        && (bindingChanged || (wasUnavailable && record.draft.state === 'drafting'))) {
         void this.saveDraftNow(id)
       }
     },
@@ -436,8 +440,9 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     },
     scheduleSave(id: string): void {
       const timer = this.timers[id]
-      if (timer !== undefined) clearTimeout(timer)
+      if (timer !== undefined) { clearTimeout(timer); delete this.timers[id] }
       const record = this.records[id]
+      if (record?.syncState === 'unavailable') return
       if (record?.draft !== null && record?.draft !== undefined) record.syncState = 'unsynced'
       this.timers[id] = setTimeout(() => { void this.saveDraftNow(id) }, REVIEW_DRAFT_SAVE_DELAY_MS)
     },
@@ -507,19 +512,23 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       }
       const draft = record?.draft
       if (record === undefined || draft === undefined || draft === null) return false
+      if (record.syncState === 'unavailable') return false
       const wasPersisted = record.persistedCommentIds[commentId] === true
       if (wasPersisted) {
         try {
           const result = await commands.deleteDraftComment(commentId)
-          if (this.records[id] !== record || record.draft === null) return false
-          if (result.status === 'error') { record.error = result.error.message; return false }
+          if (this.records[id] !== record || record.draft === null || record.syncState === 'unavailable') return false
+          if (result.status === 'error') {
+            if (!markRepositoryUnavailable(record, result.error)) record.error = result.error.message
+            return false
+          }
           if (!result.data) return false
         } catch (error) {
           if (this.records[id] === record) record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
           return false
         }
       }
-      if (this.records[id] !== record || record.draft === null) return false
+      if (this.records[id] !== record || record.draft === null || record.syncState === 'unavailable') return false
       record.draft.comments = record.draft.comments.filter((comment) => comment.id !== commentId)
       delete record.persistedCommentIds[commentId]
       record.syncState = 'unsynced'
@@ -535,7 +544,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const preceding = draftSaveTails.get(record)
       const save = async (): Promise<boolean> => {
         if (preceding !== undefined) await preceding
-        if (this.records[id] !== record || record.draft === null) return false
+        if (this.records[id] !== record || record.draft === null || record.syncState === 'unavailable') return false
         if (record.localRepositoryId === null) { record.error = REVIEW_DRAFT_COPY.unavailable; record.syncState = 'unavailable'; return false }
         record.error = null
         record.syncState = 'saving'
@@ -545,7 +554,13 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         try {
           const result = await commands.saveReviewDraft(request)
           if (record.saveGeneration !== generation) return false
-          if (result.status === 'error') { record.error = result.error.message; record.syncState = 'error'; return false }
+          if (result.status === 'error') {
+            if (!markRepositoryUnavailable(record, result.error)) {
+              record.error = result.error.message
+              record.syncState = 'error'
+            }
+            return false
+          }
           const reconciled = reconcileDraft(draft, request, result.data)
           record.draft = reconciled.draft
           for (const comment of result.data.comments) record.persistedCommentIds[comment.id] = true

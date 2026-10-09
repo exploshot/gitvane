@@ -54,6 +54,7 @@ export const AGENT_MAP_COPY = {
   ticketUnavailable: 'Ticket unavailable',
   currentStep: 'Current step',
   latestEvent: 'Latest event',
+  latestLoadedEvent: 'Latest loaded event',
   worktree: 'Worktree',
   unavailableWorktree: 'Worktree unavailable',
   running: 'Running',

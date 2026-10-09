@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import GcAgentMap from '@/components/organisms/GcAgentMap.vue'
 import { AGENT_MAP_COPY, AGENT_WORKBENCH_COPY } from '@/constants/agentRuns'
 import { agentRun } from '@/tests/support/agentRunFixtures'
+import type { AgentRunDetail } from '@/types/generated/bindings'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
 
 enableAutoUnmount(afterEach)
@@ -52,6 +53,36 @@ describe('GcAgentMap', () => {
     expect(wrapper.emitted('openWorkbench')).toHaveLength(1)
     await wrapper.setProps({ runs: [agentRun({ ...run, state: 'failed', revision: run.revision + 1 })] })
     expect(wrapper.get('.agents-map-node.run').attributes('data-state')).toBe('failed')
+  })
+
+  it('labels a paginated step as loaded history until the final step page arrives', async () => {
+    const run = agentRun()
+    const firstStep: AgentRunDetail['steps'][number] = { runId: run.runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,
+      runState: 'running', kind: 'admission', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }
+    const laterStep: AgentRunDetail['steps'][number] = { ...firstStep, sequence: 2, eventSequence: 2, kind: 'execution' }
+    const detail: AgentRunDetail = { run, worktreeAvailability: 'none', steps: [firstStep], artifacts: [],
+      nextStepSequence: firstStep.sequence, nextArtifactId: null }
+    const wrapper = mount(GcAgentMap, { props: { ...baseProps, runs: [run], selectedRunId: run.runId,
+      selectedRun: run, detail, partialHistory: true } })
+    const inspector = wrapper.get('[data-ui="agent-workspace.map.inspector"]')
+    expect(inspector.get('[data-ui="agent-workspace.map.current-step"]').text())
+      .toContain(AGENT_WORKBENCH_COPY.currentStepLoaded)
+    expect(inspector.get('[data-ui="agent-workspace.map.current-step"]').text()).toContain('admission')
+    expect(inspector.text()).toContain(AGENT_MAP_COPY.latestLoadedEvent)
+    expect(inspector.get('[data-ui="agent-workspace.map.latest-event"]').text()).toBe('admission · succeeded')
+
+    await wrapper.setProps({ detail: { ...detail, steps: [] } })
+    expect(inspector.get('[data-ui="agent-workspace.map.latest-event"]').text())
+      .toBe(AGENT_WORKBENCH_COPY.noUpdateLoaded)
+
+    await wrapper.setProps({ detail: { ...detail, steps: [...detail.steps, laterStep],
+      nextStepSequence: null, nextArtifactId: 'remaining-artifact' } })
+    expect(inspector.get('[data-ui="agent-workspace.map.current-step"]').text())
+      .toContain(AGENT_MAP_COPY.currentStep)
+    expect(inspector.get('[data-ui="agent-workspace.map.current-step"]').text()).toContain('execution')
+    expect(inspector.text()).toContain(AGENT_MAP_COPY.latestEvent)
+    expect(inspector.text()).not.toContain(AGENT_MAP_COPY.latestLoadedEvent)
+    expect(inspector.get('[data-ui="agent-workspace.map.latest-event"]').text()).toBe('execution · succeeded')
   })
 
   it('switches console tabs and filters recorded lines beneath the map', async () => {

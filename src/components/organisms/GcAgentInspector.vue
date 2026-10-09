@@ -17,6 +17,14 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ openWorkbench: [] }>()
 const latestStep = computed(() => props.detail?.steps.at(-1) ?? null)
+const partialSteps = computed(() => props.detail !== null && props.detail.nextStepSequence !== null)
+const currentStepLabel = computed(() => partialSteps.value ? AGENT_WORKBENCH_COPY.currentStepLoaded : AGENT_MAP_COPY.currentStep)
+const latestEventLabel = computed(() => partialSteps.value ? AGENT_MAP_COPY.latestLoadedEvent : AGENT_MAP_COPY.latestEvent)
+const latestEventText = computed(() => {
+  const step = latestStep.value
+  if (step !== null) return `${step.kind} · ${step.state}`
+  return partialSteps.value ? AGENT_WORKBENCH_COPY.noUpdateLoaded : AGENT_MAP_COPY.noActivity
+})
 const ownership = computed(() => props.owners.find(row => row.worktree.path === props.run?.worktreePath) ?? null)
 const leaseHolder = computed(() => ownership.value?.owner?.runId ?? null)
 const worktreeAvailable = computed(() => props.detail?.worktreeAvailability === 'available'
@@ -37,11 +45,11 @@ const tone = computed<StatusTone>(() => {
       <GcStatusPill :tone="tone" :label="run.state" />
       <h3>{{ AGENT_WORKBENCH_COPY.runKinds[run.kind] }} · {{ run.runId.slice(0, AGENT_MAP_LAYOUT.shortId) }}</h3>
       <p>{{ AGENT_MAP_COPY.providerUnavailable }} · {{ run.runId }}</p>
-      <p>{{ AGENT_MAP_COPY.ticketUnavailable }} · {{ AGENT_MAP_COPY.currentStep }}:
+      <p data-ui="agent-workspace.map.current-step">{{ AGENT_MAP_COPY.ticketUnavailable }} · {{ currentStepLabel }}:
         {{ latestStep?.kind ?? AGENT_WORKBENCH_COPY.unknown }}</p>
-      <h5 v-if="historyPhase !== 'loading'">{{ AGENT_MAP_COPY.latestEvent }}</h5>
+      <h5 v-if="historyPhase !== 'loading'">{{ latestEventLabel }}</h5>
       <GcEmptyState v-if="historyPhase === 'unavailable' || historyPhase === 'error'" icon="warning" :line="AGENT_WORKSPACE_COPY.unavailable" />
-      <p v-else-if="historyPhase === 'ready'">{{ latestStep === null ? AGENT_MAP_COPY.noActivity : `${latestStep.kind} · ${latestStep.state}` }}</p>
+      <p v-else-if="historyPhase === 'ready'" data-ui="agent-workspace.map.latest-event">{{ latestEventText }}</p>
       <h5>{{ AGENT_MAP_COPY.worktree }}</h5>
       <p v-if="run.worktreePath !== null && worktreeAvailable" :title="visibleRepositoryText(run.worktreePath)">{{ visibleRepositoryText(run.worktreePath) }}</p>
       <p v-else>{{ AGENT_MAP_COPY.unavailableWorktree }}</p>

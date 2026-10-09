@@ -33,8 +33,8 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 832),
     'shared-errors': ('shared_errors_integration', 24),
     'shared-types': ('shared_types_integration', 398),
-    'workspace-runtime': ('workspace_runtime_integration', 747),
-    'gitvane-cli': ('gitvane_cli_integration', 1044),
+    'workspace-runtime': ('workspace_runtime_integration', 748),
+    'gitvane-cli': ('gitvane_cli_integration', 1045),
 }
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
@@ -66,7 +66,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 766)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 767)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': 'fc41e5e5bc78366eaaa58f29d4a91adc04c728a6eee6c35ec4ef59e0d311d8ac',
@@ -86,9 +86,9 @@ EXPECTED_NAME_DIGESTS = {
     'providers': '99a422d0ec0d2b78da81d84a45ba3655f584839fb20b30781cf0d28edd1dda34',
     'shared-errors': '482d6e298b8f6618d803caa744f6c4ce999ed1c12e0b0e1b6c03d2587e5bc2c9',
     'shared-types': '58a8c274296948b57d872c971f365089f87c14636242f8a79374d72343c1b8ab',
-    'workspace-runtime': '48bd2e8fea995310bd529f08591c7f9fea4e2418c582527c6643142f736b32d3',
-    'workspace-runtime+lease-test-support': 'fcbd2a4f2230df5b8d909eedb004de44348be4d6a74259349415c31a9e8a77ec',
-    'gitvane-cli': '42be08f9eb22b0782a715228cdfb2bf061bd9f399c75b88eb87e1687738154c8',
+    'workspace-runtime': 'fe2b8b96f9feb0556d126b4755ae4be5ae4c72e4b8f937f0db828a3355040688',
+    'workspace-runtime+lease-test-support': 'da78bb62d531c46252318e7b08ee7173872ea99930e09604f7bb749196dff80d',
+    'gitvane-cli': 'e3060350c7deabe4bf427e13769266f037e0ac25086c05defc1e32721f489f94',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2115),

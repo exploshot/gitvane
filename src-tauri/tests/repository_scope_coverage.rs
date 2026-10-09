@@ -165,13 +165,14 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 53;
-const TYPED_READ_COMMANDS: usize = 31;
+const READ_REGISTRY_COMMANDS: usize = 54;
+const TYPED_READ_COMMANDS: usize = 32;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BranchHygiene",
     "BuildRebase",
     "ChangeToken",
+    "Changelog",
     "CommitGraph",
     "CommitIdentity",
     "CommitPatch",

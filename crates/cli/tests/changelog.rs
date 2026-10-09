@@ -55,3 +55,39 @@ fn changelog_invalid_range_and_missing_repository_return_structured_failures() {
     assert_eq!(unavailable_reply["status"], "failure");
     assert!(unavailable_reply["class"].is_string());
 }
+
+#[test]
+fn changelog_control_bytes_are_safe_in_text_and_json_output() {
+    let fixture = common::repository();
+    let first = fixture.repo.find_object(fixture.head, None).unwrap();
+    fixture.repo.tag_lightweight("v1", &first, false).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let second = fixture
+        .repo
+        .commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "feat(cli): deploy \u{1b}[31mred",
+            &tree,
+            &[&parent],
+        )
+        .unwrap();
+    let last = fixture.repo.find_object(second, None).unwrap();
+    fixture.repo.tag_lightweight("v2", &last, false).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["changelog", "v1..v2"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "changelog", "changelog");
+    let markdown = reply["result"]["data"]["markdown"].as_str().unwrap();
+    assert!(markdown.contains("\\u{1b}"));
+    assert!(!markdown.contains('\u{1b}'));
+
+    let text = gv_in(&fixture.path, ["changelog", "v1..v2"]);
+    assert!(text.status.success());
+    let rendered = String::from_utf8(text.stdout).unwrap();
+    assert_eq!(rendered, markdown);
+    assert!(!rendered.contains('\u{1b}'));
+}

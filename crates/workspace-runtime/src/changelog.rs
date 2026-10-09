@@ -193,6 +193,10 @@ fn render_markdown(
 
 fn push_markdown_text(markdown: &mut String, value: &str) {
     for character in value.chars() {
+        if character.is_control() {
+            markdown.extend(character.escape_default());
+            continue;
+        }
         if matches!(
             character,
             '\\' | '[' | ']' | '(' | ')' | '*' | '_' | '`' | '<' | '>' | '!' | '#' | '|' | '~'

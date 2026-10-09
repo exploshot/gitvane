@@ -20,7 +20,8 @@ const error = ref<string | null>(null)
 const actionError = ref<string | null>(null)
 const fromRef = ref('')
 const toRef = ref('')
-const tagNames = computed(() => [...new Set(props.tags)])
+const tagCollator = new Intl.Collator(undefined, { numeric: true })
+const tagNames = computed(() => [...new Set(props.tags)].sort(tagCollator.compare))
 let generation = 0
 
 useBackgroundStatusTask({

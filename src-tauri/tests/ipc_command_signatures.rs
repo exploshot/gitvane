@@ -1,4 +1,5 @@
-const EXPECTED_COMMAND_COUNT: usize = 319;
+const EXPECTED_COMMAND_COUNT: usize = 320;
+const CHANGELOG_SIGNATURE: &str = "async getChangelog(repoPath: string, fromRef: string, toRef: string) : Promise<Result<ChangelogReport, IpcError>> {";
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;
@@ -40,6 +41,7 @@ fn unused_ipc_regression_is_in_the_integration_target() {
 fn registered_command_signatures_match_the_specta_export() {
     let expected: Vec<&str> = include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
     assert_eq!(expected.len(), EXPECTED_COMMAND_COUNT);
+    assert_eq!(expected.iter().filter(|signature| **signature == CHANGELOG_SIGNATURE).count(), 1);
     let expansion_signatures: Vec<&str> =
         expected.iter().copied().filter(|line| line.contains("ReviewNode")).collect();
     assert_eq!(expansion_signatures.len(), EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT);

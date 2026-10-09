@@ -15,6 +15,8 @@ const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
 const MAX_REPOSITORY_ID_BYTES: usize = 4096;
 const MAX_WORKTREE_PATH_BYTES: usize = 4096;
 const MAX_TASK_REF_BYTES: usize = 4096;
+const MAX_AGENT_DISPLAY_NAME_BYTES: usize = 256;
+const MAX_AGENT_PROVIDER_BYTES: usize = 128;
 const MAX_CURSOR_BYTES: usize = 4096;
 pub const MAX_PAGE_ROWS: usize = 1000;
 pub const MAX_AGENT_RUN_TEXT_BYTES: usize = 65_536;
@@ -30,6 +32,20 @@ fn invalid_request() -> Error {
 
 fn valid_text(value: &str, max_bytes: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
+}
+
+fn validate_origin(
+    display_name: &Option<String>,
+    provider: &Option<String>,
+    ticket_ref: &Option<String>,
+) -> Result<()> {
+    if display_name.as_deref().is_some_and(|value| !valid_text(value, MAX_AGENT_DISPLAY_NAME_BYTES))
+        || provider.as_deref().is_some_and(|value| !valid_text(value, MAX_AGENT_PROVIDER_BYTES))
+        || ticket_ref.as_deref().is_some_and(|value| !valid_text(value, MAX_TASK_REF_BYTES))
+    {
+        return Err(invalid_request());
+    }
+    Ok(())
 }
 
 pub fn validate_repository_id(value: &str) -> Result<()> {
@@ -554,6 +570,9 @@ pub struct AgentRunRequest {
     pub repository_path: String,
     pub kind: RunKind,
     pub task_ref: String,
+    pub display_name: Option<String>,
+    pub provider: Option<String>,
+    pub ticket_ref: Option<String>,
     pub required_isolation: IsolationClass,
     pub input: AgentRunInput,
 }
@@ -565,6 +584,12 @@ struct WireAgentRunRequest {
     repository_path: String,
     kind: RunKind,
     task_ref: String,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    ticket_ref: Option<String>,
     required_isolation: IsolationClass,
     input: AgentRunInput,
 }
@@ -586,7 +611,30 @@ impl AgentRunRequest {
         if kind != RunKind::Conflict && input.conflict_bundle().is_some() {
             return Err(invalid_request());
         }
-        Ok(Self { run_id, repository_path, kind, task_ref, required_isolation, input })
+        Ok(Self {
+            run_id,
+            repository_path,
+            kind,
+            task_ref,
+            display_name: None,
+            provider: None,
+            ticket_ref: None,
+            required_isolation,
+            input,
+        })
+    }
+
+    pub fn with_origin(
+        mut self,
+        display_name: Option<String>,
+        provider: Option<String>,
+        ticket_ref: Option<String>,
+    ) -> Result<Self> {
+        validate_origin(&display_name, &provider, &ticket_ref)?;
+        self.display_name = display_name;
+        self.provider = provider;
+        self.ticket_ref = ticket_ref;
+        Ok(self)
     }
 }
 
@@ -601,7 +649,8 @@ impl TryFrom<WireAgentRunRequest> for AgentRunRequest {
             wire.task_ref,
             wire.required_isolation,
             wire.input,
-        )
+        )?
+        .with_origin(wire.display_name, wire.provider, wire.ticket_ref)
     }
 }
 
@@ -611,6 +660,9 @@ pub struct AgentRun {
     pub run_id: AgentRunId,
     pub run_group_id: RunGroupId,
     pub repository_id: String,
+    pub display_name: Option<String>,
+    pub provider: Option<String>,
+    pub ticket_ref: Option<String>,
     pub worktree_id: Option<WorktreeId>,
     pub worktree_path: Option<String>,
     pub kind: RunKind,
@@ -632,6 +684,12 @@ struct WireAgentRun {
     run_id: AgentRunId,
     run_group_id: RunGroupId,
     repository_id: String,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    ticket_ref: Option<String>,
     worktree_id: Option<WorktreeId>,
     worktree_path: Option<String>,
     kind: RunKind,
@@ -655,6 +713,9 @@ impl TryFrom<WireAgentRun> for AgentRun {
             run_id: wire.run_id,
             run_group_id: wire.run_group_id,
             repository_id: wire.repository_id,
+            display_name: wire.display_name,
+            provider: wire.provider,
+            ticket_ref: wire.ticket_ref,
             worktree_id: wire.worktree_id,
             worktree_path: wire.worktree_path,
             kind: wire.kind,
@@ -677,6 +738,7 @@ impl TryFrom<WireAgentRun> for AgentRun {
 impl AgentRun {
     pub fn validate(&self) -> Result<()> {
         validate_repository_id(&self.repository_id)?;
+        validate_origin(&self.display_name, &self.provider, &self.ticket_ref)?;
         if self.worktree_id.is_some() != self.worktree_path.is_some()
             || matches!(
                 (self.required_isolation, self.actual_isolation),

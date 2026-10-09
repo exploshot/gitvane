@@ -1,15 +1,17 @@
 use std::sync::Arc;
 
 use gitvane_core::provider_accounts::Session;
+use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_adapter::{ProviderTransportFactory, scope_identity};
 use gitvane_core::provider_commands::profile_scope;
+use gitvane_core::pull_request_sync::classify_error_to_sync_failure;
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::contract::time::SystemClock;
 use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{HttpResponse, HttpTransport, ResponseFuture};
 use reqwest::{Request, StatusCode, header::HeaderMap};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
@@ -388,4 +390,15 @@ async fn repo_less_mapping_uses_a_reassigned_path_when_the_cached_project_is_gon
 #[tokio::test]
 async fn repo_less_mapping_uses_a_reassigned_path_when_cached_project_access_is_revoked() {
     mapping_with_unavailable_cached_project(StatusCode::FORBIDDEN).await;
+}
+
+#[test]
+fn gitlab_account_mismatch_keeps_its_message_in_sync_failure() {
+    let error = Error::ProviderAccountMismatch { provider: "gitlab".to_owned() };
+
+    let failure = classify_error_to_sync_failure(&error);
+    let cause = failure.provider_cause().unwrap();
+
+    assert_eq!(cause.code(), "provider_account_mismatch");
+    assert!(cause.message().contains("different account than the linked connection"));
 }

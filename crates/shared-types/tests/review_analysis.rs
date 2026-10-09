@@ -532,6 +532,8 @@ fn inbox_row(account: &str, remote_pull_request_id: &str) -> PrInboxRow {
             labels: None,
             review_decision: None,
             provider_updated_at: Some(20),
+
+            display: Default::default(),
         },
         is_draft: false,
         connection_id: "connection-1".to_owned(),

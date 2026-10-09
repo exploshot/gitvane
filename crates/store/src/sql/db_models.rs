@@ -172,6 +172,7 @@ pub(crate) struct DbPullRequest {
     pub(crate) facts_refreshed_at: Option<i64>,
     pub(crate) head_ref_name: Option<String>,
     pub(crate) base_ref_name: Option<String>,
+    pub(crate) display_json: Option<String>,
 }
 
 #[derive(Debug, Queryable, Selectable)]
@@ -516,6 +517,10 @@ impl DbPullRequest {
                 head_ref_name: self.head_ref_name,
                 base_ref_name: self.base_ref_name,
             },
+            display: match self.display_json {
+                Some(raw) => crate::sql::records::deserialize_pull_request_display(&raw)?,
+                None => shared_types::PullRequestDisplay::default(),
+            },
         };
         record.validated()?;
         Ok(record)
@@ -567,6 +572,9 @@ impl DbPullRequest {
             facts_refreshed_at: record.facts.refresh_marker_at(record.fetched_at, &record.head_oid),
             head_ref_name: record.facts.head_ref_name.clone(),
             base_ref_name: record.facts.base_ref_name.clone(),
+            display_json: Some(crate::sql::records::serialize_pull_request_display(
+                &record.display,
+            )?),
         })
     }
 }

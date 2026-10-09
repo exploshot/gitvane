@@ -179,6 +179,8 @@ async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_tra
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     })
     .await
     .expect("pull request stored");
@@ -360,6 +362,8 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     };
     sql.upsert_pull_request(first_pull_request.clone()).await.expect("first pull request stored");
     let other_pull_request_id = RecordId::generate().expect("other pull request id");

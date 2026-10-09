@@ -157,6 +157,7 @@ describe('GcLocalReview', () => {
       repositoryPath: activeReview.identity.repoPath,
       kind: 'author',
       taskRef: `local-pr:${activeReview.record?.id}:${activeReview.record?.revision_oid}:${activeReview.record?.head_oid}`,
+      displayName: null, provider: null, ticketRef: null,
       requiredIsolation: 'microVm',
       input: expect.objectContaining({ instructions: expect.stringContaining('Please adjust this.') }),
     }))

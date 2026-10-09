@@ -172,6 +172,7 @@ fn make_test_item(
         labels: vec![PullRequestLabel::new("bug").unwrap()],
         reviewers: None,
         facts: Default::default(),
+        display: Default::default(),
         updated_at: Timestamp::from_epoch_seconds(BASE_TIMESTAMP).unwrap(),
     }
 }
@@ -617,6 +618,7 @@ async fn a_partial_refresh_reports_stale_with_the_last_page_timestamp() {
         provider_updated_at: None,
         reviewers: None,
         facts: Default::default(),
+        display: Default::default(),
     };
     let page = PullRequestPage {
         scope: scope.clone(),
@@ -660,6 +662,7 @@ async fn a_partial_refresh_inside_the_stall_bound_reports_refresh_in_progress() 
         provider_updated_at: None,
         reviewers: None,
         facts: Default::default(),
+        display: Default::default(),
     };
     let page = PullRequestPage {
         scope: scope.clone(),
@@ -711,6 +714,7 @@ async fn a_partial_refresh_exactly_at_the_stall_bound_reports_refresh_in_progres
         provider_updated_at: None,
         reviewers: None,
         facts: Default::default(),
+        display: Default::default(),
     };
     let page = PullRequestPage {
         scope: scope.clone(),
@@ -755,6 +759,7 @@ async fn a_partial_refresh_past_the_stall_bound_reports_stalled_not_in_progress(
         provider_updated_at: None,
         reviewers: None,
         facts: Default::default(),
+        display: Default::default(),
     };
     let page = PullRequestPage {
         scope: scope.clone(),
@@ -882,6 +887,7 @@ async fn a_listing_over_the_store_window_sets_truncated() {
             provider_updated_at: None,
             reviewers: None,
             facts: Default::default(),
+            display: Default::default(),
         })
         .collect();
     assert_eq!(all_items.len(), TOTAL_ITEMS);

@@ -52,6 +52,7 @@ const windowEvents = vi.hoisted(() => {
 
 vi.mock('@/types/generated/bindings', () => ({
   commands: buildIpcCommands({
+    getGuiBusPrincipal: async () => ({ status: 'ok', data: 'gui-human' }),
     getAppSettings: async () => ({
       status: 'ok',
       data: appSettings(),

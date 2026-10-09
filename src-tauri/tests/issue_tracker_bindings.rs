@@ -1,5 +1,5 @@
 #[test]
-fn tracker_contract_exports_typed_outcomes_and_nullable_dates() {
+fn tracker_contract_exports_typed_outcomes_details_and_nullable_dates() {
     let directory = tempfile::tempdir().unwrap();
     let output = directory.path().join("bindings.ts");
     ngg::specta_builder().export(ngg::specta_typescript_config(), &output).unwrap();
@@ -19,6 +19,10 @@ fn tracker_contract_exports_typed_outcomes_and_nullable_dates() {
         "TrackerSubtaskProgress",
         "TrackerLatestComment",
         "ProviderIssue",
+        "IssueDetails",
+        "IssueComment",
+        "IssueCustomField",
+        "IssueRelation",
     ] {
         assert_eq!(
             declarations
@@ -58,6 +62,7 @@ fn tracker_contract_exports_typed_outcomes_and_nullable_dates() {
     assert!(issue.contains("spentMinutes: number | null"));
     assert!(issue.contains("commentCount: number | null"));
     assert!(issue.contains("latestComment: TrackerLatestComment | null"));
+    assert!(issue.contains("details?: IssueDetails | null"));
     let latest_comment = declarations
         .iter()
         .find(|line| line.starts_with("export type TrackerLatestComment ="))
@@ -68,4 +73,10 @@ fn tracker_contract_exports_typed_outcomes_and_nullable_dates() {
     assert!(provider_issue.contains("updatedAtMillis: number | null"));
     assert!(provider_issue.contains("description: string | null"));
     assert!(provider_issue.contains("commentCount: number | null"));
+    assert!(provider_issue.contains("details?: IssueDetails | null"));
+    let detail =
+        declarations.iter().find(|line| line.starts_with("export type IssueDetails =")).unwrap();
+    assert!(detail.contains("comments: IssueComment[] | null"));
+    assert!(detail.contains("linkedIssues: IssueRelation[] | null"));
+    assert!(detail.contains("linkedPullRequests: IssueRelation[] | null"));
 }

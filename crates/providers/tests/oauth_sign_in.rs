@@ -1424,11 +1424,15 @@ async fn provider_intervals_and_repeated_slow_down_are_never_capped_to_sixty_sec
     assert_eq!(connected.poll_interval_seconds, Some(80));
 }
 #[test]
-fn account_in_use_is_a_typed_sign_in_refusal() {
+fn account_conflicts_keep_typed_sign_in_refusals() {
     let refusal = shared_errors::Error::ProviderAccountInUse {
         connection_id: "github|https://api.github.com:443|1538".to_owned(),
     };
     let failure = providers::oauth::attempt::classify(&refusal);
     assert_eq!(failure.code, shared_types::provider::ProviderSignInErrorCode::AccountInUse);
     assert!(failure.message.contains("Disconnect"));
+
+    let mismatch = shared_errors::Error::ProviderAccountMismatch { provider: "gitlab".into() };
+    let failure = providers::oauth::attempt::classify(&mismatch);
+    assert_eq!(failure.code, shared_types::provider::ProviderSignInErrorCode::ProviderRejected);
 }

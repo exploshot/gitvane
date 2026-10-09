@@ -22,7 +22,7 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 100;
+pub const EMBEDDED_MIGRATION_COUNT: usize = 102;
 const CONTIGUOUS_MIGRATION_COUNT: usize = 89;
 const PROCESS_IDENTITY_MIGRATION_VERSION: &str = "00000000000091";
 const RETENTION_SWEEP_STATUS_MIGRATION_VERSION: &str = "00000000000092";
@@ -32,9 +32,11 @@ const PREVIEW_SCOPE_RECOVERY_MIGRATION_VERSION: &str = "00000000000096";
 const PREVIEW_SNAPSHOT_MIGRATION_VERSION: &str = "00000000000097";
 const PREVIEW_VM_OWNERSHIP_MIGRATION_VERSION: &str = "00000000000098";
 const PREVIEW_RUNNING_MIGRATION_VERSION: &str = "00000000000099";
-const EGRESS_LEDGER_MIGRATION_VERSION: &str = "00000000000101";
+const EGRESS_LEDGER_MIGRATION_VERSION: &str = "00000000000103";
 const REVIEW_DRAFT_SUBMISSION_STARTED_MIGRATION_VERSION: &str = "00000000000094";
-const PROVIDER_REPOSITORY_SUPERSEDED_MIGRATION_VERSION: &str = "00000000000100";
+const PROVIDER_REPOSITORY_SUPERSEDED_MIGRATION_VERSION: &str = "00000000000102";
+const PULL_REQUEST_DISPLAY_MIGRATION_VERSION: &str = "00000000000100";
+const AGENT_RUN_ORIGIN_MIGRATION_VERSION: &str = "00000000000101";
 
 pub fn expected_migration_versions() -> Vec<String> {
     let mut versions: Vec<String> =
@@ -50,6 +52,8 @@ pub fn expected_migration_versions() -> Vec<String> {
     versions.push(PREVIEW_RUNNING_MIGRATION_VERSION.to_owned());
     versions.push(PROVIDER_REPOSITORY_SUPERSEDED_MIGRATION_VERSION.to_owned());
     versions.push(EGRESS_LEDGER_MIGRATION_VERSION.to_owned());
+    versions.push(PULL_REQUEST_DISPLAY_MIGRATION_VERSION.to_owned());
+    versions.push(AGENT_RUN_ORIGIN_MIGRATION_VERSION.to_owned());
     versions
 }
 pub const WORKTREE_ID_SEED: &str = "b2";
@@ -298,6 +302,8 @@ pub fn pull_request(head: &CommitOid) -> PullRequestRecord {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     }
 }
 

@@ -225,6 +225,9 @@ diesel::table! {
         source_worktree_path -> Nullable<Text>,
         waiting_reset_at_ms -> Nullable<BigInt>,
         resume_session_id -> Nullable<Text>,
+        display_name -> Nullable<Text>,
+        provider -> Nullable<Text>,
+        ticket_ref -> Nullable<Text>,
     }
 }
 
@@ -687,6 +690,7 @@ diesel::table! {
         conflict_retry_after -> Nullable<BigInt>,
         conflict_target_oid -> Nullable<Text>,
         change_size_status -> Nullable<Text>,
+        display_json -> Nullable<Text>,
     }
 }
 

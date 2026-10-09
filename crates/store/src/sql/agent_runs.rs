@@ -133,6 +133,9 @@ struct DbAgentRun {
     source_worktree_path: Option<String>,
     waiting_reset_at_ms: Option<i64>,
     resume_session_id: Option<String>,
+    display_name: Option<String>,
+    provider: Option<String>,
+    ticket_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, Queryable)]
@@ -265,6 +268,9 @@ impl DbAgentRun {
             run_id: run.run_id.to_hex(),
             run_group_id: run.run_group_id.as_str().to_owned(),
             repository_id: run.repository_id.clone(),
+            display_name: run.display_name.clone(),
+            provider: run.provider.clone(),
+            ticket_ref: run.ticket_ref.clone(),
             worktree_id: run.worktree_id.map(WorktreeId::to_hex),
             worktree_path: run.worktree_path.clone(),
             source_worktree_path: record.source_worktree_path.clone(),
@@ -300,6 +306,9 @@ impl DbAgentRun {
             run_id: AgentRunId::try_from(self.run_id).map_err(|_| persistence())?,
             run_group_id: RunGroupId::new(self.run_group_id).map_err(|_| persistence())?,
             repository_id: self.repository_id,
+            display_name: self.display_name,
+            provider: self.provider,
+            ticket_ref: self.ticket_ref,
             worktree_id: self
                 .worktree_id
                 .map(WorktreeId::try_from)

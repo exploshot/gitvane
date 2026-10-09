@@ -21,8 +21,9 @@ import {
   AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX,
   AGENT_EGRESS_DENIAL_ARTIFACT_KIND, AGENT_EGRESS_DENIAL_COPY,
   AGENT_EGRESS_DENIAL_MAX_BYTES, AGENT_EGRESS_HOST_PATTERN,
+  AGENT_RUN_SHORT_ID_LENGTH,
   AGENT_WORKSPACE_COPY, AGENT_WORKSPACE_SURFACES,
-  AGENT_WORKBENCH_COPY, AGENT_MAP_LAYOUT, agentRunGroup, AGENT_METRICS_DAY_LIMIT,
+  AGENT_WORKBENCH_COPY, agentRunGroup, AGENT_METRICS_DAY_LIMIT,
 } from '@/constants/agentRuns'
 import type { AgentWorkspaceSurface } from '@/constants/agentRuns'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
@@ -103,7 +104,8 @@ const runList = computed(() => agentRuns.phase === 'ready'
 const matchingRuns = computed(() => {
   const query = runQuery.value.trim().toLocaleLowerCase()
   return query.length === 0 ? runList.value : runList.value.filter(run =>
-    [run.runId, run.kind, run.state, run.worktreePath].some(value => value?.toLocaleLowerCase().includes(query)))
+    [runTitle(run), run.runId, run.kind, run.state, run.worktreePath, run.provider, run.ticketRef]
+      .some(value => value?.toLocaleLowerCase().includes(query)))
 })
 const runningCount = computed(() => agentRuns.groupedRuns.running.length)
 const queuedCount = computed(() => agentRuns.groupedRuns.queued.length)
@@ -286,7 +288,8 @@ function openSelectedInWorkbench(): void {
 }
 
 function runTitle(run: AgentRun): string {
-  return `${AGENT_WORKBENCH_COPY.runKinds[run.kind]} · ${run.runId.slice(0, AGENT_MAP_LAYOUT.shortId)}`
+  return run.displayName ?? AGENT_WORKBENCH_COPY.runTitle(
+    AGENT_WORKBENCH_COPY.runKinds[run.kind], run.runId.slice(0, AGENT_RUN_SHORT_ID_LENGTH))
 }
 
 function runGroup(run: AgentRun): string {
@@ -347,6 +350,9 @@ async function startAuthor(): Promise<void> {
       repositoryPath: path,
       kind: 'author',
       taskRef: `${AGENT_AUTHOR_TASK_PREFIX}${branch.targetSha}:${title}`,
+      displayName: null,
+      provider: null,
+      ticketRef: null,
       requiredIsolation: 'microVm',
       input: { instructions: task, contextRefs: [], providerModel: null, accountPin: null },
     })
@@ -717,7 +723,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                       {{ AGENT_WORKBENCH_COPY.provider }}
                     </small>
                     <strong>
-                      {{ AGENT_WORKBENCH_COPY.unknown }}
+                      {{ selectedRun.provider ?? AGENT_WORKBENCH_COPY.unknown }}
                     </strong>
                   </div>
                   <div>
@@ -747,7 +753,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 </div>
                 <div class="agents-detail-actions">
                   <span class="agents-ticket">
-                    {{ AGENT_WORKBENCH_COPY.ticketUnavailable }}
+                    {{ selectedRun?.ticketRef ?? AGENT_WORKBENCH_COPY.ticketUnavailable }}
                   </span>
                   <GcButton
                     size="row"
@@ -1491,32 +1497,11 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
 .agents-timeline-dot { width: var(--gc-size-8); height: var(--gc-size-8); border-radius: 50%; background: var(--gc-ac); margin-left: calc(-1 * var(--gc-size-13)); }
 .agents-timeline li span:last-child { color: var(--gc-tx3); }
 .agents-flows { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
-.agents-console { flex: 0 0 var(--gc-size-210); min-height: 0; border-top: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-diff-surface); display: flex; flex-direction: column; }
-.agents-console-tabs { padding: 0 var(--gc-size-8); }
-.agents-console-tabs span { margin-left: auto; color: var(--gc-tx3); }
-.agents-console-filter { display: flex; align-items: center; gap: var(--gc-size-12); padding: var(--gc-size-8) var(--gc-size-12); }
-.agents-console-filter input { max-width: var(--gc-size-260); }
-.agents-console-filter small { color: var(--gc-tx3); }
-.agents-console pre { overflow: auto; flex: 1; min-height: 0; padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); font-size: calc(var(--gc-size-11) + var(--gc-ui-font-offset)); white-space: pre-wrap; }
-.agents-map, .agents-flows { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
 .agents-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-14) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .agents-panel-head h3 { font-size: calc(var(--gc-size-15) + var(--gc-ui-font-offset)); font-weight: 650; }
 .agents-panel-head p { color: var(--gc-tx3); }
 .agents-flows-body { display: flex; flex: 1; min-height: 0; }
-.agents-map-tools { display: flex; align-items: center; gap: var(--gc-size-8); }
-.agents-map-tools button { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-4) var(--gc-size-8); }
-.agents-map-layout, .agents-flows-body { display: flex; flex: 1; min-height: 0; }
-.agents-map-canvas { position: relative; flex: 1; min-width: 0; overflow: hidden; cursor: grab; background-image: radial-gradient(var(--gc-bd) var(--gc-size-1), transparent var(--gc-size-1)); background-size: var(--gc-size-16) var(--gc-size-16); }
-.agents-map-plane { position: absolute; inset: 0; transform-origin: top left; pointer-events: none; }
-.agents-map-wires { position: absolute; inset: 0; fill: none; stroke: var(--gc-bd); stroke-width: var(--gc-size-2); }
-.agents-map-node { position: absolute; display: grid; gap: var(--gc-size-4); width: var(--gc-size-260); padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-elev); text-align: left; pointer-events: auto; }
-.agents-map-node small, .agents-map-node span { color: var(--gc-tx3); }
-.agents-map-node.repo { left: var(--gc-size-32); border-color: var(--gc-ac); }
-.agents-map-node.run.selected { border-color: var(--gc-ac); background: var(--gc-acbg); }
-.agents-map-inspector { width: var(--gc-size-260); padding: var(--gc-size-16); border-left: var(--gc-size-1) solid var(--gc-bd); overflow: auto; }
-.agents-map-inspector h4, .agents-flow-list h4, .agents-flow-main h4, .agents-metric-card h4 { font-size: calc(var(--gc-size-13) + var(--gc-ui-font-offset)); font-weight: 650; margin-bottom: var(--gc-size-12); }
-.agents-map-inspector h3 { margin: var(--gc-size-12) 0; }
-.agents-map-inspector p { overflow-wrap: anywhere; color: var(--gc-tx3); margin: var(--gc-size-8) 0; }
+.agents-flow-list h4, .agents-flow-main h4, .agents-metric-card h4 { font-size: calc(var(--gc-size-13) + var(--gc-ui-font-offset)); font-weight: 650; margin-bottom: var(--gc-size-12); }
 .agents-page { height: 100%; overflow: auto; display: grid; align-content: start; gap: var(--gc-island-gap); }
 .agents-page > .agents-panel-head { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-island-radius); background: var(--gc-island-background); }
 .agents-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gc-island-gap); }

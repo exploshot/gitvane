@@ -40,7 +40,9 @@ const TIMEOUT_SECONDS: u64 = 15;
 const MAX_TRUST_ROOT_BYTES: usize = 1024 * 1024;
 const CONCURRENT_REQUEST_LIMIT: usize = 3;
 const ISSUE_LIST_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),tags(name),customFields(name,projectCustomField(defaultValues(id)),value(id,isResolved,name,login,fullName,avatarUrl,color(background),minutes))";
-const ISSUE_PREVIEW_FIELDS: &str = "idReadable,summary,description,created,updated,resolved,reporter(login,fullName),project(shortName,name,iconUrl),tags(name),customFields(name,projectCustomField(defaultValues(id)),value(id,isResolved,name,login,fullName,avatarUrl,color(background),minutes)),links(direction,linkType(sourceToTarget,targetToSource,directed),issues(idReadable,summary,resolved,customFields(name,value(name,color(background))))),subtasks(issues(idReadable,resolved)),commentsCount,comments(created,author(login,fullName))";
+const ISSUE_PREVIEW_FIELDS: &str = "idReadable,summary,description,created,updated,resolved,reporter(login,fullName),project(shortName,name,iconUrl),tags(name),customFields(name,projectCustomField(defaultValues(id)),value(id,isResolved,name,login,fullName,avatarUrl,color(background),minutes,presentation,text)),links(direction,linkType(sourceToTarget,targetToSource,directed),issues(idReadable,summary,resolved,customFields(name,value(name,color(background))))),subtasks(issues(idReadable,resolved)),commentsCount,comments(text,created,author(login,fullName))";
+const ISSUE_COMMENT_FIELDS: &str = "text,created,author(login,fullName)";
+const ISSUE_COMMENT_PAGE_SIZE: usize = 42;
 pub const ISSUE_PAGE_SIZE: usize = 20;
 pub const ISSUE_MAX_OFFSET: u32 = 1_000;
 static REQUEST_LIMIT: Semaphore = Semaphore::const_new(CONCURRENT_REQUEST_LIMIT);
@@ -376,10 +378,13 @@ impl TrackerClient {
                 );
             }
         }
-        let value = match read_body(response).await {
+        let mut value = match read_body(response).await {
             Ok(value) => value,
             Err(reason) => return Ok(self.unavailable(issue_id, reason)),
         };
+        if let Err(reason) = self.complete_comments(issue_id, &mut value).await {
+            return Ok(self.unavailable(issue_id, reason));
+        }
         match parse_issue_preview(&self.connection, issue_id, &value) {
             Ok(mut issue) => {
                 self.assets.attach(&self.connection, &self.asset_generation, &mut issue, &value)?;
@@ -387,6 +392,68 @@ impl TrackerClient {
             }
             Err(error) => Ok(self.unavailable(issue_id, issue_unavailable_reason(&error))),
         }
+    }
+
+    async fn complete_comments(
+        &self,
+        issue_id: &str,
+        value: &mut Value,
+    ) -> std::result::Result<(), TrackerUnavailableReason> {
+        let Some(count) = value.get("commentsCount").and_then(Value::as_u64) else {
+            return Ok(());
+        };
+        if count > parser::MAX_COMMENTS as u64 {
+            return Ok(());
+        }
+        let supplied = match value.get("comments") {
+            Some(Value::Array(rows)) => rows.len(),
+            _ => 0,
+        };
+        if supplied as u64 >= count {
+            return Ok(());
+        }
+        let url = self
+            .connection
+            .endpoint(&format!("api/issues/{issue_id}/comments"))
+            .map_err(|_| TrackerUnavailableReason::ConnectionUnavailable)?;
+        let header = self
+            .token
+            .bearer_header_value()
+            .map_err(|_| TrackerUnavailableReason::ConnectionUnavailable)?;
+        let mut comments = Vec::new();
+        while comments.len() < count as usize {
+            let top = (count as usize - comments.len()).min(ISSUE_COMMENT_PAGE_SIZE).to_string();
+            let skip = comments.len().to_string();
+            let response = self
+                .client
+                .get(url.clone())
+                .header(AUTHORIZATION, header.clone())
+                .query(&[
+                    ("fields", ISSUE_COMMENT_FIELDS),
+                    ("$top", top.as_str()),
+                    ("$skip", skip.as_str()),
+                ])
+                .send()
+                .await
+                .map_err(|_| TrackerUnavailableReason::Network)?;
+            match response.status() {
+                StatusCode::OK => {}
+                StatusCode::TOO_MANY_REQUESTS => {
+                    return Err(TrackerUnavailableReason::RateLimited {
+                        retry_after_seconds: issue_retry_after::cooldown(response.headers()),
+                    });
+                }
+                _ => return Err(TrackerUnavailableReason::ConnectionUnavailable),
+            }
+            let body = read_body(response).await?;
+            let rows = wire::root_list(&body, "comments")
+                .map_err(|_| TrackerUnavailableReason::InvalidResponse)?;
+            if rows.is_empty() || comments.len() + rows.len() > parser::MAX_COMMENTS {
+                return set_issue_comments(value, Value::Null);
+            }
+            comments.extend(rows.iter().cloned());
+        }
+        set_issue_comments(value, Value::Array(comments))
     }
 
     fn unavailable(&self, issue_id: &str, reason: TrackerUnavailableReason) -> TrackerIssueOutcome {
@@ -427,6 +494,15 @@ impl TrackerClient {
         wire::text(&value, "login")?;
         Ok(())
     }
+}
+
+fn set_issue_comments(
+    value: &mut Value,
+    comments: Value,
+) -> std::result::Result<(), TrackerUnavailableReason> {
+    let issue = value.as_object_mut().ok_or(TrackerUnavailableReason::InvalidResponse)?;
+    issue.insert("comments".to_owned(), comments);
+    Ok(())
 }
 
 fn issue_list_failure(error: &Error) -> TrackerIssueListFailure {

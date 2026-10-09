@@ -19,6 +19,7 @@ import type {
   PrTeamMembershipUnavailableReason,
   PrQueryState,
   PrReviewDecision,
+  PullRequestReviewerDisplayKind,
   SavedPrInboxFilterDto,
   SavedPrInboxFilterInput,
   SavedPrInboxFilterPage,
@@ -50,6 +51,7 @@ const TEAM_UNAVAILABLE_REASONS = {
   teamLimitExceeded: true, invalidTeamResponse: true,
 } as const satisfies Record<PrTeamMembershipUnavailableReason, true>
 const PROVIDER_KINDS = { gitHub: true, gitLab: true } as const satisfies Record<PrInboxRow['providerKind'], true>
+const REVIEWER_KINDS = { user: true, team: true } as const satisfies Record<PullRequestReviewerDisplayKind, true>
 
 type Fields = Record<string, unknown>
 
@@ -89,13 +91,27 @@ function isBucket(value: unknown): value is PrInboxBucket {
   return member(PR_INBOX_BUCKET_COPY, value)
 }
 
+function isPullRequestDisplay(value: unknown): boolean {
+  return fields(value) && (value.draft === null || typeof value.draft === 'boolean')
+    && optionalText(value.headBranch) && optionalText(value.baseBranch) && optionalText(value.ciRollup)
+    && optionalCount(value.ciSuccessCount) && optionalCount(value.ciFailureCount) && optionalCount(value.ciPendingCount)
+    && (value.reviewers === null || (Array.isArray(value.reviewers) && value.reviewers.every(reviewer =>
+      fields(reviewer) && (reviewer.kind === null || member(REVIEWER_KINDS, reviewer.kind))
+      && text(reviewer.login) && optionalText(reviewer.avatarUrl))))
+    && optionalCount(value.commentCount) && optionalCount(value.additions) && optionalCount(value.deletions)
+    && optionalCount(value.changedFileCount)
+    && (value.labels === null || (Array.isArray(value.labels) && value.labels.every(label =>
+      fields(label) && text(label.name) && optionalText(label.color))))
+    && optionalText(value.description) && optionalCount(value.stackPosition)
+}
+
 function isPullRequest(value: unknown): value is NormalizedPullRequest {
   return fields(value) && text(value.id) && text(value.providerRepositoryId) && text(value.remotePullRequestId)
     && integer(value.number) && typeof value.title === 'string' && member(PULL_REQUEST_STATES, value.state)
     && text(value.headOid) && integer(value.fetchedAt) && optionalText(value.baseOid) && optionalText(value.author)
     && (value.labels === null || (Array.isArray(value.labels) && value.labels.every((label) => typeof label === 'string')))
     && (value.reviewDecision === null || member(REVIEW_DECISIONS, value.reviewDecision))
-    && optionalInteger(value.providerUpdatedAt)
+    && optionalInteger(value.providerUpdatedAt) && isPullRequestDisplay(value.display)
 }
 
 function isRow(value: unknown): value is PrInboxRow {

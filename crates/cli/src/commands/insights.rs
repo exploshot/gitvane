@@ -92,25 +92,11 @@ pub async fn activity(
     group_by: GroupBy,
     target: &Target,
 ) -> Result<Output, Failure> {
-    let today = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| Error::Validation { reason: error.to_string() })?
-        .as_secs()
-        / SECONDS_PER_DAY;
-    let today = i64::try_from(today)
-        .map_err(|_| Error::Validation { reason: "activity clock is out of range".to_owned() })?;
-    let through_day = match through_day {
-        Some(day) => day,
-        None => today,
-    };
-    let from_day = match from_day {
-        Some(day) => day,
-        None => through_day.checked_sub(DEFAULT_DAYS - 1).ok_or_else(|| Error::Validation {
-            reason: "activity date range is invalid".to_owned(),
-        })?,
-    };
-    let query = ActivityQuery { from_day, through_day, grouping: group_by.into(), selection: None };
-    workspace_runtime::repository_insights::validate_query(&query)?;
+    let query = activity_query(from_day, through_day, group_by)?;
+    activity_for_query(query, target).await
+}
+
+async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Output, Failure> {
     let indexed = match target
         .indexed_read(
             ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
@@ -119,7 +105,7 @@ pub async fn activity(
         .await
     {
         Ok(indexed) => indexed,
-        Err(_) => return unavailable_activity(ActivityUnavailableReason::HistoryIndex),
+        Err(error) => return activity_read_failure(error, ActivityUnavailableReason::HistoryIndex),
     };
     let ReadResult::CommitIndexStatus(mut status) = indexed else {
         return Err(result_mismatch(COMMAND));
@@ -130,7 +116,9 @@ pub async fn activity(
             .await
         {
             Ok(progress) => progress,
-            Err(_) => return unavailable_activity(ActivityUnavailableReason::HistoryIndex),
+            Err(error) => {
+                return activity_read_failure(error, ActivityUnavailableReason::HistoryIndex);
+            }
         };
         let ReadResult::CommitIndexProgress(next) = progress else {
             return Err(result_mismatch(COMMAND));
@@ -154,7 +142,7 @@ pub async fn activity(
     .await
     {
         Ok(activity) => activity,
-        Err(_) => return unavailable_activity(ActivityUnavailableReason::Cache),
+        Err(error) => return activity_read_failure(error, ActivityUnavailableReason::Cache),
     };
     let text = match &activity {
         RepositoryActivity::Ready { calendar, indexed_count, .. } => {
@@ -166,20 +154,75 @@ pub async fn activity(
     Output::new(COMMAND, &activity, text)
 }
 
+fn activity_query(
+    from_day: Option<i64>,
+    through_day: Option<i64>,
+    group_by: GroupBy,
+) -> Result<ActivityQuery, Failure> {
+    let today = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| Error::Validation { reason: error.to_string() })?
+        .as_secs()
+        / SECONDS_PER_DAY;
+    let today = i64::try_from(today)
+        .map_err(|_| Error::Validation { reason: "activity clock is out of range".to_owned() })?;
+    let through_day = match through_day {
+        Some(day) => day,
+        None => today,
+    };
+    let from_day = match from_day {
+        Some(day) => day,
+        None => through_day.checked_sub(DEFAULT_DAYS - 1).ok_or_else(|| Error::Validation {
+            reason: "activity date range is invalid".to_owned(),
+        })?,
+    };
+    let query = ActivityQuery { from_day, through_day, grouping: group_by.into(), selection: None };
+    workspace_runtime::repository_insights::validate_query(&query)?;
+    Ok(query)
+}
+
 pub async fn activity_global(
     from_day: Option<i64>,
     through_day: Option<i64>,
     group_by: GroupBy,
     global: &GlobalArgs,
 ) -> Result<Output, Failure> {
+    let query = activity_query(from_day, through_day, group_by)?;
     let target = match Target::open(global).await {
         Ok(target) => target,
         Err(_) => return unavailable_activity(ActivityUnavailableReason::Repository),
     };
-    let output = activity(from_day, through_day, group_by, &target).await;
+    let output = activity_for_query(query, &target).await;
     match target.close().await {
         Ok(()) => output,
         Err(_) => unavailable_activity(ActivityUnavailableReason::Repository),
+    }
+}
+
+pub fn activity_read_failure(
+    failure: Failure,
+    fallback: ActivityUnavailableReason,
+) -> Result<Output, Failure> {
+    match &failure {
+        Failure::Local(Error::Repo { operation: RESULT_MISMATCH_OPERATION, .. }) => Err(failure),
+        Failure::Local(Error::Repo { path: Some(_), .. })
+        | Failure::Local(Error::RepositoryNotFound { .. })
+        | Failure::Local(Error::RepositoryPathUnavailable { .. }) => {
+            unavailable_activity(ActivityUnavailableReason::Repository)
+        }
+        Failure::Remote { class: shared_errors::ErrorClass::Transport, .. }
+        | Failure::Host { class: shared_errors::ErrorClass::Transport, .. } => {
+            unavailable_activity(ActivityUnavailableReason::Repository)
+        }
+        _ => match failure.code() {
+            "repository_not_found"
+            | "repository_path_unavailable"
+            | "transport_repository_not_found"
+            | "remote_peer_closed"
+            | "remote_transport"
+            | "remote_connect" => unavailable_activity(ActivityUnavailableReason::Repository),
+            _ => unavailable_activity(fallback),
+        },
     }
 }
 

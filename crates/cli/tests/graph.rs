@@ -2,7 +2,7 @@ use crate::common;
 
 use clap::Parser;
 use common::{AUTHOR, EMAIL, assert_failure, gv_in, json_in};
-use gitvane_cli::commands::insights::wait_for_activity;
+use gitvane_cli::commands::insights::{activity_read_failure, wait_for_activity};
 use gitvane_cli::reply::EXIT_UNAVAILABLE;
 use gitvane_cli::target::Local;
 use gitvane_cli::{Cli, Command, GlobalArgs, Target};
@@ -71,6 +71,41 @@ fn insights_activity_json_matches_the_indexed_repository_projection() {
     assert_eq!(remote.status.code(), Some(0), "{remote_reply}");
     assert_eq!(remote_reply["result"]["state"], "unavailable");
     assert_eq!(remote_reply["result"]["reason"], "repository");
+
+    let missing_repository =
+        std::env::temp_dir().join(format!("gitvane-missing-activity-{}", std::process::id()));
+    let invalid_dates = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(missing_repository)
+        .arg("--json")
+        .args(["insights", "activity", "--from-day", "12", "--through-day", "11"])
+        .output()
+        .unwrap();
+    assert_eq!(invalid_dates.status.code(), Some(2));
+    let invalid_reply: serde_json::Value = serde_json::from_slice(&invalid_dates.stdout).unwrap();
+    assert_failure(&invalid_reply, "validation", "invalid_input");
+
+    let failure = gitvane_cli::Failure::Local(shared_errors::Error::Repo {
+        operation: "canonicalize_repository_path",
+        path: Some(Path::new("missing").to_path_buf()),
+        detail: "repository disappeared".to_owned(),
+    });
+    let history_failure = activity_read_failure(failure, ActivityUnavailableReason::HistoryIndex)
+        .expect("typed unavailable activity");
+    assert_eq!(history_failure.result["reason"], "repository");
+
+    let failure = gitvane_cli::Failure::Local(shared_errors::Error::RemotePeerClosed);
+    let cache_failure = activity_read_failure(failure, ActivityUnavailableReason::Cache)
+        .expect("typed unavailable activity");
+    assert_eq!(cache_failure.result["reason"], "repository");
+
+    let failure = gitvane_cli::Failure::Local(shared_errors::Error::Repo {
+        operation: "cli_result_mismatch",
+        path: None,
+        detail: "insights.activity".to_owned(),
+    });
+    let result = activity_read_failure(failure, ActivityUnavailableReason::Cache);
+    assert!(result.is_err());
 }
 
 #[tokio::test]

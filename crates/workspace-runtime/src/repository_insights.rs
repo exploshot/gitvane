@@ -133,6 +133,7 @@ pub fn score(commits: &[CouplingCommit], paths: &[String]) -> CouplingReport {
     CouplingReport::Ready {
         window_commits: commits.len() as u32,
         eligible_commits: eligible,
+        observed_paths: selected.into_iter().map(str::to_owned).collect(),
         relations,
         missing,
     }

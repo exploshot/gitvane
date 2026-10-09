@@ -24,6 +24,7 @@ use shared_types::remote_protocol::{
     JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteIncarnationId, RemoteSessionId, RequestId,
     RpcFailure, RpcRequest, RpcTypedFailure, ServerWelcome,
 };
+use shared_types::repository_insights::CouplingReport;
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchRef, CommitNode, DeleteRemoteBranchOutcome,
     DeleteRemoteBranchRequest, DiffFile, DiffFileStatus, DiffFileSummary, DiffTarget, FetchOutcome,
@@ -91,6 +92,7 @@ const UNSCRIPTED: &str = "unscripted fixture operation";
 const HOST_CANCELLED: &str = "fixture read observed cancellation";
 const UNCONFIRMED: &str = "fixture mutation outcome cannot be confirmed";
 const RESULT_MISMATCH: &str = "remote result mismatch";
+const INVALID_READ_RESPONSE: &str = "indexed history response is invalid";
 const MUTATION_JOB: &str = "remote mutations do not accept a job identity";
 const WINDOW_UNREGISTERED: &str = "remote window not registered";
 const FOREIGN_ENDPOINT: &str = "remote endpoint belongs to another window";
@@ -263,6 +265,13 @@ impl Script {
         cancellation: Cancellation,
     ) -> BackendResult<ReadResult> {
         Ok(match operation {
+            ReadOperation::Coupling { .. } => ReadResult::Coupling(CouplingReport::Ready {
+                window_commits: 1,
+                eligible_commits: 1,
+                observed_paths: Vec::new(),
+                relations: Vec::new(),
+                missing: Vec::new(),
+            }),
             ReadOperation::CommitIndexStatus { .. } => {
                 ReadResult::CommitIndexStatus(HistoryIndexStatus {
                     snapshot: SNAPSHOT.to_owned(),
@@ -752,6 +761,15 @@ async fn registered_window_completes_the_initial_remote_open_path() {
     let progress = poll_job(route, &job).unwrap();
     assert!(matches!(progress.phase, JobPhase::Failed { .. }), "{:?}", progress.phase);
     assert_eq!(harness.observed(0).len(), OPEN_PATH.len() + 2);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn remote_coupling_rejects_ready_without_selected_path_coverage() {
+    let harness = Harness::new(1).await;
+    let operation = ReadOperation::Coupling { paths: vec![CHANGED_FILE.to_owned()] };
+    let error = dispatched(harness.route(MAIN), &harness.endpoint, operation).await.unwrap_err();
+    assert_eq!(error, validation_error(INVALID_READ_RESPONSE));
     harness.finish().await;
 }
 

@@ -49,7 +49,7 @@ beforeEach(() => {
   commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account, { ...account, connectionId: 'second' }], unavailable: [] } })
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: '/repo' } })
   commands.resolveMergeBase.mockImplementation((_path, baseOid) => Promise.resolve({ status: 'ok', data: baseOid }))
-  commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, relations: [], missing: [] } })
+  commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, observedPaths: ['first.ts'], relations: [], missing: [] } })
 })
 describe('independent provider review tabs', () => {
   it('checks coupling for the complete PR file set', async () => {
@@ -65,6 +65,33 @@ describe('independent provider review tabs', () => {
     await flushPromises()
     expect(wrapper.getComponent(GcCouplingWarnings).props('paths')).toEqual(['first.ts'])
     expect(commands.getRepositoryCoupling).toHaveBeenCalledWith('/repo', ['first.ts'])
+    wrapper.unmount()
+  })
+  it('counts the previous path of a renamed PR companion as reviewed', async () => {
+    const detail = review()
+    detail.files.items.push({ path: 'renamed.ts', previousPath: 'companion.ts', kind: 'renamed',
+      additions: 1, deletions: 1, binary: false, patch: '+renamed' })
+    detail.request.changedFiles = detail.files.items.length
+    detail.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValue({ status: 'ok', data: detail })
+    commands.getRepositoryCoupling.mockImplementation((_repoPath: string, paths: string[]) => {
+      const relation = { path: 'first.ts', companion: 'companion.ts', score: 0.75, support: 3, pathCommits: 4 }
+      return Promise.resolve({ status: 'ok', data: { status: 'ready', windowCommits: 4,
+        eligibleCommits: 4, observedPaths: paths, relations: [relation],
+        missing: paths.includes('companion.ts') ? [] : [relation] } })
+    })
+    const id = open()
+    await useReviewTabsStore().load(id)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const paths = wrapper.getComponent(GcCouplingWarnings).props('paths') as string[]
+    expect(detail.files.items.length).toBeGreaterThan(1)
+    expect(paths.length).toBe(detail.files.items.length)
+    expect(paths).toEqual(['first.ts', 'companion.ts'])
+    expect(commands.getRepositoryCoupling).toHaveBeenCalledWith('/repo', paths)
+    expect(wrapper.find('[data-ui="coupling"]').exists()).toBe(false)
     wrapper.unmount()
   })
   it('routes review workspace operations through store actions', async () => {

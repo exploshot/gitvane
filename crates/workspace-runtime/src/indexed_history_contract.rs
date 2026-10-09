@@ -130,11 +130,19 @@ impl ReadResult {
                 shared_types::repository_insights::CouplingReport::Ready {
                     window_commits,
                     eligible_commits,
+                    observed_paths,
                     relations,
                     missing,
                 } => {
                     *window_commits <= git_engine::COUPLING_WINDOW as u32
                         && eligible_commits <= window_commits
+                        && observed_paths
+                            == &paths
+                                .iter()
+                                .collect::<std::collections::BTreeSet<_>>()
+                                .into_iter()
+                                .cloned()
+                                .collect::<Vec<_>>()
                         && relations.iter().chain(missing).all(|relation| {
                             crate::repository_insights::valid_selection_path(&relation.path)
                                 && crate::repository_insights::valid_selection_path(

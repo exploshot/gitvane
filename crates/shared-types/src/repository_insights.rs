@@ -30,6 +30,7 @@ pub enum CouplingReport {
     Ready {
         window_commits: u32,
         eligible_commits: u32,
+        observed_paths: Vec<String>,
         relations: Vec<CouplingRelation>,
         missing: Vec<CouplingRelation>,
     },

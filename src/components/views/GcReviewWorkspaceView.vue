@@ -114,7 +114,7 @@ const couplingPaths = computed(() => {
   const detail = record.value?.detail
   if (detail === null || detail === undefined || detail.files.nextCursor !== null
     || detail.request.changedFiles === null || detail.files.items.length !== detail.request.changedFiles) return []
-  return detail.files.items.map(file => file.path)
+  return detail.files.items.map(file => file.previousPath ?? file.path)
 })
 watch(() => tab.value?.id, () => { dependencyPaneOpen.value = false; dependencyInsights.clearSelection() })
 watch(() => [analysis.active.analysis, analysis.active.analysis?.files.length, providerTab.value?.review] as const, ([currentAnalysis, , review]) => {

@@ -14,13 +14,13 @@ const COMPANION = 'src/b.ts'
 const REPO = '/repo'
 const relation = { path: PATH, companion: COMPANION, score: 0.75, support: 3, pathCommits: 4 }
 
-function ready(missing = [relation]) {
+function ready(missing = [relation], observedPaths = [PATH]) {
   return { status: 'ok', data: { status: 'ready', windowCommits: 4,
-    eligibleCommits: 4, relations: [relation], missing } }
+    eligibleCommits: 4, observedPaths, relations: [relation], missing } }
 }
 
-function mountWarnings(paths = [PATH], context: 'review' | 'commit' = 'review') {
-  return mount(GcCouplingWarnings, { props: { repoPath: REPO, paths, context },
+function mountWarnings(paths = [PATH], context: 'review' | 'commit' = 'review', repoPath: string | null = REPO) {
+  return mount(GcCouplingWarnings, { props: { repoPath, paths, context },
     global: { plugins: [createPinia()] } })
 }
 
@@ -44,7 +44,7 @@ describe('GcCouplingWarnings', () => {
   })
 
   it('does not warn when the selected set includes the companion', async () => {
-    commands.getRepositoryCoupling.mockResolvedValue(ready([]))
+    commands.getRepositoryCoupling.mockResolvedValue(ready([], [PATH, COMPANION]))
     const wrapper = mountWarnings([PATH, COMPANION])
     await flushPromises()
     expect(commands.getRepositoryCoupling).toHaveBeenCalledOnce()
@@ -62,6 +62,22 @@ describe('GcCouplingWarnings', () => {
   it('renders a typed unavailable state for a missing repository', async () => {
     const wrapper = mountWarnings()
     await wrapper.setProps({ repoPath: null })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="coupling"]').attributes('data-state')).toBe('unavailable')
+    expect(wrapper.get('[data-ui="coupling"]').text()).toBe(COUPLING_COPY.unavailable)
+  })
+
+  it('renders unavailable when the repository and file list are both missing', async () => {
+    const wrapper = mountWarnings([], 'review', null)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="coupling"]').attributes('data-state')).toBe('unavailable')
+    expect(wrapper.get('[data-ui="coupling"]').text()).toBe(COUPLING_COPY.unavailable)
+    expect(commands.getRepositoryCoupling).not.toHaveBeenCalled()
+  })
+
+  it('renders unavailable when a ready response omits selected path coverage', async () => {
+    commands.getRepositoryCoupling.mockResolvedValue(ready([], []))
+    const wrapper = mountWarnings()
     await flushPromises()
     expect(wrapper.get('[data-ui="coupling"]').attributes('data-state')).toBe('unavailable')
     expect(wrapper.get('[data-ui="coupling"]').text()).toBe(COUPLING_COPY.unavailable)

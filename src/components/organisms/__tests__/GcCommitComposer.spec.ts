@@ -75,7 +75,7 @@ beforeEach(() => {
   commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: configured })
   commands.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
   commands.amendCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
-  commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, relations: [], missing: [] } })
+  commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, observedPaths: ['a.ts'], relations: [], missing: [] } })
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 

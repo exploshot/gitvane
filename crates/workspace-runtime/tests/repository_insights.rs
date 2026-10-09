@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use git2::{Repository, Signature};
-use shared_types::repository_insights::{CouplingReport, CouplingUnavailableReason};
+use shared_types::repository_insights::{
+    CouplingCommit, CouplingReport, CouplingUnavailableReason,
+};
 
 const SOURCE: &str = "a.txt";
 const COMPANION: &str = "b.txt";
@@ -39,12 +41,19 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
     let path = directory.path().to_str().expect("path");
     let selected = vec![SOURCE.to_owned()];
     let first = workspace_runtime::repository_insights::coupling(path, &selected, Some(&cache));
-    let CouplingReport::Ready { window_commits, eligible_commits, relations, missing } = first
+    let CouplingReport::Ready {
+        window_commits,
+        eligible_commits,
+        observed_paths,
+        relations,
+        missing,
+    } = first
     else {
         panic!("expected ready coupling report");
     };
     assert_eq!(window_commits, 5);
     assert_eq!(eligible_commits, 4);
+    assert_eq!(observed_paths, selected);
     assert_eq!(relations.len(), 1);
     assert_eq!(missing.len(), 1);
     assert_eq!(relations[0].path, SOURCE);
@@ -136,4 +145,43 @@ fn coupling_read_rejects_paths_outside_the_repository() {
     let allowed =
         workspace_runtime::reads::ReadOperation::Coupling { paths: vec![SOURCE.to_owned()] };
     assert!(allowed.validate_indexed_history().is_ok());
+}
+
+#[test]
+fn ready_without_relations_requires_observed_selected_paths() {
+    let selected = vec![SOURCE.to_owned()];
+    let commits = vec![CouplingCommit { oid: "observed".to_owned(), files: selected.clone() }];
+    let report = workspace_runtime::repository_insights::score(&commits, &selected);
+    let CouplingReport::Ready {
+        window_commits,
+        eligible_commits,
+        observed_paths,
+        relations,
+        missing,
+    } = report.clone()
+    else {
+        panic!("expected ready coupling report");
+    };
+    assert!(window_commits > 0);
+    assert!(eligible_commits > 0);
+    assert!(!selected.is_empty());
+    assert_eq!(observed_paths, selected);
+    assert!(relations.is_empty());
+    assert!(missing.is_empty());
+    let request = workspace_runtime::reads::ReadOperation::Coupling { paths: selected };
+    let mut invalid = report.clone();
+    let CouplingReport::Ready { observed_paths, .. } = &mut invalid else {
+        panic!("expected ready coupling report");
+    };
+    observed_paths.clear();
+    assert!(
+        workspace_runtime::reads::ReadResult::Coupling(invalid)
+            .validate_indexed_history(&request)
+            .is_err()
+    );
+    assert!(
+        workspace_runtime::reads::ReadResult::Coupling(report)
+            .validate_indexed_history(&request)
+            .is_ok()
+    );
 }

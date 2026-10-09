@@ -15,17 +15,19 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value 
 watch(() => [props.repoPath, JSON.stringify(props.paths)] as const, async ([repoPath]) => {
   const request = ++generation
   warnings.value = []
-  if (props.paths.length === 0) { state.value = 'idle'; return }
   if (repoPath === null) { state.value = 'unavailable'; return }
+  if (props.paths.length === 0) { state.value = 'idle'; return }
   state.value = 'loading'
   try {
     const result = await commands.getRepositoryCoupling(repoPath, props.paths)
     if (request !== generation) return
-    if (result.status === 'error' || result.data.status === 'unavailable') {
+    const report = result.status === 'ok' ? result.data : null
+    if (report === null || report.status === 'unavailable'
+      || !props.paths.every(path => report.observedPaths.includes(path))) {
       state.value = 'unavailable'
       return
     }
-    warnings.value = result.data.missing
+    warnings.value = report.missing
     state.value = 'ready'
   } catch {
     if (request === generation) state.value = 'unavailable'

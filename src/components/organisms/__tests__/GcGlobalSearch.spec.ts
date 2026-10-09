@@ -12,6 +12,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useShellStore } from '@/stores/shell'
 import { useSettingsStore } from '@/stores/settings'
+import { useStashStore } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const commands = vi.hoisted(() => ({
@@ -221,9 +222,36 @@ describe('GcGlobalSearch', () => {
     await open(wrapper)
     await wrapper.get('[data-ui="global-search.input"]').setValue('>stash')
     await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
-    expect(shell.repositoryActionRequest?.kind).toBe('stash')
+    expect(shell.stashSaveDialogVisible).toBe(true)
+    expect(shell.repositoryActionRequest).toBeNull()
     expect(shell.activeView).toBe('repository')
     expect(shell.repositorySurface).toBe('graph')
+  })
+
+  it('disables Stash with a typed reason during a save and never queues it', async () => {
+    useRepositoryStore().$patch({ repoPath: '/repo', loadState: 'ready' })
+    const stash = useStashStore()
+    stash.repoState('/repo').savePending = true
+    const shell = useShellStore()
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>stash')
+    const result = wrapper.get('[data-ui="global-search.result"]')
+    expect(result.attributes('aria-disabled')).toBe('true')
+    expect(result.text()).toContain(GLOBAL_SEARCH_COPY.stashSavePending)
+    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    await result.trigger('click')
+    expect(shell.stashSaveDialog).toBeNull()
+    expect(shell.repositoryActionRequest).toBeNull()
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(true)
+
+    stash.repoState('/repo').savePending = false
+    await flushPromises()
+    expect(result.attributes('aria-disabled')).toBeUndefined()
+    expect(shell.stashSaveDialog).toBeNull()
+    await result.trigger('click')
+    expect(shell.stashSaveDialogVisible).toBe(true)
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
   })
 
   it.each(['fetch', 'pull', 'push'] as const)('routes %s to the existing repository controls', async kind => {

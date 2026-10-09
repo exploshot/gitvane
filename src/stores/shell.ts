@@ -9,6 +9,7 @@ import { DEFAULT_SETTINGS_SECTION } from '@/constants/settings'
 import type { SettingsSectionId } from '@/constants/settings'
 import type { ShellView } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
+import { useStashStore } from '@/stores/stash'
 import type { TabId } from '@/stores/workspace'
 import type { AgentRunId } from '@/types/generated/bindings'
 
@@ -17,7 +18,13 @@ export interface NavigationEntry {
   surface: RepositorySurface
 }
 
-export type RepositoryPaletteAction = 'fetch' | 'pull' | 'push' | 'branch' | 'stash'
+export type RepositoryPaletteAction = 'fetch' | 'pull' | 'push' | 'branch'
+
+interface StashSaveDialog {
+  repoPath: string
+  tabId: TabId | null
+  loadGeneration: number
+}
 
 interface RepositoryActionRequest {
   kind: RepositoryPaletteAction
@@ -41,6 +48,7 @@ interface ShellStoreState extends ShellTabState {
   repositoryPickerOpen: boolean
   shortcutsModalOpen: boolean
   repositoryActionRequest: RepositoryActionRequest | null
+  stashSaveDialog: StashSaveDialog | null
   activeTabId: TabId | null
   tabStates: Record<TabId, ShellTabState>
 }
@@ -71,6 +79,7 @@ export const useShellStore = defineStore('shell', {
     repositoryPickerOpen: false,
     shortcutsModalOpen: false,
     repositoryActionRequest: null,
+    stashSaveDialog: null,
     ...initialTabState(),
     activeTabId: null,
     tabStates: {},
@@ -85,8 +94,34 @@ export const useShellStore = defineStore('shell', {
     canGoForward(state): boolean {
       return state.activeTabId !== null && state.future.length > 0
     },
+    stashSaveDialogVisible(state): boolean {
+      const dialog = state.stashSaveDialog
+      const repository = useRepositoryStore()
+      return dialog !== null && state.activeView === 'repository'
+        && state.repositorySurface === DEFAULT_REPOSITORY_SURFACE
+        && repository.loadState === 'ready' && repository.repoPath === dialog.repoPath
+        && repository.activeTabId === dialog.tabId && repository.loadGeneration === dialog.loadGeneration
+        && (repository.error === null || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code))
+        && (repository.refreshState !== 'error' || repository.refreshError === null
+          || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code))
+    },
   },
   actions: {
+    openStashSave(): boolean {
+      const repository = useRepositoryStore()
+      const path = repository.repoPath
+      if (path === null || repository.loadState !== 'ready' || this.repositorySurface === REBASE_MODE_SURFACE
+        || repository.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code)
+        || repository.refreshState === 'error' && repository.refreshError !== null
+          && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code)
+        || useStashStore().stateFor(path).savePending) return false
+      this.navigate({ view: 'repository', surface: DEFAULT_REPOSITORY_SURFACE })
+      this.stashSaveDialog = { repoPath: path, tabId: repository.activeTabId, loadGeneration: repository.loadGeneration }
+      return true
+    },
+    closeStashSave(): void {
+      this.stashSaveDialog = null
+    },
     requestRepositoryAction(kind: RepositoryPaletteAction): boolean {
       const repository = useRepositoryStore()
       const path = repository.repoPath
@@ -94,7 +129,7 @@ export const useShellStore = defineStore('shell', {
         || repository.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code)
         || repository.refreshState === 'error' && repository.refreshError !== null
           && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code)) return false
-      this.navigate({ view: 'repository', surface: kind === 'stash' ? DEFAULT_REPOSITORY_SURFACE : this.repositorySurface })
+      this.navigate({ view: 'repository', surface: this.repositorySurface })
       this.repositoryActionRequest = {
         kind, repoPath: path, tabId: repository.activeTabId, loadGeneration: repository.loadGeneration,
       }
@@ -113,6 +148,7 @@ export const useShellStore = defineStore('shell', {
         if (this.repositorySurface !== surface) {
           this.navigationRevision += 1
           this.repositoryActionRequest = null
+          this.stashSaveDialog = null
         }
         this.repositorySurface = surface
         return true
@@ -137,6 +173,7 @@ export const useShellStore = defineStore('shell', {
       const incoming = this.tabStates[tabId]
       if (incoming === undefined) return false
       this.repositoryActionRequest = null
+      this.stashSaveDialog = null
       const previous = this.activeTabId
       if (previous !== null) {
         this.tabStates[previous] = snapshotTabState(this)
@@ -151,6 +188,7 @@ export const useShellStore = defineStore('shell', {
       delete this.tabStates[tabId]
       if (this.activeTabId !== tabId) return
       this.repositoryActionRequest = null
+      this.stashSaveDialog = null
       this.activeTabId = null
       this.navigationRevision += 1
       applyTabState(this, initialTabState())
@@ -158,7 +196,10 @@ export const useShellStore = defineStore('shell', {
     navigate(entry: NavigationEntry): void {
       const previous: NavigationEntry = { view: this.activeView, surface: this.repositorySurface }
       const changed = previous.view !== entry.view || previous.surface !== entry.surface
-      if (changed) this.repositoryActionRequest = null
+      if (changed) {
+        this.repositoryActionRequest = null
+        this.stashSaveDialog = null
+      }
       this.activeView = entry.view
       this.repositorySurface = entry.surface
       this.navigationRevision += 1
@@ -190,6 +231,7 @@ export const useShellStore = defineStore('shell', {
       const previous = this.past.pop()
       if (previous === undefined) return
       this.repositoryActionRequest = null
+      this.stashSaveDialog = null
       this.future.push(current)
       this.activeView = previous.view
       this.repositorySurface = previous.surface
@@ -201,6 +243,7 @@ export const useShellStore = defineStore('shell', {
       const next = this.future.pop()
       if (next === undefined) return
       this.repositoryActionRequest = null
+      this.stashSaveDialog = null
       this.past.push(current)
       if (this.past.length > NAVIGATION_HISTORY_LIMIT) this.past.shift()
       this.activeView = next.view

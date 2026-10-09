@@ -29,6 +29,8 @@ import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
+import { useShellStore } from '@/stores/shell'
+import { useStashStore } from '@/stores/stash'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DIFF_COPY } from '@/constants/diff'
@@ -1061,6 +1063,28 @@ describe('GcRepositoryView', () => {
     expect(store.selectedSha).toBe(childCommit.sha)
     expect(store.selectedPath).toBe('after.ts')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('query')).toBe('credential')
+  })
+
+  it('keeps Settings visible when Stash is unavailable and closes it for an immediate Stash open', async () => {
+    const { store, wrapper, pinia } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    await nextTick()
+    const shell = useShellStore(pinia)
+    const stash = useStashStore(pinia)
+    stash.repoState('/repo').savePending = true
+    await wrapper.get('[data-ui="repo.settings.open"]').trigger('click')
+    expect(wrapper.find('[data-ui="repo.settings"]').exists()).toBe(true)
+    expect(shell.openStashSave()).toBe(false)
+    stash.repoState('/repo').savePending = false
+    await flushPromises()
+    expect(wrapper.find('[data-ui="repo.settings"]').exists()).toBe(true)
+    expect(shell.stashSaveDialog).toBeNull()
+
+    expect(shell.openStashSave()).toBe(true)
+    await flushPromises()
+    expect(wrapper.find('[data-ui="repo.settings"]').exists()).toBe(false)
+    expect(wrapper.get('.repo-body').attributes('style') ?? '').not.toContain('display: none')
+    expect(shell.stashSaveDialogVisible).toBe(true)
   })
 
   it('wraps the toolbar and the explorer/graph/inspector panes in islands on the graph surface', () => {

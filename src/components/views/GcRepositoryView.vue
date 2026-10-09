@@ -310,6 +310,9 @@ const diffHeight = ref<number>(REPO_LAYOUT.diff)
 const leftCollapsed = ref(false)
 const rightCollapsed = ref(false)
 const settingsOpen = ref(false)
+watch(() => shell.stashSaveDialogVisible, visible => {
+  if (visible) settingsOpen.value = false
+}, { flush: 'sync' })
 const tab = ref<'history' | 'changes'>('history')
 const search = ref('')
 const explorerQuery = ref('')

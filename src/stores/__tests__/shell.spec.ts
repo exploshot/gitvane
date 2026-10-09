@@ -39,7 +39,7 @@ function requestStashFromRepository() {
   const shell = useShellStore()
   shell.registerTab(TEST_TAB_ID)
   shell.navigate({ view: 'repository', surface: shell.repositorySurface })
-  expect(shell.requestRepositoryAction('stash')).toBe(true)
+  expect(shell.openStashSave()).toBe(true)
   return shell
 }
 
@@ -61,46 +61,64 @@ afterEach(() => {
 })
 
 describe('useShellStore', () => {
-  it('retains a pending repository action on redundant navigation', () => {
+  it('keeps an open stash dialog on redundant navigation', () => {
     const shell = requestStashFromRepository()
     shell.navigate({ view: 'repository', surface: shell.repositorySurface })
-    expect(shell.repositoryActionRequest?.kind).toBe('stash')
+    expect(shell.stashSaveDialogVisible).toBe(true)
+    expect(shell.repositoryActionRequest).toBeNull()
   })
 
-  it('abandons a pending repository action when history returns Home', () => {
+  it('closes a stash dialog when history returns Home', () => {
     const shell = requestStashFromRepository()
     shell.goBack()
     expect(shell.activeView).toBe('home')
     expect(shell.repositoryActionRequest).toBeNull()
+    expect(shell.stashSaveDialog).toBeNull()
   })
 
-  it('abandons a pending repository action when history advances to Home', () => {
+  it('closes a stash dialog when history advances to Home', () => {
     const shell = requestStashFromRepository()
     shell.navigate({ view: 'home', surface: shell.repositorySurface })
     shell.goBack()
-    expect(shell.requestRepositoryAction('stash')).toBe(true)
+    expect(shell.openStashSave()).toBe(true)
     shell.goForward()
     expect(shell.activeView).toBe('home')
     expect(shell.repositoryActionRequest).toBeNull()
+    expect(shell.stashSaveDialog).toBeNull()
   })
 
-  it('abandons a pending repository action when switching tabs', () => {
+  it('closes a stash dialog when switching tabs', () => {
     const shell = requestStashFromRepository()
     shell.registerTab(OTHER_TAB_ID)
     expect(shell.activateTab(OTHER_TAB_ID)).toBe(true)
     expect(shell.repositoryActionRequest).toBeNull()
+    expect(shell.stashSaveDialog).toBeNull()
   })
 
-  it('abandons a pending repository action when closing its tab', () => {
+  it('closes a stash dialog when closing its tab', () => {
     const shell = requestStashFromRepository()
     shell.discardTab(TEST_TAB_ID)
     expect(shell.repositoryActionRequest).toBeNull()
+    expect(shell.stashSaveDialog).toBeNull()
   })
 
-  it('abandons a pending stash action when the repository surface changes', () => {
+  it('closes a stash dialog when the repository surface changes', () => {
     const shell = requestStashFromRepository()
     expect(shell.setRepositorySurface(TEST_TAB_ID, 'conflicts')).toBe(true)
     expect(shell.repositoryActionRequest).toBeNull()
+    expect(shell.stashSaveDialog).toBeNull()
+  })
+
+  it('hides the stash dialog when its repository grant becomes unavailable', () => {
+    const shell = requestStashFromRepository()
+    const repository = useRepositoryStore()
+    repository.$patch({ refreshState: 'error', refreshError: { code: 'repository_not_in_session', message: 'Session lost' } })
+    expect(shell.stashSaveDialogVisible).toBe(false)
+    repository.$patch({ refreshState: 'idle', refreshError: null })
+    repository.$patch({ loadState: 'error', error: { code: 'repository_path_unavailable', message: 'Path missing' } })
+    expect(shell.stashSaveDialogVisible).toBe(false)
+    repository.$patch({ loadState: 'ready', error: null, loadGeneration: repository.loadGeneration + 1 })
+    expect(shell.stashSaveDialogVisible).toBe(false)
   })
 
   it('opens the exact agent run and keeps repository return navigation', () => {

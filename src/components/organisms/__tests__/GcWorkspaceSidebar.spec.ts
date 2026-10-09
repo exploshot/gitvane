@@ -8,6 +8,7 @@ import { subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { useShellStore } from '@/stores/shell'
+import { useStashStore } from '@/stores/stash'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
@@ -197,55 +198,64 @@ function mountScrollingSidebar() {
 }
 
 describe('GcWorkspaceSidebar Explorer', () => {
-  it('opens the existing stash form for a current palette request', async () => {
+  it('opens the existing stash form immediately for an available palette command', async () => {
     const { pinia, wrapper } = mountSidebar(true)
     const shell = useShellStore(pinia)
-    expect(shell.requestRepositoryAction('stash')).toBe(true)
+    expect(shell.openStashSave()).toBe(true)
+    expect(shell.stashSaveDialogVisible).toBe(true)
+    expect(shell.repositoryActionRequest).toBeNull()
     await flushPromises()
     expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(true)
-    expect(shell.repositoryActionRequest).toBeNull()
   })
 
-  it('holds a palette stash request until an in-flight save finishes', async () => {
+  it('does not queue a stash dialog while a save is in flight', async () => {
     const { pinia, wrapper } = mountSidebar(true)
     const shell = useShellStore(pinia)
-    expect(shell.requestRepositoryAction('stash')).toBe(true)
+    expect(shell.openStashSave()).toBe(true)
     await flushPromises()
     await wrapper.get(ui('explorer-stashes.save-form')).trigger('submit')
     await flushPromises()
+    expect(wrapper.emitted('saveStash')?.length).toBeGreaterThan(0)
     expect(wrapper.emitted('saveStash')).toHaveLength(1)
     expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
 
+    useStashStore(pinia).repoState(REPO_PATH).savePending = true
     await wrapper.setProps({ isSaveStashPending: true })
-    expect(shell.requestRepositoryAction('stash')).toBe(true)
+    expect(wrapper.get(ui('explorer-stashes.save')).attributes('disabled')).toBeDefined()
+    expect(shell.openStashSave()).toBe(false)
     await flushPromises()
     expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
-    expect(shell.repositoryActionRequest?.kind).toBe('stash')
+    expect(shell.repositoryActionRequest).toBeNull()
+    expect(shell.stashSaveDialog).toBeNull()
 
+    useStashStore(pinia).repoState(REPO_PATH).savePending = false
     await wrapper.setProps({ isSaveStashPending: false })
     await flushPromises()
-    expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(true)
-    expect(shell.repositoryActionRequest).toBeNull()
+    expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
+    expect(shell.stashSaveDialog).toBeNull()
   })
 
-  it('abandons a pending stash handoff when Home unmounts the sidebar before save settles', async () => {
+  it('does not reopen a stash dialog after Home navigation and save completion', async () => {
     const { pinia, wrapper } = mountSidebar(true)
     const shell = useShellStore(pinia)
-    expect(shell.requestRepositoryAction('stash')).toBe(true)
+    expect(shell.openStashSave()).toBe(true)
     await flushPromises()
     await wrapper.get(ui('explorer-stashes.save-form')).trigger('submit')
     await flushPromises()
+    expect(wrapper.emitted('saveStash')?.length).toBeGreaterThan(0)
     expect(wrapper.emitted('saveStash')).toHaveLength(1)
 
+    useStashStore(pinia).repoState(REPO_PATH).savePending = true
     await wrapper.setProps({ isSaveStashPending: true })
-    expect(shell.requestRepositoryAction('stash')).toBe(true)
+    expect(shell.openStashSave()).toBe(false)
     await flushPromises()
-    expect(shell.repositoryActionRequest?.kind).toBe('stash')
+    expect(shell.stashSaveDialog).toBeNull()
 
     shell.navigate({ view: 'home', surface: shell.repositorySurface })
     wrapper.unmount()
     expect(shell.repositoryActionRequest).toBeNull()
 
+    useStashStore(pinia).repoState(REPO_PATH).savePending = false
     shell.navigate({ view: 'repository', surface: shell.repositorySurface })
     const reopened = mount(GcWorkspaceSidebar, {
       props: { now: NOW, isSaveStashPending: false },

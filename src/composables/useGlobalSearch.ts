@@ -20,6 +20,7 @@ import type { TabId } from '@/stores/workspace'
 import type { BranchRef } from '@/types/generated/bindings'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useSettingsStore } from '@/stores/settings'
+import { useStashStore } from '@/stores/stash'
 
 export interface GlobalSearchResult {
   id: string
@@ -51,6 +52,7 @@ export function useGlobalSearch() {
   const historyPurge = useHistoryPurgeStore()
   const shell = useShellStore()
   const settings = useSettingsStore()
+  const stash = useStashStore()
   const query = ref('')
   const activeIndex = ref(GLOBAL_SEARCH_FIRST_INDEX)
   const commandMode = computed(() => query.value.startsWith(GLOBAL_SEARCH_COMMAND_PREFIX))
@@ -66,6 +68,7 @@ export function useGlobalSearch() {
         && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code)
       || repository.branchCheckoutPending || repository.worktreeMutationPending
       || Object.values(repository.stagingPending).some(Boolean)) return GLOBAL_SEARCH_COPY.unavailableRepository
+    if (id === 'stash' && stash.stateFor(repoPath.value).savePending) return GLOBAL_SEARCH_COPY.stashSavePending
     if ((id === 'pull' || id === 'push') && (repository.branchLoadError !== null || repository.currentBranch === undefined)) {
       return GLOBAL_SEARCH_COPY.unavailableRepository
     }
@@ -93,6 +96,7 @@ export function useGlobalSearch() {
       if (path !== null) historyPurge.open(path)
       return
     }
+    if (id === 'stash') { shell.openStashSave(); return }
     shell.requestRepositoryAction(id)
   }
 

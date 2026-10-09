@@ -183,7 +183,7 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
   branchName.value = ''; startPoint.value = ''; deleteTarget.value = ''; deleteConfirmed.value = false; remote.value = ''; pullPolicy.value = ''
 })
 watch(() => shell.repositoryActionRequest, request => {
-  if (request === null || request.kind === 'stash') return
+  if (request === null) return
   const kind = request.kind
   if (!shell.consumeRepositoryAction(kind) || commandDisabled(kind)) return
   void openFromMenu(kind)

@@ -15,6 +15,7 @@ export const GLOBAL_SEARCH_COPY = {
   commandHint: 'Type > or press',
   noMatches: 'No matches',
   unavailableRepository: 'Repository unavailable',
+  stashSavePending: 'A stash save is in progress',
   unavailableSettings: 'Settings unavailable',
   commandActions: {
     settings: 'Open Settings',

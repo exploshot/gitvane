@@ -703,6 +703,9 @@ watch(mode, (next) => {
             :repository-path="drafts.records[providerTab.id]?.repoPath ?? null"
             :pull-request-id="drafts.records[providerTab.id]?.pullRequestId ?? null"
             :revision="record.detail.request.headOid"
+            :changed-source-paths="record.detail.request.changedFiles !== null
+              && record.detail.files.items.length === record.detail.request.changedFiles
+              ? record.detail.files.items.map(file => file.path) : null"
             :width="previewWidth"
             @close="closePreview"
             @resize="previewWidth = $event"

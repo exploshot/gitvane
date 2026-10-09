@@ -25,6 +25,8 @@ MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
 MIN_PATH_MODULES = 500
 ACCOUNT_POOL_TEST_COUNT = 23
+EXPECTED_AGENT_MODULE_FILES = 14
+EXPECTED_AGENT_ROOT_FILES = 15
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')
@@ -129,6 +131,12 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
 
     def test_account_pool_acceptance_is_in_the_agents_lane(self):
         main = (ROOT / 'crates/agents/tests/agents/main.rs').read_text()
+        modules = re.findall(r'^mod [a-z_]+;$', main, re.MULTILINE)
+        self.assertGreater(len(modules), 0)
+        self.assertEqual(len(modules), EXPECTED_AGENT_MODULE_FILES)
+        root_files = list((ROOT / 'crates/agents/tests').glob('*.rs'))
+        self.assertGreater(len(root_files), 0)
+        self.assertEqual(len(root_files), EXPECTED_AGENT_ROOT_FILES)
         source = (ROOT / 'crates/agents/tests/account_pool.rs').read_text()
         names = re.findall(r'(?m)^#\[test\]\nfn (\w+)\(', source)
         self.assertGreaterEqual(len(names), MIN_ACCOUNT_POOL_TESTS)

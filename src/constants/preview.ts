@@ -61,6 +61,8 @@ export const PREVIEW_COPY = {
   adapterProduction: 'Production builds without source metadata cannot provide source mapping.',
   adapterNoFocus: 'This adapter does not support focusing a rendered instance.',
   adapterEmpty: 'No rendered instances are reported.',
+  adapterChangedFilesUnavailable: 'Changed files are unavailable. Manual navigation is available.',
+  adapterSourceUnsupported: (path: string) => `${path}: mounted source metadata is unavailable. Manual navigation is available.`,
   adapterRoutes: 'Route hints',
   adapterRoutesHint: 'Routes are hints; reachability is not guaranteed.',
   adapterFocus: 'Focus instance',

@@ -16,6 +16,7 @@ const props = defineProps<{
   repositoryPath: string | null
   pullRequestId: string | null
   revision: string
+  changedSourcePaths?: string[] | null
   width: number
 }>()
 const emit = defineEmits<{ close: []; resize: [width: number] }>()
@@ -83,6 +84,30 @@ const adapterMessage = computed(() => {
     case 'unavailable': return copy.adapterUnavailable
     default: return copy.adapterAbsent
   }
+})
+const svelteChangedPaths = computed(() => {
+  if (visibleAdapter.value?.adapterName !== 'svelte' || props.changedSourcePaths == null) return null
+  return props.changedSourcePaths.filter(path => path.endsWith('.svelte'))
+})
+const mappedInstances = computed(() => {
+  const snapshot = visibleAdapter.value
+  if (snapshot?.status !== 'available') return []
+  if (snapshot.adapterName !== 'svelte') return snapshot.instances
+  if (svelteChangedPaths.value === null) return []
+  const root = state.value?.settings?.proposal.projectRoot
+  if (root === undefined || root === null) return []
+  const prefix = root === '.' ? '' : `${root}/`
+  const paths = new Set(svelteChangedPaths.value)
+  return snapshot.instances.filter(instance => paths.has(`${prefix}${instance.source.path}`))
+})
+const unmappedSveltePaths = computed(() => {
+  const paths = svelteChangedPaths.value
+  if (paths === null) return []
+  const root = state.value?.settings?.proposal.projectRoot
+  if (root === undefined || root === null) return paths
+  const prefix = root === '.' ? '' : `${root}/`
+  const mapped = new Set(mappedInstances.value.map(instance => `${prefix}${instance.source.path}`))
+  return paths.filter(path => !mapped.has(path))
 })
 
 function loseBrowser(id: string): void {
@@ -331,15 +356,17 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="visibleAdapter?.buildMode === 'productionNoMetadata'">{{ copy.adapterProduction }}</p>
       <template v-if="visibleAdapter?.status === 'available'">
         <p v-if="!visibleAdapter.capabilities.includes('focus')">{{ copy.adapterNoFocus }}</p>
-        <p v-if="visibleAdapter.instances.length === 0">{{ copy.adapterEmpty }}</p>
+        <p v-if="visibleAdapter.adapterName === 'svelte' && svelteChangedPaths === null">{{ copy.adapterChangedFilesUnavailable }}</p>
+        <p v-else-if="mappedInstances.length === 0">{{ copy.adapterEmpty }}</p>
         <ul v-else>
-          <li v-for="instance in visibleAdapter.instances" :key="instance.instanceId">
+          <li v-for="instance in mappedInstances" :key="instance.instanceId">
             <code>{{ copy.adapterSource(instance.source.path, instance.source.line, instance.source.column) }}</code>
             <span>{{ instance.instanceId }}</span>
             <GcButton v-if="visibleAdapter.capabilities.includes('focus')" :aria-label="`${copy.adapterFocus}: ${instance.instanceId}`"
               @click="focusInstance(instance.instanceId)">{{ copy.adapterFocus }}</GcButton>
           </li>
         </ul>
+        <p v-for="path in unmappedSveltePaths" :key="path">{{ copy.adapterSourceUnsupported(path) }}</p>
         <div v-if="visibleAdapter.routeCandidates.length > 0">
           <h4>{{ copy.adapterRoutes }}</h4>
           <p>{{ copy.adapterRoutesHint }}</p>

@@ -14,6 +14,8 @@ mod measurement_harness;
 mod model_lanes;
 #[path = "overlay.rs"]
 mod overlay;
+#[path = "../preview_svelte.rs"]
+mod preview_svelte;
 #[path = "protocol.rs"]
 mod protocol;
 #[path = "session.rs"]

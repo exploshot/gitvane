@@ -6,6 +6,7 @@ mod macos;
 pub mod overlay;
 pub mod preview;
 mod preview_forward;
+pub mod preview_svelte;
 pub mod protocol;
 pub mod session;
 pub mod share;

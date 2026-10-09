@@ -93,6 +93,7 @@ function seedAvailableRecord(store: ReturnType<typeof useReviewDraftsStore>, ove
     receipt: null,
     persistedCommentIds: {},
     saveGeneration: 0,
+    draftGeneration: 0,
     sessionDraft: null,
     ...overrides,
   }
@@ -535,6 +536,28 @@ describe('useReviewDraftsStore draft comment deletion (NGG-341-gated)', () => {
     expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(0)
   })
 
+  it('does not restore a deleted comment marker from an older confirmed save', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      draft: draft({ comments: [comment()] }), syncState: 'saved', persistedCommentIds: { 'comment-1': true },
+    })
+    let resolveOldSave: (value: { status: 'ok'; data: ReviewDraftDto }) => void = () => {}
+    commands.saveReviewDraft
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOldSave = resolve }))
+      .mockResolvedValueOnce({ status: 'ok', data: draft({ comments: [] }) })
+    commands.deleteDraftComment.mockResolvedValue({ status: 'ok', data: true })
+
+    const oldSave = store.saveDraftNow(TAB_ID)
+    expect(await store.removeComment(TAB_ID, 'comment-1')).toBe(true)
+    resolveOldSave({ status: 'ok', data: draft({ comments: [comment()] }) })
+
+    expect(await oldSave).toBe(true)
+    await vi.waitFor(() => expect(store.records[TAB_ID]?.syncState).toBe('saved'))
+    expect(commands.saveReviewDraft.mock.calls[1]?.[0].comments).toHaveLength(0)
+    expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(0)
+    expect(store.records[TAB_ID]?.persistedCommentIds['comment-1']).toBeUndefined()
+  })
+
   it('keeps the persisted comment untouched while deletion is pending and the tab closes', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'saved', persistedCommentIds: { 'comment-1': true } })
@@ -638,7 +661,7 @@ describe('useReviewDraftsStore draft comment deletion (NGG-341-gated)', () => {
     expect(store.records[TAB_ID]?.persistedCommentIds['comment-1']).toBe(true)
   })
 
-  it('keeps an unavailable draft when a pending comment deletion later succeeds', async () => {
+  it('applies a confirmed comment deletion after repository loss without recreating it on refresh', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, {
       draft: draft({ comments: [comment()] }), syncState: 'saved', persistedCommentIds: { 'comment-1': true },
@@ -653,17 +676,57 @@ describe('useReviewDraftsStore draft comment deletion (NGG-341-gated)', () => {
     expect(await store.saveDraftNow(TAB_ID)).toBe(false)
     resolveDelete({ status: 'ok', data: true })
 
-    expect(await removing).toBe(false)
+    expect(await removing).toBe(true)
     expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
-    expect(store.records[TAB_ID]?.draft?.comments.length).toBeGreaterThan(0)
-    expect(store.records[TAB_ID]?.persistedCommentIds['comment-1']).toBe(true)
+    expect(store.records[TAB_ID]?.error).toBe('Repository folder is missing')
+    expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(0)
+    expect(store.records[TAB_ID]?.persistedCommentIds['comment-1']).toBeUndefined()
+
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: {
+      localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, repoPath: '/path', grantRecoveryCount: 0,
+    } })
+    commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pr-1' })
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [] }) })
+    await store.refreshRepository(TAB_ID)
+    await vi.waitFor(() => expect(store.records[TAB_ID]?.syncState).toBe('saved'))
+
+    expect(commands.saveReviewDraft.mock.calls.at(-1)?.[0].comments).toHaveLength(0)
+    expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(0)
   })
 })
 
 describe('useReviewDraftsStore save reconciliation (NGG-341-gated)', () => {
+  it('applies a confirmed old-clone save without replacing a newer repository binding', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      localRepositoryId: 'old-repo', repoPath: '/old', pullRequestId: 'pr-1',
+      draft: draft({ localRepositoryId: 'old-repo', comments: [comment()] }), syncState: 'saved',
+    })
+    let resolveOldSave: (value: { status: 'ok'; data: ReviewDraftDto }) => void = () => {}
+    commands.saveReviewDraft
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOldSave = resolve }))
+      .mockImplementationOnce(async (request: SaveReviewDraftRequest) => ({ status: 'ok', data: { ...request, state: 'drafting' } }))
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: {
+      localRepositoryId: 'replacement-repo', repoPath: '/replacement', grantRecoveryCount: 0,
+    } })
+    commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pr-1' })
+
+    const oldSave = store.saveDraftNow(TAB_ID)
+    await store.refreshRepository(TAB_ID)
+    resolveOldSave({ status: 'ok', data: draft({ localRepositoryId: 'old-repo', body: 'server confirmed', comments: [comment()] }) })
+
+    expect(await oldSave).toBe(false)
+    await vi.waitFor(() => expect(commands.saveReviewDraft).toHaveBeenCalledTimes(2))
+    expect(commands.saveReviewDraft.mock.calls[1]?.[0]).toMatchObject({
+      localRepositoryId: 'replacement-repo', body: 'server confirmed',
+    })
+    await vi.waitFor(() => expect(store.records[TAB_ID]?.syncState).toBe('saved'))
+    expect(store.records[TAB_ID]?.draft?.localRepositoryId).toBe('replacement-repo')
+  })
+
   it('keeps repository unavailability when a pending save later succeeds', async () => {
     const store = useReviewDraftsStore()
-    seedAvailableRecord(store, { draft: { ...draft(), state: 'submitting' } })
+    seedAvailableRecord(store, { draft: { ...draft({ comments: [comment()] }), state: 'submitting' } })
     seedProviderRepository()
     let resolveSave: (value: { status: 'ok'; data: ReviewDraftDto }) => void = () => {}
     commands.saveReviewDraft.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
@@ -673,12 +736,14 @@ describe('useReviewDraftsStore save reconciliation (NGG-341-gated)', () => {
 
     const saving = store.saveDraftNow(TAB_ID)
     expect(await store.reconcileSubmission(TAB_ID)).toBe(false)
-    resolveSave({ status: 'ok', data: draft() })
+    resolveSave({ status: 'ok', data: draft({ body: 'confirmed summary', comments: [comment()] }) })
 
     expect(await saving).toBe(false)
     expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
     expect(store.records[TAB_ID]?.error).toBe('Repository folder is missing')
     expect(store.records[TAB_ID]?.draft?.state).toBe('submitting')
+    expect(store.records[TAB_ID]?.draft?.body).toBe('confirmed summary')
+    expect(store.records[TAB_ID]?.persistedCommentIds['comment-1']).toBe(true)
   })
 
   it('treats a repository error during save as unavailable', async () => {
@@ -1000,6 +1065,138 @@ describe('useReviewDraftsStore confirmSubmission / reopenDraft (NGG-232 M2)', ()
 })
 
 describe('useReviewDraftsStore partial submission and reconcileSubmission (NGG-1643)', () => {
+  const lateResults = ['partial', 'returnedToDraft', 'submitted', 'refresh'] as const
+  const confirmedMutations = ['save', 'delete', 'discard'] as const
+  const lateResultCases = lateResults.flatMap(lateResult => confirmedMutations.map(mutation => ({ lateResult, mutation })))
+
+  it('covers every late result and confirmed mutation pair', () => {
+    expect(lateResultCases.length).toBe(12)
+    expect(new Set(lateResultCases.map(({ lateResult, mutation }) => `${lateResult}:${mutation}`)).size).toBe(lateResultCases.length)
+  })
+
+  it.each(lateResultCases)('drops a late $lateResult result after a confirmed $mutation', async ({ lateResult, mutation }) => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      repoPath: '/path', draft: draft({ state: 'submitting', comments: [comment()] }),
+      syncState: 'saved', persistedCommentIds: { 'comment-1': true },
+    })
+    seedProviderRepository()
+    let resolveRepository: (value: { status: 'ok'; data: { localRepositoryId: string; repoPath: string; grantRecoveryCount: number } }) => void = () => {}
+    let resolveCheck: (value: { status: 'ok'; data: { status: string; posted: number; expected: number; detail: string } }) => void = () => {}
+    if (lateResult === 'refresh') {
+      commands.resolveReviewTabRepository.mockImplementationOnce(() => new Promise((resolve) => { resolveRepository = resolve }))
+      commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pr-1' })
+    } else {
+      commands.reconcileReviewDraftSubmission.mockImplementationOnce(() => new Promise((resolve) => { resolveCheck = resolve }))
+    }
+    const lateRequest = lateResult === 'refresh' ? store.refreshRepository(TAB_ID) : store.reconcileSubmission(TAB_ID)
+
+    if (mutation === 'save') {
+      commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ state: 'submitting', comments: [comment()] }) })
+      expect(await store.saveDraftNow(TAB_ID)).toBe(true)
+    } else if (mutation === 'delete') {
+      commands.deleteDraftComment.mockResolvedValue({ status: 'ok', data: true })
+      commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ state: 'submitting', comments: [] }) })
+      expect(await store.removeComment(TAB_ID, 'comment-1')).toBe(true)
+      await vi.waitFor(() => expect(store.records[TAB_ID]?.syncState).toBe('saved'))
+    } else {
+      commands.discardReviewDraft.mockResolvedValue({ status: 'ok', data: null })
+      expect(await store.discardDraft(TAB_ID)).toBe(true)
+    }
+
+    const record = store.records[TAB_ID]!
+    const confirmedDraft = JSON.stringify(record.draft)
+    const confirmedSyncState = record.syncState
+    const confirmedCommentPersisted = record.persistedCommentIds['comment-1']
+    const confirmedGeneration = record.draftGeneration
+    const confirmedRepositoryId = record.localRepositoryId
+    const confirmedRepoPath = record.repoPath
+    if (lateResult === 'refresh') {
+      resolveRepository({ status: 'ok', data: {
+        localRepositoryId: 'replacement-repo', repoPath: '/replacement', grantRecoveryCount: 0,
+      } })
+    } else {
+      resolveCheck({ status: 'ok', data: {
+        status: lateResult, posted: lateResult === 'partial' ? 1 : 0, expected: 2, detail: lateResult,
+      } })
+    }
+    expect(await lateRequest).toBe(lateResult === 'refresh' ? undefined : false)
+
+    expect(JSON.stringify(record.draft)).toBe(confirmedDraft)
+    expect(record.syncState).toBe(confirmedSyncState)
+    expect(record.persistedCommentIds['comment-1']).toBe(confirmedCommentPersisted)
+    expect(record.draftGeneration).toBe(confirmedGeneration)
+    expect(record.localRepositoryId).toBe(confirmedRepositoryId)
+    expect(record.repoPath).toBe(confirmedRepoPath)
+    expect(record.submitError).toBeNull()
+  })
+
+  it.each(['reopen', 'confirm', 'submit'] as const)('does not apply a late %s response after discard', async (operation) => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      draft: draft({ state: 'unconfirmed', comments: [comment()] }),
+      syncState: 'saved', persistedCommentIds: { 'comment-1': true },
+    })
+    seedProviderRepository()
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ state: 'unconfirmed', comments: [comment()] }) })
+    let resolveLate: (value: unknown) => void = () => {}
+    if (operation === 'reopen') {
+      commands.reopenUnconfirmedReviewDraft.mockImplementationOnce(() => new Promise((resolve) => { resolveLate = resolve }))
+    } else if (operation === 'confirm') {
+      commands.confirmReviewDraftSubmission.mockImplementationOnce(() => new Promise((resolve) => { resolveLate = resolve }))
+    } else {
+      commands.submitReviewDraft.mockImplementationOnce(() => new Promise((resolve) => { resolveLate = resolve }))
+    }
+    const lateRequest = operation === 'reopen' ? store.reopenDraft(TAB_ID)
+      : operation === 'confirm' ? store.confirmSubmission(TAB_ID)
+        : store.submitDraft(TAB_ID, 'approved', '')
+    if (operation === 'submit') await vi.waitFor(() => expect(commands.submitReviewDraft).toHaveBeenCalledTimes(1))
+    commands.discardReviewDraft.mockResolvedValue({ status: 'ok', data: null })
+
+    expect(await store.discardDraft(TAB_ID)).toBe(true)
+    if (operation === 'reopen') resolveLate({ status: 'ok', data: draft() })
+    else if (operation === 'confirm') resolveLate({ status: 'ok', data: null })
+    else resolveLate({ status: 'ok', data: { confirmed: true, receiptId: 'receipt-1', detail: 'submitted' } })
+
+    expect(await lateRequest).toBe(false)
+    expect(store.records[TAB_ID]?.draft).toBeNull()
+    expect(store.records[TAB_ID]?.receipt).toBeNull()
+    expect(store.records[TAB_ID]?.persistedCommentIds['comment-1']).toBeUndefined()
+  })
+
+  it('keeps a newer confirmed save when an older reopen succeeds', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ state: 'unconfirmed' }), syncState: 'saved' })
+    let resolveReopen: (value: { status: 'ok'; data: ReviewDraftDto }) => void = () => {}
+    commands.reopenUnconfirmedReviewDraft.mockImplementationOnce(() => new Promise((resolve) => { resolveReopen = resolve }))
+    const reopening = store.reopenDraft(TAB_ID)
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ state: 'unconfirmed', body: 'newer confirmed summary' }) })
+
+    expect(await store.saveDraftNow(TAB_ID)).toBe(true)
+    resolveReopen({ status: 'ok', data: draft({ state: 'drafting' }) })
+
+    expect(await reopening).toBe(true)
+    expect(store.records[TAB_ID]?.draft?.state).toBe('drafting')
+    expect(store.records[TAB_ID]?.draft?.body).toBe('newer confirmed summary')
+  })
+
+  it('does not surface a rejected provider check after discard', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ state: 'submitting' }), syncState: 'saved' })
+    seedProviderRepository()
+    let rejectCheck: (reason: Error) => void = () => {}
+    commands.reconcileReviewDraftSubmission.mockImplementationOnce(() => new Promise((resolve, reject) => { rejectCheck = reject }))
+    const checking = store.reconcileSubmission(TAB_ID)
+    commands.discardReviewDraft.mockResolvedValue({ status: 'ok', data: null })
+
+    expect(await store.discardDraft(TAB_ID)).toBe(true)
+    rejectCheck(new Error('old provider check failed'))
+
+    expect(await checking).toBe(false)
+    expect(store.records[TAB_ID]?.draft).toBeNull()
+    expect(store.records[TAB_ID]?.submitError).toBeNull()
+  })
+
   it('moves an interrupted draft to unconfirmed after a partial provider check and clears stale errors', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, {

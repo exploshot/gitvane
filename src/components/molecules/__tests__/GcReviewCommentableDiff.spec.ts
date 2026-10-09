@@ -64,6 +64,7 @@ function seedUnavailableRecord(): void {
     receipt: null,
     persistedCommentIds: {},
     saveGeneration: 0,
+    draftGeneration: 0,
     sessionDraft: null,
   } satisfies ReviewDraftTabState
 }

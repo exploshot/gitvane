@@ -14,6 +14,7 @@ use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutRequest};
 const TOPIC: &str = "topic";
 const TOPIC_REF: &str = "refs/heads/topic";
 const TOPIC_TRACKING: &str = "refs/remotes/origin/topic";
+const TOPIC_UPSTREAM: &str = "origin/topic";
 const RESERVED_BRANCH: &str = "reserved";
 const OTHER_FILE: &str = "unrelated.txt";
 #[cfg(unix)]
@@ -383,7 +384,8 @@ fn delete_at_tip_removes_branch_configuration() {
     let oid = remote_topic(&fixture);
     fixture.local.reference(TOPIC_TRACKING, oid, false, "test remote branch").unwrap();
     let mut branch = fixture.local.find_branch(TOPIC, BranchType::Local).unwrap();
-    branch.set_upstream(Some(TOPIC_TRACKING)).unwrap();
+    branch.set_upstream(Some(TOPIC_UPSTREAM)).unwrap();
+    assert_eq!(branch.upstream().unwrap().get().name().unwrap(), TOPIC_TRACKING);
 
     delete_at_tip(&fixture, TOPIC, true, &oid).unwrap();
 

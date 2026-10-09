@@ -514,8 +514,11 @@ pub async fn stream_log_json(
     Failure::settle(result, closed)
 }
 
-pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
-    run_with_close(command, global, Target::close).await
+pub fn run(
+    command: Command,
+    global: &GlobalArgs,
+) -> impl Future<Output = Result<Output, Failure>> + '_ {
+    Box::pin(run_with_close(command, global, Target::close))
 }
 
 pub async fn run_with_close<Close, Closed>(

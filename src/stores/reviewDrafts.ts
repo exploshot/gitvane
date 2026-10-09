@@ -596,15 +596,21 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         record.error = null
         try {
           const result = await commands.discardReviewDraft(draft.id)
-          if (this.records[id] !== record || record.syncState === 'unavailable') return false
+          if (this.records[id] !== record || record.draft?.id !== draft.id) return false
           if (result.status === 'error') {
+            if (record.syncState === 'unavailable') return false
             if (!markRepositoryUnavailable(record, result.error)) record.error = result.error.message
             return false
           }
           record.draft = null
-          record.syncState = record.localRepositoryId === null ? 'unavailable' : 'unsynced'
+          record.syncState = record.syncState === 'unavailable' || record.localRepositoryId === null ? 'unavailable' : 'unsynced'
           return true
-        } catch (error) { record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed); return false }
+        } catch (error) {
+          if (this.records[id] === record && record.syncState !== 'unavailable') {
+            record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
+          }
+          return false
+        }
       }
       const current = discard()
       draftSaveTails.set(record, current)

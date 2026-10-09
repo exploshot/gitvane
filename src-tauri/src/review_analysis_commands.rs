@@ -11,7 +11,7 @@ use providers::review_capture::{
 };
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
-    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
+    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReviewAnalysisCallbacks,
     ReviewAnalysisPhaseDurations, reconcile_review_capture,
 };
 use shared_errors::{
@@ -757,9 +757,11 @@ async fn publish_captured_review(
                     }
                     Ok(())
                 },
-                &mut report,
-                &mut begin,
-                &mut publish,
+                ReviewAnalysisCallbacks {
+                    progress: &mut report,
+                    begin: &mut begin,
+                    publish: &mut publish,
+                },
             )?;
             if let Some(cancellation) = &worker_cancellation {
                 cancellation.checkpoint()?;

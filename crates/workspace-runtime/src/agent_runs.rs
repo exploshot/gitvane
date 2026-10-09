@@ -61,10 +61,9 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-
 use store::{
-    AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore, list_server_activations,
-    matching_tool_approvals,
+    AGENT_RUN_PAGE_LIMIT, AgentEgressDenialRecordInput, AgentRunRecord, SqlStore,
+    list_server_activations, matching_tool_approvals,
 };
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
@@ -4419,10 +4418,12 @@ pub async fn record_egress_denial(
                 current.run.revision,
                 next,
                 step,
-                host.as_str().to_owned(),
-                port,
-                reason,
-                now,
+                AgentEgressDenialRecordInput {
+                    host: host.as_str().to_owned(),
+                    port,
+                    reason,
+                    seen_at_ms: now,
+                },
             )
             .await
         {

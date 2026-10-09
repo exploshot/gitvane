@@ -20,7 +20,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use store::{open_app_sql_store, sql_database_path};
+use store::{AgentEgressDenialRecordInput, open_app_sql_store, sql_database_path};
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{
@@ -521,10 +521,12 @@ async fn cancelled_run_does_not_record_an_orphaned_egress_denial() {
                     record.run.revision,
                     stale_next,
                     stale_step,
-                    host.as_str().to_owned(),
-                    Some(EGRESS_HTTPS_PORT),
-                    EgressDenyReason::HostNotAllowed,
-                    record.run.updated_at_ms,
+                    AgentEgressDenialRecordInput {
+                        host: host.as_str().to_owned(),
+                        port: Some(EGRESS_HTTPS_PORT),
+                        reason: EgressDenyReason::HostNotAllowed,
+                        seen_at_ms: record.run.updated_at_ms,
+                    },
                 )
                 .await,
             Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })

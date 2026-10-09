@@ -53,6 +53,19 @@ const TERMINAL_CANCELLED: &str = "cancelled";
 const MICROVM_STOPPED: &str = "stopped";
 const MICROVM_FAILED: &str = "failed";
 
+pub struct AgentEgressDenialRecordInput {
+    pub host: String,
+    pub port: Option<u16>,
+    pub reason: EgressDenyReason,
+    pub seen_at_ms: i64,
+}
+
+pub struct AgentArtifactWriteInput {
+    pub kind: String,
+    pub bytes: Vec<u8>,
+    pub created_at_ms: i64,
+}
+
 #[derive(Queryable, Insertable)]
 #[diesel(table_name = agent_artifacts)]
 struct ArtifactRow {
@@ -443,11 +456,9 @@ impl SqlStore {
         revision: u64,
         next: AgentRunRecord,
         step: AgentRunStep,
-        host: String,
-        port: Option<u16>,
-        reason: EgressDenyReason,
-        seen_at_ms: i64,
+        input: AgentEgressDenialRecordInput,
     ) -> Result<()> {
+        let AgentEgressDenialRecordInput { host, port, reason, seen_at_ms } = input;
         if seen_at_ms < 0
             || EgressHost::try_from(host.clone()).is_err()
             || port.is_some_and(|value| i32::from(value) == EGRESS_UNKNOWN_PORT)
@@ -563,9 +574,7 @@ impl SqlStore {
             app_data_dir,
             run_id,
             step_sequence,
-            kind,
-            bytes,
-            created_at_ms,
+            AgentArtifactWriteInput { kind, bytes, created_at_ms },
             None,
         )
         .await
@@ -578,17 +587,13 @@ impl SqlStore {
         revision: u64,
         next: AgentRunRecord,
         step: AgentRunStep,
-        kind: String,
-        bytes: Vec<u8>,
-        created_at_ms: i64,
+        input: AgentArtifactWriteInput,
     ) -> Result<AgentArtifact> {
         self.write_agent_artifact_record(
             app_data_dir,
             run_id,
             Some(step.sequence),
-            kind,
-            bytes,
-            created_at_ms,
+            input,
             Some((revision, next, step)),
         )
         .await
@@ -599,11 +604,10 @@ impl SqlStore {
         app_data_dir: &Path,
         run_id: AgentRunId,
         step_sequence: Option<u64>,
-        kind: String,
-        bytes: Vec<u8>,
-        created_at_ms: i64,
+        input: AgentArtifactWriteInput,
         transition: Option<(u64, AgentRunRecord, AgentRunStep)>,
     ) -> Result<AgentArtifact> {
+        let AgentArtifactWriteInput { kind, bytes, created_at_ms } = input;
         if bytes.len() > AGENT_ARTIFACT_MAX_BYTES
             || kind.is_empty()
             || kind.len() > ARTIFACT_KIND_MAX_BYTES

@@ -29,6 +29,7 @@ const CODEOWNERS_PATTERN_LIMIT: &str = "CODEOWNERS pattern has too many globstar
 const OWNER_GAP_COUNT_OVERFLOW: &str = "ownership gap directory count overflowed";
 const OWNER_GAP_CACHE_KEY_INVALID: &str = "ownership gap cache key cannot be encoded";
 const INVALID_HOTSPOT_PATH: &str = "hotspot file path is invalid";
+const GITHUB_HANDLE_SEGMENTS: usize = 2;
 const GITLAB_OWNER_ROLES: [&str; 6] =
     ["developer", "developers", "maintainer", "maintainers", "owner", "owners"];
 
@@ -92,11 +93,30 @@ fn owner_token(syntax: CodeownersSyntax, value: &str) -> bool {
             (CodeownersSyntax::GitLab, Some(role)) => {
                 GITLAB_OWNER_ROLES.iter().any(|known| role.eq_ignore_ascii_case(known))
             }
-            _ => !handle.is_empty() && !handle.contains('@'),
+            _ => owner_handle(syntax, handle),
         },
-        Some((local, domain)) => !local.is_empty() && !domain.is_empty() && !domain.contains('@'),
+        Some((local, domain)) => {
+            !local.is_empty()
+                && domain.split('.').count() > 1
+                && domain.split('.').all(handle_segment)
+        }
         None => false,
     }
+}
+
+fn owner_handle(syntax: CodeownersSyntax, handle: &str) -> bool {
+    let shape = match syntax {
+        CodeownersSyntax::GitHub => handle.split('/').count() <= GITHUB_HANDLE_SEGMENTS,
+        CodeownersSyntax::GitLab => true,
+    };
+    shape && handle.split('/').all(handle_segment)
+}
+
+fn handle_segment(segment: &str) -> bool {
+    segment.chars().next().is_some_and(|first| first.is_ascii_alphanumeric())
+        && segment.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+        })
 }
 
 fn pattern_variants(normalized: &str) -> Result<Vec<Pattern>> {

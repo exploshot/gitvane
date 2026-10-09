@@ -2,6 +2,23 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+#[cfg(target_os = "macos")]
+use block2::Block;
+#[cfg(target_os = "macos")]
+use objc2::ffi::{OBJC_ASSOCIATION_RETAIN_NONATOMIC, objc_setAssociatedObject};
+#[cfg(target_os = "macos")]
+use objc2::rc::Retained;
+#[cfg(target_os = "macos")]
+use objc2::runtime::{AnyObject, ProtocolObject};
+#[cfg(target_os = "macos")]
+use objc2::{MainThreadOnly, define_class, msg_send};
+#[cfg(target_os = "macos")]
+use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol};
+#[cfg(target_os = "macos")]
+use objc2_web_kit::{
+    WKFrameInfo, WKMediaCaptureType, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate,
+    WKWebView,
+};
 use serde::{Deserialize, Serialize};
 use shared_types::preview::{
     PreviewConnection, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
@@ -25,8 +42,104 @@ const ZERO_BOUND: f64 = 0.0;
 const MAIN_WINDOW_LABEL: &str = "main";
 const PREVIEW_WEBVIEW_REFUSED: &str = "preview webview session is unavailable";
 const PREVIEW_WEBVIEW_FAILED: &str = "preview webview operation failed";
+const PREVIEW_BLANK_URL: &str = "about:blank";
 const PREVIEW_HISTORY_BACK: &str = "history.back()";
 const PREVIEW_HISTORY_FORWARD: &str = "history.forward()";
+
+#[cfg(target_os = "macos")]
+static PREVIEW_PERMISSION_DELEGATE_KEY: u8 = 0;
+
+#[cfg(target_os = "macos")]
+define_class!(
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    struct PreviewPermissionDelegate;
+
+    unsafe impl NSObjectProtocol for PreviewPermissionDelegate {}
+
+    unsafe impl WKUIDelegate for PreviewPermissionDelegate {
+        #[unsafe(method(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:))]
+        fn request_media_capture_permission(
+            &self,
+            _webview: &WKWebView,
+            _origin: &WKSecurityOrigin,
+            _frame: &WKFrameInfo,
+            _capture_type: WKMediaCaptureType,
+            decision_handler: &Block<dyn Fn(WKPermissionDecision)>,
+        ) {
+            deny_preview_permission(decision_handler);
+        }
+
+        #[unsafe(method(webView:requestDeviceOrientationAndMotionPermissionForOrigin:initiatedByFrame:decisionHandler:))]
+        fn request_device_motion_permission(
+            &self,
+            _webview: &WKWebView,
+            _origin: &WKSecurityOrigin,
+            _frame: &WKFrameInfo,
+            decision_handler: &Block<dyn Fn(WKPermissionDecision)>,
+        ) {
+            deny_preview_permission(decision_handler);
+        }
+    }
+);
+
+#[cfg(target_os = "macos")]
+impl PreviewPermissionDelegate {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let delegate = Self::alloc(mtm);
+        unsafe { msg_send![super(delegate), init] }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn deny_preview_permission(decision_handler: &Block<dyn Fn(WKPermissionDecision)>) {
+    decision_handler.call((WKPermissionDecision::Deny,));
+}
+
+#[cfg(target_os = "macos")]
+fn install_preview_permission_handler(
+    platform: tauri::webview::PlatformWebview,
+) -> Result<(), IpcError> {
+    let mtm = MainThreadMarker::new().ok_or_else(failed)?;
+    let view = unsafe { platform.inner().cast::<WKWebView>().as_ref() }.ok_or_else(failed)?;
+    let delegate = PreviewPermissionDelegate::new(mtm);
+    let protocol = ProtocolObject::from_ref(&*delegate);
+    unsafe {
+        objc_setAssociatedObject(
+            view as *const WKWebView as *mut AnyObject,
+            &PREVIEW_PERMISSION_DELEGATE_KEY as *const u8 as *const std::ffi::c_void,
+            Retained::as_ptr(&delegate) as *mut AnyObject,
+            OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+        );
+        view.setUIDelegate(Some(protocol));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn install_preview_permission_handler(
+    _platform: tauri::webview::PlatformWebview,
+) -> Result<(), IpcError> {
+    Err(refused())
+}
+
+#[cfg(target_os = "linux")]
+pub fn deny_preview_webkit_permission(deny: impl FnOnce()) -> bool {
+    deny();
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn install_preview_permission_handler(
+    platform: tauri::webview::PlatformWebview,
+) -> Result<(), IpcError> {
+    use webkit2gtk::{PermissionRequestExt, WebViewExt};
+
+    let _handler = platform
+        .inner()
+        .connect_permission_request(|_, request| deny_preview_webkit_permission(|| request.deny()));
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -267,48 +380,84 @@ pub async fn open_preview_webview(
     let endpoint = live_endpoint(&key, &service)?;
     let expected_endpoint = endpoint.clone();
     let window = main_window(&app)?;
-    let mut state = webviews.inner.lock().map_err(|_| failed())?;
-    if state.open.contains_key(&key) {
-        return Ok(());
+    let (webview, bootstrap) = {
+        let mut state = webviews.inner.lock().map_err(|_| failed())?;
+        if state.open.contains_key(&key) {
+            return Ok(());
+        }
+        let bootstrap = service
+            .bootstrap_url(&key.identity, key.generation)
+            .map_err(|_| refused())?
+            .ok_or_else(refused)?
+            .parse::<tauri::Url>()
+            .map_err(|_| refused())?;
+        if !preview_navigation_allowed(&endpoint, &bootstrap) {
+            return Err(refused());
+        }
+        let bounds = state.pending.get(&key).copied().ok_or_else(refused)?;
+        let label = label()?;
+        let data_directory = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|_| failed())?
+            .join(PREVIEW_WEBVIEW_DIRECTORY)
+            .join(&label);
+        let navigation_origin = endpoint.clone();
+        let blank = PREVIEW_BLANK_URL.parse::<tauri::Url>().map_err(|_| failed())?;
+        std::fs::create_dir_all(&data_directory).map_err(|_| failed())?;
+        let builder = WebviewBuilder::new(label, WebviewUrl::External(blank))
+            .data_directory(data_directory.clone())
+            .incognito(true)
+            .on_navigation(move |url| {
+                url.as_str() == PREVIEW_BLANK_URL
+                    || preview_navigation_allowed(&navigation_origin, url)
+            })
+            .on_new_window(|_, _| NewWindowResponse::Deny)
+            .on_download(|_, _| false);
+        let result = window.add_child(
+            builder,
+            tauri::LogicalPosition::new(bounds.x, bounds.y),
+            tauri::LogicalSize::new(bounds.width, bounds.height),
+        );
+        let webview = match result {
+            Ok(webview) => webview,
+            Err(_) => {
+                std::fs::remove_dir_all(&data_directory).map_err(|_| failed())?;
+                return Err(failed());
+            }
+        };
+        state.open.insert(key.clone(), PreviewWebview { webview: webview.clone(), data_directory });
+        (webview, bootstrap)
+    };
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    if webview
+        .with_webview(move |platform| {
+            let _send_result = sender.send(install_preview_permission_handler(platform));
+        })
+        .is_err()
+    {
+        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key)?;
+        return Err(failed());
     }
-    let bootstrap = service
-        .bootstrap_url(&key.identity, key.generation)
-        .map_err(|_| refused())?
-        .ok_or_else(refused)?
-        .parse::<tauri::Url>()
-        .map_err(|_| refused())?;
-    if !preview_navigation_allowed(&endpoint, &bootstrap) {
-        return Err(refused());
-    }
-    let bounds = state.pending.get(&key).copied().ok_or_else(refused)?;
-    let label = label()?;
-    let data_directory = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| failed())?
-        .join(PREVIEW_WEBVIEW_DIRECTORY)
-        .join(&label);
-    std::fs::create_dir_all(&data_directory).map_err(|_| failed())?;
-    let navigation_origin = endpoint.clone();
-    let builder = WebviewBuilder::new(label, WebviewUrl::External(bootstrap))
-        .data_directory(data_directory.clone())
-        .incognito(true)
-        .on_navigation(move |url| preview_navigation_allowed(&navigation_origin, url))
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .on_download(|_, _| false);
-    let result = window.add_child(
-        builder,
-        tauri::LogicalPosition::new(bounds.x, bounds.y),
-        tauri::LogicalSize::new(bounds.width, bounds.height),
-    );
-    let webview = match result {
-        Ok(webview) => webview,
+    let installed = match receiver.await {
+        Ok(installed) => installed,
         Err(_) => {
-            std::fs::remove_dir_all(&data_directory).map_err(|_| failed())?;
+            close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key)?;
             return Err(failed());
         }
     };
-    state.open.insert(key.clone(), PreviewWebview { webview, data_directory });
+    if let Err(error) = installed {
+        close_registered(&mut webviews.inner.lock().map_err(|_| failed())?, &key)?;
+        return Err(error);
+    }
+    let mut state = webviews.inner.lock().map_err(|_| failed())?;
+    if !state.open.contains_key(&key) {
+        return Err(refused());
+    }
+    if webview.navigate(bootstrap).is_err() {
+        close_registered(&mut state, &key)?;
+        return Err(failed());
+    }
     if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
         close_registered(&mut state, &key)?;
         return Err(refused());

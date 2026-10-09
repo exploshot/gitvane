@@ -49,7 +49,47 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
     assert!(webview_source.contains(".on_new_window(|_, _| NewWindowResponse::Deny)"));
     assert!(webview_source.contains(".on_download(|_, _| false)"));
     assert!(webview_source.contains(".bootstrap_url(&key.identity, key.generation)"));
-    assert!(webview_source.contains("WebviewUrl::External(bootstrap)"));
+    assert!(webview_source.contains("WebviewUrl::External(blank)"));
+    assert!(webview_source.contains("install_preview_permission_handler(platform)"));
+    assert!(webview_source.contains("let installed = match receiver.await"));
+    assert!(webview_source.contains("webview.navigate(bootstrap)"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn preview_media_capture_permission_callback_returns_deny() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use block2::RcBlock;
+    use ngg::preview_commands::deny_preview_permission;
+    use objc2_web_kit::WKPermissionDecision;
+
+    let observed = Rc::new(Cell::new(None));
+    let callback_observed = observed.clone();
+    let decision_handler = RcBlock::new(move |decision: WKPermissionDecision| {
+        callback_observed.set(Some(decision));
+    });
+    deny_preview_permission(&decision_handler);
+    assert_eq!(observed.get(), Some(WKPermissionDecision::Deny));
+    let source = include_str!("../src/preview_commands.rs");
+    assert!(source.contains("view.setUIDelegate(Some(protocol));"));
+    assert!(source.contains("OBJC_ASSOCIATION_RETAIN_NONATOMIC"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn preview_linux_permission_signal_denies_and_handles_requests() {
+    use std::cell::Cell;
+
+    use ngg::preview_commands::deny_preview_webkit_permission;
+
+    let denied = Cell::new(false);
+    assert!(deny_preview_webkit_permission(|| denied.set(true)));
+    assert!(denied.get());
+    let source = include_str!("../src/preview_commands.rs");
+    assert!(source.contains(".connect_permission_request(|_, request|"));
+    assert!(source.contains("deny_preview_webkit_permission(|| request.deny())"));
 }
 
 fn glob_matches(pattern: &str, value: &str) -> bool {

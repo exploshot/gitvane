@@ -8,9 +8,11 @@ use std::path::Path;
 const FILE: &str = "code.txt";
 const OTHER: &str = "other.txt";
 const RENAMED_FILE: &str = "renamed.txt";
+const COPIED_FILE: &str = "copied.txt";
 const NEEDLE: &str = "needle";
 const EXPECTED_COMMITS: u32 = 4;
 const RENAME_COMMITS: u32 = 2;
+const RENAME_CONTEXT_LINES: usize = 20;
 const WIDE_HISTORY_COMMITS: u32 = 2;
 const REPLACED_SOURCE_COMMITS: u32 = 2;
 const REPLACED_SOURCE_FILES: usize = 2;
@@ -73,7 +75,7 @@ fn occurrences_find_add_and_remove_but_not_a_move_within_one_file() {
 }
 
 #[test]
-fn history_search_ignores_pure_renames_with_or_without_a_path_filter() {
+fn git_log_s_needle_and_g_needle_match_pure_rename_path_filters() {
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(directory.path()).unwrap();
     let root = commit(&repo, directory.path(), None, "root", "needle\n");
@@ -103,10 +105,110 @@ fn history_search_ignores_pure_renames_with_or_without_a_path_filter() {
             )
             .unwrap();
             assert_eq!(result.examined, RENAME_COMMITS);
-            let expected = if selected_path == Some(RENAMED_FILE) {
-                Vec::new()
-            } else {
-                vec![root.to_string()]
+            let expected = match selected_path {
+                None => vec![root.to_string()],
+                Some(FILE) => vec![renamed.to_string(), root.to_string()],
+                Some(RENAMED_FILE) => vec![renamed.to_string()],
+                Some(_) => unreachable!(),
+            };
+            assert_eq!(result.hits.len(), expected.len());
+            assert_eq!(
+                result.hits.iter().map(|hit| hit.sha.as_str()).collect::<Vec<_>>(),
+                expected.iter().map(String::as_str).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+#[test]
+fn git_log_s_needle_and_g_needle_match_edited_rename_path_filters() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let context =
+        (0..RENAME_CONTEXT_LINES).map(|index| format!("context-{index}\n")).collect::<String>();
+    let original = format!("needle\n{context}old\n");
+    let root = commit(&repo, directory.path(), None, "root", &original);
+    std::fs::rename(directory.path().join(FILE), directory.path().join(RENAMED_FILE)).unwrap();
+    std::fs::write(directory.path().join(RENAMED_FILE), original.replace("old\n", "new\n"))
+        .unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(FILE)).unwrap();
+    index.add_path(Path::new(RENAMED_FILE)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = Signature::now("Search", "search@example.test").unwrap();
+    let parent = repo.find_commit(root).unwrap();
+    let changed =
+        repo.commit(Some("HEAD"), &signature, &signature, "change", &tree, &[&parent]).unwrap();
+    let repo_path = directory.path().to_str().unwrap();
+
+    for mode in [HistorySearchMode::Occurrences, HistorySearchMode::ChangedLines] {
+        for selected_path in [None, Some(FILE), Some(RENAMED_FILE)] {
+            let result = search_history(
+                repo_path,
+                &HistorySearchRequest {
+                    mode,
+                    pattern: NEEDLE.into(),
+                    path: selected_path.map(str::to_owned),
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(result.examined, RENAME_COMMITS);
+            let expected = match selected_path {
+                None => vec![root.to_string()],
+                Some(FILE) => vec![changed.to_string(), root.to_string()],
+                Some(RENAMED_FILE) => vec![changed.to_string()],
+                Some(_) => unreachable!(),
+            };
+            assert_eq!(result.hits.len(), expected.len());
+            assert_eq!(
+                result.hits.iter().map(|hit| hit.sha.as_str()).collect::<Vec<_>>(),
+                expected.iter().map(String::as_str).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+#[test]
+fn git_log_s_needle_and_g_needle_match_deleted_source_with_two_identical_additions() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let root = commit(&repo, directory.path(), None, "root", "needle\n");
+    std::fs::remove_file(directory.path().join(FILE)).unwrap();
+    for added in [RENAMED_FILE, COPIED_FILE] {
+        std::fs::write(directory.path().join(added), "needle\n").unwrap();
+    }
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(FILE)).unwrap();
+    for added in [RENAMED_FILE, COPIED_FILE] {
+        index.add_path(Path::new(added)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = Signature::now("Search", "search@example.test").unwrap();
+    let parent = repo.find_commit(root).unwrap();
+    let changed =
+        repo.commit(Some("HEAD"), &signature, &signature, "change", &tree, &[&parent]).unwrap();
+    let repo_path = directory.path().to_str().unwrap();
+
+    for mode in [HistorySearchMode::Occurrences, HistorySearchMode::ChangedLines] {
+        for selected_path in [None, Some(FILE), Some(RENAMED_FILE), Some(COPIED_FILE)] {
+            let result = search_history(
+                repo_path,
+                &HistorySearchRequest {
+                    mode,
+                    pattern: NEEDLE.into(),
+                    path: selected_path.map(str::to_owned),
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(result.examined, RENAME_COMMITS);
+            let expected = match selected_path {
+                None | Some(FILE) => vec![changed.to_string(), root.to_string()],
+                Some(RENAMED_FILE) | Some(COPIED_FILE) => vec![changed.to_string()],
+                Some(_) => unreachable!(),
             };
             assert_eq!(result.hits.len(), expected.len());
             assert_eq!(

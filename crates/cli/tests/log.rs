@@ -29,11 +29,43 @@ const DEFAULT_LOG_HISTORY_COMMITS: usize = 51;
 const BROKEN_PIPE_HISTORY_COMMITS: usize = 2_048;
 const PICKAXE_SHORT_SHA_CHARS: usize = 7;
 const RENAMED_TRACKED: &str = "renamed.txt";
+const COPIED_TRACKED: &str = "copied.txt";
 const RENAME_HISTORY_COMMITS: usize = 2;
+const EDITED_RENAME_HISTORY_COMMITS: usize = 3;
+const PICKAXE_RENAME_CONTEXT_LINES: usize = 20;
 const WIDE_HISTORY_COMMITS: usize = 2;
 const PICKAXE_FILE_LIMIT: usize = 1024;
 const PICKAXE_UNRELATED_FILES: usize = PICKAXE_FILE_LIMIT + 1;
 const PICKAXE_BLOB_MODE: i32 = 0o100644;
+
+fn assert_pickaxe_log_matches_git(
+    directory: &Path,
+    flag: &str,
+    git_flag: &str,
+    selected_path: Option<&str>,
+    expected: &[String],
+    examined: usize,
+) {
+    let mut git_args = vec!["-M", git_flag];
+    let mut gv_args = vec!["log", flag, "one"];
+    if let Some(path) = selected_path {
+        git_args.extend(["--", path]);
+        gv_args.extend(["--path", path]);
+    }
+    let stock = git_log_shas(directory, &git_args);
+    assert!(!stock.is_empty());
+    assert_eq!(stock, expected);
+    let (exit, reply) = json_in(directory, gv_args);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "log", "historySearch");
+    assert_eq!(reply["result"]["data"]["examined"], examined);
+    let hits = reply["result"]["data"]["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), expected.len());
+    assert_eq!(
+        hits.iter().map(|hit| hit["sha"].as_str().unwrap()).collect::<Vec<_>>(),
+        expected.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+}
 
 #[test]
 fn pickaxe_log_json_reports_matching_commits_and_path_filter() {
@@ -62,7 +94,7 @@ fn pickaxe_log_json_reports_matching_commits_and_path_filter() {
 }
 
 #[test]
-fn pickaxe_log_ignores_a_pure_rename_with_or_without_a_path_filter() {
+fn git_log_s_one_matches_gv_pure_rename_path_filters() {
     let fixture = common::repository();
     std::fs::rename(fixture.path.join(TRACKED), fixture.path.join(RENAMED_TRACKED)).unwrap();
     let mut index = fixture.repo.index().unwrap();
@@ -72,24 +104,111 @@ fn pickaxe_log_ignores_a_pure_rename_with_or_without_a_path_filter() {
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture.repo.commit(Some("HEAD"), &signature, &signature, "rename", &tree, &[&parent]).unwrap();
+    let renamed = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "rename", &tree, &[&parent])
+        .unwrap();
 
-    for (filter, expected) in [(None, true), (Some(TRACKED), true), (Some(RENAMED_TRACKED), false)]
-    {
-        let mut args = vec!["log", "-S", "one"];
-        if let Some(path) = filter {
-            args.extend(["--path", path]);
+    for (filter, expected) in [
+        (None, vec![fixture.head.to_string()]),
+        (Some(TRACKED), vec![renamed.to_string(), fixture.head.to_string()]),
+        (Some(RENAMED_TRACKED), vec![renamed.to_string()]),
+    ] {
+        assert_pickaxe_log_matches_git(
+            &fixture.path,
+            "-S",
+            "-Sone",
+            filter,
+            &expected,
+            RENAME_HISTORY_COMMITS,
+        );
+    }
+}
+
+#[test]
+fn git_log_s_one_and_g_one_match_gv_edited_rename_path_filters() {
+    let fixture = common::repository();
+    let context = (0..PICKAXE_RENAME_CONTEXT_LINES)
+        .map(|index| format!("context-{index}\n"))
+        .collect::<String>();
+    let original = format!("one\n{context}old\n");
+    std::fs::write(fixture.path.join(TRACKED), &original).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let root = fixture.repo.find_commit(fixture.head).unwrap();
+    let baseline = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "baseline", &tree, &[&root])
+        .unwrap();
+    std::fs::rename(fixture.path.join(TRACKED), fixture.path.join(RENAMED_TRACKED)).unwrap();
+    std::fs::write(fixture.path.join(RENAMED_TRACKED), original.replace("old\n", "new\n")).unwrap();
+    index.remove_path(Path::new(TRACKED)).unwrap();
+    index.add_path(Path::new(RENAMED_TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(baseline).unwrap();
+    let changed = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "change", &tree, &[&parent])
+        .unwrap();
+
+    for (flag, git_flag) in [("-S", "-Sone"), ("-G", "-Gone")] {
+        for (filter, expected) in [
+            (None, vec![fixture.head.to_string()]),
+            (Some(TRACKED), vec![changed.to_string(), fixture.head.to_string()]),
+            (Some(RENAMED_TRACKED), vec![changed.to_string()]),
+        ] {
+            assert_pickaxe_log_matches_git(
+                &fixture.path,
+                flag,
+                git_flag,
+                filter,
+                &expected,
+                EDITED_RENAME_HISTORY_COMMITS,
+            );
         }
-        let (exit, reply) = json_in(&fixture.path, args);
-        assert_eq!(exit, 0);
-        assert_success(&reply, "log", "historySearch");
-        assert_eq!(reply["result"]["data"]["examined"], RENAME_HISTORY_COMMITS);
-        let hits = reply["result"]["data"]["hits"].as_array().unwrap();
-        if expected {
-            assert_eq!(hits.len(), 1);
-            assert_eq!(hits[0]["sha"], fixture.head.to_string());
-        } else {
-            assert!(hits.is_empty());
+    }
+}
+
+#[test]
+fn git_log_s_one_and_g_one_match_gv_deleted_source_with_two_identical_additions() {
+    let fixture = common::repository();
+    std::fs::remove_file(fixture.path.join(TRACKED)).unwrap();
+    for added in [RENAMED_TRACKED, COPIED_TRACKED] {
+        std::fs::write(fixture.path.join(added), "one\n").unwrap();
+    }
+    let mut index = fixture.repo.index().unwrap();
+    index.remove_path(Path::new(TRACKED)).unwrap();
+    for added in [RENAMED_TRACKED, COPIED_TRACKED] {
+        index.add_path(Path::new(added)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let changed = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "change", &tree, &[&parent])
+        .unwrap();
+
+    for (flag, git_flag) in [("-S", "-Sone"), ("-G", "-Gone")] {
+        for (filter, expected) in [
+            (None, vec![changed.to_string(), fixture.head.to_string()]),
+            (Some(TRACKED), vec![changed.to_string(), fixture.head.to_string()]),
+            (Some(RENAMED_TRACKED), vec![changed.to_string()]),
+            (Some(COPIED_TRACKED), vec![changed.to_string()]),
+        ] {
+            assert_pickaxe_log_matches_git(
+                &fixture.path,
+                flag,
+                git_flag,
+                filter,
+                &expected,
+                RENAME_HISTORY_COMMITS,
+            );
         }
     }
 }

@@ -1,11 +1,6 @@
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use git2::{
-    Delta, Diff, DiffFindOptions, DiffOptions, ErrorCode, ObjectType, Oid, Patch, Tree,
-    TreeWalkMode, TreeWalkResult,
-};
+use git2::{Diff, DiffFindOptions, DiffOptions, ErrorCode, Oid, Patch};
 use regex::bytes::{Regex, RegexBuilder};
 use shared_errors::Error;
 use shared_types::{
@@ -99,16 +94,9 @@ pub fn search_history(
         let mut find_options = DiffFindOptions::new();
         find_options.renames(true);
         diff.find_similar(Some(&mut find_options)).map_err(|error| git_err(OPERATION, error))?;
-        if commit_matches(
-            &repo,
-            &diff,
-            parent_tree.as_ref(),
-            &tree,
-            request,
-            path.as_deref(),
-            pattern.as_ref(),
-            &|| progress(examined),
-        )? {
+        if commit_matches(&repo, &diff, request, path.as_deref(), pattern.as_ref(), &|| {
+            progress(examined)
+        })? {
             hits.push(HistorySearchHit {
                 sha: oid.to_string(),
                 summary: String::from_utf8_lossy(
@@ -133,8 +121,6 @@ pub fn search_history(
 fn commit_matches(
     repo: &git2::Repository,
     diff: &Diff<'_>,
-    parent_tree: Option<&Tree<'_>>,
-    tree: &Tree<'_>,
     request: &HistorySearchRequest,
     path: Option<&Path>,
     pattern: Option<&Regex>,
@@ -150,9 +136,6 @@ fn commit_matches(
         if path.is_some_and(|path| {
             delta.old_file().path() != Some(path) && delta.new_file().path() != Some(path)
         }) {
-            continue;
-        }
-        if path.is_some() && pure_rename(parent_tree, tree, &delta, checkpoint)? {
             continue;
         }
         match request.mode {
@@ -194,66 +177,6 @@ fn commit_matches(
             }
         }
     }
-    Ok(false)
-}
-
-fn pure_rename(
-    parent_tree: Option<&Tree<'_>>,
-    tree: &Tree<'_>,
-    delta: &git2::DiffDelta<'_>,
-    checkpoint: &impl Fn() -> Result<(), Error>,
-) -> Result<bool, Error> {
-    let Some(parent_tree) = parent_tree else {
-        return Ok(false);
-    };
-    let (oid, source_tree, opposite_tree) = match delta.status() {
-        Delta::Added => (delta.new_file().id(), parent_tree, tree),
-        Delta::Deleted => (delta.old_file().id(), tree, parent_tree),
-        _ => return Ok(false),
-    };
-    if oid.is_zero() {
-        return Ok(false);
-    }
-    moved_blob_exists(source_tree, opposite_tree, oid, checkpoint)
-}
-
-fn moved_blob_exists(
-    source_tree: &Tree<'_>,
-    opposite_tree: &Tree<'_>,
-    oid: Oid,
-    checkpoint: &impl Fn() -> Result<(), Error>,
-) -> Result<bool, Error> {
-    let mut moved = false;
-    let mut failure = None;
-    let walked = source_tree.walk(TreeWalkMode::PreOrder, |root, entry| {
-        if let Err(error) = checkpoint() {
-            failure = Some(error);
-            return TreeWalkResult::Abort;
-        }
-        if entry.kind() != Some(ObjectType::Blob) || entry.id() != oid {
-            return TreeWalkResult::Ok;
-        }
-        let mut path = root.as_bytes().to_vec();
-        path.extend_from_slice(entry.name_bytes());
-        match opposite_tree.get_path(Path::new(OsStr::from_bytes(&path))) {
-            Ok(_) => TreeWalkResult::Ok,
-            Err(error) if error.code() == ErrorCode::NotFound => {
-                moved = true;
-                TreeWalkResult::Abort
-            }
-            Err(error) => {
-                failure = Some(git_err(OPERATION, error));
-                TreeWalkResult::Abort
-            }
-        }
-    });
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    if moved {
-        return Ok(true);
-    }
-    walked.map_err(|error| git_err(OPERATION, error))?;
     Ok(false)
 }
 

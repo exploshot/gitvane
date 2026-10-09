@@ -23,6 +23,25 @@ WORKFLOW = ROOT / '.github/workflows/guest-image.yml'
 
 
 class GuestImageDefinitionTests(unittest.TestCase):
+    def test_task_service_reports_exchange_steps_to_console(self):
+        task = TASK_SERVICE.read_text()
+        self.assertIn('open("/dev/console", O_WRONLY | O_CLOEXEC)', task)
+        steps = [
+            '"listening"', '"accepted"', '"request received"',
+            '"ack sent"', '"exec"',
+            '"exec failed"', '"exchange failed"',
+        ]
+        for step in steps:
+            with self.subTest(step=step):
+                self.assertIn('report_step(' + step + ')', task)
+        self.assertIn('report_exit(code)', task)
+        self.assertIn('gitvane-service: task exit status %d', task)
+        self.assertIn('report_step(result == 0 ? "request decoded" : "request rejected")', task)
+        self.assertLess(task.index('report_step("accepted")'),
+                        task.index('report_step("request received")'))
+        self.assertLess(task.index('report_step("request received")'),
+                        task.index('report_step(result == 0 ? "request decoded"'))
+
     def test_guest_task_transport_uses_built_in_vsock_and_idle_safe_host_readers(self):
         image = DEFINITION.read_text()
         task = TASK_SERVICE.read_text()
@@ -42,6 +61,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('console=hvc0 root=/dev/vda ro', macos)
         self.assertIn('clear_idle_read_timeout(output.as_ref(), &description.session_id, MicroVmStage::Handshake)?;', compact_session)
         self.assertIn('clear_idle_read_timeout(stream.as_ref(), session, MicroVmStage::Egress)?;', compact_session)
+        self.assertIn('connect_session_stream(backend, &description.session_id)?;', compact_session)
+        self.assertIn('read_handshake_frame_bounded( control.as_mut(), &description.session_id, CLI_ACK_DEADLINE, )?', compact_session)
 
     def test_guest_init_reports_each_boot_stage_and_execs_busybox_init(self):
         image = DEFINITION.read_text()

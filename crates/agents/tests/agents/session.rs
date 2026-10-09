@@ -7,7 +7,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
@@ -29,8 +29,9 @@ use agents::microvm::session::{
     GatewayEgressVerdict, GatewayFuture, GuestTransport, MicroVmRunner, MicroVmSession,
     MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits, SelectedCliProfile,
     SessionArtifacts, SessionBackend, SessionCapacity, SessionClock, SessionFuture, SessionGateway,
-    SessionRecords, SessionServices, SessionSpec, clear_idle_read_timeout, forward_worker_events,
-    validate_preview_snapshot_mount, validate_worker_mount,
+    SessionRecords, SessionServices, SessionSpec, clear_idle_read_timeout, connect_session_stream,
+    forward_worker_events, read_handshake_frame_bounded, validate_preview_snapshot_mount,
+    validate_worker_mount,
 };
 
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
@@ -66,6 +67,69 @@ use store::{MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
 
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
+
+struct DelayedTaskListener {
+    attempts: Arc<AtomicUsize>,
+}
+
+impl BackendDriver for DelayedTaskListener {
+    fn stop(&self, _grace: Duration) -> Result<GuestExit> {
+        Ok(GuestExit::Lost)
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(async { Ok(GuestExit::Lost) })
+    }
+
+    fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
+        let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+        if attempt < 2 {
+            Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, session_id: session_id() })
+        } else {
+            Ok(Box::new(Cursor::new(Vec::new())))
+        }
+    }
+}
+
+#[test]
+fn native_session_connect_waits_for_guest_task_listener() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let backend = BackendHandle::from_driver(Box::new(DelayedTaskListener {
+        attempts: Arc::clone(&attempts),
+    }));
+    let stream = connect_session_stream(&backend, &session_id());
+    assert!(stream.is_ok());
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn native_handshake_reader_rejects_silent_guest_within_deadline() {
+    let (mut host, _guest) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+    let started = Instant::now();
+    let result = read_handshake_frame_bounded(&mut host, &session_id(), Duration::from_millis(20));
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    ));
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn native_handshake_reader_rejects_task_protocol_ack() {
+    let (mut host, mut guest) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+    guest.write_all(b"\0\0\0\x04ACK1").expect("task acknowledgement");
+    let result = read_handshake_frame_bounded(&mut host, &session_id(), Duration::from_millis(100));
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        })
+    ));
+}
 
 #[test]
 fn console_tail_keeps_only_the_last_bounded_bytes() {

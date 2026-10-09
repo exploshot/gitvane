@@ -113,6 +113,7 @@ const EGRESS_READER_NAME: &str = "gitvane-vm-egress";
 const TASK_READER_NAME: &str = "gitvane-vm-task-output";
 const TASK_CONNECT_WAIT: Duration = Duration::from_secs(10);
 const TASK_CONNECT_POLL: Duration = Duration::from_millis(50);
+const SESSION_CONNECT_WAIT: Duration = Duration::from_secs(30);
 const LINKED_WORKTREE_GIT_MARKER: &str = ".git";
 #[cfg(target_os = "macos")]
 const CODESIGN_PATH: &str = "/usr/bin/codesign";
@@ -299,10 +300,24 @@ struct DeadlineVmReader<'a> {
 
 impl Read for DeadlineVmReader<'_> {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        let remaining = self.deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
+        let remaining = loop {
+            let remaining = self.deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let millis = remaining.as_millis().min(i32::MAX as u128) as i32;
+            let mut pollfd = libc::pollfd { fd: self.descriptor, events: libc::POLLIN, revents: 0 };
+            let ready = unsafe { libc::poll(&mut pollfd, 1, millis.max(1)) };
+            if ready > 0 {
+                if pollfd.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                break remaining;
+            }
+            if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return Err(io::Error::last_os_error());
+            }
+        };
         let timeout = libc::timeval {
             tv_sec: timeval_field(remaining.as_secs())?,
             tv_usec: timeval_field(remaining.subsec_micros().max(1))?,
@@ -321,6 +336,19 @@ impl Read for DeadlineVmReader<'_> {
         }
         self.stream.read(bytes)
     }
+}
+
+pub fn read_handshake_frame_bounded(
+    stream: &mut dyn VmStream,
+    id: &MicroVmSessionId,
+    timeout: Duration,
+) -> Result<GuestFrame> {
+    let descriptor =
+        guest_stream_descriptor(stream).ok_or_else(|| failed(MicroVmStage::Handshake, id))?;
+    let deadline = Instant::now() + timeout;
+    let mut reader = DeadlineVmReader { stream, descriptor, deadline };
+    GuestFrame::read_from(&mut reader, FrameLimits::default())
+        .map_err(|_| refused(MicroVmStage::Handshake, MicroVmRefusal::InvalidGuestProtocol))
 }
 
 pub fn forward_worker_events(
@@ -547,18 +575,34 @@ pub fn connect_worker_stream(
     backend: &BackendHandle,
     id: &MicroVmSessionId,
 ) -> Result<Box<dyn VmStream>> {
+    connect_guest_stream(backend, id, TASK_CONNECT_WAIT)
+}
+
+pub fn connect_session_stream(
+    backend: &BackendHandle,
+    id: &MicroVmSessionId,
+) -> Result<Box<dyn VmStream>> {
+    connect_guest_stream(backend, id, SESSION_CONNECT_WAIT)
+}
+
+fn connect_guest_stream(
+    backend: &BackendHandle,
+    id: &MicroVmSessionId,
+    wait: Duration,
+) -> Result<Box<dyn VmStream>> {
     let started = Instant::now();
     loop {
         match backend.connect_vsock(RELAY_PORT) {
             Ok(stream) => return Ok(stream),
-            Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. })
-                if started.elapsed() < TASK_CONNECT_WAIT =>
-            {
+            Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. }) => {
+                if started.elapsed() >= wait {
+                    return Err(failed(MicroVmStage::Handshake, id));
+                }
                 std::thread::sleep(TASK_CONNECT_POLL);
             }
             Err(error) => return Err(error),
         }
-        if started.elapsed() >= TASK_CONNECT_WAIT {
+        if started.elapsed() >= wait {
             return Err(failed(MicroVmStage::Handshake, id));
         }
     }
@@ -3570,7 +3614,7 @@ impl GuestTransport for NativeGuestTransport {
         description: &SessionDescription,
         nonce: &[u8; HOST_NONCE_BYTES],
     ) -> Result<GuestHandshake> {
-        let mut control = backend.connect_vsock(RELAY_PORT)?;
+        let mut control = connect_session_stream(backend, &description.session_id)?;
         let hello = GuestFrame::new(
             GuestChannel::Control,
             description.session_id.clone(),
@@ -3582,8 +3626,11 @@ impl GuestTransport for NativeGuestTransport {
         control
             .write_all(&hello.encode(FrameLimits::default())?)
             .map_err(|_| failed(MicroVmStage::Handshake, &description.session_id))?;
-        let reply = GuestFrame::read_from(&mut control, FrameLimits::default())
-            .map_err(|_| refused(MicroVmStage::Handshake, MicroVmRefusal::InvalidGuestProtocol))?;
+        let reply = read_handshake_frame_bounded(
+            control.as_mut(),
+            &description.session_id,
+            CLI_ACK_DEADLINE,
+        )?;
         if reply.channel() != GuestChannel::Control
             || reply.session_id() != &description.session_id
             || reply.nonce() != nonce

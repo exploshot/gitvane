@@ -83,6 +83,22 @@ struct task {
     uint8_t preview;
 };
 
+static void report_step(const char *step)
+{
+    int console = open("/dev/console", O_WRONLY | O_CLOEXEC);
+    if (console < 0) { return; }
+    dprintf(console, "gitvane-service: task %s\n", step);
+    close(console);
+}
+
+static void report_exit(int code)
+{
+    int console = open("/dev/console", O_WRONLY | O_CLOEXEC);
+    if (console < 0) { return; }
+    dprintf(console, "gitvane-service: task exit status %d\n", code);
+    close(console);
+}
+
 static uint16_t number16(const uint8_t *bytes)
 {
     return (uint16_t)(((uint16_t)bytes[0] << 8) | bytes[1]);
@@ -444,6 +460,7 @@ static int prepare_preview_workspace(void)
 
 static int execute(int channel, const struct task *task)
 {
+    report_step("execute");
     char cgroup[TASK_CGROUP_PATH_BYTES];
     int cgroup_length = snprintf(cgroup, sizeof(cgroup),
         TASK_CGROUP_PREFIX "%ld", (long)getpid());
@@ -484,6 +501,7 @@ static int execute(int channel, const struct task *task)
         close(error[0]); close(error[1]);
         return -1;
     }
+    report_step("ack sent");
     uint64_t started_ms;
     if (monotonic_ms(&started_ms) != 0) {
         close(input[0]); close(input[1]);
@@ -538,7 +556,9 @@ static int execute(int channel, const struct task *task)
             }
         }
         if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) { _exit(126); }
+        report_step("exec");
         execv(task->program, task->arguments);
+        report_step("exec failed");
         _exit(127);
     }
     close(input[0]); close(standard[1]); close(error[1]);
@@ -643,6 +663,7 @@ static int execute(int channel, const struct task *task)
         }
     }
     if (timed_out) {
+        report_step("timeout");
         if (input_open) { close(input[1]); }
         if (standard_open) { close(standard[0]); }
         if (error_open) { close(error[0]); }
@@ -673,6 +694,7 @@ static int execute(int channel, const struct task *task)
     int code = WIFEXITED(status) ? WEXITSTATUS(status)
         : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     if (process_cap_exceeded(cgroup) != 0) { code = PROCESS_CAP_EXIT_CODE; }
+    report_exit(code);
     put32(terminal + 1, (uint32_t)code);
     int result = send_frame(channel, terminal, sizeof(terminal), terminal_deadline_ms);
     if (result == FRAME_TIMEOUT) {
@@ -724,11 +746,13 @@ static int serve_inbox_doorbell(int channel, const struct task *task)
     if (monotonic_ms(&started_ms) != 0) { return -1; }
     uint64_t deadline_ms = started_ms + task->runtime_ms;
     if (send_frame(channel, ACK_FRAME, ACK_FRAME_BYTES, deadline_ms) != 0) { return -1; }
+    report_step("ack sent");
     int code = task->arguments[1] != NULL && task->arguments[2] == NULL
         && task->environment[0] == NULL && task->input_length == 0
         ? send_inbox_doorbell(task->arguments[1]) : 2;
     uint8_t terminal[EXIT_FRAME_BYTES] = { EXIT_FRAME_KIND, 0, 0, 0, 0, 0 };
     put32(terminal + 1, (uint32_t)code);
+    report_exit(code);
     return send_frame(channel, terminal, sizeof(terminal), deadline_ms);
 }
 
@@ -737,6 +761,7 @@ static int serve_task(int listener, int channel, uint8_t *bytes,
 {
     close(listener);
     int result = execute(channel, task);
+    if (result != 0) { report_step("exchange failed"); }
     char cgroup[TASK_CGROUP_PATH_BYTES];
     int length = snprintf(cgroup, sizeof(cgroup),
         TASK_CGROUP_PREFIX "%ld", (long)getpid());
@@ -776,6 +801,7 @@ int main(int argc, char **argv)
         || listen(listener, 1) != 0) {
         close(listener); return 1;
     }
+    report_step("listening");
     pid_t active = 0;
     for (;;) {
         if (active != 0) {
@@ -793,22 +819,31 @@ int main(int argc, char **argv)
         int channel = accept(listener, NULL, NULL);
         if (channel < 0 && errno == EINTR) { continue; }
         if (channel < 0) { close(listener); return 1; }
+        report_step("accepted");
         uint64_t accepted_ms;
         if (monotonic_ms(&accepted_ms) != 0) { close(channel); continue; }
         uint64_t read_deadline_ms = accepted_ms + REQUEST_READ_DEADLINE_MS;
         uint8_t prefix[FRAME_PREFIX_BYTES];
         if (read_all_until(channel, prefix, sizeof(prefix), read_deadline_ms) != 0) {
+            report_step("request prefix failed");
             close(channel); continue;
         }
         uint32_t length = number32(prefix);
         if (length < HEADER_BYTES || length > MAX_REQUEST_BYTES) {
+            report_step("request length invalid");
             close(channel); continue;
         }
         uint8_t *bytes = malloc(length);
         if (bytes == NULL) { close(channel); continue; }
         struct task task = { 0 };
         int result = read_all_until(channel, bytes, length, read_deadline_ms);
-        if (result == 0) { result = parse_task(bytes, length, &task); }
+        if (result == 0) {
+            report_step("request received");
+            result = parse_task(bytes, length, &task);
+            report_step(result == 0 ? "request decoded" : "request rejected");
+        } else {
+            report_step("request body failed");
+        }
         if (result == 0 && strcmp(task.program, INBOX_DOORBELL_PROGRAM) == 0) {
             result = serve_inbox_doorbell(channel, &task);
         } else if (result == 0 && active == 0) {

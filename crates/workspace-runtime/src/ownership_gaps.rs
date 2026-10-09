@@ -14,7 +14,7 @@ const GITLAB_CODEOWNERS: &str = ".gitlab/CODEOWNERS";
 const MAX_CODEOWNERS_BYTES: usize = 3 * 1024 * 1024;
 const MAX_CODEOWNERS_RULES: usize = 10_000;
 const MAX_GLOBSTAR_VARIANTS: usize = 16;
-const CACHE_KEY_VERSION: u8 = 1;
+const CACHE_KEY_VERSION: u8 = 2;
 const DIRECTORY_SEPARATOR: char = '/';
 const ROOT_GLOBSTAR: &str = "**/";
 const INNER_GLOBSTAR: &str = "/**/";
@@ -256,11 +256,7 @@ fn read_source(repository_path: &str) -> Result<SourceRead> {
     for path in CODEOWNERS_PATHS {
         match git_engine::read_working_file(repository_path, path) {
             Ok(WorkingFileRead::Editable { content, .. }) => {
-                let syntax = if path == GITLAB_CODEOWNERS
-                    || content.lines().any(|line| {
-                        let line = line.trim();
-                        section_header(line).is_some() || line.starts_with('!')
-                    }) {
+                let syntax = if path == GITLAB_CODEOWNERS {
                     CodeownersSyntax::GitLab
                 } else {
                     CodeownersSyntax::GitHub

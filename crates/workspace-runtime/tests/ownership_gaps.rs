@@ -1,8 +1,12 @@
+use sha2::{Digest, Sha256};
 use shared_types::repository_insights::OwnershipGaps;
 use workspace_runtime::file_hotspots::{FileHotspot, FileHotspots};
 use workspace_runtime::ownership_gaps::{Codeowners, CodeownersSyntax, from_hotspots};
 
 const SINCE: i64 = 1_700_000_000;
+const GITHUB_CODEOWNERS_PATH: &str = ".github/CODEOWNERS";
+const GITHUB_CODEOWNERS_CONTENT: &str = "* @team\n!secret.rs\nunowned.rs\n";
+const OLD_CACHE_KEY_VERSION: u8 = 1;
 
 fn hotspot(path: &str) -> FileHotspot {
     FileHotspot {
@@ -13,6 +17,15 @@ fn hotspot(path: &str) -> FileHotspot {
         last_touch: SINCE,
         hotspot: true,
     }
+}
+
+fn github_codeowners_repository() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    git2::Repository::init(directory.path()).expect("repository initialized");
+    std::fs::create_dir(directory.path().join(".github")).expect("GitHub directory");
+    std::fs::write(directory.path().join(GITHUB_CODEOWNERS_PATH), GITHUB_CODEOWNERS_CONTENT)
+        .expect("CODEOWNERS written");
+    directory
 }
 
 #[test]
@@ -57,6 +70,59 @@ fn github_rejects_escaped_comment_patterns() {
     let rules = Codeowners::parse("\\#secret @invalid\n", CodeownersSyntax::GitHub)
         .expect("GitHub rules parse");
     assert!(!rules.covers("#secret"));
+}
+
+#[test]
+fn github_codeowners_read_ignores_unsupported_exclusion_lines() {
+    let directory = github_codeowners_repository();
+    let database = store::open_in_memory().expect("cache opened");
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        FileHotspots::Available {
+            since: SINCE,
+            files: vec![hotspot("secret.rs"), hotspot("unowned.rs")],
+        },
+    )
+    .expect("gaps computed");
+    let OwnershipGaps::Available { codeowners_path, files, .. } = result else {
+        panic!("gaps unavailable");
+    };
+    assert_eq!(codeowners_path.as_deref(), Some(GITHUB_CODEOWNERS_PATH));
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "unowned.rs");
+}
+
+#[test]
+fn github_codeowners_read_ignores_previous_syntax_cache() {
+    let directory = github_codeowners_repository();
+    let repository = directory.path().to_str().expect("UTF-8 repository path");
+    let database = store::open_in_memory().expect("cache opened");
+    let files = vec![hotspot("secret.rs"), hotspot("unowned.rs")];
+    let mut digest = Sha256::new();
+    digest.update(repository.as_bytes());
+    digest.update(SINCE.to_be_bytes());
+    digest.update(GITHUB_CODEOWNERS_PATH.as_bytes());
+    digest.update(GITHUB_CODEOWNERS_CONTENT.as_bytes());
+    digest.update(serde_json::to_vec(&files).expect("hotspots encoded"));
+    let mut previous_key = vec![OLD_CACHE_KEY_VERSION];
+    previous_key.extend_from_slice(&digest.finalize());
+    let stale = OwnershipGaps::Available {
+        since: SINCE,
+        codeowners_path: Some(GITHUB_CODEOWNERS_PATH.to_owned()),
+        files: Vec::new(),
+        directories: Vec::new(),
+    };
+    store::put_ownership_gaps(&database, repository, &previous_key, &stale)
+        .expect("previous cache populated");
+    let result =
+        from_hotspots(&database, repository, FileHotspots::Available { since: SINCE, files })
+            .expect("gaps recomputed");
+    let OwnershipGaps::Available { files, .. } = result else {
+        panic!("gaps unavailable");
+    };
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "unowned.rs");
 }
 
 #[test]

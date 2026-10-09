@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 import argparse
+import copy
 import fcntl
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
 import uuid
@@ -19,11 +22,17 @@ PROBE_DEFAULT_SECONDS = 5
 POLL_SECONDS = 1
 STOP_SECONDS = 3
 OUTPUT_CHUNK_BYTES = 65536
+FILE_PERMISSION_MASK = 0o777
 RED = 'GATE RED'
+GREEN = 'GATE GREEN'
 STALLED = 'GATE STALLED'
 ROOT = Path(__file__).resolve().parents[2]
+GATE_SUMMARY = ROOT / 'tools/agent-queue/agentq_gate.py'
 GIT_HOOKS_PATH = Path('.claude/hooks/git')
 EXECUTABLE_GIT_MODE = '100755'
+GATE_MODULE = 'ci'
+MODULE_FLAGS = ('-m', '--mod')
+SOURCE_ARGUMENT = '--source=.'
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
                 if sys.platform == 'darwin' else 'sudo systemctl restart nix-daemon')
 
@@ -244,9 +253,17 @@ def stop(group):
     group.wait()
 
 
+def run_failure(args, message):
+    if getattr(args, 'live_log', False) and Path(args.log).exists():
+        with Path(args.log).open('a') as output:
+            output.write(message + '\n')
+    else:
+        verdict(args.log, RED, message)
+
+
 def run(args):
     if args.silence_seconds <= 0:
-        verdict(args.log, RED, 'Invalid silence bound; recover: set GATE_SILENCE_SECONDS to a positive number')
+        run_failure(args, 'Invalid silence bound; recover: set GATE_SILENCE_SECONDS to a positive number')
         return 1
     raw = Path(args.raw)
     with raw.open('wb') as output:
@@ -265,10 +282,10 @@ def run(args):
             previous[signum] = signal.signal(signum, forward)
         try:
             if received:
-                verdict(args.log, RED, f'Gate command interrupted by signal {received[0]}')
+                run_failure(args, f'Gate command interrupted by signal {received[0]}')
                 return 128 + received[0]
             process = subprocess.Popen(args.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       start_new_session=True)
+                                       start_new_session=True, cwd=getattr(args, 'cwd', None))
             if getattr(args, 'lock', None):
                 record_group(args.lock, args.token, process.pid)
             if received:
@@ -277,13 +294,21 @@ def run(args):
                 except ProcessLookupError:
                     pass
             def copy_output():
-                with process.stdout:
-                    while chunk := process.stdout.read1(OUTPUT_CHUNK_BYTES):
-                        output.write(chunk)
-                        output.flush()
-                        if args.stream:
-                            sys.stdout.buffer.write(chunk)
-                            sys.stdout.buffer.flush()
+                live = Path(args.log).open('ab') if getattr(args, 'live_log', False) else None
+                try:
+                    with process.stdout:
+                        while chunk := process.stdout.read1(OUTPUT_CHUNK_BYTES):
+                            output.write(chunk)
+                            output.flush()
+                            if live is not None:
+                                live.write(chunk)
+                                live.flush()
+                            if args.stream:
+                                sys.stdout.buffer.write(chunk)
+                                sys.stdout.buffer.flush()
+                finally:
+                    if live is not None:
+                        live.close()
 
             copier = threading.Thread(target=copy_output, daemon=True)
             copier.start()
@@ -305,19 +330,170 @@ def run(args):
             copier.join(timeout=STOP_SECONDS)
             if received:
                 stop(process)
-                verdict(args.log, RED, f'Gate command interrupted by signal {received[0]}')
+                run_failure(args, f'Gate command interrupted by signal {received[0]}')
                 return 128 + received[0]
             if process.returncode:
-                verdict(args.log, RED, f'Gate command exited {process.returncode}; inspect {raw}')
+                run_failure(args, f'Gate command exited {process.returncode}; inspect {raw}')
             return process.returncode
         except (OSError, ValueError) as error:
             if process is not None:
                 stop(process)
-            verdict(args.log, RED, f'Gate command could not start ({error})')
+            run_failure(args, f'Gate command could not start ({error})')
             return 1
         finally:
             for signum, handler in previous.items():
                 signal.signal(signum, handler)
+
+
+def git(*arguments):
+    result = subprocess.run(['git', *arguments], cwd=ROOT,
+                            capture_output=True, text=True, check=True)
+    return result.stdout.strip()
+
+
+def export_revision(revision, source):
+    archive = source.parent / 'source.tar'
+    with archive.open('wb') as output:
+        subprocess.run(['git', 'archive', '--format=tar', revision], cwd=ROOT,
+                       stdout=output, check=True)
+    with tarfile.open(archive) as contents:
+        members = contents.getmembers()
+        seen = set()
+        root = source.resolve()
+        for member in members:
+            path = PurePosixPath(member.name)
+            if (path.is_absolute() or not path.parts or '..' in path.parts
+                    or member.name in seen
+                    or not (member.isdir() or member.isfile() or member.issym())):
+                raise ValueError(f'Unsafe archive member: {member.name}')
+            seen.add(member.name)
+            if member.issym():
+                target = Path(member.linkname)
+                if (target.is_absolute() or
+                        not (root.joinpath(*path.parts).parent / target).resolve().is_relative_to(root)):
+                    raise ValueError(f'Unsafe archive link: {member.name}')
+        for member in members:
+            path = PurePosixPath(member.name)
+            destination = root.joinpath(*path.parts)
+            parent = destination.parent
+            while parent != root:
+                if parent.is_symlink():
+                    raise ValueError(f'Archive member traverses a link: {member.name}')
+                parent = parent.parent
+            if member.isdir():
+                if destination.is_symlink():
+                    raise ValueError(f'Archive directory is a link: {member.name}')
+                destination.mkdir(parents=True, exist_ok=True)
+            elif member.isfile():
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                data = contents.extractfile(member)
+                if data is None:
+                    raise tarfile.ExtractError(f'Archive file has no data: {member.name}')
+                with data, destination.open('xb') as output:
+                    shutil.copyfileobj(data, output)
+                destination.chmod(member.mode & FILE_PERMISSION_MASK)
+            else:
+                target = Path(member.linkname)
+                if not (destination.parent / target).resolve().is_relative_to(root):
+                    raise ValueError(f'Unsafe archive link: {member.name}')
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.symlink_to(member.linkname)
+
+
+def summarize_failure(log, raw, retain_raw=False):
+    try:
+        summary = subprocess.run([sys.executable, str(GATE_SUMMARY), 'summary', str(raw)],
+                                 capture_output=True, check=True).stdout
+        log.write_bytes(summary + b'---\n' + raw.read_bytes())
+        if not retain_raw:
+            raw.unlink()
+    except (OSError, subprocess.CalledProcessError) as error:
+        message = f'Cannot summarize gate failure ({error})'
+        if log.exists():
+            with log.open('a') as output:
+                output.write(message + '\n')
+        else:
+            verdict(log, RED, message)
+
+
+def command_with_source(command, source):
+    sources = [index for index, argument in enumerate(command)
+               if argument == '--source' or argument.startswith('--source=')]
+    if len(sources) != 1 or command[sources[0]] != SOURCE_ARGUMENT:
+        raise ValueError(f'verify requires exactly one {SOURCE_ARGUMENT} argument')
+    modules = [index for index, argument in enumerate(command)
+               if argument in MODULE_FLAGS or any(argument.startswith(flag + '=') for flag in MODULE_FLAGS)]
+    if (len(modules) != 1 or command[modules[0]] not in MODULE_FLAGS
+            or modules[0] + 1 >= len(command) or command[modules[0] + 1] != GATE_MODULE):
+        raise ValueError(f'verify requires exactly one module flag selecting {GATE_MODULE}')
+    result = command.copy()
+    result[sources[0]] = f'--source={source}'
+    result[modules[0] + 1] = str(source / GATE_MODULE)
+    return result
+
+
+def verify(args):
+    stamp = Path(args.stamp)
+    log = Path(args.log)
+    raw = Path(args.raw)
+    stamp.unlink(missing_ok=True)
+    verdict(log, RED, f'Gate verification has not completed; inspect {raw}')
+    try:
+        revision = git('rev-parse', '--verify', 'HEAD^{commit}')
+        tree = git('rev-parse', '--verify', revision + '^{tree}')
+        if git('status', '--porcelain', '--untracked-files=all'):
+            raise ValueError('verify refuses a dirty tree: commit or stash first')
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        verdict(log, RED, str(error))
+        print(f'verify: {error}', file=sys.stderr)
+        return 1
+
+    raw_cleared = False
+    try:
+        with tempfile.TemporaryDirectory(prefix='gitvane-gate-source-') as temporary:
+            source = Path(temporary) / 'source'
+            source.mkdir()
+            export_revision(revision, source)
+            gated = copy.copy(args)
+            gated.cwd = source
+            gated.command = command_with_source(args.command, source)
+            gated.live_log = True
+            raw.unlink(missing_ok=True)
+            raw_cleared = True
+            status = run(gated)
+    except KeyboardInterrupt:
+        if raw_cleared and raw.exists():
+            summarize_failure(log, raw, retain_raw=True)
+        else:
+            verdict(log, RED, 'Gate verification interrupted before command output was created')
+        raise
+    except (OSError, subprocess.CalledProcessError, tarfile.TarError, ValueError) as error:
+        verdict(log, RED, f'Cannot export gated revision ({error})')
+        print(f'verify: {error}', file=sys.stderr)
+        return 1
+    if status:
+        if log.exists() and log.read_bytes().startswith(STALLED.encode()):
+            return status
+        summarize_failure(log, raw)
+        print(RED)
+        return status
+
+    try:
+        if (git('rev-parse', '--verify', 'HEAD^{commit}') != revision
+                or git('rev-parse', '--verify', 'HEAD^{tree}') != tree
+                or git('status', '--porcelain', '--untracked-files=all')):
+            raise ValueError('HEAD or working tree changed during verification')
+        output = raw.read_bytes()
+        log.write_bytes(f'{GREEN}\nfailing tests: none\n'.encode() + output)
+        stamp.write_text(revision + '\n')
+        raw.unlink()
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        stamp.unlink(missing_ok=True)
+        verdict(log, RED, f'Verification evidence rejected ({error})')
+        print(f'verify: {error}', file=sys.stderr)
+        return 1
+    print(GREEN)
+    return 0
 
 
 def main():
@@ -334,22 +510,25 @@ def main():
             sub.add_argument('--pid', required=True, type=int)
         if action != 'stale':
             sub.add_argument('--token', required=True)
-    supervise = commands.add_parser('run')
-    supervise.add_argument('--log', required=True)
-    supervise.add_argument('--raw', required=True)
-    supervise.add_argument('--silence-seconds', required=True, type=float)
-    supervise.add_argument('--lock')
-    supervise.add_argument('--token')
-    supervise.add_argument('--stream', action='store_true')
-    supervise.add_argument('command', nargs=argparse.REMAINDER)
+    for action in ('run', 'verify'):
+        supervise = commands.add_parser(action)
+        supervise.add_argument('--log', required=True)
+        supervise.add_argument('--raw', required=True)
+        supervise.add_argument('--silence-seconds', required=True, type=float)
+        supervise.add_argument('--lock')
+        supervise.add_argument('--token')
+        supervise.add_argument('--stream', action='store_true')
+        if action == 'verify':
+            supervise.add_argument('--stamp', required=True)
+        supervise.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if args.action == 'run':
+    if args.action in ('run', 'verify'):
         if args.command[:1] == ['--']:
             args.command = args.command[1:]
         if not args.command:
-            parser.error('run requires a command')
+            parser.error(f'{args.action} requires a command')
     return {'preflight': preflight, 'owner': owner, 'stale': stale,
-            'release': release, 'run': run}[args.action](args)
+            'release': release, 'run': run, 'verify': verify}[args.action](args)
 
 
 if __name__ == '__main__':

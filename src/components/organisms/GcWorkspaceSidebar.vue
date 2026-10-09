@@ -89,6 +89,7 @@ const props = withDefaults(defineProps<{
   isStashActionPending?: (index: number) => boolean
   stashActionError?: IpcError | null
   isSaveStashPending?: boolean
+  stashSaveDialogOpen?: boolean
   now: number
 }>(), {
   collapsed: false, managingWorktrees: false, query: '',
@@ -97,7 +98,7 @@ const props = withDefaults(defineProps<{
   subtrees: () => [], subtreeComplete: true, subtreeState: 'idle', subtreeError: null,
   isSubtreePullPending: () => false, subtreeActionError: null, isAddSubtreePending: false,
   stashes: () => [], stashState: 'idle', stashError: null,
-  isStashActionPending: () => false, stashActionError: null, isSaveStashPending: false,
+  isStashActionPending: () => false, stashActionError: null, isSaveStashPending: false, stashSaveDialogOpen: false,
 })
 const { labels: menuLabels, unavailable: menuUnavailable } = CONTEXT_MENU_COPY
 
@@ -109,6 +110,7 @@ const emit = defineEmits<{
   pullSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
   addSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
   saveStash: [message: string, includeUntracked: boolean]
+  closeStashSave: []
   applyStash: [index: number, oid: string]
   popStash: [index: number, oid: string]
   dropStash: [index: number, oid: string]
@@ -571,7 +573,7 @@ function confirmStashDrop(entry: StashEntry): void {
   if (stashDrop.confirm(entry)) emit('dropStash', entry.index, entry.oid)
 }
 function closeStashSave(): void {
-  shell.closeStashSave()
+  emit('closeStashSave')
   stashSaveForm.value?.reset()
 }
 function submitStashSave(message: string, includeUntracked: boolean): void {
@@ -902,7 +904,7 @@ watch([repoPath, () => store.loadGeneration, () => store.branchCheckoutPending, 
       @update:selected-mainline-index="selectMainline($event)"
       @confirm="confirmRemoval()"
     />
-    <GcModal :open="shell.stashSaveDialogVisible" :title="STASH_COPY.stashChanges" role="dialog" @close="closeStashSave">
+    <GcModal :open="stashSaveDialogOpen" :title="STASH_COPY.stashChanges" role="dialog" @close="closeStashSave">
       <GcSaveStashForm ref="stashSaveForm" namespace="explorer-stashes.save-form" :pending="isSaveStashPending" @submit="submitStashSave" />
     </GcModal>
     <GcSubtreeDialogs ref="subtreeDialogs" :repo-path="repoPath" :subtrees="subtrees" :subtree-state="subtreeState"

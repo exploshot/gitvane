@@ -14,6 +14,7 @@ import { useShellStore } from '@/stores/shell'
 import { useSettingsStore } from '@/stores/settings'
 import { useStashStore } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 
 const commands = vi.hoisted(() => ({
   checkoutBranch: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
@@ -144,7 +145,6 @@ describe('GcGlobalSearch', () => {
     expect(result.text()).toContain(GLOBAL_SEARCH_COPY.unavailableRepository)
     await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
     await result.trigger('click')
-    expect(useShellStore().repositoryActionRequest).toBeNull()
     expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(true)
 
     useRepositoryStore().$patch({
@@ -181,7 +181,6 @@ describe('GcGlobalSearch', () => {
 
     await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
     expect(shell.activeView).toBe('repository')
-    expect(shell.repositoryActionRequest).toBeNull()
     expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
   })
 
@@ -202,7 +201,6 @@ describe('GcGlobalSearch', () => {
 
     await wrapper.get('[data-ui="global-search.result"]').trigger('click')
     expect(shell.activeView).toBe('repository')
-    expect(shell.repositoryActionRequest).toBeNull()
     expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
   })
 
@@ -210,22 +208,26 @@ describe('GcGlobalSearch', () => {
     const repository = useRepositoryStore()
     repository.$patch({ repoPath: '/repo', loadState: 'ready' })
     const shell = useShellStore()
+    let branchRequests = 0
+    let stashRequests = 0
+    const stop = subscribeRepositoryPalette((owner, kind) => {
+      if (owner !== shell) return
+      if (kind === 'branch') branchRequests += 1
+      if (kind === 'stash') stashRequests += 1
+    })
     const wrapper = mountSearch()
     await open(wrapper)
     await wrapper.get('[data-ui="global-search.input"]').setValue('>new branch')
     await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
-    expect(shell.repositoryActionRequest).toEqual({
-      kind: 'branch', repoPath: '/repo', tabId: repository.activeTabId, loadGeneration: repository.loadGeneration,
-    })
-    shell.consumeRepositoryAction('branch')
+    expect(branchRequests).toBe(1)
     shell.navigate({ view: 'settings', surface: 'pullRequests' })
     await open(wrapper)
     await wrapper.get('[data-ui="global-search.input"]').setValue('>stash')
     await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
-    expect(shell.stashSaveDialogVisible).toBe(true)
-    expect(shell.repositoryActionRequest).toBeNull()
+    expect(stashRequests).toBe(1)
     expect(shell.activeView).toBe('repository')
     expect(shell.repositorySurface).toBe('graph')
+    stop()
   })
 
   it('disables Stash with a typed reason during a save and never queues it', async () => {
@@ -233,6 +235,8 @@ describe('GcGlobalSearch', () => {
     const stash = useStashStore()
     stash.repoState('/repo').savePending = true
     const shell = useShellStore()
+    let stashRequests = 0
+    const stop = subscribeRepositoryPalette((owner, kind) => { if (owner === shell && kind === 'stash') stashRequests += 1 })
     const wrapper = mountSearch()
     await open(wrapper)
     await wrapper.get('[data-ui="global-search.input"]').setValue('>stash')
@@ -241,26 +245,30 @@ describe('GcGlobalSearch', () => {
     expect(result.text()).toContain(GLOBAL_SEARCH_COPY.stashSavePending)
     await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
     await result.trigger('click')
-    expect(shell.stashSaveDialog).toBeNull()
-    expect(shell.repositoryActionRequest).toBeNull()
+    expect(stashRequests).toBe(0)
     expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(true)
 
     stash.repoState('/repo').savePending = false
     await flushPromises()
     expect(result.attributes('aria-disabled')).toBeUndefined()
-    expect(shell.stashSaveDialog).toBeNull()
+    expect(stashRequests).toBe(0)
     await result.trigger('click')
-    expect(shell.stashSaveDialogVisible).toBe(true)
+    expect(stashRequests).toBe(1)
     expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+    stop()
   })
 
   it.each(['fetch', 'pull', 'push'] as const)('routes %s to the existing repository controls', async kind => {
     useRepositoryStore().$patch({ repoPath: '/repo', loadState: 'ready', branches: [main] })
+    const shell = useShellStore()
+    let requests = 0
+    const stop = subscribeRepositoryPalette((owner, action) => { if (owner === shell && action === kind) requests += 1 })
     const wrapper = mountSearch()
     await open(wrapper)
     await wrapper.get('[data-ui="global-search.input"]').setValue(`>${kind}`)
     await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
-    expect(useShellStore().repositoryActionRequest?.kind).toBe(kind)
+    expect(requests).toBe(1)
+    stop()
   })
 
   it('toggles density through settings only after settings load', async () => {

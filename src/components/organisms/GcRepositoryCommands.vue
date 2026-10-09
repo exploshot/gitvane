@@ -7,9 +7,11 @@ import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
+import { subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { REPOSITORY_HEADER_COPY as headerCopy } from '@/constants/repositoryHeader'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_GROUPS, REPOSITORY_COMMAND_KINDS, REPOSITORY_COMMAND_PANEL, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'
 import type { RepositoryCommandKind } from '@/constants/repositoryCommands'
 import type { PullPolicy } from '@/types/generated/bindings'
@@ -178,16 +180,31 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onCommandShortcut)
   removeListeners()
 })
-watch(() => [repository.repoPath, repository.activeTabId], () => {
+watch(() => [repository.repoPath, repository.activeTabId, repository.loadGeneration], () => {
   active.value = null
   branchName.value = ''; startPoint.value = ''; deleteTarget.value = ''; deleteConfirmed.value = false; remote.value = ''; pullPolicy.value = ''
+}, { flush: 'sync' })
+watch(() => repository.loadState !== 'ready'
+  || repository.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code)
+  || repository.refreshState === 'error' && repository.refreshError !== null
+    && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code), unavailable => {
+  if (unavailable) close(false)
+}, { flush: 'sync' })
+watch(() => shell.activeView, view => {
+  if (view !== 'repository') close(false)
+}, { flush: 'sync' })
+let stopPalette: (() => void) | null = null
+onMounted(() => {
+  stopPalette = subscribeRepositoryPalette((owner, kind) => {
+    if (owner !== shell || kind === 'stash' || shell.activeView !== 'repository'
+      || repository.repoPath === null || repository.loadState !== 'ready' || commandDisabled(kind)) return
+    void openFromMenu(kind)
+  })
 })
-watch(() => shell.repositoryActionRequest, request => {
-  if (request === null) return
-  const kind = request.kind
-  if (!shell.consumeRepositoryAction(kind) || commandDisabled(kind)) return
-  void openFromMenu(kind)
-}, { immediate: true, flush: 'post' })
+onBeforeUnmount(() => {
+  stopPalette?.()
+  stopPalette = null
+})
 </script>
 
 <template>

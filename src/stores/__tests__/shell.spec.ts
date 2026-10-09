@@ -2,6 +2,7 @@ import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 const { loadRecentRepositories, replaceRecentRepositories } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
@@ -30,7 +31,6 @@ const { useRepositoryStore } = await import('@/stores/repository')
 const { useShellStore } = await import('@/stores/shell')
 
 const TEST_TAB_ID = 'repository-test-tab'
-const OTHER_TAB_ID = 'other-test-tab'
 const TEST_REPOSITORY_PATH = '/repo'
 
 function requestStashFromRepository() {
@@ -61,64 +61,15 @@ afterEach(() => {
 })
 
 describe('useShellStore', () => {
-  it('keeps an open stash dialog on redundant navigation', () => {
+  it('emits one immediate Stash request and does not retain it across navigation', () => {
     const shell = requestStashFromRepository()
-    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
-    expect(shell.stashSaveDialogVisible).toBe(true)
-    expect(shell.repositoryActionRequest).toBeNull()
-  })
-
-  it('closes a stash dialog when history returns Home', () => {
-    const shell = requestStashFromRepository()
-    shell.goBack()
-    expect(shell.activeView).toBe('home')
-    expect(shell.repositoryActionRequest).toBeNull()
-    expect(shell.stashSaveDialog).toBeNull()
-  })
-
-  it('closes a stash dialog when history advances to Home', () => {
-    const shell = requestStashFromRepository()
-    shell.navigate({ view: 'home', surface: shell.repositorySurface })
-    shell.goBack()
+    let requests = 0
+    const stop = subscribeRepositoryPalette((owner, kind) => { if (owner === shell && kind === 'stash') requests += 1 })
     expect(shell.openStashSave()).toBe(true)
-    shell.goForward()
-    expect(shell.activeView).toBe('home')
-    expect(shell.repositoryActionRequest).toBeNull()
-    expect(shell.stashSaveDialog).toBeNull()
-  })
-
-  it('closes a stash dialog when switching tabs', () => {
-    const shell = requestStashFromRepository()
-    shell.registerTab(OTHER_TAB_ID)
-    expect(shell.activateTab(OTHER_TAB_ID)).toBe(true)
-    expect(shell.repositoryActionRequest).toBeNull()
-    expect(shell.stashSaveDialog).toBeNull()
-  })
-
-  it('closes a stash dialog when closing its tab', () => {
-    const shell = requestStashFromRepository()
-    shell.discardTab(TEST_TAB_ID)
-    expect(shell.repositoryActionRequest).toBeNull()
-    expect(shell.stashSaveDialog).toBeNull()
-  })
-
-  it('closes a stash dialog when the repository surface changes', () => {
-    const shell = requestStashFromRepository()
-    expect(shell.setRepositorySurface(TEST_TAB_ID, 'conflicts')).toBe(true)
-    expect(shell.repositoryActionRequest).toBeNull()
-    expect(shell.stashSaveDialog).toBeNull()
-  })
-
-  it('hides the stash dialog when its repository grant becomes unavailable', () => {
-    const shell = requestStashFromRepository()
-    const repository = useRepositoryStore()
-    repository.$patch({ refreshState: 'error', refreshError: { code: 'repository_not_in_session', message: 'Session lost' } })
-    expect(shell.stashSaveDialogVisible).toBe(false)
-    repository.$patch({ refreshState: 'idle', refreshError: null })
-    repository.$patch({ loadState: 'error', error: { code: 'repository_path_unavailable', message: 'Path missing' } })
-    expect(shell.stashSaveDialogVisible).toBe(false)
-    repository.$patch({ loadState: 'ready', error: null, loadGeneration: repository.loadGeneration + 1 })
-    expect(shell.stashSaveDialogVisible).toBe(false)
+    expect(requests).toBe(1)
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    expect(requests).toBe(1)
+    stop()
   })
 
   it('opens the exact agent run and keeps repository return navigation', () => {

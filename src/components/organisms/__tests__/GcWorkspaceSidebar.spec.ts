@@ -198,12 +198,12 @@ function mountScrollingSidebar() {
 }
 
 describe('GcWorkspaceSidebar Explorer', () => {
-  it('opens the existing stash form immediately for an available palette command', async () => {
+  it('renders the stash form from the repository view open flag', async () => {
     const { pinia, wrapper } = mountSidebar(true)
     const shell = useShellStore(pinia)
     expect(shell.openStashSave()).toBe(true)
-    expect(shell.stashSaveDialogVisible).toBe(true)
-    expect(shell.repositoryActionRequest).toBeNull()
+    expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
+    await wrapper.setProps({ stashSaveDialogOpen: true })
     await flushPromises()
     expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(true)
   })
@@ -212,11 +212,14 @@ describe('GcWorkspaceSidebar Explorer', () => {
     const { pinia, wrapper } = mountSidebar(true)
     const shell = useShellStore(pinia)
     expect(shell.openStashSave()).toBe(true)
+    await wrapper.setProps({ stashSaveDialogOpen: true })
     await flushPromises()
     await wrapper.get(ui('explorer-stashes.save-form')).trigger('submit')
     await flushPromises()
     expect(wrapper.emitted('saveStash')?.length).toBeGreaterThan(0)
     expect(wrapper.emitted('saveStash')).toHaveLength(1)
+    expect(wrapper.emitted('closeStashSave')).toHaveLength(1)
+    await wrapper.setProps({ stashSaveDialogOpen: false })
     expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
 
     useStashStore(pinia).repoState(REPO_PATH).savePending = true
@@ -225,44 +228,11 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(shell.openStashSave()).toBe(false)
     await flushPromises()
     expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
-    expect(shell.repositoryActionRequest).toBeNull()
-    expect(shell.stashSaveDialog).toBeNull()
 
     useStashStore(pinia).repoState(REPO_PATH).savePending = false
     await wrapper.setProps({ isSaveStashPending: false })
     await flushPromises()
     expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
-    expect(shell.stashSaveDialog).toBeNull()
-  })
-
-  it('does not reopen a stash dialog after Home navigation and save completion', async () => {
-    const { pinia, wrapper } = mountSidebar(true)
-    const shell = useShellStore(pinia)
-    expect(shell.openStashSave()).toBe(true)
-    await flushPromises()
-    await wrapper.get(ui('explorer-stashes.save-form')).trigger('submit')
-    await flushPromises()
-    expect(wrapper.emitted('saveStash')?.length).toBeGreaterThan(0)
-    expect(wrapper.emitted('saveStash')).toHaveLength(1)
-
-    useStashStore(pinia).repoState(REPO_PATH).savePending = true
-    await wrapper.setProps({ isSaveStashPending: true })
-    expect(shell.openStashSave()).toBe(false)
-    await flushPromises()
-    expect(shell.stashSaveDialog).toBeNull()
-
-    shell.navigate({ view: 'home', surface: shell.repositorySurface })
-    wrapper.unmount()
-    expect(shell.repositoryActionRequest).toBeNull()
-
-    useStashStore(pinia).repoState(REPO_PATH).savePending = false
-    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
-    const reopened = mount(GcWorkspaceSidebar, {
-      props: { now: NOW, isSaveStashPending: false },
-      global: { plugins: [pinia], stubs: { teleport: true } },
-    })
-    await flushPromises()
-    expect(reopened.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
   })
 
   it('reloads worktrees when the same repository gets a new grant', async () => {

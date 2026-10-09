@@ -1078,13 +1078,111 @@ describe('GcRepositoryView', () => {
     stash.repoState('/repo').savePending = false
     await flushPromises()
     expect(wrapper.find('[data-ui="repo.settings"]').exists()).toBe(true)
-    expect(shell.stashSaveDialog).toBeNull()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
 
     expect(shell.openStashSave()).toBe(true)
     await flushPromises()
     expect(wrapper.find('[data-ui="repo.settings"]').exists()).toBe(false)
     expect(wrapper.get('.repo-body').attributes('style') ?? '').not.toContain('display: none')
-    expect(shell.stashSaveDialogVisible).toBe(true)
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
+  })
+
+  it('keeps Stash closed after repository access is lost and restored with the same identity', async () => {
+    const { store, wrapper, pinia } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const shell = useShellStore(pinia)
+    expect(shell.openStashSave()).toBe(true)
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
+    const tabId = store.activeTabId
+    const generation = store.loadGeneration
+
+    store.$patch({ refreshState: 'error', refreshError: { code: 'repository_not_in_session', message: 'Session lost' } })
+    await nextTick()
+    expect(wrapper.find('[data-ui="repo.unavailable"]').exists()).toBe(true)
+    store.$patch({ refreshState: 'idle', refreshError: null })
+    await nextTick()
+    expect(store.activeTabId).toBe(tabId)
+    expect(store.loadGeneration).toBe(generation)
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+    expect(document.querySelector('[data-ui="explorer-stashes.save-form"]')).toBeNull()
+
+    expect(shell.openStashSave()).toBe(true)
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
+
+    store.$patch({ loadState: 'error', error: { code: 'repository_path_unavailable', message: 'Path missing' } })
+    await nextTick()
+    expect(wrapper.find('[data-ui="repo.unavailable"]').exists()).toBe(true)
+    store.$patch({ loadState: 'ready', error: null })
+    await nextTick()
+    expect(store.loadGeneration).toBe(generation)
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+  })
+
+  it('drops Stash on a generation change and after the repository view unmounts', async () => {
+    const { store, wrapper, pinia } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const shell = useShellStore(pinia)
+    expect(shell.openStashSave()).toBe(true)
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
+
+    store.loadGeneration += 1
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+
+    wrapper.unmount()
+    expect(shell.openStashSave()).toBe(true)
+    const remounted = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: { GcCommitGraphList: true } } })
+    await nextTick()
+    expect(remounted.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+  })
+
+  it('closes Stash when leaving the repository or its graph surface', async () => {
+    const { store, wrapper, pinia } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const shell = useShellStore(pinia)
+    expect(shell.openStashSave()).toBe(true)
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
+
+    shell.navigate({ view: 'home', surface: 'graph' })
+    shell.navigate({ view: 'repository', surface: 'graph' })
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+
+    expect(shell.openStashSave()).toBe(true)
+    shell.navigate({ view: 'repository', surface: 'conflicts' })
+    await nextTick()
+    expect(wrapper.findComponent(GcWorkspaceSidebar).exists()).toBe(false)
+    shell.navigate({ view: 'repository', surface: 'graph' })
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+  })
+
+  it('closes Stash across tabs even when both tabs use the same repository path', async () => {
+    const { store, wrapper, pinia } = mountView()
+    const shell = useShellStore(pinia)
+    store.registerTab('first')
+    shell.registerTab('first')
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    expect(shell.openStashSave()).toBe(true)
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
+
+    store.registerTab('second')
+    shell.registerTab('second')
+    expect(store.activateTab('second')).toBe(true)
+    expect(shell.activateTab('second')).toBe(true)
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+
+    expect(store.activateTab('first')).toBe(true)
+    expect(shell.activateTab('first')).toBe(true)
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
   })
 
   it('wraps the toolbar and the explorer/graph/inspector panes in islands on the graph surface', () => {

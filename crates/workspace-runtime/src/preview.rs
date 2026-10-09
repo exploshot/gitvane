@@ -93,13 +93,8 @@ pub fn active_preview_session_count(store: &SqlStore) -> Result<usize> {
         .list_preview_sessions_for_recovery()?
         .into_iter()
         .filter(|record| {
-            matches!(
-                record.session.phase,
-                PreviewPhase::Starting
-                    | PreviewPhase::Running
-                    | PreviewPhase::Ready
-                    | PreviewPhase::Stopping
-            ) || record.session.guest_running == Some(true)
+            !matches!(record.session.phase, PreviewPhase::Failed | PreviewPhase::Stopped)
+                || record.session.guest_running == Some(true)
         })
         .count())
 }
@@ -1097,6 +1092,22 @@ impl PreviewService {
     }
 
     pub async fn start(&self, request: StartPreviewRequest) -> Result<PreviewStartOutcome> {
+        self.start_inner(request, None).await
+    }
+
+    pub async fn start_with_capacity(
+        &self,
+        request: StartPreviewRequest,
+        capacity: usize,
+    ) -> Result<PreviewStartOutcome> {
+        self.start_inner(request, Some(capacity)).await
+    }
+
+    async fn start_inner(
+        &self,
+        request: StartPreviewRequest,
+        capacity: Option<usize>,
+    ) -> Result<PreviewStartOutcome> {
         if request.validate().is_err() {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
         }
@@ -1159,13 +1170,27 @@ impl PreviewService {
             if live.contains_key(&request.identity) {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
             }
-            let session = match self.store.begin_preview_session_for_pull_request_with_owner(
-                request.identity.clone(),
-                Some(owner_process_identity.clone()),
-            ) {
-                Ok(Some(session)) => session,
-                Ok(None) => {
-                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Revision));
+            let admitted = match capacity {
+                Some(capacity) => self.store.begin_preview_session_with_capacity(
+                    request.identity.clone(),
+                    owner_process_identity.clone(),
+                    capacity,
+                ),
+                None => self
+                    .store
+                    .begin_preview_session_for_pull_request_with_owner(
+                        request.identity.clone(),
+                        Some(owner_process_identity.clone()),
+                    )
+                    .map(|session| match session {
+                        Some(session) => PreviewStartOutcome::Session(session),
+                        None => PreviewStartOutcome::Unavailable(PreviewUnavailable::Revision),
+                    }),
+            };
+            let session = match admitted {
+                Ok(PreviewStartOutcome::Session(session)) => session,
+                Ok(PreviewStartOutcome::Unavailable(reason)) => {
+                    return Ok(PreviewStartOutcome::Unavailable(reason));
                 }
                 Err(Error::Validation { .. }) => {
                     return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));

@@ -25,7 +25,9 @@ const STOP_REQUEST_DEADLINE: Duration = Duration::from_secs(3);
 const STOP_REQUEST_POLL: Duration = Duration::from_millis(20);
 const STOP_RETRY_SETTLE_DELAY: Duration = Duration::from_millis(200);
 const EXPECTED_TWO_VM_MEMORY_BUDGET_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-const COMPARISON_GUARD_GENERATION: u64 = 1;
+const SINGLE_VM_CAPACITY: usize = 1;
+const DUAL_VM_CAPACITY: usize = 2;
+const PREVIEW_ROUTE_OK: u16 = 200;
 
 fn identity(repository: &Path, revision: &str) -> PreviewIdentity {
     let common = git_engine::repository_identity(repository.to_str().expect("repository path"))
@@ -843,6 +845,31 @@ fn record_foreign_running_session(
     share
 }
 
+fn authorize_comparison_pair(sql: &store::SqlStore, identities: &[PreviewIdentity]) {
+    let configuration = proposal();
+    assert!(identities.len() >= DUAL_VM_CAPACITY);
+    for identity in identities {
+        sql.put_preview_layers(
+            identity.clone(),
+            vec![PreviewProposalLayer {
+                scope: ConfigurationScope::Repository,
+                proposal: configuration.clone(),
+            }],
+            configuration.clone(),
+        )
+        .expect("configuration");
+        sql.set_preview_authorization(
+            identity.clone(),
+            PreviewLocalAuthorization {
+                proposal_sha256: configuration.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorization");
+    }
+}
+
 #[test]
 fn preview_identity_resolves_linked_pull_request() {
     let fixture = common::repository();
@@ -966,6 +993,8 @@ fn preview_compare_preserves_foreign_session_when_capacity_is_full() {
             ComparisonSide::Before,
             comparison_capacity_for_memory(None),
             Some(data.path()),
+            None,
+            gitvane_cli::commands::preview::preview_signals,
             |output| {
                 outputs.push(output);
                 Ok(())
@@ -1030,6 +1059,8 @@ fn preview_compare_rejects_launch_when_another_pull_request_uses_the_only_vm_slo
             ComparisonSide::Before,
             comparison_capacity_for_memory(None),
             Some(data.path()),
+            None,
+            gitvane_cli::commands::preview::preview_signals,
             |output| {
                 outputs.push(output);
                 Ok(())
@@ -1051,6 +1082,51 @@ fn preview_compare_rejects_launch_when_another_pull_request_uses_the_only_vm_slo
     assert!(!record.stop_requested);
     assert_eq!(record.session.phase, PreviewPhase::Running);
     assert!(share.exists());
+}
+
+#[test]
+fn preview_compare_rejects_launch_while_foreign_session_is_preparing() {
+    use gitvane_cli::commands::preview::{ComparisonSide, run_foreground_compare_with_capacity};
+
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (pull_id, before, after) = linked_comparison_pair(data.path(), &fixture);
+    let sql = store::open_app_sql_store(data.path()).expect("store");
+    authorize_comparison_pair(&sql, &[before, after.clone()]);
+    let mut foreign_identity = after;
+    foreign_identity.pull_request_id = "foreign-request".to_owned();
+    let foreign = sql.begin_preview_session(foreign_identity.clone()).expect("foreign session");
+    let global = gitvane_cli::GlobalArgs { repo: Some(fixture.path.clone()), ..Default::default() };
+    let mut outputs = Vec::new();
+    let code = tokio::runtime::Runtime::new()
+        .expect("runtime")
+        .block_on(run_foreground_compare_with_capacity(
+            &global,
+            pull_id.as_str(),
+            ComparisonSide::Before,
+            SINGLE_VM_CAPACITY,
+            Some(data.path()),
+            None,
+            gitvane_cli::commands::preview::preview_signals,
+            |output| {
+                outputs.push(output);
+                Ok(())
+            },
+        ))
+        .expect("comparison");
+    assert_ne!(code, 0);
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(
+        outputs[0].result["value"]["before"]["session"],
+        json!({"kind":"unavailable","value":"capacity"})
+    );
+    let record = sql
+        .get_durable_preview_session(foreign_identity)
+        .expect("foreign record")
+        .expect("session");
+    assert_eq!(record.session.generation, foreign.generation);
+    assert_eq!(record.session.phase, PreviewPhase::Preparing);
+    assert!(!record.stop_requested);
 }
 
 #[test]
@@ -1085,54 +1161,153 @@ fn preview_compare_teardown_attempts_every_owned_session_and_combines_errors() {
     assert!(detail.contains(OTHER_VM_SESSION_ID));
 }
 
-fn assert_comparison_guard_stops_after_failure(
-    sessions: usize,
-    failure: impl FnOnce() -> Result<(), Error>,
-) {
-    use gitvane_cli::commands::preview::ComparisonSessionGuard;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+struct CompareGuest {
+    stops: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl workspace_runtime::preview::PreviewGuest for CompareGuest {
+    fn stop(&self) -> workspace_runtime::preview::PreviewGuestStop {
+        self.stops.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        workspace_runtime::preview::PreviewGuestStop::Stopped
+    }
+
+    fn wait(&self) -> shared_errors::Result<Option<()>> {
+        Ok(None)
+    }
+
+    fn logs(&self) -> shared_errors::Result<Vec<Vec<u8>>> {
+        Ok(Vec::new())
+    }
+
+    fn endpoint(&self) -> Option<String> {
+        Some(ENDPOINT.to_owned())
+    }
+
+    fn bootstrap_url(&self) -> shared_errors::Result<Option<String>> {
+        Ok(None)
+    }
+
+    fn probe_route(&self, _route: &str) -> shared_errors::Result<u16> {
+        Ok(PREVIEW_ROUTE_OK)
+    }
+}
+
+struct CompareLauncher {
+    launches: std::sync::atomic::AtomicUsize,
+    stops: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    refuse_second: bool,
+}
+
+impl CompareLauncher {
+    fn new(refuse_second: bool) -> Self {
+        Self {
+            launches: std::sync::atomic::AtomicUsize::new(0),
+            stops: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            refuse_second,
+        }
+    }
+}
+
+impl workspace_runtime::preview::PreviewGuestLauncher for CompareLauncher {
+    fn launch(
+        &self,
+        request: workspace_runtime::preview::PreviewLaunchRequest<'_>,
+        record: &dyn Fn(agents::microvm::preview::PreviewVmOwnership) -> shared_errors::Result<()>,
+    ) -> shared_errors::Result<std::sync::Arc<dyn workspace_runtime::preview::PreviewGuest>> {
+        use std::sync::atomic::Ordering;
+
+        let launch_number = self.launches.fetch_add(1, Ordering::SeqCst);
+        if self.refuse_second && launch_number == SINGLE_VM_CAPACITY {
+            return Err(Error::Validation { reason: "launch refused".to_owned() });
+        }
+        let session_id = if launch_number == 0 { VM_SESSION_ID } else { OTHER_VM_SESSION_ID };
+        let root = request.snapshot_path.parent().expect("snapshot root");
+        record(agents::microvm::preview::PreviewVmOwnership {
+            session_id: shared_errors::MicroVmSessionId::try_from(session_id.to_owned())
+                .expect("session id"),
+            share_path: root.join(format!("gitvane-preview-{session_id}")),
+            scratch_path: root.join(session_id).join("scratch.raw"),
+            liveness: shared_types::preview::GuestLiveness::Unknown,
+            launched: false,
+        })?;
+        Ok(std::sync::Arc::new(CompareGuest { stops: std::sync::Arc::clone(&self.stops) }))
+    }
+
+    fn recover(
+        &self,
+        _ownership: &agents::microvm::preview::PreviewVmOwnership,
+    ) -> shared_errors::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn preview_compare_output_failure_stops_the_launched_session() {
+    use gitvane_cli::commands::preview::{
+        ComparisonSide, preview_signals, run_foreground_compare_with_capacity,
+    };
+    use std::sync::atomic::Ordering;
 
     let fixture = common::repository();
-    let attempted = Rc::new(RefCell::new(Vec::new()));
-    let stop_attempted = Rc::clone(&attempted);
-    let result = (|| {
-        let mut guard = ComparisonSessionGuard::new(move |identity, generation| {
-            stop_attempted.borrow_mut().push((identity, generation));
-            Err(Error::Ipc { detail: "stop failed".to_owned() })
-        });
-        for generation in COMPARISON_GUARD_GENERATION..COMPARISON_GUARD_GENERATION + sessions as u64
-        {
-            guard.track(identity(&fixture.path, &fixture.head.to_string()), generation);
-        }
-        failure()?;
-        Ok(())
-    })();
+    let data = tempfile::tempdir().expect("data");
+    let (pull_id, before, after) = linked_comparison_pair(data.path(), &fixture);
+    let sql = store::open_app_sql_store(data.path()).expect("store");
+    authorize_comparison_pair(&sql, &[before.clone(), after]);
+    let launcher = std::sync::Arc::new(CompareLauncher::new(false));
+    let global = gitvane_cli::GlobalArgs { repo: Some(fixture.path.clone()), ..Default::default() };
+    let result = tokio::runtime::Runtime::new().expect("runtime").block_on(
+        run_foreground_compare_with_capacity(
+            &global,
+            pull_id.as_str(),
+            ComparisonSide::Before,
+            SINGLE_VM_CAPACITY,
+            Some(data.path()),
+            Some(launcher.clone()),
+            preview_signals,
+            |_| Err(Error::Ipc { detail: "output failed".to_owned() }.into()),
+        ),
+    );
     assert!(result.is_err());
-    let attempted = attempted.borrow();
-    assert!(!attempted.is_empty());
-    assert_eq!(attempted.len(), sessions);
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), SINGLE_VM_CAPACITY);
+    assert_eq!(launcher.stops.load(Ordering::SeqCst), SINGLE_VM_CAPACITY);
+    let session = sql.get_preview_session(before).expect("session").expect("owned session");
+    assert_eq!(session.phase, PreviewPhase::Stopped);
 }
 
 #[test]
-fn preview_compare_guard_stops_both_sessions_when_output_fails() {
-    assert_comparison_guard_stops_after_failure(2, || {
-        Err(Error::Ipc { detail: "output failed".to_owned() })
-    });
-}
+fn preview_compare_signal_failure_after_second_launch_refusal_stops_first_session() {
+    use gitvane_cli::commands::preview::{ComparisonSide, run_foreground_compare_with_capacity};
+    use std::sync::atomic::Ordering;
 
-#[test]
-fn preview_compare_guard_stops_session_when_signal_setup_fails() {
-    assert_comparison_guard_stops_after_failure(1, || {
-        Err(Error::Ipc { detail: "signal setup failed".to_owned() })
-    });
-}
-
-#[test]
-fn preview_compare_guard_stops_first_session_when_second_launch_fails() {
-    assert_comparison_guard_stops_after_failure(1, || {
-        Err(Error::Ipc { detail: "second launch failed".to_owned() })
-    });
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (pull_id, before, after) = linked_comparison_pair(data.path(), &fixture);
+    let sql = store::open_app_sql_store(data.path()).expect("store");
+    authorize_comparison_pair(&sql, &[before.clone(), after]);
+    let launcher = std::sync::Arc::new(CompareLauncher::new(true));
+    let global = gitvane_cli::GlobalArgs { repo: Some(fixture.path.clone()), ..Default::default() };
+    let mut outputs = Vec::new();
+    let result = tokio::runtime::Runtime::new().expect("runtime").block_on(
+        run_foreground_compare_with_capacity(
+            &global,
+            pull_id.as_str(),
+            ComparisonSide::Before,
+            DUAL_VM_CAPACITY,
+            Some(data.path()),
+            Some(launcher.clone()),
+            || Err(Error::Ipc { detail: "signal setup failed".to_owned() }),
+            |output| {
+                outputs.push(output);
+                Ok(())
+            },
+        ),
+    );
+    assert!(result.is_err());
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), DUAL_VM_CAPACITY);
+    assert_eq!(launcher.stops.load(Ordering::SeqCst), SINGLE_VM_CAPACITY);
+    let session = sql.get_preview_session(before).expect("session").expect("owned session");
+    assert_eq!(session.phase, PreviewPhase::Stopped);
 }
 
 #[test]

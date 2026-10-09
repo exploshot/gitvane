@@ -16,7 +16,10 @@ use shared_types::preview::{
     PreviewUnavailable, StartPreviewRequest, validate_preview_route,
 };
 use shared_types::repository_configuration::ResolutionContext;
-use workspace_runtime::preview::{PreviewService, active_preview_session_count, cleanup_pending};
+use workspace_runtime::preview::{
+    PreviewGuestLauncher, PreviewService, SystemPreviewClock, active_preview_session_count,
+    cleanup_pending,
+};
 
 use crate::GlobalArgs;
 use crate::reply::{Failure, Output};
@@ -939,6 +942,7 @@ pub async fn run_compare(
         false,
         comparison_session_capacity(),
         None,
+        None,
     )
     .await?;
     Ok(output)
@@ -956,6 +960,8 @@ pub async fn run_foreground_compare(
         side,
         comparison_session_capacity(),
         None,
+        None,
+        preview_signals,
         emit,
     )
     .await
@@ -967,19 +973,22 @@ pub async fn run_foreground_compare_with_capacity(
     side: ComparisonSide,
     capacity: usize,
     data_directory: Option<&Path>,
+    launcher: Option<Arc<dyn PreviewGuestLauncher>>,
+    setup_signals: impl FnOnce() -> Result<
+        (tokio::signal::unix::Signal, tokio::signal::unix::Signal),
+        Error,
+    >,
     mut emit: impl FnMut(Output) -> Result<(), Failure>,
 ) -> Result<u8, Failure> {
     let (output, live) =
-        prepare_comparison(global, pull_request_id, side, true, capacity, data_directory).await?;
+        prepare_comparison(global, pull_request_id, side, true, capacity, data_directory, launcher)
+            .await?;
     let code = output.exit_code();
     emit(output)?;
     let Some(mut live) = live else {
         return Ok(code);
     };
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
-        .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
+    let (mut interrupt, mut terminate) = setup_signals()?;
     let mut interval = tokio::time::interval(PREVIEW_STREAM_INTERVAL);
     loop {
         let stop_requested = tokio::select! {
@@ -1038,6 +1047,15 @@ pub async fn run_foreground_compare_with_capacity(
     }
 }
 
+pub fn preview_signals() -> Result<(tokio::signal::unix::Signal, tokio::signal::unix::Signal), Error>
+{
+    let interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+        .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
+    let terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(|_| Error::Ipc { detail: SIGNAL_UNAVAILABLE.to_owned() })?;
+    Ok((interrupt, terminate))
+}
+
 pub fn comparison_is_stale(
     current: &PreviewComparisonIdentityOutcome,
     comparison: &PreviewComparison,
@@ -1057,6 +1075,7 @@ async fn prepare_comparison(
     launch: bool,
     capacity: usize,
     data_directory: Option<&Path>,
+    launcher: Option<Arc<dyn PreviewGuestLauncher>>,
 ) -> Result<(Output, Option<LiveComparison>), Failure> {
     let Some((repository_path, common)) = repository_location(global) else {
         return Ok((unavailable_for(COMPARE, PreviewUnavailable::Repository)?, None));
@@ -1109,11 +1128,18 @@ async fn prepare_comparison(
     let available_slots = capacity.saturating_sub(active_count);
     let mut live = if launch && available_slots > 0 {
         let resource_dir = resource_dir();
-        let service = Arc::new(PreviewService::from_resources(
-            Arc::clone(&store),
-            &directory,
-            resource_dir.as_deref(),
-        ));
+        let service = Arc::new(match launcher {
+            Some(launcher) => PreviewService::with_launcher_and_clock(
+                Arc::clone(&store),
+                launcher,
+                Arc::new(SystemPreviewClock),
+            ),
+            None => PreviewService::from_resources(
+                Arc::clone(&store),
+                &directory,
+                resource_dir.as_deref(),
+            ),
+        });
         let guard_service = Arc::clone(&service);
         Some(LiveComparison {
             service,
@@ -1153,10 +1179,13 @@ async fn prepare_comparison(
         };
         let started = live
             .service
-            .start(StartPreviewRequest {
-                repository_path: repository_path.clone(),
-                identity: identity.clone(),
-            })
+            .start_with_capacity(
+                StartPreviewRequest {
+                    repository_path: repository_path.clone(),
+                    identity: identity.clone(),
+                },
+                capacity,
+            )
             .await?;
         if let PreviewStartOutcome::Session(session) = &started {
             live.guard.track(session.identity.clone(), session.generation);

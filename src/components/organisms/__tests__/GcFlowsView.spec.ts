@@ -158,6 +158,38 @@ describe('GcFlowsView', () => {
     expect(wrapper.text()).toContain('The selected run history is unavailable.')
   })
 
+  it('shows another flow executions after leaving an unavailable linked run', async () => {
+    const other = fixture()
+    other.summary = { ...other.summary, id: 'other', name: 'Other flow' }
+    other.draft = { ...other.draft, id: 'other', name: 'Other flow' }
+    const otherExecution = {
+      ...executionFixture(), id: 'execution-2', flowId: 'other', definition: other.draft,
+      nodes: executionFixture().nodes.map(node => ({ ...node, agentRunIds: [] })),
+    }
+    mocks.listFlows.mockResolvedValue([fixture().summary, other.summary])
+    mocks.getFlow.mockImplementation(async (id: string) => id === 'other' ? other : fixture())
+    mocks.listFlowExecutions.mockImplementation(async (id: string) =>
+      id === 'other' ? [otherExecution] : [executionFixture()])
+    mocks.getFlowExecutionForRun.mockResolvedValue(executionFixture())
+    const wrapper = mount(GcFlowsView, { props: {
+      runId: 'run-1', runDetail: null, runHistoryPhase: 'ready', showRun: true,
+    } })
+    await flushPromises()
+    await wrapper.setProps({ runHistoryPhase: 'unavailable' })
+    expect(wrapper.text()).toContain('The selected run history is unavailable.')
+    await wrapper.get('.flows-breadcrumb button').trigger('click')
+    await wrapper.get('[data-flow="other"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    expect(mocks.listFlowExecutions).toHaveBeenCalledWith('other')
+    expect(wrapper.get('[data-ui="flow.executions"]').findAll('[data-execution]')).toHaveLength(1)
+    expect(wrapper.find('[data-execution="execution-2"]').exists()).toBe(true)
+    expect(wrapper.find('[data-execution="execution-1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="flow.selected-run"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('The selected run history is unavailable.')
+  })
+
   it('keeps a linked execution separate from unavailable history and drops it after a failed refresh', async () => {
     mocks.getFlowExecutionForRun.mockResolvedValue(executionFixture())
     mocks.listFlowExecutions.mockRejectedValue(new Error('repository unavailable'))

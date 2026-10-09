@@ -70,6 +70,7 @@ const simulation = ref<FlowSimulation | null>(null)
 const executionList = ref<ExecutionListState>({ phase: 'loading' })
 const openedExecution = ref<FlowExecution | null>(null)
 const selectedExecutionId = ref<string | null>(null)
+const linkedRunFlow = ref<{ runId: AgentRunId; flowId: string } | null>(null)
 const packageTitle = ref('')
 const packageBrief = ref('')
 const packagePlan = ref('')
@@ -83,7 +84,16 @@ const dirty = ref(false)
 const recordedRun = computed(() => props.showRun && props.runHistoryPhase === 'ready'
   && props.runId !== null && props.runId !== undefined && props.runDetail !== null
   && props.runDetail !== undefined && props.runDetail.run.runId === props.runId ? props.runDetail : null)
-const runUnavailable = computed(() => props.showRun && props.runId !== null && props.runId !== undefined
+const runInCurrentFlow = computed(() => {
+  const runId = props.runId
+  if (!props.showRun || !runId) return false
+  const flowId = record.value?.summary.id
+  if (flowId === undefined) return true
+  if (linkedRunFlow.value?.runId === runId) return linkedRunFlow.value.flowId === flowId
+  return executionList.value.phase === 'available' && executionList.value.executions.some(execution =>
+    execution.flowId === flowId && execution.nodes.some(node => node.agentRunIds.includes(runId)))
+})
+const runUnavailable = computed(() => runInCurrentFlow.value
   && (props.runHistoryPhase === 'unavailable' || props.runHistoryPhase === 'error'))
 let validationGeneration = 0
 let yamlGeneration = 0
@@ -756,6 +766,7 @@ onMounted(() => {
       const linked = props.executionId
         ? await getFlowExecution(props.executionId) : await getFlowExecutionForRun(props.runId as AgentRunId)
       if (linked === null) return
+      if (props.showRun && props.runId) linkedRunFlow.value = { runId: props.runId, flowId: linked.flowId }
       await openFlow(linked.flowId)
       if (record.value?.summary.id !== linked.flowId) return
       if (executionList.value.phase === 'available') {
@@ -782,7 +793,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
 
 <template>
   <GcIsland class="flows-view" data-ui="agent-workspace.flows">
-    <section v-if="showRun && runId && selectedExecution === null && (record === null || tab === 'runs')" class="flows-page flows-run" data-ui="flow.selected-run">
+    <section v-if="showRun && runId && selectedExecution === null && (record === null || tab === 'runs') && (runInCurrentFlow || recordedRun)" class="flows-page flows-run" data-ui="flow.selected-run">
       <h3>{{ FLOW_COPY.selectedRun }} · {{ runId }}</h3>
       <p v-if="!runUnavailable && executionList.phase !== 'unavailable'">{{ FLOW_COPY.runUnlinked }}</p>
       <GcEmptyState v-if="runUnavailable" icon="warning" :line="FLOW_COPY.runUnavailable" />

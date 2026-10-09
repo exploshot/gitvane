@@ -98,7 +98,7 @@ function installVuePreviewAdapter(window, config) {
     const rootId = roots.get(app)
     if (rootId === undefined) {
       const pending = pendingEvents.get(app) ?? new Map()
-      if (pending.size >= MAX_INSTANCES) {
+      if (!pending.has(uid) && pending.size >= MAX_INSTANCES) {
         bridge.send({ kind: 'error' })
         failed = true
         pendingEvents.delete(app)

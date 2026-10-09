@@ -118,6 +118,27 @@ describe('Vue preview adapter', () => {
     expect(mounted[0]?.value.source.path).toBe('src/Card.vue')
   })
 
+  it('updates an already buffered UID at capacity before app initialization', () => {
+    vi.useFakeTimers()
+    const { sent, hook, Element } = fixture()
+    const app = {}
+    const instances = Array.from({ length: ADAPTER_INSTANCE_LIMIT }, (_, index) => ({
+      uid: index,
+      type: { __file: '/scratch/src/Card.vue' },
+      subTree: { el: new Element() },
+    }))
+    expect(instances).toHaveLength(ADAPTER_INSTANCE_LIMIT)
+    for (const instance of instances) hook.emit('component:added', app, instance.uid, undefined, instance)
+    hook.emit('component:updated', app, 0, undefined, {
+      uid: 0, type: { __file: '/scratch/pages/index.vue' }, subTree: { el: new Element() },
+    })
+    hook.emit('app:init', app, '3.4.0')
+    const mounted = messages(sent, 'mounted')
+    expect(mounted).toHaveLength(ADAPTER_INSTANCE_LIMIT)
+    expect(mounted[0]?.value.source.path).toBe('pages/index.vue')
+    expect(messages(sent, 'error')).toHaveLength(0)
+  })
+
   it('updates and unmounts tracked instances without changing the application context', () => {
     vi.useFakeTimers()
     const { sent, hook, Element } = fixture()

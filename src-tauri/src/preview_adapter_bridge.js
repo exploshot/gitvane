@@ -1,5 +1,6 @@
 function installPreviewAdapterBridge(window, config) {
   if (window.location.origin !== config.origin || Object.hasOwn(window, config.global)) return false
+  const HANDSHAKE_SLOT = 1
   let epoch = null
   let inFlight = false
   let failed = false
@@ -30,7 +31,8 @@ function installPreviewAdapterBridge(window, config) {
   }
   const send = (message) => {
     if (failed || window.location.origin !== config.origin) return
-    if (pending.length >= config.pendingLimit) {
+    const limit = config.pendingLimit + (pending.some((queued) => queued.kind === 'handshake') ? HANDSHAKE_SLOT : 0)
+    if (pending.length >= limit) {
       fail()
       return
     }

@@ -2,7 +2,6 @@
 import { computed, nextTick, ref, watch } from 'vue'
 
 import { isRecord } from '@/composables/validation'
-import { toIpcError } from '@/utils/ipcError'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
@@ -104,11 +103,14 @@ useBackgroundStatusTask({ kind: 'component-progress',
   failure: () => stack.value === null ? null : state.value.reconciliationErrors[stack.value.id]?.message ?? null })
 const branchSummaryPartial = computed(() => state.value.branchSummaries.some((row) => row.unavailable !== null ||
   (stack.value?.nodes.find((node) => node.branchName === row.branchName)?.providerBinding != null && row.pullRequest === null)))
-watch([() => props.repoPath, () => stack.value?.id, () => props.repoPath === null ? null : stacks.revisions[props.repoPath]], ([repoPath]) => {
+watch([() => props.repoPath, () => stack.value?.id, () => props.repoPath === null ? null : stacks.revisions[props.repoPath],
+  () => state.value.repositoryLoadGeneration], ([repoPath]) => {
   expandedCommits.value = []
   rowErrors.value = {}
   rowNotices.value = {}
-  if (repoPath !== null && stack.value !== null) void stacks.readBranchSummaries(repoPath, stack.value)
+  if (repoPath !== null && state.value.loadState === 'ready' && stack.value !== null) {
+    void stacks.readBranchSummaries(repoPath, stack.value)
+  }
 }, { immediate: true })
 
 function rowSummary(branchName: string): StackBranchSummary | null {
@@ -200,23 +202,28 @@ async function copyBranchName(branchName: string): Promise<void> {
 }
 const nativeChildByBranch = ref<StackProviderProjection['nativeChildByBranch']>({})
 const projectionError = ref<IpcError | null>(null)
-watch([() => props.repoPath, stack], async ([repoPath, candidate], _, onCleanup) => {
+watch([() => props.repoPath, stack, () => state.value.repositoryLoadGeneration], async ([repoPath, candidate], _, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
   nativeChildByBranch.value = {}
   projectionError.value = null
-  if (repoPath === null || candidate === null) return
+  if (repoPath === null || candidate === null || state.value.loadState !== 'ready') return
+  const repositoryLoadGeneration = stacks.stateFor(repoPath).repositoryLoadGeneration
   try {
     const result = await stacks.getStackProviderProjection(repoPath, candidate)
-    if (!current) return
+    if (!current || stacks.stateFor(repoPath).repositoryLoadGeneration !== repositoryLoadGeneration) return
     if (result.status === 'error') throw result.error
     if (result.data.stackId !== candidate.id || !isRecord(result.data.nativeChildByBranch) ||
       !Object.values(result.data.nativeChildByBranch).every((child) => typeof child === 'string')) {
-      throw new Error(STACK_COPY.ipcFailed)
+      projectionError.value = stacks.recordRepositoryFailure(repoPath,
+        { code: 'validation', message: STACK_COPY.ipcFailed }, repositoryLoadGeneration)
+      return
     }
     nativeChildByBranch.value = result.data.nativeChildByBranch
   } catch (reason: unknown) {
-    if (current) projectionError.value = toIpcError(reason, STACK_COPY.ipcFailed)
+    if (current && stacks.stateFor(repoPath).repositoryLoadGeneration === repositoryLoadGeneration) {
+      projectionError.value = stacks.recordRepositoryFailure(repoPath, reason, repositoryLoadGeneration)
+    }
   }
 }, { immediate: true, deep: true })
 const showRecoveries = ref(false)

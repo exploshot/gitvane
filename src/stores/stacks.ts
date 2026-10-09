@@ -5,6 +5,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
+import { isIpcErrorCode } from '@/composables/useWorktrees'
 import {
   FOREIGN_STACK_TOOLS,
   foreignDetectionDigest,
@@ -99,6 +100,7 @@ interface StackRepoState {
   stacks: Stack[]
   loadError: IpcError | null
   repositoryUnavailableError: IpcError | null
+  repositoryLoadGeneration: number
   reconciliationByStack: Record<string, StackReconciliation[]>
   reconciliationErrors: Record<string, IpcError>
   reconciliationPending: Record<string, boolean>
@@ -182,7 +184,7 @@ interface StackRepoState {
 function initialRepoState(): StackRepoState {
   return {
     overlapReport: null, overlapError: null,
-    loadState: 'idle', stacks: [], loadError: null, repositoryUnavailableError: null, selectedStackId: null,
+    loadState: 'idle', stacks: [], loadError: null, repositoryUnavailableError: null, repositoryLoadGeneration: 0, selectedStackId: null,
     reconciliationByStack: {}, reconciliationErrors: {}, reconciliationPending: {},
     branchSummaryState: 'idle', branchSummaries: [], branchSummaryError: null,
     branchActionErrors: {}, branchActionBusy: null, renameBusy: false, renameError: null,
@@ -212,6 +214,12 @@ function initialRepoState(): StackRepoState {
 
 function malformedPayloadError(): IpcError {
   return { code: 'validation', message: STACK_COPY.ipcFailed }
+}
+
+function stackIpcError(reason: unknown): IpcError {
+  if (isRecord(reason) && typeof reason.code === 'string' && isIpcErrorCode(reason.code) &&
+    typeof reason.message === 'string') return { code: reason.code, message: reason.message }
+  return toIpcError(reason, STACK_COPY.ipcFailed)
 }
 
 function recordRepositoryUnavailable(state: StackRepoState, error: IpcError): void {
@@ -511,6 +519,12 @@ export const useStacksStore = defineStore('stacks', {
     async getStackProviderProjection(repoPath: string, stack: Stack) {
       return commands.getStackProviderProjection(repoPath, stack)
     },
+    recordRepositoryFailure(repoPath: string, reason: unknown, repositoryLoadGeneration: number): IpcError {
+      const state = this.repoState(repoPath)
+      const error = stackIpcError(reason)
+      if (state.repositoryLoadGeneration === repositoryLoadGeneration) recordRepositoryUnavailable(state, error)
+      return error
+    },
     async createStack(repoPath: string, displayName: string, trunkBranch: string, initialBranch: string): Promise<boolean> {
       const state = this.repoState(repoPath)
       const repository = useRepositoryStore()
@@ -518,8 +532,10 @@ export const useStacksStore = defineStore('stacks', {
         || state.repositoryUnavailableError !== null) return false
       state.createBusy = true
       state.createError = null
+      const repositoryLoadGeneration = state.repositoryLoadGeneration
       try {
         const result = await commands.createStack(repoPath, displayName, trunkBranch, initialBranch)
+        if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
         if (result.status === 'error') {
           state.createError = result.error
           recordRepositoryUnavailable(state, result.error)
@@ -534,7 +550,7 @@ export const useStacksStore = defineStore('stacks', {
         try {
           await this.reload(repoPath)
         } catch (reason: unknown) {
-          state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)
+          state.loadError = stackIpcError(reason)
           recordRepositoryUnavailable(state, state.loadError)
           state.loadState = 'error'
         }
@@ -547,7 +563,8 @@ export const useStacksStore = defineStore('stacks', {
         }
         return true
       } catch (reason: unknown) {
-        state.createError = toIpcError(reason, STACK_COPY.ipcFailed)
+        if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
+        state.createError = stackIpcError(reason)
         recordRepositoryUnavailable(state, state.createError)
         return false
       } finally {
@@ -560,8 +577,10 @@ export const useStacksStore = defineStore('stacks', {
         !state.stacks.some((candidate) => candidate.id === stack.id)) return false
       state.renameBusy = true
       state.renameError = null
+      const repositoryLoadGeneration = state.repositoryLoadGeneration
       try {
         const result = await commands.updateStack(repoPath, stack, displayName)
+        if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
         if (result.status === 'error') throw result.error
         if (!isStack(result.data) || result.data.id !== stack.id || result.data.displayName !== displayName) throw malformedPayloadError()
         await this.afterMutation(repoPath)
@@ -569,7 +588,8 @@ export const useStacksStore = defineStore('stacks', {
         if (state.loadState !== 'ready') return false
         return state.stacks.some((candidate) => candidate.id === stack.id && candidate.displayName === displayName)
       } catch (reason: unknown) {
-        state.renameError = toIpcError(reason, STACK_COPY.ipcFailed)
+        if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
+        state.renameError = stackIpcError(reason)
         recordRepositoryUnavailable(state, state.renameError)
         return false
       } finally {
@@ -581,20 +601,24 @@ export const useStacksStore = defineStore('stacks', {
       const key = JSON.stringify([repoPath, stack.id])
       const generation = (this.branchSummaryGenerations[key] ?? 0) + 1
       this.branchSummaryGenerations[key] = generation
+      const repositoryLoadGeneration = state.repositoryLoadGeneration
       state.branchSummaryState = 'loading'
       state.branchSummaries = []
       state.branchSummaryError = null
       try {
         const result = await commands.readStackBranchSummaries(repoPath, stack)
-        if (this.branchSummaryGenerations[key] !== generation || state.selectedStackId !== stack.id) return
+        if (this.branchSummaryGenerations[key] !== generation || state.selectedStackId !== stack.id ||
+          state.repositoryLoadGeneration !== repositoryLoadGeneration) return
         if (result.status === 'error') throw result.error
         if (!isStackBranchSummaryList(result.data, stack)) throw malformedPayloadError()
         state.branchSummaries = result.data
         state.branchSummaryState = 'ready'
         state.lastRefreshedAt = Date.now()
       } catch (reason: unknown) {
-        if (this.branchSummaryGenerations[key] !== generation || state.selectedStackId !== stack.id) return
-        state.branchSummaryError = toIpcError(reason, STACK_COPY.ipcFailed)
+        if (this.branchSummaryGenerations[key] !== generation || state.selectedStackId !== stack.id ||
+          state.repositoryLoadGeneration !== repositoryLoadGeneration) return
+        state.branchSummaryError = stackIpcError(reason)
+        recordRepositoryUnavailable(state, state.branchSummaryError)
         state.branchSummaryState = 'error'
       }
     },
@@ -727,14 +751,20 @@ export const useStacksStore = defineStore('stacks', {
         state.stacks = result.data
         state.loadState = 'ready'
         state.repositoryUnavailableError = null
+        state.reconciliationPending = {}
+        state.branchSummaryState = 'idle'
+        state.branchSummaries = []
+        state.branchSummaryError = null
         if (state.createError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.createError.code)) state.createError = null
         if (state.renameError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.renameError.code)) state.renameError = null
         if (!result.data.some((stack) => stack.id === state.selectedStackId)) this.selectStack(repoPath, result.data[0]?.id ?? null)
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== generation) return
-        state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)
+        state.loadError = stackIpcError(reason)
         recordRepositoryUnavailable(state, state.loadError)
         state.loadState = 'error'
+      } finally {
+        if (this.generations[repoPath] === generation) state.repositoryLoadGeneration += 1
       }
     },
     async reload(repoPath: string, revision?: number): Promise<void> {
@@ -747,6 +777,7 @@ export const useStacksStore = defineStore('stacks', {
       if (running !== undefined) return running
       const task = (async () => {
         this.reloading[repoPath] = true
+        let loadStarted = false
         try {
           let currentRevision = revision
           if (currentRevision === undefined) {
@@ -755,6 +786,7 @@ export const useStacksStore = defineStore('stacks', {
             currentRevision = result.data
           }
           if (typeof currentRevision !== 'number' || !Number.isSafeInteger(currentRevision) || currentRevision < 0) throw malformedPayloadError()
+          loadStarted = true
           await this.load(repoPath)
           const state = this.repoState(repoPath)
           if (state.loadState === 'ready') this.revisions[repoPath] = currentRevision
@@ -762,7 +794,8 @@ export const useStacksStore = defineStore('stacks', {
           if (state.loadState === 'ready' && selected !== undefined) await this.reconcile(repoPath, selected)
         } catch (reason: unknown) {
           const state = this.repoState(repoPath)
-          state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)
+          if (!loadStarted) state.repositoryLoadGeneration += 1
+          state.loadError = stackIpcError(reason)
           recordRepositoryUnavailable(state, state.loadError)
           state.loadState = 'error'
         } finally {
@@ -781,12 +814,13 @@ export const useStacksStore = defineStore('stacks', {
       const key = JSON.stringify([repoPath, stack.id])
       const generation = (this.reconciliationGenerations[key] ?? 0) + 1
       this.reconciliationGenerations[key] = generation
+      const repositoryLoadGeneration = state.repositoryLoadGeneration
       delete state.reconciliationByStack[stack.id]
       state.reconciliationPending[stack.id] = true
       delete state.reconciliationErrors[stack.id]
       try {
         const result = await commands.reconcileStack(repoPath, stack)
-        if (this.reconciliationGenerations[key] !== generation) return
+        if (this.reconciliationGenerations[key] !== generation || state.repositoryLoadGeneration !== repositoryLoadGeneration) return
         if (result.status === 'error') {
           state.reconciliationErrors[stack.id] = result.error
           recordRepositoryUnavailable(state, result.error)
@@ -799,11 +833,13 @@ export const useStacksStore = defineStore('stacks', {
         delete state.reconciliationErrors[stack.id]
         state.reconciliationByStack[stack.id] = result.data
       } catch (reason: unknown) {
-        if (this.reconciliationGenerations[key] !== generation) return
-        state.reconciliationErrors[stack.id] = toIpcError(reason, STACK_COPY.ipcFailed)
+        if (this.reconciliationGenerations[key] !== generation || state.repositoryLoadGeneration !== repositoryLoadGeneration) return
+        state.reconciliationErrors[stack.id] = stackIpcError(reason)
         recordRepositoryUnavailable(state, state.reconciliationErrors[stack.id])
       } finally {
-        if (this.reconciliationGenerations[key] === generation) delete state.reconciliationPending[stack.id]
+        if (this.reconciliationGenerations[key] === generation && state.repositoryLoadGeneration === repositoryLoadGeneration) {
+          delete state.reconciliationPending[stack.id]
+        }
       }
     },
     async previewRestack(repoPath: string, stack: Stack, rootBranch: string | null = null): Promise<boolean> {

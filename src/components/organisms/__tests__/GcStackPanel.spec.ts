@@ -1015,6 +1015,264 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('.sp-title h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
   })
 
+  it('NGG-1721 routes a missing repository from branch summaries to the shared unavailable state', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store, toasts } = panel(liveTips([stack]))
+    await flushPromises()
+
+    mockCommands.readStackBranchSummaries.mockResolvedValueOnce({
+      status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
+    })
+    await store.readBranchSummaries(repoPath, stack)
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).branchSummaryError?.code).toBe('repository_path_unavailable')
+    expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-row-load-error]').exists()).toBe(false)
+    expect(toasts.items).toHaveLength(0)
+
+    await store.reload(repoPath)
+    await flushPromises()
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(true)
+  })
+
+  it('NGG-1721 keeps a typed branch summary rejection as repository unavailable', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+
+    mockCommands.readStackBranchSummaries.mockRejectedValueOnce({ code: 'repository_path_unavailable', message: 'path vanished' })
+    await store.readBranchSummaries(repoPath, stack)
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).branchSummaryError?.code).toBe('repository_path_unavailable')
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+  })
+
+  it('NGG-1721 keeps unrelated branch summary failures outside repository availability', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+
+    mockCommands.readStackBranchSummaries.mockResolvedValueOnce({
+      status: 'error', error: { code: 'git', message: 'branch details unavailable' },
+    })
+    await store.readBranchSummaries(repoPath, stack)
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).branchSummaryError?.code).toBe('git')
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+    expect(wrapper.get('[data-stack-row-load-error]').text()).toContain(STACK_ROW_COPY.branchDetailsError)
+  })
+
+  it('NGG-1721 routes a missing repository from provider projection to the shared unavailable state', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store, toasts } = panel(liveTips([stack]))
+    await flushPromises()
+
+    vi.spyOn(store, 'getStackProviderProjection').mockResolvedValueOnce({
+      status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
+    })
+    await store.reload(repoPath)
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
+    expect(wrapper.find('.sp-inspector').exists()).toBe(false)
+    expect(toasts.items).toHaveLength(0)
+
+    await store.reload(repoPath)
+    await flushPromises()
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+  })
+
+  it('NGG-1721 keeps unrelated provider projection failures out of repository availability', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+
+    vi.spyOn(store, 'getStackProviderProjection').mockResolvedValueOnce({
+      status: 'error', error: { code: 'provider', message: 'provider unavailable' },
+    })
+    await store.reload(repoPath)
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(true)
+    expect(wrapper.text()).toContain('provider unavailable')
+  })
+
+  it('NGG-1721 keeps malformed provider projection as a validation failure', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+
+    const recordFailure = vi.spyOn(store, 'recordRepositoryFailure')
+    vi.spyOn(store, 'getStackProviderProjection').mockResolvedValueOnce(ok({
+      stackId: 'wrong-stack', nativeChildByBranch: {}, nativeChains: [], baseChains: [],
+      changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
+    }))
+    await store.reload(repoPath)
+    await flushPromises()
+
+    expect(recordFailure).toHaveBeenCalledWith(repoPath,
+      { code: 'validation', message: STACK_COPY.ipcFailed }, expect.any(Number))
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+  })
+
+  it('NGG-1721 drops branch summary failure completed after a successful repository reload', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+
+    let finishSummary: (result: { status: 'error'; error: IpcError }) => void = () => {
+      throw new Error('Branch summary did not start')
+    }
+    mockCommands.readStackBranchSummaries.mockImplementationOnce(() => new Promise((resolve) => {
+      finishSummary = resolve
+    }))
+    const reading = store.readBranchSummaries(repoPath, stack)
+    await store.reload(repoPath)
+    await flushPromises()
+    finishSummary({ status: 'error', error: { code: 'repository_path_unavailable', message: 'old path failure' } })
+    await reading
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+    expect(store.stateFor(repoPath).branchSummaryError).toBeNull()
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+  })
+
+  it('NGG-1721 drops provider projection failure completed after a successful repository reload', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+
+    let finishProjection: (result: Awaited<ReturnType<typeof store.getStackProviderProjection>>) => void = () => {
+      throw new Error('Provider projection did not start')
+    }
+    vi.spyOn(store, 'getStackProviderProjection').mockImplementationOnce(() => new Promise<Awaited<ReturnType<typeof store.getStackProviderProjection>>>((resolve) => {
+      finishProjection = resolve
+    }))
+    await store.reload(repoPath)
+    await flushPromises()
+    await store.reload(repoPath)
+    await flushPromises()
+    finishProjection({ status: 'error', error: { code: 'repository_path_unavailable', message: 'old path failure' } })
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(true)
+  })
+
+  it('NGG-1721 drops a stack A reconciliation failure completed after stack B reloads', async () => {
+    const first = linearStackFixture()
+    const second = linearStackFixture({ id: 'stack-second', displayName: 'Second stack',
+      nodes: [stackNode('feature/b', NODE_B_SHA)], edges: [stackEdge('feature/b', 'main', TRUNK_SHA)] })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([first, second]))
+    const { wrapper, store, toasts } = panel(liveTips([first, second]))
+    await flushPromises()
+
+    let finishReconciliation: (result: { status: 'error'; error: IpcError }) => void = () => {
+      throw new Error('Reconciliation did not start')
+    }
+    mockCommands.reconcileStack.mockImplementationOnce(() => new Promise((resolve) => {
+      finishReconciliation = resolve
+    }))
+    const reconciliation = store.reconcile(repoPath, first)
+    await wrapper.get(`[data-stack-id="${second.id}"]`).trigger('click')
+    await store.reload(repoPath)
+    await flushPromises()
+    expect(store.stateFor(repoPath).selectedStackId).toBe(second.id)
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+
+    finishReconciliation({ status: 'error', error: { code: 'repository_path_unavailable', message: 'old path failure' } })
+    await reconciliation
+    await flushPromises()
+    expect(store.stateFor(repoPath).reconciliationErrors[first.id]).toBeUndefined()
+    expect(store.stateFor(repoPath).reconciliationPending[first.id]).toBeUndefined()
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+    expect(wrapper.findAll('.sp-stack-card')).toHaveLength(2)
+    expect(toasts.items).toHaveLength(0)
+  })
+
+  it('NGG-1721 drops a create failure completed after a successful repository reload', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    const { wrapper, store } = panel()
+    await flushPromises()
+
+    let finishCreate: (result: { status: 'error'; error: IpcError }) => void = () => {
+      throw new Error('Creation did not start')
+    }
+    mockCommands.createStack.mockImplementationOnce(() => new Promise((resolve) => {
+      finishCreate = resolve
+    }))
+    const creating = store.createStack(repoPath, 'Delivery', 'main', 'feature/a')
+    await store.reload(repoPath)
+    finishCreate({ status: 'error', error: { code: 'repository_path_unavailable', message: 'old path failure' } })
+    expect(await creating).toBe(false)
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).createError).toBeNull()
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+  })
+
+  it('NGG-1721 keeps a typed create rejection as repository unavailable', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    const { wrapper, store } = panel()
+    await flushPromises()
+
+    mockCommands.createStack.mockRejectedValueOnce({ code: 'repository_path_unavailable', message: 'path vanished' })
+    expect(await store.createStack(repoPath, 'Delivery', 'main', 'feature/a')).toBe(false)
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).createError?.code).toBe('repository_path_unavailable')
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+  })
+
+  it('NGG-1721 drops a rename failure completed after a successful repository reload', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+
+    let finishRename: (result: { status: 'error'; error: IpcError }) => void = () => {
+      throw new Error('Rename did not start')
+    }
+    mockCommands.updateStack.mockImplementationOnce(() => new Promise((resolve) => {
+      finishRename = resolve
+    }))
+    const renaming = store.renameStack(repoPath, stack, 'Renamed')
+    await store.reload(repoPath)
+    finishRename({ status: 'error', error: { code: 'repository_path_unavailable', message: 'old path failure' } })
+    expect(await renaming).toBe(false)
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).renameError).toBeNull()
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+  })
+
   it('NGG-1721 restores selected stack B after stack A loses the repository and a reload succeeds', async () => {
     const first = linearStackFixture()
     const second = linearStackFixture({

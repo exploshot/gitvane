@@ -144,11 +144,11 @@ class GuestImageDefinitionTests(unittest.TestCase):
 
     def test_manifest_contains_every_runtime_and_required_field(self):
         source = DEFINITION.read_text()
-        package_names = re.findall(r'\{ name = "([a-z0-9-]+)"; package = [a-zA-Z0-9]+; (?:version = "[0-9]+"; )?\}', source)
+        package_names = re.findall(r'\{ name = "([a-z0-9-]+)"; package = [a-zA-Z0-9.]+; (?:version = "[0-9]+"; )?\}', source)
         self.assertGreater(len(package_names), 0)
-        self.assertEqual(len(package_names), 11)
+        self.assertEqual(len(package_names), 12)
         self.assertEqual(set(package_names),
-                         {'busybox', 'cc', 'git', 'nodejs', 'python3', 'claude-code',
+                         {'busybox', 'cc', 'e2fsprogs', 'git', 'nodejs', 'python3', 'claude-code',
                           'codex', 'gitvane-mcp-relay', 'gitvane-task-service', 'gitvane-egress',
                           'rust-toolchain'})
         expected_packages = re.search(r'const EXPECTED_GUEST_PACKAGES = (\d+)', DAGGER.read_text())
@@ -172,9 +172,11 @@ class GuestImageDefinitionTests(unittest.TestCase):
 
     def test_rootfs_and_kernel_are_direct_boot_artifacts(self):
         source = DEFINITION.read_text()
-        self.assertIn('if system == "x86_64-linux" then "${kernel.dev}/vmlinux" else "${kernel}/Image";', source)
-        self.assertIn('PVH = yes;', source)
-        self.assertIn('VIRTIO_FS = yes;', source)
+        self.assertIn('if system == "x86_64-linux" then "${kernel}/vmlinux" else "${kernel}/Image";', source)
+        self.assertIn('cp vmlinux "$out/vmlinux"', source)
+        self.assertIn('cp ${kernelImage} "$out/kernel"', source)
+        self.assertIn('CONFIG_PVH=y', source)
+        self.assertIn('CONFIG_VIRTIO_FS=y', source)
         self.assertIn('grep -qx "CONFIG_$option=y" ${kernel.configfile}', source)
         self.assertIn('mkfs.ext4', source)
         self.assertIn('hash_seed=${filesystemUuid}', source)

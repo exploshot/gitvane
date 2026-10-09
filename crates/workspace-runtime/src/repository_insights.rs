@@ -162,8 +162,8 @@ fn score_sample(commits: &[Vec<String>], window_commits: u32, paths: &[String]) 
             }
         }
     }
-    let (observed_paths, unobserved_paths): (Vec<_>, Vec<_>) =
-        selected.iter().partition(|path| appearances.contains_key(**path));
+    let (observed_paths, unobserved_paths): (Vec<&str>, Vec<&str>) =
+        selected.iter().copied().partition(|path| appearances.contains_key(path));
     let mut relations = Vec::new();
     for ((path, companion), support) in pairs {
         if !selected.contains(path) || support < COUPLING_MIN_SUPPORT {
@@ -186,8 +186,8 @@ fn score_sample(commits: &[Vec<String>], window_commits: u32, paths: &[String]) 
     CouplingReport::Ready {
         window_commits,
         eligible_commits: commits.len() as u32,
-        observed_paths: observed_paths.into_iter().map(|path| (*path).to_owned()).collect(),
-        unobserved_paths: unobserved_paths.into_iter().map(|path| (*path).to_owned()).collect(),
+        observed_paths: observed_paths.into_iter().map(str::to_owned).collect(),
+        unobserved_paths: unobserved_paths.into_iter().map(str::to_owned).collect(),
         relations,
         missing,
     }

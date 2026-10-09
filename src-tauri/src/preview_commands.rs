@@ -220,14 +220,6 @@ pub fn register_preview_permission_handler<P: PreviewPermissionPlatform>(platfor
     platform.connect(Box::new(|request| deny_preview_webkit_permission(|| P::deny(request))));
 }
 
-#[cfg(target_os = "linux")]
-fn install_preview_permission_handler(
-    platform: tauri::webview::PlatformWebview,
-) -> Result<(), IpcError> {
-    register_preview_permission_handler(&WebkitPreviewPermissionPlatform(platform));
-    Ok(())
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewSessionKey {
@@ -308,6 +300,14 @@ impl<T> PreviewOpenRegistry<T> {
     pub fn keys(&self) -> impl Iterator<Item = &PreviewSessionKey> {
         self.entries.keys()
     }
+}
+
+pub fn preview_installation_is_current<T>(
+    registry: &PreviewOpenRegistry<T>,
+    key: &PreviewSessionKey,
+    registration: &str,
+) -> bool {
+    registry.is_current(key, registration)
 }
 
 pub async fn await_preview_installation<'a, T>(
@@ -587,7 +587,14 @@ pub async fn open_preview_webview(
     let (sender, receiver) = tokio::sync::oneshot::channel();
     if webview
         .with_webview(move |platform| {
-            let _send_result = sender.send(install_preview_permission_handler(platform));
+            #[cfg(target_os = "linux")]
+            let installation = {
+                register_preview_permission_handler(&WebkitPreviewPermissionPlatform(platform));
+                Ok(())
+            };
+            #[cfg(not(target_os = "linux"))]
+            let installation = install_preview_permission_handler(platform);
+            let _send_result = sender.send(installation);
         })
         .is_err()
     {
@@ -599,7 +606,7 @@ pub async fn open_preview_webview(
         return Err(failed());
     }
     let mut state = match await_preview_installation(receiver, &webviews.inner, |state| {
-        state.open.is_current(&key, &registration)
+        preview_installation_is_current(&state.open, &key, &registration)
     })
     .await
     {

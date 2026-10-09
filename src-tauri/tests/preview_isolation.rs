@@ -1,10 +1,16 @@
-use std::{fs, path::PathBuf, sync::Mutex, time::Duration};
+use std::{
+    fs,
+    future::Future,
+    path::PathBuf,
+    sync::Mutex,
+    task::{Context, Waker},
+};
 
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewOpenRegistry, PreviewSessionKey,
-    await_preview_installation, clamp_preview_bounds, preview_navigation_allowed,
-    preview_session_is_live, preview_session_key,
+    await_preview_installation, clamp_preview_bounds, preview_installation_is_current,
+    preview_navigation_allowed, preview_session_is_live, preview_session_key,
 };
 use shared_types::preview::{PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession};
 
@@ -48,25 +54,36 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
     preview_bounds_are_clamped_to_the_main_window();
     preview_session_key_refuses_stale_generation_and_missing_endpoint();
     let webview_source = include_str!("../src/preview_commands.rs");
+    let opener = webview_source
+        .split_once("pub async fn open_preview_webview(")
+        .expect("preview opener")
+        .1
+        .split_once("pub async fn navigate_preview(")
+        .expect("preview navigation")
+        .0;
     assert!(webview_source.contains(".on_new_window(|_, _| NewWindowResponse::Deny)"));
     assert!(webview_source.contains(".on_download(|_, _| false)"));
     assert!(webview_source.contains(".bootstrap_url(&key.identity, key.generation)"));
     assert!(webview_source.contains("WebviewUrl::External(blank)"));
-    assert!(webview_source.contains("install_preview_permission_handler(platform)"));
-    assert!(webview_source.contains("await_preview_installation(receiver, &webviews.inner"));
-    assert!(webview_source.contains("webview.navigate(bootstrap)"));
+    assert!(opener.contains("await_preview_installation(receiver, &webviews.inner"));
+    assert!(opener.contains("preview_installation_is_current(&state.open, &key, &registration)"));
+    assert!(opener.contains("webview.navigate(bootstrap)"));
     #[cfg(target_os = "linux")]
     {
         assert!(webview_source.contains("self.0.inner().connect_permission_request"));
-        assert!(webview_source.contains(
+        assert!(opener.contains(
             "register_preview_permission_handler(&WebkitPreviewPermissionPlatform(platform))"
         ));
     }
     #[cfg(target_os = "macos")]
-    assert!(
-        webview_source
-            .contains("builder.initialization_script_for_all_frames(PREVIEW_PERMISSION_SCRIPT)")
-    );
+    {
+        assert!(opener.contains("install_preview_permission_handler(platform)"));
+        assert!(
+            opener.contains(
+                "builder.initialization_script_for_all_frames(PREVIEW_PERMISSION_SCRIPT)"
+            )
+        );
+    }
 }
 
 #[tokio::test]
@@ -83,16 +100,19 @@ async fn preview_reopened_child_survives_stale_installation_and_cleanup() {
     let registry = Mutex::new(PreviewOpenRegistry::default());
     registry.lock().expect("registry").register(key.clone(), "first".into(), "first child");
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    let installation =
-        await_preview_installation(receiver, &registry, |state| state.is_current(&key, "first"));
+    let installation = await_preview_installation(receiver, &registry, |state| {
+        preview_installation_is_current(state, &key, "first")
+    });
     tokio::pin!(installation);
-    assert!(tokio::time::timeout(Duration::ZERO, &mut installation).await.is_err());
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(Future::poll(installation.as_mut(), &mut context).is_pending());
     {
         let mut state = registry.lock().expect("registry");
         assert_eq!(state.keys().count(), REGISTERED_CHILD_COUNT);
         assert_eq!(state.take_current(&key, None), Some(("first".into(), "first child")));
         state.register(key.clone(), "second".into(), "replacement child");
         assert_eq!(state.keys().count(), REGISTERED_CHILD_COUNT);
+        assert!(!preview_installation_is_current(&state, &key, "first"));
     }
     sender.send(Ok(())).expect("installation completion");
     match installation.await {

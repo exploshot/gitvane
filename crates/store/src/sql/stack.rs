@@ -72,7 +72,7 @@ pub fn write_stack(connection: &mut SqliteConnection, record: &StackRecord) -> R
     unwrap_transaction(
         WRITE_STACK_OPERATION,
         STACK_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|conn| {
+        connection.immediate_transaction::<(), SqlTransactionError, _>(|conn| {
             if StackOperationRepository::has_incomplete_for_stack(
                 conn,
                 &record.id,
@@ -250,7 +250,7 @@ pub fn import_stack(
     unwrap_transaction(
         IMPORT_STACK_OPERATION,
         STACK_IMPORT_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|conn| {
+        connection.immediate_transaction::<(), SqlTransactionError, _>(|conn| {
             if StackOperationRepository::has_incomplete_for_stack(
                 conn,
                 &stack.id,
@@ -471,6 +471,14 @@ pub fn apply_stack_import(
                     .into());
                 }
             }
+            for stack_id in &application.removed_stack_ids {
+                StackRepository::delete_scoped(conn, stack_id, identity)?;
+            }
+            for record in
+                application.imported.iter().map(|write| &write.stack).chain(&application.rewritten)
+            {
+                StackRepository::release_branch_membership(conn, &record.id, identity)?;
+            }
             for write in &application.imported {
                 StackRepository::upsert(conn, &write.stack)?;
                 StackRepository::upsert_import(conn, &write.stack.id, &write.import)?;
@@ -480,9 +488,6 @@ pub fn apply_stack_import(
                 if !matches!(record.provenance, StackProvenanceRecord::Imported) {
                     StackRepository::delete_import(conn, &record.id)?;
                 }
-            }
-            for stack_id in &application.removed_stack_ids {
-                StackRepository::delete_scoped(conn, stack_id, identity)?;
             }
             Ok(())
         }),

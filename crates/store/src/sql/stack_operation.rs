@@ -96,7 +96,7 @@ pub fn complete_stack_restack(
     unwrap_transaction(
         COMPLETE_STACK_RESTACK,
         STACK_OPERATION_TABLE,
-        connection.transaction::<StackOperationRecord, SqlTransactionError, _>(|conn| {
+        connection.immediate_transaction::<StackOperationRecord, SqlTransactionError, _>(|conn| {
             let completed = StackOperationRepository::transition_state(
                 conn,
                 &completion.operation_id,

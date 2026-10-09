@@ -38,9 +38,30 @@ pub(crate) struct StackRepository;
 impl StackRepository {
     pub(crate) fn insert_only(conn: &mut SqliteConnection, record: &StackRecord) -> Result<bool> {
         use crate::sql::schema::stack::dsl as stack_dsl;
-        use crate::sql::schema::stack_node::dsl as node_dsl;
 
         record.validated()?;
+        Self::ensure_branch_ownership(conn, record)?;
+        let inserted = diesel::insert_into(stack_dsl::stack)
+            .values(DbStack::from_record(record))
+            .on_conflict(stack_dsl::id)
+            .do_nothing()
+            .execute(conn)
+            .map_err(|error| map_backend_error(UPSERT_OPERATION, STACK_TABLE, error))?;
+        if inserted == 0 {
+            return Ok(false);
+        }
+        Self::replace_nodes(conn, &record.id, &record.nodes)?;
+        Self::replace_frozen_branches(conn, &record.id, &record.frozen_branches)?;
+        Self::replace_edges(conn, &record.id, &record.edges)?;
+        Self::replace_bindings(conn, &record.id, &record.nodes)?;
+        Self::replace_native_chain_overrides(conn, &record.id, &record.native_chain_overrides)?;
+        Ok(true)
+    }
+
+    fn ensure_branch_ownership(conn: &mut SqliteConnection, record: &StackRecord) -> Result<()> {
+        use crate::sql::schema::stack::dsl as stack_dsl;
+        use crate::sql::schema::stack_node::dsl as node_dsl;
+
         for node in &record.nodes {
             let owner: Option<String> = node_dsl::stack_node
                 .inner_join(stack_dsl::stack)
@@ -61,27 +82,34 @@ impl StackRepository {
                 });
             }
         }
-        let inserted = diesel::insert_into(stack_dsl::stack)
-            .values(DbStack::from_record(record))
-            .on_conflict(stack_dsl::id)
-            .do_nothing()
-            .execute(conn)
-            .map_err(|error| map_backend_error(UPSERT_OPERATION, STACK_TABLE, error))?;
-        if inserted == 0 {
-            return Ok(false);
+        Ok(())
+    }
+
+    pub(crate) fn release_branch_membership(
+        conn: &mut SqliteConnection,
+        id: &str,
+        repository_identity: &str,
+    ) -> Result<()> {
+        use crate::sql::schema::stack::dsl as stack_dsl;
+
+        let owned: bool = diesel::select(diesel::dsl::exists(
+            stack_dsl::stack
+                .find(id)
+                .filter(stack_dsl::repository_identity.eq(repository_identity)),
+        ))
+        .get_result(conn)
+        .map_err(|error| map_backend_error(UPSERT_OPERATION, STACK_TABLE, error))?;
+        if owned {
+            Self::replace_nodes(conn, id, &[])?;
         }
-        Self::replace_nodes(conn, &record.id, &record.nodes)?;
-        Self::replace_frozen_branches(conn, &record.id, &record.frozen_branches)?;
-        Self::replace_edges(conn, &record.id, &record.edges)?;
-        Self::replace_bindings(conn, &record.id, &record.nodes)?;
-        Self::replace_native_chain_overrides(conn, &record.id, &record.native_chain_overrides)?;
-        Ok(true)
+        Ok(())
     }
 
     pub(crate) fn upsert(conn: &mut SqliteConnection, record: &StackRecord) -> Result<()> {
         use crate::sql::schema::stack::dsl as stack_dsl;
 
         record.validated()?;
+        Self::ensure_branch_ownership(conn, record)?;
         let new_row = DbStack::from_record(record);
         let updated = diesel::update(
             stack_dsl::stack

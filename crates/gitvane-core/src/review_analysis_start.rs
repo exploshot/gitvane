@@ -12,8 +12,7 @@ use providers::review_capture::{
 };
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
-    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
-    analyze_pull_request_with_rules_and_publication, reconcile_review_capture,
+    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, reconcile_review_capture,
 };
 use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
@@ -34,6 +33,7 @@ use crate::provider_service::{Connection, ProviderService};
 use crate::review_analysis::{
     admitted_linked_review_repository, managed_review_identity, resolve_review_record,
 };
+use crate::review_hotspots::analyze_with_repository_hotspots;
 
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
 const REVIEW_ANALYSIS_TASK_ENDED: &str = "review analysis task ended";
@@ -578,11 +578,13 @@ async fn publish(
                     stacks_persisted: Some(completed),
                 })
             };
-            let (analysis, _) = analyze_pull_request_with_rules_and_publication(
+            let (analysis, _) = analyze_with_repository_hotspots(
                 workdir,
                 &inventory,
                 &table,
                 &table_source,
+                saved_at,
+                &|| checkpoint(worker_cancellation.as_ref()),
                 &mut report,
                 &mut begin,
                 &mut publish,

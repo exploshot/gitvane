@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use shared_errors::Error;
 use workspace_runtime::file_hotspots::{
     FileHotspots, MAX_HOTSPOT_SOURCE_BYTES, from_indexed_commits,
 };
@@ -9,6 +11,7 @@ const SINCE: i64 = 1_700_000_000;
 const COMMIT_TIME: &str = "1700000100 +0000";
 const EXPECTED_COMMITS: usize = 5;
 const EXPECTED_FILES: usize = 3;
+const DIFF_CHECKPOINT_CALL: usize = 3;
 
 fn git(path: &Path, args: &[&str]) {
     let output = Command::new("git").arg("-C").arg(path).args(args).output().expect("git ran");
@@ -93,6 +96,48 @@ fn missing_repository_returns_typed_unavailable_hotspots() {
         from_indexed_commits(missing.to_str().expect("UTF-8 path"), &commits, SINCE, &|| Ok(()))
             .expect("typed outcome");
     assert!(matches!(result, FileHotspots::Unavailable { .. }));
+}
+
+#[test]
+fn missing_repository_with_no_recent_commits_returns_typed_unavailable_hotspots() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let path = directory.path();
+    git(path, &["init", "-b", "main"]);
+    git(path, &["config", "user.name", "Hotspot fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    commit(path, "a.txt", "one\n");
+    let repo = path.to_str().expect("UTF-8 path");
+    let commits = git_engine::get_commit_graph(repo).expect("fixture commits");
+    assert!(!commits.is_empty());
+    let missing = path.join("missing");
+    let result =
+        from_indexed_commits(missing.to_str().expect("UTF-8 path"), &commits, SINCE + 200, &|| {
+            Ok(())
+        })
+        .expect("typed outcome");
+    assert!(matches!(result, FileHotspots::Unavailable { .. }));
+}
+
+#[test]
+fn cancellation_during_diff_is_propagated() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let path = directory.path();
+    git(path, &["init", "-b", "main"]);
+    git(path, &["config", "user.name", "Hotspot fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    commit(path, "a.txt", "one\n");
+    let repo = path.to_str().expect("UTF-8 path");
+    let commits = git_engine::get_commit_graph(repo).expect("fixture commits");
+    assert!(!commits.is_empty());
+    let calls = AtomicUsize::new(0);
+    let result = from_indexed_commits(repo, &commits, SINCE, &|| {
+        if calls.fetch_add(1, Ordering::SeqCst) + 1 == DIFF_CHECKPOINT_CALL {
+            return Err(Error::ReviewAnalysisCancelled);
+        }
+        Ok(())
+    });
+    assert!(calls.load(Ordering::SeqCst) >= DIFF_CHECKPOINT_CALL);
+    assert!(matches!(result, Err(Error::ReviewAnalysisCancelled)));
 }
 
 #[test]

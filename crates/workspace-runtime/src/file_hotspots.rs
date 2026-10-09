@@ -68,6 +68,20 @@ pub fn from_indexed_commits(
     since: i64,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<FileHotspots> {
+    checkpoint()?;
+    match git_engine::repository_metadata(repository_path) {
+        Ok(_) => {}
+        Err(
+            Error::RepositoryNotFound { .. }
+            | Error::RepositoryPathUnavailable { .. }
+            | Error::Repo { .. },
+        ) => {
+            return Ok(FileHotspots::Unavailable {
+                reason: "repository is unavailable".to_owned(),
+            });
+        }
+        Err(error) => return Err(error),
+    }
     let mut selected_commits = 0usize;
     let mut source_total = 0usize;
     let mut files: BTreeMap<String, FileHotspot> = BTreeMap::new();
@@ -101,11 +115,16 @@ pub fn from_indexed_commits(
         );
         let stats = match stats {
             Ok(stats) => stats,
-            Err(_) => {
+            Err(
+                Error::RepositoryNotFound { .. }
+                | Error::RepositoryPathUnavailable { .. }
+                | Error::Repo { .. },
+            ) => {
                 return Ok(FileHotspots::Unavailable {
-                    reason: "file statistics are unavailable".to_owned(),
+                    reason: "repository is unavailable".to_owned(),
                 });
             }
+            Err(error) => return Err(error),
         };
         for stat in stats {
             let (path, insertions, deletions) = match stat {

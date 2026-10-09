@@ -4,14 +4,15 @@ import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
+import { isMacOsPlatform } from '@/composables/usePlatform'
 import { SHELL_COPY } from '@/constants/copy'
-import { GLOBAL_SEARCH_COPY } from '@/constants/globalSearch'
-import { matchesKeyboardShortcut, OPEN_GLOBAL_SEARCH_SHORTCUT } from '@/constants/keyboardShortcuts'
+import { GLOBAL_SEARCH_COMMAND_PREFIX, GLOBAL_SEARCH_COPY } from '@/constants/globalSearch'
+import { keyboardShortcutChord, matchesKeyboardShortcut, OPEN_COMMAND_PALETTE_SHORTCUT, OPEN_GLOBAL_SEARCH_SHORTCUT } from '@/constants/keyboardShortcuts'
 
 const open = ref(false)
 const listboxId = `global-search-listbox-${useId()}`
 const {
-  query, activeIndex, sections, flatResults, activeResult, reset, moveActive, activateCurrent,
+  query, commandMode, activeIndex, sections, flatResults, activeResult, reset, moveActive, activateCurrent,
 } = useGlobalSearch()
 
 const hasResults = computed(() => flatResults.value.length > 0)
@@ -20,10 +21,23 @@ const activeOptionId = computed(() => (activeResult.value === undefined || activ
 function optionId(index: number): string { return `${listboxId}-option-${index}` }
 function indexOf(id: string): number { return flatResults.value.findIndex((entry) => entry.id === id) }
 
-function show(): void { open.value = true }
+function show(): void { query.value = ''; open.value = true }
+function showCommands(): void { query.value = GLOBAL_SEARCH_COMMAND_PREFIX; open.value = true }
 function close(): void { open.value = false }
+function finishActivation(result: boolean | Promise<boolean>): void {
+  if (typeof result === 'boolean') {
+    if (result) close()
+    return
+  }
+  void result.then(accepted => { if (accepted) close() })
+}
 
 function onGlobalKeydown(event: KeyboardEvent): void {
+  if (matchesKeyboardShortcut(event, OPEN_COMMAND_PALETTE_SHORTCUT, true)) {
+    event.preventDefault()
+    showCommands()
+    return
+  }
   if (!matchesKeyboardShortcut(event, OPEN_GLOBAL_SEARCH_SHORTCUT, true)) return
   event.preventDefault()
   show()
@@ -34,14 +48,14 @@ function onListKeydown(event: KeyboardEvent): void {
   if (event.key === 'ArrowUp') { event.preventDefault(); moveActive(-1); return }
   if (event.key !== 'Enter') return
   event.preventDefault()
-  if (activateCurrent()) close()
+  finishActivation(activateCurrent())
 }
 
 function activate(id: string): void {
   const target = flatResults.value.find((result) => result.id === id)
-  if (target === undefined) return
-  target.activate()
-  close()
+  if (target === undefined || target.disabled) return
+  const activated = target.activate()
+  finishActivation(activated instanceof Promise ? activated : activated !== false)
 }
 
 watch(open, (value) => { if (!value) reset() })
@@ -64,30 +78,37 @@ defineExpose({ show, close })
       <span class="hidden min-w-0 truncate text-gc-12_5 xl:inline">{{ SHELL_COPY.search }}</span>
       <kbd aria-hidden="true" class="ml-auto hidden shrink-0 font-mono text-gc-11 xl:inline">{{ SHELL_COPY.shortcut }}</kbd>
     </button>
-    <GcModal :open="open" :title="GLOBAL_SEARCH_COPY.title" @close="close">
+    <GcModal :open="open" :title="commandMode ? GLOBAL_SEARCH_COPY.commandTitle : GLOBAL_SEARCH_COPY.title" @close="close">
       <div data-ui="global-search.body" class="flex w-gc-420 flex-col gap-gc-8">
         <input
           v-model="query" type="text" role="combobox" data-ui="global-search.input" autofocus
           aria-autocomplete="list" autocomplete="off" :aria-expanded="hasResults"
           :aria-controls="hasResults ? listboxId : undefined" :aria-activedescendant="activeOptionId"
-          :aria-label="GLOBAL_SEARCH_COPY.title" :placeholder="SHELL_COPY.search"
+          :aria-label="commandMode ? GLOBAL_SEARCH_COPY.commandTitle : GLOBAL_SEARCH_COPY.title"
+          :placeholder="commandMode ? GLOBAL_SEARCH_COPY.commandPlaceholder : SHELL_COPY.search"
           class="rounded-gc-6 border border-bd bg-elev px-gc-9 py-gc-8 text-gc-13 text-tx focus-visible:outline-ac"
           @keydown="onListKeydown"
         >
+        <p v-if="!commandMode" data-ui="global-search.command-hint" class="px-gc-4 text-gc-11 text-tx3">
+          {{ GLOBAL_SEARCH_COPY.commandHint }} <kbd>{{ keyboardShortcutChord(OPEN_COMMAND_PALETTE_SHORTCUT, isMacOsPlatform()).join('') }}</kbd>
+        </p>
         <p v-if="!hasResults" data-ui="global-search.empty" class="px-gc-4 py-gc-8 text-gc-12 text-tx2">
           {{ GLOBAL_SEARCH_COPY.noMatches }}
         </p>
-        <div v-if="hasResults" :id="listboxId" role="listbox" :aria-label="GLOBAL_SEARCH_COPY.title" data-ui="global-search.listbox">
+        <div v-if="hasResults" :id="listboxId" role="listbox" :aria-label="commandMode ? GLOBAL_SEARCH_COPY.commandTitle : GLOBAL_SEARCH_COPY.title" data-ui="global-search.listbox">
           <div v-for="section in sections" :key="section.id" role="group" :aria-label="section.label" data-ui="global-search.section" :data-section="section.id">
             <h3 aria-hidden="true" class="px-gc-4 py-gc-4 text-gc-11 font-semibold uppercase text-tx3">{{ section.label }}</h3>
             <div
               v-for="result in section.results" :id="optionId(indexOf(result.id))" :key="result.id" role="option" data-ui="global-search.result"
-              :data-active="activeResult?.id === result.id" :aria-selected="activeResult?.id === result.id"
-              class="flex w-full cursor-pointer flex-col items-start gap-gc-2 rounded-gc-6 px-gc-9 py-gc-6 text-left hover:bg-elev aria-selected:bg-elev"
+              :data-active="activeResult?.id === result.id" :aria-selected="activeResult?.id === result.id" :aria-disabled="result.disabled || undefined"
+              class="flex w-full cursor-pointer flex-col items-start gap-gc-2 rounded-gc-6 px-gc-9 py-gc-6 text-left hover:bg-elev aria-selected:bg-elev aria-disabled:cursor-default aria-disabled:opacity-dimmed"
               @mousedown.prevent @click="activate(result.id)"
               @mouseenter="activeIndex = indexOf(result.id)"
             >
-              <span class="text-gc-13 text-tx">{{ result.label }}</span>
+              <span class="flex w-full items-center justify-between gap-gc-8 text-gc-13 text-tx">
+                <span>{{ result.label }}</span>
+                <kbd v-if="result.shortcut" class="shrink-0 font-mono text-gc-11 text-tx3">{{ keyboardShortcutChord(result.shortcut, isMacOsPlatform()).join('') }}</kbd>
+              </span>
               <small class="text-gc-11 text-tx3">{{ result.detail }}</small>
             </div>
           </div>

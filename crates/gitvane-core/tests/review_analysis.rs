@@ -328,6 +328,8 @@ async fn unavailable_or_incomplete_linked_worktrees_use_managed_repository() {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     };
     store.upsert_pull_request(pull_request.clone()).await.expect("pull request stored");
     let checkout = directory.path().join("checkout");

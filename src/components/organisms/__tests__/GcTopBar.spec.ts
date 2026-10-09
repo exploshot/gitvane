@@ -43,6 +43,7 @@ const DASHBOARD_SELECTOR = '[data-ui="workspace-tab-dashboard"]'
 const TAB_MEMBER_SELECTOR = '[data-ui="workspace-tab-member"]'
 const TAB_CLOSE_SELECTOR = '[data-ui="workspace-tab-close"]'
 const NEW_TAB_SELECTOR = '[data-ui="workspace-tab-new"]'
+const TAB_MENU_SELECTOR = '[data-ui="workspace-tab-menu"] [data-ui="menu-button.trigger"]'
 const GLOBAL_SEARCH_SELECTOR = '[data-ui="global-search.trigger"]'
 
 const NAVIGATION_HISTORY_CONTROLS = 2
@@ -52,9 +53,10 @@ const DASHBOARD_CONTROLS = 1
 // remote-connect trigger, Clone) only mount once the menu is opened.
 const TOPBAR_ACTION_CONTROLS = 2
 const NEW_TAB_CONTROLS = 1
+const TAB_MENU_CONTROLS = 1
 const CONTROLS_PER_TAB = 2
 const REPO_SOURCE_OPEN_SELECTOR = '[data-ui="repo-source.open"]'
-const REPO_SOURCE_MENU_TRIGGER_SELECTOR = '[data-ui="menu-button.trigger"]'
+const REPO_SOURCE_MENU_TRIGGER_SELECTOR = '[data-ui="repo-source.group"] [data-ui="menu-button.trigger"]'
 const REPO_SOURCE_MENU_PANEL_SELECTOR = '[data-ui="menu-button.panel"]'
 const REPO_SOURCE_REMOTE_SELECTOR = '[data-ui="repo-source.remote"]'
 const REPO_SOURCE_CLONE_SELECTOR = '[data-ui="repo-source.clone"]'
@@ -145,10 +147,11 @@ function controlPopulation(wrapper: VueWrapper, tabCount: number): number {
   expect(wrapper.findAll(TAB_MEMBER_SELECTOR)).toHaveLength(tabCount)
   expect(wrapper.findAll(TAB_CLOSE_SELECTOR)).toHaveLength(tabCount)
   expect(wrapper.findAll(NEW_TAB_SELECTOR)).toHaveLength(NEW_TAB_CONTROLS)
+  expect(wrapper.findAll(TAB_MENU_SELECTOR)).toHaveLength(TAB_MENU_CONTROLS)
   expect(wrapper.findAll(REPO_SOURCE_OPEN_SELECTOR)).toHaveLength(1)
   expect(wrapper.findAll(REPO_SOURCE_MENU_TRIGGER_SELECTOR)).toHaveLength(1)
   expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
-  return NAVIGATION_HISTORY_CONTROLS + DASHBOARD_CONTROLS + TOPBAR_ACTION_CONTROLS + NEW_TAB_CONTROLS + CONTROLS_PER_TAB * tabCount + globalSearchControls.length
+  return NAVIGATION_HISTORY_CONTROLS + DASHBOARD_CONTROLS + TOPBAR_ACTION_CONTROLS + NEW_TAB_CONTROLS + TAB_MENU_CONTROLS + CONTROLS_PER_TAB * tabCount + globalSearchControls.length
 }
 
 function mainWindow(): WindowConfig {

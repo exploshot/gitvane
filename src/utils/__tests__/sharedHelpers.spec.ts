@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { errorMessage, toIpcError } from '@/utils/ipcError'
+import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -11,6 +12,11 @@ describe('IPC rejection helpers', () => {
     expect(errorMessage('rejected', 'fallback')).toBe('fallback')
     expect(errorMessage('rejected', null)).toBeNull()
     expect(toIpcError('rejected', 'fallback')).toEqual({ code: 'ipc', message: 'fallback' })
+  })
+
+  it('classifies a string transport mismatch while keeping unrelated strings on fallback copy', () => {
+    expect(toIpcError('unknown command get_commit_graph', 'fallback').message).toBe(IPC_CONTRACT_COPY.recovery)
+    expect(toIpcError('rejected', 'fallback').message).toBe('fallback')
   })
 })
 

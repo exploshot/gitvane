@@ -1,4 +1,4 @@
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type {
   PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings,
 } from '@/types/generated/bindings'

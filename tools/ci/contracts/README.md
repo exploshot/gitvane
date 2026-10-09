@@ -1,8 +1,8 @@
 # IPC binding contract
 
 NGG-475 freezes the full generated Tauri binding while command bodies move.
-Generated TypeScript remains ignored under NGG-32; the committed contract is a
-209-command inventory, byte length, and SHA-256 digest, captured from the
+Generated TypeScript remains ignored under NGG-32; the committed contract records
+the command inventory, byte length, and SHA-256 digest, captured from the
 revision its `baselineCommit` names. The 203-command surface was approved at
 `f38bcf08035b423d53b72dfe67ecc980b34ed674`, including the five NGG-304
 local-review commands and the NGG-218 remote-branch resolver; NGG-178 adds
@@ -43,8 +43,8 @@ and ancestry requirements all still apply; a declaration whose bindings turn out
 identical to the baseline is refused, so the flag cannot be left on. Capture
 prints the ticket, both digests and byte counts, and the added and removed
 command names, and the manifest then records HEAD as `baselineCommit`. Adding or
-removing a command additionally requires `EXPECTED_COMMAND_COUNT` in
-`tools/ci/ipc_bindings_contract.py` to be changed under review.
+removing a command changes the expected count derived from
+`src-tauri/src/lib.rs` and requires the recorded inventory to be updated.
 
 `baselineCommit` names the revision whose generated bindings these bytes are.
 Its format is validated by the helper; the Make target establishes its meaning by

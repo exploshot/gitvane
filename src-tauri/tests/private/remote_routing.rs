@@ -1723,6 +1723,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("provider_version_below_minimum", IpcErrorCode::Provider),
         ("provider_response_field", IpcErrorCode::Provider),
         ("provider_repository_identity_changed", IpcErrorCode::Provider),
+        ("provider_account_mismatch", IpcErrorCode::Credential),
         ("provider_repository_not_admitted", IpcErrorCode::RepositoryNotInSession),
         ("provider_account_in_use", IpcErrorCode::AccountRegistry),
         ("provider", IpcErrorCode::Provider),
@@ -1915,6 +1916,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("history_pin_retirement_overflow", IpcErrorCode::HistoryPinRetirementOverflow),
         ("structural_helper_cleanup", IpcErrorCode::StructuralHelperCleanup),
     ];
+    assert!(!cases.is_empty());
     assert!(!shared_errors::ERROR_CODES.is_empty());
     assert!(cases.len() >= shared_errors::ERROR_CODES.len());
     assert_eq!(cases.len(), shared_errors::ERROR_CODES.len());

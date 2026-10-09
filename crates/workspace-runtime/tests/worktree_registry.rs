@@ -6,7 +6,9 @@ use shared_types::{
 use std::sync::Arc;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::mutations::MutationOperation;
-use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
+use workspace_runtime::reads::{
+    ReadOperation, ReadServices, execute_read, grant_read_worktree_states,
+};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -449,6 +451,36 @@ async fn batch_worktree_state_read_grants_registered_linked_checkouts() {
             read.state.as_ref().is_some_and(|state| state.worktree.path == linked.to_str().unwrap())
         }));
     }
+}
+
+#[test]
+fn batch_worktree_grant_keeps_healthy_rows_when_one_checkout_disappears() {
+    let (_root, main, scope, _scheduler) = fixture();
+    let repository = git2::Repository::open(&main).unwrap();
+    let parent = main.parent().unwrap();
+    let missing = parent.join("batch-missing");
+    let healthy = parent.join("batch-healthy");
+    repository.worktree("batch-missing", &missing, None).unwrap();
+    repository.worktree("batch-healthy", &healthy, None).unwrap();
+    let paths = [missing.to_str().unwrap().to_owned(), healthy.to_str().unwrap().to_owned()];
+    let mut states = git_engine::get_worktree_states(main.to_str().unwrap(), &paths).unwrap();
+    let populated = states.iter().filter(|read| read.state.is_some()).count();
+    assert_eq!(populated, paths.len());
+    let common = git_engine::repository_identity(main.to_str().unwrap()).unwrap();
+    std::fs::rename(missing.join(".git"), missing.join(".git-unavailable")).unwrap();
+
+    grant_read_worktree_states(&scope, &main, &common, &mut states).unwrap();
+
+    assert_eq!(states.len(), paths.len());
+    let unavailable = states.iter().find(|read| read.path == paths[0]).unwrap();
+    assert!(unavailable.state.is_none());
+    assert!(unavailable.error.is_some());
+    let available = states.iter().find(|read| read.path == paths[1]).unwrap();
+    assert!(available.state.is_some());
+    assert!(available.error.is_none());
+    let identity = repository_identity_from_directory(&healthy).unwrap();
+    assert!(scope.lookup(&identity).unwrap().is_some());
+    assert!(scope.admit(&main).is_ok());
 }
 
 #[tokio::test]

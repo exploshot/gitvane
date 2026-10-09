@@ -1,7 +1,6 @@
 const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 const SAFE_LINK_PROTOCOLS = ['http://', 'https://']
 // see NGG-232 H2: bounded quantifiers cap backtracking on an unmatched opener
-// (e.g. thousands of `[`) to O(n * bound) instead of the prior O(n^2) blowup.
 const INLINE_SPAN_MAX = 2000
 const LINK_LABEL_MAX = 300
 const LINK_URL_MAX = 2000
@@ -51,8 +50,9 @@ function memoizedRender(source: string, render: (value: string) => string): stri
 }
 
 export function renderSafeMarkdown(source: string): string {
-  if (source.length > SAFE_MARKDOWN_MAX_SOURCE_BYTES) return ''
-  if (encoder.encode(source).length > SAFE_MARKDOWN_MAX_SOURCE_BYTES) return ''
+  if (source.length > SAFE_MARKDOWN_MAX_SOURCE_BYTES || encoder.encode(source).length > SAFE_MARKDOWN_MAX_SOURCE_BYTES) {
+    return memoizedRender(source, (value) => value.trim().length === 0 ? '' : `<p>${escapeHtml(value).replace(/\n/g, '<br>')}</p>`)
+  }
   return memoizedRender(source, (value) => {
     const blocks = value.split(/\n{2,}/).filter((block) => block.trim().length > 0)
     if (blocks.length === 0) return ''

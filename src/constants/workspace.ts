@@ -45,7 +45,7 @@ export const NEW_TAB_ICON: IconName = 'plus'
 
 export const CLASS_SEPARATOR = ' '
 export const UNAVAILABLE_TAB_DIM_CLASS = 'opacity-dimmed'
-export const WORKSPACE_TABS_LAYOUT_CLASSES = 'flex h-gc-32 min-w-gc-238 shrink items-stretch gap-gc-8'
+export const WORKSPACE_TABS_LAYOUT_CLASSES = 'flex h-gc-32 min-w-gc-320 shrink items-stretch gap-gc-8'
 export const WORKSPACE_TAB_STRIP_CLASSES = 'workspace-tab-strip flex min-w-gc-96 flex-1 gap-gc-8 overflow-x-auto'
 export const WORKSPACE_TAB_SURFACE_CLASSES = {
   current: 'rounded-gc-7 border-bd bg-elev2 text-tx shadow-sm',
@@ -65,6 +65,8 @@ export const WORKSPACE_TAB_COPY = {
   unnamedRepository: 'Repository',
   openWorkspacesLabel: 'Open workspaces',
   dashboardLabel: 'Dashboard',
+  tabMenuLabel: 'Open workspace tabs',
+  unavailableLabel: 'Unavailable',
   newTabLabel: 'Open a repository in a new tab',
   closeTabLabel: (label: string) => `Close ${label}`,
 } as const

@@ -5,7 +5,7 @@ import { isByteArray, isRecord as record } from '@/composables/validation'
 import { MAX_LINE_NUMBER } from '@/constants/diff'
 import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContextDirection, DiffContextGap } from '@/constants/diffContext'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { DiffContext, DiffFile, DiffLine } from '@/types/generated/bindings'
 
 function lineNumber(value: unknown): value is number {

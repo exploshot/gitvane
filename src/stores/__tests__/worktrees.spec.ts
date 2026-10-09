@@ -74,6 +74,41 @@ function deferred<T>() {
 }
 
 describe('repository worktree slice', () => {
+  it.each([
+    ['listWorktrees', 'result'], ['getWorktreeStates', 'result'],
+    ['listWorktrees', 'rejection'], ['getWorktreeStates', 'rejection'],
+  ] as const)(
+    'marks the repository unavailable when %s cannot access its path through a %s', async (command, failureMode) => {
+      const store = useRepositoryStore()
+      const missing: IpcError = { code: 'repository_path_unavailable', message: 'Repository path is unavailable.' }
+      store.$patch({ repoPath: current.path, loadState: 'ready', status })
+      expect(records.length).toBeGreaterThan(0)
+      if (failureMode === 'result') commands[command].mockResolvedValueOnce({ status: 'error', error: missing })
+      else commands[command].mockRejectedValueOnce(missing)
+
+      await store.loadWorktrees()
+
+      expect(store.loadState).toBe('error')
+      expect(store.error).toEqual(missing)
+      expect(store.worktreeLoadState).toBe('error')
+      expect(store.worktreeRows).toHaveLength(0)
+    },
+  )
+
+  it('marks the repository unavailable when a lazy worktree scan loses its path', async () => {
+    const store = useRepositoryStore()
+    const missing: IpcError = { code: 'repository_path_unavailable', message: 'Repository path is unavailable.' }
+    store.$patch({ repoPath: current.path, loadState: 'ready', status })
+    await store.loadWorktrees(null, true)
+    expect(store.worktreeRows.length).toBeGreaterThan(0)
+    commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: missing })
+
+    await store.loadLazyWorktreeStatuses()
+
+    expect(store.loadState).toBe('error')
+    expect(store.error).toEqual(missing)
+  })
+
   it('shares an in-flight list request between worktree callers for one repository', async () => {
     const store = useRepositoryStore()
     store.$patch({ repoPath: current.path, loadState: 'ready', status })
@@ -192,6 +227,8 @@ describe('repository worktree slice', () => {
     expect(store.worktreeRows[1]?.error?.code).toBe('validation')
     expect(store.worktreeRows[2]?.error).toEqual({ code: 'worktree', message: WORKTREE_COPY.unavailable })
     expect(store.worktreeRows.slice(3).every(row => row.state !== null)).toBe(true)
+    expect(store.loadState).toBe('ready')
+    expect(store.error).toBeNull()
   })
 
   it.each(['reload', 'worktrees', 'tab', 'path'] as const)(

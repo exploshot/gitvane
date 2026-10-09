@@ -148,6 +148,7 @@ describe('session restore', () => {
   it('keeps restoration on its original workspace when the active Pinia changes during the read', async () => {
     const original = createPinia()
     setActivePinia(original)
+    useSettingsStore(original).loaded = true
     enableRestore()
     stubLoadRepository(null)
     const pendingRead = { resolve: (_value: unknown): void => {} }

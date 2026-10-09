@@ -182,8 +182,8 @@ describe('App repository palette transition', () => {
 
 describe('GcRepositoryView', () => {
   it('covers every repository surface and graph tab', () => {
-    expect(REPOSITORY_SURFACES.length).toBe(7)
-    expect(repositorySurfaceCases.length).toBe(8)
+    expect(REPOSITORY_SURFACES.length).toBe(8)
+    expect(repositorySurfaceCases.length).toBe(9)
     expect(new Set(repositorySurfaceCases.map(({ surface }) => surface)).size).toBe(REPOSITORY_SURFACES.length)
   })
 

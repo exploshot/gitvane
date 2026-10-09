@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
+import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TIME_UNIT_MS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -11,6 +12,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
+import type { TrackerIssuePreview } from '@/types/generated/bindings'
 
 const ipc = vi.hoisted(() => ({
   resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), mapProviderRepository: vi.fn(),
@@ -21,6 +23,7 @@ const ipc = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 enableAutoUnmount(afterEach)
+afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = '' })
 
 const account = {
   connectionId: 'github|1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'exploshot',
@@ -34,6 +37,26 @@ const issue = { number: 973, title: '<script>alert(1)</script>', author: 'explos
   id: '973', state: 'open', assignee: 'exploshot', assignees: ['exploshot'], labels: [], source: 'gitHub',
   webUrl: 'https://github.com/exploshot/next-git-gui/issues/973', updatedAtMillis: Date.now(),
   description: null, commentCount: null }
+const detailFixture: TrackerIssuePreview = {
+  connectionId: 'work', issueId: 'NGG-59', summary: 'OAuth acceptance',
+  project: { key: 'NGG', name: 'GitVane', icon: null },
+  issueType: { name: 'Task', color: { red: 12, green: 34, blue: 56 } },
+  state: { name: 'Open', color: { red: 56, green: 78, blue: 90 } }, stateCategory: 'open',
+  priority: { name: 'Major', color: { red: 90, green: 120, blue: 150 } },
+  assignees: [{ login: 'marc', name: 'Marc', avatar: null }], labels: ['OAuth'],
+  dueDateMillis: null, resolvedAtMillis: null, descriptionExcerpt: '**Acceptance details**',
+  reporter: { login: 'alice', name: 'Alice', avatar: null },
+  createdAtMillis: Date.now(), updatedAtMillis: Date.now(),
+  linkedIssues: [{ issueId: 'NGG-57', summary: 'Consent', linkType: 'Depends on', state: { name: 'Open', color: null }, resolvedAtMillis: null }],
+  subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: 2,
+  latestComment: { author: { login: 'bob', name: 'Bob', avatar: null }, createdAtMillis: Date.now() },
+}
+function configureTrackerDetail(issuePreview: TrackerIssuePreview = detailFixture): void {
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }], lookupFailures: [] } })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: { kind: 'fresh', issues: [issuePreview], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: Date.now() } })
+  ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'ok', data: { kind: 'found', issue: issuePreview } })
+}
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -1030,6 +1053,13 @@ it('renders full-width PR-height issue rows with compact metadata and a detail p
     spentMinutes: null, commentCount: 3, latestComment: null,
   }], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: Date.now() } })
   ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'issue/NGG-1552-improve-issues', kind: 'localBranch', remoteName: null }] })
+  ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'ok', data: { kind: 'found', issue: {
+    connectionId: 'work', issueId: 'NGG-1552', summary: 'Improve Issues', project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null,
+    state: { name: 'In Progress', color: null }, stateCategory: 'inProgress', priority: { name: 'Major', color: null },
+    assignees: [{ login: 'marc', name: 'Marc', avatar: null }], labels: [], dueDateMillis: null, resolvedAtMillis: null,
+    descriptionExcerpt: '**Details**', reporter: null, createdAtMillis: null, updatedAtMillis: Date.now(), linkedIssues: [],
+    subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: 3, latestComment: null,
+  } } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
   await wrapper.findAll('.issue-pill').find(button => button.text() === 'In progress')!.trigger('click')
@@ -1039,10 +1069,134 @@ it('renders full-width PR-height issue rows with compact metadata and a detail p
   expect(row.text()).toContain('Major')
   expect(row.text()).not.toContain('tracker.example')
   await row.trigger('click')
+  await flushPromises()
   expect(wrapper.get('.issue-detail').text()).toContain('tracker.example')
   expect(wrapper.get('.issue-detail').text()).toContain('Details')
   expect(wrapper.get('.issue-detail').text()).toContain('3')
   expect(wrapper.get('.issue-detail').text()).toContain('issue/NGG-1552-improve-issues')
+})
+
+it('renders the same tracker fields in the hovercard and sidebar with loaded description', async () => {
+  configureTrackerDetail()
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' }, attachTo: document.body })
+  await flushPromises()
+  await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
+  await flushPromises()
+  const anchor = document.createElement('button')
+  document.body.append(anchor)
+  const hover = mount(GcIssueHovercard, { attachTo: document.body, props: { id: 'parity',
+    target: { reference: { connectionId: 'work', issueId: 'NGG-59' }, anchor }, loading: false,
+    outcome: { kind: 'found', issue: detailFixture },
+  } })
+  await flushPromises()
+  const sidebar = wrapper.get('.issue-detail')
+  const hoverFields = document.querySelector<HTMLElement>('[data-issue-hovercard] [data-issue-fields]')
+  expect(hoverFields).not.toBeNull()
+  expect(sidebar.get('[data-issue-fields]').element.textContent?.replace(/\s+/g, ' ').trim()).toBe(hoverFields?.textContent?.replace(/\s+/g, ' ').trim())
+  expect(sidebar.get('[data-issue-description] strong').text()).toBe('Acceptance details')
+  expect(sidebar.text()).toContain(copy.descriptionExcerpt)
+  expect(sidebar.text()).toContain('NGG-57')
+  expect(sidebar.text()).toContain(copy.commentsUnsupported)
+  expect(sidebar.text()).not.toContain(copy.noDescription)
+  expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/repos/next-git-gui', 'work', 'NGG-59')
+  hover.unmount()
+  wrapper.unmount()
+  anchor.remove()
+})
+
+it('shows an empty tracker description and no comments only after a successful detail lookup', async () => {
+  const empty = { ...detailFixture, descriptionExcerpt: null, commentCount: 0, latestComment: null }
+  configureTrackerDetail(empty)
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
+  await flushPromises()
+  const detail = wrapper.get('.issue-detail')
+  expect(detail.text()).toContain(copy.noDescription)
+  expect(detail.text()).toContain(copy.noComments)
+  expect(detail.text()).not.toContain(copy.commentsUnavailable)
+})
+
+it('shows a typed detail failure with Retry and clears stale description and comments', async () => {
+  configureTrackerDetail()
+  ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: { kind: 'unavailable',
+    connectionId: 'work', issueId: 'NGG-59', reason: 'network' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
+  await flushPromises()
+  const detail = wrapper.get('.issue-detail')
+  expect(detail.get('[role="alert"]').text()).toContain(copy.network)
+  expect(detail.find('[data-issue-fields]').exists()).toBe(false)
+  expect(detail.find('[data-issue-description]').exists()).toBe(false)
+  expect(detail.text()).not.toContain(copy.noDescription)
+  expect(detail.text()).not.toContain(copy.commentsUnavailable)
+  await detail.get('[role="alert"] button').trigger('click')
+  await flushPromises()
+  expect(detail.get('[data-issue-description]').text()).toContain('Acceptance details')
+  expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
+})
+
+it.each(['error result', 'rejected promise'] as const)('clears issue actions when tracker detail reports a missing repository through %s', async outcome => {
+  configureTrackerDetail()
+  const missing = { code: 'repository_not_found', message: 'repository disappeared' }
+  if (outcome === 'error result') ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'error', error: missing })
+  else ipc.getIssueTrackerPreview.mockRejectedValueOnce(missing)
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  expect(wrapper.findAll('.issue-row').length).toBeGreaterThan(0)
+  await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(wrapper.findAll('.issue-row')).toHaveLength(0)
+  expect(wrapper.find('[data-ui="issue.start"]').exists()).toBe(false)
+  expect(wrapper.find('.issue-detail').exists()).toBe(false)
+  expect(useToastStore().items).toEqual([])
+})
+
+it('reloads selected tracker detail after a list refresh with no update timestamp', async () => {
+  let current = { ...detailFixture, summary: 'Before refresh', descriptionExcerpt: 'Old description', updatedAtMillis: null }
+  configureTrackerDetail()
+  ipc.listOpenIssueTrackerIssues.mockImplementation(async () => ({ status: 'ok', data: {
+    kind: 'fresh', issues: [current], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: Date.now(),
+  } }))
+  ipc.getIssueTrackerPreview.mockImplementation(async () => ({ status: 'ok', data: { kind: 'found', issue: current } }))
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  expect(wrapper.findAll('.issue-row').length).toBeGreaterThan(0)
+  await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-issue-description]').text()).toContain('Old description')
+
+  current = { ...current, summary: 'After refresh', descriptionExcerpt: 'New description' }
+  await wrapper.get('[data-ui="issues.refresh"]').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.get('[data-issue-key="work:NGG-59"]').text()).toContain('After refresh')
+  expect(wrapper.get('[data-issue-description]').text()).toContain('New description')
+  expect(wrapper.get('[data-issue-description]').text()).not.toContain('Old description')
+  expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
+})
+
+it('keeps pending detail progress in Background jobs and discards a result after repository loss', async () => {
+  configureTrackerDetail()
+  let finish!: (value: { status: 'ok'; data: { kind: 'found'; issue: typeof detailFixture } }) => void
+  ipc.getIssueTrackerPreview.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
+  const jobs = useBackgroundTasksStore().tasks.filter(task => task.subject === copy.detailLoading)
+  expect(jobs.length).toBeGreaterThan(0)
+  expect(jobs).toHaveLength(1)
+  expect(wrapper.get('.issue-detail').text()).not.toContain(copy.detailLoading)
+  await wrapper.setProps({ repoPath: null })
+  finish({ status: 'ok', data: { kind: 'found', issue: detailFixture } })
+  await flushPromises()
+  expect(wrapper.find('.issue-detail').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('Acceptance details')
 })
 
 it('filters issues by search and source and sorts rows by title', async () => {
@@ -1330,8 +1484,8 @@ it('sorts provider issues by update time and renders their updated values', asyn
   expect(wrapper.findAll('.issue-updated').every(label => label.text() !== copy.noUpdated)).toBe(true)
 })
 
-it('shows provider description, comment count and a matching open review tab', async () => {
-  const detailed = { ...issue, description: '**Review details** <script>alert(1)</script>', commentCount: 4 }
+it('shows provider fields, description, comment status and a matching open review tab', async () => {
+  const detailed = { ...issue, description: '**Review details** <script>alert(1)</script>', commentCount: 4, labels: ['triage'] }
   ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [detailed], nextCursor: null } })
   useWorkspaceStore().openReviewTab({ connectionId: repository.connectionId, remoteId: repository.remoteId,
     fullPath: repository.fullPath, number: 18 }, 'Fix #973 in PR 18')
@@ -1342,8 +1496,13 @@ it('shows provider description, comment count and a matching open review tab', a
   await wrapper.get('.issue-row').trigger('click')
   const detail = wrapper.get('.issue-detail')
   expect(detail.text()).toContain('Review details')
+  expect(detail.get('[data-issue-fields]').text()).toContain('triage')
+  expect(detail.get('[data-issue-fields]').text()).toContain('exploshot')
+  expect(detail.text()).toContain(copy.commentsUnsupported)
   expect(detail.find('script').exists()).toBe(false)
-  expect(detail.findAll('section').find(section => section.get('h3').text() === copy.comments)?.text()).toContain('4')
+  const sections = detail.findAll('section')
+  expect(sections.length).toBeGreaterThan(0)
+  expect(sections.find(section => section.get('h3').text() === copy.comments)?.text()).toContain('4')
   expect(detail.text()).toContain(copy.linkedPullRequests)
   expect(detail.text()).toContain('Fix #973 in PR 18')
   expect(detail.text()).not.toContain('Unrelated #973')

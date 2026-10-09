@@ -9,10 +9,74 @@ DEFINITION = ROOT / 'nix/agent-guest-image.nix'
 LINT_SMOKE = ROOT / 'nix/guest-lint-smoke.sh'
 DAGGER = ROOT / 'ci/src/guest_image.ts'
 RELAY = ROOT / 'nix/guest-mcp-relay.c'
+TASK_SERVICE = ROOT / 'nix/guest-task-service.c'
+PREVIEW_PROXY = ROOT / 'nix/guest-preview-proxy.c'
+PREVIEW_BACKEND = ROOT / 'crates/agents/src/microvm/backend.rs'
+PREVIEW_LAUNCHER = ROOT / 'crates/agents/src/microvm/preview.rs'
+LINUX_BACKEND = ROOT / 'crates/agents/src/microvm/linux.rs'
+MACOS_BACKEND = ROOT / 'crates/agents/src/microvm/macos.rs'
 WORKFLOW = ROOT / '.github/workflows/guest-image.yml'
 
 
 class GuestImageDefinitionTests(unittest.TestCase):
+    def test_preview_proxy_is_built_into_the_guest_and_dials_only_loopback(self):
+        image = DEFINITION.read_text()
+        proxy = PREVIEW_PROXY.read_text()
+        self.assertIn('${./guest-preview-proxy.c}', image)
+        self.assertIn('root/bin/gitvane-preview-proxy', image)
+        self.assertIn('::once:/bin/gitvane-preview-proxy', image)
+        self.assertIn('${busybox}/bin/ip link set lo up', image)
+        self.assertIn('.sin_addr.s_addr = htonl(INADDR_LOOPBACK)', proxy)
+        self.assertIn('#define MAX_CONNECTIONS 16', proxy)
+        self.assertIn('poll(streams, 2, -1)', proxy)
+        self.assertIn('SO_RCVTIMEO, &no_timeout', proxy)
+        self.assertNotIn('MAX_BYTES', proxy)
+        guest_port = re.findall(r'^#define PREVIEW_PORT (\d+)$', proxy, re.MULTILINE)
+        host_port = re.findall(r'^pub const PREVIEW_PORT: u32 = (\d+);$', PREVIEW_BACKEND.read_text(), re.MULTILINE)
+        self.assertEqual(len(guest_port), 1)
+        self.assertEqual(len(host_port), 1)
+        self.assertEqual(guest_port, host_port)
+
+    def test_preview_tasks_drop_root_and_cgroup_write_privileges(self):
+        task = TASK_SERVICE.read_text()
+        image = DEFINITION.read_text()
+        self.assertIn('setgroups(0, NULL)', task)
+        self.assertIn('setresgid(PREVIEW_GID, PREVIEW_GID, PREVIEW_GID)', task)
+        self.assertIn('setresuid(PREVIEW_UID, PREVIEW_UID, PREVIEW_UID)', task)
+        self.assertIn('prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)', task)
+        self.assertIn('"-R", PREVIEW_OWNER', task)
+        self.assertLess(task.index('prepare_preview_workspace()'), task.index('setresuid(PREVIEW_UID'))
+        self.assertLess(task.index('setresuid(PREVIEW_UID'), task.index('chdir(task->preview'))
+        self.assertIn('previewUid = 1000;', image)
+        self.assertIn('previewGid = 1000;', image)
+        self.assertIn('chown ${toString previewUid}:${toString previewGid} /scratch', image)
+        self.assertIn('chmod ${previewScratchMode} /scratch', image)
+        self.assertIn('chmod ${temporaryMode} /tmp', image)
+        self.assertIn('root/bin/chown', image)
+
+    def test_preview_residue_is_scoped_to_task_cgroup(self):
+        task = TASK_SERVICE.read_text()
+        residue = task.split('static int residue(', 1)[1].split('static int output(', 1)[0]
+        self.assertIn('"%s/cgroup.procs"', residue)
+        self.assertNotIn('opendir("/proc")', residue)
+        self.assertIn('residue(cgroup)', task)
+
+    def test_preview_share_is_read_only_at_both_vm_backends(self):
+        linux = LINUX_BACKEND.read_text()
+        macos = MACOS_BACKEND.read_text()
+        self.assertIn('virtio.arg("--readonly")', linux)
+        self.assertIn('Device::Share { read_only: true, .. }', linux)
+        self.assertIn('libc::getppid() != parent_pid', linux)
+        self.assertIn('VZSharedDirectory::initWithURL_readOnly(', macos)
+        self.assertIn('*read_only,', macos)
+
+    def test_preview_ownership_is_recorded_before_share_creation_and_stop_removes_it(self):
+        source = PREVIEW_LAUNCHER.read_text()
+        launch = source.split('impl PreviewGuestLauncher for MicroVmPreviewLauncher', 1)[1]
+        self.assertLess(launch.index('record(PreviewVmOwnership'), launch.index('fs::DirBuilder::new()'))
+        stop = source.split('impl PreviewGuest for MicroVmPreviewGuest', 1)[1]
+        self.assertLess(stop.index('fs::remove_dir_all(directory)'), stop.index('PreviewGuestStop::Stopped'))
+
     def test_both_linux_architectures_share_one_definition(self):
         flake = FLAKE.read_text()
         systems = re.search(r'flake-utils\.lib\.eachSystem\s*\[([^]]+)\]', flake)
@@ -84,8 +148,11 @@ class GuestImageDefinitionTests(unittest.TestCase):
         source = DEFINITION.read_text()
         smoke = LINT_SMOKE.read_text()
         self.assertIn('inherit pkgs pkgsUnstable rustToolchain system;', FLAKE.read_text())
-        self.assertIn('ln -s ${nodejs}/bin/npm root/bin/npm', source)
-        for executable in ('cargo', 'cargo-clippy', 'clippy-driver', 'rustc'):
+        commands = (ROOT / 'nix/guest-commands.json').read_text()
+        self.assertIn('"path":"/bin/npm","package":"nodejs"', commands)
+        self.assertIn('root${command.path}', source)
+        self.assertIn('"path":"/bin/cargo","package":"rust-toolchain"', commands)
+        for executable in ('cargo-clippy', 'clippy-driver', 'rustc'):
             with self.subTest(executable=executable):
                 self.assertIn(f'ln -s ${{rustToolchain}}/bin/{executable} root/bin/{executable}', source)
         self.assertIn('${busybox}/bin/sh ${./guest-lint-smoke.sh} rootfs.img', source)

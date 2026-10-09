@@ -94,7 +94,13 @@ pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
 pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
 pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_settings";
-pub const SQL_TABLE_NAMES: [&str; 93] = [
+pub const PREVIEW_SETTINGS_TABLE: &str = "preview_settings";
+pub const PREVIEW_SESSIONS_TABLE: &str = "preview_sessions";
+pub const PREVIEW_VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
+pub const SQL_TABLE_NAMES: [&str; 96] = [
+    PREVIEW_SETTINGS_TABLE,
+    PREVIEW_SESSIONS_TABLE,
+    PREVIEW_VM_OWNERSHIP_TABLE,
     MCP_APPROVAL_SCOPE_TABLE,
     MCP_APPROVAL_POLICY_DIGESTS_TABLE,
     MCP_APPROVAL_BOUNDARIES_TABLE,

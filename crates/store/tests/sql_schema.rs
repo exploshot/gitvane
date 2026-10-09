@@ -14,13 +14,14 @@ use store::sql_schema::{
     mcp_approval_boundaries, mcp_approval_policy_digests, mcp_approval_scope,
     mcp_server_activations, mcp_tool_approvals, microvm_residue, microvm_sessions,
     model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
-    pool_history_retention_settings, pr_inbox_last_used_filter, provider_account,
-    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
-    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
-    pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
-    pull_request_sync_state, recent_repository, recent_repository_import, repository,
-    repository_configuration_legacy_keys, repository_provider_link, review_analysis,
-    review_analysis_chunk, review_analysis_configured_teammate, review_analysis_file_index,
+    pool_history_retention_settings, pr_inbox_last_used_filter, preview_sessions, preview_settings,
+    preview_vm_ownership, provider_account, provider_account_team, provider_account_team_refresh,
+    provider_repository, pull_request, pull_request_cache_revision, pull_request_inbox_entry,
+    pull_request_inbox_state, pull_request_review_comparison,
+    pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
+    recent_repository, recent_repository_import, repository, repository_configuration_legacy_keys,
+    repository_provider_link, review_analysis, review_analysis_chunk,
+    review_analysis_configured_teammate, review_analysis_file_index,
     review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
     review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
     saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
@@ -1426,6 +1427,73 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, String, i64)>(&mut connection)
         .expect("microVM residue projection");
     assert!(microvm_residue_rows.is_empty());
+    covered += 1;
+
+    let preview_settings_rows = preview_settings::table
+        .select((
+            preview_settings::repository_identity,
+            preview_settings::provider_repository_id,
+            preview_settings::pull_request_id,
+            preview_settings::revision,
+            preview_settings::schema_version,
+            preview_settings::proposal_json,
+            preview_settings::local_authorization_json,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, i32, String, Option<String>)>(&mut connection)
+        .expect("preview settings projection");
+    assert!(preview_settings_rows.is_empty());
+    covered += 1;
+
+    let preview_session_rows =
+        preview_sessions::table
+            .select((
+                preview_sessions::repository_identity,
+                preview_sessions::provider_repository_id,
+                preview_sessions::pull_request_id,
+                preview_sessions::revision,
+                preview_sessions::generation,
+                preview_sessions::phase,
+                preview_sessions::connection,
+                preview_sessions::failure,
+                preview_sessions::stop_reason,
+                preview_sessions::cleanup_error,
+            ))
+            .limit(ZERO_ROWS)
+            .load::<(
+                String,
+                String,
+                String,
+                String,
+                i64,
+                String,
+                String,
+                Option<String>,
+                Option<String>,
+                i32,
+            )>(&mut connection)
+            .expect("preview session projection");
+    assert!(preview_session_rows.is_empty());
+    covered += 1;
+
+    let preview_vm_rows = preview_vm_ownership::table
+        .select((
+            preview_vm_ownership::repository_identity,
+            preview_vm_ownership::provider_repository_id,
+            preview_vm_ownership::pull_request_id,
+            preview_vm_ownership::revision,
+            preview_vm_ownership::generation,
+            preview_vm_ownership::session_id,
+            preview_vm_ownership::share_path,
+            preview_vm_ownership::scratch_path,
+            preview_vm_ownership::process_identity,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, i64, String, String, String, Option<String>)>(
+            &mut connection,
+        )
+        .expect("preview VM ownership projection");
+    assert!(preview_vm_rows.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

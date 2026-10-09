@@ -40,6 +40,8 @@ const TAURI_MACOS_EXPERIMENTAL_OUTPUT = '/tauri-macos-experimental-output/ngg'
 const TAURI_MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
 const DAEMON_MACOS_TARGET = CLI_MACOS_TARGET
 const DAEMON_BINARY = 'gitvane-daemon'
+const MUSL_DAEMON_TEST_DEBUG = '0'
+const MUSL_DAEMON_TEST_STRIP = 'symbols'
 const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
 const TAURI_MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)', 'x86_64-apple-darwin': 'x86_64' }
 const TAURI_MACOS_GUEST_ARCH: Record<string, string | undefined> = { 'aarch64-apple-darwin': 'aarch64-linux', 'x86_64-apple-darwin': 'x86_64-linux' }
@@ -80,7 +82,6 @@ const CARGO_TARGET_PATH = '/src/target'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_GENERATED_TYPES_VOLUME = `${CARGO_CACHE_PREFIX}-generated-types`
-const CARGO_REPOSITORY_LEASE_VOLUME = `${CARGO_CACHE_PREFIX}-lease-test-support`
 const CARGO_TAURI_MCP_VOLUME = `${CARGO_CACHE_PREFIX}-tauri-mcp`
 const CARGO_NATIVE_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-native-build`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
@@ -103,7 +104,7 @@ const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'sql_perm
 const ROOT_SSH_OWNERSHIP_TEST = 'stale_hook_gates_are_swept_before_the_next_push'
 const ROOT_SSH_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'git-engine', '--test', 'ssh_transport', '--', ROOT_SSH_OWNERSHIP_TEST, '--exact']
 const UNPRIVILEGED_WORKSPACE_TEST_ARGS = ['--locked', '--workspace', '--no-fail-fast', '--', '--skip', ROOT_OWNERSHIP_TEST, '--skip', ROOT_SSH_OWNERSHIP_TEST]
-const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-relay.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
+const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/remote_path.rs', 'crates/shared-types/src/review_order.rs', 'crates/shared-types/src/ipc_refusal.rs', 'crates/shared-types/src/dependency_insights.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
 const ESLINT_SOURCE = ['**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts', '**/*.vue']
@@ -162,9 +163,9 @@ const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_CACHE = 'rust-1.98-release'
-const DAEMON_LINT_CACHE = 'rust-1.98-clippy'
 const DAEMON_TEST_CACHE = 'rust-1.98-test'
-const DAEMON_TEST_PROFILE = 'release-test'
+const CARGO_REAL_ACCEPTANCE = 'tools/ci/acceptance/run_parallel.py'
+const CARGO_REAL_ACCEPTANCE_JOBS = '1'
 const REMOTE_LIVE_PACKAGE = 'providers-remote'
 const MICROVM_MEASUREMENT_PACKAGE = 'agents'
 const MICROVM_MEASUREMENT_TEST = 'agents_integration'
@@ -369,7 +370,7 @@ export class Ci {
   @func()
   async muslClippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
     const jobs = await this.probedCargoJobs(source, cargoJobs)
-    return this.withLaneRunId(this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_LINT_CACHE}`, jobs), runId)
+    return this.withLaneRunId(this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_TEST_CACHE}`, jobs), runId)
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--', '-D', 'warnings'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_GATED, MUSL_GATED_TEST_SOURCE, '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--message-format=json', '--', '-D', 'warnings'])
       .stdout()
@@ -382,7 +383,7 @@ export class Ci {
   }
 
   private daemonArtifactTestArguments(name: string, target: string): string[] {
-    return [...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--profile', DAEMON_TEST_PROFILE, '-p', name, '--target', target, '--test', DAEMON_ARTIFACT_TEST, '--no-fail-fast']
+    return [...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', name, '--target', target, '--test', DAEMON_ARTIFACT_TEST, '--no-fail-fast']
   }
 
   @func()
@@ -391,7 +392,9 @@ export class Ci {
     const capacity = await this.engineCapacity(source)
     const jobs = sizeOptimizedTestJobs(sizeGate(capacity, cargoJobs).cargoJobs, capacity)
     return this.withLaneRunId(this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`, jobs), runId)
-      .withExec([...LANE_POPULATION, LANE_POPULATION_PLATFORM, target, MUSL_POPULATION_SOURCES.join(POPULATION_SOURCE_SEPARATOR), '--locked', '--profile', DAEMON_TEST_PROFILE, '-p', DAEMON_PACKAGE, '--target', target, ...MUSL_DAEMON_TESTS.flatMap(name => ['--test', name]), '--no-fail-fast'])
+      .withEnvVariable('CARGO_PROFILE_TEST_DEBUG', MUSL_DAEMON_TEST_DEBUG)
+      .withEnvVariable('CARGO_PROFILE_TEST_STRIP', MUSL_DAEMON_TEST_STRIP)
+      .withExec([...LANE_POPULATION, LANE_POPULATION_PLATFORM, target, MUSL_POPULATION_SOURCES.join(POPULATION_SOURCE_SEPARATOR), '--locked', '-p', DAEMON_PACKAGE, '--target', target, ...MUSL_DAEMON_TESTS.flatMap(name => ['--test', name]), '--no-fail-fast'])
       .withExec(this.daemonArtifactTestArguments(DAEMON_ARTIFACT_SHARED_TYPES, target))
       .withExec(this.daemonArtifactTestArguments(DAEMON_ARTIFACT_REMOTE, target))
       .stdout()
@@ -786,7 +789,7 @@ export class Ci {
   @func()
   async repositoryLeaseTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
     const leaseTestArguments = ['--locked', '-p', 'workspace-runtime', '--features', 'lease-test-support', '--test', 'repository_leases', '--test', 'lease_gate', '--no-fail-fast']
-    return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs), CARGO_REPOSITORY_LEASE_VOLUME)), runId)
+    return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...leaseTestArguments])
       .stdout()
   }
@@ -1035,13 +1038,15 @@ export class Ci {
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
     let mcpRust: Container | undefined
+    let acceptanceRust: Container | undefined
 
     if (tests) {
       const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
-      rust = rust.withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
+      acceptanceRust = rust.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS)
+        .withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
         .withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId)
-        .withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])
-        .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
+        .withExec(['python3', CARGO_REAL_ACCEPTANCE])
+      rust = rust.withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_OWNERSHIP_TEST_ARGS])
         .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...ROOT_SSH_OWNERSHIP_TEST_ARGS])
       rust = this.rustTestContainer(rust)
         .withExec([...LANE_POPULATION, 'consolidated'])
@@ -1058,8 +1063,12 @@ export class Ci {
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
     }
     const runRust = async (): Promise<string> => {
-      const output = await rust.stdout()
-      return mcpRust === undefined ? output : `${output}\n${await mcpRust.stdout()}`
+      const outputs = await Promise.all([
+        rust.stdout(),
+        ...(mcpRust === undefined ? [] : [mcpRust.stdout()]),
+        ...(acceptanceRust === undefined ? [] : [acceptanceRust.stdout()]),
+      ])
+      return outputs.join('\n')
     }
 
     const laneRunners: Record<(typeof VERIFY_LANE_NAMES)[number], () => Promise<string>> = {

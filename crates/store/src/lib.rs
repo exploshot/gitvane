@@ -43,6 +43,7 @@ mod secure_fs;
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
+pub use sql::PreviewRecoveryWorkspace;
 pub use sql::agent_history::AGENT_RETENTION_BATCH_MAX;
 pub use sql::agent_tooling::{
     get_tool_approval_scope, list_server_activations, matching_tool_approvals, put_tool_approval,

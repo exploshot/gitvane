@@ -48,6 +48,10 @@ fn owners_accept_since_and_json_in_both_global_positions() {
 #[test]
 fn owners_json_reports_uncovered_hotspot_files_without_people() {
     let fixture = common::repository();
+    fixture
+        .repo
+        .remote("origin", "https://github.com/team/project.git")
+        .expect("GitHub remote configured");
     std::fs::write(
         fixture.path.join(common::TRACKED),
         "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\n",
@@ -75,6 +79,15 @@ fn owners_json_reports_uncovered_hotspot_files_without_people() {
     assert_eq!(exit, 0);
     assert_eq!(covered["result"]["state"], "available");
     assert_eq!(covered["result"]["files"].as_array().expect("covered files").len(), 0);
+}
+
+#[test]
+fn owners_json_reports_unknown_provider_as_typed_unavailable() {
+    let fixture = common::repository();
+    let (exit, reply) = common::json_in(&fixture.path, ["insights", "owners", "--since", "0"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["result"]["state"], "unavailable");
+    assert_eq!(reply["result"]["reason"], "ownership syntax unknown");
 }
 
 #[test]

@@ -1,3 +1,4 @@
+use shared_types::provider::ProviderKind;
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, JsonRpcVersion, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
     ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
@@ -13,7 +14,10 @@ const MISMATCHED_HOTSPOT_SINCE: i64 = CURRENT_HOTSPOT_SINCE + 1;
 
 #[test]
 fn owner_gap_read_rejects_misleading_directories_and_duplicate_files() {
-    let request = ReadOperation::CurrentOwnershipGaps { since: CURRENT_HOTSPOT_SINCE };
+    let request = ReadOperation::CurrentOwnershipGaps {
+        since: CURRENT_HOTSPOT_SINCE,
+        provider_kind: Some(ProviderKind::GitHub),
+    };
     let file = OwnershipGapFile {
         path: "src/hotspot.rs".to_owned(),
         commit_count: 2,
@@ -32,6 +36,16 @@ fn owner_gap_read_rejects_misleading_directories_and_duplicate_files() {
     };
     assert!(!files.is_empty());
     assert!(valid.validate_indexed_history(&request).is_ok());
+    let unknown_provider =
+        ReadOperation::CurrentOwnershipGaps { since: CURRENT_HOTSPOT_SINCE, provider_kind: None };
+    assert!(valid.validate_indexed_history(&unknown_provider).is_err());
+    let foreign_path = ReadResult::OwnershipGaps(OwnershipGaps::Available {
+        since: CURRENT_HOTSPOT_SINCE,
+        codeowners_path: Some(".gitlab/CODEOWNERS".to_owned()),
+        files: vec![file.clone()],
+        directories: vec![directory.clone()],
+    });
+    assert!(foreign_path.validate_indexed_history(&request).is_err());
     let misleading = ReadResult::OwnershipGaps(OwnershipGaps::Available {
         since: CURRENT_HOTSPOT_SINCE,
         codeowners_path: Some("CODEOWNERS".to_owned()),

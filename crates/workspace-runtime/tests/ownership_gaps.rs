@@ -1,4 +1,5 @@
 use sha2::{Digest, Sha256};
+use shared_types::provider::ProviderKind;
 use shared_types::repository_insights::OwnershipGaps;
 use workspace_runtime::file_hotspots::{FileHotspot, FileHotspots};
 use workspace_runtime::ownership_gaps::{Codeowners, CodeownersSyntax, from_hotspots};
@@ -6,7 +7,7 @@ use workspace_runtime::ownership_gaps::{Codeowners, CodeownersSyntax, from_hotsp
 const SINCE: i64 = 1_700_000_000;
 const GITHUB_CODEOWNERS_PATH: &str = ".github/CODEOWNERS";
 const GITHUB_CODEOWNERS_CONTENT: &str = "* @team\n!secret.rs\nunowned.rs\n";
-const OLD_CACHE_KEY_VERSION: u8 = 1;
+const OLD_CACHE_KEY_VERSION: u8 = 2;
 
 fn hotspot(path: &str) -> FileHotspot {
     FileHotspot {
@@ -79,6 +80,7 @@ fn github_codeowners_read_ignores_unsupported_exclusion_lines() {
     let result = from_hotspots(
         &database,
         directory.path().to_str().expect("UTF-8 repository path"),
+        Some(ProviderKind::GitHub),
         FileHotspots::Available {
             since: SINCE,
             files: vec![hotspot("secret.rs"), hotspot("unowned.rs")],
@@ -91,6 +93,151 @@ fn github_codeowners_read_ignores_unsupported_exclusion_lines() {
     assert_eq!(codeowners_path.as_deref(), Some(GITHUB_CODEOWNERS_PATH));
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].path, "unowned.rs");
+}
+
+#[test]
+fn github_root_codeowners_ignores_unsupported_exclusion_lines() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    git2::Repository::init(directory.path()).expect("repository initialized");
+    std::fs::write(directory.path().join("CODEOWNERS"), GITHUB_CODEOWNERS_CONTENT)
+        .expect("CODEOWNERS written");
+    let database = store::open_in_memory().expect("cache opened");
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        Some(ProviderKind::GitHub),
+        FileHotspots::Available {
+            since: SINCE,
+            files: vec![hotspot("secret.rs"), hotspot("unowned.rs")],
+        },
+    )
+    .expect("gaps computed");
+    let OwnershipGaps::Available { codeowners_path, files, .. } = result else {
+        panic!("gaps unavailable");
+    };
+    assert_eq!(codeowners_path.as_deref(), Some("CODEOWNERS"));
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "unowned.rs");
+}
+
+#[test]
+fn gitlab_root_codeowners_applies_section_owners() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    git2::Repository::init(directory.path()).expect("repository initialized");
+    std::fs::write(directory.path().join("CODEOWNERS"), "[Source] @team\n/src/\n")
+        .expect("CODEOWNERS written");
+    let database = store::open_in_memory().expect("cache opened");
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        Some(ProviderKind::GitLab),
+        FileHotspots::Available {
+            since: SINCE,
+            files: vec![hotspot("src/covered.rs"), hotspot("open.rs")],
+        },
+    )
+    .expect("gaps computed");
+    let OwnershipGaps::Available { codeowners_path, files, .. } = result else {
+        panic!("gaps unavailable");
+    };
+    assert_eq!(codeowners_path.as_deref(), Some("CODEOWNERS"));
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "open.rs");
+}
+
+#[test]
+fn gitlab_ignores_github_codeowners_location() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    git2::Repository::init(directory.path()).expect("repository initialized");
+    std::fs::create_dir(directory.path().join(".github")).expect("CODEOWNERS directory");
+    std::fs::write(directory.path().join(GITHUB_CODEOWNERS_PATH), "[Source] @team\n/src/\n")
+        .expect("CODEOWNERS written");
+    let database = store::open_in_memory().expect("cache opened");
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        Some(ProviderKind::GitLab),
+        FileHotspots::Available {
+            since: SINCE,
+            files: vec![hotspot("src/covered.rs"), hotspot("open.rs")],
+        },
+    )
+    .expect("gaps computed");
+    let OwnershipGaps::Available { codeowners_path, files, .. } = result else {
+        panic!("gaps unavailable");
+    };
+    assert_eq!(codeowners_path, None);
+    assert_eq!(files.len(), 2);
+}
+
+#[test]
+fn github_ignores_gitlab_codeowners_location() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    git2::Repository::init(directory.path()).expect("repository initialized");
+    std::fs::create_dir(directory.path().join(".gitlab")).expect("CODEOWNERS directory");
+    std::fs::write(directory.path().join(".gitlab/CODEOWNERS"), GITHUB_CODEOWNERS_CONTENT)
+        .expect("CODEOWNERS written");
+    let database = store::open_in_memory().expect("cache opened");
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        Some(ProviderKind::GitHub),
+        FileHotspots::Available {
+            since: SINCE,
+            files: vec![hotspot("secret.rs"), hotspot("unowned.rs")],
+        },
+    )
+    .expect("gaps computed");
+    let OwnershipGaps::Available { codeowners_path, files, .. } = result else {
+        panic!("gaps unavailable");
+    };
+    assert_eq!(codeowners_path, None);
+    assert_eq!(files.len(), 2);
+}
+
+#[test]
+fn unknown_provider_returns_typed_ownership_syntax_unavailable() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    git2::Repository::init(directory.path()).expect("repository initialized");
+    std::fs::write(directory.path().join("CODEOWNERS"), "* @team\n").expect("CODEOWNERS written");
+    let database = store::open_in_memory().expect("cache opened");
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        None,
+        FileHotspots::Available { since: SINCE, files: vec![hotspot("src/lib.rs")] },
+    )
+    .expect("typed result");
+    assert!(matches!(
+        result,
+        OwnershipGaps::Unavailable { reason } if reason == "ownership syntax unknown"
+    ));
+}
+
+#[test]
+fn provider_change_uses_separate_ownership_cache_entries() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    git2::Repository::init(directory.path()).expect("repository initialized");
+    std::fs::write(directory.path().join("CODEOWNERS"), "[Source] @team\n/src/\n")
+        .expect("CODEOWNERS written");
+    let database = store::open_in_memory().expect("cache opened");
+    let repository = directory.path().to_str().expect("UTF-8 repository path");
+    let hotspots = FileHotspots::Available {
+        since: SINCE,
+        files: vec![hotspot("src/covered.rs"), hotspot("open.rs")],
+    };
+    let gitlab = from_hotspots(&database, repository, Some(ProviderKind::GitLab), hotspots.clone())
+        .expect("GitLab gaps computed");
+    let github = from_hotspots(&database, repository, Some(ProviderKind::GitHub), hotspots)
+        .expect("GitHub gaps computed");
+    let OwnershipGaps::Available { files: gitlab_files, .. } = gitlab else {
+        panic!("GitLab gaps unavailable");
+    };
+    let OwnershipGaps::Available { files: github_files, .. } = github else {
+        panic!("GitHub gaps unavailable");
+    };
+    assert_eq!(gitlab_files.len(), 1);
+    assert_eq!(github_files.len(), 2);
 }
 
 #[test]
@@ -115,9 +262,13 @@ fn github_codeowners_read_ignores_previous_syntax_cache() {
     };
     store::put_ownership_gaps(&database, repository, &previous_key, &stale)
         .expect("previous cache populated");
-    let result =
-        from_hotspots(&database, repository, FileHotspots::Available { since: SINCE, files })
-            .expect("gaps recomputed");
+    let result = from_hotspots(
+        &database,
+        repository,
+        Some(ProviderKind::GitHub),
+        FileHotspots::Available { since: SINCE, files },
+    )
+    .expect("gaps recomputed");
     let OwnershipGaps::Available { files, .. } = result else {
         panic!("gaps unavailable");
     };
@@ -188,7 +339,8 @@ fn uncovered_hotspots_group_into_directories_and_cache_tracks_codeowners_edits()
     };
     std::fs::write(directory.path().join("CODEOWNERS"), "/src/core/ @core\n")
         .expect("CODEOWNERS written");
-    let first = from_hotspots(&database, repository, hotspots.clone()).expect("gaps computed");
+    let first = from_hotspots(&database, repository, Some(ProviderKind::GitHub), hotspots.clone())
+        .expect("gaps computed");
     let OwnershipGaps::Available { files, directories, .. } = first else {
         panic!("gaps unavailable");
     };
@@ -199,7 +351,8 @@ fn uncovered_hotspots_group_into_directories_and_cache_tracks_codeowners_edits()
     assert_eq!(directories[1].path, "src/ui/");
     std::fs::write(directory.path().join("CODEOWNERS"), "/src/ @team\n")
         .expect("CODEOWNERS changed");
-    let second = from_hotspots(&database, repository, hotspots).expect("gaps recomputed");
+    let second = from_hotspots(&database, repository, Some(ProviderKind::GitHub), hotspots)
+        .expect("gaps recomputed");
     let OwnershipGaps::Available { files, directories, .. } = second else {
         panic!("gaps unavailable");
     };
@@ -214,6 +367,7 @@ fn missing_repository_is_typed_unavailable_even_with_cached_hotspots() {
     let result = from_hotspots(
         &database,
         directory.path().join("missing").to_str().expect("UTF-8 path"),
+        Some(ProviderKind::GitHub),
         FileHotspots::Available { since: SINCE, files: vec![hotspot("src/lib.rs")] },
     )
     .expect("typed result");
@@ -231,6 +385,7 @@ fn gitlab_codeowners_in_repository_directory_is_used_for_coverage() {
     let result = from_hotspots(
         &database,
         directory.path().to_str().expect("UTF-8 repository path"),
+        Some(ProviderKind::GitLab),
         FileHotspots::Available {
             since: SINCE,
             files: vec![hotspot("src/covered.rs"), hotspot("open.rs")],
@@ -255,6 +410,7 @@ fn unreadable_codeowners_is_typed_unavailable() {
     let result = from_hotspots(
         &database,
         directory.path().to_str().expect("UTF-8 repository path"),
+        Some(ProviderKind::GitHub),
         FileHotspots::Available { since: SINCE, files: vec![hotspot("src/lib.rs")] },
     )
     .expect("typed result");
@@ -269,6 +425,7 @@ fn traversal_shaped_hotspot_path_is_typed_unavailable() {
     let result = from_hotspots(
         &database,
         directory.path().to_str().expect("UTF-8 repository path"),
+        Some(ProviderKind::GitHub),
         FileHotspots::Available { since: SINCE, files: vec![hotspot("../outside.rs")] },
     )
     .expect("typed result");

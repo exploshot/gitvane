@@ -2292,6 +2292,7 @@ pub async fn get_ownership_gaps(
     repo_path: String,
     since: i64,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -2303,12 +2304,37 @@ pub async fn get_ownership_gaps(
         Ok(is_remote) => is_remote,
         Err(error) => return Ok(unavailable(&error.to_string())),
     };
+    let remotes = match run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path.clone(),
+        ReadOperation::ResolveRepositoryProviderLink {},
+        ReadServices::default(),
+        None,
+    )
+    .await
+    {
+        Ok(result) => match result.into_resolve_repository_provider_link() {
+            Ok(remotes) => remotes,
+            Err(error) => return Ok(unavailable(&error.to_string())),
+        },
+        Err(error) => return Ok(unavailable(&error.message)),
+    };
+    let provider_kind =
+        match gitvane_core::repository_provider_links::resolve_ownership_provider_kind(
+            sql_store.inner(),
+            &remotes,
+        )
+        .await
+        {
+            Ok(kind) => kind,
+            Err(error) => return Ok(unavailable(&error.to_string())),
+        };
     if is_remote {
         let target = route(&window, &remote, &windows);
         return match remote_routing::read(
             target,
             &repo_path,
-            ReadOperation::CurrentOwnershipGaps { since },
+            ReadOperation::CurrentOwnershipGaps { since, provider_kind },
         )
         .await
         {
@@ -2326,6 +2352,7 @@ pub async fn get_ownership_gaps(
             &repo_path,
             &admission.runtime_admission()?,
             since,
+            provider_kind,
             &|| admission.checkpoint(),
         )
     })

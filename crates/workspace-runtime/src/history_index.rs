@@ -910,6 +910,7 @@ impl HistoryIndexService {
         repo: &str,
         admission: &HistoryAdmission,
         since: i64,
+        provider_kind: Option<shared_types::provider::ProviderKind>,
         checkpoint: &dyn Fn() -> Result<()>,
     ) -> Result<shared_types::repository_insights::OwnershipGaps> {
         let hotspots = match self.current_file_hotspots(repo, admission, since, checkpoint) {
@@ -926,7 +927,7 @@ impl HistoryIndexService {
             Err(error) => return Err(error),
         };
         checkpoint()?;
-        crate::ownership_gaps::from_hotspots(&self.db, repo, hotspots)
+        crate::ownership_gaps::from_hotspots(&self.db, repo, provider_kind, hotspots)
     }
     fn reserve_retiring_pin_workers<'a>(
         &self,

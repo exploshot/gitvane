@@ -43,6 +43,7 @@ const RESULT_MISMATCH: &str = "repository read response does not match its opera
 pub enum ReadOperation {
     CurrentOwnershipGaps {
         since: i64,
+        provider_kind: Option<shared_types::provider::ProviderKind>,
     },
     CurrentFileHotspots {
         since: i64,
@@ -731,11 +732,12 @@ fn dispatch_read(
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
     match operation {
-        ReadOperation::CurrentOwnershipGaps { since } => {
+        ReadOperation::CurrentOwnershipGaps { since, provider_kind } => {
             let result = history_index(services)?.current_ownership_gaps(
                 path,
                 &authority.history_admission()?,
                 since,
+                provider_kind,
                 checkpoint,
             )?;
             Ok(ReadResult::OwnershipGaps(result))

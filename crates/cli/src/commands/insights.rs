@@ -2,10 +2,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
 use shared_errors::Error;
+use shared_types::provider::ProviderKind;
 use shared_types::repository_insights::OwnershipGaps;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+use crate::data_dir;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 
@@ -132,6 +134,17 @@ fn window_start(since: Option<i64>) -> Result<i64, Error> {
     }
 }
 
+async fn ownership_provider_kind(target: &Target) -> Result<Option<ProviderKind>, Failure> {
+    let result = target.read(ReadOperation::ResolveRepositoryProviderLink {}).await?;
+    let ReadResult::ResolveRepositoryProviderLink(remotes) = result else {
+        return Err(result_mismatch(OWNERS_COMMAND));
+    };
+    let sql = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
+    gitvane_core::repository_provider_links::resolve_ownership_provider_kind(&sql, &remotes)
+        .await
+        .map_err(Failure::from)
+}
+
 pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         InsightsCommand::Hotspots { since } => {
@@ -149,8 +162,14 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
         }
         InsightsCommand::Owners { since } => {
             let since = window_start(since)?;
+            let provider_kind = match ownership_provider_kind(target).await {
+                Ok(kind) => kind,
+                Err(error) => {
+                    return present_owners(OwnershipGaps::Unavailable { reason: error.message() });
+                }
+            };
             let result = match target
-                .indexed_read(ReadOperation::CurrentOwnershipGaps { since }, None)
+                .indexed_read(ReadOperation::CurrentOwnershipGaps { since, provider_kind }, None)
                 .await
             {
                 Ok(result) => result,

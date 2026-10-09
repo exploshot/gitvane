@@ -140,11 +140,13 @@ impl ReadResult {
                     files,
                     directories,
                 }),
-                ReadOperation::CurrentOwnershipGaps { since: requested },
+                ReadOperation::CurrentOwnershipGaps { since: requested, provider_kind },
             ) => {
                 *since == *requested
-                    && codeowners_path.as_ref().is_none_or(|path| {
-                        crate::ownership_gaps::CODEOWNERS_PATHS.contains(&path.as_str())
+                    && provider_kind.is_some_and(|kind| {
+                        codeowners_path.as_ref().is_none_or(|path| {
+                            crate::ownership_gaps::codeowners_paths(kind).contains(&path.as_str())
+                        })
                     })
                     && files.len() <= crate::file_hotspots::MAX_HOTSPOT_FILES
                     && files.iter().all(|file| {

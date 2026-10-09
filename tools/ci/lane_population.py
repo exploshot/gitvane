@@ -33,8 +33,8 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 832),
     'shared-errors': ('shared_errors_integration', 25),
     'shared-types': ('shared_types_integration', 398),
-    'workspace-runtime': ('workspace_runtime_integration', 775),
-    'gitvane-cli': ('gitvane_cli_integration', 1053),
+    'workspace-runtime': ('workspace_runtime_integration', 781),
+    'gitvane-cli': ('gitvane_cli_integration', 1054),
 }
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
@@ -68,7 +68,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 794)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 800)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': '0664de5cc549ea40c6ef4bb9cdeebf8901c2ec856280afb54466d95962d5c10e',
@@ -88,9 +88,9 @@ EXPECTED_NAME_DIGESTS = {
     'providers': '99a422d0ec0d2b78da81d84a45ba3655f584839fb20b30781cf0d28edd1dda34',
     'shared-errors': '666f08b1284cc535f1382621b977610ca9cc57c186f985542b73493f27612065',
     'shared-types': '58a8c274296948b57d872c971f365089f87c14636242f8a79374d72343c1b8ab',
-    'workspace-runtime': '661965384d0f134d283ad048fc609f15196ca8c02ee8ccfec7c0e3ebcf60b6ac',
-    'workspace-runtime+lease-test-support': '15e470cc5e40257d1f8bf70e2961ce3608e9011c5caa142b484db6feca49378c',
-    'gitvane-cli': 'e5f209701ba4019fe0ee6817d4f9c0d750d60a291d3b33b7f1aba06208be77b1',
+    'workspace-runtime': 'd44b0ac50d0ac9b9f6d0c7c399c37845955249db5324911c463399478e215804',
+    'workspace-runtime+lease-test-support': 'fe4139ff2b6d95a61238b43e21ea4bd3f68ca4a2c4157a244c9b0650c26dd224',
+    'gitvane-cli': '7b5555dbd164a43192762aad1d1fb8d7233f0b2d36b4cabcbf7fc66f1a354817',
     'gitvane-core/review_analysis': '50c125e6b43e78ef251fd15041f185d7163c67faacc1d8d217d193f18b42ec72',
     'review-analysis/ordering': '45e5e941765b495485759f0c9eed369b4c4be07d38bb67a87a33dd01a65d4ae4',
 }

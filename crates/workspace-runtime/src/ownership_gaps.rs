@@ -4,22 +4,25 @@ use glob::{MatchOptions, Pattern};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::WorkingFileRead;
+use shared_types::provider::ProviderKind;
 use shared_types::repository_insights::{OwnershipGapDirectory, OwnershipGapFile, OwnershipGaps};
 
 use crate::file_hotspots::{FileHotspot, FileHotspots};
 
-pub const CODEOWNERS_PATHS: [&str; 4] =
-    [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", ".gitlab/CODEOWNERS"];
-const GITLAB_CODEOWNERS: &str = ".gitlab/CODEOWNERS";
+const GITHUB_CODEOWNERS_PATHS: [&str; 3] = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
+const GITLAB_CODEOWNERS_PATHS: [&str; 3] = ["CODEOWNERS", "docs/CODEOWNERS", ".gitlab/CODEOWNERS"];
 const MAX_CODEOWNERS_BYTES: usize = 3 * 1024 * 1024;
 const MAX_CODEOWNERS_RULES: usize = 10_000;
 const MAX_GLOBSTAR_VARIANTS: usize = 16;
-const CACHE_KEY_VERSION: u8 = 2;
+const CACHE_KEY_VERSION: u8 = 3;
+const GITHUB_CACHE_KIND: u8 = 1;
+const GITLAB_CACHE_KIND: u8 = 2;
 const DIRECTORY_SEPARATOR: char = '/';
 const ROOT_GLOBSTAR: &str = "**/";
 const INNER_GLOBSTAR: &str = "/**/";
 pub(crate) const UNAVAILABLE_REPOSITORY: &str = "repository is unavailable";
 const UNAVAILABLE_CODEOWNERS: &str = "CODEOWNERS cannot be read";
+const OWNERSHIP_SYNTAX_UNKNOWN: &str = "ownership syntax unknown";
 const CODEOWNERS_TOO_LARGE: &str = "CODEOWNERS exceeds the analysis limit";
 const CODEOWNERS_RULE_LIMIT: &str = "CODEOWNERS has too many rules";
 const CODEOWNERS_PATTERN_LIMIT: &str = "CODEOWNERS pattern has too many globstars";
@@ -50,13 +53,19 @@ pub struct Codeowners {
 struct Source {
     path: String,
     content: String,
-    syntax: CodeownersSyntax,
 }
 
 enum SourceRead {
     Found(Source),
     Missing,
     Unavailable(&'static str),
+}
+
+pub(crate) fn codeowners_paths(kind: ProviderKind) -> &'static [&'static str] {
+    match kind {
+        ProviderKind::GitHub => &GITHUB_CODEOWNERS_PATHS,
+        ProviderKind::GitLab => &GITLAB_CODEOWNERS_PATHS,
+    }
 }
 
 fn invalid(reason: &'static str) -> Error {
@@ -252,16 +261,11 @@ impl Rule {
     }
 }
 
-fn read_source(repository_path: &str) -> Result<SourceRead> {
-    for path in CODEOWNERS_PATHS {
+fn read_source(repository_path: &str, provider_kind: ProviderKind) -> Result<SourceRead> {
+    for &path in codeowners_paths(provider_kind) {
         match git_engine::read_working_file(repository_path, path) {
             Ok(WorkingFileRead::Editable { content, .. }) => {
-                let syntax = if path == GITLAB_CODEOWNERS {
-                    CodeownersSyntax::GitLab
-                } else {
-                    CodeownersSyntax::GitHub
-                };
-                return Ok(SourceRead::Found(Source { path: path.to_owned(), content, syntax }));
+                return Ok(SourceRead::Found(Source { path: path.to_owned(), content }));
             }
             Ok(WorkingFileRead::Unavailable {
                 reason: shared_types::WorkingFileUnavailable::Missing,
@@ -288,12 +292,17 @@ fn read_source(repository_path: &str) -> Result<SourceRead> {
 fn cache_key(
     repository_path: &str,
     since: i64,
+    syntax: CodeownersSyntax,
     source: Option<&Source>,
     files: &[FileHotspot],
 ) -> Result<Vec<u8>> {
     let mut digest = Sha256::new();
     digest.update(repository_path.as_bytes());
     digest.update(since.to_be_bytes());
+    digest.update([match syntax {
+        CodeownersSyntax::GitHub => GITHUB_CACHE_KIND,
+        CodeownersSyntax::GitLab => GITLAB_CACHE_KIND,
+    }]);
     if let Some(source) = source {
         digest.update(source.path.as_bytes());
         digest.update(source.content.as_bytes());
@@ -304,9 +313,14 @@ fn cache_key(
     Ok(key)
 }
 
-fn compute(since: i64, source: Option<&Source>, files: &[FileHotspot]) -> Result<OwnershipGaps> {
+fn compute(
+    since: i64,
+    syntax: CodeownersSyntax,
+    source: Option<&Source>,
+    files: &[FileHotspot],
+) -> Result<OwnershipGaps> {
     let codeowners = match source {
-        Some(source) => Some(Codeowners::parse(&source.content, source.syntax)?),
+        Some(source) => Some(Codeowners::parse(&source.content, syntax)?),
         None => None,
     };
     let mut directories = BTreeMap::<String, u32>::new();
@@ -352,6 +366,7 @@ fn compute(since: i64, source: Option<&Source>, files: &[FileHotspot]) -> Result
 pub fn from_hotspots(
     database: &store::StoreHandle,
     repository_path: &str,
+    provider_kind: Option<ProviderKind>,
     hotspots: FileHotspots,
 ) -> Result<OwnershipGaps> {
     let (since, files) = match hotspots {
@@ -360,18 +375,28 @@ pub fn from_hotspots(
         FileHotspots::SnapshotReplaced => return Ok(OwnershipGaps::SnapshotReplaced),
         FileHotspots::Unavailable { reason } => return Ok(OwnershipGaps::Unavailable { reason }),
     };
-    let source = match read_source(repository_path)? {
+    let provider_kind = match provider_kind {
+        Some(kind) => kind,
+        None => {
+            return Ok(OwnershipGaps::Unavailable { reason: OWNERSHIP_SYNTAX_UNKNOWN.to_owned() });
+        }
+    };
+    let syntax = match provider_kind {
+        ProviderKind::GitHub => CodeownersSyntax::GitHub,
+        ProviderKind::GitLab => CodeownersSyntax::GitLab,
+    };
+    let source = match read_source(repository_path, provider_kind)? {
         SourceRead::Found(source) => Some(source),
         SourceRead::Missing => None,
         SourceRead::Unavailable(reason) => {
             return Ok(OwnershipGaps::Unavailable { reason: reason.to_owned() });
         }
     };
-    let key = cache_key(repository_path, since, source.as_ref(), &files)?;
+    let key = cache_key(repository_path, since, syntax, source.as_ref(), &files)?;
     if let Some(cached) = store::get_ownership_gaps(database, &key)? {
         return Ok(cached);
     }
-    let result = match compute(since, source.as_ref(), &files) {
+    let result = match compute(since, syntax, source.as_ref(), &files) {
         Ok(result) => result,
         Err(Error::Validation { reason }) => return Ok(OwnershipGaps::Unavailable { reason }),
         Err(error) => return Err(error),

@@ -29,7 +29,7 @@ CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 218),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 879),
-    'ngg': ('ngg_integration', 525),
+    'ngg': ('ngg_integration', 526),
     'providers': ('providers_integration', 835),
     'shared-errors': ('shared_errors_integration', 24),
     'shared-types': ('shared_types_integration', 407),
@@ -47,8 +47,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-daemon', 'daemon_unit', 31),
     ('gitvane-daemon', 'owned_process', 19),
 )
-TOOLS_CI_TEST_COUNT = 259
-TOOLS_CI_TEST_DIGEST = '476f6005412cd4d59027b14f89475e43175b28fcca436bc63e5ca7031d21ee04'
+TOOLS_CI_TEST_COUNT = 260
+TOOLS_CI_TEST_DIGEST = 'a14ec5d0b681ef31071004836c6689860dceb0d4c230a6a662c4de963c065bac'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -71,7 +71,7 @@ EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': 'ade124e62b0b4f1bcab2a79e163847dbcb52caba619502d72431350822d573a4',
     'agents': '1eee2b81296d7de2fd6f100ec41980cd3ad0db80d50d03c0289646dac4d31c2c',
-    'ngg': 'c7087d62a37e39f8bf2364080674a4092ae5a0acab4d60ac2e74f6519719c84c',
+    'ngg': '069dbce57530276259b8c8d3131da5f412dfab35116e357dd236b42a91211812',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
     'gitvane-core/stack_import_binding': '74fbd6048733c71e398f8e9adc448a3b880f6ed85f6a8c93509f71603ef963f7',

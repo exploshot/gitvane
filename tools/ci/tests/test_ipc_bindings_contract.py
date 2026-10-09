@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -17,6 +18,7 @@ EXISTING_POOL_HISTORY_COMMANDS = (
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
+SYNTHETIC_COMMAND_COUNT = 334
 
 
 def contract_module():
@@ -234,6 +236,33 @@ tauri_specta::collect_commands![
         self.assertGreaterEqual(COMMAND_COUNT, 300)
         self.assertEqual(len(module.registered_command_names()), COMMAND_COUNT)
         self.assertEqual(module.MIN_BINDINGS_BYTES, MIN_BINDINGS_BYTES)
+
+    def test_count_checks_follow_a_334_command_registration_and_fixture(self):
+        module = contract_module()
+        names = default_names(SYNTHETIC_COMMAND_COUNT)
+        registration = self.directory / "lib.rs"
+        registration.write_text(
+            "fn fixture() { let _ = tauri_specta::collect_commands!["
+            + ",".join(names)
+            + ",]; }"
+        )
+        self.artifact(names)
+        with patch.object(module, "REGISTRATION_PATH", registration):
+            facts = module.binding_facts(self.bindings)
+            self.assertEqual(facts["commandCount"], SYNTHETIC_COMMAND_COUNT)
+            self.assertEqual(facts["commands"], names)
+            self.contract.write_text(
+                json.dumps(
+                    {"version": 1, "baselineCommit": BASELINE_COMMIT, **facts}
+                )
+            )
+            self.assertEqual(module.manifest(self.contract), json.loads(self.contract.read_text()))
+            self.artifact(names[:-1])
+            with self.assertRaisesRegex(
+                module.ContractError,
+                f"{SYNTHETIC_COMMAND_COUNT - 1} commands; expected {SYNTHETIC_COMMAND_COUNT}",
+            ):
+                module.binding_facts(self.bindings)
 
     def test_strict_capture_refuses_baseline_drift(self):
         self.artifact()

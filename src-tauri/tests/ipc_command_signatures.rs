@@ -3,6 +3,7 @@ mod ipc_registration {
 }
 
 const MINIMUM_COMMAND_POPULATION: usize = 300;
+const SYNTHETIC_COMMAND_POPULATION: usize = 334;
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;
@@ -12,6 +13,11 @@ const REVIEW_NODE_EXPANSION_SIGNATURES: [&str; EXPECTED_REVIEW_NODE_EXPANSION_SI
     "async setReviewNodesExpanded(request: SetReviewNodesExpandedRequest) : Promise<Result<ReviewNodeExpansion[], IpcError>> {",
     "async getReviewNodeExpansions(scope: ReviewAnalysisScope, ordinal: number) : Promise<Result<ReviewNodeId[] | null, IpcError>> {",
 ];
+
+fn assert_registered_signature_counts(registered: &[String], fixture: &[&str], exported: &[&str]) {
+    assert_eq!(fixture.len(), registered.len());
+    assert_eq!(exported.len(), registered.len());
+}
 
 #[test]
 fn list_bus_inbox_fixture_uses_conversation_page() {
@@ -47,7 +53,6 @@ fn registered_command_signatures_match_the_specta_export() {
     let registered = ipc_registration::registered_source_commands();
     assert!(registered.len() >= MINIMUM_COMMAND_POPULATION);
     let expected: Vec<&str> = include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
-    assert_eq!(expected.len(), registered.len());
     let expansion_signatures: Vec<&str> =
         expected.iter().copied().filter(|line| line.contains("ReviewNode")).collect();
     assert_eq!(expansion_signatures.len(), EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT);
@@ -58,11 +63,37 @@ fn registered_command_signatures_match_the_specta_export() {
         .expect("registered command export");
     let actual: Vec<&str> =
         exported.lines().filter(|line| line.starts_with(COMMAND_SIGNATURE_PREFIX)).collect();
-    assert_eq!(actual.len(), registered.len());
+    assert_registered_signature_counts(&registered, &expected, &actual);
 
     for (index, (expected, actual)) in expected.iter().zip(&actual).enumerate() {
         assert_eq!(actual, expected, "registered command signature {index}");
     }
+}
+
+#[test]
+fn registered_command_signature_counts_follow_a_334_command_registration() {
+    let command_names: Vec<String> =
+        (0..SYNTHETIC_COMMAND_POPULATION).map(|index| format!("command_{index:03}")).collect();
+    let source = format!(
+        "fn fixture() {{ let _ = tauri_specta::collect_commands![{},]; }}",
+        command_names.join(",")
+    );
+    let registered = ipc_registration::registered_commands(&source);
+    let signatures: Vec<String> =
+        command_names.iter().map(|name| format!("async {name}() : Promise<void> {{")).collect();
+    let fixture: Vec<&str> = signatures.iter().map(String::as_str).collect();
+    assert_eq!(registered.len(), SYNTHETIC_COMMAND_POPULATION);
+    assert_registered_signature_counts(&registered, &fixture, &fixture);
+    assert!(
+        std::panic::catch_unwind(|| {
+            assert_registered_signature_counts(
+                &registered,
+                &fixture,
+                &fixture[..SYNTHETIC_COMMAND_POPULATION - 1],
+            );
+        })
+        .is_err()
+    );
 }
 
 #[test]

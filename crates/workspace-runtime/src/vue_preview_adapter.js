@@ -41,7 +41,7 @@ function installVuePreviewAdapter(window, config) {
     if (typeof file !== 'string' || !file.endsWith('.vue')) return null
     const absolute = file.startsWith(GUEST_ROOT)
     const relative = absolute ? file.slice(GUEST_ROOT.length) : file
-    if (!validPath(relative)) return null
+    if (!validPath(relative) || relative.split('/').includes('node_modules')) return null
     const path = `${config.sourcePrefix}${relative}`
     return validPath(path) ? path : null
   }
@@ -88,6 +88,7 @@ function installVuePreviewAdapter(window, config) {
 
   const onComponent = (app, uid, instance) => {
     if (failed) return
+    if (sourcePath(instance?.type?.__file) === null) return
     const rootId = roots.get(app)
     if (rootId === undefined) {
       const pending = pendingEvents.get(app) ?? new Map()

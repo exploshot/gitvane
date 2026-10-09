@@ -86,6 +86,7 @@ const unmappedPaths = computed(() => {
   return [...new Set(props.changedPaths.filter(path => path.endsWith('.vue') && !mapped.has(path)))]
 })
 const changedMappingStatus = computed<'available' | 'unsupported' | 'unavailable'>(() => {
+  if (visibleAdapter.value?.status === 'unsupported') return 'unsupported'
   if (visibleAdapter.value?.status !== 'available' || props.changedPaths === null || props.changedPaths === undefined) return 'unavailable'
   return mappedInstances.value.length > 0 ? 'available' : 'unsupported'
 })

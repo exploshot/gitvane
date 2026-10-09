@@ -449,17 +449,10 @@ pub async fn open_preview_webview(
         return Err(refused());
     }
     let bounds = state.pending.get(&key).map(|(_, bounds)| *bounds).ok_or_else(refused)?;
-    let source_prefix = match service.settings(key.identity.clone()) {
-        Ok(Some(settings)) if settings.proposal.project_root != "." => {
-            Some(format!("{}/", settings.proposal.project_root))
-        }
-        Ok(Some(_)) => Some(String::new()),
-        Ok(None) | Err(_) => None,
-    };
-    let adapter_state =
-        match (service.live_revision_root(&key.identity, key.generation), source_prefix.as_ref()) {
-            (Ok(Some(root)), Some(_)) => PreviewAdapterState::new(root),
-            _ => PreviewAdapterState::unavailable(),
+    let (adapter_state, source_prefix) =
+        match service.live_adapter_source(&key.identity, key.generation) {
+            Ok(Some((root, prefix))) => (PreviewAdapterState::new(root), Some(prefix)),
+            Ok(None) | Err(_) => (PreviewAdapterState::unavailable(), None),
         };
     let adapter = Arc::new(Mutex::new(adapter_state));
     let adapter_receiver = Arc::clone(&adapter);

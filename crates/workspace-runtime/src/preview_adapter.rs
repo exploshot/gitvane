@@ -286,7 +286,15 @@ impl PreviewAdapterState {
             return Err(invalid());
         }
         let root = self.expected_root.as_ref().ok_or_else(invalid)?;
-        let identity = validate_instance(&root.path, &self.snapshot.capabilities, &instance)?;
+        let tracked = self.instances.contains_key(&instance.instance_id);
+        let identity = match validate_instance(&root.path, &self.snapshot.capabilities, &instance) {
+            Ok(identity) => identity,
+            Err(Error::PreviewSourceUnavailable {
+                reason: PreviewSourceUnavailableReason::NotFound,
+                ..
+            }) if !tracked => return Ok(()),
+            Err(error) => return Err(error),
+        };
         let mounted = self.instances.contains_key(&instance.instance_id);
         if mounted != reuse || !mounted && self.instances.len() >= MAX_PREVIEW_ADAPTER_INSTANCES {
             return Err(invalid());
@@ -379,9 +387,7 @@ impl PreviewAdapterState {
                 {
                     return Err(invalid());
                 }
-                if self.instances.remove(&instance_id).is_none() {
-                    return Err(invalid());
-                }
+                self.instances.remove(&instance_id);
                 self.snapshot.instances =
                     self.instances.values().map(|(instance, _)| instance.clone()).collect();
             }

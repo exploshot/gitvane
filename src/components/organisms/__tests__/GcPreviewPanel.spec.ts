@@ -371,6 +371,7 @@ describe('GcPreviewPanel', () => {
       instances: [], routeCandidates: [] })
     const wrapper = mount(GcPreviewPanel, { props })
     await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').attributes('data-mapping-status')).toBe('unsupported')
     expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnsupported)
     expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterProduction)
     expect(wrapper.find(`button[aria-label^="${PREVIEW_COPY.adapterFocus}"]`).exists()).toBe(false)

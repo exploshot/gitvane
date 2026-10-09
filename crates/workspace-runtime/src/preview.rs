@@ -150,6 +150,7 @@ enum PreviewWorkspace {
     },
     Live {
         snapshot: git_engine::PreviewSnapshot,
+        project_root: String,
         guest: Arc<dyn PreviewGuest>,
         guest_running: bool,
         last_activity: Instant,
@@ -502,13 +503,13 @@ impl PreviewService {
         self.poll_session(identity, true)
     }
 
-    pub fn live_revision_root(
+    pub fn live_adapter_source(
         &self,
         identity: &PreviewIdentity,
         generation: u64,
-    ) -> Result<Option<PathBuf>> {
+    ) -> Result<Option<(PathBuf, String)>> {
         let live = self.live.lock().map_err(|_| state_error())?;
-        let Some(PreviewWorkspace::Live { snapshot, .. }) = live.get(identity) else {
+        let Some(PreviewWorkspace::Live { snapshot, project_root, .. }) = live.get(identity) else {
             return Ok(None);
         };
         let Some(session) = self.store.get_preview_session(identity.clone())? else {
@@ -517,7 +518,9 @@ impl PreviewService {
         if session.generation != generation {
             return Ok(None);
         }
-        Ok(Some(snapshot.path().to_path_buf()))
+        let source_prefix =
+            if project_root == "." { String::new() } else { format!("{project_root}/") };
+        Ok(Some((snapshot.path().to_path_buf(), source_prefix)))
     }
 
     pub fn bootstrap_url(
@@ -882,6 +885,7 @@ impl PreviewService {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
         }
         let directory = workspace.path().join(&launch_proposal.project_root);
+        let launch_project_root = launch_proposal.project_root.clone();
         let launcher = Arc::clone(&self.launcher);
         let store = Arc::clone(&self.store);
         let launch_identity = session.identity.clone();
@@ -1006,6 +1010,7 @@ impl PreviewService {
             session.identity.clone(),
             PreviewWorkspace::Live {
                 snapshot: workspace,
+                project_root: launch_project_root,
                 guest,
                 guest_running: true,
                 last_activity: self.clock.now(),
@@ -1081,8 +1086,10 @@ impl PreviewService {
             )?;
         }
         let entry = live.remove(&identity).ok_or_else(state_error)?;
-        let (snapshot, guest) = match entry {
-            PreviewWorkspace::Live { snapshot, guest, .. } => (snapshot, guest),
+        let (snapshot, project_root, guest) = match entry {
+            PreviewWorkspace::Live { snapshot, project_root, guest, .. } => {
+                (snapshot, project_root, guest)
+            }
             _ => return Err(state_error()),
         };
         let first_log_failed = self.drain_guest_logs(&identity, &guest);
@@ -1094,6 +1101,7 @@ impl PreviewService {
                 identity.clone(),
                 PreviewWorkspace::Live {
                     snapshot,
+                    project_root,
                     guest,
                     guest_running,
                     last_activity: self.clock.now(),

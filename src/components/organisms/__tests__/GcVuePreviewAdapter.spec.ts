@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const source = readFileSync(new URL('../../../../crates/workspace-runtime/src/vue_preview_adapter.js', import.meta.url), 'utf8')
 const install = new Function('window', 'config', `${source}\ninstallVuePreviewAdapter(window, config)`)
 const ORIGIN = 'http://127.0.0.1:45678'
+const ADAPTER_INSTANCE_LIMIT = 256
 
 function fixture(sourcePrefix = '', nuxt = false) {
   class Element {
@@ -60,6 +61,28 @@ describe('Vue preview adapter', () => {
     expect(portal.style.outline).not.toBe('')
     vi.runAllTimers()
     expect(first.style.outline).toBe('')
+  })
+
+  it('ignores a node_modules component mounted before a revision component', () => {
+    vi.useFakeTimers()
+    const { sent, hook, Element } = fixture()
+    const app = {}
+    let dependencies = 0
+    for (let uid = 1; uid <= ADAPTER_INSTANCE_LIMIT + 1; uid++) {
+      hook.emit('component:added', app, uid, undefined, {
+        uid, type: { __file: '/scratch/node_modules/pkg/Card.vue' }, subTree: { el: new Element() },
+      })
+      dependencies++
+    }
+    expect(dependencies).toBeGreaterThan(ADAPTER_INSTANCE_LIMIT)
+    hook.emit('app:init', app, '3.4.0')
+    hook.emit('component:added', app, ADAPTER_INSTANCE_LIMIT + 2, undefined, {
+      uid: ADAPTER_INSTANCE_LIMIT + 2, type: { __file: '/scratch/src/Card.vue' }, subTree: { el: new Element() },
+    })
+    const mounted = messages(sent, 'mounted')
+    expect(mounted).toHaveLength(1)
+    expect(mounted[0]?.value.source.path).toBe('src/Card.vue')
+    expect(messages(sent, 'handshake')).toHaveLength(1)
   })
 
   it('updates and unmounts tracked instances without changing the application context', () => {

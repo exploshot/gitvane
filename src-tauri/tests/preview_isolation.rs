@@ -58,6 +58,16 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
     assert!(webview_source.contains("WebviewUrl::External(bootstrap)"));
 }
 
+#[test]
+fn preview_webview_adapter_uses_running_guest_launch_source() {
+    let source = include_str!("../src/preview_commands.rs");
+    let opening =
+        source.split("pub async fn open_preview_webview(").nth(1).expect("preview webview command");
+    let opening = opening.split("#[tauri::command]").next().expect("preview webview body");
+    assert!(opening.contains("service.live_adapter_source(&key.identity, key.generation)"));
+    assert!(!opening.contains("service.settings(key.identity.clone())"));
+}
+
 fn glob_matches(pattern: &str, value: &str) -> bool {
     let pattern = pattern.as_bytes();
     let value = value.as_bytes();

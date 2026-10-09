@@ -133,6 +133,38 @@ fn late_preview_draft_write_cannot_replace_newer_proposal() {
 }
 
 #[test]
+fn approval_compares_the_reviewed_digest_inside_the_settings_transaction() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", PREVIEW_PROVIDER_REPOSITORY, PREVIEW_PULL_REQUEST);
+    let first = proposal();
+    put_proposal(&store, identity.clone(), first).expect("first proposal");
+    let reviewed_digest = store
+        .get_preview_settings(identity.clone())
+        .expect("read")
+        .expect("settings")
+        .proposal_sha256;
+    let mut second = proposal();
+    second.start.args.push("changed".to_owned());
+    put_proposal(&store, identity.clone(), second.clone()).expect("second proposal");
+
+    let rejected = store.approve_preview_proposal(identity.clone(), reviewed_digest);
+    assert!(matches!(rejected, Err(shared_errors::Error::PreviewProposalStale)));
+    let stored = store.get_preview_settings(identity.clone()).expect("read").expect("settings");
+    assert_eq!(stored.proposal, second);
+    assert!(stored.local_authorization.is_none());
+
+    store
+        .approve_preview_proposal(identity.clone(), stored.proposal_sha256.clone())
+        .expect("approve reviewed proposal");
+    let approved = store.get_preview_settings(identity).expect("read").expect("settings");
+    assert_eq!(
+        approved.local_authorization.expect("authorization").proposal_sha256,
+        stored.proposal_sha256
+    );
+}
+
+#[test]
 fn running_phase_migration_rollback_preserves_sessions_as_starting() {
     use store::sql_schema::preview_sessions::dsl;
 

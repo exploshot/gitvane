@@ -51,7 +51,7 @@ fn local_approval_is_bound_to_the_current_proposal_digest() {
             .local_authorization
             .is_none()
     );
-    service.approve(identity.clone()).expect("approve");
+    service.approve(identity.clone(), first.digest().expect("digest")).expect("approve");
     let approved = service.settings(identity.clone()).expect("settings").expect("proposal");
     assert_eq!(
         approved.local_authorization.expect("authorization").proposal_sha256,
@@ -68,6 +68,32 @@ fn local_approval_is_bound_to_the_current_proposal_digest() {
             .local_authorization
             .is_none()
     );
+}
+
+#[test]
+fn approval_refuses_a_proposal_saved_after_the_reviewer_read_it() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let service = PreviewService::new(Arc::clone(&store));
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: "a".repeat(PREVIEW_OID_BYTES),
+    };
+    let first = proposal();
+    put_proposal(&store, identity.clone(), first).expect("first proposal");
+    let reviewed_digest =
+        service.settings(identity.clone()).expect("settings").expect("proposal").proposal_sha256;
+    let mut second = proposal();
+    second.start.args.push("changed".to_owned());
+    put_proposal(&store, identity.clone(), second.clone()).expect("second proposal");
+
+    let rejected = service.approve(identity.clone(), reviewed_digest);
+    assert!(matches!(rejected, Err(shared_errors::Error::PreviewProposalStale)));
+    let stored = service.settings(identity).expect("settings").expect("proposal");
+    assert_eq!(stored.proposal, second);
+    assert!(stored.local_authorization.is_none());
 }
 
 #[test]

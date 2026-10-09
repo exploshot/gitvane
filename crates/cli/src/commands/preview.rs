@@ -35,7 +35,7 @@ pub enum PreviewCommand {
 pub enum ConfigCommand {
     Show { pr: String },
     Detect { pr: String },
-    Approve { pr: String },
+    Approve { pr: String, expected_proposal_digest: String },
 }
 
 #[derive(Serialize)]
@@ -68,19 +68,17 @@ pub async fn run(command: PreviewCommand, target: &Target) -> Result<Output, Fai
         launcher(),
         Arc::new(workspace_runtime::preview::SystemPreviewClock),
     );
-    let (pr, detection_only, approve, export) = match command {
-        PreviewCommand::Config { command: ConfigCommand::Show { pr } } => (pr, false, false, false),
-        PreviewCommand::Config { command: ConfigCommand::Detect { pr } } => {
-            (pr, true, false, false)
-        }
-        PreviewCommand::Config { command: ConfigCommand::Approve { pr } } => {
-            (pr, false, true, false)
-        }
-        PreviewCommand::Export { pr } => (pr, true, false, true),
+    let (pr, detection_only, expected_proposal_digest, export) = match command {
+        PreviewCommand::Config { command: ConfigCommand::Show { pr } } => (pr, false, None, false),
+        PreviewCommand::Config { command: ConfigCommand::Detect { pr } } => (pr, true, None, false),
+        PreviewCommand::Config {
+            command: ConfigCommand::Approve { pr, expected_proposal_digest },
+        } => (pr, false, Some(expected_proposal_digest), false),
+        PreviewCommand::Export { pr } => (pr, true, None, true),
     };
     let name = if export {
         EXPORT_COMMAND
-    } else if approve {
+    } else if expected_proposal_digest.is_some() {
         APPROVE_COMMAND
     } else if detection_only {
         DETECT_COMMAND
@@ -151,21 +149,8 @@ pub async fn run(command: PreviewCommand, target: &Target) -> Result<Output, Fai
         };
         return Output::new(name, &outcome, format!("{outcome:?}\n"));
     }
-    if approve {
-        if let PreviewConfigurationOutcome::Draft(draft) = &source {
-            let current = service.settings(identity.clone())?;
-            if draft.source == shared_types::preview::PreviewConfigurationSource::File
-                || current.is_none()
-            {
-                service.save_proposals(
-                    identity.clone(),
-                    draft.layers.clone(),
-                    draft.context.clone(),
-                    current.map(|settings| settings.proposal_sha256),
-                )?;
-            }
-            service.approve(identity.clone())?;
-        }
+    if let Some(expected_proposal_digest) = expected_proposal_digest {
+        service.approve(identity.clone(), expected_proposal_digest)?;
     }
     let settings = service.settings(identity)?;
     let view = ConfigurationView { source, settings };

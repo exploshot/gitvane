@@ -1488,6 +1488,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "transport" => Ok(IpcErrorCode::Transport),
         "validation" => Ok(IpcErrorCode::Validation),
         "preview_draft_stale" => Ok(IpcErrorCode::PreviewDraftStale),
+        "preview_proposal_stale" => Ok(IpcErrorCode::PreviewProposalStale),
         "revision_not_found" => Ok(IpcErrorCode::NotFound),
         "revision_invalid" => Ok(IpcErrorCode::RevisionInvalid),
         "revision_ambiguous" => Ok(IpcErrorCode::Validation),

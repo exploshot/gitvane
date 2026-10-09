@@ -29,6 +29,13 @@ fn incomplete_review_draft_cleanup_has_a_distinct_conflict_code() {
 }
 
 #[test]
+fn stale_preview_proposal_has_a_distinct_conflict_code() {
+    let error = Error::PreviewProposalStale;
+    assert_eq!(error.code(), "preview_proposal_stale");
+    assert_eq!(error.class(), ErrorClass::Conflict);
+}
+
+#[test]
 fn class_labels_are_unique() {
     assert_eq!(ErrorClass::ALL.len(), EXPECTED_CLASS_COUNT);
     let labels: HashSet<&str> = ErrorClass::ALL.iter().map(|class| class.as_str()).collect();

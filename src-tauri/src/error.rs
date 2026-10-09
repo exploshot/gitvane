@@ -13,6 +13,7 @@ const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
     PreviewDraftStale,
+    PreviewProposalStale,
     AgentBusUnknownPrincipal,
     AgentBusUnknownThread,
     AgentBusGrantDenied,
@@ -319,6 +320,7 @@ define_ipc_error_codes! {
     shared_errors::Error::Transport { .. } => Transport,
     shared_errors::Error::Validation { .. } => Validation,
     shared_errors::Error::PreviewDraftStale => PreviewDraftStale,
+    shared_errors::Error::PreviewProposalStale => PreviewProposalStale,
     shared_errors::Error::RevisionNotFound { .. } => NotFound,
     shared_errors::Error::RevisionInvalid { .. } => RevisionInvalid,
     shared_errors::Error::RevisionAmbiguous { .. } => Validation,

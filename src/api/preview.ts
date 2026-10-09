@@ -49,8 +49,8 @@ export async function writePreviewConfiguration(repositoryPath: string, proposal
   return unwrapIpc(await commands.writePreviewConfiguration(repositoryPath, proposal), PreviewApiError)
 }
 
-export async function approvePreviewConfiguration(identity: PreviewIdentity): Promise<void> {
-  await unwrapIpc(await commands.approvePreviewConfiguration(identity), PreviewApiError)
+export async function approvePreviewConfiguration(identity: PreviewIdentity, expectedProposalDigest: string): Promise<void> {
+  await unwrapIpc(await commands.approvePreviewConfiguration(identity, expectedProposalDigest), PreviewApiError)
 }
 
 export async function authorizePreviewConfiguration(

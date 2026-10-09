@@ -478,9 +478,10 @@ pub async fn authorize_preview_configuration(
 #[specta::specta]
 pub async fn approve_preview_configuration(
     identity: PreviewIdentity,
+    expected_proposal_digest: String,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<(), IpcError> {
-    service.approve(identity).map_err(IpcError::from)
+    service.approve(identity, expected_proposal_digest).map_err(IpcError::from)
 }
 
 #[tauri::command]

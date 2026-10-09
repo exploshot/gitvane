@@ -242,6 +242,7 @@ define_error_codes! {
     Error::Transport { cause: TransportCause::Other, .. } => "transport", Transport,
     Error::Validation { .. } => "validation", InvalidInput,
     Error::PreviewDraftStale => "preview_draft_stale", Conflict,
+    Error::PreviewProposalStale => "preview_proposal_stale", Conflict,
     Error::ProviderResponseField { .. } => "provider_response_field", Transport,
     Error::RevisionNotFound { .. } => "revision_not_found", NotFound,
     Error::RevisionInvalid { .. } => "revision_invalid", InvalidInput,

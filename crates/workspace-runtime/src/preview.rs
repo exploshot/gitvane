@@ -471,14 +471,12 @@ impl PreviewService {
         self.store.set_preview_authorization(identity, authorization)
     }
 
-    pub fn approve(&self, identity: PreviewIdentity) -> Result<()> {
-        let settings = self.store.get_preview_settings(identity.clone())?.ok_or_else(invalid)?;
-        let authorization = PreviewLocalAuthorization {
-            proposal_sha256: settings.proposal.digest().map_err(|_| invalid())?,
-            secret_refs: Vec::new(),
-            allowed_requirements: Vec::new(),
-        };
-        self.authorize(identity, authorization)
+    pub fn approve(
+        &self,
+        identity: PreviewIdentity,
+        expected_proposal_digest: String,
+    ) -> Result<()> {
+        self.store.approve_preview_proposal(identity, expected_proposal_digest)
     }
 
     pub fn settings(&self, identity: PreviewIdentity) -> Result<Option<PreviewSettings>> {

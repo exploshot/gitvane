@@ -421,6 +421,49 @@ impl SqlStore {
         })
     }
 
+    pub fn approve_preview_proposal(
+        &self,
+        identity: PreviewIdentity,
+        expected_proposal_digest: String,
+    ) -> Result<()> {
+        valid_identity(&identity)?;
+        if expected_proposal_digest.len() != PREVIEW_SHA256_HEX_BYTES
+            || !expected_proposal_digest
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return Err(invalid_input());
+        }
+        self.call_blocking(move |connection| {
+            write_transaction(connection, SETTINGS_OPERATION, SETTINGS_TABLE, |connection| {
+                let settings = load_settings(connection, &identity)?
+                    .ok_or(Error::PreviewProposalStale)?;
+                if settings.proposal_sha256 != expected_proposal_digest {
+                    return Err(Error::PreviewProposalStale);
+                }
+                let authorization = PreviewLocalAuthorization {
+                    proposal_sha256: expected_proposal_digest,
+                    secret_refs: Vec::new(),
+                    allowed_requirements: Vec::new(),
+                };
+                let changed = diesel::sql_query(
+                    "UPDATE preview_settings SET local_authorization_json = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ?",
+                )
+                .bind::<Text, _>(encode(&authorization)?)
+                .bind::<Text, _>(&identity.repository_identity)
+                .bind::<Text, _>(&identity.provider_repository_id)
+                .bind::<Text, _>(&identity.pull_request_id)
+                .bind::<Text, _>(&identity.revision)
+                .execute(connection)
+                .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
+                if changed != EXPECTED_ROWS {
+                    return Err(corrupt(SETTINGS_TABLE));
+                }
+                Ok(())
+            })
+        })
+    }
+
     pub fn get_preview_settings(
         &self,
         identity: PreviewIdentity,

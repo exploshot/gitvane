@@ -292,7 +292,22 @@ describe('preview store', () => {
       { branchName: null, worktreeIdentity: null }, DIGEST)
     expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
     await store.approve(TAB)
-    expect(api.approvePreviewConfiguration).toHaveBeenCalledWith(identity)
+    expect(api.approvePreviewConfiguration).toHaveBeenCalledWith(identity, DIGEST)
+  })
+
+  it('keeps the reviewed proposal and blocks approval when the stored proposal changed before the click', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    api.approvePreviewConfiguration.mockRejectedValueOnce({ ipcError: { code: 'preview_proposal_stale' } })
+
+    await store.approve(TAB)
+
+    expect(api.approvePreviewConfiguration).toHaveBeenCalledWith(identity, DIGEST)
+    expect(store.records[TAB]?.settings?.proposalSha256).toBe(DIGEST)
+    expect(store.records[TAB]?.status).toEqual({ kind: 'conflict' })
+    expect(store.records[TAB]?.error).toBeNull()
+    await store.approve(TAB)
+    expect(api.approvePreviewConfiguration).toHaveBeenCalledOnce()
   })
 
   it('keeps the editor draft and blocks approval when another writer saves before the post-save read', async () => {

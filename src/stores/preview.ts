@@ -50,11 +50,18 @@ const PREVIEW_STATUS_PRECEDENCE = {
 const INITIAL_DRAFT_REVISION = 0
 const INITIAL_SAVE_SEQUENCE = 0
 const STALE_DRAFT_CODE = 'preview_draft_stale'
+const STALE_PROPOSAL_CODE = 'preview_proposal_stale'
 
 function supersededSave(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'ipcError' in error
     && typeof error.ipcError === 'object' && error.ipcError !== null
     && 'code' in error.ipcError && error.ipcError.code === STALE_DRAFT_CODE
+}
+
+function staleProposal(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'ipcError' in error
+    && typeof error.ipcError === 'object' && error.ipcError !== null
+    && 'code' in error.ipcError && error.ipcError.code === STALE_PROPOSAL_CODE
 }
 
 export function transitionPreviewStatus(status: PreviewStatus, event: PreviewStatusEvent): PreviewStatus {
@@ -243,7 +250,7 @@ export const usePreviewStore = defineStore('preview', () => {
     if (state === undefined || state.status.kind !== 'configured' || state.identity === null || state.settings === null
       || unsavedDraft(state)) return
     try {
-      await approvePreviewConfiguration(state.identity)
+      await approvePreviewConfiguration(state.identity, state.settings.proposalSha256)
       const result = await getPreviewConfiguration(state.identity)
       if (!current(tabId, state)) return
       if (result.kind === 'settings') {
@@ -251,10 +258,15 @@ export const usePreviewStore = defineStore('preview', () => {
         state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: previewSession(state.status) } })
       } else state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: result.value } })
       state.error = null
-    } catch {
+    } catch (error) {
       if (current(tabId, state)) {
-        state.error = PREVIEW_COPY.approvalFailed
-        state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason: 'authorization' } })
+        if (staleProposal(error)) {
+          state.error = null
+          state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'conflict' } })
+        } else {
+          state.error = PREVIEW_COPY.approvalFailed
+          state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason: 'authorization' } })
+        }
       }
     }
   }

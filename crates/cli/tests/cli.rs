@@ -136,12 +136,23 @@ fn clap_help_and_version_are_successful_display_requests() {
 fn preview_configuration_commands_are_parsed() {
     assert!(Cli::try_parse_from(["gv", "preview", "config", "show", "pull_request:1"]).is_ok());
     assert!(Cli::try_parse_from(["gv", "preview", "config", "detect", "pull_request:1"]).is_ok());
-    assert!(Cli::try_parse_from(["gv", "preview", "config", "approve", "pull_request:1"]).is_ok());
+    assert!(
+        Cli::try_parse_from([
+            "gv",
+            "preview",
+            "config",
+            "approve",
+            "pull_request:1",
+            "a".repeat(64).as_str()
+        ])
+        .is_ok()
+    );
+    assert!(Cli::try_parse_from(["gv", "preview", "config", "approve", "pull_request:1"]).is_err());
     assert!(Cli::try_parse_from(["gv", "preview", "export", "pull_request:1"]).is_ok());
 }
 
 #[tokio::test]
-async fn preview_export_creates_configuration_and_reports_existing_file_without_replacing_it() {
+async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_proposal() {
     use shared_types::preview::{
         PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewIdentity,
         PreviewProposal, PreviewProposalLayer, PreviewReadiness,
@@ -228,7 +239,8 @@ async fn preview_export_creates_configuration_and_reports_existing_file_without_
         scope: ConfigurationScope::Repository,
         proposal: proposal.clone(),
     }];
-    sql.put_preview_layers(identity, layers, proposal, None).expect("settings");
+    let reviewed_digest = proposal.digest().expect("reviewed digest");
+    sql.put_preview_layers(identity.clone(), layers, proposal.clone(), None).expect("settings");
     drop(sql);
 
     let export = || {
@@ -258,6 +270,59 @@ async fn preview_export_creates_configuration_and_reports_existing_file_without_
     assert_eq!(second["result"]["kind"], "rejected");
     assert_eq!(second["result"]["value"], "exportExists");
     assert_eq!(std::fs::read(file).expect("unchanged configuration"), original);
+
+    let sql = store::open_app_sql_store(&data).expect("store");
+    let mut changed = proposal;
+    changed.start.args.push("changed".to_owned());
+    let changed_layers = vec![PreviewProposalLayer {
+        scope: ConfigurationScope::Repository,
+        proposal: changed.clone(),
+    }];
+    sql.put_preview_layers(
+        identity.clone(),
+        changed_layers,
+        changed.clone(),
+        Some(reviewed_digest.clone()),
+    )
+    .expect("changed proposal");
+    drop(sql);
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["preview", "config", "approve", pull_id.as_str(), &reviewed_digest])
+        .env("GITVANE_DATA_DIR", &data)
+        .output()
+        .expect("gv approve");
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_CONFLICT)));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(reply["code"], "preview_proposal_stale");
+    let sql = store::open_app_sql_store(&data).expect("store");
+    let stored = sql.get_preview_settings(identity).expect("settings").expect("proposal");
+    assert_eq!(stored.proposal, changed);
+    assert!(stored.local_authorization.is_none());
+    let current_identity = stored.identity.clone();
+    let current_digest = stored.proposal_sha256;
+    drop(sql);
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["preview", "config", "approve", pull_id.as_str(), &current_digest])
+        .env("GITVANE_DATA_DIR", &data)
+        .output()
+        .expect("gv approve current proposal");
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_SUCCESS)));
+    let sql = store::open_app_sql_store(&data).expect("store");
+    let approved = sql.get_preview_settings(current_identity).expect("settings").expect("proposal");
+    assert_eq!(
+        approved.local_authorization.expect("authorization").proposal_sha256,
+        current_digest
+    );
 }
 
 #[test]

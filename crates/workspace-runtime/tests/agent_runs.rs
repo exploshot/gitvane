@@ -28,9 +28,9 @@ use shared_types::agent_bus::{
     SendBusMessageRequest,
 };
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, AgentWorktreeAvailability,
-    AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunFailure, RunKind, RunState,
-    WorktreeDisposition, WorktreeId,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, AgentWorktreeAvailability,
+    AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunAttempt, RunFailure,
+    RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::{
     AgentRole, CliSessionId, GitVaneTool, LimitKind, LimitSignal, McpServerActivation, ModelField,
@@ -44,6 +44,8 @@ use shared_types::repository_configuration::{
     McpServerDefinition, McpServerTransport, RepositoryConfiguration, ResolutionContext,
     SCOPE_KEY_SEPARATOR, resolve_configuration,
 };
+use shared_types::repository_insights::AgentRunUsage;
+use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::ffi::OsString;
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
@@ -64,6 +66,7 @@ use workspace_runtime::agent_runs::{
     RunProvenance, RunServices, classify_run_replay, require_isolation,
     validate_active_server_definitions,
 };
+use workspace_runtime::agent_stats::{aggregate_agent_runs, repository_agent_run_stats};
 use workspace_runtime::agent_tooling::{
     AgentToolingService, HOST_TOOL_SERVER, StoreToolConfiguration, WorkspaceToolingSource,
 };
@@ -8172,4 +8175,208 @@ async fn ownership_reports_vanished_worktree_and_repository() {
         AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path: path }
             if path == repository_path
     ));
+    let stats = repository_agent_run_stats(&fixture.services, repository_path)
+        .await
+        .expect("repository agent run statistics");
+    assert_eq!(stats, RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
+}
+
+#[test]
+fn agent_stats_group_terminal_duration_and_outcome_by_type() {
+    let repository_id = "/agent-stats-repository".to_owned();
+    let sample = |seed: u8, kind: RunKind, state: RunState, updated_at_ms: i64| AgentRun {
+        run_id: AgentRunId::from_bytes([seed; 16]),
+        run_group_id: RunGroupId::new("stats-group".to_owned()).unwrap(),
+        repository_id: repository_id.clone(),
+        worktree_id: None,
+        worktree_path: None,
+        kind,
+        state,
+        required_isolation: IsolationClass::MicroVm,
+        actual_isolation: None,
+        attempt: RunAttempt::new(0),
+        revision: 0,
+        disposition: WorktreeDisposition::None,
+        failure: None,
+        waiting_reset_at_ms: None,
+        created_at_ms: 100,
+        updated_at_ms,
+    };
+    let runs = vec![
+        sample(1, RunKind::Reviewer, RunState::Completed, 300),
+        sample(2, RunKind::Reviewer, RunState::Failed, 400),
+        sample(3, RunKind::Reviewer, RunState::Running, 500),
+        sample(4, RunKind::Author, RunState::Cancelled, 200),
+    ];
+    let run_population = runs.len();
+    assert!(run_population >= 4);
+    let stats = aggregate_agent_runs(repository_id.clone(), runs).unwrap();
+    let group_population = stats.by_agent_type.len();
+    assert!(group_population >= 2);
+    let reviewer = stats.by_agent_type.iter().find(|row| row.kind == RunKind::Reviewer).unwrap();
+    assert_eq!(reviewer.run_count, 3);
+    assert_eq!(reviewer.completed_count, 1);
+    assert_eq!(reviewer.failed_count, 1);
+    assert_eq!(reviewer.active_count, 1);
+    assert_eq!(reviewer.measured_duration_count, 2);
+    assert_eq!(reviewer.total_duration_ms, 500);
+    assert_eq!(reviewer.cost_micros_usd, None);
+    assert_eq!(reviewer.input_tokens, None);
+    assert_eq!(reviewer.output_tokens, None);
+    assert_eq!(reviewer.cached_input_tokens, None);
+    assert_eq!(reviewer.cache_creation_input_tokens, None);
+    assert_eq!(reviewer.measured_usage_count, 0);
+    let author = stats.by_agent_type.iter().find(|row| row.kind == RunKind::Author).unwrap();
+    assert_eq!(author.cancelled_count, 1);
+    assert_eq!(author.total_duration_ms, 100);
+    let foreign = sample(5, RunKind::Reviewer, RunState::Completed, 200);
+    assert!(aggregate_agent_runs("/different-repository".to_owned(), [foreign]).is_err());
+}
+
+#[tokio::test]
+async fn repository_agent_stats_aggregate_reported_usage_and_amount() {
+    let fixture = fixture().await;
+    let first =
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("first run");
+    let second =
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("second run");
+    fixture
+        .store
+        .record_agent_run_usage(
+            first.run_id,
+            AgentRunUsage {
+                input_tokens: Some(10),
+                output_tokens: Some(4),
+                cached_input_tokens: Some(2),
+                cache_creation_input_tokens: Some(1),
+                cost_micros_usd: Some(125),
+            },
+        )
+        .await
+        .expect("reported usage");
+    fixture
+        .store
+        .record_agent_run_usage(
+            second.run_id,
+            AgentRunUsage {
+                input_tokens: Some(5),
+                output_tokens: Some(3),
+                cached_input_tokens: Some(0),
+                cache_creation_input_tokens: Some(0),
+                cost_micros_usd: None,
+            },
+        )
+        .await
+        .expect("tokens without amount");
+    let outcome = repository_agent_run_stats(
+        &fixture.services,
+        fixture.path.to_str().expect("path").to_owned(),
+    )
+    .await
+    .expect("statistics");
+    let RepositoryAgentRunStatsOutcome::Ready(stats) = outcome else {
+        panic!("repository statistics unavailable");
+    };
+    let population = stats.by_agent_type.len();
+    assert!(population >= 1);
+    let local =
+        stats.by_agent_type.iter().find(|row| row.kind == RunKind::LocalTask).expect("local tasks");
+    assert_eq!(local.run_count, 2);
+    assert_eq!(local.input_tokens, Some(15));
+    assert_eq!(local.output_tokens, Some(7));
+    assert_eq!(local.cached_input_tokens, Some(2));
+    assert_eq!(local.cache_creation_input_tokens, Some(1));
+    assert_eq!(local.measured_usage_count, 2);
+    assert_eq!(local.cost_micros_usd, Some(125));
+    assert_eq!(local.measured_cost_count, 1);
+}
+
+#[tokio::test]
+async fn repository_agent_stats_keep_omitted_usage_fields_unreported() {
+    let fixture = fixture().await;
+    let first =
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("first run");
+    let second =
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("second run");
+    for run_id in [first.run_id, second.run_id] {
+        fixture
+            .store
+            .record_agent_run_usage(
+                run_id,
+                AgentRunUsage {
+                    input_tokens: Some(3),
+                    output_tokens: None,
+                    cached_input_tokens: None,
+                    cache_creation_input_tokens: None,
+                    cost_micros_usd: None,
+                },
+            )
+            .await
+            .expect("partial usage");
+    }
+    let outcome = repository_agent_run_stats(
+        &fixture.services,
+        fixture.path.to_str().expect("path").to_owned(),
+    )
+    .await
+    .expect("statistics");
+    let RepositoryAgentRunStatsOutcome::Ready(stats) = outcome else {
+        panic!("repository statistics unavailable");
+    };
+    let population = stats.by_agent_type.len();
+    assert!(population >= 1);
+    let local =
+        stats.by_agent_type.iter().find(|row| row.kind == RunKind::LocalTask).expect("local tasks");
+    assert_eq!(local.run_count, 2);
+    assert_eq!(local.input_tokens, Some(6));
+    assert_eq!(local.output_tokens, None);
+    assert_eq!(local.cached_input_tokens, None);
+    assert_eq!(local.cache_creation_input_tokens, None);
+    assert_eq!(local.measured_usage_count, 2);
+}
+
+#[tokio::test]
+async fn repository_agent_stats_distinguish_unreported_from_reported_zero() {
+    let fixture = fixture().await;
+    let unreported = fixture
+        .services
+        .admit_queued_for_test(request(&fixture.path))
+        .await
+        .expect("unreported run");
+    let reported =
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("reported run");
+    fixture
+        .store
+        .record_agent_run_usage(
+            reported.run_id,
+            AgentRunUsage {
+                input_tokens: Some(0),
+                output_tokens: Some(0),
+                cached_input_tokens: Some(0),
+                cache_creation_input_tokens: Some(0),
+                cost_micros_usd: None,
+            },
+        )
+        .await
+        .expect("zero usage");
+    let outcome = repository_agent_run_stats(
+        &fixture.services,
+        fixture.path.to_str().expect("path").to_owned(),
+    )
+    .await
+    .expect("statistics");
+    let RepositoryAgentRunStatsOutcome::Ready(stats) = outcome else {
+        panic!("repository statistics unavailable");
+    };
+    let population = stats.by_agent_type.len();
+    assert!(population >= 1);
+    let local =
+        stats.by_agent_type.iter().find(|row| row.kind == RunKind::LocalTask).expect("local tasks");
+    assert_ne!(unreported.run_id, reported.run_id);
+    assert_eq!(local.run_count, 2);
+    assert_eq!(local.input_tokens, Some(0));
+    assert_eq!(local.output_tokens, Some(0));
+    assert_eq!(local.cached_input_tokens, Some(0));
+    assert_eq!(local.cache_creation_input_tokens, Some(0));
+    assert_eq!(local.measured_usage_count, 1);
 }

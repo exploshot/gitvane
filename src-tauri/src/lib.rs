@@ -161,6 +161,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             agent_run_commands::set_model_provider_account_concurrency,
             agent_run_commands::get_agent_session_description,
             agent_run_commands::list_agent_runs,
+            agent_run_commands::get_agent_run_stats,
             agent_run_commands::get_agent_run_replay,
             agent_run_commands::list_agent_worktree_owners,
             agent_run_commands::cancel_agent_run,

@@ -7,6 +7,7 @@ import {
   AGENT_RUN_SUBSCRIPTION_RENEW_MS,
   AgentRunApiError,
   getAgentRunDetail,
+  getAgentRunStats,
   getModelPoolObservability,
   readAgentArtifactChunk,
   InvalidAuthorArtifactError,
@@ -18,6 +19,7 @@ import { AGENT_TEST_RUN_ID, agentRun } from '@/tests/support/agentRunFixtures'
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = () => undefined } }))
 vi.mock('@/types/generated/bindings', () => ({ commands: {
   subscribeAgentRuns: vi.fn(), getAgentRunDetail: vi.fn(), getModelPoolObservability: vi.fn(), readAgentArtifactChunk: vi.fn(), getAgentAuthorArtifact: vi.fn(),
+  getAgentRunStats: vi.fn(),
 } }))
 
 afterEach(() => {
@@ -33,6 +35,13 @@ describe('agent run unavailable state', () => {
 })
 
 describe('agent history IPC validation', () => {
+  it('reads typed repository agent statistics through IPC', async () => {
+    const outcome = { state: 'repositoryUnavailable' } as const
+    vi.mocked(commands.getAgentRunStats).mockResolvedValue({ status: 'ok', data: outcome })
+    await expect(getAgentRunStats('/qa/gitvane')).resolves.toEqual(outcome)
+    expect(commands.getAgentRunStats).toHaveBeenCalledWith('/qa/gitvane')
+  })
+
   it('reads model pool observability through typed IPC', async () => {
     vi.mocked(commands.getModelPoolObservability).mockResolvedValue({ status: 'ok', data: 'unavailable' })
     await expect(getModelPoolObservability(AGENT_TEST_RUN_ID)).resolves.toBe('unavailable')

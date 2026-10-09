@@ -7,6 +7,7 @@ pub mod agent_run_launch;
 pub mod agent_run_microvm;
 pub mod agent_run_remote;
 pub mod agent_runs;
+pub mod agent_stats;
 pub mod agent_tooling;
 pub mod app_data;
 pub mod branch_hygiene;

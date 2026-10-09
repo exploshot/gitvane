@@ -239,6 +239,17 @@ diesel::table! {
 }
 
 diesel::table! {
+    agent_run_usage (run_id) {
+        run_id -> Text,
+        input_tokens -> Nullable<BigInt>,
+        output_tokens -> Nullable<BigInt>,
+        cached_input_tokens -> Nullable<BigInt>,
+        cache_creation_input_tokens -> Nullable<BigInt>,
+        cost_micros_usd -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
     agent_run_steps (event_sequence) {
         event_sequence -> BigInt,
         run_id -> Text,
@@ -1134,6 +1145,7 @@ diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
 diesel::joinable!(agent_run_steps -> agent_runs (run_id));
 diesel::joinable!(agent_run_process_identity -> agent_runs (run_id));
+diesel::joinable!(agent_run_usage -> agent_runs (run_id));
 diesel::joinable!(agent_artifacts -> agent_runs (run_id));
 diesel::joinable!(agent_run_provenance -> agent_runs (run_id));
 diesel::joinable!(agent_tool_calls -> agent_runs (run_id));
@@ -1159,6 +1171,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     mcp_tool_approvals,
     agent_runs,
     agent_run_process_identity,
+    agent_run_usage,
     model_account_pool_state,
     model_pool_bindings,
     model_pool_capacity_samples,

@@ -2974,7 +2974,7 @@ fn remote_mcp_hides_repository_path_tools_even_with_path_inspection_permission()
 
 #[test]
 fn agent_interaction_tools_advertise_only_approved_operations() {
-    const EXPECTED_AGENT_TOOLS: usize = 34;
+    const EXPECTED_AGENT_TOOLS: usize = 36;
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 120, "method": "tools/list"}));
@@ -2991,6 +2991,8 @@ fn agent_interaction_tools_advertise_only_approved_operations() {
         "agent.run.output",
         "agent.run.detail",
         "agent.run.list",
+        "agent.run.stats",
+        "agent.stats",
         "agent.run.replay",
         "agent.run.artifact",
         "agent.run.author",

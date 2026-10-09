@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { startAgentRun, getAgentAuthorArtifact, readAgentArtifactChunk } from '@/api/agentRuns'
+import { startAgentRun, getAgentAuthorArtifact, getAgentRunStats, readAgentArtifactChunk } from '@/api/agentRuns'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
@@ -21,6 +21,7 @@ import {
   AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX,
   AGENT_WORKSPACE_COPY, AGENT_WORKSPACE_SURFACES,
   AGENT_WORKBENCH_COPY, AGENT_MAP_LAYOUT, agentRunGroup, AGENT_METRICS_DAY_LIMIT,
+  AGENT_STATS_USD_MICROS, AGENT_STATS_USD_FRACTION_DIGITS, AGENT_STATS_PERCENT,
 } from '@/constants/agentRuns'
 import type { AgentWorkspaceSurface } from '@/constants/agentRuns'
 import { AGENT_BUS_COPY } from '@/constants/agentBus'
@@ -36,7 +37,7 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { commands } from '@/types/generated/bindings'
-import type { AgentRun, AgentRunDetail, AgentRunId, BusPrincipalId } from '@/types/generated/bindings'
+import type { AgentRun, AgentRunDetail, AgentRunId, BusPrincipalId, RepositoryAgentRunStatsOutcome } from '@/types/generated/bindings'
 import type { AgentRunAction } from '@/stores/agentRuns'
 
 const repository = useRepositoryStore()
@@ -78,6 +79,17 @@ const worktreeOpenError = ref<string | null>(null)
 const mapFlows: AgentMapFlowExecution[] = []
 const history = ref<{ phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }>({ phase: 'loading', detail: null })
 const historyPanel = ref<InstanceType<typeof GcAgentHistoryPanel> | null>(null)
+const runStats = ref<RepositoryAgentRunStatsOutcome | null>(null)
+const runStatsFailed = ref(false)
+let runStatsGeneration = 0
+const agentCostFormatter = new Intl.NumberFormat(undefined, {
+  style: 'currency', currency: 'USD', maximumFractionDigits: AGENT_STATS_USD_FRACTION_DIGITS,
+})
+
+function agentCost(costMicrosUsd: number | null): string {
+  return costMicrosUsd === null ? AGENT_WORKBENCH_COPY.costUnavailable
+    : agentCostFormatter.format(costMicrosUsd / AGENT_STATS_USD_MICROS)
+}
 const selectedRun = computed(() => agentRuns.phase !== 'ready' || selectedRunId.value === null || repository.repoPath === null
   || agentRuns.repositoryPath !== repository.repoPath ? null : agentRuns.runs[selectedRunId.value] ?? null)
 const selectedRunUnavailable = computed(() => selectedRunId.value !== null
@@ -144,6 +156,23 @@ watch(() => repository.repoPath, path => {
   if (path === null) void agentRuns.open(null)
   else loadAgentRuns(path)
 }, { immediate: true })
+watch([surface, () => repository.repoPath, () => agentRuns.phase, () => agentRuns.lastSequence],
+  ([selectedSurface, path, phase]) => {
+    const generation = ++runStatsGeneration
+    runStats.value = null
+    runStatsFailed.value = false
+    if (selectedSurface !== 'metrics' || path === null || phase !== 'ready') return
+    void backgroundTasks.track({ kind: 'agentRuns', repoPath: path, subject: AGENT_WORKBENCH_COPY.typeStatistics }, async () => {
+      try {
+        const outcome = await getAgentRunStats(path)
+        if (generation === runStatsGeneration && repository.repoPath === path) runStats.value = outcome
+      } catch {
+        if (generation === runStatsGeneration && repository.repoPath === path) {
+          runStatsFailed.value = true
+        }
+      }
+    }, { outcome: () => TASK_SETTLED })
+  }, { immediate: true })
 watch(detail, value => { void loadRecordedLog(value) }, { immediate: true })
 watch(runList, runs => {
   const first = runs[0]
@@ -154,7 +183,7 @@ watch(() => shell.agentRunTarget, runId => {
   selectRun(runId)
   shell.agentRunTarget = null
 })
-onBeforeUnmount(() => { logGeneration += 1; agentRuns.stop() })
+onBeforeUnmount(() => { logGeneration += 1; runStatsGeneration += 1; agentRuns.stop() })
 
 function loadAgentRuns(path: string): void {
   if (agentRuns.repositoryPath === path && (agentRuns.phase === 'loading' || agentRuns.phase === 'ready')) return
@@ -948,7 +977,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             :line="AGENT_RUN_COPY.unavailable"
           />
           <div
-            v-else
+            v-else-if="runStats?.state !== 'repositoryUnavailable'"
             class="agents-stats"
           >
             <GcCard>
@@ -988,7 +1017,52 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             v-if="agentRuns.phase === 'ready'"
             class="agents-metrics-columns"
           >
-            <GcCard class="agents-metric-card">
+            <GcCard
+              v-if="runStats?.state === 'ready'"
+              class="agents-metric-card"
+              data-ui="agent-workspace.metrics.types"
+            >
+              <h4>{{ AGENT_WORKBENCH_COPY.typeStatistics }}</h4>
+              <div
+                v-for="entry in runStats.value.byAgentType"
+                :key="entry.kind"
+                class="agents-meter-row"
+              >
+                <strong>{{ AGENT_WORKBENCH_COPY.runKinds[entry.kind] }}</strong>
+                <span>{{ entry.runCount }} {{ AGENT_WORKBENCH_COPY.runsLabel }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.successRate }}:
+                  {{ entry.measuredDurationCount === 0 ? AGENT_WORKBENCH_COPY.unknown : `${Math.round(entry.completedCount / entry.measuredDurationCount * AGENT_STATS_PERCENT)}%` }}
+                </span>
+                <span>{{ AGENT_WORKBENCH_COPY.averageDuration }}:
+                  {{ entry.measuredDurationCount === 0 ? AGENT_WORKBENCH_COPY.unknown : `${Math.round(entry.totalDurationMs / entry.measuredDurationCount)} ${AGENT_WORKSPACE_COPY.milliseconds}` }}
+                </span>
+                <span>{{ AGENT_WORKBENCH_COPY.inputTokens }}: {{ entry.inputTokens ?? AGENT_WORKBENCH_COPY.tokensUnavailable }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.outputTokens }}: {{ entry.outputTokens ?? AGENT_WORKBENCH_COPY.tokensUnavailable }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.cachedInputTokens }}: {{ entry.cachedInputTokens ?? AGENT_WORKBENCH_COPY.tokensUnavailable }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.cacheCreationInputTokens }}: {{ entry.cacheCreationInputTokens ?? AGENT_WORKBENCH_COPY.tokensUnavailable }}</span>
+                <span>{{ entry.measuredUsageCount }} / {{ entry.runCount }} {{ AGENT_WORKBENCH_COPY.reportedUsageRuns }}</span>
+                <span>{{ AGENT_WORKBENCH_COPY.reportedCost }}:
+                  {{ agentCost(entry.costMicrosUsd) }}
+                  <template v-if="entry.measuredCostCount > 0">({{ entry.measuredCostCount }} / {{ entry.runCount }} {{ AGENT_WORKBENCH_COPY.reportedAmountRuns }})</template>
+                </span>
+              </div>
+              <p v-if="runStats.value.byAgentType.length === 0">{{ AGENT_WORKBENCH_COPY.statsEmpty }}</p>
+            </GcCard>
+            <GcCard
+              v-else-if="runStats?.state === 'repositoryUnavailable'"
+              class="agents-metric-card"
+              data-ui="agent-workspace.metrics.types-unavailable"
+            >
+              {{ AGENT_WORKBENCH_COPY.statsUnavailable }}
+            </GcCard>
+            <GcCard
+              v-else-if="runStatsFailed"
+              class="agents-metric-card"
+              data-ui="agent-workspace.metrics.types-error"
+            >
+              {{ AGENT_WORKBENCH_COPY.statsFailed }}
+            </GcCard>
+            <GcCard v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card">
               <h4>
                 {{ AGENT_WORKBENCH_COPY.whereWorkRan }}
               </h4>
@@ -1011,7 +1085,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 {{ AGENT_WORKBENCH_COPY.noRuns }}
               </p>
             </GcCard>
-            <GcCard class="agents-metric-card">
+            <GcCard v-if="runStats?.state !== 'repositoryUnavailable'" class="agents-metric-card">
               <h4>
                 {{ AGENT_WORKBENCH_COPY.throughput }}
               </h4>
@@ -1039,7 +1113,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             </GcCard>
           </div>
           <GcCard
-            v-if="detail"
+            v-if="detail && runStats?.state !== 'repositoryUnavailable'"
             class="agents-metric-card"
             data-ui="agent-workspace.metrics.inspector"
           >
@@ -1112,7 +1186,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             </p>
           </GcCard>
           <GcCard
-            v-else-if="selectedRunId !== null"
+            v-else-if="selectedRunId !== null && runStats?.state !== 'repositoryUnavailable'"
             class="agents-metric-card"
             data-ui="agent-workspace.metrics.inspector"
           >

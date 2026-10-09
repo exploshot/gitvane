@@ -298,7 +298,7 @@ pub struct GuestMcpRun {
 pub struct RunServices {
     scope: Arc<RepositoryScope>,
     reconciliation_repository: Option<String>,
-    store: Arc<SqlStore>,
+    pub(crate) store: Arc<SqlStore>,
     scheduler: GitScheduler,
     leases: Arc<LeaseService>,
     capacity: usize,
@@ -1890,7 +1890,7 @@ impl RunServices {
                             if let (Ok(output), Some(root)) = (&output, &slot.artifact_root) {
                                 let persistence = async {
                                     crate::agent_history::AgentHistoryService::new(
-                                        artifact_store,
+                                        Arc::clone(&artifact_store),
                                         root.clone(),
                                     )
                                     .record_artifact(
@@ -1913,6 +1913,20 @@ impl RunServices {
                             (output, raw_cli_output)
                         }
                         Err(error) => (Err(error), None),
+                    };
+                    let reported_usage = match (&output, cli_session_context.as_ref()) {
+                        (Ok(_), Some(Ok((tool, _)))) => raw_cli_output
+                            .as_deref()
+                            .ok_or_else(persistence)
+                            .and_then(|bytes| agents::reported_usage_from_cli_output(*tool, bytes)),
+                        _ => Ok(None),
+                    };
+                    let output = match reported_usage {
+                        Ok(Some(usage)) => {
+                            artifact_store.record_agent_run_usage(run_id, usage).await.and(output)
+                        }
+                        Ok(None) => output,
+                        Err(error) => Err(error),
                     };
                     if let Some(context) = cli_session_context {
                         let session = context.and_then(|(tool, model)| {
@@ -3880,7 +3894,7 @@ impl RunServices {
             .map_err(map_lease_conflict)
     }
 
-    fn admit_path(&self, path: &str) -> Result<String> {
+    pub(crate) fn admit_path(&self, path: &str) -> Result<String> {
         validate_agent_run_repository_path(path)?;
         let admission = self.scope.admit(Path::new(path))?;
         repository_id(admission.common())
@@ -4632,7 +4646,7 @@ fn repository_id(path: &Path) -> Result<String> {
     path.to_str().map(str::to_owned).ok_or_else(|| run_error(AgentRunError::InvalidRequest))
 }
 
-fn path_available(path: &Path) -> Result<bool> {
+pub(crate) fn path_available(path: &Path) -> Result<bool> {
     match std::fs::metadata(path) {
         Ok(metadata) => Ok(metadata.is_dir()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),

@@ -31,6 +31,8 @@ use shared_types::agent_runtime::{
     IsolationClass, RunAttempt, RunKind, RunState, WorktreeId,
 };
 use shared_types::model_pool_history::ModelPoolObservability;
+use shared_types::repository_insights::AgentRunUsage;
+use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
@@ -57,7 +59,7 @@ const REQUEST: &str = "{}";
 const PROFILE: &str = "{}";
 const ACCOUNT_IDS: &str = "[]";
 const RETENTION_SETTINGS: &str = "{}";
-const AGENT_COMMAND_COUNT: usize = 22;
+const AGENT_COMMAND_COUNT: usize = 24;
 const UPDATED_MAX_TERMINAL_RUNS: u32 = 17;
 const RETENTION_SAMPLE_COUNT: u32 = store::AGENT_RETENTION_BATCH_MAX
     * workspace_runtime::agent_history::AGENT_HISTORY_SWEEP_BATCHES_PER_TICK
@@ -953,6 +955,8 @@ fn agent_run_and_model_command_tree_parses_all_ipc_paths() {
         &["agent", "run", "show", RUN_ID],
         &["agent", "run", "detail", RUN_ID],
         &["agent", "run", "list"],
+        &["agent", "run", "stats"],
+        &["agents", "stats"],
         &["agent", "run", "replay"],
         &["agent", "run", "artifact", RUN_ID, ARTIFACT_ID],
         &["agent", "run", "author", RUN_ID],
@@ -984,7 +988,9 @@ fn agent_run_and_model_command_tree_parses_all_ipc_paths() {
         &["agent", "model", "enable", ACCOUNT_ID, "--enabled", "true", "--revision", REVISION],
         &["agent", "model", "concurrency", ACCOUNT_ID, "--cap", "2", "--revision", REVISION],
     ];
-    assert_eq!(paths.len(), AGENT_COMMAND_COUNT);
+    let path_population = paths.len();
+    assert!(path_population > 0);
+    assert_eq!(path_population, AGENT_COMMAND_COUNT);
     for path in paths {
         let mut arguments = vec!["gv"];
         arguments.extend(path);
@@ -1098,6 +1104,87 @@ fn stopped_daemon_reports_typed_agent_run_unavailable() {
     assert_failure(&reply, "agent_run_isolation_unavailable", "refused");
 }
 
+#[test]
+fn agent_stats_without_host_returns_typed_repository_unavailable() {
+    let repository = common::repository();
+    let runtime = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&repository.path)
+        .arg("--json")
+        .args(["agents", "stats"])
+        .env("GITVANE_DAEMON_RUNTIME_DIR", runtime.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["result"]["state"], "repositoryUnavailable");
+}
+
+#[test]
+fn agent_stats_with_missing_repository_returns_typed_repository_unavailable() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("missing-repository");
+    let commands: [&[&str]; 2] = [&["agents", "stats"], &["agents", "run", "stats"]];
+    let command_population = commands.len();
+    assert!(command_population > 0);
+    for command in commands {
+        let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(&missing)
+            .arg("--json")
+            .args(command)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reply["result"]["state"], "repositoryUnavailable");
+    }
+}
+
+#[tokio::test]
+async fn agent_stats_text_keeps_omitted_token_fields_unreported() {
+    let fixture = run_fixture().await;
+    let request = request_for(&fixture, AgentRunId::from_bytes([RECORDED_RUN_SEED; 16]));
+    let started = run_command(
+        &fixture,
+        RunCommand::Start { request: serde_json::to_string(&request).unwrap() },
+    )
+    .await;
+    let run: AgentRun = serde_json::from_value(started.result).unwrap();
+    fixture
+        .store
+        .record_agent_run_usage(
+            run.run_id,
+            AgentRunUsage {
+                input_tokens: Some(0),
+                output_tokens: None,
+                cached_input_tokens: None,
+                cache_creation_input_tokens: None,
+                cost_micros_usd: None,
+            },
+        )
+        .await
+        .unwrap();
+    let output = run_command(&fixture, RunCommand::Stats).await;
+    assert!(output.text.contains("0 input tokens"));
+    assert!(output.text.contains("not reported output tokens"));
+    assert!(output.text.contains("not reported cached input tokens"));
+    assert!(output.text.contains("not reported cache creation tokens"));
+    let outcome: RepositoryAgentRunStatsOutcome = serde_json::from_value(output.result).unwrap();
+    let RepositoryAgentRunStatsOutcome::Ready(stats) = outcome else {
+        panic!("expected repository statistics");
+    };
+    let population = stats.by_agent_type.len();
+    assert!(population >= 1);
+    assert_eq!(stats.by_agent_type[0].input_tokens, Some(0));
+    assert_eq!(stats.by_agent_type[0].output_tokens, None);
+    assert_eq!(stats.by_agent_type[0].cached_input_tokens, None);
+    assert_eq!(stats.by_agent_type[0].cache_creation_input_tokens, None);
+}
+
 #[tokio::test]
 async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     let fixture = run_fixture().await;
@@ -1121,6 +1208,48 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     let page: AgentRunPage = serde_json::from_value(listed.result).unwrap();
     assert_eq!(page.rows().len(), 1);
     assert_eq!(page.rows()[0].run_id, run.run_id);
+
+    let stats_output = run_command(&fixture, RunCommand::Stats).await;
+    assert_eq!(stats_output.command, "agent.stats");
+    let stats: RepositoryAgentRunStatsOutcome =
+        serde_json::from_value(stats_output.result).unwrap();
+    let RepositoryAgentRunStatsOutcome::Ready(stats) = stats else {
+        panic!("expected repository agent run statistics");
+    };
+    let group_population = stats.by_agent_type.len();
+    assert!(group_population >= 1);
+    assert_eq!(stats.by_agent_type[0].kind, RunKind::LocalTask);
+    assert_eq!(stats.by_agent_type[0].run_count, 1);
+    assert_eq!(stats.by_agent_type[0].active_count, 1);
+    assert_eq!(stats.by_agent_type[0].cost_micros_usd, None);
+    assert_eq!(stats.by_agent_type[0].input_tokens, None);
+    assert_eq!(stats.by_agent_type[0].measured_usage_count, 0);
+    assert!(stats_output.text.contains("not reported input tokens"));
+    fixture
+        .store
+        .record_agent_run_usage(
+            run.run_id,
+            AgentRunUsage {
+                input_tokens: Some(12),
+                output_tokens: Some(4),
+                cached_input_tokens: Some(3),
+                cache_creation_input_tokens: Some(2),
+                cost_micros_usd: Some(125_000),
+            },
+        )
+        .await
+        .unwrap();
+    let reported = run_command(&fixture, RunCommand::Stats).await;
+    assert!(reported.text.contains("12 input tokens"));
+    assert!(reported.text.contains("$0.125000 USD"));
+    let reported: RepositoryAgentRunStatsOutcome = serde_json::from_value(reported.result).unwrap();
+    let RepositoryAgentRunStatsOutcome::Ready(reported) = reported else {
+        panic!("expected reported statistics");
+    };
+    assert!(reported.by_agent_type.len() >= 1);
+    assert_eq!(reported.by_agent_type[0].cost_micros_usd, Some(125_000));
+    assert_eq!(reported.by_agent_type[0].input_tokens, Some(12));
+    assert_eq!(reported.by_agent_type[0].measured_usage_count, 1);
 
     let author = run_with_services(
         RunCommand::Author { run_id: run.run_id.to_hex() },

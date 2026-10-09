@@ -69,6 +69,9 @@ export const AGENT_MAP_COPY = {
   selectNode: 'Select an agent to inspect its activity.',
 } as const
 export const AGENT_METRICS_DAY_LIMIT = 7
+export const AGENT_STATS_USD_MICROS = 1_000_000
+export const AGENT_STATS_USD_FRACTION_DIGITS = 6
+export const AGENT_STATS_PERCENT = 100
 export const AGENT_DATE_KEY_LENGTH = 10
 
 export const AGENT_WORKBENCH_COPY = {
@@ -113,6 +116,22 @@ export const AGENT_WORKBENCH_COPY = {
   mapInspector: 'Agent inspector',
   openWorkbench: 'Open in Workbench',
   metricsTitle: 'Execution health',
+  typeStatistics: 'Runs by agent type',
+  runsLabel: 'runs',
+  successRate: 'Success',
+  averageDuration: 'Average duration',
+  reportedCost: 'Reported cost',
+  costUnavailable: 'Amount not reported',
+  reportedAmountRuns: 'runs reported an amount',
+  tokensUnavailable: 'Not reported',
+  reportedUsageRuns: 'runs reported usage',
+  inputTokens: 'Input tokens',
+  outputTokens: 'Output tokens',
+  cachedInputTokens: 'Cached input tokens',
+  cacheCreationInputTokens: 'Cache creation tokens',
+  statsUnavailable: 'Agent run statistics are unavailable for this repository.',
+  statsFailed: 'Agent run statistics could not be loaded.',
+  statsEmpty: 'No agent runs have been recorded for this repository.',
   whereWorkRan: 'Where work ran',
   throughput: 'Run throughput',
   runsStartedPerDay: 'Runs started per day',

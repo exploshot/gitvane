@@ -139,7 +139,7 @@ pub enum Command {
         #[command(subcommand)]
         command: dependency::DependencyCommand,
     },
-    #[command(about = AGENT_ABOUT)]
+    #[command(about = AGENT_ABOUT, alias = "agents")]
     Agent {
         #[command(subcommand)]
         command: agent::AgentCommand,
@@ -537,7 +537,17 @@ pub(crate) async fn run_with_placement(
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
         return agent::model(command.clone(), global).await;
     }
-    let agent_run = matches!(&command, Command::Agent { command: agent::AgentCommand::Run { .. } });
+    let agent_run = matches!(
+        &command,
+        Command::Agent { command: agent::AgentCommand::Run { .. } | agent::AgentCommand::Stats }
+    );
+    let agent_stats = matches!(
+        &command,
+        Command::Agent {
+            command: agent::AgentCommand::Stats
+                | agent::AgentCommand::Run { command: agent::RunCommand::Stats },
+        }
+    );
     if let Command::Agent { command: agent::AgentCommand::Bus { command } } = &command {
         if global.remote.is_some() {
             return Err(shared_errors::Error::Validation {
@@ -574,6 +584,20 @@ pub(crate) async fn run_with_placement(
         Err(error) => {
             if let Some(kind) = insights_kind {
                 return insights::unavailable_open(&error, global, kind);
+            }
+            if agent_stats
+                && matches!(
+                    &error,
+                    Failure::Local(
+                        shared_errors::Error::RepositoryPathUnavailable { .. }
+                            | shared_errors::Error::Repo { .. }
+                    )
+                )
+            {
+                return agent::stats_unavailable();
+            }
+            if agent_stats && error.class() == shared_errors::ErrorClass::Transport {
+                return agent::stats_unavailable();
             }
             if agent_run && error.class() == shared_errors::ErrorClass::Transport {
                 return Err(agent::host_unavailable());

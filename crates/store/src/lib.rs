@@ -1,4 +1,6 @@
 pub mod advisory;
+mod agent_stats_cache;
+pub use agent_stats_cache::{get_agent_run_stats_cache, put_agent_run_stats_cache};
 mod commit_index;
 #[cfg(feature = "test-support")]
 pub use commit_index::corrupt_commit_index_status_for_test;

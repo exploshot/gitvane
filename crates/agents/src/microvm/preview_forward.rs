@@ -156,8 +156,7 @@ impl PreviewForwarder {
                                         let _ = forward(
                                             client,
                                             &connection_backend,
-                                            guest_port,
-                                            address,
+                                            ForwardTarget { guest_port, address },
                                             &connection_capability,
                                             &connection_stop,
                                             &active,
@@ -739,11 +738,16 @@ fn transfer_response(
     }
 }
 
+#[derive(Clone, Copy)]
+struct ForwardTarget {
+    guest_port: u16,
+    address: SocketAddrV4,
+}
+
 fn forward(
     mut client: TcpStream,
     backend: &BackendHandle,
-    guest_port: u16,
-    address: SocketAddrV4,
+    target: ForwardTarget,
     capability: &Capability,
     stopping: &AtomicBool,
     connections: &Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
@@ -785,7 +789,7 @@ fn forward(
             return Err(error);
         }
     };
-    if guest.write_all(&guest_port.to_be_bytes()).is_err()
+    if guest.write_all(&target.guest_port.to_be_bytes()).is_err()
         || guest.write_all(request_head.as_bytes()).is_err()
     {
         client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
@@ -826,8 +830,8 @@ fn forward(
                 .map_err(|_| failure())?,
         );
     }
-    let origin = format!("http://{address}");
-    let websocket_origin = format!("ws://{address}");
+    let origin = format!("http://{}", target.address);
+    let websocket_origin = format!("ws://{}", target.address);
     let csp = format!(
         "default-src 'self' {origin} data: blob:; connect-src 'self' {origin} {websocket_origin} data: blob:; img-src 'self' {origin} data: blob:; script-src 'self' {origin} 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'self' {origin} 'unsafe-inline' data: blob:; font-src 'self' {origin} data: blob:; media-src 'self' {origin} data: blob:; frame-src 'self' {origin} data: blob:; worker-src 'self' {origin} data: blob:; form-action 'self'"
     );
@@ -863,11 +867,11 @@ fn forward(
                     return Err(failure());
                 }
             }
-            if !informational {
-                if let Err(error) = admit_authenticated_connection(connections, id, &client) {
-                    client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
-                    return Err(error);
-                }
+            if !informational
+                && let Err(error) = admit_authenticated_connection(connections, id, &client)
+            {
+                client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+                return Err(error);
             }
             let response = format!(
                 "{}Content-Security-Policy: {csp}\r\n\r\n",

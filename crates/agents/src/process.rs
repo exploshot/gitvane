@@ -1192,13 +1192,14 @@ struct ProcessMonitor {
 fn run(context: WorkerContext, monitor: ProcessMonitor) -> WorkerResult<()> {
     let (report, reported) = sync_channel(1);
     let recorded = Arc::clone(&monitor.outcome);
+    let panic_recorded = Arc::clone(&recorded);
     let readiness = monitor.readiness.clone();
     let spawned = thread::Builder::new().name(MONITOR_NAME.to_owned()).spawn(move || {
         let result = match catch_unwind(AssertUnwindSafe(|| monitor_inner(context, monitor))) {
             Ok(result) => result,
             Err(_) => {
                 readiness.send_replace(LaunchStatus::Failed);
-                launch_failed(&recorded, WorkerError::JoinFailed)
+                launch_failed(&panic_recorded, WorkerError::JoinFailed)
             }
         };
         let _observed = report.send(result);
@@ -1263,7 +1264,7 @@ fn monitor_inner(context: WorkerContext, monitor: ProcessMonitor) -> WorkerResul
                     Err(cleanup) => chain(error, cleanup),
                 };
                 return launch_failed(
-                    outcome,
+                    &outcome,
                     match quarantine {
                         Ok(()) => failure,
                         Err(quarantine) => chain(failure, quarantine),
@@ -1306,7 +1307,7 @@ fn monitor_inner(context: WorkerContext, monitor: ProcessMonitor) -> WorkerResul
                         Ok(()) => failure,
                         Err(observation) => chain(failure, observation),
                     };
-                    return launch_failed(outcome, failure);
+                    return launch_failed(&outcome, failure);
                 }
             }
             readiness.send_replace(LaunchStatus::Ready);
@@ -1314,11 +1315,11 @@ fn monitor_inner(context: WorkerContext, monitor: ProcessMonitor) -> WorkerResul
                 .child
                 .take()
                 .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?;
-            settle(&context, permit, child, input_pipe, launch, sink, outcome)
+            settle(&context, permit, child, input_pipe, &launch, sink, &outcome)
         }
         Err(error) => {
             readiness.send_replace(LaunchStatus::Failed);
-            launch_failed(outcome, error)
+            launch_failed(&outcome, error)
         }
     }
 }

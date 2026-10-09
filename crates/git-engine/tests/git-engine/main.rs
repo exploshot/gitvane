@@ -123,10 +123,10 @@ mod graph_layout;
 mod graph_pages;
 #[path = "../history_edit.rs"]
 mod history_edit;
-#[path = "../history_search.rs"]
-mod history_search;
 #[path = "../history_purge.rs"]
 mod history_purge;
+#[path = "../history_search.rs"]
+mod history_search;
 #[path = "../history_stream.rs"]
 mod history_stream;
 #[path = "../hunk_identity_scaling.rs"]

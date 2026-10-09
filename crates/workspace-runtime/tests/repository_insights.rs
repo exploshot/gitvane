@@ -113,6 +113,21 @@ fn unavailable_repository_and_path_are_typed() {
 }
 
 #[test]
+fn mixed_known_and_missing_paths_are_unavailable() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    for sequence in 0..3 {
+        commit(&repo, directory.path(), &[SOURCE, COMPANION], sequence);
+    }
+    let report = workspace_runtime::repository_insights::coupling(
+        directory.path().to_str().expect("path"),
+        &[SOURCE.to_owned(), "new.txt".to_owned()],
+        None,
+    );
+    assert_eq!(report, CouplingReport::Unavailable { reason: CouplingUnavailableReason::Path });
+}
+
+#[test]
 fn coupling_read_rejects_paths_outside_the_repository() {
     let request = workspace_runtime::reads::ReadOperation::Coupling {
         paths: vec!["../outside.txt".to_owned()],

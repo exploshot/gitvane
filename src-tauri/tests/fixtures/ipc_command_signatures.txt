@@ -121,6 +121,7 @@ async openLocalPullRequest(request: OpenLocalPullRequestRequest) : Promise<Resul
 async listLocalPullRequests(request: ListLocalPullRequestsRequest) : Promise<Result<LocalPullRequestListOutcome, IpcError>> {
 async readLocalPullRequestDiff(request: ReadLocalPullRequestDiffRequest) : Promise<Result<ReadLocalPullRequestDiffOutcome, IpcError>> {
 async classifyBranchHygiene(repoPath: string, baseRef: string) : Promise<Result<BranchHygieneReport, IpcError>> {
+async getRepositoryCoupling(repoPath: string, paths: string[]) : Promise<Result<CouplingReport, IpcError>> {
 async removeBranchAndWorktree(repoPath: string, baseRef: string, request: BranchRemovalRequest) : Promise<Result<BranchRemovalOutcome, IpcError>> {
 async undoBranchRemoval(repoPath: string, branchName: string) : Promise<Result<BranchRemovalUndo, IpcError>> {
 async replyLocalReviewThread(request: ReplyLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {

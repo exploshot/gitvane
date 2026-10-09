@@ -60,6 +60,10 @@ pub fn coupling_commits(repo_path: &str, since: Option<&str>) -> Result<Coupling
     for oid in walk.take(COUPLING_WINDOW + 1) {
         let oid = oid.map_err(|error| git_err(WALK_OPERATION, error))?;
         let commit = repo.find_commit(oid).map_err(|error| git_err(COMMIT_OPERATION, error))?;
+        if commit.parent_count() > 1 {
+            commits.push(CouplingCommit { oid: oid.to_string(), files: Vec::new() });
+            continue;
+        }
         let tree = commit.tree().map_err(|error| git_err(TREE_OPERATION, error))?;
         let parent_tree = if commit.parent_count() == 0 {
             None

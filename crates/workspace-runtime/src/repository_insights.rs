@@ -104,7 +104,7 @@ pub fn score(commits: &[CouplingCommit], paths: &[String]) -> CouplingReport {
             }
         }
     }
-    if !selected.is_empty() && selected.iter().all(|path| !appearances.contains_key(*path)) {
+    if selected.iter().any(|path| !appearances.contains_key(*path)) {
         return CouplingReport::Unavailable { reason: CouplingUnavailableReason::Path };
     }
     let mut relations = Vec::new();

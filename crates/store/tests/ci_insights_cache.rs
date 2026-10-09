@@ -25,10 +25,24 @@ fn merges_reruns_and_keeps_repository_branches_isolated() {
     let second = vec![attempt("passed", "success", 40)];
     assert_eq!(first.len(), 1);
     assert_eq!(second.len(), 1);
-    store::merge_ci_check_attempts(&database, "repository-a", "main", FIRST_PR, &first)
-        .expect("first");
-    store::merge_ci_check_attempts(&database, "repository-a", "main", FIRST_PR, &second)
-        .expect("second");
+    store::merge_ci_check_attempts(
+        &database,
+        "repository-a",
+        "main",
+        FIRST_PR,
+        &[HEAD.to_owned()],
+        &first,
+    )
+    .expect("first");
+    store::merge_ci_check_attempts(
+        &database,
+        "repository-a",
+        "main",
+        FIRST_PR,
+        &[HEAD.to_owned()],
+        &second,
+    )
+    .expect("second");
     let main =
         store::get_ci_check_attempts(&database, "repository-a", "main", FIRST_PR).expect("main");
     assert_eq!(main.len(), 2);
@@ -49,13 +63,21 @@ fn reused_branch_does_not_merge_prior_pull_request_checks() {
     let current = vec![attempt("new-success", "success", 40)];
     assert_eq!(previous.len(), 1);
     assert_eq!(current.len(), 1);
-    store::merge_ci_check_attempts(&database, "repository-a", "feature", FIRST_PR, &previous)
-        .expect("previous PR");
+    store::merge_ci_check_attempts(
+        &database,
+        "repository-a",
+        "feature",
+        FIRST_PR,
+        &[HEAD.to_owned()],
+        &previous,
+    )
+    .expect("previous PR");
     let current_history = store::merge_ci_check_attempts(
         &database,
         "repository-a",
         "feature",
         REUSED_BRANCH_PR,
+        &[HEAD.to_owned()],
         &current,
     )
     .expect("current PR");
@@ -75,8 +97,15 @@ fn version_fifteen_cache_migration_discards_old_ci_scope_and_preserves_graph_cac
     store::put_commit_graph(&database, &graph_key, &[]).expect("graph cache");
     let previous = vec![attempt("old-failure", "failure", 20)];
     assert_eq!(previous.len(), 1);
-    store::merge_ci_check_attempts(&database, "repository-a", "feature", FIRST_PR, &previous)
-        .expect("old CI cache");
+    store::merge_ci_check_attempts(
+        &database,
+        "repository-a",
+        "feature",
+        FIRST_PR,
+        &[HEAD.to_owned()],
+        &previous,
+    )
+    .expect("old CI cache");
     let write = database.begin_write().expect("write");
     write
         .open_table(store::META_TABLE)
@@ -104,6 +133,7 @@ fn version_fifteen_cache_migration_discards_old_ci_scope_and_preserves_graph_cac
         "repository-a",
         "feature",
         REUSED_BRANCH_PR,
+        &[HEAD.to_owned()],
         &previous,
     )
     .expect("rebuilt CI cache");

@@ -113,9 +113,9 @@ pub async fn collect(
         Err(reason) => return unavailable(reason),
     };
     let mut attempts = Vec::new();
-    for head_oid in heads {
+    for head_oid in &heads {
         let mut selected = request.clone();
-        selected.head_oid = head_oid;
+        selected.head_oid = head_oid.clone();
         let mut collected = match head_attempts(&concrete.adapter, &identity, &selected).await {
             Ok(collected) => collected,
             Err(reason) => return unavailable(reason),
@@ -131,8 +131,14 @@ pub async fn collect(
         repository.connection_id,
         repository.remote_id
     );
-    match workspace_runtime::ci_insights::observe(cache, &repository_id, &branch, number, &attempts)
-    {
+    match workspace_runtime::ci_insights::observe(
+        cache,
+        &repository_id,
+        &branch,
+        number,
+        &heads,
+        &attempts,
+    ) {
         Ok(report) => report,
         Err(_) => unavailable(CiInsightsUnavailableReason::RepositoryUnavailable),
     }

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use redb::{Database, ReadableTable, TableHandle};
 use sha2::{Digest, Sha256};
@@ -56,6 +56,7 @@ pub fn merge_ci_check_attempts(
     repository_id: &str,
     branch: &str,
     number: u64,
+    current_heads: &[String],
     incoming: &[CiCheckAttempt],
 ) -> Result<Vec<CiCheckAttempt>> {
     if incoming.len() > CI_INSIGHT_MAX_ATTEMPTS {
@@ -80,6 +81,8 @@ pub fn merge_ci_check_attempts(
     for attempt in incoming {
         attempts.insert(attempt.id.clone(), attempt.clone());
     }
+    let current_heads: BTreeSet<&str> = current_heads.iter().map(String::as_str).collect();
+    attempts.retain(|_, attempt| current_heads.contains(attempt.head_oid.as_str()));
     let mut ordered: Vec<_> = attempts.into_values().collect();
     ordered.sort_by(|left, right| {
         (left.completed_at_seconds, left.started_at_seconds, &left.id).cmp(&(

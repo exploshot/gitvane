@@ -8,16 +8,94 @@ use providers::contract::identity::{AccountId, AccountScope, Deployment, Provide
 use providers::github::GithubAdapter;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::{ApiClient, HttpTransport, ResponseFuture};
+use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use reqwest::Request;
+use shared_errors::{Error, Result};
 use shared_types::RemoteEntry;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
+use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+use shared_types::remote_protocol::{
+    JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
+    RemoteSessionId, RpcRequest, ServerWelcome,
+};
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command as Process;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::net::UnixListener;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 const REMOTE_URL: &str = "git@github.com:owner/repository.git";
 const FULL_PATH: &str = "owner/repository";
 const CONNECTION_ID: &str = "github|https://api.github.com:443|fixture";
+const REMOTE_GRANT: &str = "ci-insights-grant";
+const REMOTE_HOST_GRANT: &str = "ci-insights-host-grant";
+const REMOTE_LABEL: &str = "CI fixture";
+const REMOTE_PATH: &str = "/srv/ci-repository";
+const REMOTE_TOKEN: [u8; 32] = [73; 32];
+const REMOTE_RUNTIME_MODE: u32 = 0o700;
+
+struct RemoteInsightsHost {
+    reads: Arc<AtomicUsize>,
+}
+
+impl ReadHandler for RemoteInsightsHost {
+    type Operation = RepositoryOperation;
+    type Output = RepositoryResult;
+
+    fn session_opened(&self, _: &ServerWelcome) -> Result<()> {
+        Ok(())
+    }
+
+    fn repository_grants(&self, welcome: &ServerWelcome) -> Result<Option<RepositoryGrants>> {
+        Ok(Some(RepositoryGrants {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            method: CatalogMethod::RepositoryGrants,
+            session_id: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            host_grant_id: RemoteGrantId::try_from(REMOTE_HOST_GRANT.to_owned())?,
+            repositories: vec![GrantedRepository {
+                grant_id: RemoteGrantId::try_from(REMOTE_GRANT.to_owned())?,
+                label: ProtocolText::try_from(REMOTE_LABEL.to_owned())?,
+                repository_path: REMOTE_PATH.to_owned(),
+            }],
+        }))
+    }
+
+    fn session_closed(&self, _: &RemoteSessionId) {}
+
+    fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> Result<RemoteGrantId> {
+        if request.grant_id.as_str() != REMOTE_GRANT {
+            return Err(Error::Validation { reason: "unexpected grant".to_owned() });
+        }
+        Ok(request.grant_id.clone())
+    }
+
+    fn matches_result(&self, operation: &Self::Operation, result: &Self::Output) -> bool {
+        result.matches(operation)
+    }
+
+    async fn execute(
+        &self,
+        request: RpcRequest<Self::Operation>,
+        _: Cancellation,
+    ) -> Result<Self::Output> {
+        match request.params {
+            RepositoryOperation::Read(ReadOperation::Remotes {}) => {
+                self.reads.fetch_add(1, Ordering::SeqCst);
+                Ok(RepositoryResult::Read(ReadResult::Remotes(vec![RemoteEntry {
+                    name: "origin".to_owned(),
+                    sanitized_url: REMOTE_URL.to_owned(),
+                }])))
+            }
+            _ => Err(Error::Validation { reason: "unexpected operation".to_owned() }),
+        }
+    }
+}
 
 struct NoHttp;
 
@@ -128,4 +206,47 @@ async fn remote_session_remotes_resolve_connected_ci_repository() {
         .expect("connected account");
     assert_eq!(linked.profile.account.connection_id, CONNECTION_ID);
     assert_eq!(linked.cached_repository(&sql).await.expect("cached repository"), cached);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_ci_command_dispatch_reads_session_before_provider_unavailable() {
+    let directory = tempfile::tempdir().expect("directory");
+    let runtime = directory.path().join("runtime");
+    std::fs::create_dir(&runtime).expect("runtime directory");
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(REMOTE_RUNTIME_MODE))
+        .expect("private runtime");
+    std::fs::write(runtime.join("token"), REMOTE_TOKEN).expect("runtime token");
+    let listener = UnixListener::bind(runtime.join("gitvane.sock")).expect("runtime socket");
+    let reads = Arc::new(AtomicUsize::new(0));
+    let server = RemoteServer::new(
+        RemoteInsightsHost { reads: Arc::clone(&reads) },
+        AuthSecret::from_bytes(REMOTE_TOKEN),
+        RemoteIncarnationId::try_from("ci-insights-instance".to_owned()).expect("incarnation"),
+        ProtocolText::try_from("fixture-version".to_owned()).expect("version"),
+        TransportLimits::default(),
+    )
+    .expect("server");
+    let serving = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("client connection");
+        server.serve_private_stream(stream).await.expect("remote session");
+    });
+    let data_directory = directory.path().join("app-data");
+    let output = tokio::task::spawn_blocking(move || {
+        Process::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime)
+            .args(["--grant", REMOTE_LABEL, "--json", "insights", "ci", "--number", "17"])
+            .env("GITVANE_DATA_DIR", data_directory)
+            .output()
+            .expect("gv output")
+    })
+    .await
+    .expect("gv task");
+    serving.await.expect("server task");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("gv reply");
+    assert_eq!(reply["command"], "insights.ci");
+    assert_eq!(reply["result"]["kind"], "unavailable");
+    assert_eq!(reply["result"]["data"]["reason"], "providerUnavailable");
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
 }

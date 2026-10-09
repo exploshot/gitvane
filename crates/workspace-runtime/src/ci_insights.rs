@@ -28,13 +28,21 @@ pub fn observe(
     repository_id: &str,
     branch: &str,
     number: u64,
+    current_heads: &[String],
     incoming: &[CiCheckAttempt],
 ) -> Result<CiInsights> {
     let current = analyze(repository_id, branch, incoming)?;
+    let merged = store::merge_ci_check_attempts(
+        database,
+        repository_id,
+        branch,
+        number,
+        current_heads,
+        incoming,
+    )?;
     if matches!(current, CiInsights::Unavailable { .. }) {
         return Ok(current);
     }
-    let merged = store::merge_ci_check_attempts(database, repository_id, branch, number, incoming)?;
     analyze(repository_id, branch, &merged)
 }
 

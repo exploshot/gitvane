@@ -1,5 +1,5 @@
 use shared_types::{CiCheckAttempt, CiInsights, CiInsightsUnavailableReason};
-use workspace_runtime::ci_insights::analyze;
+use workspace_runtime::ci_insights::{analyze, observe};
 
 const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -74,4 +74,73 @@ fn terminal_attempt_without_completion_time_is_unavailable() {
         analyze("remote-1", "main", &attempts).expect("analyze incomplete"),
         CiInsights::Unavailable { reason: CiInsightsUnavailableReason::HistoryIncomplete }
     );
+}
+
+#[test]
+fn force_push_prunes_removed_heads_from_cache_and_trends() {
+    const REPOSITORY: &str = "remote-1";
+    const BRANCH: &str = "topic";
+    const NUMBER: u64 = 17;
+    let database = store::open_in_memory().expect("cache");
+    let before = vec![
+        run("old-failure", HEAD_A, "failure", 10, 20),
+        run("old-success", HEAD_A, "success", 30, 50),
+        run("current", HEAD_B, "success", 60, 70),
+    ];
+    assert_eq!(before.len(), 3);
+    let first_heads = vec![HEAD_A.to_owned(), HEAD_B.to_owned()];
+    assert_eq!(first_heads.len(), 2);
+    let first = observe(&database, REPOSITORY, BRANCH, NUMBER, &first_heads, &before)
+        .expect("initial observation");
+    assert!(matches!(first, CiInsights::Ready(_)));
+
+    let current_heads = vec![HEAD_B.to_owned()];
+    assert_eq!(current_heads.len(), 1);
+    let current = vec![before[2].clone()];
+    assert_eq!(current.len(), 1);
+    let report = observe(&database, REPOSITORY, BRANCH, NUMBER, &current_heads, &current)
+        .expect("force-push observation");
+    let CiInsights::Ready(report) = report else { panic!("expected ready report") };
+    assert_eq!(report.observed_attempts, 1);
+    assert_eq!(report.checks.len(), 1);
+    assert_eq!(report.checks[0].observed_heads, 1);
+    assert_eq!(report.checks[0].flaky_heads, 0);
+    assert_eq!(report.checks[0].flake_rate_percent, Some(0));
+    assert_eq!(report.checks[0].duration_trend.len(), 1);
+    assert_eq!(report.checks[0].duration_trend[0].head_oid, HEAD_B);
+    assert_eq!(report.slowest_jobs.len(), 1);
+    assert_eq!(report.slowest_jobs[0].head_oid, HEAD_B);
+    let cached =
+        store::get_ci_check_attempts(&database, REPOSITORY, BRANCH, NUMBER).expect("pruned cache");
+    assert_eq!(cached.len(), 1);
+    assert_eq!(cached[0].head_oid, HEAD_B);
+}
+
+#[test]
+fn unavailable_current_history_still_prunes_removed_heads() {
+    const REPOSITORY: &str = "remote-1";
+    const BRANCH: &str = "topic";
+    const NUMBER: u64 = 17;
+    let database = store::open_in_memory().expect("cache");
+    let old = vec![run("old", HEAD_A, "success", 10, 20)];
+    assert_eq!(old.len(), 1);
+    let old_heads = vec![HEAD_A.to_owned()];
+    assert_eq!(old_heads.len(), 1);
+    observe(&database, REPOSITORY, BRANCH, NUMBER, &old_heads, &old).expect("initial observation");
+    let before = store::get_ci_check_attempts(&database, REPOSITORY, BRANCH, NUMBER)
+        .expect("previous cache");
+    assert_eq!(before.len(), 1);
+
+    let current_heads = vec![HEAD_B.to_owned()];
+    assert_eq!(current_heads.len(), 1);
+    let current = Vec::new();
+    let report = observe(&database, REPOSITORY, BRANCH, NUMBER, &current_heads, &current)
+        .expect("no current checks");
+    assert_eq!(
+        report,
+        CiInsights::Unavailable { reason: CiInsightsUnavailableReason::NoCheckHistory }
+    );
+    let cached =
+        store::get_ci_check_attempts(&database, REPOSITORY, BRANCH, NUMBER).expect("pruned cache");
+    assert_eq!(cached.len(), 0);
 }

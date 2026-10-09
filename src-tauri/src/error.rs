@@ -340,6 +340,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RepositoryScopeBusy => RepositoryScopeBusy,
     shared_errors::Error::AdvisoryCorpusSyncBusy => AdvisoryCorpusSyncBusy,
     shared_errors::Error::RemoteTransport { .. } => Transport,
+    shared_errors::Error::RemotePeerClosed => Transport,
     shared_errors::Error::RemoteConnection { .. } => RemoteConnect,
     shared_errors::Error::RemoteCall { .. } => RemoteProtocol,
     shared_errors::Error::RemoteProtocol { .. } => RemoteProtocol,

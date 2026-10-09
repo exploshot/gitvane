@@ -275,6 +275,7 @@ define_error_codes! {
     Error::RepositoryLeaseRandomUnavailable => "repository_lease_random_unavailable", Internal,
     Error::AgentLeaseNotFound { .. } => "agent_lease_not_found", NotFound,
     Error::RemoteTransport { .. } => "remote_transport", Transport,
+    Error::RemotePeerClosed => "remote_peer_closed", Transport,
     Error::RemoteConnection { .. } => "remote_connect", Transport,
     Error::RemoteProtocol { .. } => "remote_protocol", Transport,
     Error::RemoteWatchRetriesExhausted { .. } => "remote_watch_retries_exhausted", Transport,

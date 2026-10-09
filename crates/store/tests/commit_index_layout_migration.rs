@@ -111,6 +111,38 @@ fn previous_coupling_cache_version_is_rebuilt() {
 }
 
 #[test]
+fn large_coupling_snapshot_is_cached() {
+    const COMMITS: usize = 500;
+    const FILES_PER_COMMIT: usize = 64;
+    const PATH_BYTES: usize = 80;
+
+    let db = store::open_in_memory().expect("database");
+    let snapshot = shared_types::repository_insights::CouplingSnapshot {
+        head: "head".to_owned(),
+        commits: (0..COMMITS)
+            .map(|commit| shared_types::repository_insights::CouplingCommit {
+                oid: format!("commit-{commit}"),
+                files: (0..FILES_PER_COMMIT)
+                    .map(|file| {
+                        let prefix = format!("src/{commit}/{file}/");
+                        format!("{prefix}{}", "a".repeat(PATH_BYTES - prefix.len()))
+                    })
+                    .collect(),
+            })
+            .collect(),
+    };
+    let commit_population = snapshot.commits.len();
+    assert!(commit_population > 0);
+    assert_eq!(commit_population, COMMITS);
+
+    store::put_coupling_snapshot(&db, "large-repo", &snapshot).expect("write large snapshot");
+    assert_eq!(
+        store::get_coupling_snapshot(&db, "large-repo").expect("read large snapshot"),
+        Some(snapshot)
+    );
+}
+
+#[test]
 fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
     let directory = tempfile::tempdir().expect("directory");
     let path = directory.path().join("state.redb");

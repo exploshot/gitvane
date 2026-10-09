@@ -9,7 +9,7 @@ use crate::schema::COUPLING_CACHE_TABLE;
 
 const CACHE_VERSION: u8 = 2;
 const CACHE_KEY_BYTES: usize = 32;
-const MAX_CACHE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_CACHE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CACHE_ENTRIES: u64 = 32;
 
 fn key(repository: &str) -> [u8; CACHE_KEY_BYTES] {

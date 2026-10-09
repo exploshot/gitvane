@@ -286,10 +286,11 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const [{ id: localRepositoryId, error: repoError, repoPath }, { id: pullRequestId, error: pullRequestError }] = await Promise.all([
         resolveLocalRepositoryId(record.context), resolvePullRequestId(record.context),
       ])
+      const unavailable = localRepositoryId === null || pullRequestId === null
       if (this.records[id] !== record || this.refreshGenerations[id] !== refreshGeneration
-        || record.draftGeneration !== draftGeneration || (record.draft?.id ?? null) !== draftId
-        || (record.syncState === 'unavailable' && record.saveGeneration !== saveGeneration)
-        || (!wasUnavailable && record.syncState === 'unavailable')) return
+        || (!unavailable && (record.draftGeneration !== draftGeneration || (record.draft?.id ?? null) !== draftId
+          || (record.syncState === 'unavailable' && record.saveGeneration !== saveGeneration)
+          || (!wasUnavailable && record.syncState === 'unavailable')))) return
       if (record.localRepositoryId === localRepositoryId && record.repoPath === repoPath
         && record.pullRequestId === pullRequestId && record.syncState !== 'unavailable') return
       record.draftGeneration += 1
@@ -305,7 +306,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       record.localRepositoryId = localRepositoryId
       record.repoPath = repoPath
       record.pullRequestId = pullRequestId
-      record.syncState = localRepositoryId === null || pullRequestId === null ? 'unavailable' : 'unsynced'
+      record.syncState = unavailable ? 'unavailable' : 'unsynced'
       record.error = repoError ?? pullRequestError
       if (record.draft !== null && localRepositoryId !== null && pullRequestId !== null
         && (bindingChanged || (wasUnavailable && record.draft.state === 'drafting'))) {
@@ -763,7 +764,18 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           repository,
           number: record.context.number,
         })
-        if (this.records[id] !== record || record.draft?.id !== draft.id || record.draftGeneration !== draftGeneration) return false
+        if (this.records[id] !== record || record.draft?.id !== draft.id) return false
+        if (result.status === 'ok' && result.data.status === 'submitted') {
+          record.draft = null
+          record.draftGeneration += 1
+          record.persistedCommentIds = {}
+          record.receipt = null
+          record.submitError = null
+          if (record.syncState !== 'unavailable') record.error = null
+          record.syncState = record.syncState === 'unavailable' || record.localRepositoryId === null ? 'unavailable' : 'unsynced'
+          return true
+        }
+        if (record.draftGeneration !== draftGeneration) return false
         if (result.status === 'error') {
           if (!markRepositoryUnavailable(record, result.error)) record.submitError = result.error.message
           return false
@@ -771,14 +783,6 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         record.error = null
         record.draftGeneration += 1
         const outcome = result.data
-        if (outcome.status === 'submitted') {
-          record.draft = null
-          record.persistedCommentIds = {}
-          record.receipt = null
-          record.submitError = null
-          record.syncState = record.localRepositoryId === null ? 'unavailable' : 'unsynced'
-          return true
-        }
         if (outcome.status === 'returnedToDraft') {
           record.draft = { ...draft, state: 'drafting' }
           record.receipt = null

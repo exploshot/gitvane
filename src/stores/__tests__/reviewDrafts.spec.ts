@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, watchEffect } from 'vue'
 
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
+import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -1065,31 +1066,33 @@ describe('useReviewDraftsStore confirmSubmission / reopenDraft (NGG-232 M2)', ()
 })
 
 describe('useReviewDraftsStore partial submission and reconcileSubmission (NGG-1643)', () => {
-  const lateResults = ['partial', 'returnedToDraft', 'submitted', 'refresh'] as const
+  const lateResults = ['partial', 'returnedToDraft', 'submitted', 'refresh', 'unavailableRefresh'] as const
   const confirmedMutations = ['save', 'delete', 'discard'] as const
   const lateResultCases = lateResults.flatMap(lateResult => confirmedMutations.map(mutation => ({ lateResult, mutation })))
 
   it('covers every late result and confirmed mutation pair', () => {
-    expect(lateResultCases.length).toBe(12)
+    expect(lateResultCases.length).toBe(15)
     expect(new Set(lateResultCases.map(({ lateResult, mutation }) => `${lateResult}:${mutation}`)).size).toBe(lateResultCases.length)
   })
 
-  it.each(lateResultCases)('drops a late $lateResult result after a confirmed $mutation', async ({ lateResult, mutation }) => {
+  it.each(lateResultCases)('classifies a late $lateResult result after a confirmed $mutation', async ({ lateResult, mutation }) => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, {
       repoPath: '/path', draft: draft({ state: 'submitting', comments: [comment()] }),
       syncState: 'saved', persistedCommentIds: { 'comment-1': true },
     })
     seedProviderRepository()
-    let resolveRepository: (value: { status: 'ok'; data: { localRepositoryId: string; repoPath: string; grantRecoveryCount: number } }) => void = () => {}
+    let resolveRepository: (value: { status: 'ok'; data: { localRepositoryId: string; repoPath: string; grantRecoveryCount: number } }
+      | { status: 'error'; error: { code: string; message: string } }) => void = () => {}
     let resolveCheck: (value: { status: 'ok'; data: { status: string; posted: number; expected: number; detail: string } }) => void = () => {}
-    if (lateResult === 'refresh') {
+    if (lateResult === 'refresh' || lateResult === 'unavailableRefresh') {
       commands.resolveReviewTabRepository.mockImplementationOnce(() => new Promise((resolve) => { resolveRepository = resolve }))
       commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pr-1' })
     } else {
       commands.reconcileReviewDraftSubmission.mockImplementationOnce(() => new Promise((resolve) => { resolveCheck = resolve }))
     }
-    const lateRequest = lateResult === 'refresh' ? store.refreshRepository(TAB_ID) : store.reconcileSubmission(TAB_ID)
+    const isRefresh = lateResult === 'refresh' || lateResult === 'unavailableRefresh'
+    const lateRequest = isRefresh ? store.refreshRepository(TAB_ID) : store.reconcileSubmission(TAB_ID)
 
     if (mutation === 'save') {
       commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ state: 'submitting', comments: [comment()] }) })
@@ -1115,20 +1118,84 @@ describe('useReviewDraftsStore partial submission and reconcileSubmission (NGG-1
       resolveRepository({ status: 'ok', data: {
         localRepositoryId: 'replacement-repo', repoPath: '/replacement', grantRecoveryCount: 0,
       } })
+    } else if (lateResult === 'unavailableRefresh') {
+      resolveRepository({ status: 'error', error: { code: 'not_found', message: 'Repository was removed' } })
     } else {
       resolveCheck({ status: 'ok', data: {
         status: lateResult, posted: lateResult === 'partial' ? 1 : 0, expected: 2, detail: lateResult,
       } })
     }
-    expect(await lateRequest).toBe(lateResult === 'refresh' ? undefined : false)
+    const submitted = lateResult === 'submitted' && mutation !== 'discard'
+    expect(await lateRequest).toBe(isRefresh ? undefined : submitted)
 
-    expect(JSON.stringify(record.draft)).toBe(confirmedDraft)
-    expect(record.syncState).toBe(confirmedSyncState)
-    expect(record.persistedCommentIds['comment-1']).toBe(confirmedCommentPersisted)
-    expect(record.draftGeneration).toBe(confirmedGeneration)
-    expect(record.localRepositoryId).toBe(confirmedRepositoryId)
-    expect(record.repoPath).toBe(confirmedRepoPath)
+    if (submitted) {
+      expect(record.draft).toBeNull()
+      expect(record.syncState).toBe('unsynced')
+      expect(record.persistedCommentIds['comment-1']).toBeUndefined()
+      expect(record.draftGeneration).toBe(confirmedGeneration + 1)
+    } else if (lateResult === 'unavailableRefresh') {
+      expect(JSON.stringify(record.draft)).toBe(confirmedDraft)
+      expect(record.syncState).toBe('unavailable')
+      expect(record.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+      expect(record.persistedCommentIds['comment-1']).toBe(confirmedCommentPersisted)
+      expect(record.draftGeneration).toBe(confirmedGeneration + 1)
+    } else {
+      expect(JSON.stringify(record.draft)).toBe(confirmedDraft)
+      expect(record.syncState).toBe(confirmedSyncState)
+      expect(record.persistedCommentIds['comment-1']).toBe(confirmedCommentPersisted)
+      expect(record.draftGeneration).toBe(confirmedGeneration)
+    }
+    expect(record.localRepositoryId).toBe(lateResult === 'unavailableRefresh' ? null : confirmedRepositoryId)
+    expect(record.repoPath).toBe(lateResult === 'unavailableRefresh' ? null : confirmedRepoPath)
     expect(record.submitError).toBeNull()
+  })
+
+  it('clears a submitted draft after a repository relink during the provider check', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      repoPath: '/path', draft: draft({ state: 'submitting', comments: [comment()] }),
+      syncState: 'saved', persistedCommentIds: { 'comment-1': true },
+    })
+    seedProviderRepository()
+    let resolveCheck: (value: { status: 'ok'; data: { status: string; posted: number; expected: number; detail: string } }) => void = () => {}
+    commands.reconcileReviewDraftSubmission.mockImplementationOnce(() => new Promise((resolve) => { resolveCheck = resolve }))
+    const checking = store.reconcileSubmission(TAB_ID)
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: {
+      localRepositoryId: 'replacement-repo', repoPath: '/replacement', grantRecoveryCount: 0,
+    } })
+    commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pr-1' })
+    commands.saveReviewDraft.mockImplementation(async (request: SaveReviewDraftRequest) => ({ status: 'ok', data: {
+      ...request, state: 'submitting',
+    } }))
+
+    await store.refreshRepository(TAB_ID)
+    await vi.waitFor(() => expect(store.records[TAB_ID]?.syncState).toBe('saved'))
+    expect(Object.keys(store.records[TAB_ID]!.persistedCommentIds)).toHaveLength(1)
+    resolveCheck({ status: 'ok', data: { status: 'submitted', posted: 1, expected: 1, detail: 'submitted' } })
+
+    expect(await checking).toBe(true)
+    expect(store.records[TAB_ID]?.draft).toBeNull()
+    expect(store.records[TAB_ID]?.localRepositoryId).toBe('replacement-repo')
+    expect(store.records[TAB_ID]?.repoPath).toBe('/replacement')
+    expect(store.records[TAB_ID]?.persistedCommentIds).toEqual({})
+    expect(store.records[TAB_ID]?.syncState).toBe('unsynced')
+    expect(store.records[TAB_ID]?.submitError).toBeNull()
+  })
+
+  it('keeps repository access unavailable after a provider check confirms submission', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      draft: draft({ state: 'unconfirmed' }), syncState: 'unavailable', error: 'Repository was removed',
+    })
+    seedProviderRepository()
+    commands.reconcileReviewDraftSubmission.mockResolvedValue({ status: 'ok', data: {
+      status: 'submitted', posted: 1, expected: 1, detail: 'submitted',
+    } })
+
+    expect(await store.reconcileSubmission(TAB_ID)).toBe(true)
+    expect(store.records[TAB_ID]?.draft).toBeNull()
+    expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
+    expect(store.records[TAB_ID]?.error).toBe('Repository was removed')
   })
 
   it.each(['reopen', 'confirm', 'submit'] as const)('does not apply a late %s response after discard', async (operation) => {

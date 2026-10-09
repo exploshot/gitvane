@@ -21,7 +21,7 @@ use shared_types::{
 
 use crate::agent_author::AuthorArtifact as RuntimeAuthorArtifact;
 use crate::agent_runs::RunServices;
-use crate::flow_execution::{FlowNodeResult, FlowNodeRunner};
+use crate::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use crate::flows::MAX_FLOW_AGENTS;
 use crate::local_agent_review::{LocalReviewer, start_local_agent_review};
 use crate::local_checks::LocalCheckGuest;
@@ -135,7 +135,6 @@ impl LiveFlowRunner {
         &self,
         execution: &FlowExecution,
     ) -> Result<Vec<git_engine::LocalPullRequest>> {
-        let mut records = Vec::new();
         let entry =
             execution
                 .nodes
@@ -150,7 +149,19 @@ impl LiveFlowRunner {
         if count == 0 || entry.local_pull_request_ids.len() < count {
             return Err(unavailable());
         }
-        for id in &entry.local_pull_request_ids[entry.local_pull_request_ids.len() - count..] {
+        self.open_pull_requests(
+            execution,
+            &entry.local_pull_request_ids[entry.local_pull_request_ids.len() - count..],
+        )
+    }
+
+    fn open_pull_requests(
+        &self,
+        execution: &FlowExecution,
+        ids: &[String],
+    ) -> Result<Vec<git_engine::LocalPullRequest>> {
+        let mut records = Vec::with_capacity(ids.len());
+        for id in ids {
             let id = git_engine::LocalPullRequestId::parse(id)?;
             match git_engine::open_local_pull_request(&execution.package.repository_path, &id)? {
                 git_engine::OpenLocalPullRequestOutcome::Found(record) => records.push(record),
@@ -164,7 +175,8 @@ impl LiveFlowRunner {
     async fn run_authors(
         &self,
         node: &FlowNode,
-        execution: &FlowExecution,
+        execution: &mut FlowExecution,
+        progress: &dyn FlowProgress,
     ) -> Result<FlowNodeResult> {
         let role = node.settings.role.as_deref().ok_or_else(unavailable)?;
         let provider = node.settings.provider.as_deref().ok_or_else(unavailable)?;
@@ -176,16 +188,33 @@ impl LiveFlowRunner {
             &execution.package.repository_path,
             &execution.package.target_branch,
         )?;
-        let previous = if execution
+        let entry = execution
             .nodes
             .iter()
             .find(|entry| entry.node_id == node.id)
-            .is_some_and(|entry| entry.attempts > 1)
+            .ok_or_else(unavailable)?;
+        let preceding_attempts = entry.attempts.checked_sub(1).ok_or_else(unavailable)?;
+        let preceding_count = usize::try_from(preceding_attempts)
+            .map_err(|_| unavailable())?
+            .checked_mul(execution.plan.len())
+            .ok_or_else(unavailable)?;
+        let completed = entry
+            .local_pull_request_ids
+            .len()
+            .checked_sub(preceding_count)
+            .ok_or_else(unavailable)?;
+        if completed > execution.plan.len()
+            || entry.agent_run_ids.len() != entry.local_pull_request_ids.len()
         {
-            self.pull_requests(execution).await?
-        } else {
+            return Err(unavailable());
+        }
+        let previous_ids = if preceding_count == 0 {
             Vec::new()
+        } else {
+            entry.local_pull_request_ids[preceding_count - execution.plan.len()..preceding_count]
+                .to_vec()
         };
+        let previous = self.open_pull_requests(execution, &previous_ids)?;
         let feedback = execution
             .nodes
             .iter()
@@ -194,9 +223,11 @@ impl LiveFlowRunner {
                     definition.id == entry.node_id && definition.kind == FlowNodeType::AgentsReview
                 })
             })
-            .and_then(|entry| entry.review_verdicts.last());
-        let mut result = FlowNodeResult::new("completed");
-        for (index, task) in execution.plan.iter().enumerate() {
+            .and_then(|entry| entry.review_verdicts.last())
+            .cloned();
+        let result = FlowNodeResult::new("completed");
+        for index in completed..execution.plan.len() {
+            let task = execution.plan.get(index).ok_or_else(unavailable)?;
             let prior = previous.get(index);
             let task_ref = match prior {
                 Some(prior) => format!(
@@ -211,7 +242,7 @@ impl LiveFlowRunner {
                 "{AUTHOR_PROMPT}{}{ROLE_LABEL}{role}{TASK_LABEL}{task}",
                 execution.package.brief,
             );
-            if let Some(feedback) = feedback {
+            if let Some(feedback) = &feedback {
                 prompt.push_str(FEEDBACK_LABEL);
                 prompt.push_str(feedback);
             }
@@ -259,8 +290,7 @@ impl LiveFlowRunner {
                 }
                 RuntimeAuthorArtifact::Unavailable { .. } => return Err(unavailable()),
             };
-            result.agent_run_ids.push(run_id.to_hex());
-            result.local_pull_request_ids.push(local_pull_request_id);
+            progress.record_task(execution, run_id.to_hex(), local_pull_request_id).await?;
         }
         Ok(result)
     }
@@ -330,7 +360,23 @@ impl LiveFlowRunner {
         let path = Path::new(&execution.package.repository_path);
         let common = git_engine::repository_identity(&execution.package.repository_path)?;
         let pull_requests = self.pull_requests(execution).await?;
-        if pull_requests.len() != 1 {
+        let first = pull_requests.first().ok_or_else(unavailable)?;
+        let mut expected_start = first.base_oid.clone();
+        let mut open_seen = false;
+        for pull_request in &pull_requests {
+            match pull_request.state {
+                git_engine::LocalPullRequestState::Merged if !open_seen => {
+                    expected_start = pull_request.merge_oid.clone().ok_or_else(unavailable)?;
+                }
+                git_engine::LocalPullRequestState::Merged => return Err(unavailable()),
+                git_engine::LocalPullRequestState::Open => open_seen = true,
+            }
+        }
+        let mut target_oid = git_engine::resolve_revision(
+            &execution.package.repository_path,
+            &execution.package.target_branch,
+        )?;
+        if target_oid != expected_start {
             return Err(unavailable());
         }
         for pull_request in pull_requests {
@@ -346,16 +392,19 @@ impl LiveFlowRunner {
                 target_branch: execution.package.target_branch.clone(),
                 squash_message: None,
             };
-            match local_review_quality::merge(
+            match local_review_quality::merge_on_target(
                 path,
                 &common,
                 self.store.as_ref(),
                 request,
+                &target_oid,
                 git_engine::GitEnvironmentPolicy::ScrubInherited,
             )
             .await?
             {
-                MergeLocalPullRequestOutcome::Merged { .. } => {}
+                MergeLocalPullRequestOutcome::Merged { merge_oid, .. } => {
+                    target_oid = merge_oid.as_str().to_owned();
+                }
                 MergeLocalPullRequestOutcome::Refused { .. } => return Err(unavailable()),
             }
         }
@@ -383,12 +432,13 @@ impl FlowNodeRunner for LiveFlowRunner {
     fn execute<'a>(
         &'a self,
         node: &'a FlowNode,
-        execution: &'a FlowExecution,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult>> + Send + 'a>> {
         Box::pin(async move {
             match node.kind {
                 FlowNodeType::AgentsPlan => self.plan(execution).await,
-                FlowNodeType::AgentsRun => self.run_authors(node, execution).await,
+                FlowNodeType::AgentsRun => self.run_authors(node, execution, progress).await,
                 FlowNodeType::AgentsReview => self.review(execution).await,
                 FlowNodeType::DeliveryHarvest => {
                     self.pull_requests(execution).await?;

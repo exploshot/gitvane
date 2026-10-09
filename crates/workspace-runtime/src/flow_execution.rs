@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::agent_runtime::validate_agent_run_repository_path;
@@ -14,13 +15,25 @@ const OUTCOME_COMPLETED: &str = "completed";
 const OUTCOME_ACCEPTED: &str = "accepted";
 const OUTCOME_CHANGES_NEEDED: &str = "changes_needed";
 const OUTCOME_PASSED: &str = "passed";
+const OUTCOME_FAILED: &str = "failed";
 const OUTCOME_RETRY: &str = "retry";
 const OUTCOME_EXHAUSTED: &str = "exhausted";
 const OUTCOME_RECEIVED: &str = "received";
+const OUTCOME_TASK_COMPLETED: &str = "task_completed";
+const OUTCOME_INTERRUPTED: &str = "interrupted";
+const OUTCOME_INTERRUPTED_BEFORE_START: &str = "interrupted_before_start";
+const OUTCOME_RESUMED: &str = "resumed";
 const MAX_PACKAGE_TEXT_BYTES: usize = 65_536;
 
 fn rejected(reason: FlowRejection) -> Error {
     Error::Flow { reason }
+}
+
+fn now_ms() -> Result<i64> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| rejected(FlowRejection::ExecutionUnavailable))?;
+    i64::try_from(elapsed.as_millis()).map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
 }
 
 pub struct FlowNodeResult {
@@ -49,7 +62,8 @@ pub trait FlowNodeRunner: Send + Sync {
     fn execute<'a>(
         &'a self,
         node: &'a FlowNode,
-        execution: &'a FlowExecution,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult>> + Send + 'a>>;
 
     fn integrate<'a>(
@@ -63,6 +77,18 @@ pub trait FlowProgress: Send + Sync {
         &'a self,
         execution: &'a FlowExecution,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+
+    fn record_task<'a>(
+        &'a self,
+        execution: &'a mut FlowExecution,
+        run_id: String,
+        local_pull_request_id: String,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            record_task(execution, run_id, local_pull_request_id)?;
+            self.persist(execution).await
+        })
+    }
 }
 
 struct NoopProgress;
@@ -152,6 +178,33 @@ fn current_node(execution: &FlowExecution) -> Result<FlowNode> {
         .ok_or_else(|| rejected(FlowRejection::UnknownNode))
 }
 
+fn append_event(
+    execution: &mut FlowExecution,
+    state: FlowNodeState,
+    outcome: Option<&str>,
+    attempt: u32,
+    now_ms: i64,
+) -> Result<()> {
+    let sequence = u32::try_from(execution.events.len())
+        .map_err(|_| rejected(FlowRejection::SimulationLimit))?
+        .checked_add(1)
+        .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
+    execution.events.push(FlowExecutionEvent {
+        sequence,
+        node_id: execution.current_node_id.clone(),
+        state,
+        outcome: outcome.map(str::to_owned),
+        attempt,
+        at_ms: now_ms,
+    });
+    execution.updated_at_ms = now_ms;
+    execution.revision = execution
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
+    Ok(())
+}
+
 fn change_node(
     execution: &mut FlowExecution,
     state: FlowNodeState,
@@ -163,6 +216,7 @@ fn change_node(
         .iter_mut()
         .find(|entry| entry.node_id == execution.current_node_id)
         .ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
+    entry.state = state;
     if state == FlowNodeState::Running {
         entry.attempts = entry
             .attempts
@@ -176,24 +230,55 @@ fn change_node(
     ) {
         entry.finished_at_ms = Some(now_ms);
     }
-    let sequence = u32::try_from(execution.events.len())
+    let attempt = entry.attempts;
+    append_event(execution, state, outcome, attempt, now_ms)
+}
+
+fn restart_node(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
+    let entry = execution
+        .nodes
+        .iter_mut()
+        .find(|entry| entry.node_id == execution.current_node_id)
+        .ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
+    entry.state = FlowNodeState::Running;
+    let attempt = entry.attempts;
+    append_event(execution, FlowNodeState::Running, Some(OUTCOME_RESUMED), attempt, now_ms)
+}
+
+fn record_task(
+    execution: &mut FlowExecution,
+    run_id: String,
+    local_pull_request_id: String,
+) -> Result<()> {
+    shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
+    git_engine::LocalPullRequestId::parse(&local_pull_request_id)?;
+    let entry = execution
+        .nodes
+        .iter_mut()
+        .find(|entry| entry.node_id == execution.current_node_id)
+        .ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
+    let attempt_limit = usize::try_from(entry.attempts)
         .map_err(|_| rejected(FlowRejection::SimulationLimit))?
-        .checked_add(1)
+        .checked_mul(execution.plan.len())
         .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
-    execution.events.push(FlowExecutionEvent {
-        sequence,
-        node_id: execution.current_node_id.clone(),
-        state,
-        outcome: outcome.map(str::to_owned),
-        attempt: entry.attempts,
-        at_ms: now_ms,
-    });
-    execution.updated_at_ms = now_ms;
-    execution.revision = execution
-        .revision
-        .checked_add(1)
-        .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
-    Ok(())
+    if execution.state != FlowExecutionState::Running
+        || entry.state != FlowNodeState::Running
+        || entry.local_pull_request_ids.len() >= attempt_limit
+        || entry.agent_run_ids.len() != entry.local_pull_request_ids.len()
+        || entry.agent_run_ids.contains(&run_id)
+    {
+        return Err(rejected(FlowRejection::ExecutionChanged));
+    }
+    entry.agent_run_ids.push(run_id);
+    entry.local_pull_request_ids.push(local_pull_request_id);
+    let attempt = entry.attempts;
+    append_event(
+        execution,
+        FlowNodeState::Running,
+        Some(OUTCOME_TASK_COMPLETED),
+        attempt,
+        now_ms()?,
+    )
 }
 
 fn follow(execution: &mut FlowExecution, outcome: &str, now_ms: i64) -> Result<()> {
@@ -227,14 +312,28 @@ pub async fn drive_with_progress(
         return Err(rejected(FlowRejection::Checkpoint));
     }
     while execution.state == FlowExecutionState::Running {
-        if execution.events.len() >= execution.definition.limits.max_steps as usize {
+        if execution
+            .events
+            .iter()
+            .filter(|event| event.state == FlowNodeState::Running && event.outcome.is_none())
+            .count()
+            >= execution.definition.limits.max_steps as usize
+        {
             execution.state = FlowExecutionState::NeedsAttention;
             change_node(execution, FlowNodeState::NeedsAttention, None, now_ms)?;
             progress.persist(execution).await?;
             break;
         }
         let node = current_node(execution)?;
-        change_node(execution, FlowNodeState::Running, None, now_ms)?;
+        if execution
+            .events
+            .last()
+            .is_some_and(|event| event.outcome.as_deref() == Some(OUTCOME_INTERRUPTED))
+        {
+            restart_node(execution, now_ms)?;
+        } else {
+            change_node(execution, FlowNodeState::Running, None, now_ms)?;
+        }
         progress.persist(execution).await?;
         match node.kind {
             FlowNodeType::PackageReceived => follow(execution, OUTCOME_RECEIVED, now_ms)?,
@@ -258,7 +357,7 @@ pub async fn drive_with_progress(
                 change_node(execution, FlowNodeState::NeedsAttention, None, now_ms)?;
             }
             FlowNodeType::DeliveryCleanup => {
-                let result = runner.execute(&node, execution).await;
+                let result = runner.execute(&node, execution, progress).await;
                 if result.is_err() {
                     execution.state = FlowExecutionState::Unavailable;
                     change_node(execution, FlowNodeState::Failed, None, now_ms)?;
@@ -268,7 +367,7 @@ pub async fn drive_with_progress(
                 }
             }
             _ => {
-                let result = match runner.execute(&node, execution).await {
+                let result = match runner.execute(&node, execution, progress).await {
                     Ok(result) => result,
                     Err(_) => {
                         execution.state = FlowExecutionState::Unavailable;
@@ -399,4 +498,67 @@ pub fn stop(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
     }
     execution.state = FlowExecutionState::Stopped;
     change_node(execution, FlowNodeState::Failed, None, now_ms)
+}
+
+pub fn interrupt(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
+    if execution.state != FlowExecutionState::Running {
+        return Err(rejected(FlowRejection::Checkpoint));
+    }
+    let in_flight = execution
+        .nodes
+        .iter()
+        .find(|entry| entry.node_id == execution.current_node_id)
+        .ok_or_else(|| rejected(FlowRejection::UnknownNode))?
+        .state;
+    execution.state = FlowExecutionState::Interrupted;
+    let outcome = if matches!(in_flight, FlowNodeState::Running | FlowNodeState::Waiting) {
+        OUTCOME_INTERRUPTED
+    } else {
+        OUTCOME_INTERRUPTED_BEFORE_START
+    };
+    change_node(execution, FlowNodeState::Waiting, Some(outcome), now_ms)
+}
+
+pub async fn resume_with_progress(
+    runner: &dyn FlowNodeRunner,
+    progress: &dyn FlowProgress,
+    execution: &mut FlowExecution,
+    now_ms: i64,
+) -> Result<()> {
+    let node = current_node(execution)?;
+    let approved_delivery = node.kind == FlowNodeType::DeliveryIntegrate
+        && execution
+            .events
+            .iter()
+            .rev()
+            .find(|event| {
+                event.node_id == node.id
+                    && event.state == FlowNodeState::Waiting
+                    && (event.outcome.as_deref() == Some(OUTCOME_PASSED)
+                        || event.outcome.as_deref() == Some(OUTCOME_FAILED))
+            })
+            .is_some_and(|event| event.outcome.as_deref() == Some(OUTCOME_PASSED));
+    if execution.state != FlowExecutionState::Interrupted
+        && !(execution.state == FlowExecutionState::Unavailable && approved_delivery)
+    {
+        return Err(rejected(FlowRejection::Checkpoint));
+    }
+    execution.state = FlowExecutionState::Running;
+    execution.revision = execution
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
+    execution.updated_at_ms = now_ms;
+    progress.persist(execution).await?;
+    if approved_delivery {
+        if runner.integrate(execution).await.is_err() {
+            execution.state = FlowExecutionState::Unavailable;
+            change_node(execution, FlowNodeState::Failed, None, now_ms)?;
+            progress.persist(execution).await?;
+            return Ok(());
+        }
+        follow(execution, OUTCOME_PASSED, now_ms)?;
+        progress.persist(execution).await?;
+    }
+    drive_with_progress(runner, progress, execution, now_ms).await
 }

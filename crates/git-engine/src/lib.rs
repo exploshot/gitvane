@@ -174,7 +174,7 @@ pub use local_pull_request_merge::{
     MAX_LOCAL_MERGE_MESSAGE_BYTES, MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES,
     MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES, MAX_LOCAL_MERGE_WORKTREES,
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, merge_local_pull_request,
-    merge_local_pull_request_with_rendezvous,
+    merge_local_pull_request_on_target, merge_local_pull_request_with_rendezvous,
 };
 pub use merge::{
     MergeOutcome, MergeStatus, abort_merge, continue_merge, start_merge,

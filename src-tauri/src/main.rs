@@ -318,6 +318,11 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
     app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
     let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
+    if let Err(error) = tauri::async_runtime::block_on(
+        workspace_runtime::flow_service::reconcile_running(sql_store.as_ref()),
+    ) {
+        eprintln!("flow execution recovery unavailable: {error}");
+    }
     #[cfg(unix)]
     {
         let progress_path = workspace_runtime::review_progress::socket_path(&app_data_dir);

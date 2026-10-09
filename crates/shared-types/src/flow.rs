@@ -141,6 +141,7 @@ pub struct FlowPackage {
 #[serde(rename_all = "snake_case")]
 pub enum FlowExecutionState {
     Running,
+    Interrupted,
     WaitingReview,
     WaitingDelivery,
     WaitingGateRetry,

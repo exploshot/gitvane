@@ -51,6 +51,7 @@ export const FLOW_ID_PREFIX = 'flow-'
 export const FLOW_EXECUTION_POLL_MS = 1_000
 export const FLOW_MILLIS_PER_SECOND = 1_000
 export const FLOW_BUILTIN_ID = 'implement-review-deliver'
+export const FLOW_DELIVERY_INTEGRATE = 'delivery.integrate' as FlowNodeType
 export const FLOW_DUPLICATE_SUFFIX = ' copy'
 export const FLOW_DEFAULT_ROLE = 'From task plan'
 export const FLOW_WORKSPACE = 'isolated'
@@ -94,6 +95,7 @@ export const FLOW_COPY = {
   gateResults: 'Gate results',
   eventTimeline: 'Event timeline',
   approve: 'Approve',
+  resume: 'Resume',
   reject: 'Reject',
   noExecutionData: 'No execution data for this node.',
   executionUnavailable: 'Execution history unavailable.',

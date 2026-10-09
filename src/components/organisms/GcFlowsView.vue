@@ -14,6 +14,7 @@ import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
 import {
   FLOW_BUILTIN_ID, FLOW_CANVAS, FLOW_COPY, FLOW_DEFAULT_CONCURRENCY, FLOW_DEFAULT_ROLE,
   FLOW_DEFAULT_RETRIES, FLOW_DUPLICATE_SUFFIX, FLOW_EXECUTION_POLL_MS, FLOW_ID_PREFIX,
+  FLOW_DELIVERY_INTEGRATE,
   FLOW_MAX_PARALLEL_AGENTS, FLOW_MAX_POSITION, FLOW_MAX_RETRIES, FLOW_MAX_STEPS, FLOW_NODE_TYPES,
   FLOW_MAX_YAML_BYTES, FLOW_MILLIS_PER_SECOND, FLOW_PROVIDERS, FLOW_TABS, FLOW_VALIDATION_COPY, FLOW_WORKSPACE,
 } from '@/constants/flows'
@@ -97,6 +98,13 @@ const currentEvent = computed(() => simulationEvents.value[simulationStep.value]
 const selectedExecution = computed(() => executions.value.find(item => item.id === selectedExecutionId.value) ?? null)
 const selectedExecutionNode = computed(() => selectedExecution.value?.nodes.find(node => node.nodeId === selectedNodeId.value) ?? null)
 const selectedExecutionEvents = computed(() => selectedExecution.value?.events.filter(event => event.nodeId === selectedNodeId.value) ?? [])
+function canResumeExecution(execution: FlowExecution): boolean {
+  if (execution.state === 'interrupted') return true
+  if (execution.state !== 'unavailable') return false
+  const node = execution.definition.nodes.find(item => item.id === execution.currentNodeId)
+  return node?.type === FLOW_DELIVERY_INTEGRATE
+    && execution.events.some(event => event.nodeId === node.id && event.state === 'waiting' && event.outcome === 'passed')
+}
 const activeDefinition = computed(() => tab.value === 'runs' && selectedExecution.value !== null
   ? selectedExecution.value.definition : tab.value === 'simulations' && simulation.value !== null
     ? simulation.value.definition : draft.value)
@@ -876,9 +884,12 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
                 <h5>{{ FLOW_COPY.eventTimeline }}</h5>
                 <ol><li v-for="event in selectedExecutionEvents" :key="event.sequence">{{ event.sequence }} · {{ event.state }} · {{ event.outcome }}</li></ol>
                 <div v-if="selectedExecution.currentNodeId === selectedExecutionNode.nodeId
-                  && ['waiting_review', 'waiting_delivery', 'waiting_gate_retry'].includes(selectedExecution.state)" class="flows-actions">
-                  <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-approve" @click="actOnCheckpoint('approve', selectedExecutionNode.nodeId)">{{ FLOW_COPY.approve }}</GcButton>
-                  <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-reject" @click="actOnCheckpoint('reject', selectedExecutionNode.nodeId)">{{ FLOW_COPY.reject }}</GcButton>
+                  && !['completed', 'rejected', 'stopped'].includes(selectedExecution.state)" class="flows-actions">
+                  <GcButton v-if="canResumeExecution(selectedExecution)" :disabled="checkpointPending" data-ui="flow.checkpoint-resume" @click="actOnCheckpoint('approve', selectedExecutionNode.nodeId)">{{ FLOW_COPY.resume }}</GcButton>
+                  <template v-else-if="['waiting_review', 'waiting_delivery', 'waiting_gate_retry'].includes(selectedExecution.state)">
+                    <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-approve" @click="actOnCheckpoint('approve', selectedExecutionNode.nodeId)">{{ FLOW_COPY.approve }}</GcButton>
+                    <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-reject" @click="actOnCheckpoint('reject', selectedExecutionNode.nodeId)">{{ FLOW_COPY.reject }}</GcButton>
+                  </template>
                   <GcButton :disabled="checkpointPending" data-ui="flow.checkpoint-stop" @click="actOnCheckpoint('stop', selectedExecutionNode.nodeId)">{{ FLOW_COPY.stop }}</GcButton>
                 </div>
               </template>

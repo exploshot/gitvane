@@ -25,14 +25,16 @@ const MAX_STORED_FLOWS: i64 = 1_000;
 const MAX_RECORDED_SIMULATIONS: i64 = 100;
 const MAX_STORED_JSON_BYTES: usize = 250_000;
 const MAX_EXECUTION_JSON_BYTES: usize = 1_000_000;
-const MAX_LISTED_EXECUTIONS: i64 = 100;
+pub const FLOW_EXECUTION_PAGE_SIZE: usize = 100;
 const EXECUTION_CREATE_OPERATION: &str = "flow_execution_create";
 const EXECUTION_GET_OPERATION: &str = "flow_execution_get";
 const EXECUTION_LIST_OPERATION: &str = "flow_execution_list";
+const EXECUTION_RECOVERY_LIST_OPERATION: &str = "flow_execution_recovery_list";
 const EXECUTION_UPDATE_OPERATION: &str = "flow_execution_update";
 const EXECUTION_INSERT_SQL: &str = "INSERT INTO flow_executions (id, flow_id, created_at_ms, revision, execution_json) VALUES (?, ?, ?, ?, ?)";
 const EXECUTION_GET_SQL: &str = "SELECT execution_json FROM flow_executions WHERE id = ?";
-const EXECUTION_LIST_SQL: &str = "SELECT execution_json FROM flow_executions WHERE flow_id = ? ORDER BY created_at_ms DESC, id DESC LIMIT ?";
+const EXECUTION_LIST_SQL: &str = "SELECT execution_json FROM flow_executions WHERE flow_id = ? ORDER BY created_at_ms DESC, id DESC LIMIT ? OFFSET ?";
+const EXECUTION_RECOVERY_LIST_SQL: &str = "SELECT execution_json FROM flow_executions ORDER BY created_at_ms DESC, id DESC LIMIT ? OFFSET ?";
 const EXECUTION_UPDATE_SQL: &str =
     "UPDATE flow_executions SET revision = ?, execution_json = ? WHERE id = ? AND revision = ?";
 const EXECUTION_RUN_INSERT_SQL: &str =
@@ -180,16 +182,33 @@ pub fn list_flow_executions(
     connection: &mut SqliteConnection,
     flow_id: &str,
 ) -> Result<Vec<FlowExecution>> {
+    let mut executions = Vec::new();
+    loop {
+        let offset = u64::try_from(executions.len()).map_err(|_| rejected(FlowRejection::Size))?;
+        let page = list_flow_executions_page(connection, flow_id, offset)?;
+        let page_len = page.len();
+        executions.extend(page);
+        if page_len < FLOW_EXECUTION_PAGE_SIZE {
+            return Ok(executions);
+        }
+    }
+}
+
+pub fn list_flow_executions_page(
+    connection: &mut SqliteConnection,
+    flow_id: &str,
+    offset: u64,
+) -> Result<Vec<FlowExecution>> {
     get_flow(connection, flow_id)?;
+    let offset = i64::try_from(offset).map_err(|_| rejected(FlowRejection::Size))?;
+    let limit =
+        i64::try_from(FLOW_EXECUTION_PAGE_SIZE).map_err(|_| rejected(FlowRejection::Size))?;
     let rows: Vec<ExecutionRow> = sql_query(EXECUTION_LIST_SQL)
         .bind::<Text, _>(flow_id)
-        .bind::<BigInt, _>(MAX_LISTED_EXECUTIONS + 1)
+        .bind::<BigInt, _>(limit)
+        .bind::<BigInt, _>(offset)
         .load(connection)
         .map_err(sql_err(EXECUTION_LIST_OPERATION, EXECUTION_TABLE))?;
-    if i64::try_from(rows.len()).map_err(|_| rejected(FlowRejection::Size))? > MAX_LISTED_EXECUTIONS
-    {
-        return Err(rejected(FlowRejection::Size));
-    }
     rows.into_iter()
         .map(decode_execution)
         .map(|result| {
@@ -200,6 +219,34 @@ pub fn list_flow_executions(
             Ok(execution)
         })
         .collect()
+}
+
+pub fn list_running_flow_executions(
+    connection: &mut SqliteConnection,
+) -> Result<Vec<FlowExecution>> {
+    let limit =
+        i64::try_from(FLOW_EXECUTION_PAGE_SIZE).map_err(|_| rejected(FlowRejection::Size))?;
+    let mut offset = 0_i64;
+    let mut running = Vec::new();
+    loop {
+        let rows: Vec<ExecutionRow> = sql_query(EXECUTION_RECOVERY_LIST_SQL)
+            .bind::<BigInt, _>(limit)
+            .bind::<BigInt, _>(offset)
+            .load(connection)
+            .map_err(sql_err(EXECUTION_RECOVERY_LIST_OPERATION, EXECUTION_TABLE))?;
+        let page_len = rows.len();
+        for row in rows {
+            let execution = decode_execution(row)?;
+            if execution.state == shared_types::flow::FlowExecutionState::Running {
+                running.push(execution);
+            }
+        }
+        if page_len < FLOW_EXECUTION_PAGE_SIZE {
+            return Ok(running);
+        }
+        let page_len = i64::try_from(page_len).map_err(|_| rejected(FlowRejection::Size))?;
+        offset = offset.checked_add(page_len).ok_or_else(|| rejected(FlowRejection::Size))?;
+    }
 }
 
 pub fn update_flow_execution(
@@ -479,6 +526,18 @@ impl SqlStore {
 
     pub async fn list_flow_executions(&self, flow_id: String) -> Result<Vec<FlowExecution>> {
         self.call(move |connection| list_flow_executions(connection, &flow_id)).await
+    }
+
+    pub async fn list_flow_executions_page(
+        &self,
+        flow_id: String,
+        offset: u64,
+    ) -> Result<Vec<FlowExecution>> {
+        self.call(move |connection| list_flow_executions_page(connection, &flow_id, offset)).await
+    }
+
+    pub async fn list_running_flow_executions(&self) -> Result<Vec<FlowExecution>> {
+        self.call(list_running_flow_executions).await
     }
 
     pub async fn update_flow_execution(

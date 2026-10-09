@@ -73,6 +73,10 @@ impl FlowService {
             .find(|entry| entry.number == version)
             .ok_or_else(|| rejected(FlowRejection::VersionNotFound))?;
         let id = AgentRunId::generate()?.to_hex();
+        let _driver = self
+            .store
+            .try_lock_flow_execution_driver(&id)?
+            .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
         let mut execution =
             flow_execution::start(id, version, pinned.definition, package, now_ms()?)?;
         self.store.create_flow_execution(execution.clone()).await?;
@@ -88,10 +92,11 @@ impl FlowService {
     }
 
     pub async fn get(&self, id: String) -> Result<FlowExecution> {
-        self.store.get_flow_execution(id).await
+        reconcile_execution(self.store.as_ref(), id).await
     }
 
     pub async fn list(&self, flow_id: String) -> Result<Vec<FlowExecution>> {
+        reconcile_running(self.store.as_ref()).await?;
         self.store.list_flow_executions(flow_id).await
     }
 
@@ -120,6 +125,16 @@ impl FlowService {
     }
 
     pub async fn approve(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        if matches!(
+            self.get(id.clone()).await?.state,
+            FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
+        ) {
+            return self.resume(id, expected_revision).await;
+        }
+        let _driver = self
+            .store
+            .try_lock_flow_execution_driver(&id)?
+            .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
         let (mut execution, claimed_revision) = self.claim(id, expected_revision).await?;
         execution.revision = claimed_revision;
         let progress = StoreProgress::new(Arc::clone(&self.store), claimed_revision);
@@ -134,6 +149,10 @@ impl FlowService {
     }
 
     pub async fn reject(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        let _driver = self
+            .store
+            .try_lock_flow_execution_driver(&id)?
+            .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
         let (mut execution, claimed_revision) = self.claim(id, expected_revision).await?;
         execution.revision = claimed_revision;
         let progress = StoreProgress::new(Arc::clone(&self.store), claimed_revision);
@@ -152,10 +171,54 @@ impl FlowService {
         if execution.revision != expected_revision {
             return Err(rejected(FlowRejection::ExecutionChanged));
         }
-        if execution.state == FlowExecutionState::Running {
-            return Err(rejected(FlowRejection::Checkpoint));
-        }
         flow_execution::stop(&mut execution, now_ms()?)?;
         self.store.update_flow_execution(execution, expected_revision).await
     }
+
+    pub async fn resume(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        let _driver = self
+            .store
+            .try_lock_flow_execution_driver(&id)?
+            .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
+        let mut execution = self.store.get_flow_execution(id).await?;
+        if execution.revision != expected_revision {
+            return Err(rejected(FlowRejection::ExecutionChanged));
+        }
+        let progress = StoreProgress::new(Arc::clone(&self.store), expected_revision);
+        flow_execution::resume_with_progress(
+            self.runner.as_ref(),
+            &progress,
+            &mut execution,
+            now_ms()?,
+        )
+        .await?;
+        Ok(execution)
+    }
+}
+
+pub async fn reconcile_execution(store: &store::SqlStore, id: String) -> Result<FlowExecution> {
+    let mut execution = store.get_flow_execution(id.clone()).await?;
+    if execution.state != FlowExecutionState::Running {
+        return Ok(execution);
+    }
+    let Some(_driver) = store.try_lock_flow_execution_driver(&id)? else {
+        return Ok(execution);
+    };
+    let expected_revision = execution.revision;
+    flow_execution::interrupt(&mut execution, now_ms()?)?;
+    match store.update_flow_execution(execution, expected_revision).await {
+        Ok(updated) => Ok(updated),
+        Err(Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
+            store.get_flow_execution(id).await
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub async fn reconcile_running(store: &store::SqlStore) -> Result<()> {
+    let running = store.list_running_flow_executions().await?;
+    for execution in running {
+        reconcile_execution(store, execution.id).await?;
+    }
+    Ok(())
 }

@@ -11,7 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(feature = "test-support")]
 use diesel::connection::InstrumentationEvent;
 use diesel::prelude::*;
-use shared_errors::{Error, Result};
+use shared_errors::{Error, FlowRejection, Result};
+use shared_types::agent_runtime::AgentRunId;
 use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrQuery,
@@ -198,6 +199,50 @@ pub struct ProviderRepositoryGuard {
     _lock: std::os::fd::OwnedFd,
 }
 
+pub struct FlowExecutionDriverLock {
+    #[cfg(unix)]
+    _lock: std::os::fd::OwnedFd,
+}
+
+#[cfg(unix)]
+const FLOW_EXECUTION_DRIVER_LOCK_OPERATION: &str = "sql_flow_execution_driver_lock";
+#[cfg(unix)]
+const FLOW_EXECUTION_DRIVER_LOCK_PREFIX: &str = "-flow-execution-";
+#[cfg(unix)]
+const FLOW_EXECUTION_DRIVER_LOCK_SUFFIX: &str = ".lock";
+
+#[cfg(unix)]
+fn acquire_flow_execution_driver_lock(
+    path: &Path,
+    id: AgentRunId,
+) -> Result<Option<FlowExecutionDriverLock>> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    let suffix = format!(
+        "{FLOW_EXECUTION_DRIVER_LOCK_PREFIX}{}{FLOW_EXECUTION_DRIVER_LOCK_SUFFIX}",
+        id.to_hex()
+    );
+    let lock_path = sidecar_path(path, &suffix);
+    crate::secure_fs::create_private_file(&lock_path)?;
+    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(FLOW_EXECUTION_DRIVER_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(FlowExecutionDriverLock { _lock: lock })),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => {
+            Err(sql_err(FLOW_EXECUTION_DRIVER_LOCK_OPERATION, SQL_DATABASE_SUBJECT)(error))
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn acquire_flow_execution_driver_lock(
+    _path: &Path,
+    _id: AgentRunId,
+) -> Result<Option<FlowExecutionDriverLock>> {
+    Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+}
+
 const PROVIDER_REPOSITORY_LOCK_OPERATION: &str = "sql_provider_repository_lock";
 const PROVIDER_REPOSITORY_LOCK_PREFIX: &str = "-provider-repository-";
 const PROVIDER_REPOSITORY_LOCK_SUFFIX: &str = ".lock";
@@ -238,6 +283,15 @@ fn acquire_provider_repository_guard(
 }
 
 impl SqlStore {
+    pub fn try_lock_flow_execution_driver(
+        &self,
+        id: &str,
+    ) -> Result<Option<FlowExecutionDriverLock>> {
+        let id = AgentRunId::try_from(id.to_owned())
+            .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
+        acquire_flow_execution_driver_lock(&self.path, id)
+    }
+
     pub async fn lock_provider_repository(
         &self,
         provider_repository_id: RecordId,

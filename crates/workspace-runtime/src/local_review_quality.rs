@@ -459,6 +459,28 @@ pub async fn merge(
     request: MergeLocalPullRequestRequest,
     environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<MergeLocalPullRequestOutcome> {
+    merge_with_target(path, common, store, request, None, environment).await
+}
+
+pub async fn merge_on_target(
+    path: &Path,
+    common: &Path,
+    store: &store::SqlStore,
+    request: MergeLocalPullRequestRequest,
+    expected_target_oid: &str,
+    environment: git_engine::GitEnvironmentPolicy,
+) -> Result<MergeLocalPullRequestOutcome> {
+    merge_with_target(path, common, store, request, Some(expected_target_oid), environment).await
+}
+
+async fn merge_with_target(
+    path: &Path,
+    common: &Path,
+    store: &store::SqlStore,
+    request: MergeLocalPullRequestRequest,
+    expected_target_oid: Option<&str>,
+    environment: git_engine::GitEnvironmentPolicy,
+) -> Result<MergeLocalPullRequestOutcome> {
     let worktree = path_str(path)?;
     let common = path_str(common)?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
@@ -486,9 +508,10 @@ pub async fn merge(
             });
         }
     };
-    let outcome = crate::mutations::merge_local_pull_request_mutation(
+    let outcome = crate::mutations::merge_local_pull_request_mutation_on_target(
         worktree,
         request,
+        expected_target_oid,
         checks,
         unresolved,
         environment,

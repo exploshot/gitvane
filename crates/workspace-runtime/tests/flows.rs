@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use shared_errors::{Error, FlowRejection};
 use shared_types::flow::{FlowEdge, FlowNode, FlowNodeType};
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
-use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner};
+use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::flows::{
     MAX_FLOW_AGENTS, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_FLOW_RETRIES, MAX_FLOW_STEPS,
@@ -37,7 +37,8 @@ impl FlowNodeRunner for StubFlowRunner {
     fn execute<'a>(
         &'a self,
         node: &'a FlowNode,
-        _execution: &'a FlowExecution,
+        _execution: &'a mut FlowExecution,
+        _progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
         Box::pin(async move {
             let outcome =
@@ -174,7 +175,8 @@ impl FlowNodeRunner for UnavailableFlowRunner {
     fn execute<'a>(
         &'a self,
         _node: &'a FlowNode,
-        _execution: &'a FlowExecution,
+        _execution: &'a mut FlowExecution,
+        _progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
         Box::pin(async { Err(Error::RepositoryPathUnavailable { path: "/tmp/missing".into() }) })
     }
@@ -236,15 +238,182 @@ async fn saved_execution_with_stub_runner_requires_current_checkpoint_revision()
     assert_eq!(listed[0], completed);
 }
 
+#[tokio::test]
+async fn orphaned_running_execution_interrupts_resumes_and_stops() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
+    ensure_builtin(store.as_ref()).await.expect("seed flow");
+    let id = shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
+    let running = flow_execution::start(id.clone(), 1, built_in_definition(), package(), 10)
+        .expect("start execution");
+    store.create_flow_execution(running).await.expect("save running execution");
+    workspace_runtime::flow_service::reconcile_running(store.as_ref())
+        .await
+        .expect("reconcile at startup");
+    let recovered = store.get_flow_execution(id.clone()).await.expect("stored recovery");
+    assert_eq!(recovered.state, FlowExecutionState::Interrupted);
+    let runner = Arc::new(StubFlowRunner::new(&["completed", "completed", "accepted"]));
+    let service = FlowService::new(Arc::clone(&store), runner);
+    let interrupted = service.get(id.clone()).await.expect("reconcile orphaned execution");
+    assert_eq!(interrupted.state, FlowExecutionState::Interrupted);
+    assert_eq!(interrupted.events.len(), 1);
+    let waiting = service.resume(id.clone(), interrupted.revision).await.expect("resume execution");
+    assert_eq!(waiting.state, FlowExecutionState::WaitingReview);
+    let stopped = service.stop(id, waiting.revision).await.expect("stop resumed execution");
+    assert_eq!(stopped.state, FlowExecutionState::Stopped);
+}
+
+#[tokio::test]
+async fn running_execution_can_be_stopped_while_driver_lock_is_held() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
+    ensure_builtin(store.as_ref()).await.expect("seed flow");
+    let id = shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
+    let running = flow_execution::start(id.clone(), 1, built_in_definition(), package(), 10)
+        .expect("start execution");
+    store.create_flow_execution(running).await.expect("save running execution");
+    let _driver =
+        store.try_lock_flow_execution_driver(&id).expect("lock driver").expect("free driver");
+    let service = FlowService::new(Arc::clone(&store), Arc::new(UnavailableFlowRunner));
+    let stopped = service.stop(id, 0).await.expect("stop active execution");
+    assert_eq!(stopped.state, FlowExecutionState::Stopped);
+    assert_eq!(stopped.revision, 1);
+}
+
+struct PartialTaskRunner {
+    run_id: String,
+}
+
+impl FlowNodeRunner for PartialTaskRunner {
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
+        Box::pin(async move {
+            match node.kind {
+                FlowNodeType::AgentsPlan => {
+                    let mut result = FlowNodeResult::new("completed");
+                    result.plan = execution.package.plan.clone();
+                    Ok(result)
+                }
+                FlowNodeType::AgentsRun => {
+                    progress
+                        .record_task(execution, self.run_id.clone(), "task-one".to_owned())
+                        .await?;
+                    Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+                }
+                _ => Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable }),
+            }
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async { Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable }) })
+    }
+}
+
+#[tokio::test]
+async fn completed_task_links_survive_a_later_task_failure() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
+    let run_id = shared_types::agent_runtime::AgentRunId::generate().expect("run id").to_hex();
+    let service = FlowService::new(
+        Arc::clone(&store),
+        Arc::new(PartialTaskRunner { run_id: run_id.clone() }),
+    );
+    let mut input = package();
+    input.plan = Some(vec!["first".to_owned(), "second".to_owned()]);
+    let execution =
+        service.start(built_in_definition().id, 1, input).await.expect("start execution");
+    assert_eq!(execution.state, FlowExecutionState::Unavailable);
+    let worker =
+        execution.nodes.iter().find(|node| node.node_id == "implement").expect("worker node");
+    assert_eq!(worker.agent_run_ids.len(), 1);
+    assert_eq!(worker.local_pull_request_ids.len(), worker.agent_run_ids.len());
+    assert_eq!(worker.agent_run_ids, [run_id.clone()]);
+    assert_eq!(worker.local_pull_request_ids, ["task-one"]);
+    let linked = store
+        .get_flow_execution_for_run(run_id)
+        .await
+        .expect("find run link")
+        .expect("linked execution");
+    assert_eq!(linked.id, execution.id);
+    assert_eq!(linked.state, FlowExecutionState::Unavailable);
+}
+
+struct RetryIntegrationRunner {
+    steps: StubFlowRunner,
+    integrations: std::sync::atomic::AtomicU32,
+}
+
+impl FlowNodeRunner for RetryIntegrationRunner {
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
+        self.steps.execute(node, execution, progress)
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if self.integrations.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                return Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable });
+            }
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn failed_delivery_can_resume_without_repeating_approval() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
+    let runner = Arc::new(RetryIntegrationRunner {
+        steps: StubFlowRunner::new(&[
+            "completed",
+            "completed",
+            "accepted",
+            "completed",
+            "passed",
+            "cleanup",
+        ]),
+        integrations: std::sync::atomic::AtomicU32::new(0),
+    });
+    let service = FlowService::new(store, runner.clone());
+    let review = service.start(built_in_definition().id, 1, package()).await.expect("start flow");
+    let delivery =
+        service.approve(review.id.clone(), review.revision).await.expect("approve review");
+    assert_eq!(delivery.state, FlowExecutionState::WaitingDelivery);
+    let failed = service
+        .approve(delivery.id.clone(), delivery.revision)
+        .await
+        .expect("failed integration is durable");
+    assert_eq!(failed.state, FlowExecutionState::Unavailable);
+    let completed = service.approve(failed.id, failed.revision).await.expect("retry delivery");
+    assert_eq!(completed.state, FlowExecutionState::Completed);
+    assert_eq!(runner.integrations.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
 struct UnavailableIntegrationRunner(StubFlowRunner);
 
 impl FlowNodeRunner for UnavailableIntegrationRunner {
     fn execute<'a>(
         &'a self,
         node: &'a FlowNode,
-        execution: &'a FlowExecution,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
-        self.0.execute(node, execution)
+        self.0.execute(node, execution, progress)
     }
 
     fn integrate<'a>(

@@ -1,11 +1,15 @@
-use diesel::{RunQueryDsl, sql_query};
+use diesel::sql_types::BigInt;
+use diesel::{QueryableByName, RunQueryDsl, sql_query};
+#[cfg(unix)]
+use shared_errors::{Error, FlowRejection};
 use shared_types::flow::{
-    FlowDefinition, FlowEdge, FlowLimits, FlowNode, FlowNodeSettings, FlowNodeType, FlowPosition,
-    FlowSimulation, FlowSimulationEvent,
+    FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowLimits, FlowNode,
+    FlowNodeSettings, FlowNodeType, FlowPackage, FlowPosition, FlowSimulation, FlowSimulationEvent,
 };
 use store::{
-    create_flow, get_flow, record_flow_simulation, save_flow_draft, save_flow_version,
-    set_flow_archived,
+    FLOW_EXECUTION_PAGE_SIZE, create_flow, create_flow_execution, get_flow, list_flow_executions,
+    list_flow_executions_page, list_running_flow_executions, record_flow_simulation,
+    save_flow_draft, save_flow_version, set_flow_archived,
 };
 
 use crate::sql_support::{open_in, scratch};
@@ -63,6 +67,160 @@ fn definition() -> FlowDefinition {
             },
         ],
     }
+}
+
+#[derive(QueryableByName)]
+struct ExecutionCount {
+    #[diesel(sql_type = BigInt)]
+    value: i64,
+}
+
+fn execution(
+    flow: &FlowDefinition,
+    id: String,
+    created_at_ms: i64,
+    state: FlowExecutionState,
+) -> FlowExecution {
+    FlowExecution {
+        id,
+        flow_id: flow.id.clone(),
+        version: 1,
+        definition: flow.clone(),
+        package: FlowPackage {
+            repository_path: "/workspace/flow".to_owned(),
+            title: "Example".to_owned(),
+            brief: "Example".to_owned(),
+            target_branch: "main".to_owned(),
+            plan: None,
+        },
+        plan: Vec::new(),
+        state,
+        current_node_id: "done".to_owned(),
+        revision: 0,
+        nodes: Vec::new(),
+        events: Vec::new(),
+        created_at_ms,
+        updated_at_ms: created_at_ms,
+    }
+}
+
+#[test]
+fn execution_history_paginates_beyond_one_hundred_rows() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let flow = definition();
+    create_flow(&mut connection, &flow).expect("create flow");
+    save_flow_version(&mut connection, &flow.id).expect("save flow version");
+    let page_size = i64::try_from(FLOW_EXECUTION_PAGE_SIZE).expect("page size fits SQL integer");
+    for index in 0..=page_size {
+        let execution =
+            execution(&flow, format!("execution-{index:03}"), index, FlowExecutionState::Completed);
+        create_flow_execution(&mut connection, &execution).expect("save flow execution");
+    }
+    let stored: ExecutionCount =
+        sql_query("SELECT COUNT(*) AS value FROM flow_executions WHERE flow_id = 'flow-example'")
+            .get_result(&mut connection)
+            .expect("count stored executions");
+    assert_eq!(stored.value, page_size + 1);
+    assert!(stored.value > page_size);
+
+    let first = list_flow_executions_page(&mut connection, &flow.id, 0).expect("first page");
+    let second = list_flow_executions_page(
+        &mut connection,
+        &flow.id,
+        u64::try_from(FLOW_EXECUTION_PAGE_SIZE).expect("page size fits offset"),
+    )
+    .expect("second page");
+    let all = list_flow_executions(&mut connection, &flow.id).expect("complete history");
+    assert_eq!(first.len(), FLOW_EXECUTION_PAGE_SIZE);
+    assert_eq!(second.len(), 1);
+    assert_eq!(all.len(), usize::try_from(stored.value).expect("stored count fits usize"));
+    assert_eq!(first[0].id, format!("execution-{page_size:03}"));
+    assert_eq!(second[0].id, "execution-000");
+    assert_eq!(all[0].id, first[0].id);
+    assert_eq!(all[FLOW_EXECUTION_PAGE_SIZE].id, second[0].id);
+}
+
+#[test]
+fn running_execution_recovery_scans_all_pages_and_archived_flows() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let archived_flow = definition();
+    let mut active_flow = definition();
+    active_flow.id = "flow-active".to_owned();
+    create_flow(&mut connection, &archived_flow).expect("create archived flow");
+    save_flow_version(&mut connection, &archived_flow.id).expect("save archived version");
+    create_flow(&mut connection, &active_flow).expect("create active flow");
+    save_flow_version(&mut connection, &active_flow.id).expect("save active version");
+    let page_size = i64::try_from(FLOW_EXECUTION_PAGE_SIZE).expect("page size fits SQL integer");
+    for index in 0..=page_size {
+        let saved = execution(
+            &archived_flow,
+            format!("archived-run-{index:03}"),
+            index,
+            FlowExecutionState::Running,
+        );
+        create_flow_execution(&mut connection, &saved).expect("save archived execution");
+    }
+    let active = execution(
+        &active_flow,
+        "active-run".to_owned(),
+        page_size + 1,
+        FlowExecutionState::Running,
+    );
+    create_flow_execution(&mut connection, &active).expect("save active execution");
+    let completed = execution(
+        &active_flow,
+        "completed-run".to_owned(),
+        page_size + 2,
+        FlowExecutionState::Completed,
+    );
+    create_flow_execution(&mut connection, &completed).expect("save completed execution");
+    set_flow_archived(&mut connection, &archived_flow.id, true).expect("archive flow");
+
+    let stored: ExecutionCount = sql_query("SELECT COUNT(*) AS value FROM flow_executions")
+        .get_result(&mut connection)
+        .expect("count persisted executions");
+    assert_eq!(stored.value, page_size + 3);
+    assert!(stored.value > page_size);
+    let running = list_running_flow_executions(&mut connection).expect("list running executions");
+    assert_eq!(running.len(), usize::try_from(stored.value - 1).expect("count fits usize"));
+    assert!(running.iter().all(|item| item.state == FlowExecutionState::Running));
+    assert!(running.iter().any(|item| item.id == "archived-run-000"));
+    assert!(running.iter().any(|item| item.id == "active-run"));
+}
+
+#[cfg(unix)]
+#[test]
+fn execution_driver_lock_is_exclusive_and_released_on_drop() {
+    const EXECUTION_ID: &str = "00000000000000000000000000000001";
+    const OTHER_EXECUTION_ID: &str = "00000000000000000000000000000002";
+
+    let directory = scratch();
+    let first = store::open_peer_sql_store(directory.path()).expect("open first peer store");
+    let second = store::open_peer_sql_store(directory.path()).expect("open second peer store");
+    let first_guard = first
+        .try_lock_flow_execution_driver(EXECUTION_ID)
+        .expect("lock first driver")
+        .expect("driver was free");
+    assert!(
+        second.try_lock_flow_execution_driver(EXECUTION_ID).expect("probe live driver").is_none()
+    );
+    let other_guard = second
+        .try_lock_flow_execution_driver(OTHER_EXECUTION_ID)
+        .expect("lock other driver")
+        .expect("different execution was free");
+    assert!(matches!(
+        second.try_lock_flow_execution_driver("../escape"),
+        Err(Error::Flow { reason: FlowRejection::Identity })
+    ));
+    drop(first_guard);
+    let resumed = second
+        .try_lock_flow_execution_driver(EXECUTION_ID)
+        .expect("probe released driver")
+        .expect("released driver was free");
+    drop(other_guard);
+    drop(resumed);
 }
 
 #[test]

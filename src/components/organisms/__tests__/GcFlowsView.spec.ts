@@ -161,6 +161,60 @@ describe('GcFlowsView', () => {
     await flushPromises()
     expect(mocks.rejectFlowExecution).toHaveBeenCalledWith('execution-1', 4)
   })
+
+  it('resumes an interrupted execution and keeps stop available', async () => {
+    const interrupted = { ...executionFixture(), state: 'interrupted' } as FlowExecution
+    mocks.listFlowExecutions.mockResolvedValue([interrupted])
+    mocks.approveFlowExecution.mockResolvedValue(interrupted)
+    mocks.stopFlowExecution.mockResolvedValue(interrupted)
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    expect(wrapper.find('[data-ui="flow.checkpoint-resume"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="flow.checkpoint-stop"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="flow.checkpoint-reject"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="flow.checkpoint-resume"]').trigger('click')
+    await flushPromises()
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+  })
+
+  it('offers retry after approved delivery becomes unavailable', async () => {
+    const unavailable = executionFixture()
+    unavailable.state = 'unavailable'
+    const integrate = unavailable.definition.nodes.find(node => node.id === 'worker')
+    if (integrate === undefined) throw new Error('Worker fixture is missing')
+    integrate.type = 'delivery.integrate'
+    unavailable.events.push({ sequence: 4, nodeId: 'worker', state: 'waiting', outcome: 'passed', attempt: 2, atMs: 4_000 })
+    mocks.listFlowExecutions.mockResolvedValue([unavailable])
+    mocks.approveFlowExecution.mockResolvedValue(unavailable)
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    await wrapper.get('[data-ui="flow.checkpoint-resume"]').trigger('click')
+    await flushPromises()
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+  })
+
+  it('keeps stop available while an execution is running', async () => {
+    const running = { ...executionFixture(), state: 'running' } as FlowExecution
+    mocks.listFlowExecutions.mockResolvedValue([running])
+    mocks.stopFlowExecution.mockResolvedValue(running)
+    const wrapper = mount(GcFlowsView)
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    await wrapper.get('[data-ui="flow.checkpoint-stop"]').trigger('click')
+    await flushPromises()
+    expect(mocks.stopFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+  })
   it('shows the selected recorded run path and artifacts separately from flow definitions', async () => {
     const run = agentRun()
     const detail: AgentRunDetail = {

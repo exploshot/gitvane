@@ -194,6 +194,17 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('npm run lint', smoke)
         self.assertIn('test "$(cat smoke-worktree/npm-lint-ran)" = ok', smoke)
 
+    def test_feature_macros_precede_every_forced_include(self):
+        definition = DEFINITION.read_text()
+        compiles = [line for line in definition.splitlines() if '$CC ' in line]
+        self.assertEqual(len(compiles), 3)
+        for line in compiles:
+            source = (ROOT / 'nix' / re.findall(r'\./(guest-[a-z-]+\.c)', line)[0]).read_text()
+            if '-include' in line:
+                self.assertNotIn('#define _GNU_SOURCE', source)
+                if 'setresuid' in source:
+                    self.assertLess(line.index('-D_GNU_SOURCE'), line.index('-include'))
+
     def test_relay_connects_to_the_host_over_vsock(self):
         source = RELAY.read_text()
         self.assertIn('AF_VSOCK', source)

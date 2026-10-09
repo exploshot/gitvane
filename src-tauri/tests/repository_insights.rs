@@ -1,5 +1,5 @@
-use gitvane_core::error::{IpcError, IpcErrorCode};
-use gitvane_core::repository_insights_commands::validate_coupling_read;
+use ngg::error::{IpcError, IpcErrorCode};
+use ngg::repository_insights_commands::validate_coupling_read;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::ReadResult;
 

@@ -208,6 +208,61 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.find('.review-analysis-hotspot').attributes('title')).toContain('+19 −7')
   })
 
+  it('clears hotspot data when its repository becomes unavailable at the same path', async () => {
+    const repository = useRepositoryStore()
+    repository.registerTab('hotspot-review')
+    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const request = vi.spyOn(commands, 'getFileHotspots').mockResolvedValue({
+      status: 'ok', data: { state: 'available', since: 0, files: [{
+        path: 'src/request.ts', insertions: 19, deletions: 7,
+        commitCount: 3, lastTouch: 1_700_000_100, hotspot: true,
+      }] },
+    })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repo',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(true)
+
+    repository.$patch({ refreshState: 'error', refreshError: {
+      code: 'repository_path_unavailable', message: 'The repository directory is missing.',
+    } })
+    await nextTick()
+
+    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(true)
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('reloads hotspot data after a repository watch revision at the same path', async () => {
+    const repository = useRepositoryStore()
+    repository.registerTab('hotspot-review')
+    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const request = vi.spyOn(commands, 'getFileHotspots')
+      .mockResolvedValueOnce({ status: 'ok', data: { state: 'available', since: 0, files: [{
+        path: 'src/request.ts', insertions: 19, deletions: 7,
+        commitCount: 3, lastTouch: 1_700_000_100, hotspot: true,
+      }] } })
+      .mockResolvedValueOnce({ status: 'ok', data: { state: 'available', since: 0, files: [{
+        path: 'src/review.ts', insertions: 8, deletions: 1,
+        commitCount: 2, lastTouch: 1_700_000_200, hotspot: true,
+      }] } })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repo',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-hotspot').text()).toContain('3 commits')
+
+    const watched = repository.resolveTab('hotspot-review')
+    if (watched === null) throw new Error('Expected the linked repository tab to resolve')
+    watched.state.refreshRevision += 1
+    await flushPromises()
+
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.review-analysis-hotspot').text()).toContain('2 commits')
+    expect(wrapper.find('.review-analysis-hotspot').text()).not.toContain('3 commits')
+  })
+
   it('shows an unavailable state without a hotspot badge when the repository is missing', async () => {
     const wrapper = mount(GcReviewAnalysisPanel, { props: {
       analysis: analysis(), density: '10x', repositoryPath: null,

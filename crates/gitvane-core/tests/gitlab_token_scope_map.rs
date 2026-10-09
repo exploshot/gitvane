@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use gitvane_core::provider_accounts::Session;
-use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_adapter::{ProviderTransportFactory, scope_identity};
 use gitvane_core::provider_commands::profile_scope;
 use gitvane_core::pull_request_sync::classify_error_to_sync_failure;

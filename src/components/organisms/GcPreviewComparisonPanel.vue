@@ -200,7 +200,10 @@ async function syncRoute(): Promise<void> {
   ])
 }
 
-defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus() } })
+defineExpose({
+  closeComparison,
+  focus: async () => { await nextTick(); closeButton.value?.focus() },
+})
 </script>
 
 <template>

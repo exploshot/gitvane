@@ -143,7 +143,14 @@ function togglePreview(): void {
   previewOpen.value = true
   void nextTick(() => previewPane.value?.focus())
 }
-function closePreview(): void {
+async function closePreview(): Promise<void> {
+  if (previewPane.value !== null) {
+    await previewPane.value.closeComparison()
+    return
+  }
+  onPreviewClosed()
+}
+function onPreviewClosed(): void {
   previewOpen.value = false
   void nextTick(() => previewReturnFocus.value?.isConnected && previewReturnFocus.value.focus({ preventScroll: true }))
 }
@@ -705,7 +712,7 @@ watch(mode, (next) => {
             :pull-request-id="drafts.records[providerTab.id]?.pullRequestId ?? null"
             :base-revision="record.detail.request.baseOid"
             :head-revision="record.detail.request.headOid"
-            @close="closePreview"
+            @close="onPreviewClosed"
           />
         </div>
       </template>

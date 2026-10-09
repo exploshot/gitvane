@@ -1,4 +1,6 @@
 import { reactive } from 'vue'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparisonPanel.vue'
@@ -50,6 +52,30 @@ beforeEach(() => {
 })
 
 describe('GcPreviewComparisonPanel', () => {
+  it('routes the review toolbar through confirmed comparison close', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/components/views/GcReviewWorkspaceView.vue'), 'utf8')
+
+    expect(source).toMatch(/if \(previewOpen\.value\) \{ closePreview\(\); return \}/)
+    expect(source).toMatch(/await previewPane\.value\.closeComparison\(\)/)
+    expect(source).toContain('@close="onPreviewClosed"')
+  })
+
+  it('allows the workspace toolbar to close only after both guests confirm stopping', async () => {
+    store.records[baseId] = { session: { phase: 'running', guestRunning: true } }
+    store.records[headId] = { session: { phase: 'ready', guestRunning: true } }
+    store.stop.mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValueOnce(true)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    await wrapper.vm.closeComparison()
+
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(wrapper.find('[data-ui="preview.stop-required"]').exists()).toBe(true)
+
+    await wrapper.vm.closeComparison()
+
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
   it('keeps the comparison mounted until both preview guests confirm stopping', async () => {
     store.records[baseId] = { session: { phase: 'running', guestRunning: true } }
     store.records[headId] = { session: { phase: 'ready', guestRunning: true } }

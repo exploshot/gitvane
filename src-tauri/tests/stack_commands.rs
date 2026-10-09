@@ -508,6 +508,29 @@ async fn rejected_large_discovery_keeps_saved_stack_visible() {
     assert!(listing.rejected[0].reason.contains("more than"));
 }
 
+#[tokio::test]
+async fn ipc_list_keeps_saved_stack_when_repository_is_unavailable() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let mut saved = build_linear_two_node_stack(path);
+    saved.id = StackId::new("saved-unavailable-repository".to_string());
+    enroll(path);
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    let repo_path = path.to_str().unwrap().to_string();
+    stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), saved.clone())
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(path).unwrap();
+
+    let listing =
+        ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+
+    assert_eq!(listing.stacks.len(), 1);
+    assert_eq!(listing.stacks[0].id, saved.id);
+    assert_eq!(listing.discovery_state, shared_types::StackDiscoveryState::RepositoryUnavailable);
+}
+
 fn build_conflicting_two_node_stack(path: &Path) -> Stack {
     init_repo_with_trunk_file(path);
     git(path, &["checkout", "-b", BRANCH_A]);

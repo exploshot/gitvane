@@ -30,7 +30,7 @@ CONSOLIDATED_TESTS = {
     'gitvane-core': ('issue_tracker_origin', 22),
 
     'store': ('store_integration', 886),
-    'ngg': ('ngg_integration', 533),
+    'ngg': ('ngg_integration', 534),
     'providers': ('providers_integration', 849),
 
     'shared-errors': ('shared_errors_integration', 24),
@@ -80,7 +80,7 @@ EXPECTED_NAME_DIGESTS = {
 
     'git-engine': '731dc0cdeadf16775be3d0f1d72d3f0415eeb281289bdb217e526cbdfb4b7508',
     'agents': 'ae02d353981b9e5942b10c444520ad4b64956610d0ae64a4bd7a6c99776f75ff',
-    'ngg': '3e8d509e8baf58f1d160fc1bf877061766d7885ffa4ba186d082c8ff03b132e2',
+    'ngg': '0fd7a0da2496ce74f7ba4b7659d3b4e4c3127f0aa9382af215d8e8b0d184c97e',
 
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',

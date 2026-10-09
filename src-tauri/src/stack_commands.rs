@@ -108,9 +108,34 @@ pub async fn list_stacks_for_repository_impl(
     store: &store::SqlStore,
     repo_path: String,
 ) -> Result<StackListing, IpcError> {
-    list_stacks_with_identity(store, repo_path, GitOperationKind::Read)
+    let identity = dispatch::run_repository_identity_operation(
+        repo_path.clone(),
+        GitOperationKind::Read,
+        move |identity_path| -> shared_errors::Result<PathBuf> { Ok(identity_path) },
+    )
+    .await;
+    let identity = match identity {
+        Ok(identity) => identity,
+        Err(error) if error.code == crate::error::IpcErrorCode::RepositoryPathUnavailable => {
+            let path = match shared_types::endpoint::parse_repository_endpoint(&repo_path)
+                .map_err(IpcError::from)?
+            {
+                shared_types::RepositoryEndpoint::Local { path } => path,
+                shared_types::RepositoryEndpoint::Remote { .. } => return Err(error),
+            };
+            match dispatch::repository_scope()
+                .granted_common_for_path(&path)
+                .map_err(IpcError::from)?
+            {
+                Some(identity) => identity,
+                None => return Err(error),
+            }
+        }
+        Err(error) => return Err(error),
+    };
+    gitvane_core::stack_commands::list_stacks_for_repository_impl(&STACK_SERVICES, store, identity)
         .await
-        .map(|(_, stacks)| stacks)
+        .map_err(stack_read_error)
 }
 
 pub async fn adopt_stack_candidate_impl(
@@ -732,19 +757,7 @@ pub async fn list_stacks_for_repository(
     repo_path: String,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<StackListing, IpcError> {
-    let identity = dispatch::run_repository_identity_operation(
-        repo_path,
-        GitOperationKind::Read,
-        move |identity_path| -> shared_errors::Result<PathBuf> { Ok(identity_path) },
-    )
-    .await?;
-    gitvane_core::stack_commands::list_stacks_for_repository_impl(
-        &STACK_SERVICES,
-        store.inner(),
-        identity,
-    )
-    .await
-    .map_err(stack_read_error)
+    list_stacks_for_repository_impl(store.inner(), repo_path).await
 }
 
 #[tauri::command]

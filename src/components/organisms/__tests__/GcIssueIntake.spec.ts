@@ -12,6 +12,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
+import type { TrackerIssuePreview } from '@/types/generated/bindings'
 
 const ipc = vi.hoisted(() => ({
   resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), mapProviderRepository: vi.fn(),
@@ -36,7 +37,7 @@ const issue = { number: 973, title: '<script>alert(1)</script>', author: 'explos
   id: '973', state: 'open', assignee: 'exploshot', assignees: ['exploshot'], labels: [], source: 'gitHub',
   webUrl: 'https://github.com/exploshot/next-git-gui/issues/973', updatedAtMillis: Date.now(),
   description: null, commentCount: null }
-const detailFixture = {
+const detailFixture: TrackerIssuePreview = {
   connectionId: 'work', issueId: 'NGG-59', summary: 'OAuth acceptance',
   project: { key: 'NGG', name: 'GitVane', icon: null },
   issueType: { name: 'Task', color: { red: 12, green: 34, blue: 56 } },
@@ -50,7 +51,7 @@ const detailFixture = {
   subtaskProgress: null, estimateMinutes: null, spentMinutes: null, commentCount: 2,
   latestComment: { author: { login: 'bob', name: 'Bob', avatar: null }, createdAtMillis: Date.now() },
 }
-function configureTrackerDetail(issuePreview = detailFixture): void {
+function configureTrackerDetail(issuePreview: TrackerIssuePreview = detailFixture): void {
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
   ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }], lookupFailures: [] } })
   ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: { kind: 'fresh', issues: [issuePreview], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: Date.now() } })

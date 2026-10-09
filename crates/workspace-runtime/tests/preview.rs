@@ -26,6 +26,7 @@ const REGISTRATION_REFUSED: &str = "registration refused";
 const MONITOR_TEST_DEADLINE: Duration = Duration::from_secs(3);
 const LOG_OVERFLOW_BYTES: usize = 17;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+const SCRATCH_DIRECTORY_MODE: u32 = 0o700;
 const STOP_QUEUED_OUTPUT: &[u8] = b"queued preview output";
 const STOP_FINAL_OUTPUT: &[u8] = b"final preview output";
 
@@ -1566,9 +1567,11 @@ fn startup_reconciles_registered_vm_share_before_preview_session() {
         .expect("starting");
     let root = tempfile::tempdir().expect("scratch root");
     let root_path = root.path().canonicalize().expect("scratch root path");
+    std::fs::set_permissions(&root_path, std::fs::Permissions::from_mode(SCRATCH_DIRECTORY_MODE))
+        .expect("scratch root permissions");
     let share = root_path.join(format!("gitvane-preview-{VM_SESSION_ID}"));
     std::fs::create_dir(&share).expect("share");
-    std::fs::set_permissions(&share, std::fs::Permissions::from_mode(0o700))
+    std::fs::set_permissions(&share, std::fs::Permissions::from_mode(SCRATCH_DIRECTORY_MODE))
         .expect("share permissions");
     std::fs::write(share.join("index.html"), b"snapshot").expect("share contents");
     store
@@ -1656,10 +1659,18 @@ fn failed_vm_recovery_keeps_ownership_without_blocking_healthy_session() {
         .expect("record missing VM");
     let healthy_root = tempfile::tempdir().expect("healthy scratch root");
     let healthy_root_path = healthy_root.path().canonicalize().expect("healthy root");
+    std::fs::set_permissions(
+        &healthy_root_path,
+        std::fs::Permissions::from_mode(SCRATCH_DIRECTORY_MODE),
+    )
+    .expect("healthy scratch root permissions");
     let healthy_share = healthy_root_path.join(format!("gitvane-preview-{VM_SESSION_ID}"));
     std::fs::create_dir(&healthy_share).expect("healthy share");
-    std::fs::set_permissions(&healthy_share, std::fs::Permissions::from_mode(0o700))
-        .expect("share permissions");
+    std::fs::set_permissions(
+        &healthy_share,
+        std::fs::Permissions::from_mode(SCRATCH_DIRECTORY_MODE),
+    )
+    .expect("share permissions");
     store
         .record_preview_vm(
             healthy_identity.clone(),

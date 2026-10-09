@@ -4,16 +4,14 @@ import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, PREVIEW_RESIZE_STEP_PX, PREVIEW_VIEWPORT_THROTTLE_MS } from '@/constants/preview'
 
 const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn() }))
-const browser = vi.hoisted(() => {
-  let nextOwner = 0
-  return {
-    nextPreviewWebviewOwner: vi.fn(() => ++nextOwner),
+const browser = vi.hoisted(() => ({
+    owner: 0,
+    nextPreviewWebviewOwner: vi.fn(),
     openPreviewWebview: vi.fn().mockResolvedValue(undefined),
     setPreviewViewport: vi.fn().mockResolvedValue(undefined),
     navigatePreview: vi.fn().mockResolvedValue(undefined),
     closePreviewWebview: vi.fn().mockResolvedValue(undefined),
-  }
-})
+}))
 vi.mock('@/stores/preview', () => ({ usePreviewStore: () => preview }))
 vi.mock('@/api/preview', () => browser)
 
@@ -24,7 +22,13 @@ enableAutoUnmount(afterEach)
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  vi.resetAllMocks()
+  browser.owner = 0
+  browser.nextPreviewWebviewOwner.mockImplementation(() => ++browser.owner)
+  browser.openPreviewWebview.mockResolvedValue(undefined)
+  browser.setPreviewViewport.mockResolvedValue(undefined)
+  browser.navigatePreview.mockResolvedValue(undefined)
+  browser.closePreviewWebview.mockResolvedValue(undefined)
   preview.records = {}
 })
 

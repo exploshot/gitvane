@@ -346,7 +346,10 @@ fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Option<Duration>) -> R
             .map_or(0, |duration| duration.as_secs())
             .try_into()
             .map_err(|_| failure())?,
-        tv_usec: timeout.map_or(0, |duration| duration.subsec_micros().max(1)) as libc::suseconds_t,
+        tv_usec: timeout
+            .map_or(0, |duration| duration.subsec_micros().max(1))
+            .try_into()
+            .map_err(|_| failure())?,
     };
     let result = unsafe {
         libc::setsockopt(

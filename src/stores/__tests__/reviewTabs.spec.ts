@@ -4,6 +4,7 @@ import { toRaw } from 'vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
+import GcCouplingWarnings from '@/components/molecules/GcCouplingWarnings.vue'
 import { sessionSnapshot } from '@/composables/useSessionPersistence'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProvidersStore } from '@/stores/providers'
@@ -20,7 +21,7 @@ import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
-const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn(), openRepository: vi.fn(), linkReviewTabRepository: vi.fn(), getDiffFile: vi.fn() }))
+const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn(), openRepository: vi.fn(), linkReviewTabRepository: vi.fn(), getDiffFile: vi.fn(), getRepositoryCoupling: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 const HEAD = 'a'.repeat(40)
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
@@ -48,8 +49,24 @@ beforeEach(() => {
   commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account, { ...account, connectionId: 'second' }], unavailable: [] } })
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: '/repo' } })
   commands.resolveMergeBase.mockImplementation((_path, baseOid) => Promise.resolve({ status: 'ok', data: baseOid }))
+  commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, relations: [], missing: [] } })
 })
 describe('independent provider review tabs', () => {
+  it('checks coupling for the complete PR file set', async () => {
+    const detail = review()
+    detail.request.changedFiles = 1
+    detail.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValue({ status: 'ok', data: detail })
+    const id = open()
+    await useReviewTabsStore().load(id)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(wrapper.getComponent(GcCouplingWarnings).props('paths')).toEqual(['first.ts'])
+    expect(commands.getRepositoryCoupling).toHaveBeenCalledWith('/repo', ['first.ts'])
+    wrapper.unmount()
+  })
   it('routes review workspace operations through store actions', async () => {
     const reviews = useReviewTabsStore()
     commands.openRepository.mockResolvedValue({ status: 'ok', data: null })

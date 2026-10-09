@@ -2,11 +2,13 @@
 import { computed, ref, watch } from 'vue'
 
 import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
+import GcCouplingWarnings from '@/components/molecules/GcCouplingWarnings.vue'
 import { useCommitIdentity } from '@/composables/useCommitIdentity'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { COMMIT_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
+import { COUPLING_STAGED_IGNORED } from '@/constants/repositoryCoupling'
 import { COMMIT_DRAFT_SUSPENSION_NONE, COMMIT_DRAFT_SUSPENSION_STEP } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -38,6 +40,8 @@ const summaryInput = ref<HTMLInputElement | null>(null)
 const message = computed(() => description.value.trim()
   ? `${summary.value.trim()}\n\n${description.value.trim()}` : summary.value.trim())
 const headSha = computed(() => repository.status?.headSha ?? null)
+const stagedPaths = computed(() => repository.status?.entries
+  .filter(entry => !COUPLING_STAGED_IGNORED.has(entry.indexStatus)).map(entry => entry.path) ?? [])
 const amendUnknownTarget = computed(() => amend.value && headSha.value === null)
 const amendBlocked = computed(() => amend.value && (amendStale.value || amendUnknownTarget.value))
 const commitBlocked = computed(() => !props.active || busy.value || identityLoading.value || amendBlocked.value
@@ -185,6 +189,8 @@ defineExpose({ focus })
 <template>
   <form class="commit-composer" :aria-label="copy.commit" @submit.prevent="commit" @keydown="onKeydown">
     <p>{{ copy.stagedFiles(stagedCount) }}</p>
+    <GcCouplingWarnings v-if="stagedPaths.length > 0" :repo-path="repository.repoPath"
+      :paths="stagedPaths" context="commit" />
     <p v-if="stagedCount === 0 && !amend">{{ copy.noStaged }}</p>
     <p v-if="error" role="alert" class="command-error">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>

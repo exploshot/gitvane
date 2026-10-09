@@ -1,0 +1,61 @@
+use clap::Subcommand;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+use crate::reply::{Failure, Output, result_mismatch};
+use crate::target::Target;
+
+const COMMAND: &str = "insights.coupling";
+const COUPLING_ABOUT: &str = "Show files that usually change with a repository path";
+const READY: &str = "Coupling based on recent commits";
+const UNAVAILABLE: &str = "Coupling unavailable";
+const PERCENT_SCALE: f64 = 100.0;
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum InsightsCommand {
+    #[command(about = COUPLING_ABOUT)]
+    Coupling {
+        #[arg(value_name = "PATH", value_parser = crate::parse_text)]
+        path: String,
+    },
+}
+
+pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Failure> {
+    match command {
+        InsightsCommand::Coupling { path } => {
+            let path = target.path_argument(&path)?;
+            let result = match target.read(ReadOperation::Coupling { paths: vec![path] }).await {
+                Ok(result) => result,
+                Err(_) => return unavailable(),
+            };
+            let ReadResult::Coupling(report) = &result else {
+                return Err(result_mismatch(COMMAND));
+            };
+            let text = match report {
+                shared_types::repository_insights::CouplingReport::Unavailable { .. } => {
+                    UNAVAILABLE.to_owned()
+                }
+                shared_types::repository_insights::CouplingReport::Ready { relations, .. } => {
+                    let mut lines = vec![READY.to_owned()];
+                    lines.extend(relations.iter().map(|relation| {
+                        format!(
+                            "{}: {:.0}% ({} shared / {} path commits)",
+                            relation.companion,
+                            relation.score * PERCENT_SCALE,
+                            relation.support,
+                            relation.path_commits,
+                        )
+                    }));
+                    lines.join("\n")
+                }
+            };
+            Output::new(COMMAND, report, format!("{text}\n"))
+        }
+    }
+}
+
+pub fn unavailable() -> Result<Output, Failure> {
+    let report = shared_types::repository_insights::CouplingReport::Unavailable {
+        reason: shared_types::repository_insights::CouplingUnavailableReason::Repository,
+    };
+    Output::new(COMMAND, &report, format!("{UNAVAILABLE}\n"))
+}

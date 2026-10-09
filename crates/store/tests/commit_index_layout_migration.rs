@@ -2,6 +2,8 @@ use redb::{Database, ReadableTableMetadata, TableDefinition, TableHandle};
 
 const V13: u32 = 13;
 const V14: u32 = 14;
+const V15: u32 = 15;
+const COUPLING_CACHE_ENTRY_LIMIT: usize = 32;
 const GUI_CACHE_FILE: &str = "cache-gui.redb";
 const AFFECTED_TABLES: [&str; 7] = [
     "commit_index_v2",
@@ -12,6 +14,51 @@ const AFFECTED_TABLES: [&str; 7] = [
     "commit_index_pin_layout_v1",
     "commit_index_pin_coverage_v1",
 ];
+
+#[test]
+fn v14_cache_migrates_to_rebuildable_coupling_table() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = Database::create(&path).expect("database");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .insert(store::SCHEMA_VERSION_KEY, V14)
+        .expect("version");
+    write.commit().expect("commit");
+    drop(db);
+
+    let db = store::open_or_create(&path).expect("migration");
+    assert_eq!(schema_version(&db), V15);
+    let snapshot = shared_types::repository_insights::CouplingSnapshot {
+        head: "head".to_owned(),
+        commits: vec![shared_types::repository_insights::CouplingCommit {
+            oid: "head".to_owned(),
+            files: vec!["a.txt".to_owned()],
+        }],
+    };
+    assert_eq!(snapshot.commits.len(), 1);
+    store::put_coupling_snapshot(&db, "repo", &snapshot).expect("write snapshot");
+    assert_eq!(store::get_coupling_snapshot(&db, "repo").expect("read snapshot"), Some(snapshot));
+    for index in 0..=COUPLING_CACHE_ENTRY_LIMIT {
+        let key = format!("repository-{index}");
+        store::put_coupling_snapshot(
+            &db,
+            &key,
+            &shared_types::repository_insights::CouplingSnapshot {
+                head: key.clone(),
+                commits: Vec::new(),
+            },
+        )
+        .expect("write bounded snapshot");
+    }
+    let read = db.begin_read().expect("read");
+    let table = read
+        .open_table(TableDefinition::<&[u8], &[u8]>::new("coupling_cache_v1"))
+        .expect("coupling table");
+    assert_eq!(table.len().expect("coupling entries"), COUPLING_CACHE_ENTRY_LIMIT as u64);
+}
 
 #[test]
 fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
@@ -83,8 +130,8 @@ fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
         .expect("version")
         .expect("version row")
         .value();
-    assert_eq!(store::SCHEMA_VERSION, V14);
-    assert_eq!(version, V14);
+    assert_eq!(store::SCHEMA_VERSION, V15);
+    assert_eq!(version, V15);
     let durable = read.open_table(store::APP_SETTINGS_TABLE).expect("durable");
     assert_eq!(durable.get("durable").expect("sentinel").expect("retained").value(), b"preserved");
     drop(durable);
@@ -155,7 +202,7 @@ fn v13_gui_cache_reopened_after_adoption_is_migrated() {
     drop(db);
 
     let db = store::open_gui_cache_store(root.path(), &sql).expect("reopen");
-    assert_eq!(schema_version(&db), V14);
+    assert_eq!(schema_version(&db), V15);
     assert_eq!(affected_tables(&db), 0);
 }
 

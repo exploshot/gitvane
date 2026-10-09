@@ -50,6 +50,9 @@ pub struct GraphCacheService {
 }
 
 impl GraphCacheService {
+    pub fn database(&self) -> &store::StoreHandle {
+        &self.database
+    }
     pub fn new(database: Arc<store::StoreHandle>) -> Result<Self, Error> {
         Self::with_diagnostics(database, |error| {
             writeln!(std::io::stderr().lock(), "{error}")

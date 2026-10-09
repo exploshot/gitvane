@@ -1,7 +1,7 @@
 use crate::common;
 
 use clap::{Parser, error::ErrorKind};
-use common::{assert_failure, gv};
+use common::{assert_failure, gv, json_in};
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, GlobalArgs};
 use std::ffi::OsString;
@@ -72,6 +72,41 @@ fn terminal_output_escapes_bidirectional_formatting_characters() {
 
 #[test]
 fn global_options_parse_before_or_after_the_subcommand() {
+    let parsed = Cli::try_parse_from(["gv", "insights", "coupling", "src/a.ts", "--json"])
+        .expect("coupling command");
+    assert!(parsed.global.json);
+    assert_eq!(
+        parsed.command,
+        Command::Insights {
+            command: gitvane_cli::commands::insights::InsightsCommand::Coupling {
+                path: "src/a.ts".to_owned(),
+            },
+        }
+    );
+    let fixture = common::repository();
+    let (status, reply) = json_in(&fixture.path, ["insights", "coupling", common::TRACKED]);
+    assert_eq!(status, 0);
+    assert_eq!(reply["result"]["status"], "ready");
+    assert_eq!(reply["result"]["windowCommits"], 1);
+    assert_eq!(reply["result"]["eligibleCommits"], 1);
+    assert_eq!(reply["result"]["relations"].as_array().expect("relations").len(), 0);
+    let (status, missing) = json_in(&fixture.path, ["insights", "coupling", "missing.txt"]);
+    assert_eq!(status, 0);
+    assert_eq!(missing["result"]["status"], "unavailable");
+    assert_eq!(missing["result"]["reason"], "path");
+    let unavailable_path = fixture.path.join("missing-repository");
+    let output = gv([
+        "insights",
+        "coupling",
+        common::TRACKED,
+        "--repo",
+        unavailable_path.to_str().expect("repository path"),
+        "--json",
+    ]);
+    assert!(output.status.success());
+    let unavailable: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(unavailable["result"]["status"], "unavailable");
+    assert_eq!(unavailable["result"]["reason"], "repository");
     let expected = Cli {
         global: GlobalArgs {
             interactive_credentials: false,

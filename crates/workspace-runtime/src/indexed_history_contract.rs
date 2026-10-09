@@ -35,6 +35,12 @@ fn valid_seed_ref(name: &str) -> bool {
 impl ReadOperation {
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
+            Self::Coupling { paths } => {
+                paths.len() <= crate::repository_insights::COUPLING_SELECTION_LIMIT
+                    && paths
+                        .iter()
+                        .all(|path| crate::repository_insights::valid_selection_path(path))
+            }
             Self::CommitIndexStatus { seed_filter, .. } => {
                 seed_filter.as_ref().is_none_or(|filter| {
                     filter.hidden_refs.len() <= FILTER_REFS
@@ -119,6 +125,34 @@ impl ReadResult {
             return Err(invalid(INVALID_RESPONSE));
         }
         let valid = match (self, request) {
+            (Self::Coupling(report), ReadOperation::Coupling { paths }) => match report {
+                shared_types::repository_insights::CouplingReport::Unavailable { .. } => true,
+                shared_types::repository_insights::CouplingReport::Ready {
+                    window_commits,
+                    eligible_commits,
+                    relations,
+                    missing,
+                } => {
+                    *window_commits <= git_engine::COUPLING_WINDOW as u32
+                        && eligible_commits <= window_commits
+                        && relations.iter().chain(missing).all(|relation| {
+                            crate::repository_insights::valid_selection_path(&relation.path)
+                                && crate::repository_insights::valid_selection_path(
+                                    &relation.companion,
+                                )
+                                && paths.contains(&relation.path)
+                                && relation.score.is_finite()
+                                && (crate::repository_insights::COUPLING_MIN_SCORE..=1.0)
+                                    .contains(&relation.score)
+                                && relation.support
+                                    >= crate::repository_insights::COUPLING_MIN_SUPPORT
+                                && relation.support <= relation.path_commits
+                        })
+                        && missing.iter().all(|relation| {
+                            relations.contains(relation) && !paths.contains(&relation.companion)
+                        })
+                }
+            },
             (Self::CommitIndexStatus(value), ReadOperation::CommitIndexStatus { .. }) => {
                 status(value)
             }

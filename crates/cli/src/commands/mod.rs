@@ -14,6 +14,7 @@ pub mod feedback;
 pub mod git;
 pub mod graph;
 pub mod history;
+pub mod insights;
 pub mod integrate;
 pub mod issue;
 pub mod job;
@@ -124,9 +125,15 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
+const INSIGHTS_ABOUT: &str = "Inspect repository insights";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = INSIGHTS_ABOUT)]
+    Insights {
+        #[command(subcommand)]
+        command: insights::InsightsCommand,
+    },
     #[command(about = ACCOUNT_ABOUT)]
     Account {
         #[command(subcommand)]
@@ -563,6 +570,7 @@ pub(crate) async fn run_with_placement(
         Err(error) if agent_run && error.class() == shared_errors::ErrorClass::Transport => {
             return Err(agent::host_unavailable());
         }
+        Err(_) if matches!(&command, Command::Insights { .. }) => return insights::unavailable(),
         Err(error) => return Err(error),
     };
     let output = dispatch(command, &target, global, placement, mcp, host_network_allowed).await;
@@ -579,6 +587,7 @@ async fn dispatch(
     host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     match command {
+        Command::Insights { command } => insights::run(command, target).await,
         Command::Dependency { command } => {
             dependency::run(command, target, host_network_allowed).await
         }

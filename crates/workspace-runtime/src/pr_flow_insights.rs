@@ -29,7 +29,7 @@ fn duration_sample(mut seconds: Vec<u64>) -> DurationSample {
         None
     } else {
         let middle = seconds.len() / 2;
-        if seconds.len() % 2 == 0 {
+        if seconds.len().is_multiple_of(2) {
             Some(((u128::from(seconds[middle - 1]) + u128::from(seconds[middle])) / 2) as u64)
         } else {
             Some(seconds[middle])
@@ -141,8 +141,7 @@ pub fn compute(
     }
     let sized: u64 = size_review_rounds.iter().map(|bucket| bucket.pull_requests).sum();
     let large = size_review_rounds[2].pull_requests;
-    let large_share_percent =
-        if sized > 0 { Some(((large * PERCENT) / sized) as u8) } else { None };
+    let large_share_percent = (large * PERCENT).checked_div(sized).map(|share| share as u8);
     Ok(RepositoryPrInsights {
         provider_repository_id: provider_repository_id.to_owned(),
         as_of,
@@ -253,10 +252,10 @@ pub async fn load(
         _ => return Ok(unavailable(PrInsightsUnavailableReason::IncompleteSync)),
     }
     let mut insights = compute(repository_id, &records)?;
-    if records.is_empty() {
-        if let Some(completed_at) = state.last_complete_at {
-            insights.as_of = completed_at;
-        }
+    if records.is_empty()
+        && let Some(completed_at) = state.last_complete_at
+    {
+        insights.as_of = completed_at;
     }
     store::put_pr_flow_insights_cache(
         cache,

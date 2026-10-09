@@ -155,7 +155,7 @@ fn v13_gui_cache_reopened_after_adoption_is_migrated() {
     drop(db);
 
     let db = store::open_gui_cache_store(root.path(), &sql).expect("reopen");
-    assert_eq!(schema_version(&db), V15);
+    assert_eq!(schema_version(&db), CURRENT_SCHEMA_VERSION);
     assert_eq!(affected_tables(&db), 0);
 }
 

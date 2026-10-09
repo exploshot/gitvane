@@ -138,8 +138,7 @@ pub fn analyze(
         if points.len() > CI_INSIGHT_TREND_LIMIT {
             points.drain(..points.len() - CI_INSIGHT_TREND_LIMIT);
         }
-        let flake_rate_percent =
-            if observed_heads == 0 { None } else { Some(flaky_heads * PERCENT / observed_heads) };
+        let flake_rate_percent = (flaky_heads * PERCENT).checked_div(observed_heads);
         checks.push(CiCheckTrend {
             name,
             observed_heads,

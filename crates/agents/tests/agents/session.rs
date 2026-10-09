@@ -20,8 +20,8 @@ use agents::microvm::backend::{
 };
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::protocol::{
-    GuestChannel, GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity, PROTOCOL_VERSION,
-    StdioChannel,
+    GuestChannel, GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MANIFEST_DIGEST_HEX_BYTES,
+    MountIdentity, PROTOCOL_VERSION, StdioChannel,
 };
 use agents::microvm::session::{
     GatewayEgressDecision, GatewayEgressOutcome, GatewayEgressRequest, GatewayEgressResponse,
@@ -34,11 +34,11 @@ use agents::microvm::session::{
 
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
-    AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestCommandSpec,
-    GuestMcpAdmission, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
-    RepositoryLeaseFence, RunContext, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
-    WorktreeAuthority, start_owned_contained_worker,
+    AccountLease, AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession,
+    GuestCommandSpec, GuestMcpAdmission, GuestTask, LaneLaunch, LeaseResult, LeaseService,
+    LeaseStatus, RepositoryLeaseFence, RunContext, RunnerExitEvidence, RunnerLiveness,
+    RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
 };
 use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
@@ -48,6 +48,7 @@ use shared_errors::{
     AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
     WorkerError, WorkerResult,
 };
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, WorktreeId,
 };
@@ -1576,11 +1577,8 @@ impl SessionBackend for FakeBackend {
             let moved = self.worktree_path.with_extension("held");
             fs::rename(&self.worktree_path, &moved).expect("move held worktree");
             fs::create_dir(&self.worktree_path).expect("replacement share");
-            let metadata = fs::metadata(&self.worktree_path).expect("replacement identity");
-            *self.mounted_root.lock().expect("mounted root") = Some(MountIdentity {
-                device: std::os::unix::fs::MetadataExt::dev(&metadata),
-                inode: std::os::unix::fs::MetadataExt::ino(&metadata),
-            });
+            *self.mounted_root.lock().expect("mounted root") =
+                Some(MountIdentity { sha256: "a".repeat(MANIFEST_DIGEST_HEX_BYTES) });
             fs::remove_dir(&self.worktree_path).expect("remove replacement");
             fs::rename(&moved, &self.worktree_path).expect("restore held worktree");
         }
@@ -2048,6 +2046,7 @@ impl GuestTransport for FakeTransport {
         _backend: &BackendHandle,
         description: &SessionDescription,
         nonce: &[u8; HOST_NONCE_BYTES],
+        _mount_identity: &MountIdentity,
     ) -> Result<GuestHandshake> {
         self.log.lock().expect("log").push("handshake");
         let mut accepted = GuestHandshake {
@@ -2055,7 +2054,7 @@ impl GuestTransport for FakeTransport {
             session_id: description.session_id.clone(),
             nonce: nonce.to_vec(),
             manifest_digest: MANIFEST_DIGEST.to_owned(),
-            mount_root: *self.mounted_root.lock().expect("mounted root"),
+            mount_root: self.mounted_root.lock().expect("mounted root").clone(),
         };
         if matches!(
             self.failure,
@@ -2716,6 +2715,7 @@ async fn hardlink_added_during_mount_refuses_before_guest_task() {
 #[tokio::test]
 async fn swapped_mount_root_is_refused_before_guest_task() {
     let fixture = Fixture::new(Some(Failure::MountSwapped));
+    let challenge = fixture.worktree.canonical_path.join(".gitvane-mount-nonce");
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
     assert!(matches!(
         result,
@@ -2729,13 +2729,16 @@ async fn swapped_mount_root_is_refused_before_guest_task() {
     assert!(log.contains(&"handshake"));
     assert!(log.contains(&"backend_stop"));
     assert!(!log.contains(&"issue"));
+    assert!(!challenge.exists());
 }
 
 #[tokio::test]
 async fn matching_mount_root_is_accepted() {
     let fixture = Fixture::new(Some(Failure::MountMatching));
+    let challenge = fixture.worktree.canonical_path.join(".gitvane-mount-nonce");
     let (session, _events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("matching mount");
+    assert!(!challenge.exists());
     assert!(fixture.log.lock().expect("log").contains(&"issue"));
     session.stop(STOP_GRACE).await.expect("stop");
 }
@@ -3273,8 +3276,11 @@ async fn blocking_launch_and_native_io_leave_executor_responsive() {
 }
 
 #[tokio::test]
-async fn subscription_runner_sends_resume_command_to_fake_guest() {
+async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     let fixture = Fixture::new(None);
+    let credential = b"selected-run-credential";
+    let selected_account =
+        AccountId::try_from("00000000-0000-0000-0000-000000000075".to_owned()).expect("account id");
     let mut guest_reply = guest_frame(GUEST_ACK);
     let mut output_frame = vec![1];
     output_frame.extend_from_slice(CLI_OUTPUT);
@@ -3294,7 +3300,7 @@ async fn subscription_runner_sends_resume_command_to_fake_guest() {
     .expect("task input");
     let session_id =
         CliSessionId::new("550e8400-e29b-41d4-a716-446655440000".to_owned()).expect("CLI session");
-    let command = GuestCommandSpec {
+    let guest_command = GuestCommandSpec {
         program: "/bin/codex",
         arguments: vec!["exec".to_owned(), "-".to_owned()],
         environment: vec![("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned())],
@@ -3303,15 +3309,21 @@ async fn subscription_runner_sends_resume_command_to_fake_guest() {
         resume_session: Some(session_id),
     };
     let expected = agents::microvm::task_protocol::encode_cli_request(
-        &command,
+        &guest_command,
         RUNTIME,
         agents::MAX_WORKER_OUTPUT_UPDATES,
     )
     .expect("resume request");
+    let mut command = guest_command;
+    command.environment[0].1 = fixture._root.path().join("host-profile").display().to_string();
     let context = RunContext {
         run_id: fixture.spec.description().run_id,
         attempt: RunAttempt::new(1),
-        account_lease: None,
+        account_lease: Some(AccountLease {
+            run_id: fixture.spec.description().run_id,
+            account_id: selected_account.clone(),
+            generation: 1,
+        }),
         worktree: fixture.worktree.clone(),
         required_isolation: IsolationClass::MicroVm,
         lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
@@ -3352,8 +3364,17 @@ async fn subscription_runner_sends_resume_command_to_fake_guest() {
         REVISION,
         fixture.services,
     )
-    .expect("runner");
+    .expect("runner")
+    .with_selected_cli_profile(Arc::new(move |account_id| {
+        assert_eq!(account_id, &selected_account);
+        SelectedCliProfile::new("codex".to_owned(), credential.to_vec())
+    }));
     let handle = runner.start(context).await.expect("run start");
+    let profiles = fixture.profile_frames.lock().expect("profile frames");
+    assert_eq!(profiles.len(), 1);
+    assert!(profiles[0].len() >= credential.len());
+    assert!(profiles[0].windows(credential.len()).any(|part| part == credential));
+    drop(profiles);
     let sent = requests.lock().expect("requests").clone();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0], expected);
@@ -4673,7 +4694,7 @@ async fn measured_cycle_rejects_public_session_residue() {
 
 #[tokio::test]
 #[ignore]
-async fn live_microvm_measurement() {
+async fn live_microvm_subscription_reaches_ready() {
     use measurement_harness::{
         ArtifactDigests, MeasurementClock, MeasurementResult, MeasurementSpec, MicroVmCycle,
         MonotonicClock, NativeHostProbe, NativeResourceProbe, SessionCycle, measure_microvm,
@@ -4704,6 +4725,8 @@ async fn live_microvm_measurement() {
     let kernel_digest = digest("NGG_MICROVM_BENCH_KERNEL_SHA256");
     let rootfs_digest = digest("NGG_MICROVM_BENCH_ROOTFS_SHA256");
     let manifest_digest = required("NGG_MICROVM_BENCH_MANIFEST_SHA256");
+    let credential =
+        fs::read(required("NGG_MICROVM_BENCH_PROFILE")).expect("live selected profile credential");
     let sidecar = if cfg!(target_os = "linux") {
         Some((
             PathBuf::from(required("NGG_MICROVM_BENCH_SIDECAR_DIR")),
@@ -4757,7 +4780,11 @@ async fn live_microvm_measurement() {
             artifacts,
             SessionCapacity::new(fixture.scratch_root, limits),
             REVISION,
-        )?;
+        )?
+        .with_selected_cli_profile(SelectedCliProfile::new(
+            "codex".to_owned(),
+            credential.clone(),
+        )?);
         let sql = Arc::new(store::open_app_sql_store(root.path())?);
         resource_roots.lock().expect("resource roots").push(root.path().to_path_buf());
         roots.lock().expect("fixture roots").push(root);

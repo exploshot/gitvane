@@ -1,4 +1,4 @@
-use agents::vendor_auth_probe;
+use agents::{read_selected_cli_credential, vendor_auth_probe};
 use shared_types::account_registry::AccountToolKind;
 use std::path::{Path, PathBuf};
 
@@ -27,6 +27,22 @@ fn codex_json_object_credential_is_signed_in() {
         .expect("credential");
     assert!(inspect(AccountToolKind::Codex, &root, &profile).expect("status"));
     assert!(!inspect(AccountToolKind::ClaudeCode, &root, &profile).expect("other tool status"));
+}
+
+#[test]
+fn selected_cli_credential_reads_only_its_regular_profile_file() {
+    let (_temporary, root, profile) = profile();
+    std::fs::write(profile.join(CODEX_CREDENTIAL_FILE), VALID_CREDENTIAL_BYTES)
+        .expect("codex credential");
+    assert_eq!(
+        read_selected_cli_credential(AccountToolKind::Codex, &root, &profile)
+            .expect("selected credential"),
+        VALID_CREDENTIAL_BYTES
+    );
+    assert!(read_selected_cli_credential(AccountToolKind::ClaudeCode, &root, &profile).is_err());
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(&profile, &alias).expect("profile alias");
+    assert!(read_selected_cli_credential(AccountToolKind::Codex, &root, &alias).is_err());
 }
 
 #[test]

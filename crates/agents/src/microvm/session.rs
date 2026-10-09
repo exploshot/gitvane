@@ -19,6 +19,7 @@ use shared_errors::microvm::ResidueKind;
 use shared_errors::{
     AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
 };
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmState, SessionDescription,
@@ -46,7 +47,7 @@ use super::backend::{
 use super::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use super::protocol::{
     FrameLimits, GuestChannel, GuestFrame, GuestFrameValidator, GuestHandshake, HOST_NONCE_BYTES,
-    StdioChannel,
+    MountIdentity, StdioChannel,
 };
 use super::share::{WorktreeShare, scan_held_tree};
 use super::task_protocol::{self, GuestTaskProtocol};
@@ -80,12 +81,20 @@ const EGRESS_REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_PENDING_EGRESS_REQUESTS: usize = 1;
 const CONTROL_EXIT: &[u8] = b"exit";
 const CONTROL_CAPABILITY: &[u8] = b"capability:";
-const CONTROL_HELLO: &[u8] = b"hello";
+const CONTROL_HELLO: &[u8] = b"hello:";
 const CONTROL_STDIN_CLOSED: &[u8] = b"stdin-closed";
 const CONTROL_PROFILE_INSTALL: &[u8] = b"oauth-install:";
 const CONTROL_PROFILE_INSTALLED: &[u8] = b"oauth-installed:";
 const CONTROL_PROFILE_REVOKE: &[u8] = b"oauth-revoke:";
 const CONTROL_PROFILE_REVOKED: &[u8] = b"oauth-revoked:";
+const CODEX_PROGRAM: &str = "/bin/codex";
+const CLAUDE_PROGRAM: &str = "/bin/claude";
+const CODEX_CLI: &str = "codex";
+const CLAUDE_CLI: &str = "claude";
+const CODEX_HOME_KEY: &str = "CODEX_HOME";
+const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
+const CODEX_GUEST_PROFILE: &str = "/run/gitvane/codex";
+const CLAUDE_GUEST_PROFILE: &str = "/run/gitvane/claude";
 const MAX_CLI_ID_BYTES: usize = 64;
 const PROFILE_SEQUENCE: u64 = OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP;
 const PROFILE_RESIDUE: &str = "oauth-profile";
@@ -991,6 +1000,7 @@ pub trait GuestTransport: Send + Sync {
         backend: &BackendHandle,
         description: &SessionDescription,
         nonce: &[u8; HOST_NONCE_BYTES],
+        mount_identity: &MountIdentity,
     ) -> Result<GuestHandshake>;
     fn send(&self, frame: GuestFrame) -> Result<()>;
     fn exchange(&self, frame: GuestFrame) -> Result<GuestFrame>;
@@ -1450,8 +1460,14 @@ impl MicroVmSession {
             Err(error) => return guard.abort(error).await,
         };
         let binding = backend.share_binding();
+        let hello_mount_identity = mount_identity.clone();
         let handshake = tokio::task::spawn_blocking(move || {
-            handshake_transport.handshake(&handshake_backend, &handshake_description, &nonce)
+            handshake_transport.handshake(
+                &handshake_backend,
+                &handshake_description,
+                &nonce,
+                &hello_mount_identity,
+            )
         })
         .await
         .map_err(|_| failed(MicroVmStage::Handshake, &spec.description.session_id))
@@ -1463,11 +1479,16 @@ impl MicroVmSession {
                 spec.description.guest_manifest_sha256(),
             )?;
             if binding == ShareBinding::GuestAttestation {
-                handshake.verify_mount_root(mount_identity)?;
+                handshake.verify_mount_root(&mount_identity)?;
             }
             Ok(())
         });
-        if let Err(error) = handshake {
+        let cleared = guard
+            .share
+            .as_mut()
+            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch))
+            .and_then(WorktreeShare::clear_mount_identity);
+        if let Err(error) = handshake.and(cleared) {
             return guard.abort(error).await;
         }
         let capability = match services.gateway.issue(
@@ -2813,6 +2834,20 @@ fn profile_control_payload(prefix: &[u8], cli: &str) -> Vec<u8> {
     payload
 }
 
+fn guest_subscription_command(command: &GuestCommandSpec, cli: &str) -> Result<GuestCommandSpec> {
+    let (key, path) = match cli {
+        CODEX_CLI => (CODEX_HOME_KEY, CODEX_GUEST_PROFILE),
+        CLAUDE_CLI => (CLAUDE_CONFIG_DIR_KEY, CLAUDE_GUEST_PROFILE),
+        _ => return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol)),
+    };
+    if command.environment.len() != 1 || command.environment[0].0 != key {
+        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol));
+    }
+    let mut guest = command.clone();
+    guest.environment[0].1 = path.to_owned();
+    Ok(guest)
+}
+
 fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
     Error::MicroVmRefused { stage, reason }
 }
@@ -3186,8 +3221,10 @@ pub struct MicroVmRunner {
     limits: ResourceLimits,
     egress_revision: u64,
     services: SessionServices,
-    selected_cli_profile: Option<SelectedCliProfile>,
+    selected_cli_profile: Option<Arc<SelectedCliProfileLoader>>,
 }
+
+pub type SelectedCliProfileLoader = dyn Fn(&AccountId) -> Result<SelectedCliProfile> + Send + Sync;
 
 impl MicroVmRunner {
     pub fn new(
@@ -3220,8 +3257,8 @@ impl MicroVmRunner {
         })
     }
 
-    pub fn with_selected_cli_profile(mut self, profile: SelectedCliProfile) -> Self {
-        self.selected_cli_profile = Some(profile);
+    pub fn with_selected_cli_profile(mut self, loader: Arc<SelectedCliProfileLoader>) -> Self {
+        self.selected_cli_profile = Some(loader);
         self
     }
 }
@@ -3347,7 +3384,32 @@ impl AgentRunner for MicroVmRunner {
                 SessionCapacity::new(scratch_root, limits),
                 revision,
             )?;
-            if let Some(profile) = selected_cli_profile {
+            let mut guest_command = None;
+            if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
+                let lease = context.account_lease.as_ref().ok_or_else(|| Error::AgentTooling {
+                    reason: AgentToolingRejection::ModelUnavailable,
+                })?;
+                let loader = selected_cli_profile.as_ref().ok_or_else(|| Error::AgentTooling {
+                    reason: AgentToolingRejection::ModelUnavailable,
+                })?;
+                let profile = loader(&lease.account_id)?;
+                let expected_program = match profile.cli.as_str() {
+                    CODEX_CLI => CODEX_PROGRAM,
+                    CLAUDE_CLI => CLAUDE_PROGRAM,
+                    _ => {
+                        return Err(refused(
+                            MicroVmStage::Preflight,
+                            MicroVmRefusal::InvalidGuestProtocol,
+                        ));
+                    }
+                };
+                if command.program != expected_program {
+                    return Err(refused(
+                        MicroVmStage::Preflight,
+                        MicroVmRefusal::InvalidGuestProtocol,
+                    ));
+                }
+                guest_command = Some(guest_subscription_command(command, &profile.cli)?);
                 spec = spec.with_selected_cli_profile(profile);
             }
             let attempt = context.attempt;
@@ -3382,7 +3444,7 @@ impl AgentRunner for MicroVmRunner {
             } else {
                 None
             };
-            if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
+            if let Some(command) = guest_command.as_ref() {
                 if let Err(error) = session.launch_cli(command).await {
                     session.stop(DEFAULT_STOP_GRACE).await?;
                     return Err(error);
@@ -3547,14 +3609,23 @@ impl GuestTransport for NativeGuestTransport {
         backend: &BackendHandle,
         description: &SessionDescription,
         nonce: &[u8; HOST_NONCE_BYTES],
+        mount_identity: &MountIdentity,
     ) -> Result<GuestHandshake> {
         let mut control = backend.connect_vsock(RELAY_PORT)?;
+        let mut greeting = Vec::with_capacity(
+            CONTROL_HELLO.len()
+                + description.guest_manifest_sha256().len()
+                + mount_identity.sha256.len(),
+        );
+        greeting.extend_from_slice(CONTROL_HELLO);
+        greeting.extend_from_slice(description.guest_manifest_sha256().as_bytes());
+        greeting.extend_from_slice(mount_identity.sha256.as_bytes());
         let hello = GuestFrame::new(
             GuestChannel::Control,
             description.session_id.clone(),
             *nonce,
             OUTPUT_SEQUENCE_STEP,
-            CONTROL_HELLO.to_vec(),
+            greeting,
             FrameLimits::default(),
         )?;
         control
@@ -3588,6 +3659,17 @@ impl GuestTransport for NativeGuestTransport {
             .map_err(|_| failed(MicroVmStage::Handshake, &description.session_id))? =
             Some((description.session_id.clone(), *nonce));
         let mut output = backend.connect_vsock(RELAY_PORT)?;
+        let registration = GuestFrame::new(
+            GuestChannel::Stdio(StdioChannel::Stdout),
+            description.session_id.clone(),
+            *nonce,
+            OUTPUT_SEQUENCE_STEP,
+            Vec::new(),
+            FrameLimits::default(),
+        )?;
+        output
+            .write_all(&registration.encode(FrameLimits::default())?)
+            .map_err(|_| failed(MicroVmStage::Handshake, &description.session_id))?;
         let output_tx = self.output_tx.clone();
         std::thread::Builder::new()
             .name(OUTPUT_READER_NAME.to_owned())

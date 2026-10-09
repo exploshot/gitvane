@@ -36,7 +36,7 @@ pub use process::{
     start_owned_process,
 };
 mod vendor_auth_probe;
-pub use vendor_auth_probe::vendor_auth_probe;
+pub use vendor_auth_probe::{read_selected_cli_credential, vendor_auth_probe};
 
 mod advisory;
 mod cli_driver;

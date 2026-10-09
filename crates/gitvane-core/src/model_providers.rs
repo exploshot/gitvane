@@ -7,17 +7,21 @@ use shared_types::account_registry::{
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::model_pool_history::ModelPoolObservability;
 use specta::Type;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::{AccountRegistryMutation, SqlStore};
 use workspace_runtime::agent_run_accounts::{model_accounts, model_accounts_for_tool};
 
-pub const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
+const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
 const MODEL_PROVIDER_SNAPSHOT_DEADLINE: Duration = Duration::from_secs(4);
 const MODEL_PROVIDER_SNAPSHOT_TASK_FAILED: &str = "model provider snapshot task failed";
 const MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS: usize = 8;
+
+pub fn model_provider_profile_root(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join(MODEL_PROVIDER_PROFILE_DIRECTORY)
+}
 
 #[derive(Clone, Copy, Serialize, Type)]
 #[serde(rename_all = "camelCase")]

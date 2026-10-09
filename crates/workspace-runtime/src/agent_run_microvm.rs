@@ -284,7 +284,7 @@ impl MicroVmBundle {
         self,
         store: Arc<SqlStore>,
         gateway: Arc<dyn SessionGateway>,
-    ) -> Result<Arc<MicroVmRunner>> {
+    ) -> Result<MicroVmRunner> {
         let services = SessionServices::new(
             Arc::new(NativeSessionBackend),
             Arc::new(SqlSessionRecords::new(store)),
@@ -295,7 +295,7 @@ impl MicroVmBundle {
         .with_transport_factory(Arc::new(|| -> Arc<dyn GuestTransport> {
             Arc::new(NativeGuestTransport::new())
         }));
-        Ok(Arc::new(MicroVmRunner::new(
+        MicroVmRunner::new(
             self.architecture,
             self.manifest_digest,
             self.artifacts,
@@ -303,7 +303,7 @@ impl MicroVmBundle {
             self.limits,
             EGRESS_REVISION,
             services,
-        )?))
+        )
     }
 }
 

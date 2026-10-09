@@ -100,6 +100,11 @@ impl TransferCopy {
         self.destination.path.join(PUBLISHED_DIRECTORY)
     }
 }
+const MOUNT_NONCE_FILE: &str = ".gitvane-mount-nonce";
+const MOUNT_NONCE_MODE: u32 = 0o600;
+const MOUNT_NONCE_BYTES: usize = 32;
+const STALE_NONCE_BYTE: u8 = 7;
+const OUTSIDE_CHALLENGE_FILE: &str = "outside-challenge";
 
 struct Fixture {
     _root: TempDir,
@@ -196,6 +201,75 @@ fn real_agent_worktree_has_one_share_and_preserves_file_properties() {
     assert_eq!(read.mode & EXECUTABLE_MODE, EXECUTABLE_MODE);
     assert_eq!(read.modified, metadata.modified().expect("host mtime"));
     assert_eq!(read.modified, timestamp);
+}
+
+#[test]
+fn mount_challenge_is_fresh_private_and_removed_after_verification_or_failure() {
+    let fixture = Fixture::new();
+    let challenge = fixture.identity.canonical_path.join(MOUNT_NONCE_FILE);
+    let mut first = fixture.share();
+    let first_bytes = fs::read(&challenge).expect("first challenge");
+    assert_eq!(first_bytes.len(), MOUNT_NONCE_BYTES);
+    assert_eq!(
+        fs::metadata(&challenge).expect("challenge mode").permissions().mode() & 0o777,
+        MOUNT_NONCE_MODE
+    );
+    let first_identity = first.mount_identity().expect("first mount identity");
+    first.clear_mount_identity().expect("clear after verification");
+    assert!(!challenge.exists());
+    drop(first);
+    let second = fixture.share();
+    let second_bytes = fs::read(&challenge).expect("second challenge");
+    assert_eq!(second_bytes.len(), MOUNT_NONCE_BYTES);
+    assert_ne!(first_bytes, second_bytes);
+    assert_ne!(first_identity, second.mount_identity().expect("second mount identity"));
+    drop(second);
+    assert!(!challenge.exists());
+}
+
+#[test]
+fn stale_mount_challenge_is_replaced_before_boot() {
+    let fixture = Fixture::new();
+    let challenge = fixture.identity.canonical_path.join(MOUNT_NONCE_FILE);
+    let stale = [STALE_NONCE_BYTE; MOUNT_NONCE_BYTES];
+    fs::write(&challenge, stale).expect("stale challenge");
+    fs::set_permissions(&challenge, fs::Permissions::from_mode(MOUNT_NONCE_MODE))
+        .expect("stale challenge mode");
+    let share = fixture.share();
+    let fresh = fs::read(&challenge).expect("fresh challenge");
+    assert_eq!(fresh.len(), MOUNT_NONCE_BYTES);
+    assert_ne!(fresh, stale);
+    share.mount_identity().expect("fresh mount identity");
+    drop(share);
+    assert!(!challenge.exists());
+}
+
+#[test]
+fn symlinked_mount_challenge_is_refused_before_boot() {
+    let fixture = Fixture::new();
+    let challenge = fixture.identity.canonical_path.join(MOUNT_NONCE_FILE);
+    let outside = fixture.checkout.join(OUTSIDE_CHALLENGE_FILE);
+    let stale = [STALE_NONCE_BYTE; MOUNT_NONCE_BYTES];
+    fs::write(&outside, stale).expect("outside challenge");
+    symlink(&outside, &challenge).expect("symlinked challenge");
+    assert_unsafe(
+        WorktreeShare::prepare(&fixture.identity, &fixture.checkout, fence()),
+        MicroVmStage::Preflight,
+    );
+    assert!(fs::symlink_metadata(&challenge).expect("symlink retained").file_type().is_symlink());
+    assert_eq!(fs::read(&outside).expect("outside retained"), stale);
+}
+
+#[test]
+fn directory_mount_challenge_is_refused_before_boot() {
+    let fixture = Fixture::new();
+    let challenge = fixture.identity.canonical_path.join(MOUNT_NONCE_FILE);
+    fs::create_dir(&challenge).expect("directory challenge");
+    assert_unsafe(
+        WorktreeShare::prepare(&fixture.identity, &fixture.checkout, fence()),
+        MicroVmStage::Mount,
+    );
+    assert!(challenge.is_dir());
 }
 
 #[test]

@@ -31,6 +31,7 @@ const SECOND_REPOSITORY_FULL_PATH: &str = "exploshot/second";
 const SECOND_ACCOUNT_REPOSITORY_REMOTE_ID: &str = "repo-3";
 const SECOND_ACCOUNT_REPOSITORY_FULL_PATH: &str = "octo/elsewhere";
 const RECREATED_REPOSITORY_REMOTE_ID: &str = "repo-9";
+const REASSIGNED_REPOSITORY_REMOTE_ID: &str = "43";
 const STEP: i64 = 10;
 const LIST_LIMIT: u32 = PR_INBOX_LIST_LIMIT;
 const NARROW_LIMIT: u32 = 2;
@@ -156,6 +157,56 @@ fn sync_state_rows(connection: &mut SqliteConnection) -> i64 {
     use store::sql_schema::pull_request_sync_state::dsl as sync;
 
     sync::pull_request_sync_state.count().get_result(connection).expect("sync state count")
+}
+
+#[test]
+fn superseded_project_leaves_inbox_without_deleting_pull_request_history() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account_id = first_account_id();
+    let item = open_item("pr-42", 42, NEWER_UPDATED_AT);
+    sweep(
+        &mut connection,
+        &account_id,
+        PullRequestInboxBucket::Authored,
+        &[item],
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP,
+    );
+    let before = list(
+        &mut connection,
+        std::slice::from_ref(&account_id),
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert!(!before.rows.is_empty(), "the old project must appear before supersession");
+    let cached = store::find_provider_repository_by_remote_id(
+        &mut connection,
+        &account_id,
+        FIRST_REPOSITORY_REMOTE_ID,
+    )
+    .expect("old project lookup")
+    .expect("old project row");
+
+    store::supersede_provider_repository_path(
+        &mut connection,
+        &cached,
+        REASSIGNED_REPOSITORY_REMOTE_ID,
+        FIRST_REPOSITORY_FULL_PATH,
+    )
+    .expect("replacement project registered");
+    let after = list(
+        &mut connection,
+        std::slice::from_ref(&account_id),
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert!(after.rows.is_empty(), "retained PRs must not claim the replacement path");
+    let history = store::list_pull_requests(&mut connection, &cached.id)
+        .expect("retained old project history");
+    assert!(!history.is_empty(), "the old project history must remain readable");
 }
 
 #[tokio::test]

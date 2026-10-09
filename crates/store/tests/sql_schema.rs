@@ -548,9 +548,10 @@ fn every_declared_column_survives_the_applied_migrations() {
             provider_repository::remote_repository_id,
             provider_repository::display_name,
             provider_repository::full_path,
+            provider_repository::superseded,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String)>(&mut connection)
+        .load::<(String, String, String, String, String, bool)>(&mut connection)
         .expect("provider repository projection");
     assert!(provider_repositories.is_empty());
     covered += 1;

@@ -924,6 +924,42 @@ async fn persisted_link_remote_id(
         .map(|record| record.remote_repository_id))
 }
 
+async fn superseded_local_link(
+    store: &store::SqlStore,
+    canonical_git_dir: Option<&str>,
+    cached_matches: &[(store::ProviderRepositoryRecord, LinkedProviderRepository)],
+) -> Result<Option<ForwardRepositoryLinkResolution>, Error> {
+    let Some(canonical_git_dir) = canonical_git_dir else {
+        return Ok(None);
+    };
+    let local_directory = store::LocalDirectoryPath::parse(canonical_git_dir)?;
+    let Some(local) = store.find_repository_by_canonical_git_dir(local_directory).await? else {
+        return Ok(None);
+    };
+    let Some(link) = store.find_repository_provider_link_by_local_repository(local.id).await?
+    else {
+        return Ok(None);
+    };
+    let Some(history) = store.find_provider_repository_history(link.provider_repository_id).await?
+    else {
+        return Ok(Some(ForwardRepositoryLinkResolution::Unavailable));
+    };
+    if !history.superseded {
+        return Ok(None);
+    }
+    let replacement_remote_id = cached_matches
+        .iter()
+        .find(|(record, _)| {
+            record.provider_account_id == history.repository.provider_account_id
+                && record.full_path.eq_ignore_ascii_case(&history.repository.full_path)
+        })
+        .map(|(record, _)| record.remote_repository_id.clone());
+    Ok(Some(ForwardRepositoryLinkResolution::Superseded {
+        full_path: history.repository.full_path,
+        replacement_remote_id,
+    }))
+}
+
 pub async fn resolve_forward_link(
     store: &store::SqlStore,
     discovery: RepositoryLinkDiscovery,
@@ -1051,6 +1087,16 @@ async fn resolve_forward_link_with_target(
             };
             cached_matches.push((record, linked));
         }
+    }
+
+    if let Some(resolution) =
+        superseded_local_link(store, canonical_git_dir.as_deref(), &cached_matches).await?
+    {
+        return Ok(ForwardRepositoryLinkOutcome {
+            resolution,
+            unrecognized_remotes: failures,
+            unconnected_hosts,
+        });
     }
 
     if candidates.is_empty() {

@@ -575,7 +575,22 @@ fn unavailable_link() -> Result<Output, Failure> {
         unrecognized_remotes: Vec::new(),
         unconnected_hosts: Vec::new(),
     };
-    Output::new("pr.link.resolve", &result, crate::views::pr_link(&result))
+    forward_link_output(&result)
+}
+
+pub fn forward_link_output(
+    result: &shared_types::ForwardRepositoryLinkOutcome,
+) -> Result<Output, Failure> {
+    let output = Output::new("pr.link.resolve", result, crate::views::pr_link(result))?;
+    if matches!(
+        &result.resolution,
+        shared_types::ForwardRepositoryLinkResolution::Unavailable
+            | shared_types::ForwardRepositoryLinkResolution::Superseded { .. }
+    ) {
+        Ok(output.with_exit_class(ErrorClass::Unavailable))
+    } else {
+        Ok(output)
+    }
 }
 
 fn unavailable_target_failure(error: &Failure) -> bool {
@@ -772,7 +787,7 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         let result =
             gitvane_core::repository_provider_links::resolve_remote_forward_link(&sql, &remotes)
                 .await?;
-        return Output::new("pr.link.resolve", &result, crate::views::pr_link(&result));
+        return forward_link_output(&result);
     }
     let local = target.local()?;
     let sql = sql_store()?;
@@ -992,7 +1007,7 @@ async fn run_link(
     match command {
         LinkCommand::Resolve => {
             let result = resolve_local_forward_link(local, sql).await?;
-            Output::new("pr.link.resolve", &result, crate::views::pr_link(&result))
+            forward_link_output(&result)
         }
         LinkCommand::Local { remote_url: Some(remote_url), local_repository_id: None } => {
             run_reverse_link(sql, &remote_url).await

@@ -35,6 +35,9 @@ const HOST_FAILURE_CODE: &str = "runtime_host_unavailable";
 const COLLIDING_PATH: &str = "git-raw-path:747261636b65642e747874";
 const OWNERS_GITHUB_REMOTE: &str = "https://github.com/team/project.git";
 const OWNERS_REMOTE_NAME: &str = "origin";
+const RENAME_REQUEST_ID: i32 = 1684;
+const RENAME_ISSUE_NUMBER: u64 = 7;
+const INVALID_PARAMS_CODE: i64 = -32602;
 
 #[test]
 fn mcp_advertises_and_runs_repository_owner_coverage() {
@@ -62,7 +65,6 @@ fn mcp_repository_owner_coverage_reports_unknown_without_a_remote() {
         "ownership syntax unknown"
     );
 }
-
 #[test]
 fn mcp_advertises_revert_abort_on_conflict() {
     let fixture = common::repository();
@@ -1995,6 +1997,34 @@ fn mcp_provider_reads_refuse_token_env_and_expose_only_saved_credentials() {
         assert_eq!(refused["error"]["code"], -32602, "{refused}");
         assert!(refused["error"]["message"].as_str().unwrap().contains("saved credential"));
     }
+}
+
+#[test]
+fn mcp_provider_reads_do_not_accept_a_project_id_outside_the_admitted_repository() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut server = Server::start_remote(temp.path(), "admitted-repository");
+    let listed =
+        server.send(&json!({"jsonrpc": "2.0", "id": RENAME_REQUEST_ID, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    let mut checked = 0;
+    for (name, mut arguments) in [
+        ("account.provider.map", json!({"connection_id": "account", "full_path": "team/repo"})),
+        ("issue.provider.list", json!({"connection_id": "account", "repository": "team/repo"})),
+        (
+            "issue.provider.show",
+            json!({"connection_id": "account", "repository": "team/repo", "number": RENAME_ISSUE_NUMBER}),
+        ),
+    ] {
+        let matches = tools.iter().filter(|tool| tool["name"] == name).collect::<Vec<_>>();
+        assert_eq!(matches.len(), 1, "{name}");
+        assert!(matches[0]["inputSchema"]["properties"]["remote_id"].is_null(), "{name}");
+        arguments["remote_id"] = json!("42");
+        let refused = call_tool(&mut server, RENAME_REQUEST_ID, name, arguments);
+        assert_eq!(refused["error"]["code"], INVALID_PARAMS_CODE, "{refused}");
+        checked += 1;
+    }
+    assert!(checked > 0);
 }
 
 #[test]

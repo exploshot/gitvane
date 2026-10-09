@@ -21,6 +21,9 @@ use shared_types::{
     BranchRef, RefKind, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
 };
 
+#[path = "gitlab_token_scope_map.rs"]
+mod gitlab_token_scope_map;
+
 static TRACKER_CREDENTIALS: Once = Once::new();
 const LOCKED_CONNECTION_ID: &str = "locked-tracker";
 const LOCKED_BASE_URL: &str = "https://locked.example/";

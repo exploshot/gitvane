@@ -80,6 +80,9 @@ pub async fn resolve_linked_account(
         ForwardRepositoryLinkResolution::Unavailable => {
             return Err(invalid(REPOSITORY_UNAVAILABLE));
         }
+        ForwardRepositoryLinkResolution::Superseded { full_path, .. } => {
+            return Err(Error::ProviderRepositoryIdentityChanged { full_path });
+        }
         ForwardRepositoryLinkResolution::NoRemote
         | ForwardRepositoryLinkResolution::UnrecognizedRemotes
         | ForwardRepositoryLinkResolution::UnconnectedHost => {

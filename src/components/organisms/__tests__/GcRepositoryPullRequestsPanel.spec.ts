@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPullRequestsPanel.vue'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
+import { PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { PR_AUTO_SYNC } from '@/constants/pullRequestAutoSync'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type {
   ForwardRepositoryLinkOutcome, IpcError, LinkedProviderRepository, MappedProviderRepository,
@@ -43,6 +45,15 @@ const linked: LinkedProviderRepository = {
 const account: ProviderAccountView = {
   connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: 'account-1',
   login: 'octocat', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'provider_account:1',
+}
+
+const gitlabAccount: ProviderAccountView = {
+  ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
+  apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com',
+  providerAccountId: 'provider_account:2',
+}
+const gitlabLinked: LinkedProviderRepository = {
+  providerAccountId: gitlabAccount.providerAccountId, host: 'gitlab.com', fullPath: 'group/project',
 }
 
 const providerRepository: ProviderRepository = {
@@ -162,6 +173,64 @@ describe('GcRepositoryPullRequestsPanel', () => {
     await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('error'))
     expect(wrapper.text()).toContain(COPY.errorHeading)
     expect(wrapper.text()).toContain(message)
+  })
+
+  it('shows unavailable without a failed job or toast when a linked GitLab project was deleted', async () => {
+    bindings.listProviderAccounts.mockResolvedValue(ok(accountListing([gitlabAccount])))
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({
+      kind: 'unverified', repository: gitlabLinked, linkedRemoteId: '42',
+    })))
+    bindings.mapLinkedProviderRepository.mockResolvedValue({ status: 'error', error: {
+      code: 'provider_not_found', message: '404 Project Not Found',
+    } })
+
+    const { wrapper, pinia } = mountPanel('/repos/deleted-gitlab')
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('notLinked'))
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.providerAccountId, gitlabLinked.fullPath, '42')
+    expect(wrapper.text()).toContain(COPY.notLinkedReason.unavailable)
+    expect(wrapper.text()).not.toContain(COPY.errorHeading)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
+    expect(useToastStore(pinia).items).toHaveLength(0)
+  })
+
+  it('shows unavailable without a failed job or toast when a linked GitLab path is reassigned', async () => {
+    bindings.listProviderAccounts.mockResolvedValue(ok(accountListing([gitlabAccount])))
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({
+      kind: 'unverified', repository: gitlabLinked, linkedRemoteId: '42',
+    })))
+    bindings.mapLinkedProviderRepository.mockResolvedValue({ status: 'error', error: {
+      code: PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE, message: 'project path reassigned',
+    } })
+
+    const { wrapper, pinia } = mountPanel('/repos/reassigned-gitlab')
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('notLinked'))
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.providerAccountId, gitlabLinked.fullPath, '42')
+    expect(wrapper.text()).toContain(COPY.notLinkedReason.unavailable)
+    expect(wrapper.text()).not.toContain(COPY.errorHeading)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
+    expect(useToastStore(pinia).items).toHaveLength(0)
+  })
+
+  it('shows unavailable when linked mapping rejects with a typed identity change', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.mapLinkedProviderRepository.mockRejectedValue({
+      code: PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE, message: 'project path reassigned',
+    })
+    const { wrapper, pinia } = mountPanel('/repos/reassigned')
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('notLinked'))
+    expect(wrapper.text()).toContain(COPY.notLinkedReason.unavailable)
+    expect(useToastStore(pinia).items).toHaveLength(0)
+  })
+
+  it('shows unavailable when repository link resolution reports a missing checkout', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: {
+      code: 'repository_not_found', message: 'Checkout no longer exists',
+    } })
+    const { wrapper, pinia } = mountPanel('/repos/missing')
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('notLinked'))
+    expect(wrapper.text()).toContain(COPY.notLinkedReason.unavailable)
+    expect(bindings.mapLinkedProviderRepository).not.toHaveBeenCalled()
+    expect(useToastStore(pinia).items).toHaveLength(0)
   })
 
   it('renders an error state when repository link resolution rejects', async () => {

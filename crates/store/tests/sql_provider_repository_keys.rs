@@ -1,10 +1,16 @@
 use diesel::prelude::*;
+use shared_types::{PrQuery, PrQueryState};
 use store::{PROVIDER_REPOSITORY_LIST_LIMIT, ProviderRepositoryRecord, RecordId};
 
-use crate::sql_support::{open_in, provider_account, provider_repository, scratch, seeded_id};
+use crate::sql_support::{
+    open_in, provider_account, provider_repository, scratch, seed_chain, seeded_id, seeded_oid,
+};
 
 const OTHER_REPOSITORY_SEED: &str = "e7";
 const OTHER_REMOTE_REPOSITORY_ID: &str = "99002";
+const DELETED_REMOTE_REPOSITORY_ID: &str = "42";
+const REASSIGNED_REMOTE_REPOSITORY_ID: &str = "43";
+const HISTORY_HEAD_SEED: &str = "aa";
 const OTHER_FULL_PATH: &str = "exploshot/other-repo";
 const SINGLE_ROW: usize = 1;
 const STORED_ROWS: usize = 2;
@@ -92,6 +98,207 @@ fn upsert_refuses_a_full_path_owned_by_another_record() {
     store::upsert_provider_repository(&mut connection, &distinct)
         .expect("a distinct full path is accepted");
     assert_eq!(stored_full_paths(&mut connection, &account_id).len(), STORED_ROWS);
+}
+
+#[test]
+fn superseding_a_repository_path_rolls_back_when_the_replacement_is_invalid() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account_id = seeded_account(&mut connection);
+    let cached = provider_repository();
+    store::upsert_provider_repository(&mut connection, &cached)
+        .expect("cached provider repository written");
+    let existing = store::find_provider_repository_by_full_path(
+        &mut connection,
+        &account_id,
+        &cached.full_path,
+    )
+    .expect("path lookup")
+    .expect("cached path owner");
+    assert_eq!(existing.id, cached.id);
+
+    let refused =
+        store::supersede_provider_repository_path(&mut connection, &cached, "", &cached.full_path);
+    assert!(refused.is_err(), "invalid replacement must be refused: {refused:?}");
+    let after = store::find_provider_repository_by_full_path(
+        &mut connection,
+        &account_id,
+        &cached.full_path,
+    )
+    .expect("path lookup after refusal")
+    .expect("original owner retained");
+    assert_eq!(after, cached);
+    assert_eq!(stored_full_paths(&mut connection, &account_id).len(), SINGLE_ROW);
+}
+
+#[test]
+fn superseding_a_repository_path_refuses_a_changed_cached_row() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account_id = seeded_account(&mut connection);
+    let cached = provider_repository();
+    store::upsert_provider_repository(&mut connection, &cached)
+        .expect("cached provider repository written");
+    let stale =
+        ProviderRepositoryRecord { display_name: OTHER_FULL_PATH.to_owned(), ..cached.clone() };
+    let recorded = store::find_provider_repository_by_full_path(
+        &mut connection,
+        &account_id,
+        &cached.full_path,
+    )
+    .expect("path lookup")
+    .expect("cached path owner");
+    assert_eq!(recorded, cached);
+
+    let refused = store::supersede_provider_repository_path(
+        &mut connection,
+        &stale,
+        OTHER_REMOTE_REPOSITORY_ID,
+        &cached.full_path,
+    );
+    assert!(matches!(refused, Err(shared_errors::Error::ProviderRepositoryIdentityChanged { .. })));
+    let after = store::find_provider_repository_by_full_path(
+        &mut connection,
+        &account_id,
+        &cached.full_path,
+    )
+    .expect("path lookup after refusal")
+    .expect("original owner retained");
+    assert_eq!(after, cached);
+    assert_eq!(stored_full_paths(&mut connection, &account_id).len(), SINGLE_ROW);
+}
+
+#[test]
+fn superseded_project_keeps_history_but_leaves_pr_sync_and_active_lookups() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(HISTORY_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let mut cached = provider_repository();
+    cached.remote_repository_id = DELETED_REMOTE_REPOSITORY_ID.to_owned();
+    store::upsert_provider_repository(&mut connection, &cached)
+        .expect("project 42 keeps the existing pull request history");
+    let before = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("existing sync targets");
+    assert!(!before.targets.is_empty(), "the fixture must start with a sync target");
+    assert_eq!(before.targets.len(), SINGLE_ROW);
+    assert_eq!(before.targets[0].provider_repository_id, cached.id);
+    assert_eq!(before.targets[0].remote_repository_id, DELETED_REMOTE_REPOSITORY_ID);
+    let history_before = store::list_pull_requests(&mut connection, &cached.id)
+        .expect("existing pull request history");
+    assert!(!history_before.is_empty(), "the fixture must include retained history");
+    let open_filter = PrQuery::State(PrQueryState::Open);
+    let view_before = store::list_pull_requests_matching_filter(&mut connection, &open_filter)
+        .expect("existing pull request view");
+    assert!(!view_before.pull_requests.is_empty(), "the fixture must appear in the active view");
+
+    let replacement = store::supersede_provider_repository_path(
+        &mut connection,
+        &cached,
+        REASSIGNED_REMOTE_REPOSITORY_ID,
+        &cached.full_path,
+    )
+    .expect("replacement project registered");
+    let after = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("sync targets after supersession");
+    assert!(!after.targets.is_empty(), "the replacement must remain syncable");
+    assert_eq!(after.targets.len(), SINGLE_ROW);
+    assert_eq!(after.targets[0].provider_repository_id, replacement.id);
+    assert_eq!(after.targets[0].remote_repository_id, REASSIGNED_REMOTE_REPOSITORY_ID);
+    assert_eq!(after.targets[0].full_path, cached.full_path);
+
+    let listing = store::list_provider_repositories(&mut connection, &cached.provider_account_id)
+        .expect("active repository listing");
+    assert!(!listing.repositories.is_empty(), "the replacement must remain listed");
+    assert_eq!(listing.repositories.len(), SINGLE_ROW);
+    assert_eq!(listing.repositories[0].id, replacement.id);
+    assert!(
+        store::find_provider_repository(&mut connection, &cached.id)
+            .expect("active lookup")
+            .is_none()
+    );
+    let owner = store::find_provider_repository_by_full_path(
+        &mut connection,
+        &cached.provider_account_id,
+        &cached.full_path,
+    )
+    .expect("current path owner")
+    .expect("replacement path owner");
+    assert_eq!(owner.id, replacement.id);
+
+    use store::sql_schema::provider_repository::dsl;
+    let retained: (String, bool) = dsl::provider_repository
+        .find(&cached.id)
+        .select((dsl::full_path, dsl::superseded))
+        .first(&mut connection)
+        .expect("retained repository row");
+    assert_eq!(retained, (cached.full_path.clone(), true));
+    let stale_update =
+        ProviderRepositoryRecord { full_path: OTHER_FULL_PATH.to_owned(), ..cached.clone() };
+    assert!(matches!(
+        store::upsert_provider_repository(&mut connection, &stale_update),
+        Err(shared_errors::Error::ProviderRepositoryIdentityChanged { .. })
+    ));
+    let retained_after: (String, bool) = dsl::provider_repository
+        .find(&cached.id)
+        .select((dsl::full_path, dsl::superseded))
+        .first(&mut connection)
+        .expect("retained row after stale update");
+    assert_eq!(retained_after, retained);
+    let history_after = store::list_pull_requests(&mut connection, &cached.id)
+        .expect("retained pull request history");
+    assert!(!history_after.is_empty(), "supersession must retain the prior pull request");
+    assert_eq!(history_after, history_before);
+    let view_after = store::list_pull_requests_matching_filter(&mut connection, &open_filter)
+        .expect("active pull request view after supersession");
+    assert!(
+        view_after.pull_requests.is_empty(),
+        "retained history must not claim the replacement path"
+    );
+}
+
+#[test]
+fn active_and_history_accessors_distinguish_a_superseded_repository() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account_id = seeded_account(&mut connection);
+    let mut cached = provider_repository();
+    cached.remote_repository_id = DELETED_REMOTE_REPOSITORY_ID.to_owned();
+    store::upsert_provider_repository(&mut connection, &cached).expect("cached repository");
+    let active_before = store::find_provider_repository(&mut connection, &cached.id)
+        .expect("active lookup before supersession");
+    assert_eq!(active_before, Some(cached.clone()));
+    let history_before = store::find_provider_repository_history(&mut connection, &cached.id)
+        .expect("history lookup before supersession")
+        .expect("history row before supersession");
+    assert_eq!(history_before.repository, cached);
+    assert!(!history_before.superseded);
+
+    let replacement = store::supersede_provider_repository_path(
+        &mut connection,
+        &cached,
+        REASSIGNED_REMOTE_REPOSITORY_ID,
+        &cached.full_path,
+    )
+    .expect("replacement cached");
+    let active_after = store::find_provider_repository(&mut connection, &cached.id)
+        .expect("active lookup after supersession");
+    assert!(active_after.is_none());
+    let active_remote = store::find_provider_repository_by_remote_id(
+        &mut connection,
+        &account_id,
+        DELETED_REMOTE_REPOSITORY_ID,
+    )
+    .expect("active remote lookup after supersession");
+    assert!(active_remote.is_none());
+    let history_after = store::find_provider_repository_history(&mut connection, &cached.id)
+        .expect("history lookup after supersession")
+        .expect("retained history row");
+    assert_eq!(history_after.repository, cached);
+    assert!(history_after.superseded);
+    let active_replacement = store::find_provider_repository(&mut connection, &replacement.id)
+        .expect("replacement active lookup");
+    assert_eq!(active_replacement, Some(replacement));
 }
 
 #[test]

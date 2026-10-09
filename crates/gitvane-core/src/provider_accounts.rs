@@ -18,7 +18,7 @@ use providers::transport::{
     ApiClient, HttpTransport, ReqwestTransport, TransportConfig, diagnostics::CredentialSource,
     origin::InstanceOrigin,
 };
-use shared_errors::{Error, Result};
+use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::provider::{
     ProviderAccount, ProviderCompatibility, ProviderConnectRequest, ProviderIssue,
     ProviderIssuePage, ProviderIssueState, ProviderProfile, ProviderRepository, ProviderTokenKind,
@@ -31,7 +31,7 @@ use crate::provider_adapter::{
     restore_adapter_with_transport, scope_identity,
 };
 use crate::provider_commands::{
-    ProviderFuture, ProviderIssueBrowserSource, ProviderIssueListSource, map_linked_repository,
+    ProviderFuture, ProviderIssueBrowserSource, ProviderIssueListSource, map_account_repository,
     page_cursor, persist_repository_rename, profile_scope, provider_issue_page,
     repository_identity,
 };
@@ -45,6 +45,7 @@ const PROFILE_TABLE: &str = "provider_profiles_v1";
 const REFRESH_LOCK_TASK_FAILED: &str = "Provider refresh lock task failed";
 const CREDENTIAL_TASK_FAILED: &str =
     "Provider credential task failed; reconnect to inspect saved state";
+const PROVIDER_PROJECT_ACCESS_DENIED_STATUS: u16 = 403;
 
 pub fn refuse_oauth_replacement(
     database: &store::SqlStore,
@@ -540,6 +541,14 @@ impl Session {
     }
 
     pub async fn map_linked(&self, full_path: &str) -> Result<MappedProviderRepository> {
+        self.map_linked_with_remote_id(full_path, None).await
+    }
+
+    pub async fn map_linked_with_remote_id(
+        &self,
+        full_path: &str,
+        supplied_remote_id: Option<&str>,
+    ) -> Result<MappedProviderRepository> {
         let locator = identity::RepositoryLocator::parse(full_path)?;
         let account = scope_identity(self.adapter.scope())?;
         let record = self
@@ -559,19 +568,82 @@ impl Session {
             }
             None => None,
         };
-        let mapped = map_linked_repository(
+        let remote_id = supplied_remote_id
+            .or_else(|| cached.as_ref().map(|record| record.remote_repository_id.as_str()));
+        if let (Some(supplied), Some(cached)) = (supplied_remote_id, &cached)
+            && supplied != cached.remote_repository_id.as_str()
+        {
+            return Err(Error::ProviderRepositoryIdentityChanged {
+                full_path: full_path.to_owned(),
+            });
+        }
+        if supplied_remote_id.is_some()
+            && self.adapter.scope().instance().kind() != identity::ProviderKind::GitLab
+        {
+            return Err(Error::Validation {
+                reason: "numeric project id is only supported for GitLab".to_owned(),
+            });
+        }
+        let mapped = map_account_repository(
             &self.adapter.scope().id(),
             self.adapter.scope().instance().kind(),
             &locator,
-            cached.as_ref().map(|record| record.remote_repository_id.as_str()),
-            self.adapter.repository_within_token_scope(&locator).await,
-            |remote_id| async move {
-                self.adapter.repository_by_remote_id_within_token_scope(&remote_id).await
-            },
+            remote_id,
+            || self.adapter.repository_within_token_scope(&locator),
+            |id| async move { self.adapter.repository_by_remote_id_within_token_scope(&id).await },
         )
         .await?;
-        if let Some(record) = &record {
-            persist_repository_rename(&self.store, &record.id, &mapped).await?;
+        if let (Some(account), Some(cached)) = (&record, &cached)
+            && cached.remote_repository_id != mapped.repository.remote_id
+        {
+            let previous_id = identity::RemoteRepositoryId::new(&cached.remote_repository_id)?;
+            let previous =
+                match self.adapter.repository_by_remote_id_within_token_scope(&previous_id).await {
+                    Ok(previous) => previous,
+                    Err(Error::ProviderResponse { status_code, .. })
+                        if [PROVIDER_NOT_FOUND_STATUS, PROVIDER_PROJECT_ACCESS_DENIED_STATUS]
+                            .contains(&status_code) =>
+                    {
+                        self.store
+                            .supersede_provider_repository_path(
+                                cached.clone(),
+                                mapped.repository.remote_id.clone(),
+                                mapped.repository.full_path.clone(),
+                            )
+                            .await?;
+                        return Ok(mapped);
+                    }
+                    Err(error) => return Err(error),
+                };
+            if previous.full_path.eq_ignore_ascii_case(full_path) {
+                return Err(Error::ProviderRepositoryIdentityChanged {
+                    full_path: full_path.to_owned(),
+                });
+            }
+            self.store
+                .rename_provider_repository(
+                    account.id.clone(),
+                    cached.remote_repository_id.clone(),
+                    previous.full_path,
+                )
+                .await?;
+            self.store
+                .register_pull_request_cache(store::PullRequestCacheRegistration {
+                    provider_kind: account.provider_kind,
+                    deployment: account.deployment,
+                    host: account.host.clone(),
+                    origin: account.origin.clone(),
+                    remote_account_id: account.remote_account_id.clone(),
+                    credential_reference: account.credential_reference.clone(),
+                    login: account.login.clone(),
+                    remote_repository_id: mapped.repository.remote_id.clone(),
+                    display_name: mapped.repository.full_path.clone(),
+                    full_path: mapped.repository.full_path.clone(),
+                })
+                .await?;
+        }
+        if let Some(cached) = &cached {
+            persist_repository_rename(&self.store, &cached.provider_account_id, &mapped).await?;
         }
         Ok(mapped)
     }

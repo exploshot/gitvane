@@ -604,7 +604,7 @@ async fn a_linked_remote_id_that_is_not_cached_or_not_linked_is_refused() {
         linked_request(&source, &fixture, Some(REMOTE_ID)),
     )
     .await;
-    assert!(matches!(unlinked, Err(Error::Validation { .. })), "{unlinked:?}");
+    assert!(matches!(unlinked, Err(Error::RecordNotFound { .. })), "{unlinked:?}");
     let untouched = fixture
         .sql
         .find_provider_repository(fixture.provider_repository_id.clone())

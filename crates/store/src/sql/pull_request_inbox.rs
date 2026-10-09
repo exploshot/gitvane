@@ -733,6 +733,7 @@ fn finish_sweep(
             })?;
         pull_request_dsl::pull_request
             .inner_join(repository_dsl::provider_repository)
+            .filter(crate::sql::repositories::provider_repository::active_provider_repository())
             .filter(pull_request_dsl::id.eq_any(pull_request_ids))
             .select(repository_dsl::remote_repository_id)
             .distinct()
@@ -786,6 +787,7 @@ fn inbox_predicate(
         .select(entry_dsl::pull_request_id);
     let scoped = pull_request_dsl::state
         .eq(PullRequestState::Open)
+        .and(crate::sql::repositories::provider_repository::active_provider_repository())
         .and(repository_dsl::provider_account_id.eq_any(accounts.to_vec()))
         .and(pull_request_dsl::id.eq_any(members));
     match &filter.query {

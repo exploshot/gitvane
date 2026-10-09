@@ -1738,11 +1738,18 @@ impl MicroVmSession {
                     return Err(refused(MicroVmStage::Stream, MicroVmRefusal::GuestTaskTimedOut));
                 }
             };
-            drop(traffic);
-            match result? {
-                GuestTaskCompletion::Exited(result) => Ok(result),
-                GuestTaskCompletion::TimedOut => {
+            match result {
+                Ok(GuestTaskCompletion::Exited(result)) => Ok(result),
+                Ok(GuestTaskCompletion::TimedOut) => {
                     Err(refused(MicroVmStage::Stream, MicroVmRefusal::GuestTaskTimedOut))
+                }
+                Err(error) => {
+                    flight_inner.stopping.store(true, Ordering::Release);
+                    let backend = Arc::clone(&flight_inner.backend);
+                    tokio::task::spawn_blocking(move || backend.stop(DEFAULT_STOP_GRACE))
+                        .await
+                        .map_err(|_| failed(MicroVmStage::Stop, &task_id))??;
+                    Err(error)
                 }
             }
         });

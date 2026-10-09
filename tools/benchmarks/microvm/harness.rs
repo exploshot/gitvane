@@ -855,28 +855,32 @@ impl SessionCycle for MicroVmCycle {
                     )?)
                     .await?;
                 let host_end = std::time::SystemTime::now();
-                if io_result.exit_code != 0 {
-                    return Err(MeasurementError::GuestExit {
-                        command: GUEST_PYTHON_PROGRAM,
-                        code: io_result.exit_code,
-                    });
-                }
-                if !io_result.stderr.is_empty() {
-                    return Err(MeasurementError::Invalid(GUEST_PHASE_FAILED));
-                }
-                let times: GuestIoTimes = serde_json::from_slice(&io_result.stdout)
-                    .map_err(|_| MeasurementError::Invalid(GUEST_IO_INVALID))?;
-                let sample = guest_io_sample(times)?;
-                let root = worktree.to_str().ok_or(MeasurementError::Invalid(HOST_IO_INVALID))?;
-                let inspection = git_engine::inspect_working_file(root, GUEST_IO_FILE)?;
-                if inspection.bytes.len() != GUEST_IO_BYTES
-                    || inspection.bytes.iter().any(|byte| *byte != GUEST_IO_CONTENT_BYTE)
-                    || inspection.mode != GUEST_IO_MODE
-                    || inspection.modified < host_start
-                    || inspection.modified > host_end
-                {
-                    return Err(MeasurementError::Invalid(HOST_IO_INVALID));
-                }
+                let sampled: MeasurementResult<GuestIoSample> = (|| {
+                    if io_result.exit_code != 0 {
+                        return Err(MeasurementError::GuestExit {
+                            command: GUEST_PYTHON_PROGRAM,
+                            code: io_result.exit_code,
+                        });
+                    }
+                    if !io_result.stderr.is_empty() {
+                        return Err(MeasurementError::Invalid(GUEST_PHASE_FAILED));
+                    }
+                    let times: GuestIoTimes = serde_json::from_slice(&io_result.stdout)
+                        .map_err(|_| MeasurementError::Invalid(GUEST_IO_INVALID))?;
+                    let sample = guest_io_sample(times)?;
+                    let root =
+                        worktree.to_str().ok_or(MeasurementError::Invalid(HOST_IO_INVALID))?;
+                    let inspection = git_engine::inspect_working_file(root, GUEST_IO_FILE)?;
+                    if inspection.bytes.len() != GUEST_IO_BYTES
+                        || inspection.bytes.iter().any(|byte| *byte != GUEST_IO_CONTENT_BYTE)
+                        || inspection.mode != GUEST_IO_MODE
+                        || inspection.modified < host_start
+                        || inspection.modified > host_end
+                    {
+                        return Err(MeasurementError::Invalid(HOST_IO_INVALID));
+                    }
+                    Ok(sample)
+                })();
                 let cleanup = session
                     .run_guest_task(&guest_task(
                         GUEST_PYTHON_PROGRAM,
@@ -892,7 +896,7 @@ impl SessionCycle for MicroVmCycle {
                 if !cleanup.stdout.is_empty() || !cleanup.stderr.is_empty() {
                     return Err(MeasurementError::Invalid(GUEST_PHASE_FAILED));
                 }
-                Ok((true_result.exit_code, sample))
+                Ok((true_result.exit_code, sampled?))
             }
             .await;
             let (guest_true_exit_code, virtiofs) = match guest_phase {

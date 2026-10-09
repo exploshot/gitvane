@@ -31,6 +31,7 @@ const OWNER_GAP_CACHE_KEY_INVALID: &str = "ownership gap cache key cannot be enc
 const INVALID_HOTSPOT_PATH: &str = "hotspot file path is invalid";
 const GITHUB_USERNAME_MAX_LENGTH: usize = 39;
 const GITHUB_MANAGED_USER_SEPARATOR: char = '_';
+const GITHUB_SHORTCODE_LENGTH: std::ops::RangeInclusive<usize> = 3..=8;
 const GITLAB_OWNER_ROLES: [&str; 6] =
     ["developer", "developers", "maintainer", "maintainers", "owner", "owners"];
 
@@ -118,8 +119,9 @@ fn owner_handle(syntax: CodeownersSyntax, handle: &str) -> bool {
 fn github_username(segment: &str) -> bool {
     match segment.split_once(GITHUB_MANAGED_USER_SEPARATOR) {
         Some((login, shortcode)) => {
-            github_login(login)
-                && !shortcode.is_empty()
+            segment.len() <= GITHUB_USERNAME_MAX_LENGTH
+                && github_login(login)
+                && GITHUB_SHORTCODE_LENGTH.contains(&shortcode.len())
                 && shortcode.chars().all(|character| character.is_ascii_alphanumeric())
         }
         None => github_login(segment),

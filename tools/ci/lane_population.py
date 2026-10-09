@@ -29,7 +29,7 @@ CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 203),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 863),
-    'ngg': ('ngg_integration', 516),
+    'ngg': ('ngg_integration', 520),
     'providers': ('providers_integration', 835),
     'shared-errors': ('shared_errors_integration', 24),
     'shared-types': ('shared_types_integration', 398),

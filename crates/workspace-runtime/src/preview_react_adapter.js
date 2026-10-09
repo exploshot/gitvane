@@ -174,8 +174,6 @@ function installReactPreviewAdapter(window, config) {
     const paths = event.detail
     if (!Array.isArray(paths) || paths.length > config.sourcePathLimit
       || !paths.every(path => typeof path === 'string')) return
-    if (paths.length === config.sourcePaths.length
-      && paths.every((path, index) => path === config.sourcePaths[index])) return
     bridge.clearPending()
     config.sourcePaths = [...paths]
     reported = null

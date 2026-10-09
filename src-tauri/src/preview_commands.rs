@@ -155,11 +155,17 @@ pub fn preview_focus_script(instance_id: String) -> Result<String, IpcError> {
     ))
 }
 
-pub fn preview_source_paths_script(paths: &[String]) -> Result<String, IpcError> {
+pub fn preview_source_paths_script(
+    paths: &[String],
+    refresh: bool,
+) -> Result<Option<String>, IpcError> {
+    if !refresh {
+        return Ok(None);
+    }
     let source_paths = serde_json::to_string(paths).map_err(|_| failed())?;
-    Ok(format!(
+    Ok(Some(format!(
         "window.dispatchEvent(new CustomEvent({PREVIEW_ADAPTER_SOURCES_EVENT:?},{{detail:{source_paths}}}))"
-    ))
+    )))
 }
 
 fn adapter_bridge_script(
@@ -452,12 +458,14 @@ pub async fn open_preview_webview(
         if !entry.owner.claim(owner) {
             return Err(refused());
         }
-        let source_paths = {
+        let (source_paths, refresh) = {
             let mut adapter = entry.adapter.lock().map_err(|_| failed())?;
             adapter.source_paths(&changed_paths).map_err(|_| refused())?
         };
-        *entry.source_paths.lock().map_err(|_| failed())? = source_paths.clone();
-        entry.webview.eval(preview_source_paths_script(&source_paths)?).map_err(|_| failed())?;
+        if let Some(script) = preview_source_paths_script(&source_paths, refresh)? {
+            *entry.source_paths.lock().map_err(|_| failed())? = source_paths.clone();
+            entry.webview.eval(script).map_err(|_| failed())?;
+        }
         return Ok(());
     }
     let bootstrap = service
@@ -479,7 +487,7 @@ pub async fn open_preview_webview(
         Ok(None) | Err(_) => String::new(),
     };
     let source_paths = match adapter_state.source_paths(&changed_paths) {
-        Ok(paths) if !project_root.is_empty() => paths,
+        Ok((paths, _)) if !project_root.is_empty() => paths,
         Ok(_) | Err(_) => {
             adapter_state = PreviewAdapterState::unavailable();
             Vec::new()
@@ -569,11 +577,11 @@ pub async fn open_preview_webview(
                     PageLoadEvent::Finished => {
                         if matches!(webview.url(), Ok(current) if current == *payload.url()) {
                             let sources = match source_loader.lock() {
-                                Ok(paths) => preview_source_paths_script(&paths),
+                                Ok(paths) => preview_source_paths_script(&paths, true),
                                 Err(_) => Err(failed()),
                             };
                             match sources {
-                                Ok(script) if webview.eval(script).is_ok()
+                                Ok(Some(script)) if webview.eval(script).is_ok()
                                     && webview.eval(preview_adapter_epoch_script(state.document_epoch())).is_ok() => {}
                                 Ok(_) | Err(_) => state.invalidate(),
                             }

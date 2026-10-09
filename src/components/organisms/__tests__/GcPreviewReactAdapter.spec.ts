@@ -64,6 +64,24 @@ function hostFiber(fileName: string, previous?: object) {
 }
 
 describe('React preview adapter', () => {
+  it('replays an unchanged manifest after an unavailable update', () => {
+    const paths = ['src/Counter.jsx']
+    const app = fixture(paths, '19.1.1')
+    app.hook.onCommitFiberRoot(app.rendererId, { current: { child: hostFiber('/scratch/src/Counter.jsx') } })
+    const before = app.messages()
+    expect(before.length).toBeGreaterThan(0)
+    const initialHandshakes = before.filter(item => item.message.kind === 'handshake').length
+    const initialMounts = before.filter(item => item.message.kind === 'mounted').length
+    expect(initialHandshakes).toBeGreaterThan(0)
+    expect(initialMounts).toBeGreaterThan(0)
+    app.listeners.get('sources')?.({ detail: paths })
+    const after = app.messages()
+    expect(after.length).toBeGreaterThan(before.length)
+    expect(after.filter(item => item.message.kind === 'handshake')).toHaveLength(initialHandshakes + 1)
+    expect(after.filter(item => item.message.kind === 'mounted')).toHaveLength(initialMounts + 1)
+    expect(after.filter(item => item.message.kind === 'error')).toHaveLength(0)
+  })
+
   it('maps a newly paginated changed source without remounting the preview', () => {
     const app = fixture(['src/First.jsx'], '19.1.1')
     const later = hostFiber('/scratch/src/Later.jsx')

@@ -150,13 +150,23 @@ pub struct PreviewAdapterState {
 }
 
 impl PreviewAdapterState {
-    pub fn source_paths(&mut self, paths: &[String]) -> Result<Vec<String>> {
+    pub fn source_paths(&mut self, paths: &[String]) -> Result<(Vec<String>, bool)> {
         let result = self.validate_source_paths(paths);
         match result {
             Ok(sources) => {
-                self.allowed_sources = Some(sources.iter().cloned().collect());
-                self.reset();
-                Ok(sources)
+                let allowed_sources = sources.iter().cloned().collect();
+                let refresh = self.allowed_sources.as_ref() != Some(&allowed_sources)
+                    || matches!(
+                        self.snapshot.status,
+                        PreviewAdapterStatus::Absent
+                            | PreviewAdapterStatus::Unavailable
+                            | PreviewAdapterStatus::Error
+                    );
+                if refresh {
+                    self.allowed_sources = Some(allowed_sources);
+                    self.reset();
+                }
+                Ok((sources, refresh))
             }
             Err(error) => {
                 self.allowed_sources = None;

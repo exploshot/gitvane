@@ -63,12 +63,15 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
 fn preview_source_manifest_event_serializes_paths_as_data() {
     let paths = vec!["src/Later\".jsx".to_owned()];
     assert!(!paths.is_empty());
-    let script = preview_source_paths_script(&paths).expect("source manifest event");
+    let script = preview_source_paths_script(&paths, true)
+        .expect("source manifest event")
+        .expect("refresh dispatches event");
     assert!(script.contains("gitvane-preview-sources"));
     assert!(script.contains(&serde_json::to_string(&paths).expect("JSON paths")));
+    assert!(preview_source_paths_script(&paths, false).expect("unchanged manifest").is_none());
     let source = include_str!("../src/preview_commands.rs");
     assert!(source.contains("sourcePathsEvent"));
-    assert!(source.contains("preview_source_paths_script(&source_paths)"));
+    assert!(source.contains("preview_source_paths_script(&source_paths, refresh)"));
 }
 
 #[test]

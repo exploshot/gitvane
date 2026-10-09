@@ -48,7 +48,7 @@ pub fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output, Failu
             } else {
                 let mut state = PreviewAdapterState::new(revision_root);
                 match state.source_paths(&changed_paths) {
-                    Ok(paths) if !paths.is_empty() => Some(paths),
+                    Ok((paths, _)) if !paths.is_empty() => Some(paths),
                     Ok(_) | Err(_) => None,
                 }
             };

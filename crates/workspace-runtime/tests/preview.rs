@@ -72,9 +72,10 @@ fn react_source_manifest_accepts_only_files_inside_the_live_revision() {
     let root = adapter_root();
     let mut state = PreviewAdapterState::new(root.path().to_path_buf());
     let accepted = vec!["src/App.vue".to_owned(), "src/App.vue".to_owned()];
-    let accepted_paths = state.source_paths(&accepted).expect("revision paths");
+    let (accepted_paths, refresh) = state.source_paths(&accepted).expect("revision paths");
     assert!(!accepted_paths.is_empty());
     assert_eq!(accepted_paths, vec!["src/App.vue"]);
+    assert!(refresh);
     let rejected = ["../secret", "/etc/passwd", "src/../App.vue"];
     let mut rejected_count = 0;
     for path in rejected {
@@ -105,9 +106,10 @@ fn react_source_manifest_refreshes_after_pagination_and_recovers_from_missing_pa
     std::fs::write(root.path().join("src/Later.vue"), "later").expect("later source file");
     let mut state = PreviewAdapterState::new(root.path().to_path_buf());
     let first = vec!["src/App.vue".to_owned()];
-    let initial = state.source_paths(&first).expect("initial manifest");
+    let (initial, refresh) = state.source_paths(&first).expect("initial manifest");
     assert!(!initial.is_empty());
     assert_eq!(initial, first);
+    assert!(refresh);
     let handshake = adapter_handshake(&["sourceMapping"]);
     state.accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("initial handshake");
     state
@@ -120,9 +122,10 @@ fn react_source_manifest_refreshes_after_pagination_and_recovers_from_missing_pa
     assert_eq!(state.snapshot().status, PreviewAdapterStatus::Available);
 
     let paginated = vec!["src/App.vue".to_owned(), "src/Later.vue".to_owned()];
-    let refreshed = state.source_paths(&paginated).expect("paginated manifest");
+    let (refreshed, refresh) = state.source_paths(&paginated).expect("paginated manifest");
     assert!(!refreshed.is_empty());
     assert_eq!(refreshed, paginated);
+    assert!(refresh);
     assert_eq!(state.snapshot().status, PreviewAdapterStatus::Absent);
     state
         .accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION)
@@ -151,13 +154,83 @@ fn react_source_manifest_refreshes_after_pagination_and_recovers_from_missing_pa
     assert!(state.accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err());
     std::fs::write(root.path().join("src/Missing.vue"), "recovered")
         .expect("recovered source file");
-    let recovered = state.source_paths(&missing).expect("recovered manifest");
+    let (recovered, refresh) = state.source_paths(&missing).expect("recovered manifest");
     assert!(!recovered.is_empty());
     assert_eq!(recovered, missing);
+    assert!(refresh);
     state
         .accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION)
         .expect("recovered handshake");
     assert_eq!(state.snapshot().status, PreviewAdapterStatus::Available);
+}
+
+#[test]
+fn react_source_manifest_duplicate_preserves_mounted_sources() {
+    let root = adapter_root();
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    let paths = vec!["src/App.vue".to_owned()];
+    assert!(!paths.is_empty());
+    let (_, initial_refresh) = state.source_paths(&paths).expect("initial manifest");
+    assert!(initial_refresh);
+    state
+        .accept_raw(
+            &adapter_handshake(&["sourceMapping", "focus"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("initial handshake");
+    state
+        .accept_raw(
+            &adapter_wire(serde_json::json!({"kind":"mounted","value":adapter_instance("first", "src/App.vue")})),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("initial mount");
+    let (duplicate, refresh) = state.source_paths(&paths).expect("duplicate manifest");
+    assert_eq!(duplicate, paths);
+    assert!(!refresh);
+    let snapshot = state.snapshot();
+    assert_eq!(snapshot.status, PreviewAdapterStatus::Available);
+    assert_eq!(snapshot.instances.len(), 1);
+    assert_eq!(snapshot.instances[0].source.path, "src/App.vue");
+    assert!(state.can_focus("first").is_ok());
+}
+
+#[test]
+fn react_source_manifest_restores_previous_paths_after_unavailable_update() {
+    let root = adapter_root();
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    let paths = vec!["src/App.vue".to_owned()];
+    assert!(!paths.is_empty());
+    state.source_paths(&paths).expect("initial manifest");
+    let handshake = adapter_handshake(&["sourceMapping"]);
+    state.accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("initial handshake");
+    let missing = vec!["src/Missing.vue".to_owned()];
+    assert!(!missing.is_empty());
+    assert!(matches!(
+        state.source_paths(&missing),
+        Err(Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::NotFound,
+            ..
+        })
+    ));
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
+    let (restored, refresh) = state.source_paths(&paths).expect("previous manifest restored");
+    assert_eq!(restored, paths);
+    assert!(refresh);
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Absent);
+    state.accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("restored handshake");
+    state
+        .accept_raw(
+            &adapter_wire(serde_json::json!({"kind":"mounted","value":adapter_instance("restored", "src/App.vue")})),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("restored mount");
+    let snapshot = state.snapshot();
+    assert_eq!(snapshot.status, PreviewAdapterStatus::Available);
+    assert_eq!(snapshot.instances.len(), 1);
+    assert_eq!(snapshot.instances[0].source.path, "src/App.vue");
 }
 
 #[test]
@@ -172,9 +245,10 @@ fn react_fixture_mapping_rejects_cross_revision_and_traversal_messages() {
     std::fs::write(root.path().join("src/Hidden.jsx"), fixture).expect("other source file");
     let mut state = PreviewAdapterState::new(root.path().to_path_buf());
     let paths = vec!["src/Counter.jsx".to_owned()];
-    let source_manifest = state.source_paths(&paths).expect("source manifest");
+    let (source_manifest, refresh) = state.source_paths(&paths).expect("source manifest");
     assert!(!source_manifest.is_empty());
     assert_eq!(source_manifest, paths);
+    assert!(refresh);
     let handshake = adapter_wire(serde_json::json!({"kind":"handshake", "value":{
         "protocolVersion":1,"adapterName":"react","adapterVersion":"18.3.1",
         "buildMode":"developmentClient","capabilities":["sourceMapping","focus","multipleRoots"]

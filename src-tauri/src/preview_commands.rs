@@ -417,6 +417,15 @@ pub async fn authorize_preview_configuration(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn revoke_preview_authorization(
+    identity: PreviewIdentity,
+    service: State<'_, Arc<PreviewService>>,
+) -> Result<(), IpcError> {
+    service.revoke_authorization(identity).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_preview_configuration(
     identity: PreviewIdentity,
     service: State<'_, Arc<PreviewService>>,

@@ -435,6 +435,10 @@ impl PreviewService {
         self.store.set_preview_authorization(identity, authorization)
     }
 
+    pub fn revoke_authorization(&self, identity: PreviewIdentity) -> Result<()> {
+        self.store.revoke_preview_authorization(identity)
+    }
+
     pub fn settings(&self, identity: PreviewIdentity) -> Result<Option<PreviewSettings>> {
         self.store.get_preview_settings(identity)
     }

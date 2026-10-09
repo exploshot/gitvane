@@ -32,6 +32,10 @@ export async function authorizePreviewConfiguration(
   await unwrapIpc(await commands.authorizePreviewConfiguration(identity, authorization), PreviewApiError)
 }
 
+export async function revokePreviewAuthorization(identity: PreviewIdentity): Promise<void> {
+  await unwrapIpc(await commands.revokePreviewAuthorization(identity), PreviewApiError)
+}
+
 export async function getPreviewConfiguration(identity: PreviewIdentity): Promise<PreviewSettingsOutcome> {
   return unwrapIpc(await commands.getPreviewConfiguration(identity), PreviewApiError)
 }

@@ -87,6 +87,7 @@ export const PREVIEW_COPY = {
   copyConfigurationFailed: 'Before configuration could not be prepared.',
   configurationDifference: 'The sides use different preview configurations.',
   configurationMatch: 'Both sides use the same preview configuration.',
+  configurationApprovalDifference: 'Both sides use the same preview configuration but have different local approval.',
   dataDifference: 'Configured seed data may differ between revisions.',
   independentState: 'Routes and viewport can be matched. Events, sign-in, and backend state are separate.',
   syncRoute: 'Open route on both sides',

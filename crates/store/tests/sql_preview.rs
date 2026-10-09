@@ -15,8 +15,10 @@ use crate::sql_support::{
 };
 
 const REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const AFTER_REVISION: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET_VALUE: &str = "not-a-persisted-secret";
+const REPLACEMENT_SECRET_REF: &str = "keychain:replacement";
 const PREVIEW_CONFIGURATION_MIGRATION: &str = "00000000000095";
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const VM_PROVIDER_ID: &str = "11111111111111111111111111111111";
@@ -361,6 +363,74 @@ fn proposal_update_revokes_local_authorization_and_invalid_input_is_not_saved() 
     invalid.project_root = "../private".to_owned();
     assert!(put_proposal(&store, identity.clone(), invalid).is_err());
     assert!(store.begin_preview_session(identity).is_err());
+}
+
+#[test]
+fn copied_preview_authorization_can_be_revoked_and_replaced() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let before = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let mut after = before.clone();
+    after.revision = AFTER_REVISION.to_owned();
+    let proposal = proposal();
+    put_proposal(&store, before.clone(), proposal.clone()).expect("before proposal");
+    put_proposal(&store, after.clone(), proposal.clone()).expect("after proposal");
+    let original = authorization(&proposal);
+    store.set_preview_authorization(before.clone(), original.clone()).expect("authorize before");
+    assert!(
+        store
+            .get_preview_settings(after)
+            .expect("load after")
+            .expect("after settings")
+            .local_authorization
+            .is_none()
+    );
+
+    put_proposal(&store, before.clone(), proposal.clone()).expect("copy matching proposal");
+    assert_eq!(
+        store
+            .get_preview_settings(before.clone())
+            .expect("load before")
+            .expect("before settings")
+            .local_authorization,
+        Some(original.clone())
+    );
+    store.revoke_preview_authorization(before.clone()).expect("revoke before");
+    assert!(
+        store
+            .get_preview_settings(before.clone())
+            .expect("load revoked")
+            .expect("revoked settings")
+            .local_authorization
+            .is_none()
+    );
+    assert!(store.begin_preview_session(before.clone()).is_err());
+
+    let mut replacement = original.clone();
+    replacement.secret_refs =
+        vec![REPLACEMENT_SECRET_REF.to_owned().try_into().expect("reference")];
+    store.set_preview_authorization(before.clone(), replacement.clone()).expect("replace approval");
+    assert_eq!(
+        store
+            .get_preview_settings(before.clone())
+            .expect("load replacement")
+            .expect("settings")
+            .local_authorization,
+        Some(replacement)
+    );
+
+    let mut changed = proposal;
+    changed.start.args.push("changed".to_owned());
+    put_proposal(&store, before.clone(), changed).expect("change proposal");
+    assert!(store.set_preview_authorization(before.clone(), original).is_err());
+    assert!(
+        store
+            .get_preview_settings(before)
+            .expect("load changed")
+            .expect("changed settings")
+            .local_authorization
+            .is_none()
+    );
 }
 
 #[test]

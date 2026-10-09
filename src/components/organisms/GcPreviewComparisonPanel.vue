@@ -3,7 +3,7 @@ import { computed, nextTick, onUnmounted, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
-import { authorizePreviewConfiguration, savePreviewProposal } from '@/api/preview'
+import { authorizePreviewConfiguration, revokePreviewAuthorization, savePreviewProposal } from '@/api/preview'
 import {
   PREVIEW_COMPARISON_CONCURRENT_SESSIONS, PREVIEW_COMPARISON_HOST_MEMORY_FRACTION,
   PREVIEW_COMPARISON_ON_DEMAND_SESSIONS, PREVIEW_COMPARISON_VM_MEMORY_BYTES,
@@ -125,10 +125,11 @@ async function copyConfiguration(): Promise<void> {
   const context: ResolutionContext = { branchName: null, worktreeIdentity: null }
   try {
     await savePreviewProposal(identity, layers, context)
-    if (source.localAuthorization !== null) await authorizePreviewConfiguration(identity, source.localAuthorization)
-    copiedFrom.value = pair.value.headRevision
+    if (source.localAuthorization === null) await revokePreviewAuthorization(identity)
+    else await authorizePreviewConfiguration(identity, source.localAuthorization)
     await store.open(baseId.value, pair.value.repositoryPath, pair.value.pullRequestId,
       pair.value.baseRevision ?? '', true)
+    copiedFrom.value = pair.value.headRevision
   } catch {
     configurationError.value = copy.copyConfigurationFailed
   } finally {
@@ -167,7 +168,8 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
     <p v-if="identicalRevisions" data-ui="preview.identical-revisions">{{ copy.sharedSession }}</p>
     <p v-if="onDemand && !identicalRevisions" data-ui="preview.on-demand">{{ copy.onDemand }}</p>
     <p v-if="!identicalRevisions && configurationMatch !== null" data-ui="preview.configuration-comparison">
-      {{ configurationMatch ? copy.configurationMatch : copy.configurationDifference }}
+      {{ !configurationMatch ? copy.configurationDifference
+        : copySettingsMatch ? copy.configurationMatch : copy.configurationApprovalDifference }}
     </p>
     <p v-if="!identicalRevisions && seedData" data-ui="preview.data-difference">{{ copy.dataDifference }}</p>
     <p v-if="!identicalRevisions">{{ copy.independentState }}</p>

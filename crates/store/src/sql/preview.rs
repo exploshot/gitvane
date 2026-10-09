@@ -400,6 +400,29 @@ impl SqlStore {
         })
     }
 
+    pub fn revoke_preview_authorization(&self, identity: PreviewIdentity) -> Result<()> {
+        valid_identity(&identity)?;
+        self.call_blocking(move |connection| {
+            write_transaction(connection, SETTINGS_OPERATION, SETTINGS_TABLE, |connection| {
+                let settings = load_settings(connection, &identity)?.ok_or_else(invalid_input)?;
+                let changed = diesel::sql_query(
+                    "UPDATE preview_settings SET local_authorization_json = NULL WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND proposal_json = ?",
+                )
+                .bind::<Text, _>(&identity.repository_identity)
+                .bind::<Text, _>(&identity.provider_repository_id)
+                .bind::<Text, _>(&identity.pull_request_id)
+                .bind::<Text, _>(&identity.revision)
+                .bind::<Text, _>(encode(&settings.proposal)?)
+                .execute(connection)
+                .map_err(|error| sql_error(SETTINGS_OPERATION, SETTINGS_TABLE, error))?;
+                if changed != EXPECTED_ROWS {
+                    return Err(invalid_input());
+                }
+                Ok(())
+            })
+        })
+    }
+
     pub fn get_preview_settings(
         &self,
         identity: PreviewIdentity,

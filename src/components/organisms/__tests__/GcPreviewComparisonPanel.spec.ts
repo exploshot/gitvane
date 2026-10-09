@@ -121,6 +121,45 @@ describe('GcPreviewComparisonPanel', () => {
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
 
+  it('blocks immediate close after a rejected start until the unknown guest is stopped', async () => {
+    store.records[baseId] = { identity: { revision: BASE }, session: null,
+      unavailable: 'session', unavailableFromSessionLookup: true,
+      startPendingConfirmation: true, loading: false, sessionLookups: 0 }
+    store.stop.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    await wrapper.vm.closeComparison()
+    expect(store.stop).toHaveBeenCalledWith(baseId)
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(wrapper.find('[data-ui="preview.retry-stop"]').exists()).toBe(true)
+
+    store.records[baseId] = { identity: { revision: BASE },
+      session: { phase: 'running', guestRunning: true, generation: 1 },
+      unavailable: null, startPendingConfirmation: false }
+    await wrapper.get('[data-ui="preview.retry-stop"]').trigger('click')
+    await flushPromises()
+    expect(store.stop).toHaveBeenCalledTimes(2)
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('blocks close after an unavailable opening lookup until the guest is stopped', async () => {
+    store.records[baseId] = { identity: { revision: BASE }, session: null,
+      unavailable: 'storage', unavailableFromSessionLookup: true,
+      loading: false, sessionLookups: 0 }
+    store.stop.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    await wrapper.vm.closeComparison()
+    expect(store.stop).toHaveBeenCalledWith(baseId)
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    store.records[baseId] = { identity: { revision: BASE },
+      session: { phase: 'running', guestRunning: true, generation: 1 }, unavailable: null }
+    await wrapper.get('[data-ui="preview.retry-stop"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
   it('waits for an opening session lookup before confirming comparison close', async () => {
     store.records[baseId] = { identity: { revision: BASE }, session: null, unavailable: null,
       loading: true, sessionLookups: 1 }

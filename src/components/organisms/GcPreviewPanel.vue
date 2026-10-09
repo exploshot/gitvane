@@ -42,7 +42,8 @@ const logs = computed(() => {
 })
 const active = computed(() => state.value?.session?.phase === 'running' || state.value?.session?.phase === 'ready')
 const needsStop = computed(() => active.value || state.value?.session?.phase === 'stopping'
-  || state.value?.session?.guestRunning === true || state.value?.stopPendingConfirmation === true)
+  || state.value?.session?.guestRunning === true || state.value?.stopPendingConfirmation === true
+  || state.value?.startPendingConfirmation === true || state.value?.unavailableFromSessionLookup === true)
 const endpoint = computed(() => {
   const current = state.value
   const session = current?.session

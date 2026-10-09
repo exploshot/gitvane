@@ -80,6 +80,30 @@ describe('GcPreviewPanel', () => {
     expect(preview.stop).toHaveBeenCalledWith(props.tabId)
   })
 
+  it('offers stop retry while a rejected start still has an unknown guest', async () => {
+    preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
+      session: null, staleRevision: null, unavailable: 'session', error: null, loading: false,
+      starting: false, stopping: false, startPendingConfirmation: true }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.find('[data-ui="preview.start"]').exists()).toBe(false)
+    const stopButton = wrapper.findAll('button').find(button => button.text() === PREVIEW_COPY.stop)
+    expect(stopButton).toBeDefined()
+    await stopButton?.trigger('click')
+    expect(preview.stop).toHaveBeenCalledWith(props.tabId)
+  })
+
+  it('offers stop retry when the opening session lookup was unavailable', async () => {
+    preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
+      session: null, staleRevision: null, unavailable: 'storage', error: null, loading: false,
+      starting: false, stopping: false, unavailableFromSessionLookup: true }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.find('[data-ui="preview.start"]').exists()).toBe(false)
+    const stopButton = wrapper.findAll('button').find(button => button.text() === PREVIEW_COPY.stop)
+    expect(stopButton).toBeDefined()
+    await stopButton?.trigger('click')
+    expect(preview.stop).toHaveBeenCalledWith(props.tabId)
+  })
+
   it('disables browser execution when the configuration does not support it', () => {
     preview.records.review = { key: 'review', revision: REVISION, identity: null, session: null,
       staleRevision: null, unavailable: null, error: null, loading: false, starting: false, stopping: false,

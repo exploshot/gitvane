@@ -61,7 +61,9 @@ const onDemand = maxActive === PREVIEW_COMPARISON_ON_DEMAND_SESSIONS
 
 function active(state: typeof baseState.value): boolean {
   return state?.loading === true || (state?.sessionLookups ?? 0) > 0
-    || state?.starting === true || state?.stopping === true || state?.stopPendingConfirmation === true
+    || state?.starting === true || state?.stopping === true
+    || state?.startPendingConfirmation === true || state?.unavailableFromSessionLookup === true
+    || state?.stopPendingConfirmation === true
     || state?.session?.guestRunning === true
     || state?.session?.phase === 'running' || state?.session?.phase === 'ready'
     || state?.session?.phase === 'stopping'

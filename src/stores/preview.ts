@@ -18,6 +18,7 @@ export interface PreviewState {
   loading: boolean
   sessionLookups: number
   sessionLookupGeneration: number
+  startPendingConfirmation: boolean
   stopPendingConfirmation: boolean
   starting: boolean
   stopping: boolean
@@ -49,8 +50,9 @@ export const usePreviewStore = defineStore('preview', () => {
       return
     }
     if (prior?.stopping) return
-    if (prior?.session !== null && prior?.session !== undefined
-      && (prior.stopPendingConfirmation || prior.session.guestRunning !== false)) {
+    if (prior?.startPendingConfirmation || prior?.unavailableFromSessionLookup
+      || (prior?.session !== null && prior?.session !== undefined
+        && (prior.stopPendingConfirmation || prior.session.guestRunning !== false))) {
       if (!await stop(tabId)) return
     }
     if (records.value[tabId] !== prior) return
@@ -58,7 +60,8 @@ export const usePreviewStore = defineStore('preview', () => {
       key, revision, identity: null, settings: null, session: null,
       staleRevision: force ? null : prior?.session?.identity.revision ?? prior?.staleRevision ?? null,
       unavailable: null, unavailableFromSessionLookup: false, error: null, loading: false,
-      sessionLookups: 0, sessionLookupGeneration: 0, stopPendingConfirmation: false,
+      sessionLookups: 0, sessionLookupGeneration: 0,
+      startPendingConfirmation: false, stopPendingConfirmation: false,
       starting: false, stopping: false, cancelRequested: false, queuedOpen: null,
     })
     records.value[tabId] = state
@@ -104,11 +107,13 @@ export const usePreviewStore = defineStore('preview', () => {
       const outcome = await getPreviewSession(identity)
       if (!current(tabId, state) || state.identity !== identity || state.session !== observed
         || state.sessionLookupGeneration !== lookupGeneration) return
-      if (state.unavailable !== null && !state.unavailableFromSessionLookup) return
+      if (state.unavailable !== null && !state.unavailableFromSessionLookup
+        && !state.startPendingConfirmation) return
       if (outcome.kind === 'session' && (!identityMatches(outcome.value.identity, identity)
         || (generation !== null && outcome.value.generation < generation))) return
       if (outcome.kind === 'session') {
         state.session = outcome.value
+        state.startPendingConfirmation = false
         if (outcome.value.phase === 'stopped' && outcome.value.guestRunning === false) {
           state.stopPendingConfirmation = false
         }
@@ -117,12 +122,17 @@ export const usePreviewStore = defineStore('preview', () => {
       } else if (outcome.kind === 'absent') {
         if (!state.stopPendingConfirmation) {
           state.session = null
-          state.unavailable = null
-          state.unavailableFromSessionLookup = false
+          state.startPendingConfirmation = false
+          if (state.unavailableFromSessionLookup) {
+            state.unavailable = null
+            state.unavailableFromSessionLookup = false
+          }
         }
       } else {
-        state.unavailable = outcome.value
-        state.unavailableFromSessionLookup = true
+        if (state.unavailable === null || state.unavailableFromSessionLookup) {
+          state.unavailable = outcome.value
+          state.unavailableFromSessionLookup = true
+        }
       }
     } catch {
       if (current(tabId, state) && state.session === observed && state.sessionLookupGeneration === lookupGeneration
@@ -139,7 +149,7 @@ export const usePreviewStore = defineStore('preview', () => {
     const state = records.value[tabId]
     const identity = state?.identity
     if (state === undefined || identity === null || state.settings?.localAuthorization === null
-      || state.starting || state.stopping || state.stopPendingConfirmation
+      || state.starting || state.stopping || state.startPendingConfirmation || state.stopPendingConfirmation
       || (state.session !== null && state.session.guestRunning !== false)) return
     state.starting = true
     state.error = null
@@ -159,18 +169,21 @@ export const usePreviewStore = defineStore('preview', () => {
         return
       }
       if (result.kind === 'unavailable') {
+        state.startPendingConfirmation = true
         state.unavailable = result.value
         state.unavailableFromSessionLookup = false
         tasks.fail(taskId, PREVIEW_COPY.unavailableReason(result.value), null)
         return
       }
       if (!identityMatches(result.value.identity, identity)) {
+        state.startPendingConfirmation = true
         state.unavailable = 'session'
-        state.unavailableFromSessionLookup = false
+        state.unavailableFromSessionLookup = true
         tasks.abandon(taskId)
         return
       }
       state.session = result.value
+      state.startPendingConfirmation = false
       state.stopPendingConfirmation = false
       state.unavailable = null
       state.unavailableFromSessionLookup = false
@@ -181,6 +194,7 @@ export const usePreviewStore = defineStore('preview', () => {
       tasks.settle(taskId)
     } catch {
       if (current(tabId, state)) {
+        state.startPendingConfirmation = true
         state.unavailable = 'session'
         state.unavailableFromSessionLookup = true
         tasks.fail(taskId, PREVIEW_COPY.error, null)
@@ -199,9 +213,17 @@ export const usePreviewStore = defineStore('preview', () => {
     const state = records.value[tabId]
     if (state === undefined) return false
     if (state.starting) { state.cancelRequested = true; return false }
+    if (state.session === null && (state.startPendingConfirmation || state.unavailableFromSessionLookup)) {
+      await refresh(tabId)
+      if (!current(tabId, state) || state.startPendingConfirmation || state.unavailableFromSessionLookup) return false
+    }
     const identity = state.identity
     const generation = state.session?.generation
-    if (generation === undefined && !state.loading && state.sessionLookups === 0
+    if (state.session?.phase === 'stopped' && state.session.guestRunning === false) return true
+    if (generation === undefined && state.session === null && !state.stopPendingConfirmation
+      && !state.loading && state.sessionLookups === 0
+      && state.unavailable === null) return true
+    if (generation === undefined && !state.stopPendingConfirmation && !state.loading && state.sessionLookups === 0
       && state.unavailable !== null && !state.unavailableFromSessionLookup) return true
     if (identity === null || generation === undefined || state.stopping) return false
     state.stopping = true

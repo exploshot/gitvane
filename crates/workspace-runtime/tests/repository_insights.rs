@@ -16,7 +16,9 @@ fn coupling(
     paths: &[String],
     cache: Option<&store::StoreHandle>,
 ) -> CouplingReport {
-    workspace_runtime::repository_insights::coupling_sample(repo_path, cache).report(paths)
+    workspace_runtime::repository_insights::coupling_sample(repo_path, cache)
+        .expect("coupling sample")
+        .report(paths)
 }
 
 fn commit(repo: &Repository, root: &Path, files: &[&str], sequence: usize) {
@@ -144,6 +146,7 @@ fn fallback_snapshot_keeps_resolved_head_when_history_advances_before_walk() {
         Some(&cache),
         Some(&resolved),
     )
+    .expect("coupling sample")
     .report(&selected);
     let CouplingReport::Ready { window_commits, relations, .. } = fallback else {
         panic!("expected fallback report");
@@ -214,7 +217,8 @@ fn copied_unseen_pr_path_preserves_known_companion_warning() {
     let sample = workspace_runtime::repository_insights::coupling_sample(
         directory.path().to_str().expect("path"),
         None,
-    );
+    )
+    .expect("coupling sample");
     let request = workspace_runtime::reads::ReadOperation::Coupling { paths: selected.clone() };
     let received = workspace_runtime::reads::ReadResult::Coupling(sample)
         .reconciled_indexed_history(&request)

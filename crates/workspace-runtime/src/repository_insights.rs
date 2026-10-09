@@ -9,6 +9,7 @@ pub const COUPLING_MIN_SUPPORT: u32 = 3;
 pub const COUPLING_MIN_SCORE: f64 = 0.6;
 pub const COUPLING_SELECTION_LIMIT: usize = 512;
 pub const COUPLING_PATH_BYTES: usize = 4096;
+const INVALID_REPOSITORY_IDENTITY: &str = "repository identity is not valid UTF-8";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -60,12 +61,13 @@ pub fn missing_relations(
         .collect()
 }
 
-pub fn coupling_sample(repo_path: &str, cache: Option<&store::StoreHandle>) -> CouplingSample {
+pub fn coupling_sample(
+    repo_path: &str,
+    cache: Option<&store::StoreHandle>,
+) -> Result<CouplingSample, shared_errors::Error> {
     let head = match git_engine::coupling_head(repo_path) {
         Ok(head) => head,
-        Err(_) => {
-            return CouplingSample::Unavailable { reason: CouplingUnavailableReason::Repository };
-        }
+        Err(error) => return repository_unavailable(error),
     };
     coupling_sample_at_head(repo_path, cache, head.as_deref())
 }
@@ -74,35 +76,28 @@ pub fn coupling_sample_at_head(
     repo_path: &str,
     cache: Option<&store::StoreHandle>,
     resolved_head: Option<&str>,
-) -> CouplingSample {
+) -> Result<CouplingSample, shared_errors::Error> {
     let repository = match git_engine::repository_identity(repo_path) {
         Ok(path) => match path.to_str() {
             Some(path) => path.to_owned(),
             None => {
-                return CouplingSample::Unavailable {
-                    reason: CouplingUnavailableReason::Repository,
-                };
+                return Err(shared_errors::Error::Validation {
+                    reason: INVALID_REPOSITORY_IDENTITY.to_owned(),
+                });
             }
         },
-        Err(_) => {
-            return CouplingSample::Unavailable { reason: CouplingUnavailableReason::Repository };
-        }
+        Err(error) => return repository_unavailable(error),
     };
-    let cached = match cache
+    let cached = cache
         .map(|database| store::get_coupling_snapshot(database, &repository))
-        .transpose()
-    {
-        Ok(snapshot) => snapshot.flatten(),
-        Err(_) => return CouplingSample::Unavailable { reason: CouplingUnavailableReason::Cache },
-    };
+        .transpose()?
+        .flatten();
     let since =
         cached.as_ref().map(|snapshot| snapshot.head.as_str()).filter(|head| !head.is_empty());
     let had_cache = since.is_some();
     let walk = match git_engine::coupling_commits(repo_path, resolved_head, since) {
         Ok(walk) => walk,
-        Err(_) => {
-            return CouplingSample::Unavailable { reason: CouplingUnavailableReason::Repository };
-        }
+        Err(error) => return repository_unavailable(error),
     };
     let can_extend = walk.incremental && walk.commits.len() <= git_engine::COUPLING_WINDOW;
     let (head, commits) = if can_extend {
@@ -116,11 +111,7 @@ pub fn coupling_sample_at_head(
         let fresh = if had_cache {
             match git_engine::coupling_commits(repo_path, resolved_head, None) {
                 Ok(walk) => walk,
-                Err(_) => {
-                    return CouplingSample::Unavailable {
-                        reason: CouplingUnavailableReason::Repository,
-                    };
-                }
+                Err(error) => return repository_unavailable(error),
             }
         } else {
             walk
@@ -128,12 +119,21 @@ pub fn coupling_sample_at_head(
         (fresh.head, fresh.commits.into_iter().take(git_engine::COUPLING_WINDOW).collect())
     };
     let snapshot = CouplingSnapshot { head, commits };
-    if let Some(database) = cache
-        && store::put_coupling_snapshot(database, &repository, &snapshot).is_err()
-    {
-        return CouplingSample::Unavailable { reason: CouplingUnavailableReason::Cache };
+    if let Some(database) = cache {
+        store::put_coupling_snapshot(database, &repository, &snapshot)?;
     }
-    sample(&snapshot.commits)
+    Ok(sample(&snapshot.commits))
+}
+
+fn repository_unavailable(
+    error: shared_errors::Error,
+) -> Result<CouplingSample, shared_errors::Error> {
+    match error {
+        shared_errors::Error::RepositoryPathUnavailable { .. } => {
+            Ok(CouplingSample::Unavailable { reason: CouplingUnavailableReason::Repository })
+        }
+        error => Err(error),
+    }
 }
 
 pub fn sample(commits: &[CouplingCommit]) -> CouplingSample {

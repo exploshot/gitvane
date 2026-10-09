@@ -647,7 +647,7 @@ where
             let Command::Insights { command } = &command else {
                 return Err(error);
             };
-            return insights::unavailable_for(command, error.message());
+            return insights::unavailable_for(command, error);
         }
         Err(error) => return Err(error),
     };

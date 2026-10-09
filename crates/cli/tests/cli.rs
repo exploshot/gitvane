@@ -132,12 +132,35 @@ fn coupling_shutdown_failure_does_not_report_ready_relations() {
         detail: "connection reset".to_owned(),
     };
 
-    let output = insights::settle(Ok(ready), Err(shutdown)).expect("typed unavailable output");
+    let failure = insights::settle(Ok(ready), Err(shutdown)).expect_err("cleanup must propagate");
 
-    assert_eq!(output.command, "insights.coupling");
-    assert_eq!(output.result["status"], "unavailable");
-    assert_eq!(output.result["reason"], "repository");
-    assert_eq!(output.text, "Coupling unavailable\n");
+    assert!(failure.message().contains("connection reset"));
+}
+
+#[test]
+fn coupling_denied_read_fails() {
+    let denied = gitvane_cli::reply::Failure::Remote {
+        code: "repository_not_in_session",
+        class: shared_errors::ErrorClass::Refused,
+        message: "repository access denied".to_owned(),
+    };
+
+    let failure = insights::present_coupling(Err(denied), "src/a.ts")
+        .expect_err("denied coupling read must fail");
+
+    assert_eq!(failure.message(), "repository access denied");
+}
+
+#[test]
+fn coupling_malformed_read_fails() {
+    let malformed = workspace_runtime::reads::ReadResult::FileHotspots(
+        workspace_runtime::file_hotspots::FileHotspots::IndexBuilding,
+    );
+
+    let failure = insights::present_coupling(Ok(malformed), "src/a.ts")
+        .expect_err("malformed coupling response must fail");
+
+    assert!(failure.message().contains("does not match its operation"));
 }
 
 #[tokio::test]

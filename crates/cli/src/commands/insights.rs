@@ -20,15 +20,19 @@ const SECONDS_OUT_OF_RANGE: &str = "current time is outside the hotspot window r
 const UNAVAILABLE_PREFIX: &str = "Unavailable: ";
 const INDEX_BUILDING_TEXT: &str = "Repository history is indexing. Retry shortly.\n";
 const SNAPSHOT_REPLACED_TEXT: &str = "Repository history changed. Retry shortly.\n";
+const INVALID_COUPLING_COUNTS: &str = "coupling relation has invalid counts";
 
 pub fn unavailable(reason: String) -> Result<Output, Failure> {
     present(FileHotspots::Unavailable { reason })
 }
 
-pub fn unavailable_for(command: &InsightsCommand, reason: String) -> Result<Output, Failure> {
+pub fn unavailable_for(command: &InsightsCommand, error: Failure) -> Result<Output, Failure> {
     match command {
-        InsightsCommand::Hotspots { .. } => unavailable(reason),
-        InsightsCommand::Coupling { .. } => coupling_unavailable(),
+        InsightsCommand::Hotspots { .. } => unavailable(error.message()),
+        InsightsCommand::Coupling { .. } => match error {
+            Failure::Local(Error::RepositoryPathUnavailable { .. }) => coupling_unavailable(),
+            error => Err(error),
+        },
     }
 }
 
@@ -56,7 +60,7 @@ pub fn settle(
 ) -> Result<Output, Failure> {
     match (outcome, released) {
         (Ok(output), Ok(())) => Ok(output),
-        (Ok(output), Err(_)) if output.command == COUPLING_COMMAND => coupling_unavailable(),
+        (Ok(output), Err(error)) if output.command == COUPLING_COMMAND => Err(error.into()),
         (Ok(_), Err(error)) => unavailable(error.to_string()),
         (Err(error), released) => Failure::settle(Err(error), released),
     }
@@ -110,14 +114,15 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
 
 async fn coupling(path: String, target: &Target) -> Result<Output, Failure> {
     let path = target.path_argument(&path)?;
-    let result = match target.read(ReadOperation::Coupling { paths: vec![path.clone()] }).await {
-        Ok(result) => result,
-        Err(_) => return coupling_unavailable(),
-    };
-    let report = match result.coupling_report(std::slice::from_ref(&path)) {
-        Ok(report) => report,
-        Err(_) => return coupling_unavailable(),
-    };
+    let result = target.read(ReadOperation::Coupling { paths: vec![path.clone()] }).await;
+    present_coupling(result, &path)
+}
+
+pub fn present_coupling(
+    result: Result<ReadResult, Failure>,
+    path: &str,
+) -> Result<Output, Failure> {
+    let report = result?.coupling_report(&[path.to_owned()])?;
     let text = match &report {
         CouplingReport::Unavailable { .. } => COUPLING_UNAVAILABLE.to_owned(),
         CouplingReport::Ready { unobserved_paths, .. } if unobserved_paths.contains(&path) => {
@@ -126,12 +131,11 @@ async fn coupling(path: String, target: &Target) -> Result<Output, Failure> {
         CouplingReport::Ready { relations, .. } => {
             let mut lines = vec![COUPLING_READY.to_owned()];
             for relation in relations {
-                let Some(score) = workspace_runtime::repository_insights::relation_score(
+                let score = workspace_runtime::repository_insights::relation_score(
                     relation.support,
                     relation.path_commits,
-                ) else {
-                    return coupling_unavailable();
-                };
+                )
+                .ok_or_else(|| Error::Validation { reason: INVALID_COUPLING_COUNTS.to_owned() })?;
                 lines.push(format!(
                     "{}: {:.0}% ({} shared / {} path commits)",
                     relation.companion,

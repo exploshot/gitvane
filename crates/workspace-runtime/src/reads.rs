@@ -824,7 +824,7 @@ fn dispatch_read(
             let cache = services.graph_cache.as_ref().map(|service| service.database());
             let request = ReadOperation::Coupling { paths };
             validated(
-                ReadResult::Coupling(crate::repository_insights::coupling_sample(path, cache)),
+                ReadResult::Coupling(crate::repository_insights::coupling_sample(path, cache)?),
                 &request,
             )
         }

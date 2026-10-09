@@ -319,7 +319,7 @@ static int handshake_control(int channel, const uint8_t *frame, uint32_t length,
         || memcmp(frame + PROFILE_PAYLOAD_OFFSET, PROFILE_HELLO,
             sizeof(PROFILE_HELLO) - 1) != 0) { return -1; }
     char digest[PROFILE_MANIFEST_DIGEST_BYTES + 1];
-    struct stat mount;
+    struct stat metadata;
     const uint8_t *digest_bytes = frame + PROFILE_PAYLOAD_OFFSET + sizeof(PROFILE_HELLO) - 1;
     for (size_t index = 0; index < PROFILE_MANIFEST_DIGEST_BYTES; index++) {
         uint8_t digit = digest_bytes[index];
@@ -328,9 +328,42 @@ static int handshake_control(int channel, const uint8_t *frame, uint32_t length,
         digest[index] = (char)digit;
     }
     digest[PROFILE_MANIFEST_DIGEST_BYTES] = '\0';
-    if (stat(PROFILE_WORKTREE_ROOT, &mount) != 0 || !S_ISDIR(mount.st_mode)) {
-        return -1;
+    int root = open(PROFILE_WORKTREE_ROOT,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (root < 0) { return -1; }
+    int gitlink = openat(root, ".git", O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    int valid = fstat(root, &metadata) == 0 && S_ISDIR(metadata.st_mode)
+        && gitlink >= 0 && fstat(gitlink, &metadata) == 0 && S_ISREG(metadata.st_mode)
+        && metadata.st_size > 0 && metadata.st_size <= PROFILE_GITLINK_MAX_BYTES;
+    char gitlink_hex[PROFILE_GITLINK_MAX_BYTES * 2 + 1];
+    if (valid) {
+        size_t count = (size_t)metadata.st_size;
+        uint8_t bytes[PROFILE_GITLINK_MAX_BYTES + 1];
+        size_t offset = 0;
+        while (offset < count) {
+            ssize_t received = read(gitlink, bytes + offset, count - offset);
+            if (received < 0 && errno == EINTR) { continue; }
+            if (received <= 0) { valid = 0; break; }
+            offset += (size_t)received;
+        }
+        if (valid) {
+            ssize_t extra;
+            do { extra = read(gitlink, bytes + count, 1); }
+            while (extra < 0 && errno == EINTR);
+            if (extra != 0) { valid = 0; }
+        }
+        const char digits[] = "0123456789abcdef";
+        if (valid) {
+            for (size_t index = 0; index < count; index++) {
+                gitlink_hex[index * 2] = digits[bytes[index] >> PROFILE_HEX_NIBBLE_BITS];
+                gitlink_hex[index * 2 + 1] = digits[bytes[index] & PROFILE_HEX_LOW_NIBBLE];
+            }
+            gitlink_hex[count * 2] = '\0';
+        }
     }
+    if (gitlink >= 0) { close(gitlink); }
+    close(root);
+    if (!valid) { return -1; }
     char payload[PROFILE_HANDSHAKE_REPLY_BYTES];
     int used = snprintf(payload, sizeof(payload),
         "{\"version\":%d,\"session_id\":\"%.*s\",\"nonce\":[",
@@ -343,8 +376,8 @@ static int handshake_control(int channel, const uint8_t *frame, uint32_t length,
         used += written;
     }
     int written = snprintf(payload + used, sizeof(payload) - (size_t)used,
-        "],\"manifest_digest\":\"%s\",\"mount_root\":{\"device\":%llu,\"inode\":%llu}}",
-        digest, (unsigned long long)mount.st_dev, (unsigned long long)mount.st_ino);
+        "],\"manifest_digest\":\"%s\",\"mount_root\":{\"gitlink\":\"%s\"}}",
+        digest, gitlink_hex);
     if (written < 0 || (size_t)written >= sizeof(payload) - (size_t)used) { return -1; }
     used += written;
     uint8_t reply[PROFILE_FRAME_METADATA_BYTES + PROFILE_HANDSHAKE_REPLY_BYTES];
@@ -430,7 +463,10 @@ static int profile_control(int channel, const uint8_t *frame, uint32_t length,
     memcpy(reply + PROFILE_PAYLOAD_OFFSET, ack, ack_length);
     memcpy(reply + PROFILE_PAYLOAD_OFFSET + ack_length, cli, cli_length);
     int result = send_frame(channel, reply, (uint32_t)reply_length, deadline_ms);
-    if (!state->installed) { clear_profile(state); }
+    if (!state->installed) {
+        state->cli = NULL;
+        state->file = NULL;
+    }
     return result;
 }
 
@@ -451,6 +487,13 @@ static int session_control(int channel, const uint8_t *frame, uint32_t length,
             return -1;
         }
         state->capability_received = 1;
+        return 0;
+    }
+    if (state->capability_received
+        && ((payload_length == sizeof(PROFILE_STDIN_CLOSED) - 1
+            && memcmp(payload, PROFILE_STDIN_CLOSED, payload_length) == 0)
+            || (payload_length == sizeof(PROFILE_EXIT) - 1
+                && memcmp(payload, PROFILE_EXIT, payload_length) == 0))) {
         return 0;
     }
     return state->capability_received

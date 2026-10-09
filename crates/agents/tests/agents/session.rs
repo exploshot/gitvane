@@ -1577,11 +1577,8 @@ impl SessionBackend for FakeBackend {
             let moved = self.worktree_path.with_extension("held");
             fs::rename(&self.worktree_path, &moved).expect("move held worktree");
             fs::create_dir(&self.worktree_path).expect("replacement share");
-            let metadata = fs::metadata(&self.worktree_path).expect("replacement identity");
-            *self.mounted_root.lock().expect("mounted root") = Some(MountIdentity {
-                device: std::os::unix::fs::MetadataExt::dev(&metadata),
-                inode: std::os::unix::fs::MetadataExt::ino(&metadata),
-            });
+            *self.mounted_root.lock().expect("mounted root") =
+                Some(MountIdentity { gitlink: "other-worktree".to_owned() });
             fs::remove_dir(&self.worktree_path).expect("remove replacement");
             fs::rename(&moved, &self.worktree_path).expect("restore held worktree");
         }
@@ -2056,7 +2053,7 @@ impl GuestTransport for FakeTransport {
             session_id: description.session_id.clone(),
             nonce: nonce.to_vec(),
             manifest_digest: MANIFEST_DIGEST.to_owned(),
-            mount_root: *self.mounted_root.lock().expect("mounted root"),
+            mount_root: self.mounted_root.lock().expect("mounted root").clone(),
         };
         if matches!(
             self.failure,

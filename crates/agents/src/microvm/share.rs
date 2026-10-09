@@ -3,6 +3,7 @@ use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
 use rustix::fs::{Mode, OFlags, open, openat};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 #[cfg(target_os = "linux")]
 use std::fs;
 use std::fs::File;
@@ -22,6 +23,8 @@ const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 const FILE_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
+const GITLINK_FILE: &str = ".git";
+const MAX_GITLINK_BYTES: usize = 4096;
 pub const MAX_ANCHORED_FILE_BYTES: u64 = 16 * 1024 * 1024;
 #[cfg(target_os = "linux")]
 const MOUNTINFO_PATH: &str = "/proc/self/mountinfo";
@@ -131,12 +134,15 @@ impl WorktreeShare {
     }
 
     pub fn mount_identity(&self) -> Result<MountIdentity> {
-        let metadata =
-            self.directory.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
-        if metadata.dev() != self.device || metadata.ino() != self.inode {
+        let gitlink = self.reader().read(Path::new(GITLINK_FILE))?;
+        if gitlink.bytes.is_empty() || gitlink.bytes.len() > MAX_GITLINK_BYTES {
             return Err(unsafe_worktree(MicroVmStage::Mount));
         }
-        Ok(MountIdentity { device: metadata.dev(), inode: metadata.ino() })
+        let mut encoded = String::with_capacity(gitlink.bytes.len() * 2);
+        for byte in gitlink.bytes {
+            write!(&mut encoded, "{byte:02x}").map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        }
+        Ok(MountIdentity { gitlink: encoded })
     }
 
     pub(crate) fn directory(&self) -> Result<&File> {

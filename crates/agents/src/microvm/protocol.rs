@@ -273,10 +273,10 @@ pub struct GuestHandshake {
     pub mount_root: Option<MountIdentity>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MountIdentity {
-    pub device: u64,
-    pub inode: u64,
+    pub gitlink: String,
 }
 
 impl GuestHandshake {
@@ -300,8 +300,8 @@ impl GuestHandshake {
         })
     }
 
-    pub fn verify_mount_root(&self, expected: MountIdentity) -> Result<()> {
-        if self.mount_root != Some(expected) {
+    pub fn verify_mount_root(&self, expected: &MountIdentity) -> Result<()> {
+        if self.mount_root.as_ref() != Some(expected) {
             return Err(Error::MicroVmRefused {
                 stage: MicroVmStage::Mount,
                 reason: MicroVmRefusal::ShareMountMismatch,

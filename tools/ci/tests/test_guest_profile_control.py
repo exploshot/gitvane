@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -27,6 +28,7 @@ NONCE = bytes(range(32))
 INSTALL_SEQUENCE = 2
 REVOKE_SEQUENCE = 3
 CREDENTIAL = b' {"token":"selected"}\n'
+GITLINK = b'gitdir: /host/agent-worktree\n'
 
 
 def section(source, start, end):
@@ -94,8 +96,10 @@ def harness_source(directory):
         '        printf("%d %o %lld ", result, found ? metadata.st_mode & 0777 : 0,',
         '            found ? (long long)metadata.st_size : -1LL);',
         '        if (result == 0 && length != 0 && request[1] == PROFILE_FRAME_CHANNEL',
-        '            && (argc == 2 || request[PROFILE_PAYLOAD_OFFSET] != \'c\')) {',
-        '            uint8_t reply[1024];',
+        '            && (argc == 2 || request[PROFILE_PAYLOAD_OFFSET] == \'h\'',
+        '                || request[PROFILE_PAYLOAD_OFFSET] == \'o\')) {',
+        '            uint8_t reply[PROFILE_HANDSHAKE_REPLY_BYTES + PROFILE_FRAME_METADATA_BYTES',
+        '                + FRAME_PREFIX_BYTES];',
         '            ssize_t size = read(channels[1], reply, sizeof(reply));',
         '            if (size <= 0) { return 2; }',
         '            for (ssize_t byte = 0; byte < size; byte++) { printf("%02x", reply[byte]); }',
@@ -109,7 +113,7 @@ def harness_source(directory):
     ])
 
 
-def listener_harness_source(directory):
+def listener_harness_source(directory, guest_worktree):
     source = SERVICE.read_text()
     header = HEADER.read_text()
     return '\n'.join([
@@ -128,8 +132,15 @@ def listener_harness_source(directory):
         '#include <sys/wait.h>',
         '#include <time.h>',
         '#include <unistd.h>',
+        '#define GUEST_DEVICE_DELTA 1',
+        'static int guest_fstat(int fd, struct stat *metadata) {',
+        '    int result = fstat(fd, metadata);',
+        '    if (result == 0) { metadata->st_dev += GUEST_DEVICE_DELTA; }',
+        '    return result;',
+        '}',
+        '#define fstat guest_fstat',
         f'#define PROFILE_ROOT {json.dumps(str(directory))}',
-        f'#define PROFILE_WORKTREE_ROOT {json.dumps(str(directory))}',
+        f'#define PROFILE_WORKTREE_ROOT {json.dumps(str(guest_worktree))}',
         '#define INBOX_DOORBELL_PROGRAM "/bin/doorbell"',
         header,
         section(source, '#define MAX_REQUEST_BYTES', 'struct profile_state {'),
@@ -186,6 +197,13 @@ class GuestProfileControlTests(unittest.TestCase):
             self.assertIsNotNone(guest)
             self.assertIsNotNone(host_value)
             self.assertEqual(guest.group(1), host_value.group(1))
+        for guest_name, host_name in (('PROFILE_STDIN_CLOSED', 'CONTROL_STDIN_CLOSED'),
+                                      ('PROFILE_EXIT', 'CONTROL_EXIT')):
+            guest = re.search(rf'#define {guest_name} "([^"]+)"', header)
+            host_value = re.search(rf'const {host_name}: &\[u8\] = b"([^"]+)";', host)
+            self.assertIsNotNone(guest)
+            self.assertIsNotNone(host_value)
+            self.assertEqual(guest.group(1), host_value.group(1))
         self.assertIn('PROFILE_FRAME_METADATA_BYTES 74', header)
         self.assertIn('PROFILE_FRAME_MAX_PAYLOAD_BYTES 65536', header)
         self.assertIn('PROFILE_ROOT "/run/gitvane"', header)
@@ -217,6 +235,7 @@ class GuestProfileControlTests(unittest.TestCase):
         self.assertIn('#define PROFILE_HELLO "hello:"', HEADER.read_text())
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            (root / '.git').write_bytes(GITLINK)
             program = self.build_parser(compiler, root)
             install = frame(b'oauth-install:' + bytes((len(b'codex'),)) + b'codex' + CREDENTIAL)
             cases = [
@@ -225,6 +244,8 @@ class GuestProfileControlTests(unittest.TestCase):
                 frame(b'capability:issued', CAPABILITY_SEQUENCE),
                 install,
                 frame(b'oauth-revoke:codex', REVOKE_SEQUENCE),
+                frame(b'stdin-closed', REVOKE_SEQUENCE + 1),
+                frame(b'exit', REVOKE_SEQUENCE + 2),
                 frame(b'hello:bad', HELLO_SEQUENCE),
             ]
             result = subprocess.run(
@@ -251,12 +272,12 @@ class GuestProfileControlTests(unittest.TestCase):
             self.assertGreater(len(handshake_payload['nonce']), 0)
             self.assertEqual(handshake_payload['nonce'], list(NONCE))
             self.assertEqual(handshake_payload['manifest_digest'], HELLO_DIGEST)
-            self.assertEqual(handshake_payload['mount_root']['device'], root.stat().st_dev)
-            self.assertEqual(handshake_payload['mount_root']['inode'], root.stat().st_ino)
+            self.assertEqual(handshake_payload['mount_root'], {'gitlink': GITLINK.hex()})
             self.assertEqual(int(fields[3][1], 8), PROFILE_FILE_MODE)
             self.assertEqual(int(fields[3][2]), len(CREDENTIAL))
             self.assertEqual(bytes.fromhex(fields[3][3])[78:], b'oauth-installed:codex')
             self.assertEqual(bytes.fromhex(fields[4][3])[78:], b'oauth-revoked:codex')
+            self.assertEqual([row[3] for row in fields[5:7]], ['', ''])
             self.assertFalse((root / 'codex/auth.json').exists())
 
     def test_listener_socket_reaches_credential_install_after_native_hello(self):
@@ -264,10 +285,20 @@ class GuestProfileControlTests(unittest.TestCase):
         self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            host_worktree = root / 'host-worktree'
+            guest_worktree = root / 'guest-worktree'
+            host_worktree.mkdir()
+            guest_worktree.mkdir()
+            (host_worktree / '.git').write_bytes(GITLINK)
+            (guest_worktree / '.git').write_bytes(GITLINK)
+            self.assertNotEqual(host_worktree.stat().st_ino, guest_worktree.stat().st_ino)
+            self.assertNotEqual(host_worktree.stat().st_dev,
+                                guest_worktree.stat().st_dev + 1)
             program = root / 'listener'
             built = subprocess.run(
                 [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-x', 'c', '-', '-o', str(program)],
-                input=listener_harness_source(root), text=True, capture_output=True, check=False,
+                input=listener_harness_source(root, guest_worktree), text=True,
+                capture_output=True, check=False,
             )
             self.assertEqual(built.returncode, 0, built.stderr)
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
@@ -282,7 +313,10 @@ class GuestProfileControlTests(unittest.TestCase):
                             control.connect(str(root / 'listener.sock'))
                             control.sendall(record(frame(b'hello:' + HELLO_DIGEST.encode(), HELLO_SEQUENCE)))
                             reply = self.read_socket_frame(control)
-                            self.assertEqual(json.loads(reply[74:])['manifest_digest'], HELLO_DIGEST)
+                            handshake = json.loads(reply[74:])
+                            self.assertEqual(handshake['manifest_digest'], HELLO_DIGEST)
+                            self.assertEqual(handshake['mount_root']['gitlink'],
+                                             (host_worktree / '.git').read_bytes().hex())
                             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as output:
                                 output.settimeout(1)
                                 output.connect(str(root / 'listener.sock'))
@@ -300,9 +334,41 @@ class GuestProfileControlTests(unittest.TestCase):
                                 reply = self.read_socket_frame(control)
                                 self.assertEqual(reply[74:], b'oauth-revoked:codex')
                                 self.assertFalse((root / 'codex/auth.json').exists())
+                                control.sendall(record(frame(b'stdin-closed', REVOKE_SEQUENCE + 1)))
+                                control.sendall(record(frame(b'exit', REVOKE_SEQUENCE + 2)))
+                                with self.assertRaises(socket.timeout):
+                                    control.recv(1)
+                                control.sendall(record(frame(b'stdin-closed-extra',
+                                                             REVOKE_SEQUENCE + 3)))
+                                self.assertEqual(control.recv(1), b'')
                     finally:
                         guest.terminate()
                         guest.communicate(timeout=2)
+
+    def test_handshake_rejects_missing_symlinked_and_fifo_gitlink(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            program = self.build_parser(compiler, root)
+            hello = record(frame(b'hello:' + HELLO_DIGEST.encode(), HELLO_SEQUENCE))
+            missing = subprocess.run([str(program), '1', 'session'], input=hello,
+                                     capture_output=True, check=False)
+            self.assertEqual(missing.returncode, 0, missing.stderr)
+            self.assertEqual(missing.stdout.decode().split(), ['-1', '0', '-1'])
+            outside = root / 'outside'
+            outside.write_bytes(GITLINK)
+            (root / '.git').symlink_to(outside)
+            symlink = subprocess.run([str(program), '1', 'session'], input=hello,
+                                     capture_output=True, check=False)
+            self.assertEqual(symlink.returncode, 0, symlink.stderr)
+            self.assertEqual(symlink.stdout.decode().split(), ['-1', '0', '-1'])
+            (root / '.git').unlink()
+            os.mkfifo(root / '.git')
+            fifo = subprocess.run([str(program), '1', 'session'], input=hello,
+                                  capture_output=True, check=False, timeout=2)
+            self.assertEqual(fifo.returncode, 0, fifo.stderr)
+            self.assertEqual(fifo.stdout.decode().split(), ['-1', '0', '-1'])
 
     def read_socket_frame(self, stream):
         prefix = self.read_socket_exact(stream, 4)

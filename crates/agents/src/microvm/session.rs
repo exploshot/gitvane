@@ -1472,7 +1472,7 @@ impl MicroVmSession {
                 spec.description.guest_manifest_sha256(),
             )?;
             if binding == ShareBinding::GuestAttestation {
-                handshake.verify_mount_root(mount_identity)?;
+                handshake.verify_mount_root(&mount_identity)?;
             }
             Ok(())
         });

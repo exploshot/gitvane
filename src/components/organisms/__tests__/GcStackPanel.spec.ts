@@ -794,6 +794,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(store.stateFor(repoPath).createError?.code).toBe('repository_path_unavailable')
+    expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
     expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
     expect(wrapper.find('[data-stack-create-form]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-create-error]').exists()).toBe(false)
@@ -804,6 +805,7 @@ describe('GcStackPanel', () => {
     await store.reload(repoPath)
     await flushPromises()
     expect(store.stateFor(repoPath).createError).toBeNull()
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
     expect(wrapper.find('[data-stack-create-form]').exists()).toBe(true)
   })
 
@@ -886,6 +888,49 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('.sp-list-head').text()).toContain(STACK_ROW_COPY.unavailable)
   })
 
+  it('NGG-1721 records repository unavailability from a stack list load and clears it on recovery', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(ok([stack]))
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' } })
+      .mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(true)
+    await store.reload(repoPath)
+    await flushPromises()
+    expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
+
+    await store.reload(repoPath)
+    await flushPromises()
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(true)
+  })
+
+  it('NGG-1721 records repository unavailability from stack revision lookup until a load succeeds', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+
+    mockCommands.stackRevision.mockResolvedValueOnce({
+      status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
+    })
+    await store.reload(repoPath)
+    await flushPromises()
+    expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+
+    await store.reload(repoPath)
+    await flushPromises()
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(true)
+  })
+
   it('NGG-1721 hides ready cached stacks when repository loading fails', async () => {
     const stack = linearStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
@@ -933,8 +978,10 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('.sp-title').exists()).toBe(false)
     expect(wrapper.find('[data-stack-rename]').exists()).toBe(false)
     expect(toasts.items).toHaveLength(0)
+    expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
     await store.reload(repoPath)
     await flushPromises()
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
     expect(wrapper.get('.sp-title h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
   })
@@ -953,6 +1000,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(store.stateFor(repoPath).reconciliationErrors[stack.id]?.code).toBe('repository_path_unavailable')
+    expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
     expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
     expect(wrapper.find('.sp-title').exists()).toBe(false)
@@ -962,11 +1010,12 @@ describe('GcStackPanel', () => {
 
     await store.reload(repoPath)
     await flushPromises()
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
     expect(wrapper.get('.sp-title h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
   })
 
-  it('NGG-1721 hides every stack when a previously selected stack loses the repository during reconciliation', async () => {
+  it('NGG-1721 restores selected stack B after stack A loses the repository and a reload succeeds', async () => {
     const first = linearStackFixture()
     const second = linearStackFixture({
       id: 'stack-second', displayName: 'Second stack',
@@ -999,6 +1048,7 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(store.stateFor(repoPath).reconciliationErrors[first.id]?.code).toBe('repository_path_unavailable')
+    expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
     expect(store.stateFor(repoPath).selectedStackId).toBe(second.id)
     expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
     expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
@@ -1006,6 +1056,30 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('.sp-lanes').exists()).toBe(false)
     expect(wrapper.find('.sp-inspector').exists()).toBe(false)
     expect(wrapper.get('.sp-list-head').text()).toContain(STACK_ROW_COPY.unavailable)
+    expect(toasts.items).toHaveLength(0)
+
+    expect(await store.createStack(repoPath, 'Delivery', 'main', 'feature/a')).toBe(false)
+    expect(mockCommands.createStack).not.toHaveBeenCalled()
+
+    await store.reconcile(repoPath, second)
+    await flushPromises()
+    expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(ipcFailure())
+    await store.reload(repoPath)
+    await flushPromises()
+    expect(store.stateFor(repoPath).repositoryUnavailableError?.code).toBe('repository_path_unavailable')
+
+    await store.reload(repoPath)
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).repositoryUnavailableError).toBeNull()
+    expect(store.stateFor(repoPath).reconciliationErrors[first.id]?.code).toBe('repository_path_unavailable')
+    expect(store.stateFor(repoPath).selectedStackId).toBe(second.id)
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+    expect(wrapper.get('.sp-title h2').text()).toBe(second.displayName)
+    expect(wrapper.findAll('.sp-stack-card')).toHaveLength(2)
     expect(toasts.items).toHaveLength(0)
   })
 

@@ -98,6 +98,7 @@ interface StackRepoState {
   loadState: StackLoadState
   stacks: Stack[]
   loadError: IpcError | null
+  repositoryUnavailableError: IpcError | null
   reconciliationByStack: Record<string, StackReconciliation[]>
   reconciliationErrors: Record<string, IpcError>
   reconciliationPending: Record<string, boolean>
@@ -181,7 +182,7 @@ interface StackRepoState {
 function initialRepoState(): StackRepoState {
   return {
     overlapReport: null, overlapError: null,
-    loadState: 'idle', stacks: [], loadError: null, selectedStackId: null,
+    loadState: 'idle', stacks: [], loadError: null, repositoryUnavailableError: null, selectedStackId: null,
     reconciliationByStack: {}, reconciliationErrors: {}, reconciliationPending: {},
     branchSummaryState: 'idle', branchSummaries: [], branchSummaryError: null,
     branchActionErrors: {}, branchActionBusy: null, renameBusy: false, renameError: null,
@@ -211,6 +212,10 @@ function initialRepoState(): StackRepoState {
 
 function malformedPayloadError(): IpcError {
   return { code: 'validation', message: STACK_COPY.ipcFailed }
+}
+
+function recordRepositoryUnavailable(state: StackRepoState, error: IpcError): void {
+  if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) state.repositoryUnavailableError = error
 }
 
 function isSubmissionRemoteTip(value: unknown): value is StackSubmissionRemoteTip {
@@ -510,13 +515,14 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       const repository = useRepositoryStore()
       if (state.createBusy || state.loadState !== 'ready' || repository.repoPath !== repoPath || repository.loadState !== 'ready'
-        || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.createError?.code ?? '')) return false
+        || state.repositoryUnavailableError !== null) return false
       state.createBusy = true
       state.createError = null
       try {
         const result = await commands.createStack(repoPath, displayName, trunkBranch, initialBranch)
         if (result.status === 'error') {
           state.createError = result.error
+          recordRepositoryUnavailable(state, result.error)
           return false
         }
         if (!isStack(result.data) || result.data.displayName !== displayName.trim() ||
@@ -529,6 +535,7 @@ export const useStacksStore = defineStore('stacks', {
           await this.reload(repoPath)
         } catch (reason: unknown) {
           state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)
+          recordRepositoryUnavailable(state, state.loadError)
           state.loadState = 'error'
         }
         if (state.loadState === 'ready') {
@@ -541,6 +548,7 @@ export const useStacksStore = defineStore('stacks', {
         return true
       } catch (reason: unknown) {
         state.createError = toIpcError(reason, STACK_COPY.ipcFailed)
+        recordRepositoryUnavailable(state, state.createError)
         return false
       } finally {
         state.createBusy = false
@@ -562,6 +570,7 @@ export const useStacksStore = defineStore('stacks', {
         return state.stacks.some((candidate) => candidate.id === stack.id && candidate.displayName === displayName)
       } catch (reason: unknown) {
         state.renameError = toIpcError(reason, STACK_COPY.ipcFailed)
+        recordRepositoryUnavailable(state, state.renameError)
         return false
       } finally {
         state.renameBusy = false
@@ -706,6 +715,7 @@ export const useStacksStore = defineStore('stacks', {
         if (this.generations[repoPath] !== generation) return
         if (result.status === 'error') {
           state.loadError = result.error
+          recordRepositoryUnavailable(state, result.error)
           state.loadState = 'error'
           return
         }
@@ -716,12 +726,14 @@ export const useStacksStore = defineStore('stacks', {
         }
         state.stacks = result.data
         state.loadState = 'ready'
+        state.repositoryUnavailableError = null
         if (state.createError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.createError.code)) state.createError = null
         if (state.renameError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(state.renameError.code)) state.renameError = null
         if (!result.data.some((stack) => stack.id === state.selectedStackId)) this.selectStack(repoPath, result.data[0]?.id ?? null)
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== generation) return
         state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)
+        recordRepositoryUnavailable(state, state.loadError)
         state.loadState = 'error'
       }
     },
@@ -751,6 +763,7 @@ export const useStacksStore = defineStore('stacks', {
         } catch (reason: unknown) {
           const state = this.repoState(repoPath)
           state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)
+          recordRepositoryUnavailable(state, state.loadError)
           state.loadState = 'error'
         } finally {
           delete this.reloading[repoPath]
@@ -776,6 +789,7 @@ export const useStacksStore = defineStore('stacks', {
         if (this.reconciliationGenerations[key] !== generation) return
         if (result.status === 'error') {
           state.reconciliationErrors[stack.id] = result.error
+          recordRepositoryUnavailable(state, result.error)
           return
         }
         if (!isStackReconciliation(result.data, stack)) {
@@ -787,6 +801,7 @@ export const useStacksStore = defineStore('stacks', {
       } catch (reason: unknown) {
         if (this.reconciliationGenerations[key] !== generation) return
         state.reconciliationErrors[stack.id] = toIpcError(reason, STACK_COPY.ipcFailed)
+        recordRepositoryUnavailable(state, state.reconciliationErrors[stack.id])
       } finally {
         if (this.reconciliationGenerations[key] === generation) delete state.reconciliationPending[stack.id]
       }

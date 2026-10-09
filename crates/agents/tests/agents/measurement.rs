@@ -70,7 +70,20 @@ fn guest_io_sample_rejects_incomplete_or_reversed_phase() {
             bytes: IO_BYTES - 1,
         },
     ];
-    assert!(cases.len() >= 4);
+    let valid = harness::guest_io_sample(harness::GuestIoTimes {
+        write_start_ns: 1,
+        write_end_ns: 2,
+        read_start_ns: 2,
+        read_end_ns: 3,
+        bytes: IO_BYTES,
+    })
+    .expect("measured phases");
+    let measured_phases = [valid.write_bytes_per_second, valid.read_bytes_per_second]
+        .into_iter()
+        .filter(|throughput| *throughput > 0)
+        .count();
+    assert!(measured_phases >= 2);
+    assert!(cases.len() > measured_phases);
     for case in cases {
         assert!(matches!(harness::guest_io_sample(case), Err(MeasurementError::Invalid(_))));
     }

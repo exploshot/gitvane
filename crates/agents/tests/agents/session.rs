@@ -417,6 +417,21 @@ fn contained_timing() -> WorkerTiming {
 const GUEST_ACK: &[u8] = b"ACK1";
 const GUEST_EXIT_WITH_RESIDUE: [u8; 6] = [3, 0, 0, 0, 0, 1];
 const GUEST_TIMEOUT_FRAME: &[u8] = &[5];
+const MEASURED_IO_FILE: &str = "ngg-microvm-bench-payload";
+const MEASURED_IO_BYTE: u8 = b'Z';
+const MEASURED_IO_BYTES: usize = 1024 * 1024;
+const MEASURED_IO_MODE: u32 = 0o644;
+const MEASURED_IO_PROGRAM: &str = "/bin/python3";
+const MEASURED_WRITE_START_NS: u64 = 1;
+const MEASURED_WRITE_END_NS: u64 = 2;
+const MEASURED_READ_END_NS: u64 = 3;
+const GUEST_REQUEST_PREFIX_BYTES: usize = 4;
+const GUEST_REQUEST_COMMAND_INDEX: usize = 8;
+const GUEST_REQUEST_MAGIC: &[u8] = b"GVT1";
+const GUEST_ACK_FRAME_BYTES: usize = 8;
+const GUEST_STDOUT_KIND: u8 = 1;
+const BLOCKED_GUEST_READ: Duration = Duration::from_secs(9);
+const BLOCKED_GUEST_CHECK: Duration = Duration::from_millis(100);
 
 fn guest_frame(payload: &[u8]) -> Vec<u8> {
     let mut frame =
@@ -1506,6 +1521,7 @@ struct FakeBackend {
     mounted_root: Arc<Mutex<Option<MountIdentity>>>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
+    blocked_guest_read: Arc<AtomicBool>,
 }
 
 impl SessionBackend for FakeBackend {
@@ -1572,6 +1588,8 @@ impl SessionBackend for FakeBackend {
             exit_notify: Arc::clone(&self.exit_notify),
             doorbell_requests: Arc::clone(&self.doorbell_requests),
             doorbell_reply: Arc::clone(&self.doorbell_reply),
+            blocked_guest_read: Arc::clone(&self.blocked_guest_read),
+            worktree_path: self.worktree_path.clone(),
             identity: matches!(
                 self.failure,
                 Some(Failure::Identity | Failure::MeasuredIdentityHandshake)
@@ -1617,6 +1635,8 @@ struct FakeDriver {
     exit_notify: Arc<Notify>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
+    blocked_guest_read: Arc<AtomicBool>,
+    worktree_path: PathBuf,
     identity: bool,
     binding: ShareBinding,
 }
@@ -1656,6 +1676,8 @@ impl BackendDriver for FakeDriver {
         Ok(Box::new(FakeDoorbellStream {
             reply: Cursor::new(self.doorbell_reply.lock().expect("guest reply").clone()),
             requests: Arc::clone(&self.doorbell_requests),
+            blocked_guest_read: Arc::clone(&self.blocked_guest_read),
+            worktree_path: self.worktree_path.clone(),
         }))
     }
 }
@@ -1663,10 +1685,17 @@ impl BackendDriver for FakeDriver {
 struct FakeDoorbellStream {
     reply: Cursor<Vec<u8>>,
     requests: Arc<Mutex<Vec<Vec<u8>>>>,
+    blocked_guest_read: Arc<AtomicBool>,
+    worktree_path: PathBuf,
 }
 
 impl Read for FakeDoorbellStream {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        if self.blocked_guest_read.load(Ordering::Acquire)
+            && self.reply.position() == self.reply.get_ref().len() as u64
+        {
+            std::thread::sleep(BLOCKED_GUEST_READ);
+        }
         self.reply.read(bytes)
     }
 }
@@ -1674,6 +1703,38 @@ impl Read for FakeDoorbellStream {
 impl Write for FakeDoorbellStream {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.requests.lock().expect("requests").push(bytes.to_vec());
+        let python =
+            agents::microvm::task_protocol::supported_executable(Path::new(MEASURED_IO_PROGRAM))
+                .expect("fixture command set");
+        if bytes.get(GUEST_REQUEST_PREFIX_BYTES..GUEST_REQUEST_COMMAND_INDEX)
+            == Some(GUEST_REQUEST_MAGIC)
+            && bytes.get(GUEST_REQUEST_COMMAND_INDEX) == Some(&python)
+        {
+            let path = self.worktree_path.join(MEASURED_IO_FILE);
+            if path.exists() {
+                fs::remove_file(path)?;
+            } else {
+                fs::write(&path, vec![MEASURED_IO_BYTE; MEASURED_IO_BYTES])?;
+                fs::set_permissions(&path, fs::Permissions::from_mode(MEASURED_IO_MODE))?;
+                let timing = serde_json::json!({
+                    "write_start_ns": MEASURED_WRITE_START_NS,
+                    "write_end_ns": MEASURED_WRITE_END_NS,
+                    "read_start_ns": MEASURED_WRITE_END_NS,
+                    "read_end_ns": MEASURED_READ_END_NS,
+                    "bytes": MEASURED_IO_BYTES,
+                });
+                let mut reply = DOORBELL_REPLY[..GUEST_ACK_FRAME_BYTES].to_vec();
+                let output = serde_json::to_vec(&timing).expect("timing JSON");
+                let mut payload = vec![GUEST_STDOUT_KIND];
+                payload.extend_from_slice(&output);
+                reply.extend_from_slice(
+                    &u32::try_from(payload.len()).expect("bounded timing").to_be_bytes(),
+                );
+                reply.extend_from_slice(&payload);
+                reply.extend_from_slice(&DOORBELL_REPLY[GUEST_ACK_FRAME_BYTES..]);
+                self.reply = Cursor::new(reply);
+            }
+        }
         Ok(bytes.len())
     }
 
@@ -1688,7 +1749,12 @@ impl VmStream for FakeDoorbellStream {
     }
 
     fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
-        Ok(Box::new(Self { reply: self.reply.clone(), requests: Arc::clone(&self.requests) }))
+        Ok(Box::new(Self {
+            reply: self.reply.clone(),
+            requests: Arc::clone(&self.requests),
+            blocked_guest_read: Arc::clone(&self.blocked_guest_read),
+            worktree_path: self.worktree_path.clone(),
+        }))
     }
 }
 
@@ -2242,6 +2308,7 @@ struct Fixture {
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
+    blocked_guest_read: Arc<AtomicBool>,
     frames_drained: Arc<Notify>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     resume_record: Arc<Notify>,
@@ -2362,6 +2429,7 @@ impl Fixture {
         let profile_frames = Arc::new(Mutex::new(Vec::new()));
         let doorbell_requests = Arc::new(Mutex::new(Vec::new()));
         let doorbell_reply = Arc::new(Mutex::new(DOORBELL_REPLY.to_vec()));
+        let blocked_guest_read = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(Mutex::new(VecDeque::new()));
         let frames_drained = Arc::new(Notify::new());
         let launch_gate = Arc::new((Mutex::new(false), Condvar::new()));
@@ -2385,6 +2453,7 @@ impl Fixture {
             mounted_root: Arc::clone(&mounted_root),
             doorbell_requests: Arc::clone(&doorbell_requests),
             doorbell_reply: Arc::clone(&doorbell_reply),
+            blocked_guest_read: Arc::clone(&blocked_guest_read),
         });
         let record_service: Arc<dyn SessionRecords> = Arc::new(FakeRecords {
             log: Arc::clone(&log),
@@ -2423,6 +2492,7 @@ impl Fixture {
             profile_frames,
             doorbell_requests,
             doorbell_reply,
+            blocked_guest_read,
             frames_drained,
             launch_gate,
             resume_record,
@@ -4352,7 +4422,39 @@ async fn measured_cycle_uses_public_session_with_fake_services() {
     assert!(timings.first_output_bytes > 0);
     assert!(timings.first_output_bytes_per_second > 0);
     assert!(timings.teardown_ns > 0);
+    assert_eq!(timings.virtiofs.bytes, MEASURED_IO_BYTES);
+    assert!(!fixture.worktree.canonical_path.join(MEASURED_IO_FILE).exists());
     assert_eq!(fixture.records.lock().expect("records").len(), 1);
+}
+
+#[tokio::test]
+async fn timed_out_guest_task_keeps_traffic_fenced_until_reader_exits() {
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("session");
+    *fixture.doorbell_reply.lock().expect("reply") =
+        DOORBELL_REPLY[..GUEST_ACK_FRAME_BYTES].to_vec();
+    fixture.blocked_guest_read.store(true, Ordering::Release);
+    let result =
+        session.run_guest_task(&contained_task_with_runtime(Duration::from_millis(1))).await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::GuestTaskTimedOut,
+        })
+    ));
+    let requests = fixture.doorbell_requests.lock().expect("requests");
+    assert!(requests.len() >= 2);
+    assert!(requests.iter().any(|request| request.as_slice() == &b"\0\0\0\x04CAN1"[..]));
+    drop(requests);
+    let mut stopped = Box::pin(session.stop(STOP_GRACE));
+    assert!(tokio::time::timeout(BLOCKED_GUEST_CHECK, &mut stopped).await.is_err());
+    let report = stopped.await.expect("stop after guest reader");
+    assert!(report.guest_stopped);
+    let log = fixture.log.lock().expect("log");
+    assert!(log.len() >= 2);
+    assert!(log.iter().filter(|entry| **entry == "backend_stop").count() >= 2);
 }
 
 #[tokio::test]

@@ -372,6 +372,8 @@ fn completion_decoder_enforces_output_updates_and_keeps_terminal() {
 #[test]
 fn timeout_terminal_decodes_as_typed_timeout() {
     let mut protocol = GuestTaskProtocol::new();
+    assert!(agents::microvm::task_protocol::is_timeout_frame(&TIMEOUT_FRAME));
+    assert!(!agents::microvm::task_protocol::is_timeout_frame(&[3, 0, 0, 0, 0, 0]));
     assert!(matches!(
         protocol.decode_event(&TIMEOUT_FRAME),
         Err(Error::MicroVmRefused {
@@ -379,6 +381,13 @@ fn timeout_terminal_decodes_as_typed_timeout() {
             reason: MicroVmRefusal::GuestTaskTimedOut,
         })
     ));
+}
+
+#[test]
+fn cancel_request_uses_framed_guest_protocol() {
+    let mut bytes = Vec::new();
+    agents::microvm::task_protocol::write_cancel(&mut bytes).expect("cancel request");
+    assert_eq!(bytes.as_slice(), b"\0\0\0\x04CAN1");
 }
 
 #[test]

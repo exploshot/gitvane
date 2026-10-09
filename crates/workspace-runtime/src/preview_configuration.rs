@@ -164,7 +164,7 @@ pub fn parse_preview_yaml(
             max_nodes: MAX_YAML_NODES,
             max_total_scalar_bytes: MAX_PREVIEW_CONFIG_BYTES,
             max_total_comment_bytes: MAX_PREVIEW_CONFIG_BYTES,
-            max_reader_input_bytes: MAX_PREVIEW_CONFIG_BYTES,
+            max_reader_input_bytes: Some(MAX_PREVIEW_CONFIG_BYTES),
             max_documents: 1,
         },
         duplicate_keys: DuplicateKeyPolicy::Error,

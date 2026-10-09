@@ -1,5 +1,6 @@
 use clap::{CommandFactory, Parser};
 use gitvane_cli::commands::{Command, insights::InsightsCommand};
+use gitvane_cli::reply::EXIT_TRANSPORT;
 use gitvane_cli::{Cli, GlobalArgs};
 use gitvane_core::provider_adapter::Adapter;
 use gitvane_core::provider_service::{Connection, ProviderService};
@@ -25,6 +26,7 @@ use std::process::Command as Process;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::net::UnixListener;
+use tokio::sync::Notify;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
@@ -37,9 +39,13 @@ const REMOTE_LABEL: &str = "CI fixture";
 const REMOTE_PATH: &str = "/srv/ci-repository";
 const REMOTE_TOKEN: [u8; 32] = [73; 32];
 const REMOTE_RUNTIME_MODE: u32 = 0o700;
+const REMOTE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const INVALID_REMOTE_TOKEN: &[u8] = b"invalid token";
+const INVALID_REMOTE_GRANT: &str = "missing-grant";
 
 struct RemoteInsightsHost {
     reads: Arc<AtomicUsize>,
+    interrupt: Option<Arc<Notify>>,
 }
 
 impl ReadHandler for RemoteInsightsHost {
@@ -84,6 +90,10 @@ impl ReadHandler for RemoteInsightsHost {
         request: RpcRequest<Self::Operation>,
         _: Cancellation,
     ) -> Result<Self::Output> {
+        if let Some(interrupt) = &self.interrupt {
+            interrupt.notify_one();
+            return std::future::pending().await;
+        }
         match request.params {
             RepositoryOperation::Read(ReadOperation::Remotes {}) => {
                 self.reads.fetch_add(1, Ordering::SeqCst);
@@ -131,6 +141,63 @@ async fn absent_repository_returns_typed_unavailable_result() {
     assert_eq!(output.command, "insights.ci");
     assert_eq!(output.result["kind"], "unavailable");
     assert_eq!(output.result["data"]["reason"], "repositoryUnavailable");
+    assert_invalid_remote_token().await;
+    assert_invalid_remote_grant().await;
+}
+
+async fn assert_invalid_remote_token() {
+    let directory = tempfile::tempdir().expect("directory");
+    std::fs::write(directory.path().join("token"), INVALID_REMOTE_TOKEN).expect("token");
+    let global = GlobalArgs {
+        remote: Some(directory.path().to_path_buf()),
+        grant: Some(REMOTE_LABEL.to_owned()),
+        ..GlobalArgs::default()
+    };
+    let failure = gitvane_cli::commands::run(
+        Command::Insights { command: InsightsCommand::Ci { number: None } },
+        &global,
+    )
+    .await
+    .expect_err("invalid token must fail");
+    assert_eq!(failure.code(), "validation");
+    assert_eq!(failure.class(), shared_errors::ErrorClass::InvalidInput);
+}
+
+async fn assert_invalid_remote_grant() {
+    let directory = tempfile::tempdir().expect("directory");
+    let runtime = directory.path().join("runtime");
+    std::fs::create_dir(&runtime).expect("runtime directory");
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(REMOTE_RUNTIME_MODE))
+        .expect("private runtime");
+    std::fs::write(runtime.join("token"), REMOTE_TOKEN).expect("runtime token");
+    let listener = UnixListener::bind(runtime.join("gitvane.sock")).expect("runtime socket");
+    let server = RemoteServer::new(
+        RemoteInsightsHost { reads: Arc::new(AtomicUsize::new(0)), interrupt: None },
+        AuthSecret::from_bytes(REMOTE_TOKEN),
+        RemoteIncarnationId::try_from("ci-insights-instance".to_owned()).expect("incarnation"),
+        ProtocolText::try_from("fixture-version".to_owned()).expect("version"),
+        TransportLimits::default(),
+    )
+    .expect("server");
+    let serving = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("client connection");
+        server.serve_private_stream(stream).await
+    });
+    let output = tokio::task::spawn_blocking(move || {
+        Process::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime)
+            .args(["--grant", INVALID_REMOTE_GRANT, "--json", "insights", "ci"])
+            .output()
+            .expect("gv output")
+    })
+    .await
+    .expect("gv task");
+    serving.abort();
+    assert_eq!(output.status.code(), Some(2));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("gv reply");
+    assert_eq!(reply["code"], "validation");
+    assert_eq!(reply["class"], "invalid_input");
 }
 
 #[tokio::test]
@@ -219,7 +286,7 @@ async fn remote_ci_command_dispatch_reads_session_before_provider_unavailable() 
     let listener = UnixListener::bind(runtime.join("gitvane.sock")).expect("runtime socket");
     let reads = Arc::new(AtomicUsize::new(0));
     let server = RemoteServer::new(
-        RemoteInsightsHost { reads: Arc::clone(&reads) },
+        RemoteInsightsHost { reads: Arc::clone(&reads), interrupt: None },
         AuthSecret::from_bytes(REMOTE_TOKEN),
         RemoteIncarnationId::try_from("ci-insights-instance".to_owned()).expect("incarnation"),
         ProtocolText::try_from("fixture-version".to_owned()).expect("version"),
@@ -249,4 +316,55 @@ async fn remote_ci_command_dispatch_reads_session_before_provider_unavailable() 
     assert_eq!(reply["result"]["kind"], "unavailable");
     assert_eq!(reply["result"]["data"]["reason"], "providerUnavailable");
     assert_eq!(reads.load(Ordering::SeqCst), 1);
+    let interrupted = interrupted_remote_command(&["insights", "ci", "--number", "17"]).await;
+    assert_eq!(interrupted["code"], "remote_transport");
+    assert_eq!(interrupted["class"], "transport");
+}
+
+pub(super) async fn interrupted_remote_command(command: &[&str]) -> serde_json::Value {
+    let directory = tempfile::tempdir().expect("directory");
+    let runtime = directory.path().join("runtime");
+    std::fs::create_dir(&runtime).expect("runtime directory");
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(REMOTE_RUNTIME_MODE))
+        .expect("private runtime");
+    std::fs::write(runtime.join("token"), REMOTE_TOKEN).expect("runtime token");
+    let listener = UnixListener::bind(runtime.join("gitvane.sock")).expect("runtime socket");
+    let interrupt = Arc::new(Notify::new());
+    let server = RemoteServer::new(
+        RemoteInsightsHost {
+            reads: Arc::new(AtomicUsize::new(0)),
+            interrupt: Some(Arc::clone(&interrupt)),
+        },
+        AuthSecret::from_bytes(REMOTE_TOKEN),
+        RemoteIncarnationId::try_from("ci-insights-instance".to_owned()).expect("incarnation"),
+        ProtocolText::try_from("fixture-version".to_owned()).expect("version"),
+        TransportLimits::default(),
+    )
+    .expect("server");
+    let serving = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("client connection");
+        server.serve_private_stream(stream).await
+    });
+    let data_directory = directory.path().join("app-data");
+    let arguments = command.iter().map(|argument| (*argument).to_owned()).collect::<Vec<_>>();
+    let process = tokio::task::spawn_blocking(move || {
+        Process::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime)
+            .args(["--grant", REMOTE_LABEL, "--json"])
+            .args(arguments)
+            .env("GITVANE_DATA_DIR", data_directory)
+            .output()
+            .expect("gv output")
+    });
+    tokio::time::timeout(REMOTE_READ_TIMEOUT, interrupt.notified())
+        .await
+        .expect("remote read must start");
+    serving.abort();
+    let output = tokio::time::timeout(REMOTE_READ_TIMEOUT, process)
+        .await
+        .expect("gv must finish")
+        .expect("gv task");
+    assert_eq!(output.status.code(), Some(i32::from(EXIT_TRANSPORT)));
+    serde_json::from_slice(&output.stdout).expect("gv reply")
 }

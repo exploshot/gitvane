@@ -293,15 +293,29 @@ fn output(report: &CiInsights) -> Result<Output, Failure> {
 pub async fn run(number: Option<u64>, global: &GlobalArgs) -> Result<Output, Failure> {
     let target = match Target::open(global).await {
         Ok(target) => target,
-        Err(_) => return output(&unavailable(CiInsightsUnavailableReason::RepositoryUnavailable)),
+        Err(error) => return ci_open_failure(error),
     };
     let report = match collect(number, &target).await {
         Ok(report) => report,
         Err(_) => unavailable(CiInsightsUnavailableReason::ProviderUnavailable),
     };
-    match target.close().await {
-        Ok(()) => output(&report),
-        Err(_) => output(&unavailable(CiInsightsUnavailableReason::RepositoryUnavailable)),
+    Failure::settle(output(&report), target.close().await)
+}
+
+fn ci_open_failure(error: Failure) -> Result<Output, Failure> {
+    match error.code() {
+        "repository_not_found"
+        | "repository_path_unavailable"
+        | "transport_repository_not_found"
+        | "remote_peer_closed"
+        | "remote_transport"
+        | "remote_connect" => {
+            output(&unavailable(CiInsightsUnavailableReason::RepositoryUnavailable))
+        }
+        _ if error.class() == shared_errors::ErrorClass::Unavailable => {
+            output(&unavailable(CiInsightsUnavailableReason::RepositoryUnavailable))
+        }
+        _ => Err(error),
     }
 }
 

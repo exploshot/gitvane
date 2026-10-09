@@ -154,8 +154,8 @@ fn insights_activity_preserves_invalid_remote_token_and_grant_failures() {
     assert_eq!(failure.code(), "validation");
 }
 
-#[test]
-fn insights_activity_preserves_shutdown_failure_after_read_failure() {
+#[tokio::test(flavor = "multi_thread")]
+async fn insights_activity_preserves_shutdown_failure_after_read_failure() {
     let read_error = gitvane_cli::Failure::Local(shared_errors::Error::Repo {
         operation: "activity_read",
         path: None,
@@ -167,6 +167,9 @@ fn insights_activity_preserves_shutdown_failure_after_read_failure() {
     assert!(matches!(&failure, gitvane_cli::Failure::Settlement { .. }));
     assert!(failure.message().contains("read failed"));
     assert!(failure.message().contains("shutdown failed"));
+    let reply = crate::ci_insights::interrupted_remote_command(&["insights", "activity"]).await;
+    assert_eq!(reply["code"], "remote_transport");
+    assert_eq!(reply["class"], "transport");
 }
 
 #[tokio::test]

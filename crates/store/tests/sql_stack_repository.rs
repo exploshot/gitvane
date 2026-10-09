@@ -141,12 +141,12 @@ fn named_stack_create_racing_with_stale_update_rejects_duplicate_branch_membersh
             assert_eq!(observed[0].nodes[0].branch_name, "base");
             checked_sender.send(()).expect("membership checked");
             created_receiver.recv().expect("competing create completed");
-            store::write_stack(&mut connection, &updated)
+            store::write_stack(&mut connection, updated)
         });
         let creator = scope.spawn(move || {
             checked_receiver.recv().expect("membership checked before create");
             let mut connection = open_in(directory_path);
-            let result = store::create_stack(&mut connection, &created, None);
+            let result = store::create_stack(&mut connection, created, None);
             created_sender.send(()).expect("create outcome delivered");
             result
         });

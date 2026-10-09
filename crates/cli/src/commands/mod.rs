@@ -4,6 +4,7 @@ pub mod agent_bus;
 pub mod agent_conflict;
 pub mod agent_tool;
 pub mod branch;
+pub mod changelog;
 pub mod checkout;
 pub mod clone;
 pub mod commit;
@@ -59,6 +60,8 @@ const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
 const SUBMODULE_ABOUT: &str = "Inspect and manage submodules";
 const SUBTREE_ABOUT: &str = "Inspect and manage subtrees";
 const LOG_ABOUT: &str = "Show commit history";
+const CHANGELOG_ABOUT: &str = "Group conventional commits between two revisions";
+const CHANGELOG_RANGE_HELP: &str = "Revision range FROM..TO";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const HISTORY_ABOUT: &str = "Purge paths and secrets from repository history";
 const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
@@ -235,6 +238,11 @@ pub enum Command {
         oneline: bool,
         #[arg(value_name = "REF", help = LOG_REF_HELP)]
         refs: Vec<String>,
+    },
+    #[command(about = CHANGELOG_ABOUT)]
+    Changelog {
+        #[arg(value_name = "FROM..TO", help = CHANGELOG_RANGE_HELP, value_parser = changelog::parse_range)]
+        range: String,
     },
     #[command(about = SHOW_ABOUT)]
     Show {
@@ -611,6 +619,7 @@ async fn dispatch(
             )
             .await
         }
+        Command::Changelog { range } => changelog::run(target, &range).await,
         Command::Show { revision } => show::run(target, &revision).await,
         Command::Graph { command: Some(command), limit, cursor, solo_ref, hidden_ref, pinned } => {
             if limit.is_some()

@@ -34,6 +34,8 @@ mod branches_tag_targets;
 mod canonical_oid_validation;
 #[path = "../change_token.rs"]
 mod change_token;
+#[path = "../changelog.rs"]
+mod changelog;
 #[path = "../checkout.rs"]
 mod checkout;
 #[path = "../cleanup_structure.rs"]

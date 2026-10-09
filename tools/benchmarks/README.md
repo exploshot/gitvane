@@ -157,9 +157,10 @@ starts at the public stop call and ends when the backend stop returns; and
 `teardown_ns` ends when the public stop returns its complete report. The first
 cycle is labeled `first in-process cycle`; later cycles are warm with respect
 to host caches. Neither label proves an OS-cold boot. Per-cycle resource
-snapshots before launch, at handshake and after teardown record VMM and
-virtiofsd PIDs, fixture mounts, sockets, scratch directories and files, and
-the host process peak RSS. A new resource after teardown
+snapshots before launch, at handshake and after teardown record session-scoped
+Linux VMM and virtiofsd PIDs, macOS in-process VM activity, fixture mounts,
+sockets, scratch directories and files, and the host process peak RSS. A new
+resource or a still-active macOS VM after teardown
 rejects the record. `first_output_bytes_per_second` is a first-chunk output
 sample, not sustained guest or VirtioFS throughput. The handshake resource
 probe runs before event receipt, so first-output

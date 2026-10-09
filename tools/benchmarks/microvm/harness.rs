@@ -46,6 +46,8 @@ const NANOS_PER_SECOND: u64 = 1_000_000_000;
 #[cfg(target_os = "linux")]
 const LINUX_RUSAGE_KIB: u64 = 1024;
 const FIRST_CYCLE_LABEL: &str = "first in-process cycle";
+const RUNTIME_DIRECTORY: &str = "runtime";
+const SCRATCH_DIRECTORY: &str = "scratch";
 
 #[derive(Debug)]
 pub enum MeasurementError {
@@ -252,6 +254,7 @@ pub struct CycleTimings {
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 pub struct ResourceSnapshot {
     pub vmm_pids: Vec<u32>,
+    pub in_process_vm_active: bool,
     pub virtiofsd_pids: Vec<u32>,
     pub mounts: Vec<String>,
     pub sockets: Vec<String>,
@@ -278,32 +281,20 @@ pub struct NativeResourceProbe {
 impl ResourceProbe for NativeResourceProbe {
     fn snapshot(&self) -> MeasurementResult<ResourceSnapshot> {
         let roots = self.roots.lock().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
-        let process_lines = command_output("ps", &["-axo", "pid=,command="])?;
         let mut snapshot = ResourceSnapshot::default();
-        for line in process_lines.lines() {
-            let mut fields = line.split_whitespace();
-            let pid = fields.next().and_then(|value| value.parse::<u32>().ok());
-            let name = fields
-                .next()
-                .and_then(|value| Path::new(value).file_name())
-                .and_then(|value| value.to_str());
-            if let (Some(pid), Some(name)) = (pid, name) {
-                match name {
-                    "cloud-hypervisor" => snapshot.vmm_pids.push(pid),
-                    "virtiofsd" => snapshot.virtiofsd_pids.push(pid),
-                    _ => {}
-                }
-            }
+        #[cfg(target_os = "linux")]
+        {
+            let process_lines = command_output("ps", &["-axo", "pid=,command="])?;
+            (snapshot.vmm_pids, snapshot.virtiofsd_pids) =
+                owned_process_pids(&process_lines, &roots)?;
         }
-        #[cfg(target_os = "macos")]
-        snapshot.vmm_pids.push(std::process::id());
         let mounts = command_output("mount", &[])?;
         for (index, root) in roots.iter().enumerate() {
             let root_text = root.to_str().ok_or(MeasurementError::Invalid(INVALID_RESOURCES))?;
             for line in mounts.lines().filter(|line| line.contains(root_text)) {
                 snapshot.mounts.push(line.replace(root_text, &index.to_string()));
             }
-            for name in ["runtime", "scratch"] {
+            for name in [RUNTIME_DIRECTORY, SCRATCH_DIRECTORY] {
                 let directory = root.join(name);
                 if directory.exists() {
                     scan_resources(&directory, root, index, &mut snapshot)?;
@@ -319,6 +310,43 @@ impl ResourceProbe for NativeResourceProbe {
         snapshot.host_peak_rss_bytes = host_peak_rss_bytes()?;
         Ok(snapshot)
     }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn owned_process_pids(
+    process_lines: &str,
+    roots: &[PathBuf],
+) -> MeasurementResult<(Vec<u32>, Vec<u32>)> {
+    let runtime_paths = roots
+        .iter()
+        .map(|root| {
+            root.join(RUNTIME_DIRECTORY)
+                .to_str()
+                .map(|path| format!("{path}/"))
+                .ok_or(MeasurementError::Invalid(INVALID_RESOURCES))
+        })
+        .collect::<MeasurementResult<Vec<_>>>()?;
+    let mut vmm_pids = Vec::new();
+    let mut virtiofsd_pids = Vec::new();
+    for line in process_lines.lines() {
+        let mut fields = line.split_whitespace();
+        let pid = fields.next().and_then(|value| value.parse::<u32>().ok());
+        let name = fields
+            .next()
+            .and_then(|value| Path::new(value).file_name())
+            .and_then(|value| value.to_str());
+        if !runtime_paths.iter().any(|path| line.contains(path)) {
+            continue;
+        }
+        match (pid, name) {
+            (Some(pid), Some("cloud-hypervisor")) => vmm_pids.push(pid),
+            (Some(pid), Some("virtiofsd")) => virtiofsd_pids.push(pid),
+            _ => {}
+        }
+    }
+    vmm_pids.sort_unstable();
+    virtiofsd_pids.sort_unstable();
+    Ok((vmm_pids, virtiofsd_pids))
 }
 
 fn scan_resources(
@@ -339,11 +367,11 @@ fn scan_resources(
         if kind.is_socket() {
             snapshot.sockets.push(identifier);
         } else if kind.is_dir() {
-            if directory.file_name().is_some_and(|name| name == "scratch") {
+            if directory.file_name().is_some_and(|name| name == SCRATCH_DIRECTORY) {
                 snapshot.scratch_dirs.push(identifier);
             }
             scan_resources(&path, root, index, snapshot)?;
-        } else if kind.is_file() && path.starts_with(root.join("scratch")) {
+        } else if kind.is_file() && path.starts_with(root.join(SCRATCH_DIRECTORY)) {
             snapshot.scratch_files.push(identifier);
         }
     }
@@ -397,6 +425,7 @@ pub struct MeasurementRecord {
 pub trait SessionCycle: Send {
     fn run(&mut self) -> MeasurementFuture<'_, CycleTimings>;
     fn in_cycle_snapshot(&self) -> MeasurementResult<Option<ResourceSnapshot>>;
+    fn in_process_vm_active(&self) -> MeasurementResult<bool>;
 }
 
 #[derive(Default)]
@@ -432,6 +461,7 @@ struct MeasuredBackend {
     inner: Arc<dyn SessionBackend>,
     marks: SharedMilestones,
     clock: Arc<dyn MeasurementClock>,
+    launched: Arc<Mutex<Option<Arc<BackendHandle>>>>,
 }
 
 impl SessionBackend for MeasuredBackend {
@@ -451,7 +481,11 @@ impl SessionBackend for MeasuredBackend {
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {
         mark(Milestone::Preflight, &self.marks, self.clock.as_ref())?;
-        let inner = self.inner.launch(spec, share, scratch)?;
+        let inner = Arc::new(self.inner.launch(spec, share, scratch)?);
+        *self.launched.lock().map_err(|_| Error::MicroVmRefused {
+            stage: MicroVmStage::Boot,
+            reason: MicroVmRefusal::InsufficientIsolation,
+        })? = Some(Arc::clone(&inner));
         Ok(BackendHandle::from_driver(Box::new(MeasuredDriver {
             inner,
             marks: Arc::clone(&self.marks),
@@ -464,7 +498,7 @@ impl SessionBackend for MeasuredBackend {
 }
 
 struct MeasuredDriver {
-    inner: BackendHandle,
+    inner: Arc<BackendHandle>,
     marks: SharedMilestones,
     clock: Arc<dyn MeasurementClock>,
 }
@@ -472,6 +506,10 @@ struct MeasuredDriver {
 impl BackendDriver for MeasuredDriver {
     fn share_binding(&self) -> ShareBinding {
         self.inner.share_binding()
+    }
+
+    fn in_process_vm_active(&self) -> Result<bool> {
+        self.inner.in_process_vm_active()
     }
 
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
@@ -513,10 +551,11 @@ impl GuestTransport for MeasuredTransport {
             })?
             .clone();
         if let Some(probe) = probe {
-            let sample = probe.snapshot().map_err(|_| Error::MicroVmRefused {
+            let mut sample = probe.snapshot().map_err(|_| Error::MicroVmRefused {
                 stage: MicroVmStage::Handshake,
                 reason: MicroVmRefusal::InsufficientIsolation,
             })?;
+            sample.in_process_vm_active = backend.in_process_vm_active()?;
             *self.in_cycle.lock().map_err(|_| Error::MicroVmRefused {
                 stage: MicroVmStage::Handshake,
                 reason: MicroVmRefusal::InsufficientIsolation,
@@ -563,6 +602,7 @@ pub struct MicroVmCycle {
     marks: SharedMilestones,
     resource_probe: Arc<Mutex<Option<Arc<dyn ResourceProbe>>>>,
     in_cycle: Arc<Mutex<Option<ResourceSnapshot>>>,
+    launched: Arc<Mutex<Option<Arc<BackendHandle>>>>,
 }
 
 impl MicroVmCycle {
@@ -578,11 +618,13 @@ impl MicroVmCycle {
         let marks = Arc::new(Mutex::new(Milestones::default()));
         let resource_probe = Arc::new(Mutex::new(None));
         let in_cycle = Arc::new(Mutex::new(None));
+        let launched = Arc::new(Mutex::new(None));
         let services = SessionServices::new(
             Arc::new(MeasuredBackend {
                 inner: backend,
                 marks: Arc::clone(&marks),
                 clock: Arc::clone(&clock),
+                launched: Arc::clone(&launched),
             }),
             records,
             gateway,
@@ -595,7 +637,7 @@ impl MicroVmCycle {
             }),
             session_clock,
         );
-        Self { spec: Some(spec), services, clock, marks, resource_probe, in_cycle }
+        Self { spec: Some(spec), services, clock, marks, resource_probe, in_cycle, launched }
     }
 
     pub fn with_resource_probe(self, probe: Arc<dyn ResourceProbe>) -> MeasurementResult<Self> {
@@ -606,6 +648,16 @@ impl MicroVmCycle {
 }
 
 impl SessionCycle for MicroVmCycle {
+    fn in_process_vm_active(&self) -> MeasurementResult<bool> {
+        let mut launched =
+            self.launched.lock().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+        launched
+            .take()
+            .ok_or(MeasurementError::Invalid(INVALID_RESOURCES))?
+            .in_process_vm_active()
+            .map_err(MeasurementError::from)
+    }
+
     fn in_cycle_snapshot(&self) -> MeasurementResult<Option<ResourceSnapshot>> {
         self.in_cycle
             .lock()
@@ -714,9 +766,12 @@ pub async fn measure_microvm(spec: MeasurementSpec<'_>) -> MeasurementResult<Mea
         cycles.push(cycle.run().await?);
         let during = cycle.in_cycle_snapshot()?;
         if let Some(probe) = spec.resource_probe {
-            let after = probe.snapshot()?;
+            let in_process_vm_active = cycle.in_process_vm_active()?;
+            let mut after = probe.snapshot()?;
+            after.in_process_vm_active = in_process_vm_active;
             let before = before.ok_or(MeasurementError::Invalid(INVALID_RESOURCES))?;
             if added(&before.vmm_pids, &after.vmm_pids)
+                || after.in_process_vm_active
                 || added(&before.virtiofsd_pids, &after.virtiofsd_pids)
                 || added(&before.mounts, &after.mounts)
                 || added(&before.sockets, &after.sockets)

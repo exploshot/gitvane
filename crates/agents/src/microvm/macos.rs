@@ -136,6 +136,10 @@ impl BackendDriver for VzActor {
         ShareBinding::GuestAttestation
     }
 
+    fn in_process_vm_active(&self) -> Result<bool> {
+        Ok(self.state()? != VZVirtualMachineState::Stopped)
+    }
+
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
         if self.state()? == VZVirtualMachineState::Stopped {
             return Ok(GuestExit::Lost);

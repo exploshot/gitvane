@@ -1496,6 +1496,7 @@ struct FakeBackend {
     log: Log,
     failure: Option<Failure>,
     stop_fails: Arc<AtomicBool>,
+    in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
@@ -1565,6 +1566,7 @@ impl SessionBackend for FakeBackend {
         Ok(BackendHandle::from_driver(Box::new(FakeDriver {
             log: Arc::clone(&self.log),
             stop_fails: Arc::clone(&self.stop_fails),
+            in_process_vm_active: Arc::clone(&self.in_process_vm_active),
             early_exit: Arc::clone(&self.early_exit),
             exit_notify: Arc::clone(&self.exit_notify),
             doorbell_requests: Arc::clone(&self.doorbell_requests),
@@ -1606,6 +1608,7 @@ impl FakeBackend {
 struct FakeDriver {
     log: Log,
     stop_fails: Arc<AtomicBool>,
+    in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -1615,6 +1618,10 @@ struct FakeDriver {
 }
 
 impl BackendDriver for FakeDriver {
+    fn in_process_vm_active(&self) -> Result<bool> {
+        Ok(self.in_process_vm_active.load(Ordering::Acquire))
+    }
+
     fn share_binding(&self) -> ShareBinding {
         self.binding
     }
@@ -2232,6 +2239,7 @@ struct Fixture {
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     resume_record: Arc<Notify>,
     stop_fails: Arc<AtomicBool>,
+    in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     exchange_active: Arc<AtomicBool>,
@@ -2352,6 +2360,7 @@ impl Fixture {
         let launch_gate = Arc::new((Mutex::new(false), Condvar::new()));
         let resume_record = Arc::new(Notify::new());
         let stop_fails = Arc::new(AtomicBool::new(false));
+        let in_process_vm_active = Arc::new(AtomicBool::new(false));
         let early_exit = Arc::new(AtomicBool::new(false));
         let exit_notify = Arc::new(Notify::new());
         let exchange_active = Arc::new(AtomicBool::new(false));
@@ -2360,6 +2369,7 @@ impl Fixture {
             log: Arc::clone(&log),
             failure,
             stop_fails: Arc::clone(&stop_fails),
+            in_process_vm_active: Arc::clone(&in_process_vm_active),
             early_exit: Arc::clone(&early_exit),
             exit_notify: Arc::clone(&exit_notify),
             launch_gate: Arc::clone(&launch_gate),
@@ -2410,6 +2420,7 @@ impl Fixture {
             launch_gate,
             resume_record,
             stop_fails,
+            in_process_vm_active,
             early_exit,
             exit_notify,
             exchange_active,
@@ -4257,6 +4268,30 @@ async fn measured_cycle_captures_in_cycle_resource_snapshot() {
     let snapshot = cycle.in_cycle_snapshot().expect("in-cycle snapshot").expect("handshake sample");
     assert!(!snapshot.vmm_pids.is_empty());
     assert_eq!(snapshot.vmm_pids, vec![std::process::id()]);
+}
+
+#[tokio::test]
+async fn measured_cycle_reports_owned_in_process_vm_after_clean_stop() {
+    use measurement_harness::{MeasurementClock, MicroVmCycle, MonotonicClock, SessionCycle};
+
+    let fixture = Fixture::new_with_stream(None, 1);
+    fixture.in_process_vm_active.store(true, Ordering::Release);
+    let clock: Arc<dyn MeasurementClock> = Arc::new(MonotonicClock);
+    let mut cycle = MicroVmCycle::new(
+        fixture.spec,
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+        clock,
+    )
+    .with_resource_probe(Arc::new(FixedMeasurementProbe))
+    .expect("resource probe");
+    cycle.run().await.expect("measured cycle");
+    let during = cycle.in_cycle_snapshot().expect("sample").expect("handshake sample");
+    assert!(during.in_process_vm_active);
+    assert!(cycle.in_process_vm_active().expect("owned VM state"));
 }
 
 #[tokio::test]

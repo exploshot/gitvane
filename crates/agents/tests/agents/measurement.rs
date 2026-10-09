@@ -56,9 +56,14 @@ impl HostProbe for FakeHost {
 struct FakeSessionServices {
     clock: Arc<dyn MeasurementClock>,
     residue: bool,
+    in_process_vm_active: bool,
 }
 
 impl SessionCycle for FakeSessionServices {
+    fn in_process_vm_active(&self) -> MeasurementResult<bool> {
+        Ok(self.in_process_vm_active)
+    }
+
     fn in_cycle_snapshot(&self) -> MeasurementResult<Option<ResourceSnapshot>> {
         Ok(Some(ResourceSnapshot::default()))
     }
@@ -140,6 +145,26 @@ fn native_probe_finds_fixture_socket_and_scratch_entries() {
     assert!(snapshot.host_peak_rss_bytes > 0);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn native_probe_ignores_unrelated_vm_started_during_session() {
+    let roots = vec![std::path::PathBuf::from("/bench/session")];
+    let before = "41 /usr/bin/cloud-hypervisor --api-socket /bench/session/runtime/api.sock\n\
+                  45 /usr/bin/virtiofsd --socket-path /bench/session/runtime/virtiofs.sock\n";
+    let after = "41 /usr/bin/cloud-hypervisor --api-socket /bench/session/runtime/api.sock\n\
+         42 /usr/bin/cloud-hypervisor --api-socket /other/runtime/api.sock\n\
+         43 /usr/bin/virtiofsd --socket-path /other/runtime/virtiofs.sock\n\
+         44 /usr/bin/cloud-hypervisor --api-socket /bench/session-other/runtime/api.sock\n\
+         45 /usr/bin/virtiofsd --socket-path /bench/session/runtime/virtiofs.sock\n";
+    assert!(after.lines().count() >= 5);
+    let before_owned = harness::owned_process_pids(before, &roots).expect("before processes");
+    let after_owned = harness::owned_process_pids(after, &roots).expect("after processes");
+    assert!(!before_owned.0.is_empty());
+    assert_eq!(after_owned, before_owned);
+    assert_eq!(after_owned.0, vec![41]);
+    assert_eq!(after_owned.1, vec![45]);
+}
+
 #[tokio::test]
 async fn resource_snapshots_and_first_output_sample_are_recorded() {
     let host = FakeHost { refusal: None };
@@ -149,7 +174,7 @@ async fn resource_snapshots_and_first_output_sample_are_recorded() {
         FakeResources { snapshots: std::sync::Mutex::new([before.clone(), after.clone()].into()) };
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices { clock, residue: false }))
+            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: false }))
         };
     let record = measure_microvm(MeasurementSpec {
         cycles: 1,
@@ -175,7 +200,7 @@ async fn new_resource_after_teardown_rejects_record() {
     let host = FakeHost { refusal: None };
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices { clock, residue: false }))
+            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: false }))
         };
     let scenarios = [
         ResourceSnapshot { vmm_pids: vec![42], ..ResourceSnapshot::default() },
@@ -216,11 +241,37 @@ async fn new_resource_after_teardown_rejects_record() {
 }
 
 #[tokio::test]
+async fn in_process_vm_left_active_rejects_record_with_unchanged_host_pid() {
+    let host = FakeHost { refusal: None };
+    let host_pid = std::process::id();
+    let unchanged = ResourceSnapshot { vmm_pids: vec![host_pid], ..ResourceSnapshot::default() };
+    let probe =
+        FakeResources { snapshots: std::sync::Mutex::new([unchanged.clone(), unchanged].into()) };
+    let factory =
+        |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
+            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: true }))
+        };
+    let result = measure_microvm(MeasurementSpec {
+        cycles: 1,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: Some(&probe),
+        cycle_factory: &factory,
+    })
+    .await;
+    assert!(matches!(
+        result,
+        Err(MeasurementError::Invalid("host resources remain after teardown"))
+    ));
+}
+
+#[tokio::test]
 async fn positive_cycles_are_recorded_with_injected_clock() {
     let host = FakeHost { refusal: None };
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices { clock, residue: false }))
+            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: false }))
         };
     let record = measure_microvm(MeasurementSpec {
         cycles: CYCLES,
@@ -256,7 +307,7 @@ async fn residue_rejects_the_entire_measurement() {
     let host = FakeHost { refusal: None };
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices { clock, residue: true }))
+            Ok(Box::new(FakeSessionServices { clock, residue: true, in_process_vm_active: false }))
         };
     let result = measure_microvm(MeasurementSpec {
         cycles: CYCLES,
@@ -277,7 +328,7 @@ async fn missing_hypervisor_refuses_before_cycle_factory() {
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
             calls.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::new(FakeSessionServices { clock, residue: false }))
+            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: false }))
         };
     let result = measure_microvm(MeasurementSpec {
         cycles: CYCLES,
@@ -297,7 +348,7 @@ async fn serialized_record_contains_digests_without_secret_or_host_path() {
     let host = FakeHost { refusal: None };
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices { clock, residue: false }))
+            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: false }))
         };
     let record = measure_microvm(MeasurementSpec {
         cycles: 1,
@@ -322,7 +373,7 @@ async fn zero_cycles_are_refused() {
     let host = FakeHost { refusal: None };
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices { clock, residue: false }))
+            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: false }))
         };
     let result = measure_microvm(MeasurementSpec {
         cycles: 0,

@@ -5,7 +5,7 @@ use shared_types::remote_protocol::{
 };
 use shared_types::{
     CommitNode, CommitRange, HistoryIndexStatus, MessageAvailability, MessageInsights,
-    MessageUnavailableReason, Signature,
+    MessageUnavailableReason, MessageWarning, Signature, TicketPosition,
 };
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::remote_codec::ProtocolBinding;
@@ -64,6 +64,7 @@ fn message_insights_contract_rejects_malformed_remote_suggestions() {
     report.sampled_commits = 1;
     report.conventional_percent = 100;
     report.conventional = true;
+    report.scopes = vec!["editor".to_owned()];
     report.subject_lengths = vec![20];
     report.subject_limit = Some(50);
     let malformed = [
@@ -81,6 +82,155 @@ fn message_insights_contract_rejects_malformed_remote_suggestions() {
     report.suggested_type = Some("feat".to_owned());
     report.suggested_scope = Some("editor".to_owned());
     assert!(ReadResult::MessageInsights(report).validate_indexed_history(&request).is_ok());
+}
+
+#[test]
+fn message_insights_contract_rejects_inconsistent_report_relationships() {
+    const EXPECTED_BASELINES: usize = 5;
+    const EXPECTED_EMPTY_STATES: usize = 3;
+    const EXPECTED_EMPTY_MUTATIONS: usize = 11;
+    const EXPECTED_SPECIAL_CASES: usize = 15;
+    let request = ReadOperation::MessageInsights { message: None };
+    let unavailable = MessageInsights::unavailable(MessageUnavailableReason::Repository);
+    let mut no_history = unavailable.clone();
+    no_history.availability = MessageAvailability::NoHistory;
+    no_history.unavailable_reason = None;
+    no_history.history_complete = true;
+    let mut indexing = no_history.clone();
+    indexing.availability = MessageAvailability::Indexing;
+    indexing.history_complete = false;
+    let mut conventional = no_history.clone();
+    conventional.availability = MessageAvailability::Available;
+    conventional.sampled_commits = 1;
+    conventional.conventional_percent = 100;
+    conventional.conventional = true;
+    conventional.scopes = vec!["editor".to_owned()];
+    conventional.ticket_keys = vec!["NGG".to_owned()];
+    conventional.ticket_position = Some(TicketPosition::Prefix);
+    conventional.subject_lengths = vec![20];
+    conventional.subject_limit = Some(50);
+    conventional.suggested_type = Some("feat".to_owned());
+    conventional.suggested_scope = Some("editor".to_owned());
+    let mut free_form = conventional.clone();
+    free_form.conventional_percent = 0;
+    free_form.conventional = false;
+    free_form.scopes.clear();
+    free_form.suggested_type = None;
+    free_form.suggested_scope = None;
+    let baselines = [&unavailable, &no_history, &indexing, &conventional, &free_form];
+    assert_eq!(baselines.len(), EXPECTED_BASELINES);
+    for report in baselines {
+        assert!(
+            ReadResult::MessageInsights((*report).clone())
+                .validate_indexed_history(&request)
+                .is_ok(),
+            "baseline {:?}",
+            report.availability
+        );
+    }
+    let empty_states =
+        [(&unavailable, "unavailable"), (&no_history, "no_history"), (&indexing, "indexing")];
+    assert_eq!(empty_states.len(), EXPECTED_EMPTY_STATES);
+    let empty_mutations: &[(&str, fn(&mut MessageInsights))] = &[
+        ("scopes", |report| report.scopes.push("editor".to_owned())),
+        ("ticket_keys", |report| report.ticket_keys.push("NGG".to_owned())),
+        ("ticket_position", |report| report.ticket_position = Some(TicketPosition::Prefix)),
+        ("subject_limit", |report| report.subject_limit = Some(50)),
+        ("suggested_type", |report| report.suggested_type = Some("feat".to_owned())),
+        ("suggested_scope", |report| report.suggested_scope = Some("editor".to_owned())),
+        ("warnings", |report| report.warnings.push(MessageWarning::ExpectedConventional)),
+        ("conventional_percent", |report| report.conventional_percent = 100),
+        ("conventional", |report| report.conventional = true),
+        ("sampled_commits", |report| {
+            report.sampled_commits = 1;
+            report.subject_lengths.push(20);
+        }),
+        ("subject_lengths", |report| report.subject_lengths.push(20)),
+    ];
+    assert_eq!(empty_mutations.len(), EXPECTED_EMPTY_MUTATIONS);
+    let mut invalid: Vec<(String, MessageInsights)> = Vec::new();
+    for (baseline, state) in empty_states {
+        for (field, mutate) in empty_mutations {
+            let mut report = (*baseline).clone();
+            mutate(&mut report);
+            invalid.push((format!("{state}/{field}"), report));
+        }
+    }
+    let changed = |baseline: &MessageInsights, mutate: fn(&mut MessageInsights)| {
+        let mut report = (*baseline).clone();
+        mutate(&mut report);
+        report
+    };
+    let special = [
+        (
+            "free_form/type",
+            changed(&free_form, |report| report.suggested_type = Some("feat".to_owned())),
+        ),
+        (
+            "free_form/scope",
+            changed(&free_form, |report| {
+                report.scopes.push("editor".to_owned());
+                report.suggested_scope = Some("editor".to_owned());
+            }),
+        ),
+        ("free_form/percent", changed(&free_form, |report| report.conventional_percent = 100)),
+        (
+            "conventional/percent",
+            changed(&conventional, |report| {
+                report.conventional_percent = 0;
+                report.suggested_type = None;
+                report.suggested_scope = None;
+            }),
+        ),
+        (
+            "conventional/unknown_scope",
+            changed(&conventional, |report| report.suggested_scope = Some("other".to_owned())),
+        ),
+        (
+            "conventional/ticket_position",
+            changed(&conventional, |report| report.ticket_keys.clear()),
+        ),
+        (
+            "available/reason",
+            changed(&conventional, |report| {
+                report.unavailable_reason = Some(MessageUnavailableReason::Repository)
+            }),
+        ),
+        ("available/subject_limit", changed(&conventional, |report| report.subject_limit = None)),
+        (
+            "available/empty",
+            changed(&conventional, |report| {
+                report.sampled_commits = 0;
+                report.subject_lengths.clear();
+            }),
+        ),
+        ("indexing/complete", changed(&indexing, |report| report.history_complete = true)),
+        (
+            "indexing/reason",
+            changed(&indexing, |report| {
+                report.unavailable_reason = Some(MessageUnavailableReason::Repository)
+            }),
+        ),
+        ("no_history/incomplete", changed(&no_history, |report| report.history_complete = false)),
+        (
+            "no_history/reason",
+            changed(&no_history, |report| {
+                report.unavailable_reason = Some(MessageUnavailableReason::Repository)
+            }),
+        ),
+        ("unavailable/complete", changed(&unavailable, |report| report.history_complete = true)),
+        ("unavailable/reason", changed(&unavailable, |report| report.unavailable_reason = None)),
+    ];
+    assert_eq!(special.len(), EXPECTED_SPECIAL_CASES);
+    let expected_invalid = empty_states.len() * empty_mutations.len() + special.len();
+    invalid.extend(special.into_iter().map(|(name, report)| (name.to_owned(), report)));
+    assert_eq!(invalid.len(), expected_invalid);
+    for (name, report) in invalid {
+        assert!(
+            ReadResult::MessageInsights(report).validate_indexed_history(&request).is_err(),
+            "{name}"
+        );
+    }
 }
 
 fn welcome() -> (ClientHello, ServerWelcome) {

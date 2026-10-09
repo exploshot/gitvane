@@ -1,6 +1,6 @@
 use super::{ReadOperation, ReadResult};
 use shared_errors::{Error, Result};
-use shared_types::{HistoryIndexStatus, MessageAvailability};
+use shared_types::{HistoryIndexStatus, MessageAvailability, MessageInsights};
 
 const SNAPSHOT_BYTES: usize = 1024;
 const RANGE_COUNT: u32 = 5000;
@@ -31,6 +31,54 @@ fn valid_seed_ref(name: &str) -> bool {
     name.len() <= REF_BYTES
         && (name.starts_with(REF_PREFIX) || git_engine::is_canonical_oid(name))
         && !name.chars().any(char::is_control)
+}
+fn valid_message_insights(value: &MessageInsights) -> bool {
+    let sampled = value.sampled_commits > 0;
+    let empty_report = !sampled
+        && value.conventional_percent == 0
+        && !value.conventional
+        && value.scopes.is_empty()
+        && value.ticket_keys.is_empty()
+        && value.ticket_position.is_none()
+        && value.subject_limit.is_none()
+        && value.suggested_type.is_none()
+        && value.suggested_scope.is_none()
+        && value.warnings.is_empty();
+    value.sampled_commits <= crate::message_insights::SAMPLE_LIMIT as usize
+        && value.subject_lengths.len() == value.sampled_commits
+        && value.subject_lengths.windows(2).all(|pair| pair[0] <= pair[1])
+        && value.conventional_percent <= crate::message_insights::PERCENT
+        && value
+            .suggested_type
+            .as_deref()
+            .is_none_or(crate::message_insights::valid_conventional_type)
+        && value
+            .suggested_scope
+            .as_deref()
+            .is_none_or(crate::message_insights::valid_conventional_scope)
+        && (value.conventional
+            || (value.suggested_type.is_none() && value.suggested_scope.is_none()))
+        && value.suggested_scope.as_ref().is_none_or(|scope| value.scopes.contains(scope))
+        && (value.ticket_position.is_none() || !value.ticket_keys.is_empty())
+        && match &value.availability {
+            MessageAvailability::Available => {
+                sampled
+                    && value.conventional
+                        == (value.conventional_percent
+                            >= crate::message_insights::CONVENTIONAL_THRESHOLD_PERCENT)
+                    && value.subject_limit.is_some()
+                    && value.unavailable_reason.is_none()
+            }
+            MessageAvailability::Indexing => {
+                empty_report && !value.history_complete && value.unavailable_reason.is_none()
+            }
+            MessageAvailability::NoHistory => {
+                empty_report && value.history_complete && value.unavailable_reason.is_none()
+            }
+            MessageAvailability::Unavailable => {
+                empty_report && !value.history_complete && value.unavailable_reason.is_some()
+            }
+        }
 }
 impl ReadOperation {
     pub fn validate_indexed_history(&self) -> Result<()> {
@@ -123,61 +171,7 @@ impl ReadResult {
         }
         let valid = match (self, request) {
             (Self::MessageInsights(value), ReadOperation::MessageInsights { .. }) => {
-                value.sampled_commits <= crate::message_insights::SAMPLE_LIMIT as usize
-                    && value.subject_lengths.len() == value.sampled_commits
-                    && value.conventional_percent <= crate::message_insights::PERCENT
-                    && value.subject_lengths.windows(2).all(|pair| pair[0] <= pair[1])
-                    && value
-                        .suggested_type
-                        .as_deref()
-                        .is_none_or(crate::message_insights::valid_conventional_type)
-                    && value
-                        .suggested_scope
-                        .as_deref()
-                        .is_none_or(crate::message_insights::valid_conventional_scope)
-                    && match &value.availability {
-                        MessageAvailability::Available => {
-                            value.sampled_commits > 0
-                                && value.subject_limit.is_some()
-                                && value.unavailable_reason.is_none()
-                        }
-                        MessageAvailability::Indexing => {
-                            value.sampled_commits == 0
-                                && !value.history_complete
-                                && value.conventional_percent == 0
-                                && !value.conventional
-                                && value.subject_limit.is_none()
-                                && value.suggested_type.is_none()
-                                && value.suggested_scope.is_none()
-                                && value.warnings.is_empty()
-                                && value.unavailable_reason.is_none()
-                        }
-                        MessageAvailability::NoHistory => {
-                            value.sampled_commits == 0
-                                && value.history_complete
-                                && value.conventional_percent == 0
-                                && !value.conventional
-                                && value.subject_limit.is_none()
-                                && value.suggested_type.is_none()
-                                && value.suggested_scope.is_none()
-                                && value.warnings.is_empty()
-                                && value.unavailable_reason.is_none()
-                        }
-                        MessageAvailability::Unavailable => {
-                            value.sampled_commits == 0
-                                && !value.history_complete
-                                && value.conventional_percent == 0
-                                && !value.conventional
-                                && value.unavailable_reason.is_some()
-                                && value.scopes.is_empty()
-                                && value.ticket_keys.is_empty()
-                                && value.ticket_position.is_none()
-                                && value.subject_limit.is_none()
-                                && value.warnings.is_empty()
-                                && value.suggested_type.is_none()
-                                && value.suggested_scope.is_none()
-                        }
-                    }
+                valid_message_insights(value)
             }
             (Self::CommitIndexStatus(value), ReadOperation::CommitIndexStatus { .. }) => {
                 status(value)

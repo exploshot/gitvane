@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 pub const SAMPLE_LIMIT: u32 = 500;
 pub const MESSAGE_MAX_BYTES: usize = 16_384;
-const CONVENTIONAL_THRESHOLD_PERCENT: usize = 50;
+pub(crate) const CONVENTIONAL_THRESHOLD_PERCENT: usize = 50;
 const SUBJECT_PERCENTILE: usize = 95;
 pub(crate) const PERCENT: usize = 100;
 const MIN_SUBJECT_LIMIT: usize = 50;

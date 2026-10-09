@@ -82,7 +82,7 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/worker_binding': '90c0e7cd96d089424ffef10a1c9811ab1fa1616ba84a4918b48339eb66f52c25',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': '485cf936df71bdffb8741307dcc0e57dafafc119d6ef31bb9f07b0914e6ec393',
-    'store': '50eed10a6eeb4a535479bf447ba33ff92a9102ccb3351fc334ef8d2f5bb872d4',
+    'store': '4029990080a5ad5be87640982490387be9814244f625523dc31591718e8379ce',
     'providers': 'e5587bdb0c826f6909529b6eeb8ad306b0a1c667d869e21532e18b88a5562804',
     'shared-errors': '482d6e298b8f6618d803caa744f6c4ce999ed1c12e0b0e1b6c03d2587e5bc2c9',
     'shared-types': 'eef22e581e1f6f757d5ac581d62a4d279c54cbbc275be4e518bab214c5f02fb0',

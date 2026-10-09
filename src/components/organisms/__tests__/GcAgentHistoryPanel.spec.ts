@@ -193,9 +193,45 @@ describe('GcAgentHistoryPanel', () => {
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
     await wrapper.setProps({ revision: 1 })
     await flushPromises()
+    expect(mocks.getModelPoolObservability).toHaveBeenCalledTimes(1)
     resolveOld('unavailable')
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-history.pool-ready"]').text()).toContain(ACCOUNT_IDS[2])
+  })
+
+  it('coalesces a revision burst into one trailing history load with the final denial count', async () => {
+    let resolveHistory!: (value: unknown) => void
+    let resolveTrailing!: (value: unknown) => void
+    let resolvePool!: (value: ModelPoolObservability) => void
+    const history = (count: number) => ({
+      run: agentRun({ revision: count }), worktreeAvailability: 'none', steps: [], artifacts: [],
+      nextStepSequence: null, nextArtifactId: null,
+      egressDenials: [{ host: 'blocked.example.test', port: 443, reason: 'hostNotAllowed',
+        count, firstSeenAtMs: 1, lastSeenAtMs: count }], egressDenialOverflow: 0,
+    })
+    mocks.getAgentRunDetail.mockImplementationOnce(() => new Promise(resolve => { resolveHistory = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveTrailing = resolve }))
+    mocks.getModelPoolObservability.mockImplementationOnce(() => new Promise<ModelPoolObservability>(resolve => { resolvePool = resolve }))
+      .mockResolvedValueOnce('unavailable')
+    const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
+    for (const revision of [1, 2, 3, 4]) await wrapper.setProps({ revision })
+    expect(mocks.getAgentRunDetail).toHaveBeenCalledTimes(1)
+    expect(mocks.getModelPoolObservability).toHaveBeenCalledTimes(1)
+    resolveHistory(history(1))
+    resolvePool('unavailable')
+    await flushPromises()
+    expect(mocks.getAgentRunDetail).toHaveBeenCalledTimes(2)
+    expect(mocks.getModelPoolObservability).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-ui="agent-history.ready"]').exists()).toBe(false)
+    resolveTrailing(history(4))
+    await flushPromises()
+    const stateEvents = wrapper.emitted('state')
+    expect(stateEvents).toBeDefined()
+    expect(stateEvents?.length).toBeGreaterThan(0)
+    expect(stateEvents?.at(-1)?.[0]).toMatchObject({
+      phase: 'ready', detail: { egressDenials: [{ count: 4 }] },
+    })
+    expect(wrapper.get('[data-ui="agent-history.ready"]').text()).toContain(AGENT_TEST_RUN_ID)
   })
 
   it('tracks one history load until it settles without inline progress', async () => {

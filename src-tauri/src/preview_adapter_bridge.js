@@ -1,0 +1,59 @@
+function installPreviewAdapterBridge(window, config) {
+  if (window.location.origin !== config.origin) return
+  let epoch = null
+  let inFlight = false
+  let failed = false
+  const pending = []
+  const drain = () => {
+    if (epoch === null || inFlight || pending.length === 0) return
+    const message = pending.shift()
+    const payload = JSON.stringify({
+      sessionId: config.sessionId,
+      revision: config.revision,
+      documentEpoch: epoch,
+      message,
+    })
+    if (payload.length > config.messageLimit) {
+      fail()
+      return
+    }
+    inFlight = true
+    window.location.assign(`${config.scheme}://${config.host}/?${config.query}=${encodeURIComponent(payload)}`)
+  }
+  const fail = () => {
+    if (failed) return
+    failed = true
+    pending.length = 0
+    pending.push({ kind: 'error' })
+    drain()
+  }
+  const send = (message) => {
+    if (failed) return
+    if (pending.length >= config.pendingLimit) {
+      fail()
+      return
+    }
+    pending.push(message)
+    drain()
+  }
+  window.addEventListener(config.epochEvent, (event) => {
+    if (epoch !== null || !Number.isSafeInteger(event.detail)) return
+    epoch = event.detail
+    drain()
+  }, { once: true })
+  window.addEventListener(config.ackEvent, (event) => {
+    if (event.detail !== epoch || !inFlight) return
+    inFlight = false
+    drain()
+  })
+  Object.defineProperty(window, config.global, {
+    value: Object.freeze({
+      sessionId: config.sessionId,
+      revision: config.revision,
+      protocolVersion: config.protocolVersion,
+      hostCapabilities: config.hostCapabilities,
+      send,
+    }),
+    configurable: false,
+  })
+}

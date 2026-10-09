@@ -3,10 +3,16 @@ use std::{fs, path::PathBuf};
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewSessionKey, PreviewWebviewOwner,
-    clamp_preview_bounds, preview_navigation_allowed, preview_route_url, preview_session_is_live,
-    preview_session_key,
+    clamp_preview_bounds, preview_adapter_ack_script, preview_adapter_epoch_script,
+    preview_adapter_navigation_payload, preview_focus_script, preview_navigation_allowed,
+    preview_route_url, preview_session_is_live, preview_session_key,
+    receive_preview_adapter_navigation,
 };
-use shared_types::preview::{PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession};
+use shared_types::preview::{
+    PREVIEW_ADAPTER_PROTOCOL_VERSION, PREVIEW_OID_BYTES, PreviewAdapterStatus, PreviewConnection,
+    PreviewIdentity, PreviewPhase, PreviewSession,
+};
+use workspace_runtime::preview_adapter::PreviewAdapterState;
 
 const CAPABILITY_DIRECTORY: &str = "capabilities";
 const CAPABILITY_FILE_COUNT: usize = 2;
@@ -178,6 +184,163 @@ fn preview_session_key_refuses_stale_generation_and_missing_endpoint() {
     let mut unavailable = session;
     unavailable.endpoint = None;
     assert!(!preview_session_is_live(&key, &unavailable));
+}
+#[test]
+fn preview_adapter_navigation_channel_accepts_only_bounded_messages() {
+    let source = include_str!("../src/preview_commands.rs");
+    let callback = source
+        .split_once(".on_navigation(move |url| {")
+        .expect("adapter navigation callback")
+        .1
+        .split_once(".on_new_window")
+        .expect("adapter navigation boundary")
+        .0;
+    assert!(callback.contains("receive_preview_adapter_navigation("));
+    assert!(callback.contains("advance_document()"));
+    assert!(source.contains(".on_page_load(move |webview, payload|"));
+    assert!(source.contains("preview_adapter_epoch_script(state.document_epoch())"));
+    let valid: tauri::Url =
+        "gitvane-preview-adapter://message/?payload=%7B%22kind%22%3A%22handshake%22%7D"
+            .parse()
+            .expect("channel URL");
+    assert_eq!(
+        preview_adapter_navigation_payload(&valid).as_deref(),
+        Some("{\"kind\":\"handshake\"}")
+    );
+    for raw in [
+        "gitvane-preview-adapter://wrong/?payload=x",
+        "gitvane-preview-adapter://message/other?payload=x",
+        "gitvane-preview-adapter://message/?payload=x&other=y",
+        "gitvane-preview-adapter://message/?payload=x#fragment",
+        "gitvane-preview-adapter://user@message/?payload=x",
+    ] {
+        let url: tauri::Url = raw.parse().expect("rejected URL");
+        assert_eq!(preview_adapter_navigation_payload(&url), None);
+    }
+    let oversized = format!(
+        "gitvane-preview-adapter://message/?payload={}",
+        "x".repeat(shared_types::preview::MAX_PREVIEW_ADAPTER_MESSAGE_BYTES + 1)
+    );
+    let url: tauri::Url = oversized.parse().expect("oversized URL");
+    assert_eq!(preview_adapter_navigation_payload(&url), None);
+
+    let root = tempfile::tempdir().expect("adapter root");
+    fs::create_dir(root.path().join("src")).expect("source directory");
+    fs::write(root.path().join("src/App.vue"), "component").expect("source file");
+    let mut adapter = PreviewAdapterState::new(root.path().to_path_buf());
+    let session_id = "preview-session";
+    let revision = "a".repeat(PREVIEW_OID_BYTES);
+    let message = |value: serde_json::Value| {
+        serde_json::json!({"sessionId": session_id, "revision": revision, "documentEpoch": 0, "message": value})
+            .to_string()
+    };
+    for rejected in [
+        url,
+        "gitvane-preview-adapter://message/?payload=%7B"
+            .parse::<tauri::Url>()
+            .expect("malformed channel payload"),
+    ] {
+        adapter
+            .accept_raw(
+                &message(serde_json::json!({"kind":"handshake", "value":{
+                    "protocolVersion":PREVIEW_ADAPTER_PROTOCOL_VERSION,"adapterName":"test-adapter","adapterVersion":"1.0",
+                    "buildMode":"developmentClient","capabilities":["sourceMapping","focus"]
+                }})),
+                session_id,
+                &revision,
+            )
+            .expect("adapter handshake");
+        adapter
+            .accept_raw(
+                &message(serde_json::json!({"kind":"mounted", "value":{
+                    "instanceId":"first","source":{"path":"src/App.vue","line":3,"column":2,
+                    "evidence":"compilerSourceMap"},"rootId":null
+                }})),
+                session_id,
+                &revision,
+            )
+            .expect("mounted instance");
+        assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Available);
+        assert_eq!(adapter.snapshot().instances.len(), 1);
+        receive_preview_adapter_navigation(&mut adapter, &rejected, session_id, &revision);
+        assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Error);
+        assert_eq!(adapter.snapshot().instances.len(), 0);
+        assert!(adapter.can_focus("first").is_err());
+    }
+
+    let mut adapter = PreviewAdapterState::new(root.path().to_path_buf());
+    let messages = [
+        serde_json::json!({"kind":"handshake", "value":{
+            "protocolVersion":PREVIEW_ADAPTER_PROTOCOL_VERSION,"adapterName":"test-adapter",
+            "adapterVersion":"1.0","buildMode":"developmentClient",
+            "capabilities":["sourceMapping","focus"]
+        }}),
+        serde_json::json!({"kind":"mounted", "value":{
+            "instanceId":"first","source":{"path":"src/App.vue","line":3,"column":2,
+            "evidence":"compilerSourceMap"},"rootId":null
+        }}),
+        serde_json::json!({"kind":"mounted", "value":{
+            "instanceId":"second","source":{"path":"src/App.vue","line":3,"column":2,
+            "evidence":"compilerSourceMap"},"rootId":null
+        }}),
+        serde_json::json!({"kind":"mounted", "value":{
+            "instanceId":"third","source":{"path":"src/App.vue","line":3,"column":2,
+            "evidence":"compilerSourceMap"},"rootId":null
+        }}),
+    ];
+    assert!(!messages.is_empty());
+    for value in messages {
+        let wire = message(value);
+        let navigation = tauri::Url::parse_with_params(
+            "gitvane-preview-adapter://message/",
+            &[("payload", wire.as_str())],
+        )
+        .expect("queued adapter navigation");
+        assert_eq!(
+            receive_preview_adapter_navigation(&mut adapter, &navigation, session_id, &revision),
+            Some(0)
+        );
+    }
+    let snapshot = adapter.snapshot();
+    assert_eq!(snapshot.status, PreviewAdapterStatus::Available);
+    assert_eq!(snapshot.instances.len(), 3);
+    assert!(adapter.can_focus("third").is_ok());
+    adapter.advance_document().expect("next document");
+    let previous = message(serde_json::json!({"kind":"error"}));
+    let stale_navigation = tauri::Url::parse_with_params(
+        "gitvane-preview-adapter://message/",
+        &[("payload", previous.as_str())],
+    )
+    .expect("previous document navigation");
+    assert_eq!(
+        receive_preview_adapter_navigation(&mut adapter, &stale_navigation, session_id, &revision),
+        None
+    );
+    assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Absent);
+}
+
+#[test]
+fn preview_adapter_epoch_bridge_targets_the_loaded_document() {
+    let script = preview_adapter_epoch_script(7);
+    assert!(script.contains("gitvane-preview-epoch"));
+    assert!(script.contains("detail:7"));
+    let acknowledgement = preview_adapter_ack_script(7);
+    assert!(acknowledgement.contains("gitvane-preview-ack"));
+    assert!(acknowledgement.contains("detail:7"));
+    let source = include_str!("../src/preview_commands.rs");
+    assert!(source.contains("PageLoadEvent::Started"));
+    assert!(source.contains("PageLoadEvent::Finished"));
+}
+
+#[test]
+fn preview_focus_command_serializes_instance_identity_as_data() {
+    let instance_id = "mounted\";window.alert(1);//";
+    let script = preview_focus_script(instance_id.to_owned()).expect("focus script");
+    let (_, tail) = script.split_once("detail:").expect("typed command detail");
+    let payload = tail.strip_suffix("}))").expect("focus event closure");
+    let command: serde_json::Value = serde_json::from_str(payload).expect("focus command JSON");
+    assert_eq!(command["kind"], "focus");
+    assert_eq!(command["value"]["instanceId"], instance_id);
 }
 
 #[test]

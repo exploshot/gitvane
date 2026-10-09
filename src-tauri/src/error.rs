@@ -409,7 +409,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RepositoryLeaseInvalidClock => RepositoryLeaseInvalidClock,
     shared_errors::Error::RepositoryLeaseGenerationExhausted => RepositoryLeaseGenerationExhausted,
     shared_errors::Error::RepositoryLeaseRandomUnavailable => RepositoryLeaseRandomUnavailable,
-    shared_errors::Error::RepositoryPathUnavailable { .. } => RepositoryPathUnavailable,
+    shared_errors::Error::RepositoryPathUnavailable { .. } | shared_errors::Error::PreviewSourceUnavailable { .. } => RepositoryPathUnavailable,
     shared_errors::Error::FileInspectionRefused { .. } => FileInspectionRefused,
     shared_errors::Error::GitDirectoryAccessRefused { .. } => GitDirectoryAccessRefused,
     shared_errors::Error::NonRegularFileAccessRefused { .. } => NonRegularFileAccessRefused,

@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 334
+COMMAND_COUNT = 336
 BASELINE_COMMAND_COUNT = 333
 PRIOR_COMMAND_COUNT = 330
 NEW_COMMANDS = (
@@ -22,7 +22,11 @@ EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
     "setPoolHistoryRetention",
 )
-IN_FLIGHT_COMMANDS = (("authorizePreviewConfiguration", "revokePreviewAuthorization"),)
+IN_FLIGHT_COMMANDS = (
+    ("authorizePreviewConfiguration", "revokePreviewAuthorization"),
+    ("closePreviewWebview", "getPreviewAdapter"),
+    ("getPreviewAdapter", "focusPreviewInstance"),
+)
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"

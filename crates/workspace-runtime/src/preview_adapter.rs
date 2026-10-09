@@ -1,0 +1,405 @@
+use std::collections::BTreeMap;
+use std::io::ErrorKind;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
+use shared_types::preview::{
+    MAX_PREVIEW_ADAPTER_INSTANCES, MAX_PREVIEW_ADAPTER_MESSAGE_BYTES, MAX_PREVIEW_ADAPTER_ROUTES,
+    MAX_PREVIEW_ID_BYTES, PREVIEW_ADAPTER_HOST_CAPABILITIES, PREVIEW_ADAPTER_PROTOCOL_VERSION,
+    PreviewAdapterBuildMode, PreviewAdapterCapability, PreviewAdapterEnvelope,
+    PreviewAdapterMessage, PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewRenderedInstance,
+    PreviewRouteCandidate, PreviewSourceLocation, validate_preview_path,
+};
+
+const INVALID_ADAPTER_MESSAGE: &str = "invalid preview adapter message";
+const MAX_ADAPTER_VERSION_BYTES: usize = 64;
+const MAX_JAVASCRIPT_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
+fn invalid() -> Error {
+    Error::Validation { reason: INVALID_ADAPTER_MESSAGE.to_owned() }
+}
+
+fn empty_snapshot(status: PreviewAdapterStatus) -> PreviewAdapterSnapshot {
+    PreviewAdapterSnapshot {
+        status,
+        adapter_name: None,
+        adapter_version: None,
+        build_mode: None,
+        capabilities: Vec::new(),
+        instances: Vec::new(),
+        route_candidates: Vec::new(),
+    }
+}
+
+fn valid_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_PREVIEW_ID_BYTES
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
+}
+
+fn source_unavailable(path: &Path, reason: PreviewSourceUnavailableReason) -> Error {
+    Error::PreviewSourceUnavailable { path: path.to_path_buf(), reason }
+}
+
+fn source_io_error(path: &Path, error: std::io::Error) -> Error {
+    let reason = match error.kind() {
+        ErrorKind::NotFound => PreviewSourceUnavailableReason::NotFound,
+        ErrorKind::PermissionDenied => PreviewSourceUnavailableReason::PermissionDenied,
+        _ => PreviewSourceUnavailableReason::Other,
+    };
+    source_unavailable(path, reason)
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct SourceIdentity {
+    path: PathBuf,
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified_seconds: i64,
+    modified_nanoseconds: i64,
+}
+
+fn source_identity(root: &Path, source: &PreviewSourceLocation) -> Result<SourceIdentity> {
+    validate_preview_path(&source.path).map_err(|_| invalid())?;
+    if source.path == "." || source.line == 0 || source.column == 0 {
+        return Err(invalid());
+    }
+    let requested = root.join(&source.path);
+    let source_path =
+        requested.canonicalize().map_err(|error| source_io_error(&requested, error))?;
+    if !source_path.starts_with(root) {
+        return Err(invalid());
+    }
+    let metadata = source_path.metadata().map_err(|error| source_io_error(&source_path, error))?;
+    if !metadata.is_file() {
+        return Err(source_unavailable(&source_path, PreviewSourceUnavailableReason::Other));
+    }
+    Ok(SourceIdentity {
+        path: source_path,
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        size: metadata.len(),
+        modified_seconds: metadata.mtime(),
+        modified_nanoseconds: metadata.mtime_nsec(),
+    })
+}
+
+fn validate_instance(
+    root: &Path,
+    capabilities: &[PreviewAdapterCapability],
+    instance: &PreviewRenderedInstance,
+) -> Result<SourceIdentity> {
+    if !valid_id(&instance.instance_id)
+        || instance.root_id.as_deref().is_some_and(|id| {
+            !capabilities.contains(&PreviewAdapterCapability::MultipleRoots) || !valid_id(id)
+        })
+    {
+        return Err(invalid());
+    }
+    source_identity(root, &instance.source)
+}
+
+fn validate_routes(
+    root: &Path,
+    candidates: &[PreviewRouteCandidate],
+) -> Result<Vec<(PreviewSourceLocation, SourceIdentity)>> {
+    if candidates.len() > MAX_PREVIEW_ADAPTER_ROUTES {
+        return Err(invalid());
+    }
+    let mut sources = Vec::new();
+    for candidate in candidates {
+        if candidate.route.is_empty()
+            || candidate.route.len() > shared_types::preview::MAX_PREVIEW_ROUTE_BYTES
+            || !candidate.route.starts_with('/')
+            || candidate.route.starts_with("//")
+            || candidate.route.contains("..")
+            || candidate
+                .route
+                .bytes()
+                .any(|byte| byte.is_ascii_control() || b"\\?#%@".contains(&byte))
+        {
+            return Err(invalid());
+        }
+        if let Some(source) = &candidate.source {
+            sources.push((source.clone(), source_identity(root, source)?));
+        }
+    }
+    Ok(sources)
+}
+
+struct SnapshotRoot {
+    path: PathBuf,
+    device: u64,
+    inode: u64,
+}
+
+pub struct PreviewAdapterState {
+    root: PathBuf,
+    expected_root: Option<SnapshotRoot>,
+    snapshot: PreviewAdapterSnapshot,
+    instances: BTreeMap<String, (PreviewRenderedInstance, SourceIdentity)>,
+    route_sources: Vec<(PreviewSourceLocation, SourceIdentity)>,
+    unavailable_source: Option<Error>,
+    document_epoch: u64,
+}
+
+impl PreviewAdapterState {
+    pub fn unavailable() -> Self {
+        Self {
+            root: PathBuf::new(),
+            expected_root: None,
+            snapshot: empty_snapshot(PreviewAdapterStatus::Unavailable),
+            instances: BTreeMap::new(),
+            route_sources: Vec::new(),
+            unavailable_source: None,
+            document_epoch: 0,
+        }
+    }
+
+    pub fn new(root: PathBuf) -> Self {
+        let expected_root = root.canonicalize().ok().and_then(|path| {
+            let metadata = path.metadata().ok()?;
+            metadata.is_dir().then_some(SnapshotRoot {
+                path,
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            })
+        });
+        let status = if expected_root.is_some() {
+            PreviewAdapterStatus::Absent
+        } else {
+            PreviewAdapterStatus::Unavailable
+        };
+        Self {
+            root,
+            expected_root,
+            snapshot: empty_snapshot(status),
+            instances: BTreeMap::new(),
+            route_sources: Vec::new(),
+            unavailable_source: None,
+            document_epoch: 0,
+        }
+    }
+
+    pub fn snapshot(&mut self) -> PreviewAdapterSnapshot {
+        self.ensure_root();
+        let _ = self.ensure_sources();
+        self.snapshot.clone()
+    }
+
+    pub fn document_epoch(&self) -> u64 {
+        self.document_epoch
+    }
+
+    pub fn advance_document(&mut self) -> Result<u64> {
+        let next = self.document_epoch.checked_add(1).ok_or_else(invalid)?;
+        if next > MAX_JAVASCRIPT_SAFE_INTEGER {
+            self.invalidate();
+            return Err(invalid());
+        }
+        self.document_epoch = next;
+        self.reset();
+        Ok(self.document_epoch)
+    }
+
+    pub fn reset(&mut self) {
+        self.instances.clear();
+        self.route_sources.clear();
+        self.unavailable_source = None;
+        self.snapshot = empty_snapshot(PreviewAdapterStatus::Absent);
+        self.ensure_root();
+    }
+
+    pub fn invalidate(&mut self) {
+        self.reset();
+        if self.snapshot.status != PreviewAdapterStatus::Unavailable {
+            self.snapshot.status = PreviewAdapterStatus::Error;
+        }
+    }
+
+    fn ensure_root(&mut self) -> bool {
+        let valid = self.expected_root.as_ref().is_some_and(|expected| {
+            self.root.canonicalize().is_ok_and(|current| {
+                current.as_path() == expected.path.as_path()
+                    && current.metadata().is_ok_and(|metadata| {
+                        metadata.is_dir()
+                            && metadata.dev() == expected.device
+                            && metadata.ino() == expected.inode
+                    })
+            })
+        });
+        if !valid {
+            self.instances.clear();
+            self.route_sources.clear();
+            self.unavailable_source = None;
+            self.snapshot = empty_snapshot(PreviewAdapterStatus::Unavailable);
+        }
+        valid
+    }
+
+    fn ensure_sources(&mut self) -> Result<()> {
+        let root = self.expected_root.as_ref().ok_or_else(invalid)?;
+        let stale = self
+            .instances
+            .values()
+            .map(|(instance, identity)| (&instance.source, identity))
+            .chain(self.route_sources.iter().map(|(source, identity)| (source, identity)))
+            .find_map(|(source, expected)| match source_identity(&root.path, source) {
+                Ok(current) if current == *expected => None,
+                Err(error @ Error::PreviewSourceUnavailable { .. }) => Some(error),
+                Ok(_) | Err(_) => {
+                    Some(Error::RepositoryPathUnavailable { path: root.path.join(&source.path) })
+                }
+            });
+        if let Some(error) = stale {
+            self.instances.clear();
+            self.route_sources.clear();
+            self.snapshot = empty_snapshot(PreviewAdapterStatus::Unavailable);
+            self.unavailable_source = Some(error.clone());
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn can_focus(&mut self, instance_id: &str) -> Result<()> {
+        if !self.ensure_root() {
+            return Err(Error::RepositoryPathUnavailable { path: self.root.clone() });
+        }
+        self.ensure_sources()?;
+        if let Some(error) = &self.unavailable_source {
+            return Err(error.clone());
+        }
+        if self.snapshot.status == PreviewAdapterStatus::Available
+            && self.snapshot.capabilities.contains(&PreviewAdapterCapability::Focus)
+            && self.instances.contains_key(instance_id)
+        {
+            Ok(())
+        } else {
+            Err(invalid())
+        }
+    }
+
+    fn apply_instance(&mut self, instance: PreviewRenderedInstance, reuse: bool) -> Result<()> {
+        if self.snapshot.status != PreviewAdapterStatus::Available {
+            return Err(invalid());
+        }
+        let root = self.expected_root.as_ref().ok_or_else(invalid)?;
+        let identity = validate_instance(&root.path, &self.snapshot.capabilities, &instance)?;
+        let mounted = self.instances.contains_key(&instance.instance_id);
+        if mounted != reuse || !mounted && self.instances.len() >= MAX_PREVIEW_ADAPTER_INSTANCES {
+            return Err(invalid());
+        }
+        self.instances.insert(instance.instance_id.clone(), (instance, identity));
+        self.snapshot.instances =
+            self.instances.values().map(|(instance, _)| instance.clone()).collect();
+        Ok(())
+    }
+
+    pub fn accept_raw(&mut self, raw: &str, session_id: &str, revision: &str) -> Result<()> {
+        if !self.ensure_root() {
+            return Err(Error::RepositoryPathUnavailable { path: self.root.clone() });
+        }
+        if let Some(error) = &self.unavailable_source {
+            return Err(error.clone());
+        }
+        let result = self.validate_and_apply(raw, session_id, revision);
+        match &result {
+            Err(
+                error @ (Error::RepositoryPathUnavailable { .. }
+                | Error::PreviewSourceUnavailable { .. }),
+            ) => {
+                self.instances.clear();
+                self.route_sources.clear();
+                self.snapshot = empty_snapshot(PreviewAdapterStatus::Unavailable);
+                self.unavailable_source = Some(error.clone());
+            }
+            Err(_) => self.invalidate(),
+            Ok(()) => {}
+        }
+        result
+    }
+
+    fn validate_and_apply(&mut self, raw: &str, session_id: &str, revision: &str) -> Result<()> {
+        if raw.len() > MAX_PREVIEW_ADAPTER_MESSAGE_BYTES {
+            return Err(invalid());
+        }
+        let envelope: PreviewAdapterEnvelope = serde_json::from_str(raw).map_err(|_| invalid())?;
+        if envelope.session_id != session_id || envelope.revision != revision {
+            return Err(invalid());
+        }
+        if envelope.document_epoch != self.document_epoch {
+            return Ok(());
+        }
+        match envelope.message {
+            PreviewAdapterMessage::Handshake {
+                protocol_version,
+                adapter_name,
+                adapter_version,
+                build_mode,
+                capabilities,
+            } => {
+                if !valid_id(&adapter_name)
+                    || adapter_version.is_empty()
+                    || adapter_version.len() > MAX_ADAPTER_VERSION_BYTES
+                    || !adapter_version
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+                    || capabilities.len() > PREVIEW_ADAPTER_HOST_CAPABILITIES.len()
+                    || capabilities
+                        .iter()
+                        .enumerate()
+                        .any(|(index, capability)| capabilities[..index].contains(capability))
+                {
+                    return Err(invalid());
+                }
+                self.instances.clear();
+                self.route_sources.clear();
+                self.snapshot.instances.clear();
+                self.snapshot.route_candidates.clear();
+                self.snapshot.adapter_name = Some(adapter_name);
+                self.snapshot.adapter_version = Some(adapter_version);
+                self.snapshot.build_mode = Some(build_mode);
+                self.snapshot.capabilities = capabilities;
+                self.snapshot.status = if protocol_version == PREVIEW_ADAPTER_PROTOCOL_VERSION
+                    && build_mode != PreviewAdapterBuildMode::ProductionNoMetadata
+                    && self.snapshot.capabilities.contains(&PreviewAdapterCapability::SourceMapping)
+                {
+                    PreviewAdapterStatus::Available
+                } else {
+                    PreviewAdapterStatus::Unsupported
+                };
+            }
+            PreviewAdapterMessage::Mounted(instance) => self.apply_instance(instance, false)?,
+            PreviewAdapterMessage::Reused(instance) => self.apply_instance(instance, true)?,
+            PreviewAdapterMessage::Unmounted { instance_id } => {
+                if self.snapshot.status != PreviewAdapterStatus::Available
+                    || !valid_id(&instance_id)
+                {
+                    return Err(invalid());
+                }
+                if self.instances.remove(&instance_id).is_none() {
+                    return Err(invalid());
+                }
+                self.snapshot.instances =
+                    self.instances.values().map(|(instance, _)| instance.clone()).collect();
+            }
+            PreviewAdapterMessage::Routes { candidates } => {
+                if self.snapshot.status != PreviewAdapterStatus::Available
+                    || !self.snapshot.capabilities.contains(&PreviewAdapterCapability::Routes)
+                {
+                    return Err(invalid());
+                }
+                let root = self.expected_root.as_ref().ok_or_else(invalid)?;
+                self.route_sources = validate_routes(&root.path, &candidates)?;
+                self.snapshot.route_candidates = candidates;
+            }
+            PreviewAdapterMessage::Error => {
+                self.reset();
+                self.snapshot.status = PreviewAdapterStatus::Error;
+            }
+        }
+        Ok(())
+    }
+}

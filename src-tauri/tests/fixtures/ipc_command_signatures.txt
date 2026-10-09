@@ -140,6 +140,8 @@ async openPreviewWebview(sessionId: string, owner: number) : Promise<Result<null
 async setPreviewViewport(sessionId: string, bounds: PreviewBounds | null, owner: number) : Promise<Result<null, IpcError>> {
 async navigatePreview(sessionId: string, direction: PreviewNavigation) : Promise<Result<PreviewRouteAvailability, IpcError>> {
 async closePreviewWebview(sessionId: string, owner: number) : Promise<Result<null, IpcError>> {
+async getPreviewAdapter(sessionId: string) : Promise<Result<PreviewAdapterSnapshot, IpcError>> {
+async focusPreviewInstance(sessionId: string, instanceId: string) : Promise<Result<null, IpcError>> {
 async startLocalAgentReview(request: StartLocalAgentReviewRequest) : Promise<Result<LocalAgentReviewOutcome, IpcError>> {
 async getLocalAgentReviewCapability() : Promise<Result<boolean, IpcError>> {
 async listLocalAgentReviews(request: ListLocalAgentReviewsRequest) : Promise<Result<LocalAgentReviewListOutcome, IpcError>> {

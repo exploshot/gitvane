@@ -2,16 +2,19 @@ import { reactive } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
-import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, PREVIEW_RESIZE_STEP_PX, PREVIEW_VIEWPORT_THROTTLE_MS } from '@/constants/preview'
+import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, PREVIEW_POLL_MS, PREVIEW_RESIZE_STEP_PX, PREVIEW_VIEWPORT_THROTTLE_MS } from '@/constants/preview'
 
 const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn() }))
 const browser = vi.hoisted(() => ({
-    owner: 0,
-    nextPreviewWebviewOwner: vi.fn(),
-    openPreviewWebview: vi.fn().mockResolvedValue(undefined),
-    setPreviewViewport: vi.fn().mockResolvedValue(undefined),
-    navigatePreview: vi.fn().mockResolvedValue(undefined),
-    closePreviewWebview: vi.fn().mockResolvedValue(undefined),
+  owner: 0,
+  nextPreviewWebviewOwner: vi.fn(),
+  openPreviewWebview: vi.fn().mockResolvedValue(undefined),
+  setPreviewViewport: vi.fn().mockResolvedValue(undefined),
+  navigatePreview: vi.fn().mockResolvedValue(undefined),
+  closePreviewWebview: vi.fn().mockResolvedValue(undefined),
+  getPreviewAdapter: vi.fn().mockResolvedValue({ status: 'absent', adapterName: null, adapterVersion: null,
+    buildMode: null, capabilities: [], instances: [], routeCandidates: [] }),
+  focusPreviewInstance: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('@/stores/preview', () => ({ usePreviewStore: () => preview }))
 vi.mock('@/api/preview', () => browser)
@@ -30,6 +33,9 @@ beforeEach(() => {
   browser.setPreviewViewport.mockResolvedValue(undefined)
   browser.navigatePreview.mockResolvedValue(undefined)
   browser.closePreviewWebview.mockResolvedValue(undefined)
+  browser.getPreviewAdapter.mockResolvedValue({ status: 'absent', adapterName: null, adapterVersion: null,
+    buildMode: null, capabilities: [], instances: [], routeCandidates: [] })
+  browser.focusPreviewInstance.mockResolvedValue(undefined)
   preview.records = {}
 })
 
@@ -333,5 +339,102 @@ describe('GcPreviewPanel', () => {
     finish?.('notFoundByProbe')
     await flushPromises()
     expect(wrapper.find('[data-ui="preview.route-not-found-by-probe"]').exists()).toBe(false)
+  })
+
+  it('keeps manual navigation available when the adapter is absent', async () => {
+    runningSession()
+    measuredSurface()
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterAbsent)
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).trigger('click')
+    expect(browser.navigatePreview).toHaveBeenCalledWith(expect.any(String), 'reload')
+  })
+
+  it('keeps manual navigation available when the adapter errors', async () => {
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'error', adapterName: null,
+      adapterVersion: null, buildMode: null, capabilities: [], instances: [], routeCandidates: [] })
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterError)
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.back}"]`).trigger('click')
+    expect(browser.navigatePreview).toHaveBeenCalledWith(expect.any(String), 'back')
+  })
+
+  it('keeps a newer unavailable adapter result when an older poll resolves later', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    runningSession()
+    measuredSurface()
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    let finishOlder: ((value: unknown) => void) | undefined
+    browser.getPreviewAdapter.mockImplementationOnce(() => new Promise(resolve => { finishOlder = resolve }))
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'unavailable', adapterName: null,
+      adapterVersion: null, buildMode: null, capabilities: [], instances: [], routeCandidates: [] })
+    vi.advanceTimersByTime(PREVIEW_POLL_MS)
+    expect(browser.getPreviewAdapter).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(PREVIEW_POLL_MS)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnavailable)
+    expect(finishOlder).toBeDefined()
+    finishOlder?.({ status: 'available', adapterName: 'older-adapter', adapterVersion: '1.0',
+      buildMode: 'developmentClient', capabilities: ['sourceMapping'], instances: [], routeCandidates: [] })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnavailable)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain('older-adapter')
+  })
+
+  it('shows mapped mounted instances and focuses a selected instance', async () => {
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'test-adapter',
+      adapterVersion: '1.0', buildMode: 'developmentSsrHydrated', capabilities: ['sourceMapping', 'focus', 'routes'],
+      instances: [{ instanceId: 'first', source: { path: 'src/App.vue', line: 3, column: 2,
+        evidence: 'compilerSourceMap' }, rootId: null }],
+      routeCandidates: [{ route: '/account', source: null }] })
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain('src/App.vue:3:2')
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterSsr)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterRoutesHint)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain('/account')
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.adapterFocus}: first"]`).trigger('click')
+    expect(browser.focusPreviewInstance).toHaveBeenCalledWith(expect.any(String), 'first')
+  })
+
+  it('clears mapped instances and focus when the child viewport fails', async () => {
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'available', adapterName: 'test-adapter',
+      adapterVersion: '1.0', buildMode: 'developmentClient', capabilities: ['sourceMapping', 'focus'],
+      instances: [{ instanceId: 'first', source: { path: 'src/App.vue', line: 3, column: 2,
+        evidence: 'compilerSourceMap' }, rootId: null }], routeCandidates: [] })
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain('src/App.vue:3:2')
+    browser.setPreviewViewport.mockRejectedValueOnce(new Error('child unavailable'))
+    await wrapper.get('select').setValue('mobile')
+    await new Promise(resolve => setTimeout(resolve, PREVIEW_VIEWPORT_THROTTLE_MS + 1))
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnavailable)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).not.toContain('src/App.vue:3:2')
+    expect(wrapper.find(`button[aria-label="${PREVIEW_COPY.adapterFocus}: first"]`).exists()).toBe(false)
+    expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeDefined()
+    expect(browser.closePreviewWebview).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows unsupported production mode and does not offer focus', async () => {
+    runningSession()
+    measuredSurface()
+    browser.getPreviewAdapter.mockResolvedValueOnce({ status: 'unsupported', adapterName: 'test-adapter',
+      adapterVersion: '1.0', buildMode: 'productionNoMetadata', capabilities: [],
+      instances: [], routeCandidates: [] })
+    const wrapper = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterUnsupported)
+    expect(wrapper.get('[data-ui="preview.adapter"]').text()).toContain(PREVIEW_COPY.adapterProduction)
+    expect(wrapper.find(`button[aria-label^="${PREVIEW_COPY.adapterFocus}"]`).exists()).toBe(false)
   })
 })

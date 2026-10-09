@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import { closePreviewWebview, navigatePreview, nextPreviewWebviewOwner, openPreviewWebview, setPreviewViewport } from '@/api/preview'
+import { closePreviewWebview, focusPreviewInstance, getPreviewAdapter, navigatePreview, nextPreviewWebviewOwner, openPreviewWebview, setPreviewViewport } from '@/api/preview'
 import {
   PREVIEW_COPY as copy, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_MAX_VIEWPORT_FRACTION,
   PREVIEW_PANEL_MIN_WIDTH_PX, PREVIEW_POLL_MS, PREVIEW_RESIZE_STEP_PX,
   PREVIEW_VIEWPORT_THROTTLE_MS, PREVIEW_TABLET_WIDTH_PX, PREVIEW_MOBILE_WIDTH_PX,
+  PREVIEW_ADAPTER_PROTOCOL_VERSION,
 } from '@/constants/preview'
 import { usePreviewStore } from '@/stores/preview'
-import type { PreviewBounds, PreviewNavigation } from '@/types/generated/bindings'
+import type { PreviewAdapterSnapshot, PreviewBounds, PreviewNavigation } from '@/types/generated/bindings'
 
 const props = defineProps<{
   tabId: string
@@ -31,6 +32,7 @@ const panel = ref<HTMLElement | null>(null)
 const surface = ref<HTMLElement | null>(null)
 const browserReady = ref(false)
 const browserUnavailable = ref(false)
+const adapter = ref<PreviewAdapterSnapshot | null>(null)
 const webviewOwner = nextPreviewWebviewOwner()
 const route = ref('/')
 type RouteAvailability = 'available' | 'notFoundByProbe' | 'unknown' | 'unavailable'
@@ -81,10 +83,35 @@ let viewportTimer: ReturnType<typeof setTimeout> | undefined
 let attachedSessionId: string | null = null
 let browserEpoch = 0
 let routeEpoch = 0
+let adapterPollToken = 0
 let waitingForBounds = false
 let panelClosing = false
 let dragX: number | null = null
 let dragWidth = 0
+const visibleAdapter = computed(() => browserReady.value && attachedSessionId === sessionId.value ? adapter.value : null)
+const adapterMessage = computed(() => {
+  if (visibleAdapter.value === null) return copy.adapterUnavailable
+  switch (visibleAdapter.value.status) {
+    case 'available': return copy.adapterReady(visibleAdapter.value.adapterName ?? '', visibleAdapter.value.adapterVersion ?? '')
+    case 'unsupported': return copy.adapterUnsupported
+    case 'error': return copy.adapterError
+    case 'unavailable': return copy.adapterUnavailable
+    default: return copy.adapterAbsent
+  }
+})
+
+function loseBrowser(id: string): void {
+  if (sessionId.value !== id) return
+  ++adapterPollToken
+  browserReady.value = false
+  browserUnavailable.value = true
+  adapter.value = null
+  if (attachedSessionId === id) {
+    attachedSessionId = null
+    void closePreviewWebview(id, webviewOwner).catch(() => undefined)
+  }
+  void store.refresh(props.tabId)
+}
 
 function surfaceBounds(): PreviewBounds | null {
   const rectangle = surface.value?.getBoundingClientRect()
@@ -100,7 +127,12 @@ function surfaceBounds(): PreviewBounds | null {
 async function updateViewport(id: string): Promise<boolean> {
   if (props.browserVisible === false) return false
   const bounds = surfaceBounds()
-  if (bounds === null) { waitingForBounds = true; browserUnavailable.value = true; return false }
+  if (bounds === null) {
+    waitingForBounds = true
+    if (attachedSessionId === id) loseBrowser(id)
+    else browserUnavailable.value = true
+    return false
+  }
   waitingForBounds = false
   try {
     await setPreviewViewport(id, bounds, webviewOwner)
@@ -110,15 +142,7 @@ async function updateViewport(id: string): Promise<boolean> {
     }
     return true
   } catch {
-    if (sessionId.value === id) {
-      browserReady.value = false
-      browserUnavailable.value = true
-      void store.refresh(props.tabId)
-      if (attachedSessionId === id) {
-        attachedSessionId = null
-        void closePreviewWebview(id, webviewOwner).catch(() => undefined)
-      }
-    }
+    loseBrowser(id)
     return false
   }
 }
@@ -137,11 +161,32 @@ async function attachBrowser(id: string, epoch: number): Promise<void> {
     if (props.browserVisible === false) await setPreviewViewport(id, null, webviewOwner)
     browserReady.value = true
     browserUnavailable.value = false
+    void refreshAdapter(id)
   } catch {
     if (epoch === browserEpoch) {
-      browserUnavailable.value = true
-      void store.refresh(props.tabId)
+      loseBrowser(id)
     }
+  }
+}
+
+async function refreshAdapter(id: string): Promise<void> {
+  if (attachedSessionId !== id || sessionId.value !== id || !browserReady.value) return
+  const token = ++adapterPollToken
+  try {
+    const next = await getPreviewAdapter(id)
+    if (token === adapterPollToken && attachedSessionId === id && sessionId.value === id && browserReady.value) adapter.value = next
+  } catch {
+    if (token === adapterPollToken && attachedSessionId === id && sessionId.value === id) adapter.value = null
+  }
+}
+
+async function focusInstance(instanceId: string): Promise<void> {
+  const id = attachedSessionId
+  if (id === null || sessionId.value !== id) return
+  try {
+    await focusPreviewInstance(id, instanceId)
+  } catch {
+    await refreshAdapter(id)
   }
 }
 
@@ -160,9 +205,11 @@ watch(sessionId, (id) => {
   if (panelClosing) return
   ++browserEpoch
   ++routeEpoch
+  ++adapterPollToken
   browserReady.value = false
   browserUnavailable.value = false
   routeResult.value = null
+  adapter.value = null
   waitingForBounds = false
   const previous = attachedSessionId
   attachedSessionId = null
@@ -225,9 +272,15 @@ function keyResize(event: KeyboardEvent): void {
 watch(() => [props.tabId, props.repositoryPath, props.pullRequestId, props.revision] as const,
   () => { void store.open(props.tabId, props.repositoryPath, props.pullRequestId, props.revision) }, { immediate: true })
 
-poll = setInterval(() => { void store.refresh(props.tabId) }, PREVIEW_POLL_MS)
+poll = setInterval(() => {
+  void store.refresh(props.tabId)
+  if (attachedSessionId !== null) void refreshAdapter(attachedSessionId)
+}, PREVIEW_POLL_MS)
 onUnmounted(() => {
   ++browserEpoch
+  ++adapterPollToken
+  browserReady.value = false
+  adapter.value = null
   if (poll !== undefined) clearInterval(poll)
   if (viewportTimer !== undefined) clearTimeout(viewportTimer)
   observer?.disconnect()
@@ -238,6 +291,9 @@ onUnmounted(() => {
 async function closePanel(): Promise<void> {
   panelClosing = true
   ++browserEpoch
+  ++adapterPollToken
+  browserReady.value = false
+  adapter.value = null
   const id = attachedSessionId ?? sessionId.value
   attachedSessionId = null
   if (id !== null) {
@@ -258,11 +314,7 @@ function navigate(direction: PreviewNavigation): void {
   const id = attachedSessionId
   if (id === null || sessionId.value !== id) return
   void navigatePreview(id, direction).catch(() => {
-    if (sessionId.value === id) {
-      browserReady.value = false
-      browserUnavailable.value = true
-      void store.refresh(props.tabId)
-    }
+    loseBrowser(id)
   })
 }
 
@@ -351,6 +403,31 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="status && !browserReady">{{ status }}</p>
       <p v-if="active && endpoint !== null && browserUnavailable">{{ copy.browserUnavailable }}</p>
     </div>
+    <section class="preview-adapter" :aria-label="copy.adapter" data-ui="preview.adapter">
+      <h3>{{ copy.adapter }}</h3>
+      <p>{{ copy.adapterProtocol(PREVIEW_ADAPTER_PROTOCOL_VERSION) }}</p>
+      <p>{{ adapterMessage }}</p>
+      <p v-if="visibleAdapter?.adapterName && visibleAdapter.adapterVersion && visibleAdapter.status !== 'available'">{{ copy.adapterReady(visibleAdapter.adapterName, visibleAdapter.adapterVersion) }}</p>
+      <p v-if="visibleAdapter?.buildMode === 'developmentSsrHydrated'">{{ copy.adapterSsr }}</p>
+      <p v-if="visibleAdapter?.buildMode === 'productionNoMetadata'">{{ copy.adapterProduction }}</p>
+      <template v-if="visibleAdapter?.status === 'available'">
+        <p v-if="!visibleAdapter.capabilities.includes('focus')">{{ copy.adapterNoFocus }}</p>
+        <p v-if="visibleAdapter.instances.length === 0">{{ copy.adapterEmpty }}</p>
+        <ul v-else>
+          <li v-for="instance in visibleAdapter.instances" :key="instance.instanceId">
+            <code>{{ copy.adapterSource(instance.source.path, instance.source.line, instance.source.column) }}</code>
+            <span>{{ instance.instanceId }}</span>
+            <GcButton v-if="visibleAdapter.capabilities.includes('focus')" :aria-label="`${copy.adapterFocus}: ${instance.instanceId}`"
+              @click="focusInstance(instance.instanceId)">{{ copy.adapterFocus }}</GcButton>
+          </li>
+        </ul>
+        <div v-if="visibleAdapter.routeCandidates.length > 0">
+          <h4>{{ copy.adapterRoutes }}</h4>
+          <p>{{ copy.adapterRoutesHint }}</p>
+          <ul><li v-for="candidate in visibleAdapter.routeCandidates" :key="candidate.route"><code>{{ candidate.route }}</code></li></ul>
+        </div>
+      </template>
+    </section>
     <section class="preview-logs" :aria-label="copy.logs">
       <h3>{{ copy.logs }}</h3>
       <p v-if="state?.session?.droppedLogBytes">{{ copy.dropped(state.session.droppedLogBytes) }}</p>
@@ -371,6 +448,9 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
 .preview-browser-controls input { min-width: 0; flex: 1; }
 .preview-surface { flex: 1; display: grid; place-content: center; padding: var(--gc-size-16); text-align: center; }
 .preview-logs { max-height: 30%; overflow: auto; border-top: 1px solid var(--gc-bd); padding: var(--gc-size-8); }
+.preview-adapter { max-height: 30%; overflow: auto; border-top: 1px solid var(--gc-bd); padding: var(--gc-size-8); }
+.preview-adapter li { display: flex; align-items: center; gap: var(--gc-size-8); }
+.preview-adapter li code { overflow-wrap: anywhere; }
 .preview-logs h3 { font-weight: 650; }
 .preview-logs pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 900px) { .preview-panel { inset: auto 0 0; width: 100% !important; max-width: none; height: 55%; border-left: 0; border-top: 1px solid var(--gc-bd); } .preview-resize { display: none; } }

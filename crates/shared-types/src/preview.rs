@@ -8,6 +8,10 @@ use crate::repository_configuration::{
 };
 
 pub const PREVIEW_SCHEMA_VERSION: u16 = 1;
+pub const PREVIEW_ADAPTER_PROTOCOL_VERSION: u16 = 1;
+pub const MAX_PREVIEW_ADAPTER_MESSAGE_BYTES: usize = 8192;
+pub const MAX_PREVIEW_ADAPTER_INSTANCES: usize = 256;
+pub const MAX_PREVIEW_ADAPTER_ROUTES: usize = 64;
 pub const PREVIEW_OID_BYTES: usize = 40;
 pub const MAX_PREVIEW_ID_BYTES: usize = 256;
 pub const MAX_PREVIEW_PATH_BYTES: usize = 1024;
@@ -68,6 +72,131 @@ pub enum PreviewRejection {
     Unauthorized,
     StaleRevision,
     InvalidTransition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewAdapterCapability {
+    SourceMapping,
+    Focus,
+    Routes,
+    MultipleRoots,
+}
+
+pub const PREVIEW_ADAPTER_HOST_CAPABILITIES: [PreviewAdapterCapability; 4] = [
+    PreviewAdapterCapability::SourceMapping,
+    PreviewAdapterCapability::Focus,
+    PreviewAdapterCapability::Routes,
+    PreviewAdapterCapability::MultipleRoots,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewAdapterBuildMode {
+    DevelopmentClient,
+    DevelopmentSsrHydrated,
+    ProductionNoMetadata,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewMappingEvidence {
+    RuntimeComponent,
+    CompilerSourceMap,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewSourceLocation {
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+    pub evidence: PreviewMappingEvidence,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewRenderedInstance {
+    pub instance_id: String,
+    pub source: PreviewSourceLocation,
+    pub root_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewRouteCandidate {
+    pub route: String,
+    pub source: Option<PreviewSourceLocation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum PreviewAdapterMessage {
+    Handshake {
+        protocol_version: u16,
+        adapter_name: String,
+        adapter_version: String,
+        build_mode: PreviewAdapterBuildMode,
+        capabilities: Vec<PreviewAdapterCapability>,
+    },
+    Mounted(PreviewRenderedInstance),
+    Unmounted {
+        instance_id: String,
+    },
+    Reused(PreviewRenderedInstance),
+    Routes {
+        candidates: Vec<PreviewRouteCandidate>,
+    },
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum PreviewAdapterHostCommand {
+    Focus { instance_id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewAdapterEnvelope {
+    pub session_id: String,
+    pub revision: String,
+    pub document_epoch: u64,
+    pub message: PreviewAdapterMessage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewAdapterStatus {
+    Absent,
+    Available,
+    Unsupported,
+    Error,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewAdapterSnapshot {
+    pub status: PreviewAdapterStatus,
+    pub adapter_name: Option<String>,
+    pub adapter_version: Option<String>,
+    pub build_mode: Option<PreviewAdapterBuildMode>,
+    pub capabilities: Vec<PreviewAdapterCapability>,
+    pub instances: Vec<PreviewRenderedInstance>,
+    pub route_candidates: Vec<PreviewRouteCandidate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]

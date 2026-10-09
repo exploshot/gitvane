@@ -36,6 +36,11 @@ impl ScratchRoot {
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
+
+    pub fn device(&self) -> Result<u64> {
+        Ok(self.directory.metadata().map_err(|_| failed(MicroVmStage::Preflight))?.dev())
+    }
+
     pub fn new(path: PathBuf) -> Result<Self> {
         let directory = open_directory(&path, MicroVmStage::Preflight)?;
         let metadata = directory.metadata().map_err(|_| failed(MicroVmStage::Preflight))?;

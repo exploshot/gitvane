@@ -11,6 +11,7 @@ use workspace_runtime::agent_run_microvm::MicroVmBundle;
 
 const KERNEL_BYTES: &[u8] = b"fixture-kernel";
 const DISK_BYTES: &[u8] = b"fixture-rootfs";
+#[cfg(target_os = "linux")]
 const WRITABLE_MODE_BITS: u32 = 0o222;
 const TAMPERED_DISK_MODE: u32 = 0o600;
 #[cfg(target_os = "linux")]
@@ -70,6 +71,7 @@ fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
     guest
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn bundle_locates_verified_fixture() {
     let root = tempfile::tempdir().expect("root");
@@ -93,6 +95,58 @@ fn bundle_locates_verified_fixture() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_bundle_refuses_system_volume_scratch_without_external_setting() {
+    const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+    const CHILD: &str = "GITVANE_MAC_SCRATCH_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let result = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("mac_bundle_refuses_system_volume_scratch_without_external_setting")
+            .arg("--nocapture")
+            .env_remove(SETTING)
+            .env(CHILD, "1")
+            .status()
+            .expect("child result");
+        assert!(result.success());
+        return;
+    }
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    fixture(&resource, &app_data);
+    assert!(matches!(
+        MicroVmBundle::locate(&resource, &app_data),
+        Err(Error::MicroVmRefused { reason: shared_errors::MicroVmRefusal::UnsafeWorktree, .. })
+    ));
+    assert!(!app_data.join("microvm-scratch").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore]
+fn mac_bundle_uses_configured_external_scratch_device() {
+    use std::os::unix::fs::MetadataExt;
+
+    let scratch = PathBuf::from(
+        std::env::var_os("GITVANE_MICROVM_SCRATCH_ROOT").expect("external scratch setting"),
+    );
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    fixture(&resource, &app_data);
+    let bundle = MicroVmBundle::locate(&resource, &app_data).expect("external bundle");
+    let app_device = fs::metadata(&app_data).expect("app data metadata").dev();
+    let scratch_device = fs::metadata(&scratch).expect("scratch metadata").dev();
+    assert_ne!(scratch_device, app_device);
+    assert_eq!(bundle.scratch_device().expect("bundle device"), scratch_device);
+    let volume = Command::new("/bin/df").arg("-P").arg(&scratch).output().expect("volume");
+    assert!(volume.status.success());
+    let name = String::from_utf8(volume.stdout).expect("volume name");
+    assert!(name.contains("/dev/disk"));
+    println!("scratch volume/device: {} ({scratch_device})", name.trim());
+}
+
 #[test]
 fn bundle_accepts_only_a_private_bounded_external_scratch_root() {
     const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
@@ -104,7 +158,7 @@ fn bundle_accepts_only_a_private_bounded_external_scratch_root() {
         let app_data = resource.join("app-data");
         fixture(&resource, &app_data);
         let located = MicroVmBundle::locate(&resource, &app_data);
-        if expected == std::ffi::OsStr::new("valid") {
+        if expected == std::ffi::OsStr::new("valid") && cfg!(target_os = "linux") {
             assert!(located.is_ok());
             assert!(!app_data.join("microvm-scratch").exists());
         } else {
@@ -203,7 +257,7 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
                 fs::write(guest.join("rootfs.img.gz"), b"tampered").expect("tamper disk")
             }
             "cached_disk" => {
-                MicroVmBundle::locate(&resource, &app_data).expect("cache disk");
+                let _ = MicroVmBundle::locate(&resource, &app_data);
                 let cached =
                     app_data.join(format!("microvm-runtime/rootfs-{}.img", digest(DISK_BYTES)));
                 fs::set_permissions(&cached, fs::Permissions::from_mode(TAMPERED_DISK_MODE))

@@ -17,6 +17,8 @@ use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 use store::SqlStore;
@@ -27,8 +29,21 @@ const SIDECAR_DIRECTORY: &str = "sidecars";
 const MANIFEST_FILE: &str = "manifest.json";
 const KERNEL_FILE: &str = "kernel";
 const BASE_DISK_FILE: &str = "rootfs.img.gz";
+#[cfg(not(target_os = "macos"))]
 const SCRATCH_DIRECTORY: &str = "microvm-scratch";
 const SCRATCH_ROOT_ENVIRONMENT: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+#[cfg(target_os = "macos")]
+const DISKUTIL_PATH: &str = "/usr/sbin/diskutil";
+#[cfg(target_os = "macos")]
+const PLUTIL_PATH: &str = "/usr/bin/plutil";
+#[cfg(target_os = "macos")]
+const EXTERNAL_DISK_VALUE: &str = "false";
+#[cfg(target_os = "macos")]
+const DISK_DEVICE_PREFIX: &str = "/dev/disk";
+#[cfg(target_os = "macos")]
+const DISK_INTERNAL_KEY: &str = "Internal";
+#[cfg(target_os = "macos")]
+const DISK_DEVICE_KEY: &str = "DeviceNode";
 const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
 const RUNTIME_DIRECTORY: &str = "microvm-runtime";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -56,6 +71,11 @@ pub struct MicroVmBundle {
 }
 
 impl MicroVmBundle {
+    #[cfg(target_os = "macos")]
+    pub fn scratch_device(&self) -> Result<u64> {
+        self.scratch_root.device()
+    }
+
     pub fn preview_launcher(&self) -> MicroVmPreviewLauncher {
         MicroVmPreviewLauncher::new(
             self.architecture,
@@ -113,7 +133,10 @@ impl MicroVmBundle {
             manifest.rootfs_uncompressed_bytes(),
             &runtime_directory,
         )?;
-        let scratch_root = ScratchRoot::new(scratch_directory(app_data_dir)?)?;
+        let scratch_directory = scratch_directory(app_data_dir)?;
+        let scratch_root = ScratchRoot::new(scratch_directory.clone())?;
+        #[cfg(target_os = "macos")]
+        verify_external_scratch(&scratch_directory, app_data_dir, &scratch_root)?;
         let artifacts = SessionArtifacts::new(
             manifest_path,
             guest_dir.join(KERNEL_FILE),
@@ -287,7 +310,12 @@ fn secure_directory(path: PathBuf) -> Result<PathBuf> {
 }
 
 fn scratch_directory(app_data_dir: &Path) -> Result<PathBuf> {
+    #[cfg(target_os = "macos")]
+    let _ = app_data_dir;
     let Some(raw) = std::env::var_os(SCRATCH_ROOT_ENVIRONMENT) else {
+        #[cfg(target_os = "macos")]
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+        #[cfg(not(target_os = "macos"))]
         return secure_directory(app_data_dir.join(SCRATCH_DIRECTORY));
     };
     let path = PathBuf::from(raw);
@@ -301,6 +329,53 @@ fn scratch_directory(app_data_dir: &Path) -> Result<PathBuf> {
         return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
     }
     Ok(path)
+}
+
+#[cfg(target_os = "macos")]
+fn verify_external_scratch(path: &Path, app_data_dir: &Path, root: &ScratchRoot) -> Result<()> {
+    let app_device = fs::metadata(app_data_dir)
+        .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?
+        .dev();
+    if root.device()? == app_device {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    let output = Command::new(DISKUTIL_PATH)
+        .args(["info", "-plist"])
+        .arg(path)
+        .output()
+        .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    if !output.status.success() {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    let external = disk_property(&output.stdout, DISK_INTERNAL_KEY)?;
+    let device = disk_property(&output.stdout, DISK_DEVICE_KEY)?;
+    if external != EXTERNAL_DISK_VALUE || !device.starts_with(DISK_DEVICE_PREFIX) {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn disk_property(plist: &[u8], key: &str) -> Result<String> {
+    let mut child = Command::new(PLUTIL_PATH)
+        .args(["-extract", key, "raw", "-o", "-", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    let mut stdin =
+        child.stdin.take().ok_or_else(|| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    let written = stdin.write_all(plist);
+    drop(stdin);
+    let output =
+        child.wait_with_output().map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    written.map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    if !output.status.success() {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    let value = String::from_utf8(output.stdout)
+        .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    Ok(value.trim().to_owned())
 }
 
 fn host_architecture() -> Result<GuestArchitecture> {

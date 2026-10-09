@@ -53,6 +53,17 @@ fn temp() -> tempfile::TempDir {
 }
 
 #[test]
+fn scratch_root_reports_pinned_device() {
+    let temp = temp();
+    let path = temp.path().join("scratch");
+    let root = root(&path);
+    let device = fs::metadata(&path).expect("scratch metadata").dev();
+    assert_eq!(root.device().expect("pinned device"), device);
+    fs::rename(&path, temp.path().join("moved")).expect("move scratch root");
+    assert_eq!(root.device().expect("pinned device after move"), device);
+}
+
+#[test]
 fn create_discard_round_trip() {
     let temp = temp();
     let root = root(&temp.path().join("scratch"));

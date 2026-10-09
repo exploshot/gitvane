@@ -4,14 +4,39 @@ use common::commit_all;
 use git_engine::{MAX_BLOB_TEXT_BYTES, RevisionBlobSource, export_preview_configuration_file};
 use git2::Repository;
 use shared_errors::Error;
-use shared_types::preview::{PreviewExportOutcome, PreviewRejection};
+use shared_types::preview::{
+    PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewExportOutcome,
+    PreviewProposal, PreviewReadiness, PreviewRejection, PreviewUnavailable,
+};
+
+const PREVIEW_IMAGE: &str =
+    "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
+fn export_proposal(project_root: &str) -> PreviewProposal {
+    PreviewProposal {
+        schema_version: PREVIEW_SCHEMA_VERSION,
+        project_root: project_root.to_owned(),
+        image: PREVIEW_IMAGE.to_owned(),
+        toolchain: "node".to_owned(),
+        install: PreviewCommand { executable: "npm".to_owned(), args: vec!["ci".to_owned()] },
+        start: PreviewCommand {
+            executable: "npm".to_owned(),
+            args: vec!["run".to_owned(), "dev".to_owned()],
+        },
+        readiness: PreviewReadiness { port: 5173, route: "/".to_owned() },
+        capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: true },
+        requirements: Vec::new(),
+    }
+}
 
 #[test]
 fn preview_export_creates_only_a_new_checked_in_path() {
     let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
     let repository_path = directory.path().to_str().expect("path");
+    let proposal = export_proposal(".");
     assert_eq!(
-        export_preview_configuration_file(repository_path, "schema_version: 1\n").expect("export"),
+        export_preview_configuration_file(repository_path, &proposal, "schema_version: 1\n")
+            .expect("export"),
         PreviewExportOutcome::Exported
     );
     assert_eq!(
@@ -20,7 +45,8 @@ fn preview_export_creates_only_a_new_checked_in_path() {
         "schema_version: 1\n"
     );
     assert_eq!(
-        export_preview_configuration_file(repository_path, "changed\n").expect("second export"),
+        export_preview_configuration_file(repository_path, &proposal, "changed\n")
+            .expect("second export"),
         PreviewExportOutcome::Rejected(PreviewRejection::ExportExists)
     );
     assert_eq!(
@@ -37,11 +63,113 @@ fn preview_export_rejects_a_symlinked_configuration_directory() {
     std::os::unix::fs::symlink(outside.path(), directory.path().join(".gitvane")).expect("symlink");
     let result = export_preview_configuration_file(
         directory.path().to_str().expect("path"),
+        &export_proposal("."),
         "schema_version: 1\n",
     )
     .expect("export result");
     assert_eq!(result, PreviewExportOutcome::Rejected(PreviewRejection::InvalidPath));
     assert!(!outside.path().join("preview.yaml").exists());
+}
+
+#[test]
+fn preview_export_with_a_project_root_absent_from_the_active_worktree_is_unavailable() {
+    let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
+    let destination = directory.path().join(".gitvane/preview.yaml");
+    let result = export_preview_configuration_file(
+        directory.path().to_str().expect("path"),
+        &export_proposal("app"),
+        "schema_version: 1\n",
+    )
+    .expect("export result");
+    assert_eq!(result, PreviewExportOutcome::Unavailable(PreviewUnavailable::ProjectRoot));
+    assert!(!destination.exists());
+    assert!(!directory.path().join(".gitvane").exists());
+    std::fs::create_dir(directory.path().join(".gitvane")).expect("configuration directory");
+    std::fs::write(&destination, "existing\n").expect("existing configuration");
+    let result = export_preview_configuration_file(
+        directory.path().to_str().expect("path"),
+        &export_proposal("app"),
+        "replacement\n",
+    )
+    .expect("export result");
+    assert_eq!(result, PreviewExportOutcome::Unavailable(PreviewUnavailable::ProjectRoot));
+    assert_eq!(std::fs::read_to_string(destination).expect("existing content"), "existing\n");
+}
+
+#[test]
+fn preview_export_refuses_a_project_root_symlink_outside_the_worktree() {
+    let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
+    let outside = tempfile::tempdir().expect("outside");
+    std::os::unix::fs::symlink(outside.path(), directory.path().join("app"))
+        .expect("project root symlink");
+    let result = export_preview_configuration_file(
+        directory.path().to_str().expect("path"),
+        &export_proposal("app"),
+        "schema_version: 1\n",
+    )
+    .expect("export result");
+    assert_eq!(result, PreviewExportOutcome::Unavailable(PreviewUnavailable::ProjectRoot));
+    assert!(!directory.path().join(".gitvane/preview.yaml").exists());
+    assert!(!outside.path().join(".gitvane/preview.yaml").exists());
+}
+
+#[test]
+fn preview_export_accepts_a_project_root_present_in_the_active_worktree() {
+    let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
+    let result = export_preview_configuration_file(
+        directory.path().to_str().expect("path"),
+        &export_proposal("notes"),
+        "schema_version: 1\n",
+    )
+    .expect("export result");
+    assert_eq!(result, PreviewExportOutcome::Exported);
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join(".gitvane/preview.yaml"))
+            .expect("exported configuration"),
+        "schema_version: 1\n"
+    );
+}
+
+#[test]
+fn preview_export_requires_referenced_command_paths_inside_the_project_root() {
+    let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
+    let mut proposal = export_proposal(".");
+    proposal.start.executable = "./scripts/start.sh".to_owned();
+    let path = directory.path().to_str().expect("path");
+    let result = export_preview_configuration_file(path, &proposal, "schema_version: 1\n")
+        .expect("missing executable result");
+    assert_eq!(result, PreviewExportOutcome::Unavailable(PreviewUnavailable::Configuration));
+    proposal.start.executable = "npm".to_owned();
+    proposal.start.args = vec!["../outside/run.sh".to_owned()];
+    let result = export_preview_configuration_file(path, &proposal, "schema_version: 1\n")
+        .expect("traversing argument result");
+    assert_eq!(result, PreviewExportOutcome::Rejected(PreviewRejection::InvalidPath));
+    proposal.start.args = vec!["manage.py".to_owned()];
+    let result = export_preview_configuration_file(path, &proposal, "schema_version: 1\n")
+        .expect("missing script result");
+    assert_eq!(result, PreviewExportOutcome::Unavailable(PreviewUnavailable::Configuration));
+    assert!(!directory.path().join(".gitvane/preview.yaml").exists());
+}
+
+#[test]
+fn preview_export_rejects_a_referenced_path_symlink_without_writing_configuration() {
+    let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
+    let outside = tempfile::tempdir().expect("outside");
+    let outside_file = outside.path().join("run.sh");
+    std::fs::write(&outside_file, "outside\n").expect("outside file");
+    std::os::unix::fs::symlink(&outside_file, directory.path().join("run.sh"))
+        .expect("referenced symlink");
+    let mut proposal = export_proposal(".");
+    proposal.start.args = vec!["./run.sh".to_owned()];
+    let result = export_preview_configuration_file(
+        directory.path().to_str().expect("path"),
+        &proposal,
+        "schema_version: 1\n",
+    )
+    .expect("export result");
+    assert_eq!(result, PreviewExportOutcome::Unavailable(PreviewUnavailable::Configuration));
+    assert!(!directory.path().join(".gitvane/preview.yaml").exists());
+    assert_eq!(std::fs::read_to_string(outside_file).expect("outside content"), "outside\n");
 }
 
 const TEXT_PATH: &str = "notes/alpha.txt";

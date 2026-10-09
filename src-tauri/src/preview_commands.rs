@@ -458,7 +458,7 @@ pub async fn write_preview_configuration(
     };
     let path = repository_path.clone();
     match run_repository_operation(repository_path, GitOperationKind::Mutation, move || {
-        git_engine::export_preview_configuration_file(&path, &yaml)
+        git_engine::export_preview_configuration_file(&path, &proposal, &yaml)
     })
     .await
     {

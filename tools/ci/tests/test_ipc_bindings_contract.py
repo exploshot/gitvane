@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 330
+COMMAND_COUNT = 334
 BASELINE_COMMAND_COUNT = 330
 PRIOR_COMMAND_COUNT = 319
 NEW_COMMANDS = (
@@ -30,7 +30,12 @@ EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
     "setPoolHistoryRetention",
 )
-IN_FLIGHT_COMMANDS = ()
+IN_FLIGHT_COMMANDS = (
+    "readPreviewConfigurationSource",
+    "exportPreviewConfiguration",
+    "writePreviewConfiguration",
+    "approvePreviewConfiguration",
+)
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
@@ -77,9 +82,14 @@ class IpcBindingsContractTests(unittest.TestCase):
             for command in contract["commands"]
             for parts in [command.split("_")]
         ]
-        expected.extend(IN_FLIGHT_COMMANDS)
+        approval_index = IN_FLIGHT_COMMANDS.index("approvePreviewConfiguration")
+        position = expected.index("savePreviewProposal") + 1
+        expected[position:position] = IN_FLIGHT_COMMANDS[:approval_index]
+        position = expected.index("authorizePreviewConfiguration") + 1
+        expected[position:position] = IN_FLIGHT_COMMANDS[approval_index:]
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
+        self.assertEqual(len(expected), COMMAND_COUNT)
         self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)
         self.assertEqual(COMMAND_COUNT, BASELINE_COMMAND_COUNT + len(IN_FLIGHT_COMMANDS))
         for name in NEW_COMMANDS + EXISTING_POOL_HISTORY_COMMANDS:

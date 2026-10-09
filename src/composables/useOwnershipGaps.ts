@@ -1,7 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { getOwnershipGaps } from '@/api/ownershipGaps'
 import type { OwnershipGaps } from '@/api/ownershipGaps'
-import { REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS, REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND, REVIEW_HOTSPOT_WINDOW_SECONDS } from '@/constants/reviewAnalysis'
+import { OWNERSHIP_REPOSITORY_UNAVAILABLE_REASON, REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS, REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND, REVIEW_HOTSPOT_WINDOW_SECONDS } from '@/constants/reviewAnalysis'
 import type { OwnershipWatchReason } from '@/constants/reviewAnalysis'
 import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { isWatchBudgetError, watchRepositoryPath } from '@/composables/repositoryPathWatch'
@@ -23,7 +23,8 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
   const repositoryAvailable = computed(() => {
     const path = repositoryPath()
     if (path === null || path === undefined || pathAvailability.value !== 'available'
-      || result.value?.state === 'unavailable') return false
+      || (result.value?.state === 'unavailable'
+        && result.value.reason === OWNERSHIP_REPOSITORY_UNAVAILABLE_REASON)) return false
     const watched = watchedRepository(path)
     if (watched === null) return true
     const unavailable = watched.state.loadState === 'error'

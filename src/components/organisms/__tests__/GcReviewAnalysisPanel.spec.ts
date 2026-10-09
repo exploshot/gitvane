@@ -9,6 +9,8 @@ import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
+  OWNERSHIP_REPOSITORY_UNAVAILABLE_REASON,
+  OWNERSHIP_SYNTAX_UNKNOWN_REASON,
   REVIEW_ANALYSIS_COPY,
   REVIEW_DENSITY_OPTIONS,
   REVIEW_HOTSPOT_INDEX_POLL_MS,
@@ -209,6 +211,25 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.find('.review-analysis-hotspot').attributes('title')).toContain('+19 −7')
   })
 
+  it('keeps hotspot badges when ownership syntax is unknown', async () => {
+    vi.mocked(getOwnershipGaps).mockResolvedValueOnce({
+      state: 'unavailable', reason: OWNERSHIP_SYNTAX_UNKNOWN_REASON,
+    })
+    const request = vi.spyOn(commands, 'getFileHotspots').mockResolvedValueOnce({
+      status: 'ok', data: { state: 'available', since: 0, files: [{
+        path: 'src/request.ts', insertions: 19, deletions: 7,
+        commitCount: 3, lastTouch: 1_700_000_100, hotspot: true,
+      }] },
+    })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repo',
+    } })
+    await flushPromises()
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(true)
+  })
+
   it('clears hotspot data when its repository becomes unavailable at the same path', async () => {
     const repository = useRepositoryStore()
     repository.registerTab('hotspot-review')
@@ -239,7 +260,7 @@ describe('GcReviewAnalysisPanel', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     vi.mocked(getOwnershipGaps)
       .mockResolvedValueOnce({ state: 'available', since: 0, codeownersPath: 'CODEOWNERS', files: [], directories: [] })
-      .mockResolvedValueOnce({ state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable })
+      .mockResolvedValueOnce({ state: 'unavailable', reason: OWNERSHIP_REPOSITORY_UNAVAILABLE_REASON })
     const request = vi.spyOn(commands, 'getFileHotspots').mockResolvedValue({
       status: 'ok', data: { state: 'available', since: 0, files: [{
         path: 'src/request.ts', insertions: 19, deletions: 7,

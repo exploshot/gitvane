@@ -122,7 +122,11 @@ pub fn present_coupling(
     result: Result<ReadResult, Failure>,
     path: &str,
 ) -> Result<Output, Failure> {
-    let report = result?.coupling_report(&[path.to_owned()])?;
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => return unavailable_for_coupling(error),
+    };
+    let report = result.coupling_report(&[path.to_owned()])?;
     let text = match &report {
         CouplingReport::Unavailable { .. } => COUPLING_UNAVAILABLE.to_owned(),
         CouplingReport::Ready { unobserved_paths, .. } if unobserved_paths.contains(&path) => {
@@ -148,6 +152,14 @@ pub fn present_coupling(
         }
     };
     Output::new(COUPLING_COMMAND, &report, format!("{text}\n"))
+}
+
+fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {
+    match error {
+        Failure::Local(Error::RepositoryPathUnavailable { .. })
+        | Failure::Remote { code: "repository_path_unavailable", .. } => coupling_unavailable(),
+        error => Err(error),
+    }
 }
 
 fn coupling_unavailable() -> Result<Output, Failure> {

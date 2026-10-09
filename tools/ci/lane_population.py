@@ -29,12 +29,12 @@ CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 218),
     'gitvane-core': ('issue_tracker_origin', 22),
     'store': ('store_integration', 886),
-    'ngg': ('ngg_integration', 526),
+    'ngg': ('ngg_integration', 531),
     'providers': ('providers_integration', 835),
     'shared-errors': ('shared_errors_integration', 25),
     'shared-types': ('shared_types_integration', 408),
     'workspace-runtime': ('workspace_runtime_integration', 810),
-    'gitvane-cli': ('gitvane_cli_integration', 1058),
+    'gitvane-cli': ('gitvane_cli_integration', 1059),
 }
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
@@ -73,7 +73,7 @@ EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': '4d1cdeae3b947a0172189b24889a3ae495640fdc4fb90d5365a2333fed5dffa3',
     'agents': '1eee2b81296d7de2fd6f100ec41980cd3ad0db80d50d03c0289646dac4d31c2c',
-    'ngg': 'c10fdece14f5de9b23b9607e31925a1d989b4ab18dbcbcf7d19c16b2ef76b3ae',
+    'ngg': 'f37a3b5c4da8c72f846015267afb546ac3dd6215228a537402465e8ca957b701',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
     'gitvane-core/stack_import_binding': '74fbd6048733c71e398f8e9adc448a3b880f6ed85f6a8c93509f71603ef963f7',
@@ -90,7 +90,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': '9aab7d008d31ecda63576e378eb242bfd3b3b05301c623cf94a79ee0adcef486',
     'workspace-runtime': '8bc5452d0c6842150d68ebcea962d117ff3d5fe9c3dd726c39ffa853a20ec63d',
     'workspace-runtime+lease-test-support': 'f028503a873ebb0380f2d054db447f4718d997a68f39629a2b4bcf7a86c0113b',
-    'gitvane-cli': '9055d47c0debd9f205e78c538e1833d59fd5ccb8c1c7822a91411eca1f7e265f',
+    'gitvane-cli': 'd8b0b155861a6fc9c29739d82f5517b6ace40abab5d679f804ec494811e827a2',
     'gitvane-core/review_analysis': '50c125e6b43e78ef251fd15041f185d7163c67faacc1d8d217d193f18b42ec72',
     'review-analysis/ordering': '45e5e941765b495485759f0c9eed369b4c4be07d38bb67a87a33dd01a65d4ae4',
 }

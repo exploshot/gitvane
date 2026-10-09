@@ -14,6 +14,21 @@ use crate::remote_connections::service::RemoteConnectionService;
 
 const INVALID_SELECTION: &str = "coupling selection exceeds its path limits";
 
+pub fn repository_metadata_is_not_found(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::NotFound
+}
+
+pub fn unavailable_for_scope_refusal(
+    refusal: Error,
+    metadata: std::io::Result<()>,
+) -> Result<CouplingReport, IpcError> {
+    if metadata.is_err_and(|error| repository_metadata_is_not_found(&error)) {
+        Ok(coupling_unavailable())
+    } else {
+        Err(IpcError::from(refusal))
+    }
+}
+
 pub fn validate_coupling_read(
     result: Result<workspace_runtime::reads::ReadResult, IpcError>,
     selected: &[String],
@@ -22,8 +37,9 @@ pub fn validate_coupling_read(
         Ok(result) => result,
         Err(error) => match error.into_shared_error() {
             Error::RepositoryPathUnavailable { .. } => return Ok(coupling_unavailable()),
-            Error::RepositoryNotInSession { path: Some(path) } if path.metadata().is_err() => {
-                return Ok(coupling_unavailable());
+            Error::RepositoryNotInSession { path: Some(path) } => {
+                let refusal = Error::RepositoryNotInSession { path: Some(path.clone()) };
+                return unavailable_for_scope_refusal(refusal, path.metadata().map(|_| ()));
             }
             error => return Err(IpcError::from(error)),
         },

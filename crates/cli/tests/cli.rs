@@ -48,7 +48,7 @@ fn hotspots_json_reports_unavailable_when_repository_path_is_missing() {
     assert_eq!(exit, 0);
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["result"]["state"], "unavailable");
-    assert!(reply["result"]["reason"].as_str().expect("reason").contains("not accessible"));
+    assert!(reply["result"]["reason"].as_str().expect("reason").contains("no longer available"));
 }
 
 #[test]
@@ -149,6 +149,22 @@ fn coupling_denied_read_fails() {
         .expect_err("denied coupling read must fail");
 
     assert_eq!(failure.message(), "repository access denied");
+}
+
+#[test]
+fn coupling_remote_repository_loss_is_typed_unavailable() {
+    let vanished = gitvane_cli::reply::Failure::Remote {
+        code: "repository_path_unavailable",
+        class: shared_errors::ErrorClass::NotFound,
+        message: "repository path is no longer available".to_owned(),
+    };
+
+    let output = insights::present_coupling(Err(vanished), "src/a.ts")
+        .expect("typed repository loss must be unavailable");
+
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "repository");
+    assert_eq!(output.exit_code(), 0);
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use ngg::error::{IpcError, IpcErrorCode};
-use ngg::repository_insights_commands::validate_coupling_read;
+use ngg::repository_insights_commands::{unavailable_for_scope_refusal, validate_coupling_read};
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::ReadResult;
 
@@ -42,6 +42,17 @@ fn admitted_scope_refusal_for_an_existing_path_remains_an_ipc_error() {
     }));
 
     let error = validate_coupling_read(denied, &selected).expect_err("denied read must fail");
+
+    assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
+}
+
+#[test]
+fn denied_metadata_error_does_not_mark_repository_unavailable() {
+    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    let refusal = shared_errors::Error::RepositoryNotInSession { path: None };
+
+    let error = unavailable_for_scope_refusal(refusal, Err(denied))
+        .expect_err("permission errors must preserve the scope refusal");
 
     assert_eq!(error.code, IpcErrorCode::RepositoryNotInSession);
 }

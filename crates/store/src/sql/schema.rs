@@ -47,8 +47,8 @@ diesel::table! {
         session_id -> Text,
         share_path -> Text,
         scratch_path -> Text,
-        process_identity -> Nullable<Text>,
         owner_process_identity -> Nullable<Text>,
+        guest_liveness_json -> Text,
     }
 }
 

@@ -531,7 +531,7 @@ async fn run_session_command(
             }
         }
     } else {
-        session_output(name, service.session_logs(record.session.identity)?, true)
+        session_output(name, service.session(record.session.identity)?, true)
     }
 }
 

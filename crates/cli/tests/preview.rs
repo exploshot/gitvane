@@ -495,6 +495,39 @@ fn preview_stop_rejects_stopped_session_with_recorded_vm_residue() {
 }
 
 #[test]
+fn preview_logs_rejects_stopped_session_with_recorded_vm_residue() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (store, identity, _share, generation) =
+        recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    store
+        .advance_preview_session(
+            identity.clone(),
+            generation,
+            PreviewPhase::Stopping,
+            None,
+            Some(shared_types::preview::PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("stopping");
+    store
+        .advance_preview_session(
+            identity,
+            generation,
+            PreviewPhase::Stopped,
+            None,
+            Some(shared_types::preview::PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("legacy stopped state");
+    let pending = store.list_preview_recovery_vms().expect("VM records");
+    assert_eq!(pending.len(), 1);
+    let (code, outcome) = run(data.path(), &fixture.path, &["logs", VM_SESSION_ID]);
+    assert_ne!(code, 0, "{outcome}");
+    assert_eq!(outcome["result"], json!({"kind":"unavailable","value":"workspace"}));
+}
+
+#[test]
 fn preview_failed_session_status_and_logs_exit_nonzero() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
@@ -512,10 +545,10 @@ fn preview_failed_session_status_and_logs_exit_nonzero() {
         .expect("failed session");
     let (status_code, status) = run(data.path(), &fixture.path, &["status", &encoded(&identity)]);
     assert_ne!(status_code, 0, "{status}");
-    assert_eq!(status["result"]["value"]["phase"], "failed");
+    assert_eq!(status["result"], json!({"kind":"unavailable","value":"workspace"}));
     let (logs_code, logs) = run(data.path(), &fixture.path, &["logs", VM_SESSION_ID]);
     assert_ne!(logs_code, 0, "{logs}");
-    assert_eq!(logs["result"]["value"]["phase"], "failed");
+    assert_eq!(logs["result"], status["result"]);
 }
 
 #[test]
@@ -542,6 +575,12 @@ fn preview_logs_reads_persisted_tail_from_another_process() {
     let data = tempfile::tempdir().expect("data");
     let (store, identity, _share, generation) =
         recorded_vm(data.path(), &fixture.path, &fixture.head.to_string());
+    let owner = agents::current_process_identity_json().expect("owner");
+    assert!(
+        store
+            .claim_preview_session_owner(identity.clone(), generation, None, owner)
+            .expect("claim owner")
+    );
     store
         .put_preview_logs(identity, generation, b"recent output".to_vec(), 17)
         .expect("persist logs");

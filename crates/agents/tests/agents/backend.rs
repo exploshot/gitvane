@@ -11,7 +11,7 @@ use agents::microvm::task_protocol::MAX_PROCESS_CAP;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::microvm::{GuestArchitecture, GuestExit};
-use shared_types::preview::PreviewGuestLimits;
+use shared_types::preview::{GuestLiveness, PreviewGuestLimits};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use tempfile::TempDir;
@@ -127,7 +127,7 @@ fn preview_recovery_removes_recorded_share_after_vm_exit() {
         session_id,
         share_path: share_path.clone(),
         scratch_path: scratch_path.clone(),
-        process_identity: None,
+        liveness: GuestLiveness::Unknown,
         launched: true,
     };
     drop(layer);
@@ -146,7 +146,7 @@ fn preview_recovery_refuses_an_unowned_share_path() {
         session_id: MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id"),
         share_path: unrelated.path().to_path_buf(),
         scratch_path: root.path().join(SESSION_ID).join("scratch.raw"),
-        process_identity: None,
+        liveness: GuestLiveness::Unknown,
         launched: true,
     };
     assert!(recover_preview_vm(&ownership).is_err());
@@ -165,7 +165,7 @@ fn preview_recovery_refuses_a_replaced_share_symlink() {
         session_id: MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id"),
         share_path,
         scratch_path: root.path().join(SESSION_ID).join("scratch.raw"),
-        process_identity: None,
+        liveness: GuestLiveness::Unknown,
         launched: true,
     };
     assert!(recover_preview_vm(&ownership).is_err());

@@ -2,7 +2,7 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Binary, Integer, Nullable, Text};
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    PREVIEW_SCHEMA_VERSION, PreviewConnection, PreviewFailure, PreviewIdentity,
+    GuestLiveness, PREVIEW_SCHEMA_VERSION, PreviewConnection, PreviewFailure, PreviewIdentity,
     PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession,
     PreviewSettings, PreviewStopReason, resolve_preview_proposal,
 };
@@ -95,8 +95,8 @@ struct VmRecoveryRow {
     share_path: String,
     #[diesel(sql_type = Text)]
     scratch_path: String,
-    #[diesel(sql_type = Nullable<Text>)]
-    process_identity: Option<String>,
+    #[diesel(sql_type = Text)]
+    guest_liveness_json: String,
     #[diesel(sql_type = Nullable<Text>)]
     owner_process_identity: Option<String>,
 }
@@ -139,7 +139,7 @@ pub struct PreviewRecoveryVm {
     pub session_id: String,
     pub share_path: String,
     pub scratch_path: String,
-    pub process_identity: Option<String>,
+    pub liveness: GuestLiveness,
     pub owner_process_identity: Option<String>,
 }
 
@@ -793,19 +793,20 @@ impl SqlStore {
         })
     }
 
-    pub fn record_preview_vm_process(
+    pub fn record_preview_vm_liveness(
         &self,
         identity: PreviewIdentity,
         generation: u64,
         session_id: String,
-        process_identity: Option<String>,
+        liveness: GuestLiveness,
     ) -> Result<()> {
         valid_identity(&identity)?;
+        let liveness_json = serde_json::to_string(&liveness).map_err(|_| invalid_input())?;
         self.call_blocking(move |connection| {
             let changed = diesel::sql_query(
-                "UPDATE preview_vm_ownership SET process_identity = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND session_id = ? AND process_identity IS NULL",
+                "UPDATE preview_vm_ownership SET guest_liveness_json = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ? AND session_id = ?",
             )
-            .bind::<Nullable<Text>, _>(process_identity)
+            .bind::<Text, _>(liveness_json)
             .bind::<Text, _>(&identity.repository_identity)
             .bind::<Text, _>(&identity.provider_repository_id)
             .bind::<Text, _>(&identity.pull_request_id)
@@ -821,10 +822,35 @@ impl SqlStore {
         })
     }
 
+    pub fn confirm_preview_vm_stopped(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+        at: u64,
+    ) -> Result<()> {
+        valid_identity(&identity)?;
+        let liveness_json = serde_json::to_string(&GuestLiveness::ConfirmedStopped(at))
+            .map_err(|_| invalid_input())?;
+        self.call_blocking(move |connection| {
+            diesel::sql_query(
+                "UPDATE preview_vm_ownership SET guest_liveness_json = ? WHERE repository_identity = ? AND provider_repository_id = ? AND pull_request_id = ? AND revision = ? AND generation = ?",
+            )
+            .bind::<Text, _>(liveness_json)
+            .bind::<Text, _>(&identity.repository_identity)
+            .bind::<Text, _>(&identity.provider_repository_id)
+            .bind::<Text, _>(&identity.pull_request_id)
+            .bind::<Text, _>(&identity.revision)
+            .bind::<BigInt, _>(i64::try_from(generation).map_err(|_| invalid_input())?)
+            .execute(connection)
+            .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
+            Ok(())
+        })
+    }
+
     pub fn list_preview_recovery_vms(&self) -> Result<Vec<PreviewRecoveryVm>> {
         self.call_blocking(|connection| {
             let rows: Vec<VmRecoveryRow> = diesel::sql_query(
-                "SELECT repository_identity, provider_repository_id, pull_request_id, revision, generation, session_id, share_path, scratch_path, process_identity, owner_process_identity FROM preview_vm_ownership",
+                "SELECT repository_identity, provider_repository_id, pull_request_id, revision, generation, session_id, share_path, scratch_path, guest_liveness_json, owner_process_identity FROM preview_vm_ownership",
             )
             .load(connection)
             .map_err(|error| sql_error(SESSION_OPERATION, VM_OWNERSHIP_TABLE, error))?;
@@ -844,7 +870,8 @@ impl SqlStore {
                         session_id: row.session_id,
                         share_path: row.share_path,
                         scratch_path: row.scratch_path,
-                        process_identity: row.process_identity,
+                        liveness: serde_json::from_str(&row.guest_liveness_json)
+                            .map_err(|_| corrupt(VM_OWNERSHIP_TABLE))?,
                         owner_process_identity: row.owner_process_identity,
                     })
                 })

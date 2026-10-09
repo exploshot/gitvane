@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use git2::{Repository, Signature};
 use shared_types::preview::{
-    PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewIdentity, PreviewPhase,
-    PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSession, PreviewSessionOutcome,
-    PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
-    StartPreviewRequest,
+    GuestLiveness, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewIdentity,
+    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSession,
+    PreviewSessionOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
+    PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::repository_configuration::ConfigurationScope;
 use store::open_app_sql_store;
@@ -31,6 +31,7 @@ const STOP_QUEUED_OUTPUT: &[u8] = b"queued preview output";
 const STOP_FINAL_OUTPUT: &[u8] = b"final preview output";
 const BLOCKED_SNAPSHOT_MODE: u32 = 0o000;
 const RESTORED_SNAPSHOT_MODE: u32 = 0o700;
+const DEAD_PROCESS_IDENTITY: &str = "{\"pid\":4294967295,\"start_time\":1,\"boot_id\":\"absent\"}";
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");
@@ -110,10 +111,6 @@ fn peer_preview_reads_do_not_recover_or_stop_an_owned_session() {
     assert_eq!(
         peer.session(identity.clone()).expect("peer status"),
         PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest)
-    );
-    assert_eq!(
-        peer.session_logs(identity.clone()).expect("peer logs"),
-        PreviewSessionOutcome::Session(session.clone())
     );
     assert_eq!(
         peer.stop(identity.clone(), session.generation).expect("peer stop"),
@@ -1153,6 +1150,7 @@ struct FakeLauncher {
     refused: AtomicBool,
     teardown_after_record: AtomicBool,
     refuse_recovery: AtomicBool,
+    fail_recovery_once: AtomicBool,
     recovered_with_snapshot: Mutex<Vec<bool>>,
     double_record: AtomicBool,
     record_ownership: AtomicBool,
@@ -1167,6 +1165,7 @@ impl FakeLauncher {
             refused: AtomicBool::new(false),
             teardown_after_record: AtomicBool::new(false),
             refuse_recovery: AtomicBool::new(false),
+            fail_recovery_once: AtomicBool::new(false),
             recovered_with_snapshot: Mutex::new(Vec::new()),
             double_record: AtomicBool::new(false),
             record_ownership: AtomicBool::new(false),
@@ -1192,14 +1191,14 @@ impl PreviewGuestLauncher for FakeLauncher {
                     .expect("session id"),
                 share_path: root.join(format!("gitvane-preview-{VM_SESSION_ID}")),
                 scratch_path: root.join(VM_SESSION_ID).join("scratch.raw"),
-                process_identity: None,
+                liveness: GuestLiveness::Unknown,
                 launched: false,
             };
             record(ownership.clone())?;
             if self.teardown_after_record.load(Ordering::SeqCst) {
                 std::fs::create_dir(&ownership.share_path).expect("VM share");
                 record(agents::microvm::preview::PreviewVmOwnership {
-                    process_identity: Some("simulated-process".to_owned()),
+                    liveness: GuestLiveness::ProcessIdentity(DEAD_PROCESS_IDENTITY.to_owned()),
                     launched: true,
                     ..ownership.clone()
                 })?;
@@ -1245,6 +1244,11 @@ impl PreviewGuestLauncher for FakeLauncher {
         &self,
         ownership: &agents::microvm::preview::PreviewVmOwnership,
     ) -> shared_errors::Result<()> {
+        if self.fail_recovery_once.swap(false, Ordering::SeqCst) {
+            return Err(shared_errors::Error::Validation {
+                reason: REGISTRATION_REFUSED.to_owned(),
+            });
+        }
         if !self.teardown_after_record.load(Ordering::SeqCst) {
             return agents::microvm::preview::recover_preview_vm(ownership);
         }
@@ -2067,6 +2071,34 @@ async fn peer_retries_failed_snapshot_removal_after_guest_stops() {
     assert!(!snapshot.exists());
     let remaining = store.list_preview_recovery_snapshots().expect("remaining snapshots");
     assert_eq!(remaining.len(), 0);
+}
+
+#[tokio::test]
+async fn confirmed_guest_stop_retries_vm_artifact_cleanup_without_process_identity() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.record_ownership.store(true, Ordering::SeqCst);
+    let (fixture, generation) =
+        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
+    launcher.fail_recovery_once.store(true, Ordering::SeqCst);
+    let PreviewSessionOutcome::Session(failed) =
+        fixture.service.stop(fixture.identity.clone(), generation).expect("first stop")
+    else {
+        panic!("failed session unavailable");
+    };
+    assert_eq!(failed.phase, PreviewPhase::Failed);
+    assert!(failed.cleanup_error);
+    let store = open_app_sql_store(fixture._data.path()).expect("store");
+    let pending = store.list_preview_recovery_vms().expect("pending VM");
+    assert_eq!(pending.len(), 1);
+    assert!(matches!(&pending[0].liveness, GuestLiveness::ConfirmedStopped(_)));
+    let PreviewSessionOutcome::Session(stopped) =
+        fixture.service.stop(fixture.identity.clone(), generation).expect("retry stop")
+    else {
+        panic!("retry unavailable");
+    };
+    assert_eq!(stopped.phase, PreviewPhase::Stopped);
+    assert!(!stopped.cleanup_error);
+    assert_eq!(store.list_preview_recovery_vms().expect("remaining VMs").len(), 0);
 }
 
 #[tokio::test]

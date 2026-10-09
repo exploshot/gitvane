@@ -16,7 +16,7 @@ use shared_errors::{
 };
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::microvm::{GuestArchitecture, GuestExit, SessionEvent};
-use shared_types::preview::{PreviewCommand, PreviewGuestLimits};
+use shared_types::preview::{GuestLiveness, PreviewCommand, PreviewGuestLimits};
 
 use crate::{
     GuestTask, MAX_WORKER_OUTPUT_UPDATES, WorkerProcessLaunch, WorkerProcessLimits,
@@ -83,7 +83,7 @@ pub struct PreviewVmOwnership {
     pub session_id: MicroVmSessionId,
     pub share_path: PathBuf,
     pub scratch_path: PathBuf,
-    pub process_identity: Option<String>,
+    pub liveness: GuestLiveness,
     pub launched: bool,
 }
 
@@ -116,7 +116,7 @@ pub fn recover_preview_vm(ownership: &PreviewVmOwnership) -> Result<()> {
         }
     };
     #[cfg(target_os = "linux")]
-    if let Some(identity) = &ownership.process_identity {
+    if let GuestLiveness::ProcessIdentity(identity) = &ownership.liveness {
         let residue = super::linux::recover_session(&ownership.session_id, identity)?;
         if !residue.is_empty() {
             return Err(Error::MicroVmTeardown {
@@ -231,7 +231,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             session_id: id.clone(),
             share_path: share.clone(),
             scratch_path: ScratchLayer::planned_path(&config.scratch_root, &id),
-            process_identity: None,
+            liveness: GuestLiveness::Unknown,
             launched: false,
         })?;
         fs::DirBuilder::new()
@@ -306,7 +306,10 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             session_id: id.clone(),
             share_path: share.clone(),
             scratch_path: scratch.scratch_path(),
-            process_identity,
+            liveness: match process_identity {
+                Some(identity) => GuestLiveness::ProcessIdentity(identity),
+                None => GuestLiveness::Unknown,
+            },
             launched: true,
         }) {
             if backend.stop(DEFAULT_STOP_GRACE).is_err() {

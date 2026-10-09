@@ -2,9 +2,9 @@ use diesel::prelude::*;
 use diesel::sql_types::{Nullable, Text};
 use diesel_migrations::MigrationHarness;
 use shared_types::preview::{
-    PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure, PreviewIdentity,
-    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer,
-    PreviewReadiness, PreviewStopReason, resolve_preview_proposal,
+    GuestLiveness, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure,
+    PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
+    PreviewProposalLayer, PreviewReadiness, PreviewStopReason, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::open_app_sql_store;
@@ -18,6 +18,8 @@ const REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET_VALUE: &str = "not-a-persisted-secret";
 const PREVIEW_CONFIGURATION_MIGRATION: &str = "00000000000095";
+const PREVIEW_STOP_REQUEST_MIGRATION: &str = "00000000000100";
+const CONFIRMED_STOP_AT: u64 = 1_700_000_000_000;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const VM_PROVIDER_ID: &str = "11111111111111111111111111111111";
 const VM_PULL_ID: &str = "22222222222222222222222222222222";
@@ -274,11 +276,11 @@ fn preview_vm_ownership_is_durable_until_reconciled() {
         )
         .expect("record ownership");
     store
-        .record_preview_vm_process(
+        .record_preview_vm_liveness(
             identity.clone(),
             session.generation,
             VM_SESSION_ID.to_owned(),
-            Some("process proof".to_owned()),
+            GuestLiveness::ProcessIdentity("process proof".to_owned()),
         )
         .expect("record process");
     drop(store);
@@ -290,10 +292,52 @@ fn preview_vm_ownership_is_durable_until_reconciled() {
     assert_eq!(records[0].session_id, VM_SESSION_ID);
     assert_eq!(records[0].share_path, share_path.to_str().expect("share path"));
     assert_eq!(records[0].scratch_path, scratch_path.to_str().expect("scratch path"));
-    assert_eq!(records[0].process_identity.as_deref(), Some("process proof"));
+    assert_eq!(records[0].liveness, GuestLiveness::ProcessIdentity("process proof".to_owned()));
+    reopened
+        .confirm_preview_vm_stopped(identity.clone(), session.generation, CONFIRMED_STOP_AT)
+        .expect("confirm guest stop");
+    drop(reopened);
+    let reopened = open_app_sql_store(directory.path()).expect("reopen confirmed store");
+    let confirmed = reopened.list_preview_recovery_vms().expect("confirmed ownership");
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(confirmed[0].liveness, GuestLiveness::ConfirmedStopped(CONFIRMED_STOP_AT));
     reopened.clear_preview_vm(identity, session.generation).expect("clear ownership");
     let settled = reopened.list_preview_recovery_vms().expect("settled ownership");
     assert_eq!(settled.len(), 0);
+}
+
+#[test]
+fn preview_liveness_migration_preserves_process_proof_and_unknown_records() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, PREVIEW_STOP_REQUEST_MIGRATION);
+    let first = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let second = identity("directory:3:4", VM_PROVIDER_ID, VM_PULL_ID);
+    for (identity, process_identity) in [(&first, Some("process proof")), (&second, None)] {
+        diesel::sql_query(
+            "INSERT INTO preview_vm_ownership (repository_identity, provider_repository_id, pull_request_id, revision, generation, session_id, share_path, scratch_path, process_identity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind::<Text, _>(&identity.repository_identity)
+        .bind::<Text, _>(&identity.provider_repository_id)
+        .bind::<Text, _>(&identity.pull_request_id)
+        .bind::<Text, _>(&identity.revision)
+        .bind::<diesel::sql_types::BigInt, _>(1_i64)
+        .bind::<Text, _>(VM_SESSION_ID)
+        .bind::<Text, _>("/tmp/share")
+        .bind::<Text, _>("/tmp/scratch")
+        .bind::<Nullable<Text>, _>(process_identity)
+        .execute(&mut connection)
+        .expect("legacy VM");
+    }
+    connection.run_pending_migrations(store::MIGRATIONS).expect("liveness migration");
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let records = store.list_preview_recovery_vms().expect("migrated VMs");
+    assert_eq!(records.len(), 2);
+    let process = records.iter().find(|record| record.identity == first).expect("process VM");
+    assert_eq!(process.liveness, GuestLiveness::ProcessIdentity("process proof".to_owned()));
+    let unknown = records.iter().find(|record| record.identity == second).expect("unknown VM");
+    assert_eq!(unknown.liveness, GuestLiveness::Unknown);
 }
 
 #[test]

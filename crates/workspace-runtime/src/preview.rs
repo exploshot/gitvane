@@ -4,7 +4,7 @@ use std::fs::File;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agents::microvm::preview::PreviewVmOwnership;
 pub use agents::microvm::preview::{
@@ -15,8 +15,8 @@ use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
-    PreviewFailure, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
+    GuestLiveness, PreviewFailure, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase,
+    PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
     PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
     PreviewUnavailable, StartPreviewRequest, resolve_preview_proposal,
 };
@@ -178,7 +178,7 @@ impl PreviewResidue {
                     session_id: MicroVmSessionId::try_from(vm.session_id)?,
                     share_path: PathBuf::from(vm.share_path),
                     scratch_path: PathBuf::from(vm.scratch_path),
-                    process_identity: vm.process_identity,
+                    liveness: vm.liveness,
                     launched: true,
                 })
             })
@@ -238,8 +238,18 @@ impl PreviewService {
             return Err(state_error());
         }
         for vm in residue.vms {
-            if unproven_vm_may_be_running && vm.process_identity.is_none() {
-                return Err(state_error());
+            if unproven_vm_may_be_running {
+                match &vm.liveness {
+                    GuestLiveness::Unknown => return Err(state_error()),
+                    GuestLiveness::ProcessIdentity(identity) => {
+                        if agents::process_identity_live_json(identity)
+                            .map_err(|_| state_error())?
+                        {
+                            return Err(state_error());
+                        }
+                    }
+                    GuestLiveness::ConfirmedStopped(_) => {}
+                }
             }
             launcher.recover(&vm)?;
             store.clear_preview_vm(identity.clone(), generation)?;
@@ -292,7 +302,7 @@ impl PreviewService {
         for vm in store.list_preview_recovery_vms().map_err(|_| PreviewUnavailable::Storage)? {
             if cfg!(target_os = "linux")
                 && vm.owner_process_identity.is_some()
-                && vm.process_identity.is_none()
+                && vm.liveness == GuestLiveness::Unknown
             {
                 unproven_vms.insert(vm.identity.clone());
             }
@@ -683,17 +693,6 @@ impl PreviewService {
             });
         }
         self.poll_session(identity, true)
-    }
-
-    pub fn session_logs(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
-        if self.peer {
-            return Ok(match self.store.get_preview_session(identity) {
-                Ok(Some(session)) => PreviewSessionOutcome::Session(session),
-                Ok(None) => PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session),
-                Err(_) => PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage),
-            });
-        }
-        self.session(identity)
     }
 
     fn poll_session(
@@ -1112,11 +1111,11 @@ impl PreviewService {
                 },
                 &|ownership| {
                     let recorded = if ownership.launched {
-                        store.record_preview_vm_process(
+                        store.record_preview_vm_liveness(
                             launch_identity.clone(),
                             launch_generation,
                             ownership.session_id.to_string(),
-                            ownership.process_identity,
+                            ownership.liveness,
                         )
                     } else {
                         let share_path = ownership.share_path.to_str().ok_or_else(invalid)?;
@@ -1273,7 +1272,20 @@ impl PreviewService {
         let stopped = guest.stop();
         let final_log_failed = self.drain_guest_logs(&identity, &guest);
         let log_failed = first_log_failed || final_log_failed;
-        if let PreviewGuestStop::Residue { guest_running } = stopped {
+        let guest_running = matches!(stopped, PreviewGuestStop::Residue { guest_running: true });
+        let proof_failed = if guest_running {
+            false
+        } else {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| state_error())
+                .and_then(|elapsed| u64::try_from(elapsed.as_millis()).map_err(|_| state_error()))
+                .and_then(|at| {
+                    self.store.confirm_preview_vm_stopped(identity.clone(), generation, at)
+                })
+                .is_err()
+        };
+        if matches!(stopped, PreviewGuestStop::Residue { .. }) || proof_failed {
             live.insert(
                 identity.clone(),
                 PreviewWorkspace::Live { snapshot, guest, last_activity: self.clock.now() },
@@ -1419,19 +1431,7 @@ impl PreviewService {
             return self.stop(record.session.identity, record.session.generation);
         }
         if record.session.phase == PreviewPhase::Stopped && !record.session.cleanup_error {
-            return Ok(
-                match PreviewResidue::load(
-                    &self.store,
-                    &record.session.identity,
-                    record.session.generation,
-                ) {
-                    Ok(residue) if residue.is_empty() => {
-                        PreviewSessionOutcome::Session(record.session)
-                    }
-                    Ok(_) => PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace),
-                    Err(_) => PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage),
-                },
-            );
+            return self.session(record.session.identity);
         }
         let Some(current_owner) = agents::current_process_identity_json().ok() else {
             return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace));

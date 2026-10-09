@@ -347,7 +347,7 @@ fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Option<Duration>) -> R
             .try_into()
             .map_err(|_| failure())?,
         tv_usec: timeout
-            .map_or(0, |duration| duration.subsec_micros().max(1))
+            .map_or(0, |duration| u64::from(duration.subsec_micros().max(1)))
             .try_into()
             .map_err(|_| failure())?,
     };

@@ -245,7 +245,7 @@ impl PreviewForwarder {
         if (HTTP_SUCCESS_START..HTTP_REDIRECT_START).contains(&self.probe_status(route)?) {
             Ok(())
         } else {
-            return Err(failure());
+            Err(failure())
         }
     }
 

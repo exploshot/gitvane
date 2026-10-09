@@ -7,7 +7,125 @@ use shared_types::{
     CommitNode, CommitRange, ContextTargetState, HistoryIndexStatus, MessageAvailability,
     MessageWarning, Signature,
 };
+use workspace_runtime::file_hotspots::{FileHotspot, FileHotspots};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+const CURRENT_HOTSPOT_SINCE: i64 = 42;
+const MISMATCHED_HOTSPOT_SINCE: i64 = CURRENT_HOTSPOT_SINCE + 1;
+
+#[test]
+fn non_indexed_remote_reads_preserve_their_typed_results() {
+    let cases = [
+        (
+            ReadOperation::BranchHygiene {
+                base_ref: "HEAD".to_owned(),
+                stale_after_days: workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+            },
+            ReadResult::BranchHygiene(shared_types::BranchHygieneReport {
+                base_ref: "HEAD".to_owned(),
+                base_ref_name: "refs/heads/main".to_owned(),
+                base_tip_oid: "tip".to_owned(),
+                entries: Vec::new(),
+                health: None,
+            }),
+        ),
+        (
+            ReadOperation::ConfiguredFetchRefspecs { remote_name: "origin".to_owned() },
+            ReadResult::ConfiguredFetchRefspecs(Vec::new()),
+        ),
+        (ReadOperation::ConfiguredPullPolicy {}, ReadResult::ConfiguredPullPolicy(None)),
+    ];
+    let population = cases.iter().filter(|(request, response)| response.matches(request)).count();
+    assert!(population > 0);
+    assert_eq!(population, cases.len());
+    for (request, response) in cases {
+        assert!(response.validate_indexed_history(&request).is_ok());
+        assert!(ReadResult::Tags(Vec::new()).validate_indexed_history(&request).is_err());
+    }
+}
+
+#[test]
+fn hotspot_read_rejects_mismatched_window_and_duplicate_paths() {
+    let request = ReadOperation::FileHotspots { snapshot: "snapshot".to_owned(), since: 1 };
+    let file = FileHotspot {
+        path: "src/file.rs".to_owned(),
+        insertions: 10,
+        deletions: 0,
+        commit_count: 2,
+        last_touch: 2,
+        hotspot: true,
+    };
+    let files = vec![file.clone()];
+    assert!(!files.is_empty());
+    let valid = ReadResult::FileHotspots(FileHotspots::Available { since: 1, files });
+    assert!(valid.validate_indexed_history(&request).is_ok());
+    let mismatch =
+        ReadResult::FileHotspots(FileHotspots::Available { since: 2, files: vec![file.clone()] });
+    assert!(mismatch.validate_indexed_history(&request).is_err());
+    let duplicates = ReadResult::FileHotspots(FileHotspots::Available {
+        since: 1,
+        files: vec![file.clone(), file],
+    });
+    assert!(duplicates.validate_indexed_history(&request).is_err());
+    let misleading = ReadResult::FileHotspots(FileHotspots::Available {
+        since: 1,
+        files: vec![FileHotspot {
+            path: "src/other.rs".to_owned(),
+            insertions: 10,
+            deletions: 0,
+            commit_count: 2,
+            last_touch: 2,
+            hotspot: false,
+        }],
+    });
+    assert!(misleading.validate_indexed_history(&request).is_err());
+    let control =
+        ReadResult::FileHotspots(FileHotspots::Unavailable { reason: "\u{1b}[31m".to_owned() });
+    assert!(control.validate_indexed_history(&request).is_err());
+    let states = [
+        (FileHotspots::IndexBuilding, "indexBuilding"),
+        (FileHotspots::SnapshotReplaced, "snapshotReplaced"),
+    ];
+    assert!(!states.is_empty());
+    for (state, wire_state) in states {
+        let json = serde_json::to_value(&state).expect("transient state serializes");
+        assert_eq!(json["state"], wire_state);
+        let transient = ReadResult::FileHotspots(state);
+        assert!(transient.validate_indexed_history(&request).is_ok());
+    }
+}
+
+#[test]
+fn current_hotspot_read_round_trips_and_validates_transient_states() {
+    let operation = ReadOperation::CurrentFileHotspots { since: CURRENT_HOTSPOT_SINCE };
+    let encoded = serde_json::to_value(&operation).expect("current hotspot request serializes");
+    assert_eq!(encoded["operation"], "currentFileHotspots");
+    assert_eq!(encoded["parameters"]["since"], CURRENT_HOTSPOT_SINCE);
+    let decoded: ReadOperation =
+        serde_json::from_value(encoded).expect("current hotspot request deserializes");
+    assert!(matches!(
+        &decoded,
+        ReadOperation::CurrentFileHotspots { since: CURRENT_HOTSPOT_SINCE }
+    ));
+    assert!(
+        ReadResult::FileHotspots(FileHotspots::SnapshotReplaced)
+            .validate_indexed_history(&decoded)
+            .is_ok()
+    );
+    assert!(
+        ReadResult::FileHotspots(FileHotspots::IndexBuilding)
+            .validate_indexed_history(&decoded)
+            .is_ok()
+    );
+    assert!(
+        ReadResult::FileHotspots(FileHotspots::Available {
+            since: MISMATCHED_HOTSPOT_SINCE,
+            files: Vec::new(),
+        })
+        .validate_indexed_history(&decoded)
+        .is_err()
+    );
+}
 use workspace_runtime::remote_codec::ProtocolBinding;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 

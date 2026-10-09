@@ -1,14 +1,17 @@
-use redb::{Database, ReadableTableMetadata, TableDefinition, TableHandle};
+use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition, TableHandle};
 
 const V13: u32 = 13;
 const V14: u32 = 14;
 const V15: u32 = 15;
 const V16: u32 = 16;
 const V17: u32 = 17;
+const V18: u32 = 18;
 const AGENT_STATS_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("agent_run_stats_cache_v2");
 const BRANCH_HEALTH_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("branch_health_cache_v1");
+const COUPLING_CACHE_ENTRY_LIMIT: usize = 32;
+const PREVIOUS_COUPLING_CACHE_VERSION: u8 = 1;
 const GUI_CACHE_FILE: &str = "cache-gui.redb";
 const AFFECTED_TABLES: [&str; 7] = [
     "commit_index_v2",
@@ -19,6 +22,136 @@ const AFFECTED_TABLES: [&str; 7] = [
     "commit_index_pin_layout_v1",
     "commit_index_pin_coverage_v1",
 ];
+
+#[test]
+fn v15_cache_migrates_to_rebuildable_coupling_table() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = Database::create(&path).expect("database");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .insert(store::SCHEMA_VERSION_KEY, V15)
+        .expect("version");
+    write
+        .open_table(TableDefinition::<&str, &[u8]>::new("branch_health_cache_v1"))
+        .expect("branch health")
+        .insert("repo", b"preserved".as_slice())
+        .expect("branch health row");
+    write.commit().expect("commit");
+    drop(db);
+
+    let db = store::open_or_create(&path).expect("migration");
+    assert_eq!(schema_version(&db), V18);
+    let read = db.begin_read().expect("read");
+    let branch_health = read
+        .open_table(TableDefinition::<&str, &[u8]>::new("branch_health_cache_v1"))
+        .expect("branch health");
+    assert_eq!(
+        branch_health.get("repo").expect("branch health row").expect("preserved").value(),
+        b"preserved"
+    );
+    drop(branch_health);
+    drop(read);
+    let snapshot = shared_types::repository_insights::CouplingSnapshot {
+        head: "head".to_owned(),
+        commits: vec![shared_types::repository_insights::CouplingCommit {
+            oid: "head".to_owned(),
+            files: vec!["a.txt".to_owned()],
+        }],
+    };
+    assert_eq!(snapshot.commits.len(), 1);
+    store::put_coupling_snapshot(&db, "repo", &snapshot).expect("write snapshot");
+    assert_eq!(store::get_coupling_snapshot(&db, "repo").expect("read snapshot"), Some(snapshot));
+    for index in 0..=COUPLING_CACHE_ENTRY_LIMIT {
+        let key = format!("repository-{index}");
+        store::put_coupling_snapshot(
+            &db,
+            &key,
+            &shared_types::repository_insights::CouplingSnapshot {
+                head: key.clone(),
+                commits: Vec::new(),
+            },
+        )
+        .expect("write bounded snapshot");
+    }
+    let read = db.begin_read().expect("read");
+    let table = read
+        .open_table(TableDefinition::<&[u8], &[u8]>::new("coupling_cache_v1"))
+        .expect("coupling table");
+    assert_eq!(table.len().expect("coupling entries"), COUPLING_CACHE_ENTRY_LIMIT as u64);
+}
+
+#[test]
+fn previous_coupling_cache_version_is_rebuilt() {
+    let db = store::open_in_memory().expect("database");
+    let snapshot = shared_types::repository_insights::CouplingSnapshot {
+        head: "head".to_owned(),
+        commits: vec![shared_types::repository_insights::CouplingCommit {
+            oid: "head".to_owned(),
+            files: vec!["a.txt".to_owned()],
+        }],
+    };
+    store::put_coupling_snapshot(&db, "repo", &snapshot).expect("current snapshot");
+    let (key, mut bytes) = {
+        let read = db.begin_read().expect("read");
+        let table = read
+            .open_table(TableDefinition::<&[u8], &[u8]>::new("coupling_cache_v1"))
+            .expect("coupling table");
+        assert_eq!(table.len().expect("cache population"), 1);
+        let (key, value) = table.iter().expect("entries").next().expect("entry").expect("row");
+        (key.value().to_vec(), value.value().to_vec())
+    };
+    bytes[0] = PREVIOUS_COUPLING_CACHE_VERSION;
+    let write = db.begin_write().expect("write");
+    {
+        let mut table = write
+            .open_table(TableDefinition::<&[u8], &[u8]>::new("coupling_cache_v1"))
+            .expect("coupling table");
+        table.insert(key.as_slice(), bytes.as_slice()).expect("old snapshot");
+    }
+    write.commit().expect("commit");
+    assert_eq!(store::get_coupling_snapshot(&db, "repo").expect("read old snapshot"), None);
+    store::put_coupling_snapshot(&db, "repo", &snapshot).expect("rebuild snapshot");
+    assert_eq!(store::get_coupling_snapshot(&db, "repo").expect("read rebuilt"), Some(snapshot));
+}
+
+#[test]
+fn large_coupling_snapshot_is_cached() {
+    const COMMITS: usize = 500;
+    const FILES_PER_COMMIT: usize = 64;
+    const PATH_BYTES: usize = 200;
+
+    let db = store::open_in_memory().expect("database");
+    let snapshot = shared_types::repository_insights::CouplingSnapshot {
+        head: "head".to_owned(),
+        commits: (0..COMMITS)
+            .map(|commit| shared_types::repository_insights::CouplingCommit {
+                oid: format!("commit-{commit}"),
+                files: (0..FILES_PER_COMMIT)
+                    .map(|file| {
+                        let prefix = format!("src/{commit}/{file}/");
+                        format!("{prefix}{}", "a".repeat(PATH_BYTES - prefix.len()))
+                    })
+                    .collect(),
+            })
+            .collect(),
+    };
+    let commit_population = snapshot.commits.len();
+    assert!(commit_population > 0);
+    assert_eq!(commit_population, COMMITS);
+    let path_population: usize = snapshot.commits.iter().map(|commit| commit.files.len()).sum();
+    assert!(path_population > 0);
+    assert_eq!(path_population, COMMITS * FILES_PER_COMMIT);
+    let serialized_size = serde_json::to_vec(&snapshot).expect("serialize snapshot").len();
+    assert!(serialized_size > store::COUPLING_CACHE_MAX_BYTES);
+
+    let outcome = store::put_coupling_snapshot(&db, "large-repo", &snapshot)
+        .expect("skip oversized snapshot");
+    assert_eq!(outcome, store::CouplingSnapshotCacheWrite::SkippedOversize);
+    assert_eq!(store::get_coupling_snapshot(&db, "large-repo").expect("read large snapshot"), None);
+}
 
 #[test]
 fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
@@ -90,8 +223,8 @@ fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
         .expect("version")
         .expect("version row")
         .value();
-    assert_eq!(store::SCHEMA_VERSION, V17);
-    assert_eq!(version, V17);
+    assert_eq!(store::SCHEMA_VERSION, V18);
+    assert_eq!(version, V18);
     let durable = read.open_table(store::APP_SETTINGS_TABLE).expect("durable");
     assert_eq!(durable.get("durable").expect("sentinel").expect("retained").value(), b"preserved");
     drop(durable);
@@ -162,12 +295,12 @@ fn v13_gui_cache_reopened_after_adoption_is_migrated() {
     drop(db);
 
     let db = store::open_gui_cache_store(root.path(), &sql).expect("reopen");
-    assert_eq!(schema_version(&db), V17);
+    assert_eq!(schema_version(&db), V18);
     assert_eq!(affected_tables(&db), 0);
 }
 
 #[test]
-fn v14_cache_migrates_through_branch_health_and_history_size_to_agent_stats_table() {
+fn v14_cache_migrates_through_coupling_history_size_and_agent_stats() {
     let directory = tempfile::tempdir().expect("directory");
     let path = directory.path().join("state.redb");
     let db = Database::create(&path).expect("db");
@@ -181,7 +314,7 @@ fn v14_cache_migrates_through_branch_health_and_history_size_to_agent_stats_tabl
     drop(db);
 
     let migrated = store::open_or_create(&path).expect("migrate");
-    assert_eq!(schema_version(&migrated), V17);
+    assert_eq!(schema_version(&migrated), V18);
     let read = migrated.begin_read().expect("read");
     let _table = read.open_table(AGENT_STATS_TABLE).expect("agent stats cache");
 }
@@ -206,7 +339,7 @@ fn v15_branch_health_cache_is_preserved_when_later_caches_are_added() {
     drop(db);
 
     let migrated = store::open_or_create(&path).expect("migrate");
-    assert_eq!(schema_version(&migrated), V17);
+    assert_eq!(schema_version(&migrated), V18);
     let read = migrated.begin_read().expect("read");
     let branch_health = read.open_table(BRANCH_HEALTH_TABLE).expect("branch health cache");
     assert_eq!(
@@ -220,7 +353,7 @@ fn v15_branch_health_cache_is_preserved_when_later_caches_are_added() {
 }
 
 #[test]
-fn v16_history_size_cache_is_preserved_when_agent_stats_cache_is_added() {
+fn v16_coupling_cache_is_preserved_when_later_caches_are_added() {
     let directory = tempfile::tempdir().expect("directory");
     let path = directory.path().join("state.redb");
     let db = Database::create(&path).expect("db");
@@ -229,6 +362,48 @@ fn v16_history_size_cache_is_preserved_when_agent_stats_cache_is_added() {
         .open_table(store::META_TABLE)
         .expect("meta")
         .insert(store::SCHEMA_VERSION_KEY, V16)
+        .expect("version");
+    write
+        .open_table(store::APP_SETTINGS_TABLE)
+        .expect("durable")
+        .insert("durable", b"preserved".as_slice())
+        .expect("sentinel");
+    write
+        .open_table(TableDefinition::<&[u8], &[u8]>::new("coupling_cache_v1"))
+        .expect("coupling cache")
+        .insert(b"repo".as_slice(), b"retained".as_slice())
+        .expect("coupling row");
+    write.commit().expect("commit");
+    drop(db);
+
+    let migrated = store::open_or_create(&path).expect("migrate");
+    assert_eq!(schema_version(&migrated), V18);
+    let read = migrated.begin_read().expect("read");
+    let coupling = read
+        .open_table(TableDefinition::<&[u8], &[u8]>::new("coupling_cache_v1"))
+        .expect("coupling cache");
+    assert_eq!(
+        coupling.get(b"repo".as_slice()).expect("coupling row").expect("retained").value(),
+        b"retained"
+    );
+    let history = read.open_table(store::HISTORY_SIZE_CACHE_TABLE).expect("history cache");
+    assert_eq!(history.len().expect("history rows"), 0);
+    let stats = read.open_table(AGENT_STATS_TABLE).expect("agent stats cache");
+    assert_eq!(stats.len().expect("stats rows"), 0);
+    let durable = read.open_table(store::APP_SETTINGS_TABLE).expect("durable");
+    assert_eq!(durable.get("durable").expect("sentinel").expect("value").value(), b"preserved");
+}
+
+#[test]
+fn v17_history_size_cache_is_preserved_when_agent_stats_cache_is_added() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("state.redb");
+    let db = Database::create(&path).expect("db");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .insert(store::SCHEMA_VERSION_KEY, V17)
         .expect("version");
     write
         .open_table(store::HISTORY_SIZE_CACHE_TABLE)
@@ -244,7 +419,7 @@ fn v16_history_size_cache_is_preserved_when_agent_stats_cache_is_added() {
     drop(db);
 
     let migrated = store::open_or_create(&path).expect("migrate");
-    assert_eq!(schema_version(&migrated), V17);
+    assert_eq!(schema_version(&migrated), V18);
     let read = migrated.begin_read().expect("read");
     let cache = read.open_table(AGENT_STATS_TABLE).expect("new cache");
     assert_eq!(cache.len().expect("cache rows"), 0);

@@ -837,10 +837,16 @@ fn open_repository_at(path: &Path) -> Result<Repository, Error> {
         Some(git_dir) => git_dir.as_path(),
         None => path,
     };
-    let repository = Repository::open(open_path).map_err(|err| Error::Repo {
-        operation: OPEN_OPERATION,
-        path: Some(open_path.to_path_buf()),
-        detail: err.message().to_string(),
+    let repository = Repository::open(open_path).map_err(|err| {
+        if err.code() == ErrorCode::NotFound {
+            Error::RepositoryPathUnavailable { path: open_path.to_path_buf() }
+        } else {
+            Error::Repo {
+                operation: OPEN_OPERATION,
+                path: Some(open_path.to_path_buf()),
+                detail: err.message().to_string(),
+            }
+        }
     })?;
     if selection.is_some_and(|selection| selection.git_dir.is_some()) {
         repository.set_workdir(path, false).map_err(|error| git_err(SELECT_OPERATION, error))?;

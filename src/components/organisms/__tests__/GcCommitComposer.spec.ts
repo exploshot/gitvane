@@ -5,6 +5,7 @@ import { nextTick } from 'vue'
 import type { Pinia } from 'pinia'
 
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
+import GcCouplingWarnings from '@/components/molecules/GcCouplingWarnings.vue'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { COMMIT_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'
@@ -86,6 +87,7 @@ beforeEach(() => {
   } })
   commands.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
   commands.amendCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+  commands.getRepositoryCoupling.mockResolvedValue({ status: 'ok', data: { status: 'ready', windowCommits: 0, eligibleCommits: 0, observedPaths: ['a.ts'], unobservedPaths: [], relations: [], missing: [] } })
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
@@ -232,6 +234,22 @@ describe('GcCommitComposer', () => {
     expect(commands.getMessageInsights).not.toHaveBeenCalled()
   })
 
+  it('checks coupling for the staged set', async () => {
+    const { wrapper } = composer()
+    await flushPromises()
+    expect(wrapper.getComponent(GcCouplingWarnings).props('paths')).toEqual(['a.ts'])
+    expect(commands.getRepositoryCoupling).toHaveBeenCalledWith(REPO, ['a.ts'])
+  })
+  it('checks both names of a staged rename', async () => {
+    const { wrapper, repository } = composer()
+    repository.$patch({ status: { ...statusOf(sha), entries: [
+      { path: 'renamed.ts', origPath: 'companion.ts', indexStatus: 'renamed', worktreeStatus: 'unmodified' },
+    ] } })
+    await flushPromises()
+    expect(repository.status?.entries.length).toBeGreaterThan(0)
+    expect(wrapper.getComponent(GcCouplingWarnings).props('paths')).toEqual(['renamed.ts', 'companion.ts'])
+    expect(commands.getRepositoryCoupling).toHaveBeenCalledWith(REPO, ['renamed.ts', 'companion.ts'])
+  })
   it('shows warnings from a successful commit hook', async () => {
     commands.createCommit.mockResolvedValue({ status: 'ok', data: {
       commitOid: sha, stdout: 'stdout warning\n', stderr: 'stderr warning\n',

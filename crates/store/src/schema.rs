@@ -4,7 +4,7 @@ use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 17;
+pub const SCHEMA_VERSION: u32 = 18;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -26,6 +26,15 @@ pub const COMMIT_NODE_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
 
 pub const HISTORY_SIZE_CACHE_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("history_size_cache_v1");
+
+pub const COUPLING_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("coupling_cache_v1");
+
+pub const GRAPH_DATE_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("graph_date_cache_v1");
+
+pub const GRAPH_HEAT_CACHE_TABLE: TableDefinition<(&[u8], &str), &[u8]> =
+    TableDefinition::new("graph_heat_cache_v1");
 
 pub const BRANCH_HEALTH_CACHE_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("branch_health_cache_v1");
@@ -173,7 +182,7 @@ pub const ACCOUNT_REGISTRY_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("account_registry_v1");
 
 // Tables ensure_schema_version (db.rs) unconditionally opens. See NGG-277.
-pub fn durable_table_registry() -> [&'static str; 16] {
+pub fn durable_table_registry() -> [&'static str; 18] {
     [
         META_TABLE.name(),
         COMMIT_GRAPH_CACHE_TABLE.name(),
@@ -182,6 +191,8 @@ pub fn durable_table_registry() -> [&'static str; 16] {
         WORKSPACE_SESSION_TABLE.name(),
         COMMIT_NODE_CACHE_TABLE.name(),
         HISTORY_SIZE_CACHE_TABLE.name(),
+        GRAPH_DATE_CACHE_TABLE.name(),
+        GRAPH_HEAT_CACHE_TABLE.name(),
         CACHE_ENTRY_BYTES_TABLE.name(),
         CACHE_TOTAL_BYTES_TABLE.name(),
         PROVIDER_PROFILES_TABLE.name(),

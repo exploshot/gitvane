@@ -15,6 +15,14 @@ NEW_COMMANDS = (
     "getMessageInsights",
     "getHistorySize",
     "getAgentRunStats",
+    "getRepositoryCoupling",
+    "getFileHotspots",
+    "getGraphDateMap",
+    "getGraphDateSelection",
+    "getGraphHeatRange",
+    "inspectContextTarget",
+    "getFileHistory",
+    "getFileBlame",
 )
 EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",

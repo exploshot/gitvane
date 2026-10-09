@@ -51,6 +51,7 @@ use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
 use shared_types::GraphCursor;
+use std::future::Future;
 use std::sync::Arc;
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
@@ -132,9 +133,15 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
+const INSIGHTS_ABOUT: &str = "Inspect repository insights";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = INSIGHTS_ABOUT)]
+    Insights {
+        #[command(subcommand)]
+        command: insights::InsightsCommand,
+    },
     #[command(about = ACCOUNT_ABOUT)]
     Account {
         #[command(subcommand)]
@@ -513,14 +520,30 @@ pub async fn stream_log_json(
     Failure::settle(result, closed)
 }
 
-pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
-    run_with_placement(
+pub fn run(
+    command: Command,
+    global: &GlobalArgs,
+) -> impl Future<Output = Result<Output, Failure>> + '_ {
+    Box::pin(run_with_close(command, global, Target::close))
+}
+
+pub async fn run_with_close<Close, Closed>(
+    command: Command,
+    global: &GlobalArgs,
+    close: Close,
+) -> Result<Output, Failure>
+where
+    Close: FnOnce(Target) -> Closed,
+    Closed: Future<Output = Result<(), shared_errors::Error>>,
+{
+    run_with_placement_and_close(
         command,
         global,
         git_engine::WorktreePlacement::UserChosenPath,
         None,
         false,
         false,
+        close,
     )
     .await
 }
@@ -533,6 +556,31 @@ pub(crate) async fn run_with_placement(
     mcp: bool,
     host_network_allowed: bool,
 ) -> Result<Output, Failure> {
+    run_with_placement_and_close(
+        command,
+        global,
+        placement,
+        lease,
+        mcp,
+        host_network_allowed,
+        Target::close,
+    )
+    .await
+}
+
+async fn run_with_placement_and_close<Close, Closed>(
+    command: Command,
+    global: &GlobalArgs,
+    placement: git_engine::WorktreePlacement,
+    lease: Option<Arc<RepositoryLeaseHandoff>>,
+    mcp: bool,
+    host_network_allowed: bool,
+    close: Close,
+) -> Result<Output, Failure>
+where
+    Close: FnOnce(Target) -> Closed,
+    Closed: Future<Output = Result<(), shared_errors::Error>>,
+{
     if matches!(&command, Command::Mcp { .. }) {
         return Err(
             shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into()
@@ -615,8 +663,15 @@ pub(crate) async fn run_with_placement(
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
         Err(error) => {
-            if let Some(kind) = insights_kind {
-                return insights::unavailable_open(&error, global, kind);
+            if let Command::Insights { command } = &command {
+                return match command.kind() {
+                    insights::InsightsKind::Messages | insights::InsightsKind::Size => {
+                        insights::unavailable_open(&error, global, command.kind())
+                    }
+                    insights::InsightsKind::Hotspots | insights::InsightsKind::Coupling => {
+                        insights::unavailable_for(command, error)
+                    }
+                };
             }
             if agent_stats
                 && matches!(
@@ -639,14 +694,19 @@ pub(crate) async fn run_with_placement(
         }
     };
     let output = dispatch(command, &target, global, placement, mcp, host_network_allowed).await;
-    let closed = target.close().await;
-    if let Some(kind) = insights_kind {
-        return match closed {
-            Ok(()) => output,
-            Err(error) => insights::unavailable_close(error, global, kind),
-        };
+    let closed = close(target).await;
+    match insights_kind {
+        Some(kind @ (insights::InsightsKind::Messages | insights::InsightsKind::Size)) => {
+            match closed {
+                Ok(()) => output,
+                Err(error) => insights::unavailable_close(error, global, kind),
+            }
+        }
+        Some(insights::InsightsKind::Hotspots | insights::InsightsKind::Coupling) => {
+            insights::settle(output, closed)
+        }
+        None => Failure::settle(output, closed),
     }
-    Failure::settle(output, closed)
 }
 
 async fn dispatch(
@@ -658,6 +718,7 @@ async fn dispatch(
     host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     match command {
+        Command::Insights { command } => insights::run(command, target).await,
         Command::Dependency { command } => {
             dependency::run(command, target, host_network_allowed).await
         }

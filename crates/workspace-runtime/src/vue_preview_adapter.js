@@ -17,6 +17,7 @@ function installVuePreviewAdapter(window, config) {
   const revisionFiles = new Set(config.revisionFiles)
   const roots = new Map()
   const unsupportedApps = new Set()
+  const overflowedApps = new Set()
   const mounted = new Map()
   const pendingEvents = new Map()
   const listeners = new Map()
@@ -81,12 +82,18 @@ function installVuePreviewAdapter(window, config) {
     if (parts.length < 2 || parts[0] !== 3 || !Number.isInteger(parts[1])
       || parts[1] < MIN_VUE_MINOR || !window.__VUE_HMR_RUNTIME__) {
       unsupportedApps.add(app)
+      overflowedApps.delete(app)
       pendingEvents.delete(app)
       if (metadataTimer !== null) {
         window.clearTimeout(metadataTimer)
         metadataTimer = null
       }
       markUnsupported()
+      return
+    }
+    if (overflowedApps.delete(app)) {
+      bridge.send({ kind: 'error' })
+      failed = true
       return
     }
     appRoot(app)
@@ -104,10 +111,10 @@ function installVuePreviewAdapter(window, config) {
     }
     const rootId = roots.get(app)
     if (rootId === undefined) {
+      if (overflowedApps.has(app)) return
       const pending = pendingEvents.get(app) ?? new Map()
       if (!pending.has(uid) && pending.size >= MAX_INSTANCES) {
-        bridge.send({ kind: 'error' })
-        failed = true
+        overflowedApps.add(app)
         pendingEvents.delete(app)
         return
       }
@@ -150,6 +157,7 @@ function installVuePreviewAdapter(window, config) {
 
   const onAppUnmount = (app) => {
     unsupportedApps.delete(app)
+    overflowedApps.delete(app)
     pendingEvents.delete(app)
     const rootId = roots.get(app)
     if (rootId === undefined) return

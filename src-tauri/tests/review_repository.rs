@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use proc_macro2::{TokenStream, TokenTree};
 use syn::{FnArg, Item, Path, Token, Type, parse::Parser, punctuated::Punctuated};
 
-const EXPECTED_COMMAND_COUNT: usize = 333;
+const EXPECTED_COMMAND_COUNT: usize = 345;
 const MINIMUM_COMMAND_POPULATION: usize = 200;
 const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 3;
 const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
@@ -59,6 +59,7 @@ fn ipc_inventory_matches_registered_commands() {
         "stack_revision",
         "get_worktree_overlaps",
         "read_stack_branch_summaries",
+        "create_stack",
         "update_stack",
         "load_recent_repositories",
         "replace_recent_repositories",
@@ -87,6 +88,21 @@ fn ipc_inventory_matches_registered_commands() {
         "get_local_agent_review_capability",
         "list_local_agent_reviews",
         "settle_local_agent_suggestion",
+        "list_flows",
+        "get_flow",
+        "create_flow",
+        "duplicate_flow",
+        "archive_flow",
+        "restore_flow",
+        "save_flow_draft",
+        "save_flow_version",
+        "import_flow_yaml",
+        "export_flow_yaml",
+        "validate_flow",
+        "parse_flow_yaml",
+        "render_flow_yaml",
+        "simulate_flow",
+        "resolve_preview_identity",
     ] {
         assert!(unique.contains(&command.to_owned()));
     }

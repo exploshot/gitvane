@@ -76,6 +76,8 @@ mod overlap;
 mod overlap_coalescing;
 #[path = "../path_probe.rs"]
 mod path_probe;
+#[path = "../preview.rs"]
+mod preview;
 #[path = "../pull_request_inbox_gate.rs"]
 mod pull_request_inbox_gate;
 #[path = "../read_lane_isolation.rs"]

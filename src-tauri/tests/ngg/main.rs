@@ -103,6 +103,8 @@ mod mcp_authentication;
 mod model_provider_snapshot;
 #[path = "../overlap_watch.rs"]
 mod overlap_watch;
+#[path = "../preview_isolation.rs"]
+mod preview_isolation;
 #[path = "../provider_restoration.rs"]
 mod provider_restoration;
 #[path = "../provider_token_kind.rs"]

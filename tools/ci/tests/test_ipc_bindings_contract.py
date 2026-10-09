@@ -10,20 +10,29 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 333
-BASELINE_COMMAND_COUNT = 319
-PRIOR_COMMAND_COUNT = 315
+COMMAND_COUNT = 345
+BASELINE_COMMAND_COUNT = 330
+PRIOR_COMMAND_COUNT = 319
 FLOW_COMMANDS = (
     "listFlows", "getFlow", "createFlow", "duplicateFlow", "archiveFlow",
     "restoreFlow", "saveFlowDraft", "saveFlowVersion", "importFlowYaml",
     "exportFlowYaml", "validateFlow", "parseFlowYaml", "renderFlowYaml",
     "simulateFlow",
 )
+CREATE_STACK_COMMAND = "createStack"
+UPDATE_STACK_COMMAND = "updateStack"
 NEW_COMMANDS = (
-    "pickCloneDestination",
-    "mapLinkedProviderRepository",
-    "reconcileReviewDraftSubmission",
-    "getRebaseAvailability",
+    "savePreviewProposal",
+    "authorizePreviewConfiguration",
+    "getPreviewConfiguration",
+    "resolvePreviewIdentity",
+    "startPreview",
+    "getPreviewSession",
+    "stopPreview",
+    "openPreviewWebview",
+    "setPreviewViewport",
+    "navigatePreview",
+    "closePreviewWebview",
 )
 EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
@@ -77,11 +86,12 @@ class IpcBindingsContractTests(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
-        self.assertEqual(len(FLOW_COMMANDS), COMMAND_COUNT - BASELINE_COMMAND_COUNT)
+        self.assertEqual(len(FLOW_COMMANDS) + 1, COMMAND_COUNT - BASELINE_COMMAND_COUNT)
         self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)
         for name in NEW_COMMANDS + EXISTING_POOL_HISTORY_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
+        expected.insert(expected.index(UPDATE_STACK_COMMAND), CREATE_STACK_COMMAND)
         self.assertEqual(names, list(FLOW_COMMANDS) + expected)
 
     def setUp(self):

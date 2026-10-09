@@ -37,7 +37,7 @@ getrandom = { workspace = true }
 workspace-runtime = { path = ".", features = ["test-support"] }
 diesel = { workspace = true }
 git2 = { workspace = true }
-store = { workspace = true, features = ["test-support"] }
+store = { workspace = true, features = ["test-support", "test-fixtures"] }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
 tempfile = { workspace = true }
 

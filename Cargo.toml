@@ -114,12 +114,11 @@ debug = "line-tables-only"
 [profile.test]
 debug = "line-tables-only"
 
+[profile.test.package."*"]
+opt-level = 1
+
 [profile.release]
 lto = true
-
-[profile.release-test]
-inherits = "release"
-lto = false
 
 [patch.crates-io]
 tauri-plugin-mcp-bridge = { path = "tools/tauri-mcp/vendor/tauri-plugin-mcp-bridge" }

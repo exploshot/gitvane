@@ -1254,6 +1254,17 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
       imported: status.countsByEcosystem.map(row => row.ecosystem), failures: [] }
   },
   scan_dependencies_online: (args): DependencyInsightReport => dependencyInsightReport(args),
+  save_preview_proposal: unavailableQaCommand,
+  authorize_preview_configuration: unavailableQaCommand,
+  get_preview_configuration: () => ({ kind: 'unavailable', value: 'repository' }),
+  resolve_preview_identity: () => ({ kind: 'unavailable', value: 'repository' }),
+  start_preview: () => ({ kind: 'unavailable', value: 'repository' }),
+  get_preview_session: () => ({ kind: 'unavailable', value: 'session' }),
+  stop_preview: () => ({ kind: 'unavailable', value: 'session' }),
+  open_preview_webview: unavailableQaCommand,
+  set_preview_viewport: unavailableQaCommand,
+  navigate_preview: unavailableQaCommand,
+  close_preview_webview: unavailableQaCommand,
   get_workspace_session: (): null => null,
   save_workspace_session: (): null => null,
   get_store_identity: (): StoreIdentity => ({

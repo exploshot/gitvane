@@ -178,7 +178,7 @@ fn named_stack_create_racing_with_stale_update_rejects_duplicate_branch_membersh
 
 #[test]
 fn stack_display_name_migration_is_in_the_embedded_version_inventory() {
-    const DISPLAY_NAME_MIGRATION: &str = "00000000000103";
+    const DISPLAY_NAME_MIGRATION: &str = "00000000000101";
 
     let versions = crate::sql_support::expected_migration_versions();
     assert!(!versions.is_empty());
@@ -190,7 +190,7 @@ fn stack_display_name_migration_is_in_the_embedded_version_inventory() {
 fn stack_display_name_migration_preserves_existing_rows_and_persists_renames() {
     use diesel_migrations::MigrationHarness;
 
-    const DISPLAY_NAME_MIGRATION: &str = "00000000000103";
+    const DISPLAY_NAME_MIGRATION: &str = "00000000000101";
 
     let directory = scratch();
     let mut connection = open_in(directory.path());

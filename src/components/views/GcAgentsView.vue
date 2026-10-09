@@ -12,14 +12,16 @@ import GcAgentBusPanel from '@/components/organisms/GcAgentBusPanel.vue'
 import GcAgentMailboxControl from '@/components/organisms/GcAgentMailboxControl.vue'
 import GcAgentHistoryPanel from '@/components/organisms/GcAgentHistoryPanel.vue'
 import GcFlowsView from '@/components/organisms/GcFlowsView.vue'
+import GcAgentMap from '@/components/organisms/GcAgentMap.vue'
+import GcAgentWorkerConsole from '@/components/organisms/GcAgentWorkerConsole.vue'
+import type { AgentMapFlowExecution } from '@/composables/useAgentMap'
 import {
   AGENT_AUTHOR_INSTRUCTIONS_MAX_BYTES, AGENT_AUTHOR_RUN_ID_PATTERN,
-  AGENT_AUTHOR_TASK_PREFIX, AGENT_CONSOLE_TABS, AGENT_DATE_KEY_LENGTH, AGENT_DETAIL_TABS, AGENT_RAIL_GROUPS, AGENT_RUN_COPY,
+  AGENT_AUTHOR_TASK_PREFIX, AGENT_DATE_KEY_LENGTH, AGENT_DETAIL_TABS, AGENT_RAIL_GROUPS, AGENT_RUN_COPY,
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_MAX_ARTIFACT_BYTES, AGENT_LOG_ARTIFACT_KIND,
   AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX,
   AGENT_WORKSPACE_COPY, AGENT_WORKSPACE_SURFACES,
-  AGENT_WORKBENCH_COPY, AGENT_MAP_NODE_GAP, AGENT_MAP_ZOOM_MAX, agentRunGroup,
-  AGENT_MAP_ZOOM_MIN, AGENT_MAP_ZOOM_STEP, AGENT_METRICS_DAY_LIMIT,
+  AGENT_WORKBENCH_COPY, AGENT_MAP_LAYOUT, agentRunGroup, AGENT_METRICS_DAY_LIMIT,
 } from '@/constants/agentRuns'
 import type { AgentWorkspaceSurface } from '@/constants/agentRuns'
 import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
@@ -67,16 +69,11 @@ shell.agentRunTarget = null
 const surface = ref<AgentWorkspaceSurface>('workbench')
 const showFlowRun = ref(false)
 const detailTab = ref<'overview' | 'timeline' | 'events' | 'messages' | 'tools'>('overview')
-const consoleTab = ref<'output' | 'comments' | 'raw'>('output')
 const runQuery = ref('')
-const logQuery = ref('')
 const taskModalOpen = ref(false)
 const ownershipOpen = ref(false)
 const worktreeOpenError = ref<string | null>(null)
-const mapZoom = ref(1)
-const mapX = ref(0)
-const mapY = ref(0)
-let mapDrag: { x: number; y: number; left: number; top: number } | null = null
+const mapFlows: AgentMapFlowExecution[] = []
 const history = ref<{ phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }>({ phase: 'loading', detail: null })
 const historyPanel = ref<InstanceType<typeof GcAgentHistoryPanel> | null>(null)
 const selectedRun = computed(() => agentRuns.phase !== 'ready' || selectedRunId.value === null || repository.repoPath === null
@@ -106,37 +103,6 @@ const latestUpdateText = computed(() => {
   const step = currentStep.value
   if (step !== null) return `${step.kind} · ${step.state}`
   return partialHistory.value ? AGENT_WORKBENCH_COPY.noUpdateLoaded : AGENT_WORKBENCH_COPY.noUpdate
-})
-const consoleLines = computed(() => {
-  if (consoleTab.value === 'comments') return AGENT_WORKBENCH_COPY.commentsUnlinked
-  if (selectedRunUnavailable.value) return AGENT_WORKBENCH_COPY.logUnavailable
-  if (history.value.phase === 'unavailable' || history.value.phase === 'error') return AGENT_WORKBENCH_COPY.logUnavailable
-  if (history.value.phase === 'loading') return AGENT_WORKBENCH_COPY.logLoading
-  if (recordedLog.value.phase === 'loading') return AGENT_WORKBENCH_COPY.logLoading
-  if (recordedLog.value.phase === 'unavailable') return partialHistory.value ? AGENT_WORKBENCH_COPY.logPartial : AGENT_WORKBENCH_COPY.logUnavailable
-  if (recordedLog.value.text.length === 0) return partialHistory.value ? AGENT_WORKBENCH_COPY.logPartial : AGENT_WORKBENCH_COPY.noRecordedLines
-  const query = logQuery.value.trim().toLocaleLowerCase()
-  if (query.length === 0) return recordedLog.value.text
-  return recordedLog.value.text.split(/\r?\n/).filter(line => line.toLocaleLowerCase().includes(query)).join('\n') || AGENT_WORKBENCH_COPY.noMatchingLines
-})
-const mapRuns = computed(() => runList.value.map((run, index) => ({ run, x: AGENT_MAP_NODE_GAP.runX, y: AGENT_MAP_NODE_GAP.top + index * AGENT_MAP_NODE_GAP.row })))
-const mapOwners = computed(() => agentRuns.owners.map((owner, index) => ({ owner, x: AGENT_MAP_NODE_GAP.worktreeX, y: AGENT_MAP_NODE_GAP.top + index * AGENT_MAP_NODE_GAP.row })))
-const mapEdges = computed(() => {
-  const edges: { fromX: number; fromY: number; toX: number; toY: number }[] = []
-  for (const entry of mapOwners.value) edges.push({
-    fromX: AGENT_MAP_NODE_GAP.repoX + AGENT_MAP_NODE_GAP.nodeWidth,
-    fromY: AGENT_MAP_NODE_GAP.top + AGENT_MAP_NODE_GAP.nodeCenterY,
-    toX: entry.x, toY: entry.y + AGENT_MAP_NODE_GAP.nodeCenterY,
-  })
-  for (const entry of mapRuns.value) {
-    const owner = mapOwners.value.find(row => row.owner.owner?.runId === entry.run.runId)
-    edges.push({
-      fromX: owner === undefined ? AGENT_MAP_NODE_GAP.repoX + AGENT_MAP_NODE_GAP.nodeWidth : owner.x + AGENT_MAP_NODE_GAP.nodeWidth,
-      fromY: owner === undefined ? AGENT_MAP_NODE_GAP.top + AGENT_MAP_NODE_GAP.nodeCenterY : owner.y + AGENT_MAP_NODE_GAP.nodeCenterY,
-      toX: entry.x, toY: entry.y + AGENT_MAP_NODE_GAP.nodeCenterY,
-    })
-  }
-  return edges
 })
 const metricIsolation = computed(() => {
   const counts = new Map<string, number>()
@@ -244,8 +210,6 @@ function selectRun(runId: AgentRunId | null): void {
   recordedLog.value = { phase: 'loading', text: '' }
   selectedRunId.value = runId
   detailTab.value = 'overview'
-  consoleTab.value = 'output'
-  logQuery.value = ''
   history.value = { phase: 'loading', detail: null }
   worktreeOpenError.value = null
   if (runId !== null) void nextTick(() => { if (selectedRunId.value === runId && viewElement.value !== null) viewElement.value.scrollTop = 0 })
@@ -260,27 +224,8 @@ function openSelectedInWorkbench(): void {
   detailTab.value = 'overview'
 }
 
-function zoomMap(direction: -1 | 1): void {
-  mapZoom.value = Math.min(AGENT_MAP_ZOOM_MAX, Math.max(AGENT_MAP_ZOOM_MIN, mapZoom.value + direction * AGENT_MAP_ZOOM_STEP))
-}
-
-function startMapDrag(event: PointerEvent): void {
-  if (event.button !== 0 || event.target !== event.currentTarget) return
-  mapDrag = { x: event.clientX, y: event.clientY, left: mapX.value, top: mapY.value }
-  const canvas = event.currentTarget as HTMLElement
-  if (typeof canvas.setPointerCapture === 'function') canvas.setPointerCapture(event.pointerId)
-}
-
-function moveMap(event: PointerEvent): void {
-  if (mapDrag === null) return
-  mapX.value = mapDrag.left + event.clientX - mapDrag.x
-  mapY.value = mapDrag.top + event.clientY - mapDrag.y
-}
-
-function stopMapDrag(): void { mapDrag = null }
-
 function runTitle(run: AgentRun): string {
-  return `${AGENT_WORKBENCH_COPY.runKinds[run.kind]} · ${run.runId.slice(0, AGENT_MAP_NODE_GAP.shortId)}`
+  return `${AGENT_WORKBENCH_COPY.runKinds[run.kind]} · ${run.runId.slice(0, AGENT_MAP_LAYOUT.shortId)}`
 }
 
 function runGroup(run: AgentRun): string {
@@ -303,12 +248,6 @@ async function openSelectedWorktree(): Promise<void> {
 function viewFlowExecution(): void {
   showFlowRun.value = true
   surface.value = 'flows'
-}
-
-function resetMap(): void {
-  mapZoom.value = 1
-  mapX.value = 0
-  mapY.value = 0
 }
 
 function returnFromWorkspace(): void {
@@ -959,235 +898,33 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                 :run-id="selectedRunId"
               />
             </div>
-            <section
-              v-if="selectedRunId !== null"
-              class="agents-console"
-              :aria-label="AGENT_WORKBENCH_COPY.source"
-            >
-              <div class="agents-console-tabs">
-                <button
-                  v-for="tab in AGENT_CONSOLE_TABS"
-                  :key="tab"
-                  type="button"
-                  :aria-pressed="consoleTab === tab"
-                  :data-ui="`agent-workspace.console.${tab}`"
-                  @click="consoleTab = tab"
-                >
-                  {{ AGENT_WORKBENCH_COPY.consoleTabs[tab] }}
-                </button>
-                <span>
-                  {{ AGENT_WORKBENCH_COPY.sourceScope }}
-                </span>
-              </div>
-              <div class="agents-console-filter">
-                <input
-                  v-model="logQuery"
-                  type="search"
-                  :aria-label="AGENT_WORKBENCH_COPY.filterLog"
-                  :placeholder="AGENT_WORKBENCH_COPY.filterLog"
-                  data-ui="agent-workspace.log-filter"
-                >
-                <small>
-                  {{ selectedRunId }}
-                </small>
-              </div>
-              <div
-                v-if="partialHistory && consoleTab !== 'comments'"
-                class="agents-console-filter"
-                data-ui="agent-workspace.log-partial"
-              >
-                <span>{{ AGENT_WORKBENCH_COPY.partialArtifacts(detail?.artifacts.length ?? 0) }}</span>
-                <GcButton
-                  size="row"
-                  :disabled="historyPanel?.loadingMore === true"
-                  data-ui="agent-workspace.log-more"
-                  @click="loadMoreHistory"
-                >
-                  {{ AGENT_RUN_COPY.moreHistory }}
-                </GcButton>
-              </div>
-              <pre data-ui="agent-workspace.console.lines">{{ consoleLines }}</pre>
-            </section>
+            <GcAgentWorkerConsole v-if="selectedRunId !== null" :key="selectedRunId" context="workbench"
+              :run-id="selectedRunId" :history-phase="history.phase" :log="recordedLog"
+              :partial="partialHistory" :artifact-count="detail?.artifacts.length ?? 0"
+              :loading-more="historyPanel?.loadingMore === true" :run-unavailable="selectedRunUnavailable"
+              @load-more="loadMoreHistory" />
           </GcIsland>
         </div>
-        <GcIsland
+        <GcAgentMap
           v-if="surface === 'map'"
-          class="agents-map"
-          data-ui="agent-workspace.map"
-        >
-          <div class="agents-panel-head">
-            <div>
-              <h3>
-                {{ AGENT_WORKBENCH_COPY.mapTitle }}
-              </h3>
-              <p>
-                {{ AGENT_WORKBENCH_COPY.mapInstructions }}
-              </p>
-            </div>
-            <div class="agents-map-tools">
-              <button
-                type="button"
-                :aria-label="AGENT_WORKBENCH_COPY.zoomOut"
-                @click="zoomMap(-1)"
-              >
-                −
-              </button>
-              <span>
-                {{ Math.round(mapZoom * 100) }}%
-              </span>
-              <button
-                type="button"
-                :aria-label="AGENT_WORKBENCH_COPY.zoomIn"
-                @click="zoomMap(1)"
-              >
-                +
-              </button>
-              <button
-                type="button"
-                :aria-label="AGENT_WORKBENCH_COPY.resetMap"
-                @click="resetMap"
-              >
-                ⌑
-              </button>
-            </div>
-          </div>
-          <GcEmptyState
-            v-if="agentRuns.phase === 'repositoryUnavailable' || agentRuns.phase === 'error'"
-            icon="warning"
-            :line="AGENT_RUN_COPY.unavailable"
-          />
-          <div
-            v-else
-            class="agents-map-layout"
-          >
-            <div
-              class="agents-map-canvas"
-              data-ui="agent-workspace.map.nodes"
-              @pointerdown="startMapDrag"
-              @pointermove="moveMap"
-              @pointerup="stopMapDrag"
-              @pointercancel="stopMapDrag"
-            >
-              <div
-                class="agents-map-plane"
-                :style="{ transform: `translate(${mapX}px, ${mapY}px) scale(${mapZoom})` }"
-              >
-                <svg
-                  class="agents-map-wires"
-                  :width="AGENT_MAP_NODE_GAP.canvasWidth"
-                  :height="AGENT_MAP_NODE_GAP.top + (Math.max(mapRuns.length, mapOwners.length) + 1) * AGENT_MAP_NODE_GAP.row"
-                  aria-hidden="true"
-                >
-                  <path
-                    v-for="(edge, index) in mapEdges"
-                    :key="index"
-                    :d="`M ${edge.fromX} ${edge.fromY} C ${(edge.fromX + edge.toX) / 2} ${edge.fromY}, ${(edge.fromX + edge.toX) / 2} ${edge.toY}, ${edge.toX} ${edge.toY}`"
-                  />
-                </svg>
-                <div
-                  class="agents-map-node repo"
-                  :style="{ top: `${AGENT_MAP_NODE_GAP.top}px` }"
-                >
-                  <small>
-                    {{ AGENT_WORKSPACE_COPY.repository }}
-                  </small>
-                  <strong>
-                    {{ repository.repoPath === null ? AGENT_WORKBENCH_COPY.unknown : visibleRepositoryText(repository.repoPath) }}
-                  </strong>
-                </div>
-                <div
-                  v-for="entry in mapOwners"
-                  :key="entry.owner.worktree.path"
-                  class="agents-map-node worktree"
-                  :style="{ left: `${entry.x}px`, top: `${entry.y}px` }"
-                >
-                  <small>
-                    {{ AGENT_WORKSPACE_COPY.worktree }} · {{ entry.owner.availability }}
-                  </small>
-                  <strong>
-                    {{ visibleRepositoryText(entry.owner.worktree.path) }}
-                  </strong>
-                </div>
-                <button
-                  v-for="entry in mapRuns"
-                  :key="entry.run.runId"
-                  type="button"
-                  class="agents-map-node run"
-                  :class="{ selected: selectedRunId === entry.run.runId }"
-                  :style="{ left: `${entry.x}px`, top: `${entry.y}px` }"
-                  @click="selectRun(entry.run.runId)"
-                >
-                  <small>
-                    {{ AGENT_WORKSPACE_COPY.run }} · {{ entry.run.state }}
-                  </small>
-                  <strong>
-                    {{ runTitle(entry.run) }}
-                  </strong>
-                  <span>
-                    {{ entry.run.runId }}
-                  </span>
-                </button>
-              </div>
-            </div>
-            <aside class="agents-map-inspector">
-              <h4>
-                {{ AGENT_WORKBENCH_COPY.mapInspector }}
-              </h4>
-              <template v-if="selectedRun">
-                <span
-                  class="agents-state"
-                  :data-state="selectedRun.state"
-                >
-                  {{ selectedRun.state }}
-                </span>
-                <h3>
-                  {{ runTitle(selectedRun) }}
-                </h3>
-                <p>
-                  {{ selectedRun.runId }}
-                </p>
-                <p>
-                  {{ selectedRun.worktreePath === null ? AGENT_WORKSPACE_COPY.noWorktree : visibleRepositoryText(selectedRun.worktreePath) }}
-                </p>
-                <GcEmptyState
-                  v-if="history.phase === 'loading'"
-                  icon="spinner"
-                  :line="AGENT_WORKSPACE_COPY.loading"
-                />
-                <GcEmptyState
-                  v-else-if="history.phase === 'unavailable'"
-                  icon="warning"
-                  :line="AGENT_WORKSPACE_COPY.unavailable"
-                />
-                <GcEmptyState
-                  v-else-if="history.phase === 'error'"
-                  icon="warning"
-                  :line="AGENT_WORKSPACE_COPY.failed"
-                />
-                <p v-else-if="detail && detail.worktreeAvailability !== 'available' && detail.worktreeAvailability !== 'none'">
-                  {{ AGENT_WORKSPACE_COPY.worktreeAvailability[detail.worktreeAvailability] }}
-                </p>
-                <GcButton
-                  size="row"
-                  @click="openSelectedInWorkbench"
-                >
-                  {{ AGENT_WORKBENCH_COPY.openWorkbench }}
-                </GcButton>
-              </template>
-              <GcEmptyState
-                v-else-if="selectedRunUnavailable"
-                icon="warning"
-                :line="AGENT_WORKSPACE_COPY.selectedRunUnavailable"
-              />
-              <GcEmptyState
-                v-else-if="selectedRunId !== null"
-                icon="spinner"
-                :line="AGENT_WORKSPACE_COPY.loading"
-              />
-              <p v-else>{{ AGENT_WORKBENCH_COPY.selectRun }}</p>
-            </aside>
-          </div>
-        </GcIsland>
+          :phase="agentRuns.phase"
+          :runs="runList"
+          :owners="agentRuns.owners"
+          :flows="mapFlows"
+          :selected-run-id="selectedRunId"
+          :selected-run="selectedRun"
+          :selected-run-unavailable="selectedRunUnavailable"
+          :history-phase="history.phase"
+          :detail="detail"
+          :recorded-log="recordedLog"
+          :partial-history="partialHistory"
+          :loading-more="historyPanel?.loadingMore === true"
+          @select-run="selectRun"
+          @open-workbench="openSelectedInWorkbench"
+          @load-more="loadMoreHistory"
+          @new-task="taskModalOpen = true"
+          @start-flow="surface = 'flows'; flowDesignerOpen = true"
+        />
         <div
           v-if="surface === 'metrics'"
           class="agents-page"
@@ -1471,16 +1208,16 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
 .agents-heading h2 { font-size: calc(var(--gc-size-16) + var(--gc-ui-font-offset)); font-weight: 650; }
 .agents-repository { max-width: var(--gc-size-260); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-3) var(--gc-size-8); color: var(--gc-ac2); }
 .agents-context, .agents-counts, .agents-muted { color: var(--gc-tx3); }
-.agents-nav, .agents-detail-tabs, .agents-console-tabs { display: flex; align-items: center; gap: var(--gc-size-4); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.agents-nav button, .agents-detail-tabs button, .agents-console-tabs button { padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); border-bottom: var(--gc-size-2) solid transparent; white-space: nowrap; }
-.agents-nav button[aria-current="page"], .agents-detail-tabs button[aria-pressed="true"], .agents-console-tabs button[aria-pressed="true"] { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
+.agents-nav, .agents-detail-tabs, .agents-console-tabs, .agents-flow-tabs { display: flex; align-items: center; gap: var(--gc-size-4); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.agents-nav button, .agents-detail-tabs button, .agents-console-tabs button, .agents-flow-tabs button { padding: var(--gc-size-8) var(--gc-size-12); color: var(--gc-tx2); border-bottom: var(--gc-size-2) solid transparent; white-space: nowrap; }
+.agents-nav button[aria-current="page"], .agents-detail-tabs button[aria-pressed="true"], .agents-console-tabs button[aria-pressed="true"], .agents-flow-tabs button[aria-pressed="true"] { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
 .agents-content { min-height: 0; flex: 1; }
 .agents-desk { display: flex; gap: var(--gc-island-gap); height: 100%; min-height: 0; }
 .agents-rail { display: flex; flex: 0 0 var(--gc-size-280); flex-direction: column; min-height: 0; overflow: hidden; }
 .agents-rail-header { padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .agents-rail-header h3 { font-size: calc(var(--gc-size-13) + var(--gc-ui-font-offset)); font-weight: 650; display: flex; justify-content: space-between; margin-bottom: var(--gc-size-8); }
 .agents-rail-header h3 span { color: var(--gc-tx3); }
-.agents-rail-header input, .agents-console-filter input, .agents-task-modal input, .agents-task-modal textarea { width: 100%; min-width: 0; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
+.agents-rail-header input, .agents-task-modal input, .agents-task-modal textarea { width: 100%; min-width: 0; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-elev); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
 .agents-rail-list { flex: 1; min-height: 0; overflow: auto; padding: var(--gc-size-8); }
 .agents-rail-state { padding: var(--gc-size-12); color: var(--gc-tx2); }
 .agents-run-group h4 { display: flex; justify-content: space-between; padding: var(--gc-size-12) var(--gc-size-4) var(--gc-size-6); text-transform: uppercase; letter-spacing: .04em; font-size: calc(var(--gc-size-10) + var(--gc-ui-font-offset)); color: var(--gc-tx3); }
@@ -1523,6 +1260,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
 .agents-timeline li { display: flex; align-items: center; gap: var(--gc-size-12); padding: var(--gc-size-8); }
 .agents-timeline-dot { width: var(--gc-size-8); height: var(--gc-size-8); border-radius: 50%; background: var(--gc-ac); margin-left: calc(-1 * var(--gc-size-13)); }
 .agents-timeline li span:last-child { color: var(--gc-tx3); }
+.agents-flows { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
 .agents-console { flex: 0 0 var(--gc-size-210); min-height: 0; border-top: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-diff-surface); display: flex; flex-direction: column; }
 .agents-console-tabs { padding: 0 var(--gc-size-8); }
 .agents-console-tabs span { margin-left: auto; color: var(--gc-tx3); }
@@ -1534,6 +1272,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
 .agents-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); padding: var(--gc-size-14) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .agents-panel-head h3 { font-size: calc(var(--gc-size-15) + var(--gc-ui-font-offset)); font-weight: 650; }
 .agents-panel-head p { color: var(--gc-tx3); }
+.agents-flows-body { display: flex; flex: 1; min-height: 0; }
 .agents-map-tools { display: flex; align-items: center; gap: var(--gc-size-8); }
 .agents-map-tools button { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-4) var(--gc-size-8); }
 .agents-map-layout { display: flex; flex: 1; min-height: 0; }

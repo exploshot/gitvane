@@ -97,7 +97,13 @@ pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_
 pub const FLOW_DEFINITIONS_TABLE: &str = "flow_definitions";
 pub const FLOW_VERSIONS_TABLE: &str = "flow_versions";
 pub const FLOW_SIMULATIONS_TABLE: &str = "flow_simulations";
-pub const SQL_TABLE_NAMES: [&str; 96] = [
+pub const PREVIEW_SETTINGS_TABLE: &str = "preview_settings";
+pub const PREVIEW_SESSIONS_TABLE: &str = "preview_sessions";
+pub const PREVIEW_VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
+pub const SQL_TABLE_NAMES: [&str; 99] = [
+    PREVIEW_SETTINGS_TABLE,
+    PREVIEW_SESSIONS_TABLE,
+    PREVIEW_VM_OWNERSHIP_TABLE,
     MCP_APPROVAL_SCOPE_TABLE,
     MCP_APPROVAL_POLICY_DIGESTS_TABLE,
     MCP_APPROVAL_BOUNDARIES_TABLE,

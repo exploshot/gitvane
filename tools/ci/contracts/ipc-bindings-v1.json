@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "2abb24d5c639045dd04fd05feae50d233e0878b7",
-  "commandCount": 319,
+  "baselineCommit": "f2a90dd9eb44f3bd41b9aeec4e928e43671e0c9c",
+  "commandCount": 330,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -133,6 +133,17 @@
     "list_local_review_threads",
     "run_local_checks",
     "get_latest_local_check_run",
+    "save_preview_proposal",
+    "authorize_preview_configuration",
+    "get_preview_configuration",
+    "resolve_preview_identity",
+    "start_preview",
+    "get_preview_session",
+    "stop_preview",
+    "open_preview_webview",
+    "set_preview_viewport",
+    "navigate_preview",
+    "close_preview_webview",
     "start_local_agent_review",
     "get_local_agent_review_capability",
     "list_local_agent_reviews",
@@ -323,6 +334,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 230591,
-  "sha256": "2dd7bd277cc6f4f519ee1a09871cfa562e0d46489fbc8049008a01d5c53c8b6b"
+  "byteLength": 237397,
+  "sha256": "23546b0dd780d25ce5bd0361623d4b51f9787ed99316702e29b17f4b103ef1b1"
 }

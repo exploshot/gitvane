@@ -20,6 +20,7 @@ pub const MAX_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 pub const GUEST_CID: u32 = 3;
 pub const RELAY_PORT: u32 = 1024;
 pub const EGRESS_PORT: u32 = 1026;
+pub const PREVIEW_PORT: u32 = 1027;
 pub const SHARE_TAG: &str = "gitvane-worktree";
 pub const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const SHA256_BYTES: usize = 32;
@@ -47,6 +48,7 @@ pub struct BackendSpec {
     base_disk_sha256: [u8; SHA256_BYTES],
     scratch_disk: PathBuf,
     share: PathBuf,
+    share_read_only: bool,
     vcpus: u8,
     memory_bytes: u64,
     scratch_bytes: u64,
@@ -91,10 +93,16 @@ impl BackendSpec {
             base_disk_sha256,
             scratch_disk,
             share,
+            share_read_only: false,
             vcpus,
             memory_bytes,
             scratch_bytes,
         })
+    }
+
+    pub fn read_only_share(mut self) -> Self {
+        self.share_read_only = true;
+        self
     }
 }
 
@@ -103,7 +111,7 @@ pub enum Device {
     Kernel { path: PathBuf },
     BaseDisk { path: PathBuf, read_only: bool },
     ScratchDisk { path: PathBuf, read_only: bool },
-    Share { host_path: PathBuf, guest_tag: &'static str },
+    Share { host_path: PathBuf, guest_tag: &'static str, read_only: bool },
     Vsock { guest_cid: u32, relay_port: u32 },
     Console,
 }
@@ -185,7 +193,11 @@ impl DevicePlan {
                 Device::Kernel { path: spec.kernel.clone() },
                 Device::BaseDisk { path: spec.base_disk.clone(), read_only: true },
                 Device::ScratchDisk { path: spec.scratch_disk.clone(), read_only: false },
-                Device::Share { host_path: share_path, guest_tag: SHARE_TAG },
+                Device::Share {
+                    host_path: share_path,
+                    guest_tag: SHARE_TAG,
+                    read_only: spec.share_read_only,
+                },
                 Device::Vsock { guest_cid: GUEST_CID, relay_port: RELAY_PORT },
                 Device::Console,
             ],
@@ -378,7 +390,7 @@ impl BackendHandle {
         self.inner.wait().await
     }
     pub fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
-        if port != RELAY_PORT && port != EGRESS_PORT {
+        if port != RELAY_PORT && port != EGRESS_PORT && port != PREVIEW_PORT {
             return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         self.inner.connect_vsock(port)

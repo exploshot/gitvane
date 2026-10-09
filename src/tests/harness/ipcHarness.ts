@@ -349,6 +349,17 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getScheduledAdvisoryCorpusStatus: notFixtured('getScheduledAdvisoryCorpusStatus'),
   syncAdvisoryCorpus: notFixtured('syncAdvisoryCorpus'),
   scanDependenciesOnline: notFixtured('scanDependenciesOnline'),
+  savePreviewProposal: notFixtured('savePreviewProposal'),
+  authorizePreviewConfiguration: notFixtured('authorizePreviewConfiguration'),
+  getPreviewConfiguration: notFixtured('getPreviewConfiguration'),
+  resolvePreviewIdentity: notFixtured('resolvePreviewIdentity'),
+  startPreview: notFixtured('startPreview'),
+  getPreviewSession: notFixtured('getPreviewSession'),
+  stopPreview: notFixtured('stopPreview'),
+  openPreviewWebview: notFixtured('openPreviewWebview'),
+  setPreviewViewport: notFixtured('setPreviewViewport'),
+  navigatePreview: notFixtured('navigatePreview'),
+  closePreviewWebview: notFixtured('closePreviewWebview'),
 }
 
 // NGG-62: population floor independent of DEFAULT_FIXTURES itself - see

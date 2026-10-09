@@ -52,6 +52,30 @@ fn preview_webview_cannot_inherit_main_webview_capabilities() {
     assert!(webview_source.contains("WebviewUrl::External(bootstrap)"));
 }
 
+#[test]
+fn preview_webview_disables_webrtc_in_every_frame() {
+    let source = include_str!("../src/preview_commands.rs");
+    let builder = source.split_once("fn preview_webview_builder(").expect("preview builder").1;
+    let builder = builder.split_once("#[tauri::command]").expect("preview command").0;
+    assert!(builder.contains(".initialization_script_for_all_frames(PREVIEW_WEBRTC_BLOCK_SCRIPT)"));
+    let command = source.split_once("pub async fn open_preview_webview(").expect("preview IPC").1;
+    let command =
+        command.split_once("pub async fn open_preview_webrtc_fixture(").expect("fixture IPC").0;
+    assert!(
+        command.contains(
+            "preview_webview_builder(label, bootstrap, data_directory.clone(), endpoint)"
+        )
+    );
+    assert!(source.contains("'RTCPeerConnection'"));
+    assert!(source.contains("'webkitRTCPeerConnection'"));
+    assert!(source.contains("writable: false"));
+    assert!(source.contains("configurable: false"));
+    let main_source = include_str!("../src/main.rs");
+    assert!(
+        !main_source.contains("initialization_script_for_all_frames(PREVIEW_WEBRTC_BLOCK_SCRIPT)")
+    );
+}
+
 fn glob_matches(pattern: &str, value: &str) -> bool {
     let pattern = pattern.as_bytes();
     let value = value.as_bytes();

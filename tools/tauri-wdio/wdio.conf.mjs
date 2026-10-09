@@ -15,7 +15,7 @@ const tauriServiceOptions = {
 
 export const config = {
   runner: 'local',
-  specs: [resolve('tests/repository.e2e.mjs')],
+  specs: [resolve('tests/repository.e2e.mjs'), resolve('tests/preview_webrtc.e2e.mjs')],
   maxInstances: SINGLE_APP_INSTANCE,
   capabilities: [{
     browserName: 'tauri',

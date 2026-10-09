@@ -11,5 +11,6 @@
   {"path":"/bin/npx","package":"nodejs","target":"bin/npx"},
   {"path":"/bin/cargo","package":"rust-toolchain","target":"bin/cargo"},
   {"path":"/bin/python3","package":"python3","target":"bin/python3"},
-  {"path":"/bin/sh","package":"busybox","target":"bin/sh"}
+  {"path":"/bin/sh","package":"busybox","target":"bin/sh"},
+  {"path":"/bin/true","package":"busybox","target":"bin/true"}
 ]

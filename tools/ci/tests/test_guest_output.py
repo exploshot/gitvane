@@ -7,6 +7,16 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class GuestOutputTests(unittest.TestCase):
+    def test_guest_cancel_frame_terminates_task_and_sends_timeout_ack(self):
+        service = (ROOT / 'nix/guest-task-service.c').read_text()
+        self.assertIn('#define CANCEL_FRAME "\\0\\0\\0\\004CAN1"', service)
+        self.assertIn('memcmp(cancel, CANCEL_FRAME, sizeof(cancel))', service)
+        self.assertIn('if (cancelled) {', service)
+        self.assertIn('terminal_deadline_ms += TERMINAL_EXPIRY_SIGNAL_MS;', service)
+        self.assertIn('timed_out = 1;', service)
+        self.assertIn('if (kill(-child, SIGKILL) != 0', service)
+        self.assertIn('return send_timeout_frame(channel, terminal_deadline_ms);', service)
+
     def test_guest_output_writer_is_nonblocking_framed_and_deadline_bounded(self):
         service = (ROOT / 'nix/guest-task-service.c').read_text()
         checks = (ROOT / 'crates/workspace-runtime/src/local_checks.rs').read_text()

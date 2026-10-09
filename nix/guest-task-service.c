@@ -53,6 +53,10 @@
 #define EXIT_FRAME_BYTES 6
 #define ACK_FRAME "ACK1"
 #define ACK_FRAME_BYTES (sizeof(ACK_FRAME) - 1)
+#define CANCEL_FRAME "\0\0\0\004CAN1"
+#define CANCEL_FRAME_BYTES (sizeof(CANCEL_FRAME) - 1)
+#define TASK_STREAM_COUNT 4
+#define CONTROL_STREAM_INDEX 3
 #define MILLISECONDS_PER_SECOND 1000
 #define NANOSECONDS_PER_MILLISECOND 1000000
 #define FRAME_TIMEOUT 1
@@ -553,7 +557,7 @@ static int execute(int channel, const struct task *task)
     uint16_t frame_limit = task->output_updates - RESERVED_OUTPUT_UPDATES;
     uint64_t dropped = 0;
     int input_open = 1, standard_open = 1, error_open = 1, status = 0, exited = 0;
-    int timed_out = 0;
+    int timed_out = 0, cancelled = 0;
     uint64_t deadline_ms = started_ms + task->runtime_ms;
     uint64_t output_deadline_ms = deadline_ms + OUTPUT_FRAME_DRAIN_MS;
     uint64_t truncation_deadline_ms = output_deadline_ms + TRUNCATION_FRAME_DRAIN_MS;
@@ -587,14 +591,27 @@ static int execute(int channel, const struct task *task)
             if (error_open) { close(error[0]); error_open = 0; }
             break;
         }
-        struct pollfd streams[3] = {
+        struct pollfd streams[TASK_STREAM_COUNT] = {
             { .fd = input_open ? input[1] : -1, .events = POLLOUT },
             { .fd = standard_open ? standard[0] : -1, .events = POLLIN },
-            { .fd = error_open ? error[0] : -1, .events = POLLIN }
+            { .fd = error_open ? error[0] : -1, .events = POLLIN },
+            { .fd = channel, .events = POLLIN }
         };
-        int ready = poll(streams, 3, wait_ms);
+        int ready = poll(streams, TASK_STREAM_COUNT, wait_ms);
         if (ready < 0 && errno == EINTR) { continue; }
         if (ready < 0) { return -1; }
+        if (streams[CONTROL_STREAM_INDEX].revents & POLLIN) {
+            uint8_t cancel[CANCEL_FRAME_BYTES];
+            uint64_t cancel_started_ms;
+            if (monotonic_ms(&cancel_started_ms) != 0
+                || read_all_until(channel, cancel, sizeof(cancel),
+                    cancel_started_ms + REQUEST_READ_DEADLINE_MS) != 0
+                || memcmp(cancel, CANCEL_FRAME, sizeof(cancel)) != 0) { return -1; }
+            timed_out = 1;
+            cancelled = 1;
+            break;
+        }
+        if (streams[CONTROL_STREAM_INDEX].revents & (POLLERR | POLLHUP | POLLNVAL)) { return -1; }
         if (input_open && input_offset < task->input_length
             && streams[0].revents & POLLOUT) {
             int result = write_input_chunk(input[1], task->input,
@@ -632,6 +649,10 @@ static int execute(int channel, const struct task *task)
         if (kill(-child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && kill(child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && waitpid(child, NULL, 0) < 0) { return -1; }
+        if (cancelled) {
+            if (monotonic_ms(&terminal_deadline_ms) != 0) { return -1; }
+            terminal_deadline_ms += TERMINAL_EXPIRY_SIGNAL_MS;
+        }
         return send_timeout_frame(channel, terminal_deadline_ms);
     }
     if (dropped > 0) {

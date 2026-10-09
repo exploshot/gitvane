@@ -178,7 +178,6 @@ PY
       chmod 0555 root/init
       printf '::once:/bin/python3 /etc/gitvane/egress.py service\n::once:/bin/gitvane-task-service\n::once:/bin/gitvane-preview-proxy\n' > root/etc/inittab
       ln -s /init root/sbin/init
-      ln -s ${busybox}/bin/busybox root/bin/true
       ln -s ${busybox}/bin/chown root/bin/chown
       ${lib.concatMapStringsSep "\n      " (command:
         "ln -s ${commandPackages.${command.package}}/${command.target} root${command.path}"

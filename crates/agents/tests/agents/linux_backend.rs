@@ -26,6 +26,7 @@ const BASE: &[u8] = b"base image fixture";
 const SCRATCH: &[u8] = b"scratch image fixture";
 const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
+const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
 const HELD_SHARE_DIR: &str = "held-share";
 const SHARE_ARG: &str = ".";
 const CLOUD_CHILD_PROFILE: &[u8] = b"exec gitvane-cloud-hypervisor";
@@ -502,6 +503,21 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
             & 0o777,
         0o700
     );
+    handle.stop(Duration::from_secs(1)).expect("stop");
+}
+
+#[test]
+fn virtiofsd_launch_honors_guest_direct_reads() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("start");
+    let args = fs::read_to_string(fixture.root.path().join("virtiofsd.args")).expect("args");
+    let lines: Vec<_> = args.lines().collect();
+    assert!(lines.len() >= 5);
+    assert_eq!(lines.iter().filter(|line| **line == VIRTIO_DIRECT_IO_FLAG).count(), 1);
     handle.stop(Duration::from_secs(1)).expect("stop");
 }
 

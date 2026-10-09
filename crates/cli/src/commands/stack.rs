@@ -715,7 +715,7 @@ pub async fn list_with_store(local: &Local, store: &store::SqlStore) -> Result<O
         Ok(identity) => {
             stack_commands::list_stacks_for_repository_impl(
                 &STACK_SERVICES,
-                &store,
+                store,
                 identity,
                 repo_path,
             )
@@ -725,7 +725,7 @@ pub async fn list_with_store(local: &Local, store: &store::SqlStore) -> Result<O
             let identity = local.scope().granted_common_for_path(local.path())?.ok_or(error)?;
             stack_commands::list_stacks_from_discovery_impl(
                 &STACK_SERVICES,
-                &store,
+                store,
                 identity,
                 stack_commands::unavailable_stack_discovery(),
             )

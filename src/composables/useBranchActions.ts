@@ -12,6 +12,7 @@ import type { RemoteDeleteOperation } from '@/constants/destructiveConfirmation'
 import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { BRANCH_ACTION_COPY as copy } from '@/constants/branchActions'
+import { DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import type { BranchActionPrompt, BranchActionPromptKind } from '@/constants/branchActions'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import type { MainlineCandidate } from '@/constants/destructiveConfirmation'
@@ -255,7 +256,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     pending.value = true
     error.value = null
     try {
-      const result = await commands.classifyBranchHygiene(path, baseRef)
+      const result = await commands.classifyBranchHygiene(path, baseRef, DEFAULT_STALE_AFTER_DAYS)
       if (attempt !== epoch) return
       if (result.status === 'error') { error.value = result.error.message; return }
       const entry = result.data.entries.find(candidate => candidate.branchName === branch.value.name)

@@ -375,7 +375,8 @@ pub use stack_view::read_stack_branch_summaries;
 mod branch_hygiene;
 pub use branch_hygiene::{
     BRANCH_HYGIENE_MAX_BRANCHES, BRANCH_HYGIENE_MAX_WALK_COMMITS, BRANCH_HYGIENE_MAX_WORKTREES,
-    BranchHygieneLimits, classify_local_branch, classify_local_branches,
+    BranchHygieneLimits, branch_divergences, branch_tip_activity, classify_local_branch,
+    classify_local_branches,
 };
 mod branch_removal;
 pub use branch_removal::{

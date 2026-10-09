@@ -10,6 +10,7 @@ import { clearGraphPins, graphPinFor, seedGraphPin } from '@/composables/graphPi
 
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
+import { DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { REMOTE_DELETE_COPY, shortOid } from '@/constants/destructiveConfirmation'
 import { HISTORY_ACTION_COPY } from '@/constants/historyActions'
@@ -211,7 +212,7 @@ it.each(['clean', 'ignored'])('deletes a %s linked branch from its context menu 
   await wrapper.get('[data-ui="explorer-ref"]').trigger('contextmenu', { clientX: 20, clientY: 20 })
   await itemFor(wrapper.findAll('[role="menuitem"]'), BRANCH_ACTION_COPY.removeLinkedBranch).trigger('click')
   await flushPromises()
-  expect(commands.classifyBranchHygiene).toHaveBeenCalledWith(REPO_PATH, headBranch.fullName)
+  expect(commands.classifyBranchHygiene).toHaveBeenCalledWith(REPO_PATH, headBranch.fullName, DEFAULT_STALE_AFTER_DAYS)
   await wrapper.get('[data-ui="branch-action.confirm-removal"]').trigger('click')
   await flushPromises()
   expect(commands.removeBranchAndWorktree).toHaveBeenCalledWith(REPO_PATH, headBranch.fullName, {

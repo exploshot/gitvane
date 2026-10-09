@@ -233,7 +233,10 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     let operations = vec![
         ReadOperation::CommitGraph { seed_filter: None },
         ReadOperation::Branches {},
-        ReadOperation::BranchHygiene { base_ref: "HEAD".into() },
+        ReadOperation::BranchHygiene {
+            base_ref: "HEAD".into(),
+            stale_after_days: workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+        },
         ReadOperation::Tags {},
         ReadOperation::ResolveRevision { revision: "HEAD".into() },
         ReadOperation::ResolveMergeBase {

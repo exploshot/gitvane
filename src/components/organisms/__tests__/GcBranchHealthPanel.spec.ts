@@ -1,0 +1,147 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, expect, it, vi } from 'vitest'
+
+import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
+import { BRANCH_HEALTH_COPY, DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
+import { useRepositoryStore } from '@/stores/repository'
+
+const commands = vi.hoisted(() => ({ classifyBranchHygiene: vi.fn(), removeBranchAndWorktree: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const tip = 'a'.repeat(40)
+const recentTip = 'd'.repeat(40)
+const baseTip = 'b'.repeat(40)
+const verdict = { kind: 'landed', evidence: { equivalence: 'reachable', baseTipOid: baseTip, matched: [] } }
+
+function report() {
+  return {
+    baseRef: 'refs/heads/main', baseRefName: 'refs/heads/main', baseTipOid: baseTip,
+    entries: [
+      { branchName: 'old', tipOid: tip, isHead: false, verdict, worktree: null, worktrees: [], worktreePaths: [] },
+      { branchName: 'recent', tipOid: recentTip, isHead: false, verdict, worktree: null, worktrees: [], worktreePaths: [] },
+      { branchName: 'linked', tipOid: 'c'.repeat(40), isHead: false, verdict,
+        worktree: { path: '/linked' }, worktreePaths: ['/linked'],
+        worktrees: [{ path: '/linked', isCurrent: false, locked: false, cleanliness: 'clean' }] },
+    ],
+    health: { staleAfterDays: DEFAULT_STALE_AFTER_DAYS, rows: [
+      { branchName: 'old', tipOid: tip, ageDays: 60, ahead: 2, behind: 3, stale: true, merged: true,
+        debt: 65, reason: 'merged', protected: false },
+      { branchName: 'linked', tipOid: 'c'.repeat(40), ageDays: 3, ahead: 0, behind: 0, stale: false, merged: true,
+        debt: 3, reason: 'merged', protected: true },
+      { branchName: 'recent', tipOid: recentTip, ageDays: 2, ahead: 0, behind: 0, stale: false, merged: true,
+        debt: 2, reason: 'merged', protected: false },
+      { branchName: 'main', tipOid: baseTip, ageDays: 1, ahead: 0, behind: 0, stale: false, merged: false,
+        debt: 1, reason: 'current', protected: true },
+    ] },
+  }
+}
+
+function mountPanel(repoPath: string | null = '/repo') {
+  const repository = useRepositoryStore()
+  repository.branches = [
+    { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null,
+      targetSha: baseTip, isHead: true, upstream: null, ahead: 0, behind: 0 },
+    { name: 'other', fullName: 'refs/heads/other', kind: 'localBranch', remoteName: null,
+      targetSha: tip, isHead: false, upstream: null, ahead: 0, behind: 0 },
+  ]
+  return mount(GcBranchHealthPanel, { props: { repoPath, active: true } })
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  commands.classifyBranchHygiene.mockReset().mockResolvedValue({ status: 'ok', data: report() })
+  commands.removeBranchAndWorktree.mockReset().mockResolvedValue({ status: 'ok', data: { branchName: 'old' } })
+})
+
+it('lists ranked health and opens a branch in the graph while protecting worktrees', async () => {
+  const wrapper = mountPanel()
+  await flushPromises()
+  expect(commands.classifyBranchHygiene).toHaveBeenCalledWith('/repo', 'refs/heads/main', DEFAULT_STALE_AFTER_DAYS)
+  expect(wrapper.text()).toContain(BRANCH_HEALTH_COPY.stale)
+  expect(wrapper.findAll('button[aria-label^="Open "]').map(button => button.text())).toEqual(['old', 'linked', 'recent', 'main'])
+  expect(wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.select('linked')}"]`).attributes('disabled')).toBeDefined()
+  expect(wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.select('main')}"]`).attributes('disabled')).toBeDefined()
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.openGraph('old')}"]`).trigger('click')
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.openGraph('main')}"]`).trigger('click')
+  expect(wrapper.emitted('openGraph')).toEqual([[tip], [baseTip]])
+})
+
+it('reloads against a selected base and configurable stale threshold', async () => {
+  const wrapper = mountPanel()
+  await flushPromises()
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.base}"]`).setValue('refs/heads/other')
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.staleAfter}"]`).setValue(7)
+  await flushPromises()
+  expect(commands.classifyBranchHygiene).toHaveBeenLastCalledWith('/repo', 'refs/heads/other', 7)
+})
+
+it('requires confirmation before bulk deletion through the hygiene mutation', async () => {
+  const wrapper = mountPanel()
+  vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
+  await flushPromises()
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.select('old')}"]`).setValue(true)
+  await wrapper.get(`[aria-label="${BRANCH_HEALTH_COPY.select('recent')}"]`).setValue(true)
+  expect(commands.removeBranchAndWorktree).not.toHaveBeenCalled()
+  await wrapper.get('[data-ui="branch-health.delete-selected"]').trigger('click')
+  expect(commands.removeBranchAndWorktree).not.toHaveBeenCalled()
+  await wrapper.get('[data-ui="branch-health.confirm-delete"]').trigger('click')
+  await flushPromises()
+  expect(commands.removeBranchAndWorktree).toHaveBeenCalledWith('/repo', 'refs/heads/main', {
+    branchName: 'old', observedTipOid: tip, observedVerdict: verdict,
+  })
+  expect(commands.removeBranchAndWorktree).toHaveBeenCalledWith('/repo', 'refs/heads/main', {
+    branchName: 'recent', observedTipOid: recentTip, observedVerdict: verdict,
+  })
+  expect(commands.removeBranchAndWorktree).toHaveBeenCalledTimes(2)
+})
+
+it('allows selecting a gone branch whose content landed without unique commits', async () => {
+  const data = report()
+  const goneTip = 'e'.repeat(40)
+  const goneVerdict = {
+    kind: 'gone', upstreamRef: 'refs/remotes/origin/gone',
+    content: verdict, uniqueContent: null,
+  }
+  data.entries.push({ branchName: 'gone', tipOid: goneTip, isHead: false, verdict: goneVerdict,
+    worktree: null, worktrees: [], worktreePaths: [] })
+  const uniqueTip = 'f'.repeat(40)
+  data.entries.push({ branchName: 'gone-unique', tipOid: uniqueTip, isHead: false,
+    verdict: { ...goneVerdict, uniqueContent: { unreachableCommitOid: uniqueTip } },
+    worktree: null, worktrees: [], worktreePaths: [] })
+  data.health.rows.push({ branchName: 'gone', tipOid: goneTip, ageDays: 4, ahead: 0, behind: 0,
+    stale: false, merged: true, debt: 4, reason: 'merged', protected: false })
+  data.health.rows.push({ branchName: 'gone-unique', tipOid: uniqueTip, ageDays: 4, ahead: 1, behind: 0,
+    stale: false, merged: false, debt: 5, reason: 'current', protected: false })
+  commands.classifyBranchHygiene.mockResolvedValue({ status: 'ok', data })
+  const wrapper = mountPanel()
+  await flushPromises()
+  const selectors = wrapper.findAll('input[type="checkbox"]')
+  expect(selectors.length).toBeGreaterThan(0)
+  const selector = wrapper.find(`[aria-label="${BRANCH_HEALTH_COPY.select('gone')}"]`)
+  expect(selector.exists()).toBe(true)
+  expect(selector.attributes('disabled')).toBeUndefined()
+  const uniqueSelector = wrapper.find(`[aria-label="${BRANCH_HEALTH_COPY.select('gone-unique')}"]`)
+  expect(uniqueSelector.exists()).toBe(true)
+  expect(uniqueSelector.attributes('disabled')).toBeDefined()
+  await selector.setValue(true)
+  await wrapper.get('[data-ui="branch-health.delete-selected"]').trigger('click')
+  await wrapper.get('[data-ui="branch-health.confirm-delete"]').trigger('click')
+  await flushPromises()
+  expect(commands.removeBranchAndWorktree).toHaveBeenCalledWith('/repo', 'refs/heads/main', {
+    branchName: 'gone', observedTipOid: goneTip, observedVerdict: goneVerdict,
+  })
+})
+
+it('renders an unavailable state for missing and failed repositories', async () => {
+  const missing = mountPanel(null)
+  await flushPromises()
+  expect(commands.classifyBranchHygiene).not.toHaveBeenCalled()
+  expect(missing.text()).toContain(BRANCH_HEALTH_COPY.unavailable)
+  missing.unmount()
+  commands.classifyBranchHygiene.mockResolvedValue({ status: 'error', error: { code: 'repository_not_in_session', message: 'Session unavailable' } })
+  const failed = mountPanel()
+  await flushPromises()
+  expect(failed.text()).toContain('Session unavailable')
+  expect(commands.classifyBranchHygiene).toHaveBeenCalledTimes(1)
+})

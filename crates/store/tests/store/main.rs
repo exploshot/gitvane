@@ -6,6 +6,8 @@ mod advisory_store;
 mod agent_tooling;
 #[path = "../authorized_repository.rs"]
 mod authorized_repository;
+#[path = "../branch_health_cache.rs"]
+mod branch_health_cache;
 #[path = "../cache_budget.rs"]
 mod cache_budget;
 #[path = "../cache_roles.rs"]

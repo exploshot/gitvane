@@ -1,19 +1,29 @@
 use crate::mutations::MutationOperation;
 use git_engine::{BranchCleanupCondition, MergeCleanupCandidate};
+use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_errors::Result as SharedResult;
 use shared_types::{
-    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchRemovalOutcome,
-    BranchRemovalRequest, BranchRemovalUndo, BranchWorktreeCleanliness, MergeCleanup,
+    BranchHealthReason, BranchHealthReport, BranchHealthRow, BranchHygieneEntry,
+    BranchHygieneReport, BranchHygieneVerdict, BranchRemovalOutcome, BranchRemovalRequest,
+    BranchRemovalUndo, BranchWorktreeCleanliness, MergeCleanup,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const MEASURE_OPERATION: &str = "measure_worktree_bytes";
 const WORKTREE_SIZE_OVERFLOW: &str = "worktree byte count exceeds u64";
+pub const DEFAULT_STALE_AFTER_DAYS: u32 = 30;
+pub const MIN_STALE_AFTER_DAYS: u32 = 1;
+pub const MAX_STALE_AFTER_DAYS: u32 = 3_650;
+const SECONDS_PER_DAY: u64 = 86_400;
+const CLOCK_OPERATION: &str = "branch_health_clock";
+pub const MAX_INDEXED_HEALTH_NODES: u64 = 50_000;
+const MAX_INDEXED_HEALTH_BRANCHES: usize = 128;
 
 pub fn worktree_logical_bytes(path: &Path) -> SharedResult<u64> {
     let mut pending = vec![path.to_path_buf()];
@@ -137,11 +147,223 @@ pub struct BranchCleanupRun<E> {
 }
 
 pub fn classify(repo_path: &str, base_ref: &str) -> SharedResult<BranchHygieneReport> {
-    git_engine::classify_local_branches(
+    classify_with_threshold(repo_path, base_ref, DEFAULT_STALE_AFTER_DAYS)
+}
+
+pub fn classify_with_threshold(
+    repo_path: &str,
+    base_ref: &str,
+    stale_after_days: u32,
+) -> SharedResult<BranchHygieneReport> {
+    classify_with_cache(repo_path, base_ref, stale_after_days, None, None)
+}
+
+pub fn classify_with_cache(
+    repo_path: &str,
+    base_ref: &str,
+    stale_after_days: u32,
+    cache: Option<&store::StoreHandle>,
+    indexed_nodes: Option<&[shared_types::CommitNode]>,
+) -> SharedResult<BranchHygieneReport> {
+    if !(MIN_STALE_AFTER_DAYS..=MAX_STALE_AFTER_DAYS).contains(&stale_after_days) {
+        return Err(Error::Validation {
+            reason: "stale threshold is outside the supported range".to_owned(),
+        });
+    }
+    let mut report = git_engine::classify_local_branches(
         repo_path,
         base_ref,
         git_engine::BranchHygieneLimits::standard(),
-    )
+    )?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") })?
+        .as_secs();
+    let tip_oids: Vec<String> =
+        report.entries.iter().filter_map(|entry| entry.tip_oid.clone()).collect();
+    let signature = format!(
+        "{:x}",
+        Sha256::digest(
+            serde_json::to_vec(&(&report.base_tip_oid, &tip_oids))
+                .map_err(|error| Error::Validation { reason: error.to_string() })?
+        )
+    );
+    let cached = match cache {
+        Some(database) => store::get_branch_health_cache(database, repo_path, &signature)?,
+        None => None,
+    };
+    let divergences = match cached {
+        Some(divergences) if divergences.len() == tip_oids.len() => {
+            divergences.into_iter().map(Some).collect()
+        }
+        _ => {
+            let divergences = match indexed_nodes
+                .filter(|_| tip_oids.len() <= MAX_INDEXED_HEALTH_BRANCHES)
+                .and_then(|nodes| indexed_divergences(nodes, &report.base_tip_oid, &tip_oids))
+            {
+                Some(counts) => counts.into_iter().map(Some).collect(),
+                None => branch_divergences_best_effort(&tip_oids, |tip_oid| {
+                    git_engine::branch_divergences(
+                        repo_path,
+                        &report.base_tip_oid,
+                        &[tip_oid.to_owned()],
+                    )
+                    .map(|counts| counts.into_iter().next())
+                }),
+            };
+            if let (Some(database), Some(complete)) =
+                (cache, divergences.iter().copied().collect::<Option<Vec<_>>>())
+            {
+                store::put_branch_health_cache(database, repo_path, &signature, &complete)?;
+            }
+            divergences
+        }
+    };
+    let mut health = health_report(&report, stale_after_days, now, &divergences);
+    if let Some(base_branch) = report.base_ref_name.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
+        let activity = git_engine::branch_tip_activity(repo_path, &report.base_tip_oid)?;
+        add_base_branch(&mut health, base_branch, &report.base_tip_oid, activity, now);
+    }
+    report.health = Some(health);
+    Ok(report)
+}
+
+pub fn indexed_divergences(
+    nodes: &[shared_types::CommitNode],
+    base_tip_oid: &str,
+    tip_oids: &[String],
+) -> Option<Vec<(usize, usize)>> {
+    let parents: HashMap<&str, &[String]> =
+        nodes.iter().map(|node| (node.sha.as_str(), node.parents.as_slice())).collect();
+    let base = reachable_indexed_commits(&parents, base_tip_oid)?;
+    tip_oids
+        .iter()
+        .map(|tip| {
+            let branch = reachable_indexed_commits(&parents, tip)?;
+            Some((branch.difference(&base).count(), base.difference(&branch).count()))
+        })
+        .collect()
+}
+
+pub fn branch_divergences_best_effort<E>(
+    tip_oids: &[String],
+    mut resolve: impl FnMut(&str) -> std::result::Result<Option<(usize, usize)>, E>,
+) -> Vec<Option<(usize, usize)>> {
+    tip_oids.iter().map(|tip_oid| resolve(tip_oid).ok().flatten()).collect()
+}
+
+fn reachable_indexed_commits<'a>(
+    parents: &HashMap<&'a str, &'a [String]>,
+    tip: &'a str,
+) -> Option<HashSet<&'a str>> {
+    let mut visited = HashSet::new();
+    let mut pending = vec![tip];
+    while let Some(oid) = pending.pop() {
+        if !visited.insert(oid) {
+            continue;
+        }
+        let ancestors = parents.get(oid)?;
+        pending.extend(ancestors.iter().map(String::as_str));
+    }
+    Some(visited)
+}
+
+pub fn health_report(
+    report: &BranchHygieneReport,
+    stale_after_days: u32,
+    now_unix_seconds: u64,
+    divergences: &[Option<(usize, usize)>],
+) -> BranchHealthReport {
+    let mut known = divergences.iter();
+    let mut rows: Vec<_> = report
+        .entries
+        .iter()
+        .map(|entry| {
+            let divergence = entry.tip_oid.as_ref().and_then(|_| known.next().copied().flatten());
+            let age_days = entry
+                .last_activity_unix_seconds
+                .and_then(|seconds| u64::try_from(seconds).ok())
+                .map(|seconds| now_unix_seconds.saturating_sub(seconds) / SECONDS_PER_DAY);
+            let stale = age_days.is_some_and(|age| age >= u64::from(stale_after_days));
+            let merged = matches!(entry.verdict, BranchHygieneVerdict::Landed { .. });
+            let (ahead, behind) = match divergence {
+                Some((ahead, behind)) => (Some(ahead), Some(behind)),
+                None => (None, None),
+            };
+            let debt = age_days.and_then(|age| {
+                let (ahead, behind) = divergence?;
+                Some(age.saturating_add(ahead as u64).saturating_add(behind as u64))
+            });
+            let reason = if entry.tip_oid.is_none() || age_days.is_none() {
+                BranchHealthReason::Unknown
+            } else if merged {
+                BranchHealthReason::Merged
+            } else if stale {
+                BranchHealthReason::Stale
+            } else if divergence.is_some_and(|(ahead, behind)| ahead > 0 && behind > 0) {
+                BranchHealthReason::Diverged
+            } else {
+                BranchHealthReason::Current
+            };
+            BranchHealthRow {
+                branch_name: entry.branch_name.clone(),
+                tip_oid: entry.tip_oid.clone(),
+                age_days,
+                ahead,
+                behind,
+                stale,
+                merged,
+                debt,
+                reason,
+                protected: entry.is_head
+                    || !entry.worktrees.is_empty()
+                    || entry.worktree.is_some()
+                    || !entry.worktree_paths.is_empty()
+                    || format!("{LOCAL_BRANCH_REF_PREFIX}{}", entry.branch_name)
+                        == report.base_ref_name,
+            }
+        })
+        .collect();
+    rank_health_rows(&mut rows);
+    BranchHealthReport { stale_after_days, rows }
+}
+
+fn add_base_branch(
+    health: &mut BranchHealthReport,
+    branch_name: &str,
+    tip_oid: &str,
+    last_activity_unix_seconds: i64,
+    now_unix_seconds: u64,
+) {
+    let age_days = u64::try_from(last_activity_unix_seconds)
+        .ok()
+        .map(|seconds| now_unix_seconds.saturating_sub(seconds) / SECONDS_PER_DAY);
+    let stale = age_days.is_some_and(|age| age >= u64::from(health.stale_after_days));
+    health.rows.push(BranchHealthRow {
+        branch_name: branch_name.to_owned(),
+        tip_oid: Some(tip_oid.to_owned()),
+        age_days,
+        ahead: Some(0),
+        behind: Some(0),
+        stale,
+        merged: false,
+        debt: age_days,
+        reason: if age_days.is_none() {
+            BranchHealthReason::Unknown
+        } else if stale {
+            BranchHealthReason::Stale
+        } else {
+            BranchHealthReason::Current
+        },
+        protected: true,
+    });
+    rank_health_rows(&mut health.rows);
+}
+
+fn rank_health_rows(rows: &mut [BranchHealthRow]) {
+    rows.sort_by(|left, right| {
+        right.debt.cmp(&left.debt).then_with(|| left.branch_name.cmp(&right.branch_name))
+    });
 }
 
 pub fn remove(

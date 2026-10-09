@@ -7,6 +7,7 @@ use crate::ipc::dispatch::{run_repository_mutation, run_repository_read};
 use crate::ipc::route;
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::service::RemoteConnectionService;
+use std::sync::Arc;
 use tauri::State;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
@@ -16,6 +17,9 @@ use workspace_runtime::reads::{ReadOperation, ReadServices};
 pub async fn classify_branch_hygiene(
     repo_path: String,
     base_ref: String,
+    stale_after_days: u32,
+    graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
+    history_index: State<'_, Arc<workspace_runtime::history_index::HistoryIndexService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -23,8 +27,12 @@ pub async fn classify_branch_hygiene(
     run_repository_read(
         route(&window, &remote, &windows),
         repo_path,
-        ReadOperation::BranchHygiene { base_ref },
-        ReadServices::default(),
+        ReadOperation::BranchHygiene { base_ref, stale_after_days },
+        ReadServices {
+            graph_cache: Some(Arc::clone(graph_cache.inner())),
+            history_index: Some(Arc::clone(history_index.inner())),
+            ..ReadServices::default()
+        },
         None,
     )
     .await

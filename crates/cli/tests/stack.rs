@@ -294,12 +294,20 @@ fn update_persists_the_stack_payload() {
 }
 
 #[test]
-fn stack_display_name_has_cli_update_and_view_parity() {
+fn stack_update_preserves_a_concurrently_renamed_title_in_cli_views() {
     const DISPLAY_NAME: &str = "Phase 4 delivery";
+    const STALE_DISPLAY_NAME: &str = "Stale title";
 
     let stacked = stacked_fixture();
+    let (exit, renamed) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "rename", stacked.stack_id.as_str(), "--name", DISPLAY_NAME],
+    );
+    assert_eq!(exit, 0, "{renamed}");
+    assert_success(&renamed, "stack.rename", "rename");
     let mut payload: Value = serde_json::from_str(&stacked.payload).expect("stack payload");
-    payload["displayName"] = Value::String(DISPLAY_NAME.to_string());
+    payload["displayName"] = Value::String(STALE_DISPLAY_NAME.to_string());
     let payload = serde_json::to_string(&payload).expect("named stack payload");
     let (exit, reply) = json_data(
         stacked.data_dir.path(),

@@ -18,6 +18,7 @@ const STACK_ID: &str = "stack-dag";
 const SOURCE_REPOSITORY_ID: &str = "fork-1";
 const STACK_TIMESTAMP_INCREMENT: i64 = 1;
 const DISPLAY_NAME: &str = "Phase 4 delivery";
+const ADVANCED_TIP: &str = "03";
 
 #[test]
 fn stack_display_name_migration_is_in_the_embedded_version_inventory() {
@@ -30,7 +31,7 @@ fn stack_display_name_migration_is_in_the_embedded_version_inventory() {
 }
 
 #[test]
-fn stack_display_name_migration_preserves_existing_rows_and_persists_edits() {
+fn stack_display_name_migration_preserves_existing_rows_and_persists_renames() {
     use diesel_migrations::MigrationHarness;
 
     const DISPLAY_NAME_MIGRATION: &str = "00000000000103";
@@ -51,8 +52,15 @@ fn stack_display_name_migration_preserves_existing_rows_and_persists_edits() {
         .expect("legacy stack present");
     assert_eq!(existing.display_name, None);
 
-    record.display_name = Some(DISPLAY_NAME.to_string());
-    store::write_stack(&mut connection, &record).expect("named stack written");
+    store::rename_stack(
+        &mut connection,
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        None,
+        DISPLAY_NAME,
+        record.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
+    )
+    .expect("named stack written");
     let loaded = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("named stack loaded")
         .expect("named stack present");
@@ -115,6 +123,42 @@ fn stack_rename_preserves_concurrent_nodes_bindings_and_rejects_a_stale_title() 
     )
     .expect_err("stale title rejected");
     assert!(matches!(stale, Error::Stack { reason: StackRejection::StackSyncStale { .. } }));
+}
+
+#[test]
+fn stack_full_update_preserves_a_concurrently_renamed_title() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "02")],
+        vec![stack_edge("feature", "main", true)],
+    );
+    store::write_stack(&mut connection, &initial).expect("initial stack written");
+
+    store::rename_stack(
+        &mut connection,
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        None,
+        DISPLAY_NAME,
+        initial.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
+    )
+    .expect("concurrent title written");
+
+    let mut stale_update = initial.clone();
+    assert_eq!(stale_update.nodes.len(), 1);
+    stale_update.nodes[0].tip_oid = seeded_oid(ADVANCED_TIP);
+    stale_update.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
+    store::write_stack(&mut connection, &stale_update).expect("stale payload written");
+
+    let saved = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("updated stack loaded")
+        .expect("updated stack present");
+    assert_eq!(saved.display_name.as_deref(), Some(DISPLAY_NAME));
+    assert_eq!(saved.nodes.len(), 1);
+    assert_eq!(saved.nodes[0].tip_oid, seeded_oid(ADVANCED_TIP));
 }
 
 #[test]

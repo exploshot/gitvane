@@ -1265,6 +1265,56 @@ async fn update_stack_persists_changes_and_rejects_an_unknown_stack_id() {
 }
 
 #[tokio::test]
+async fn full_stack_update_preserves_a_concurrent_rename_in_the_ipc_response() {
+    const DISPLAY_NAME: &str = "Concurrent title";
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    stack_test_ops::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+    let renamed = ngg::stack_commands::update_stack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack.clone(),
+        Some(DISPLAY_NAME.to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(renamed.display_name.as_deref(), Some(DISPLAY_NAME));
+
+    move_branch_forward(path, BRANCH_B);
+    let mut stale_update = stack;
+    let adopted_tip = git(path, &["rev-parse", BRANCH_B]);
+    let node = stale_update.nodes.iter_mut().find(|node| node.branch_name == BRANCH_B).unwrap();
+    node.tip_oid = adopted_tip.clone();
+    let updated =
+        ngg::stack_commands::update_stack_impl(None, store.clone(), repo_path, stale_update, None)
+            .await
+            .unwrap();
+    assert_eq!(updated.display_name.as_deref(), Some(DISPLAY_NAME));
+    assert_eq!(updated.nodes.len(), 2);
+    assert_eq!(
+        updated.nodes.iter().find(|node| node.branch_name == BRANCH_B).unwrap().tip_oid,
+        adopted_tip
+    );
+
+    let persisted = store
+        .load_stack(updated.id.as_str().to_string(), updated.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(persisted.display_name.as_deref(), Some(DISPLAY_NAME));
+}
+
+#[tokio::test]
 async fn stack_branch_summary_refuses_a_stale_stack_payload() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();

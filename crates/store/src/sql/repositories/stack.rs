@@ -69,7 +69,6 @@ impl StackRepository {
         )
         .set((
             stack_dsl::trunk_branch.eq(&new_row.trunk_branch),
-            stack_dsl::display_name.eq(&new_row.display_name),
             stack_dsl::schema_version.eq(new_row.schema_version),
             stack_dsl::provenance.eq(new_row.provenance),
             stack_dsl::discovered_provider.eq(new_row.discovered_provider),

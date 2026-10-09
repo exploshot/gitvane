@@ -1354,7 +1354,12 @@ pub fn update_stack_impl(
         Some(import) => block_on(store.import_stack(record, import))?,
         None => block_on(store.write_stack(record))?,
     }
-    Ok(stack)
+    let stored = block_on(store.load_stack_with_import(stack_id.clone(), repository_identity))?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::STACK_TABLE,
+            detail: format!("{UPDATE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
+        })?;
+    stack_with_import_to_dto(services, stored)
 }
 
 pub fn rename_stack_impl(

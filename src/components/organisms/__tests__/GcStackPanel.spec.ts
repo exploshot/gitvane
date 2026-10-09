@@ -2850,6 +2850,7 @@ describe('stack QA regressions', () => {
     await wrapper.get('[data-stack-adopt="feature/a"]').trigger('click')
     await flushPromises()
     expect(mockCommands.updateStack).toHaveBeenCalledTimes(1)
+    expect(mockCommands.updateStack).toHaveBeenCalledWith(repoPath, expect.any(Object), null)
     expect(mockCommands.updateStack.mock.calls[0]?.[1].nodes[0].tipOid).toBe(NODE_B_SHA)
   })
 

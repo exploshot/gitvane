@@ -617,6 +617,9 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               {{ candidate.branchNames.join(', ') }}: {{ candidate.reason }}
             </li></ul>
           </div>
+          <p v-if="state.loadState === 'ready' && state.discoveryState === 'repositoryUnavailable'" role="status" data-stack-discovery-unavailable>
+            {{ STACK_COPY.discoveryRepositoryUnavailable }}
+          </p>
           <section v-if="state.loadState === 'ready' && state.discoveryCandidates.length > 0" data-stack-candidates>
             <h3>{{ STACK_COPY.discoveryCandidates }}</h3>
             <div v-for="candidate in state.discoveryCandidates" :key="candidate.stack.id" :data-stack-candidate="candidate.stack.id">

@@ -326,6 +326,7 @@ export const STACK_COPY = {
   loadFailed: 'Could not load stacks.',
   discoveryRejected: 'Some local stack candidates could not be discovered:',
   discoveryCandidates: 'Discovered local stack candidates',
+  discoveryRepositoryUnavailable: 'Saved stacks are available, but automatic discovery is unavailable until this repository is restored.',
   discoveryOverlap: (names: string) => `Overlaps saved stack: ${names}`,
   discoveryAdopt: 'Adopt stack',
   discoveryAdoptInto: 'Update saved stack',

@@ -8,12 +8,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use shared_errors::Error;
 use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchPullRequest, StackBranchSummary,
-    StackCheckoutRefresh, StackDiscoveryCandidate, StackDiscoveryRejection, StackEdge, StackId,
-    StackImportOutcome, StackImportPreview, StackListing, StackMembershipChoice,
-    StackMergeDetection, StackMergeProviderHint, StackNavigationView, StackOperation,
-    StackOperationId, StackOperationKind, StackOperationState, StackOperationStep, StackPreview,
-    StackProviderProjection, StackReconciliation, StackRestorePoint, StackRestorePointRefusal,
-    StackRestorePointStatus, StackStepAction, StackStepState,
+    StackCheckoutRefresh, StackDiscoveryCandidate, StackDiscoveryRejection, StackDiscoveryState,
+    StackEdge, StackId, StackImportOutcome, StackImportPreview, StackListing,
+    StackMembershipChoice, StackMergeDetection, StackMergeProviderHint, StackNavigationView,
+    StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
+    StackPreview, StackProviderProjection, StackReconciliation, StackRestorePoint,
+    StackRestorePointRefusal, StackRestorePointStatus, StackStepAction, StackStepState,
 };
 
 pub async fn mark_dropped_entity_change_reviewed_impl(
@@ -1725,11 +1725,22 @@ pub async fn list_stacks_for_repository_impl(
         let repository = git_engine::StackRepository::open(
             &discovery_identity,
             git_engine::STACK_ANCESTRY_MAX_COMMITS,
-        )?;
-        repository.discover_local_stacks_auto(&discovery_identity)
+        );
+        match repository {
+            Ok(repository) => Ok((
+                repository.discover_local_stacks_auto(&discovery_identity)?,
+                StackDiscoveryState::Available,
+            )),
+            Err(_error) if std::fs::metadata(&discovery_identity).is_err() => Ok((
+                git_engine::StackDiscovery { stacks: Vec::new(), rejected: Vec::new() },
+                StackDiscoveryState::RepositoryUnavailable,
+            )),
+            Err(error) => Err(error),
+        }
     })
     .await
     .map_err(|error| Error::Ipc { detail: format!("{STACK_DISCOVERY_TASK_FAILED}: {error}") })??;
+    let (discovery, discovery_state) = discovery;
     let rejected = discovery
         .rejected
         .into_iter()
@@ -1743,7 +1754,7 @@ pub async fn list_stacks_for_repository_impl(
         .into_iter()
         .filter_map(|validated| discovery_candidate(validated.stack().clone(), &stacks))
         .collect();
-    Ok(StackListing { stacks, candidates, rejected })
+    Ok(StackListing { stacks, candidates, rejected, discovery_state })
 }
 
 fn discovery_candidate(stack: Stack, saved: &[Stack]) -> Option<StackDiscoveryCandidate> {

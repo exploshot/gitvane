@@ -50,6 +50,42 @@ beforeEach(() => {
 })
 
 describe('GcPreviewComparisonPanel', () => {
+  it('keeps the comparison mounted until both preview guests confirm stopping', async () => {
+    store.records[baseId] = { session: { phase: 'running', guestRunning: true } }
+    store.records[headId] = { session: { phase: 'ready', guestRunning: true } }
+    store.stop.mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValueOnce(true)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+
+    await wrapper.get(`button[aria-label="${PREVIEW_COPY.close}"]`).trigger('click')
+    await flushPromises()
+
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(wrapper.get('[data-ui="preview.stop-required"]').text()).toBe(PREVIEW_COPY.stopRequired)
+    const retainedPanels = wrapper.findAllComponents(GcPreviewPanel)
+    expect(retainedPanels.length).toBeGreaterThan(0)
+    expect(retainedPanels).toHaveLength(2)
+
+    await wrapper.get('[data-ui="preview.retry-stop"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('keeps the old revision pair when a guest refuses to stop', async () => {
+    store.records[baseId] = { session: { phase: 'running', guestRunning: true } }
+    store.stop.mockResolvedValueOnce(false)
+    const wrapper = mount(GcPreviewComparisonPanel, { props })
+    await wrapper.setProps({ headRevision: NEXT_HEAD })
+
+    await wrapper.get('[data-ui="preview.refresh-pair"]').trigger('click')
+    await flushPromises()
+
+    const retainedPanels = wrapper.findAllComponents(GcPreviewPanel)
+    expect(retainedPanels.length).toBeGreaterThan(0)
+    expect(retainedPanels.map(panel => panel.props('revision'))).toEqual([BASE, HEAD])
+    expect(wrapper.find('[data-ui="preview.stop-required"]').exists()).toBe(true)
+  })
+
   it('uses one shared session when Before and After have the same OID', async () => {
     const wrapper = mount(GcPreviewComparisonPanel, { props: { ...props, baseRevision: HEAD } })
     const sides = wrapper.findAllComponents(GcPreviewPanel)

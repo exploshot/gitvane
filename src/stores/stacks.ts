@@ -100,6 +100,7 @@ interface StackRepoState {
   adoptionBusy: boolean
   adoptionError: IpcError | null
   discoveryRejected: StackListingPayload['rejected']
+  discoveryState: NonNullable<StackListingPayload['discoveryState']>
   loadError: IpcError | null
   reconciliationByStack: Record<string, StackReconciliation[]>
   reconciliationErrors: Record<string, IpcError>
@@ -180,7 +181,7 @@ interface StackRepoState {
 function initialRepoState(): StackRepoState {
   return {
     overlapReport: null, overlapError: null,
-    loadState: 'idle', stacks: [], discoveryCandidates: [], discoveryRejected: [],
+    loadState: 'idle', stacks: [], discoveryCandidates: [], discoveryRejected: [], discoveryState: 'available',
     adoptionBusy: false, adoptionError: null, loadError: null, selectedStackId: null,
     reconciliationByStack: {}, reconciliationErrors: {}, reconciliationPending: {},
     branchSummaryState: 'idle', branchSummaries: [], branchSummaryError: null,
@@ -689,6 +690,7 @@ export const useStacksStore = defineStore('stacks', {
         state.stacks = listing.stacks
         state.discoveryCandidates = listing.candidates
         state.discoveryRejected = listing.rejected
+        state.discoveryState = listing.discoveryState ?? 'available'
         state.loadState = 'ready'
         if (!listing.stacks.some((stack) => stack.id === state.selectedStackId)) this.selectStack(repoPath, listing.stacks[0]?.id ?? null)
       } catch (reason: unknown) {

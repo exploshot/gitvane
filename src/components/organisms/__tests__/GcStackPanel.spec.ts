@@ -309,6 +309,20 @@ it('shows rejected local candidates alongside a valid saved stack', async () => 
   expect(wrapper.text()).toContain(stack.id)
 })
 
+it('shows typed repository discovery unavailability while keeping saved stacks visible', async () => {
+  const stack = diamondStackFixture()
+  mockCommands.listStacksForRepository.mockResolvedValue(ok({
+    stacks: [stack], candidates: [], rejected: [], discoveryState: 'repositoryUnavailable',
+  }))
+
+  const { wrapper } = panel(liveTips([stack]))
+  await flushPromises()
+
+  expect(wrapper.find('[data-stack-discovery-unavailable]').exists()).toBe(true)
+  expect(wrapper.get('[data-stack-discovery-unavailable]').text()).toContain('automatic discovery is unavailable')
+  expect(wrapper.text()).toContain(stack.id)
+})
+
 it('shows a candidate and adopts it through the stack store', async () => {
   const stack = diamondStackFixture()
   mockCommands.listStacksForRepository.mockResolvedValueOnce(ok({

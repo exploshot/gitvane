@@ -460,6 +460,22 @@ describe('useStacksStore', () => {
     expect(store.selectedStack(repoPath)).toBeNull()
   })
 
+  it('preserves saved stacks and reports typed discovery unavailability', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok({
+      stacks: [stack], candidates: [], rejected: [], discoveryState: 'repositoryUnavailable',
+    }))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+
+    expect(store.stateFor(repoPath).loadState).toBe('ready')
+    expect(store.stateFor(repoPath).stacks.length).toBeGreaterThan(0)
+    expect(store.stateFor(repoPath).stacks).toEqual([stack])
+    expect(store.stateFor(repoPath).selectedStackId).toBe(stack.id)
+    expect(store.stateFor(repoPath).discoveryState).toBe('repositoryUnavailable')
+  })
+
   it('rejects a malformed stack list instead of storing it', async () => {
     mockCommands.listStacksForRepository.mockResolvedValue(listing([{ id: 'broken' }]))
     const store = useStacksStore()

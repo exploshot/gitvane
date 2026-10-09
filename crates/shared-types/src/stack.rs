@@ -202,6 +202,14 @@ pub struct StackListing {
     pub stacks: Vec<Stack>,
     pub candidates: Vec<StackDiscoveryCandidate>,
     pub rejected: Vec<StackDiscoveryRejection>,
+    pub discovery_state: StackDiscoveryState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackDiscoveryState {
+    Available,
+    RepositoryUnavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

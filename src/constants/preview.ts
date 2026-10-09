@@ -77,6 +77,8 @@ export const PREVIEW_COPY = {
   baseAbsent: 'The base revision is unavailable for this pull request.',
   stalePair: 'The pull request revisions changed. These previews remain labeled with their original commits.',
   refreshPair: 'Use current revisions',
+  stopRequired: 'The preview guests must stop before this comparison can close or change revisions.',
+  retryStop: 'Retry stopping previews',
   onDemand: 'This device has room for one preview VM at a time. Stop one side before starting the other.',
   configurationSource: (revision: string) => `Before configuration copied from After ${revision}.`,
   copyConfiguration: 'Use After configuration for Before',

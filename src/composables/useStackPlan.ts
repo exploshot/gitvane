@@ -112,6 +112,7 @@ export interface StackListingPayload {
   stacks: Stack[]
   candidates: { stack: Stack; overlappingStackIds: string[] }[]
   rejected: { branchNames: string[]; reason: string }[]
+  discoveryState?: 'available' | 'repositoryUnavailable'
 }
 
 export function isStackListingPayload(value: unknown): value is StackListingPayload {
@@ -119,6 +120,8 @@ export function isStackListingPayload(value: unknown): value is StackListingPayl
     value.candidates.every((candidate) => record(candidate) && isStack(candidate.stack) &&
       Array.isArray(candidate.overlappingStackIds) && candidate.overlappingStackIds.every((id) => typeof id === 'string')) &&
     Array.isArray(value.rejected) &&
+    (value.discoveryState === undefined || value.discoveryState === 'available' ||
+      value.discoveryState === 'repositoryUnavailable') &&
     value.rejected.every((candidate) => record(candidate) && Array.isArray(candidate.branchNames) &&
       candidate.branchNames.every((name) => typeof name === 'string') && typeof candidate.reason === 'string')
 }

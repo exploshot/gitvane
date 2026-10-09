@@ -29,7 +29,7 @@ const CODEOWNERS_PATTERN_LIMIT: &str = "CODEOWNERS pattern has too many globstar
 const OWNER_GAP_COUNT_OVERFLOW: &str = "ownership gap directory count overflowed";
 const OWNER_GAP_CACHE_KEY_INVALID: &str = "ownership gap cache key cannot be encoded";
 const INVALID_HOTSPOT_PATH: &str = "hotspot file path is invalid";
-const GITHUB_HANDLE_SEGMENTS: usize = 2;
+const GITHUB_USERNAME_MAX_LENGTH: usize = 39;
 const GITLAB_OWNER_ROLES: [&str; 6] =
     ["developer", "developers", "maintainer", "maintainers", "owner", "owners"];
 
@@ -98,25 +98,48 @@ fn owner_token(syntax: CodeownersSyntax, value: &str) -> bool {
         Some((local, domain)) => {
             !local.is_empty()
                 && domain.split('.').count() > 1
-                && domain.split('.').all(handle_segment)
+                && domain.split('.').all(domain_label)
         }
         None => false,
     }
 }
 
 fn owner_handle(syntax: CodeownersSyntax, handle: &str) -> bool {
-    let shape = match syntax {
-        CodeownersSyntax::GitHub => handle.split('/').count() <= GITHUB_HANDLE_SEGMENTS,
-        CodeownersSyntax::GitLab => true,
-    };
-    shape && handle.split('/').all(handle_segment)
+    match syntax {
+        CodeownersSyntax::GitHub => match handle.split_once('/') {
+            Some((organization, team)) => github_username(organization) && github_team_slug(team),
+            None => github_username(handle),
+        },
+        CodeownersSyntax::GitLab => handle.split('/').all(gitlab_segment),
+    }
 }
 
-fn handle_segment(segment: &str) -> bool {
+fn github_username(segment: &str) -> bool {
+    segment.len() <= GITHUB_USERNAME_MAX_LENGTH
+        && segment.split('-').all(|part| !part.is_empty())
+        && segment.chars().all(|character| character.is_ascii_alphanumeric() || character == '-')
+}
+
+fn github_team_slug(segment: &str) -> bool {
     segment.chars().next().is_some_and(|first| first.is_ascii_alphanumeric())
+        && segment
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+}
+
+fn gitlab_segment(segment: &str) -> bool {
+    segment.chars().next().is_some_and(|first| first.is_ascii_alphanumeric())
+        && segment.chars().last().is_some_and(|last| last.is_ascii_alphanumeric())
         && segment.chars().all(|character| {
             character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
         })
+}
+
+fn domain_label(label: &str) -> bool {
+    !label.is_empty()
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label.chars().all(|character| character.is_ascii_alphanumeric() || character == '-')
 }
 
 fn pattern_variants(normalized: &str) -> Result<Vec<Pattern>> {

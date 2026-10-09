@@ -354,21 +354,37 @@ fn github_skips_a_line_with_an_invalid_owner() {
 
 #[test]
 fn malformed_owner_handles_do_not_cover() {
-    let malformed = ["@/", "@org/", "@/team", "@-user", "@a/b/c", "@user!", "a@", "a@b", "a@.b"];
+    let malformed = [
+        "@/",
+        "@org/",
+        "@/team",
+        "@-user",
+        "@user-",
+        "@user.",
+        "@user_name",
+        "@user--name",
+        "@org/-team",
+        "@first.last",
+        "@a/b/c",
+        "@user!",
+        "a@",
+        "a@b",
+        "a@.b",
+    ];
     assert!(!malformed.is_empty());
     for owner in malformed {
         let rules = Codeowners::parse(&format!("/config/ {owner}\n"), CodeownersSyntax::GitHub)
             .expect("GitHub rules parse");
         assert!(!rules.covers("config/settings.yml"), "{owner} covered");
     }
-    let valid = ["@user", "@org/team-name", "first.last@example.com"];
+    let valid = ["@user", "@user-1", "@org/team-name", "@org/team_name", "first.last@example.com"];
     assert!(!valid.is_empty());
     for owner in valid {
         let rules = Codeowners::parse(&format!("/config/ {owner}\n"), CodeownersSyntax::GitHub)
             .expect("GitHub rules parse");
         assert!(rules.covers("config/settings.yml"), "{owner} not covered");
     }
-    let nested = Codeowners::parse("/config/ @group/sub/team\n", CodeownersSyntax::GitLab)
+    let nested = Codeowners::parse("/config/ @group/sub/first.last\n", CodeownersSyntax::GitLab)
         .expect("GitLab rules parse");
     assert!(nested.covers("config/settings.yml"));
 }

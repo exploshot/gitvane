@@ -398,11 +398,11 @@ fn scan_resources(
         if kind.is_socket() {
             snapshot.sockets.push(identifier);
         } else if kind.is_dir() {
-            if directory.file_name().is_some_and(|name| name == SCRATCH_DIRECTORY) {
+            if relative.starts_with(SCRATCH_DIRECTORY) {
                 snapshot.scratch_dirs.push(identifier);
             }
             scan_resources(&path, root, index, snapshot)?;
-        } else if kind.is_file() && path.starts_with(root.join(SCRATCH_DIRECTORY)) {
+        } else if kind.is_file() && relative.starts_with(SCRATCH_DIRECTORY) {
             snapshot.scratch_files.push(identifier);
         }
     }

@@ -145,6 +145,23 @@ fn native_probe_finds_fixture_socket_and_scratch_entries() {
     assert!(snapshot.host_peak_rss_bytes > 0);
 }
 
+#[test]
+fn native_probe_tracks_nested_empty_scratch_directory_added_after_snapshot() {
+    let root = tempfile::tempdir().expect("temporary fixture");
+    let session = root.path().join("scratch").join("session");
+    std::fs::create_dir_all(&session).expect("session scratch");
+    let probe = NativeResourceProbe {
+        roots: Arc::new(std::sync::Mutex::new(vec![root.path().to_path_buf()])),
+    };
+    let before = probe.snapshot().expect("before snapshot");
+    assert_eq!(before.scratch_dirs.len(), 1);
+    assert!(before.scratch_dirs.contains(&"0/scratch/session".to_owned()));
+    std::fs::create_dir(session.join("leak")).expect("empty nested scratch directory");
+    let after = probe.snapshot().expect("after snapshot");
+    assert_eq!(after.scratch_dirs.len(), before.scratch_dirs.len() + 1);
+    assert!(after.scratch_dirs.contains(&"0/scratch/session/leak".to_owned()));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn native_probe_ignores_unrelated_vm_started_during_session() {

@@ -319,6 +319,40 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertTrue(args.log.read_text().startswith(gate.RED + '\n'))
             self.assertIn('test_fixture', args.log.read_text())
 
+    def test_failed_summary_preserves_live_named_test_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             stamp=root / 'gate.sha',
+                             command=['dagger', '-m', 'ci', 'verify', '--source=.'])
+            failure = 'ERROR: test_fixture (fixture.GateTests.test_fixture)\n'
+
+            def git(*arguments):
+                return '' if arguments[0] == 'status' else 'captured-revision'
+
+            def failed(gate_args):
+                self.assertTrue(gate_args.live_log)
+                gate_args.raw.write_text(failure)
+                with gate_args.log.open('a') as output:
+                    output.write(failure)
+                return 1
+
+            with mock.patch.object(gate, 'git', side_effect=git):
+                with mock.patch.object(gate, 'export_revision'):
+                    with mock.patch.object(gate, 'run', side_effect=failed):
+                        with mock.patch.object(gate.subprocess, 'run',
+                                               side_effect=subprocess.CalledProcessError(1, 'summary')) as summary:
+                            self.assertEqual(gate.verify(args), 1)
+            summary.assert_called_once_with(
+                [sys.executable, str(gate.GATE_SUMMARY), 'summary', str(args.raw)],
+                capture_output=True, check=True)
+            log = args.log.read_text()
+            self.assertTrue(log.startswith(gate.RED + '\n'))
+            self.assertIn(failure, log)
+            self.assertIn('Cannot summarize gate failure', log)
+            self.assertEqual(args.raw.read_text(), failure)
+            self.assertFalse(args.stamp.exists())
+
     def test_git_queries_use_export_repository(self):
         result = mock.Mock(stdout='captured-revision\n')
         with mock.patch.object(gate.subprocess, 'run', return_value=result) as runner:

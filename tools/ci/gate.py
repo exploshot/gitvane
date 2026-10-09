@@ -408,7 +408,12 @@ def summarize_failure(log, raw, retain_raw=False):
         if not retain_raw:
             raw.unlink()
     except (OSError, subprocess.CalledProcessError) as error:
-        verdict(log, RED, f'Cannot summarize gate failure ({error})')
+        message = f'Cannot summarize gate failure ({error})'
+        if log.exists():
+            with log.open('a') as output:
+                output.write(message + '\n')
+        else:
+            verdict(log, RED, message)
 
 
 def command_with_source(command, source):

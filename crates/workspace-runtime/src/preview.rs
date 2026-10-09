@@ -83,6 +83,19 @@ fn state_error() -> Error {
     Error::Ipc { detail: PREVIEW_STATE_POISONED.to_owned() }
 }
 
+pub fn preview_start_error_requires_confirmation(
+    before: &PreviewSessionOutcome,
+    after: &PreviewSessionOutcome,
+) -> bool {
+    match (before, after) {
+        (PreviewSessionOutcome::Absent, PreviewSessionOutcome::Absent) => false,
+        (PreviewSessionOutcome::Session(before), PreviewSessionOutcome::Session(after)) => {
+            after.generation != before.generation
+        }
+        _ => true,
+    }
+}
+
 pub fn prepare_preview_workspace(
     authorization: &PreviewStartAuthorization,
     repository_path: &str,
@@ -746,6 +759,24 @@ impl PreviewService {
     }
 
     pub async fn start(&self, request: StartPreviewRequest) -> Result<PreviewStartOutcome> {
+        let identity = request.identity.clone();
+        let before = self.session(identity.clone());
+        let result = self.start_inner(request).await;
+        if result.is_ok() {
+            return result;
+        }
+        let after = self.session(identity);
+        match (before, after) {
+            (Ok(before), Ok(after))
+                if !preview_start_error_requires_confirmation(&before, &after) =>
+            {
+                result
+            }
+            _ => Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session)),
+        }
+    }
+
+    async fn start_inner(&self, request: StartPreviewRequest) -> Result<PreviewStartOutcome> {
         request.validate().map_err(|_| invalid())?;
         let unavailable = match &self.recovery {
             Ok(unavailable) => unavailable,

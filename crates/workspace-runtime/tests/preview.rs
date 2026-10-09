@@ -17,6 +17,7 @@ use workspace_runtime::preview::{
     PREVIEW_IDLE_TIMEOUT, PREVIEW_LOG_CAPACITY_BYTES, PreviewClock, PreviewGuest,
     PreviewGuestLauncher, PreviewGuestLimits, PreviewGuestStop, PreviewLaunchRequest,
     PreviewService, prepare_preview_workspace, prepare_preview_workspace_recorded,
+    preview_start_error_requires_confirmation,
 };
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -1311,6 +1312,37 @@ fn preparation_without_session_record_changes_absent_to_unavailable() {
     fixture.service.register_preparing_for_test(&session).expect("register preparation");
     let outcome = fixture.service.session(fixture.identity).expect("session lookup");
     assert_eq!(outcome, PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session));
+}
+
+#[test]
+fn start_error_requires_confirmation_for_new_or_unknown_generation() {
+    let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
+    let prior = begin_authorized_session(&fixture.store, fixture.identity);
+    let newer = PreviewSession { generation: prior.generation + 1, ..prior.clone() };
+    assert!(!preview_start_error_requires_confirmation(
+        &PreviewSessionOutcome::Absent,
+        &PreviewSessionOutcome::Absent,
+    ));
+    assert!(!preview_start_error_requires_confirmation(
+        &PreviewSessionOutcome::Session(prior.clone()),
+        &PreviewSessionOutcome::Session(prior.clone()),
+    ));
+    assert!(preview_start_error_requires_confirmation(
+        &PreviewSessionOutcome::Session(prior.clone()),
+        &PreviewSessionOutcome::Session(newer.clone()),
+    ));
+    assert!(preview_start_error_requires_confirmation(
+        &PreviewSessionOutcome::Absent,
+        &PreviewSessionOutcome::Session(newer.clone()),
+    ));
+    assert!(preview_start_error_requires_confirmation(
+        &PreviewSessionOutcome::Session(newer),
+        &PreviewSessionOutcome::Session(prior.clone()),
+    ));
+    assert!(preview_start_error_requires_confirmation(
+        &PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage),
+        &PreviewSessionOutcome::Session(prior),
+    ));
 }
 
 async fn running_fixture(

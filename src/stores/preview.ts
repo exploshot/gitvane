@@ -1,9 +1,17 @@
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
 import { getPreviewConfiguration, getPreviewSession, resolvePreviewIdentity, startPreview, stopPreview } from '@/api/preview'
+import { IpcApiError } from '@/api/ipcResult'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import type { PreviewIdentity, PreviewSession, PreviewSettings, PreviewUnavailable } from '@/types/generated/bindings'
+import type { IpcError, PreviewIdentity, PreviewSession, PreviewSettings, PreviewUnavailable } from '@/types/generated/bindings'
+
+const DEFINITIVE_START_REFUSALS = new Set<PreviewUnavailable>([
+  'repository', 'pullRequest', 'configuration', 'authorization',
+])
+const MISSING_REPOSITORY_CODES = new Set<IpcError['code']>([
+  'repository_not_found', 'repository_path_unavailable', 'repository_not_in_session',
+])
 
 export interface PreviewState {
   key: string
@@ -15,6 +23,7 @@ export interface PreviewState {
   unavailable: PreviewUnavailable | null
   unavailableFromSessionLookup: boolean
   error: string | null
+  startError: IpcError | null
   loading: boolean
   sessionLookups: number
   sessionLookupGeneration: number
@@ -60,7 +69,7 @@ export const usePreviewStore = defineStore('preview', () => {
     const state = reactive<PreviewState>({
       key, revision, identity: null, settings: null, session: null,
       staleRevision: force ? null : prior?.session?.identity.revision ?? prior?.staleRevision ?? null,
-      unavailable: null, unavailableFromSessionLookup: false, error: null, loading: false,
+      unavailable: null, unavailableFromSessionLookup: false, error: null, startError: null, loading: false,
       sessionLookups: 0, sessionLookupGeneration: 0, startBaselineGeneration: null,
       startPendingConfirmation: false, stopPendingConfirmation: false,
       starting: false, stopping: false, cancelRequested: false, queuedOpen: null,
@@ -108,7 +117,7 @@ export const usePreviewStore = defineStore('preview', () => {
       const outcome = await getPreviewSession(identity)
       if (!current(tabId, state) || state.identity !== identity || state.session !== observed
         || state.sessionLookupGeneration !== lookupGeneration) return
-      if (state.starting && outcome.kind !== 'unavailable') return
+      if (state.starting) return
       if (state.unavailable !== null && !state.unavailableFromSessionLookup
         && !state.startPendingConfirmation) return
       if (outcome.kind === 'session' && (!identityMatches(outcome.value.identity, identity)
@@ -118,6 +127,10 @@ export const usePreviewStore = defineStore('preview', () => {
         && outcome.value.generation <= state.startBaselineGeneration) return
       if (outcome.kind === 'session') {
         state.session = outcome.value
+        if (state.startError !== null && (observed === null || outcome.value.generation > observed.generation)) {
+          state.error = null
+          state.startError = null
+        }
         state.startPendingConfirmation = false
         state.startBaselineGeneration = null
         if (outcome.value.phase === 'stopped' && outcome.value.guestRunning === false) {
@@ -142,7 +155,8 @@ export const usePreviewStore = defineStore('preview', () => {
         }
       }
     } catch {
-      if (current(tabId, state) && state.session === observed && state.sessionLookupGeneration === lookupGeneration
+      if (current(tabId, state) && !state.starting && state.session === observed
+        && state.sessionLookupGeneration === lookupGeneration
         && (state.unavailable === null || state.unavailableFromSessionLookup)) {
         state.unavailable = 'session'
         state.unavailableFromSessionLookup = true
@@ -160,6 +174,7 @@ export const usePreviewStore = defineStore('preview', () => {
       || (state.session !== null && state.session.guestRunning !== false)) return
     state.starting = true
     state.error = null
+    state.startError = null
     state.unavailable = null
     state.unavailableFromSessionLookup = false
     state.cancelRequested = false
@@ -178,7 +193,7 @@ export const usePreviewStore = defineStore('preview', () => {
         return
       }
       if (result.kind === 'unavailable') {
-        state.startPendingConfirmation = result.value !== 'repository'
+        state.startPendingConfirmation = !DEFINITIVE_START_REFUSALS.has(result.value)
         if (!state.startPendingConfirmation) state.startBaselineGeneration = null
         state.unavailable = result.value
         state.unavailableFromSessionLookup = false
@@ -203,12 +218,26 @@ export const usePreviewStore = defineStore('preview', () => {
         await stop(tabId)
       }
       tasks.settle(taskId)
-    } catch {
+    } catch (reason: unknown) {
       if (current(tabId, state)) {
-        state.startPendingConfirmation = true
-        state.unavailable = 'session'
-        state.unavailableFromSessionLookup = true
-        tasks.fail(taskId, PREVIEW_COPY.error, null)
+        if (reason instanceof IpcApiError) {
+          state.startPendingConfirmation = false
+          state.startBaselineGeneration = null
+          state.startError = reason.ipcError
+          state.unavailable = null
+          state.unavailableFromSessionLookup = false
+          if (MISSING_REPOSITORY_CODES.has(reason.ipcError.code)) {
+            state.unavailable = 'repository'
+          } else {
+            state.error = reason.ipcError.message
+          }
+          tasks.fail(taskId, reason.ipcError.message, null)
+        } else {
+          state.startPendingConfirmation = true
+          state.unavailable = 'session'
+          state.unavailableFromSessionLookup = true
+          tasks.fail(taskId, PREVIEW_COPY.error, null)
+        }
       } else tasks.abandon(taskId)
     } finally {
       if (current(tabId, state)) {

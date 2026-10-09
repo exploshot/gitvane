@@ -2,7 +2,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { usePreviewStore } from '@/stores/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import type { PreviewIdentity, PreviewSession, PreviewSettings } from '@/types/generated/bindings'
+import { IpcApiError } from '@/api/ipcResult'
+import type { IpcError, PreviewIdentity, PreviewSession, PreviewSettings, PreviewUnavailable } from '@/types/generated/bindings'
 
 const api = vi.hoisted(() => ({
   resolvePreviewIdentity: vi.fn(),
@@ -106,6 +107,136 @@ describe('preview store', () => {
     expect(store.records[TAB]?.identity).toEqual(nextIdentity)
   })
 
+  it.each(['pullRequest', 'configuration', 'authorization'] satisfies PreviewUnavailable[])(
+    'closes a stopped predecessor after a definitive %s start refusal', async refusal => {
+      const store = usePreviewStore()
+      await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+      store.records[TAB]!.session = { ...session(1), phase: 'stopped', guestRunning: false }
+      api.startPreview.mockResolvedValueOnce({ kind: 'unavailable', value: refusal })
+      await store.start(TAB, REPOSITORY)
+      expect(store.records[TAB]?.unavailable).toBe(refusal)
+      expect(store.records[TAB]?.startPendingConfirmation).toBe(false)
+      expect(store.records[TAB]?.startBaselineGeneration).toBeNull()
+      expect(await store.stop(TAB)).toBe(true)
+      expect(api.getPreviewSession).toHaveBeenCalledTimes(1)
+      expect(api.stopPreview).not.toHaveBeenCalled()
+      const nextIdentity = { ...identity, revision: NEXT_REVISION }
+      api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'identity', value: nextIdentity })
+      api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: { ...settings, identity: nextIdentity } })
+      await store.open(TAB, REPOSITORY, PULL_REQUEST, NEXT_REVISION)
+      expect(store.records[TAB]?.identity).toEqual(nextIdentity)
+    },
+  )
+
+  const typedStartRefusals: Array<{ code: IpcError['code']; repositoryUnavailable: boolean }> = [
+    { code: 'validation', repositoryUnavailable: false },
+    { code: 'credential', repositoryUnavailable: false },
+    { code: 'refused', repositoryUnavailable: false },
+    { code: 'store', repositoryUnavailable: false },
+    { code: 'ipc', repositoryUnavailable: false },
+    { code: 'repository_not_found', repositoryUnavailable: true },
+    { code: 'repository_path_unavailable', repositoryUnavailable: true },
+    { code: 'repository_not_in_session', repositoryUnavailable: true },
+  ]
+
+  it.each(typedStartRefusals)(
+    'closes a stopped predecessor after a typed $code start error', async ({ code, repositoryUnavailable }) => {
+      const store = usePreviewStore()
+      await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+      store.records[TAB]!.session = { ...session(1), phase: 'stopped', guestRunning: false }
+      const error: IpcError = { code, message: `start refused: ${code}` }
+      api.startPreview.mockRejectedValueOnce(new IpcApiError(error))
+      await store.start(TAB, REPOSITORY)
+      expect(store.records[TAB]?.startError).toEqual(error)
+      expect(store.records[TAB]?.startPendingConfirmation).toBe(false)
+      expect(store.records[TAB]?.startBaselineGeneration).toBeNull()
+      expect(store.records[TAB]?.unavailable).toBe(repositoryUnavailable ? 'repository' : null)
+      expect(store.records[TAB]?.error).toBe(repositoryUnavailable ? null : error.message)
+      expect(await store.stop(TAB)).toBe(true)
+      expect(api.getPreviewSession).toHaveBeenCalledTimes(1)
+      expect(api.stopPreview).not.toHaveBeenCalled()
+      const nextIdentity = { ...identity, revision: NEXT_REVISION }
+      api.resolvePreviewIdentity.mockResolvedValueOnce({ kind: 'identity', value: nextIdentity })
+      api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: { ...settings, identity: nextIdentity } })
+      await store.open(TAB, REPOSITORY, PULL_REQUEST, NEXT_REVISION)
+      expect(store.records[TAB]?.identity).toEqual(nextIdentity)
+    },
+  )
+
+  it('drops a session refusal observed while a typed start refusal is pending', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const started = deferred<{ kind: 'session'; value: PreviewSession }>()
+    api.startPreview.mockReturnValueOnce(started.promise)
+    const pendingStart = store.start(TAB, REPOSITORY)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'unavailable', value: 'storage' })
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.unavailable).toBeNull()
+    const error: IpcError = { code: 'validation', message: 'invalid preview request' }
+    started.reject(new IpcApiError(error))
+    await pendingStart
+    expect(store.records[TAB]?.startError).toEqual(error)
+    expect(store.records[TAB]?.unavailable).toBeNull()
+    expect(store.records[TAB]?.error).toBe(error.message)
+  })
+
+  it('drops an older absent lookup after a typed start refusal completes', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const stopped = { ...session(1), phase: 'stopped' as const, guestRunning: false }
+    store.records[TAB]!.session = stopped
+    const older = deferred<{ kind: 'absent' }>()
+    api.getPreviewSession.mockReturnValueOnce(older.promise)
+    const pendingLookup = store.refresh(TAB)
+    const error: IpcError = { code: 'validation', message: 'invalid preview request' }
+    api.startPreview.mockRejectedValueOnce(new IpcApiError(error))
+    await store.start(TAB, REPOSITORY)
+    older.resolve({ kind: 'absent' })
+    await pendingLookup
+    expect(store.records[TAB]?.startError).toEqual(error)
+    expect(store.records[TAB]?.session).toEqual(stopped)
+    expect(await store.stop(TAB)).toBe(true)
+    expect(api.stopPreview).not.toHaveBeenCalled()
+  })
+
+  it('retains a typed refusal for its stopped predecessor and clears it for a later generation', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const stopped = { ...session(1), phase: 'stopped' as const, guestRunning: false }
+    store.records[TAB]!.session = stopped
+    const error: IpcError = { code: 'credential', message: 'preview authorization refused' }
+    api.startPreview.mockRejectedValueOnce(new IpcApiError(error))
+    await store.start(TAB, REPOSITORY)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: stopped })
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.startError).toEqual(error)
+    expect(store.records[TAB]?.error).toBe(error.message)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(2) })
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.startError).toBeNull()
+    expect(store.records[TAB]?.error).toBeNull()
+    expect(store.records[TAB]?.session?.generation).toBe(2)
+  })
+
+  it.each(['revision', 'session', 'workspace', 'guest', 'storage'] satisfies PreviewUnavailable[])(
+    'requires a newer lookup after an ambiguous %s start outcome', async refusal => {
+      const store = usePreviewStore()
+      await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+      store.records[TAB]!.session = { ...session(1), phase: 'stopped', guestRunning: false }
+      api.startPreview.mockResolvedValueOnce({ kind: 'unavailable', value: refusal })
+      await store.start(TAB, REPOSITORY)
+      expect(store.records[TAB]?.unavailable).toBe(refusal)
+      expect(store.records[TAB]?.startPendingConfirmation).toBe(true)
+      api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(2) })
+      api.stopPreview.mockResolvedValueOnce({ kind: 'session', value: {
+        ...session(2), phase: 'stopped', guestRunning: false,
+      } })
+      expect(await store.stop(TAB)).toBe(true)
+      expect(api.getPreviewSession).toHaveBeenCalledTimes(2)
+      expect(api.stopPreview).toHaveBeenCalledWith(identity, 2)
+    },
+  )
+
   it('keeps a workspace start refusal retryable until a newer guest stops', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
@@ -168,7 +299,7 @@ describe('preview store', () => {
     expect(api.stopPreview).toHaveBeenCalledWith(identity, 1)
   })
 
-  it('clears a session lookup refusal when start returns a running session', async () => {
+  it('drops a session lookup refusal while start is pending and accepts the running result', async () => {
     const started = deferred<{ kind: 'session'; value: PreviewSession }>()
     api.startPreview.mockReturnValueOnce(started.promise)
     const store = usePreviewStore()
@@ -176,7 +307,7 @@ describe('preview store', () => {
     const pending = store.start(TAB, REPOSITORY)
     api.getPreviewSession.mockResolvedValueOnce({ kind: 'unavailable', value: 'storage' })
     await store.refresh(TAB)
-    expect(store.records[TAB]?.unavailable).toBe('storage')
+    expect(store.records[TAB]?.unavailable).toBeNull()
     started.resolve({ kind: 'session', value: session(1) })
     await pending
     expect(store.records[TAB]?.unavailable).toBeNull()

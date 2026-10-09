@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::provider::{ProviderIssue, ProviderIssueState};
 use shared_types::{
-    MAX_VIEWER_TEAMS, PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams,
+    IssueDetails, MAX_VIEWER_TEAMS, PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams,
     ViewerTeamsOutcome,
 };
 
@@ -349,7 +349,7 @@ impl GithubAdapter {
         let (owner, name) = repository.locator().require_flat()?;
         let issue_number = positive_number(number)?;
         let value = self.client.get(&["repos", owner, name, "issues", &issue_number]).await?;
-        let issue = crate::provider_issues::github_issue(
+        let mut issue = crate::provider_issues::github_issue(
             &value,
             self.scope().instance(),
             repository.locator(),
@@ -358,6 +358,39 @@ impl GithubAdapter {
         if issue.number != number {
             return Err(wire::rejected("issue number"));
         }
+        let comments = crate::provider_issues::issue_rows(
+            &self.client,
+            &["repos", owner, name, "issues", &issue_number, "comments"],
+        )
+        .await?
+        .iter()
+        .map(crate::provider_issues::github_comment)
+        .collect::<Result<Vec<_>>>()?;
+        let mut linked_issues = Vec::new();
+        let mut linked_pull_requests = Vec::new();
+        for event in crate::provider_issues::issue_rows(
+            &self.client,
+            &["repos", owner, name, "issues", &issue_number, "timeline"],
+        )
+        .await?
+        {
+            if let Some(relation) =
+                crate::provider_issues::github_reference(&event, self.scope().instance())?
+            {
+                if crate::provider_issues::github_reference_is_pull(&event)? {
+                    linked_pull_requests.push(relation);
+                } else {
+                    linked_issues.push(relation);
+                }
+            }
+        }
+        issue.details = Some(IssueDetails {
+            description: issue.description.clone(),
+            comments: crate::provider_issues::complete_comments(issue.comment_count, comments),
+            custom_fields: None,
+            linked_issues: Some(linked_issues),
+            linked_pull_requests: Some(linked_pull_requests),
+        });
         Ok(issue)
     }
 

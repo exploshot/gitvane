@@ -120,7 +120,7 @@ export default {
         'gc-150': 'var(--gc-size-150)',
         'gc-238': 'var(--gc-size-238)',
         'gc-258': 'var(--gc-size-258)',
-        'gc-300': 'var(--gc-size-300)',
+        'gc-320': 'var(--gc-size-320)',
         'gc-392': 'var(--gc-size-392)',
       },
       borderRadius: {

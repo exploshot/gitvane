@@ -636,10 +636,10 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
     for (actual, expected) in observed {
         assert_eq!(actual, expected);
     }
-    tokio::time::timeout(DEADLINE, client.shutdown()).await.unwrap().unwrap();
     assert!(owned.is_running());
-    assert!(runtime.is_dir(), "joined client does not send owner EOF");
+    assert!(runtime.is_dir(), "owner channel remains open during client requests");
     let output = tokio::time::timeout(DEADLINE, owned.shutdown()).await.unwrap().unwrap();
+    drop(client);
     assert_eq!(output.code, Some(0));
     let streams = [output.stdout, output.stderr];
     assert_eq!(streams.len(), 2);

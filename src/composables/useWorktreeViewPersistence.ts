@@ -6,7 +6,7 @@ import { isExplorerExpansionMap, isExplorerExpansionMapShape, normalizeExplorerE
 import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { WorktreeViewPatch, WorktreeViewState } from '@/types/generated/bindings'
 
 export type NormalizedWorktreeViewState = WorktreeViewState & {

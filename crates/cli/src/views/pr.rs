@@ -4,7 +4,7 @@ use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxPage, SavedPrInboxF
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrReviewDecision};
 use shared_types::saved_pr_view_ipc::{SavedPrViewPage, SavedPrViewResults};
 use shared_types::{
-    ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution,
+    ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, PullRequestReviewerDisplayKind,
     ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, StaleRemoteUrl,
 };
 
@@ -13,8 +13,10 @@ use crate::views::{render_table, sanitize};
 const STALE_REMOTE_URL_HINT: &str = "remote URL is stale";
 
 const LIST_TITLE: &str = "Pull requests";
-const LIST_HEADERS: [&str; 9] =
-    ["NUMBER", "TITLE", "STATE", "AUTHOR", "LABELS", "BASE", "HEAD", "REVIEW", "UPDATED"];
+const LIST_HEADERS: [&str; 11] = [
+    "NUMBER", "TITLE", "STATE", "DRAFT", "AUTHOR", "LABELS", "BASE", "HEAD", "REVIEW", "COMMENTS",
+    "UPDATED",
+];
 const SHOW_FIELDS: [&str; 13] = [
     "Id",
     "Repository",
@@ -30,6 +32,27 @@ const SHOW_FIELDS: [&str; 13] = [
     "Fetched at",
     "Updated at",
 ];
+const DISPLAY_FIELDS: [&str; 15] = [
+    "Draft",
+    "Head branch",
+    "Base branch",
+    "CI rollup",
+    "CI success",
+    "CI failure",
+    "CI pending",
+    "Reviewers",
+    "Comments",
+    "Additions",
+    "Deletions",
+    "Changed files",
+    "Label colors",
+    "Description",
+    "Stack position",
+];
+const UNAVAILABLE: &str = "unavailable";
+const NO_VALUES: &str = "none";
+const REVIEWER_USER: &str = "user";
+const REVIEWER_TEAM: &str = "team";
 const INBOX_TITLE: &str = "Pull request inbox";
 const INBOX_HEADERS: [&str; 5] = ["NUMBER", "TITLE", "REPOSITORY", "ACCOUNT", "STATE"];
 const FILTER_TITLE: &str = "Saved inbox filters";
@@ -227,11 +250,13 @@ pub fn pull_request_list(result: &PrPageResponse) -> String {
                 item.number.to_string(),
                 sanitize(&item.title),
                 state(&item.state),
+                optional_flag(item.display.draft),
                 optional(item.author.as_deref()),
                 labels(item.labels.as_deref()),
-                optional(item.base_oid.as_deref()),
-                sanitize(&item.head_oid),
+                optional(item.display.base_branch.as_deref().or(item.base_oid.as_deref())),
+                optional(item.display.head_branch.as_deref().or(Some(item.head_oid.as_str()))),
                 review_decision(item.review_decision),
+                optional_count(item.display.comment_count),
                 match item.provider_updated_at {
                     Some(value) => value.to_string(),
                     None => String::new(),
@@ -261,7 +286,81 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
             None => String::new(),
         },
     ];
-    SHOW_FIELDS.iter().zip(values).map(|(field, value)| format!("{field}: {value}\n")).collect()
+    let display = &result.display;
+    let display_values = [
+        optional_flag(display.draft),
+        available(display.head_branch.as_deref()),
+        available(display.base_branch.as_deref()),
+        available(display.ci_rollup.as_deref()),
+        optional_count(display.ci_success_count),
+        optional_count(display.ci_failure_count),
+        optional_count(display.ci_pending_count),
+        match &display.reviewers {
+            Some(reviewers) if reviewers.is_empty() => NO_VALUES.to_owned(),
+            Some(reviewers) => reviewers
+                .iter()
+                .map(|reviewer| {
+                    let kind = match reviewer.kind {
+                        Some(PullRequestReviewerDisplayKind::User) => REVIEWER_USER,
+                        Some(PullRequestReviewerDisplayKind::Team) => REVIEWER_TEAM,
+                        None => UNAVAILABLE,
+                    };
+                    let name = format!("{kind}: {}", sanitize(&reviewer.login));
+                    match &reviewer.avatar_url {
+                        Some(url) => format!("{name} ({})", sanitize(url)),
+                        None => name,
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+            None => UNAVAILABLE.to_owned(),
+        },
+        optional_count(display.comment_count),
+        optional_count(display.additions),
+        optional_count(display.deletions),
+        optional_count(display.changed_file_count),
+        match &display.labels {
+            Some(labels) if labels.is_empty() => NO_VALUES.to_owned(),
+            Some(labels) => labels
+                .iter()
+                .map(|label| match &label.color {
+                    Some(color) => format!("{} ({})", sanitize(&label.name), sanitize(color)),
+                    None => sanitize(&label.name),
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+            None => UNAVAILABLE.to_owned(),
+        },
+        available(display.description.as_deref()),
+        optional_count(display.stack_position),
+    ];
+    SHOW_FIELDS
+        .iter()
+        .zip(values)
+        .chain(DISPLAY_FIELDS.iter().zip(display_values))
+        .map(|(field, value)| format!("{field}: {value}\n"))
+        .collect()
+}
+
+fn available(value: Option<&str>) -> String {
+    match value {
+        Some(value) => sanitize(value),
+        None => UNAVAILABLE.to_owned(),
+    }
+}
+
+fn optional_count(value: Option<i64>) -> String {
+    match value {
+        Some(value) => value.to_string(),
+        None => UNAVAILABLE.to_owned(),
+    }
+}
+
+fn optional_flag(value: Option<bool>) -> String {
+    match value {
+        Some(value) => value.to_string(),
+        None => UNAVAILABLE.to_owned(),
+    }
 }
 
 fn state(value: &shared_types::pr_query::PrQueryState) -> String {

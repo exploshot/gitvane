@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use gitvane_core::provider_accounts::Session;
 use gitvane_core::provider_adapter::ProviderTransportFactory;
+use gitvane_core::pull_request_sync::classify_error_to_sync_failure;
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::contract::time::SystemClock;
 use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{HttpResponse, HttpTransport, ResponseFuture};
 use reqwest::{Request, StatusCode, header::HeaderMap};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
@@ -124,4 +125,15 @@ async fn gv_map_clamps_a_read_api_token_to_read_only() {
 #[tokio::test]
 async fn gv_map_keeps_the_role_permission_for_an_api_scoped_token() {
     assert!(mapped_can_write(&["api"]).await);
+}
+
+#[test]
+fn gitlab_account_mismatch_keeps_its_message_in_sync_failure() {
+    let error = Error::ProviderAccountMismatch { provider: "gitlab".to_owned() };
+
+    let failure = classify_error_to_sync_failure(&error);
+    let cause = failure.provider_cause().unwrap();
+
+    assert_eq!(cause.code(), "provider_account_mismatch");
+    assert!(cause.message().contains("different account than the linked connection"));
 }

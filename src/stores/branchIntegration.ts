@@ -5,7 +5,7 @@ import { BRANCH_INTEGRATION_COMMIT_PAGE_SIZE, BRANCH_INTEGRATION_COPY, branchInt
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { BranchIntegrationCandidate, BranchIntegrationDefault, BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, BranchRef, RebasePause } from '@/types/generated/bindings'
 
 interface Choice {

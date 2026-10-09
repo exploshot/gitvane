@@ -52,10 +52,10 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRebaseStore } from '@/stores/rebase'
 import { useShellStore } from '@/stores/shell'
-import { commitRange, commitSelectionGesture, type CommitSelectionGesture } from '@/utils/commitSelection'
+import { commitRange, commitSelectionGesture, type CommitRangeResult, type CommitSelectionGesture } from '@/utils/commitSelection'
 
-const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null; compareSha?: string | null; rangeShas?: ReadonlySet<string> }>(), { query: '', selectedWorktree: null, revealTarget: null, compareSha: null, rangeShas: () => new Set<string>() })
-const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string]; extendSelection: [sha: string]; selectRange: [selection: { end: string; shas: readonly string[] }] }>()
+const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null; compareSha?: string | null; selectionShas?: ReadonlySet<string> }>(), { query: '', selectedWorktree: null, revealTarget: null, compareSha: null, selectionShas: () => new Set<string>() })
+const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string]; toggleSelection: [sha: string]; selectRange: [selection: { end: string; shas: readonly string[] }]; rangeUnavailable: [] }>()
 const store = useRepositoryStore()
 const workspace = useWorkspaceStore()
 const rebase = useRebaseStore()
@@ -64,11 +64,14 @@ const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const modes = useRepositoryModes()
 let selectionGesture: CommitSelectionGesture = 'replace'
+const selectionUnavailable = ref<Extract<CommitRangeResult, { status: 'unresolved' }>['reason'] | null>(null)
+let selectionEpoch = 0
 const indexedGraph = ref<InstanceType<typeof GcIndexedCommitGraph> | null>(null)
 const refOperationPending = ref(false)
 const refOperationError = ref<string | null>(null)
 let refScopeEpoch = 0
 const refContextKey = computed(() => JSON.stringify([store.activeTabId, store.repoPath, store.loadGeneration]))
+watch(refContextKey, () => { selectionEpoch += 1; selectionUnavailable.value = null })
 const reorderReady = ref<HistoryReorderReady | null>(null)
 const reorderPreflightReason = ref<string>(HISTORY_REORDER_COPY.checking)
 const reorderSubmitting = ref(false)
@@ -367,17 +370,25 @@ function endSelectionClick(): void {
   selectionGesture = 'replace'
 }
 async function onSelect(sha: string): Promise<void> {
+  const epoch = ++selectionEpoch
   const gesture = selectionGesture
   selectionGesture = 'replace'
+  selectionUnavailable.value = null
   const anchor = store.selectedSha
   if (gesture !== 'replace' && anchor !== null && anchor !== sha) {
     if (gesture === 'range') {
+      const context = refContextKey.value
       const result = indexedGraph.value !== null
         ? await indexedGraph.value.resolveCommitRange(anchor, sha)
         : commitRange(commitGraph.value.map(node => node.sha), anchor, sha)
+      if (epoch !== selectionEpoch || context !== refContextKey.value || anchor !== store.selectedSha) return
       if (result.status === 'resolved') emit('selectRange', { end: sha, shas: result.shas })
+      else {
+        emit('rangeUnavailable')
+        selectionUnavailable.value = result.reason
+      }
     }
-    else emit('extendSelection', sha)
+    else emit('toggleSelection', sha)
     return
   }
   emit('select', sha)
@@ -391,11 +402,11 @@ async function onSelect(sha: string): Promise<void> {
       <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize" />
       <GcCommitGraphView v-if="store.graphLoadError !== null" class="min-h-0 flex-1" />
       <GcIndexedCommitGraph v-else-if="repoPath !== null && !query.trim()" ref="indexedGraph" :repository-key="repoPath" :context-key="refContextKey" :seed-filter="seedFilter" :reveal-target="revealTarget" :layout="commitGraphLayout"
-        :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :compare-sha="compareSha" :range-shas="rangeShas" :now="now" :widths="widths" :worktrees="worktrees" :selected-worktree="selectedWorktree"
+        :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :compare-sha="compareSha" :selection-shas="selectionShas" :now="now" :widths="widths" :worktrees="worktrees" :selected-worktree="selectedWorktree"
         :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" :reorderable-shas="reorderableShas" :reorder-reason="reorderReason" @reorder="reorderCommit"
         @hydrate="rememberIndexedNode" @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="actOnRef($event, 'switch')" @open-worktree="openGraphWorktree" @open-ref-worktree="actOnRef($event, 'openWorktree')" @commit-action="actOnCommit" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" />
       <GcCommitGraphView v-else class="min-h-0 flex-1">
-        <GcCommitGraphList :can-load-more="pages.more.value && pages.error.value === null && loadState === 'ready'" :loading-more="pages.busy.value" :search-complete="pages.initialized.value && !pages.more.value && !pages.truncated.value && pages.error.value === null" @load-more="pages.loadMore()" :commits="commitGraph" :layout="commitGraphLayout" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :compare-sha="compareSha" :range-shas="rangeShas" :now="now" :query="query"
+        <GcCommitGraphList :can-load-more="pages.more.value && pages.error.value === null && loadState === 'ready'" :loading-more="pages.busy.value" :search-complete="pages.initialized.value && !pages.more.value && !pages.truncated.value && pages.error.value === null" @load-more="pages.loadMore()" :commits="commitGraph" :layout="commitGraphLayout" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :compare-sha="compareSha" :selection-shas="selectionShas" :now="now" :query="query"
           :repository-key="repoPath" :context-key="refContextKey" :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :reorderable-shas="reorderableShas" :reorder-reason="reorderReason" @reorder="reorderCommit"
           @switch-ref="actOnRef($event, 'switch')" @open-worktree="openGraphWorktree" @open-ref-worktree="actOnRef($event, 'openWorktree')"
           :pinned-ref="pinnedRef" @commit-action="actOnCommit"
@@ -405,6 +416,7 @@ async function onSelect(sha: string): Promise<void> {
       <div v-if="query.trim() && pages.error.value !== null" class="flex shrink-0 justify-center border-t border-bd p-gc-8">
         <GcButton data-ui="history-pages.retry" :disabled="pages.busy.value" @click="pages.loadMore()">{{ INDEX_COPY.retry }}</GcButton>
       </div>
+      <p v-if="selectionUnavailable !== null" role="status" data-ui="history-selection.unavailable" :data-reason="selectionUnavailable" class="border-t border-bd p-gc-8 text-gc-12 text-tx3">{{ INDEX_COPY.rangeUnavailable }}</p>
     </div>
     <div v-if="commits.error.value !== null || commits.notice.value !== null" class="flex shrink-0 items-center gap-gc-8 border-t border-bd px-gc-8 py-gc-4 text-gc-12">
       <span v-if="commits.error.value !== null" role="alert" data-ui="commit-action.error" class="text-red">{{ commits.error.value }}</span>

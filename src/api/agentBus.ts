@@ -1,7 +1,7 @@
 import { Channel } from '@tauri-apps/api/core'
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { AGENT_BUS_RECENT_SEQUENCE } from '@/constants/agentBus'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type {
   AgentRunId, BusChanged, BusConversationPage, BusDeliveryId, BusMailbox, BusMessage, BusPage, BusPageRequest,
   BusPrincipalId, BusReviewBridge, BusSubscription, MailboxMode, SendBusMessageRequest,

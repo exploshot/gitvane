@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import { STACK_CONFLICT_AGENT_COPY as copy, STACK_CONFLICT_AGENT_POLL_MS } from '@/constants/stackConflictAgent'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { AgentRun, ConflictAgentProposal, ConflictResolution } from '@/types/generated/bindings'
 
 const props = defineProps<{

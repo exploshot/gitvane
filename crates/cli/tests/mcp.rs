@@ -1372,6 +1372,9 @@ fn foreign_run_record(fixture: &common::Fixture, seed: u8) -> store::AgentRunRec
                 .to_str()
                 .unwrap()
                 .to_owned(),
+            display_name: None,
+            provider: None,
+            ticket_ref: None,
             worktree_id: None,
             worktree_path: None,
             kind: RunKind::Conflict,

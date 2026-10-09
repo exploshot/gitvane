@@ -112,6 +112,9 @@ pub struct TrackerIssuePreview {
     pub spent_minutes: Option<u64>,
     pub comment_count: Option<u64>,
     pub latest_comment: Option<TrackerLatestComment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub details: Option<crate::IssueDetails>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

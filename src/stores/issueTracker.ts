@@ -4,7 +4,7 @@ import { issueReferences, sanitizeIssueBindings } from '@/composables/issueRefer
 import type { IssueBindingFailure } from '@/composables/issueReferences'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
 import { errorMessage } from '@/utils/ipcError'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { IpcError, RepositoryTrackerBinding, TrackerConnection, TrackerConnectOutcome, TrackerProjectLookupFailure } from '@/types/generated/bindings'
 
 type PartialConnection = Extract<TrackerConnectOutcome, { kind: 'partial' }>

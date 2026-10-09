@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { h } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -180,9 +180,7 @@ describe('GcProviderReview finish review wiring', () => {
 
     const submitButton = modal.findAll('button').find(button => button.text() === draftCopy.submit)!
     await submitButton.trigger('click')
-    await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
+    await flushPromises()
 
     expect(commands.submitReviewDraft).toHaveBeenCalledWith(expect.objectContaining({ reviewDraftId: 'draft-1', number: 7 }))
     expect(useReviewDraftsStore().records['tab-1']?.draft).toBeNull()

@@ -1262,6 +1262,8 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
             review_decision: None,
             provider_updated_at: None,
             facts: Default::default(),
+
+            display: Default::default(),
         })
         .await
         .unwrap();

@@ -158,7 +158,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
   --dashboard-pr-fallback-min-height: 24rem;
   --dashboard-pr-fallback-height: 80dvh;
   --dashboard-pr-fallback-max-height: 40rem;
-  display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden;
+  display: flex; flex: 1; flex-direction: column; min-height: var(--dashboard-pr-fallback-min-height); overflow: hidden;
 }
 .dashboard-pr-toolbar, .dashboard-pr-heading, .dashboard-pr-footer, .dashboard-pr-filter { flex-shrink: 0; }
 .dashboard-pr-notices { flex-shrink: 0; max-height: var(--dashboard-pr-notice-share); overflow: auto; overscroll-behavior: contain; }

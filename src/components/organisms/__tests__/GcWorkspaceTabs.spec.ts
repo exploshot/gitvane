@@ -3,12 +3,14 @@ import { resolve } from 'node:path'
 
 import { enableAutoUnmount, flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { parse as parseCss } from 'postcss'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { CLOSE_TAB_SHORTCUT, NEW_TAB_SHORTCUT } from '@/constants/keyboardShortcuts'
+import { DENSITY_OPTIONS } from '@/constants/settings'
 import {
   CLASS_SEPARATOR,
   CLOSED_TAB_COUNT_DELTA,
@@ -19,6 +21,7 @@ import {
   WORKSPACE_TAB_STRIP_CLASSES,
   WORKSPACE_TAB_SURFACE_CLASSES,
 } from '@/constants/workspace'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -29,6 +32,9 @@ const SECOND_REPO = '/Volumes/repos/agent-queue'
 const THIRD_REPO = '/Volumes/repos/store'
 
 const PICKED_REPO = '/Volumes/repos/gitvane'
+const REMOTE_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+const REMOTE_LABEL = 'Worker QA'
+const RENAMED_REMOTE_LABEL = 'Worker QA Renamed'
 
 const DECORATIVE_ICONS_PER_MEMBER = 1
 const DASHBOARD_MEMBER_COUNT = 1
@@ -40,6 +46,7 @@ const MEMBER_SELECTOR = '[data-ui="workspace-tab-member"]'
 const CLOSE_SELECTOR = '[data-ui="workspace-tab-close"]'
 const DASHBOARD_SELECTOR = '[data-ui="workspace-tab-dashboard"]'
 const NEW_TAB_SELECTOR = '[data-ui="workspace-tab-new"]'
+const TAB_MENU_TRIGGER_SELECTOR = '[data-ui="workspace-tab-menu"] [data-ui="menu-button.trigger"]'
 const PICKER_ERROR_SELECTOR = '[data-ui="workspace-tab-error"]'
 const ALERT_SELECTOR = '[role="alert"]'
 const SINGLE_PICKER_ATTEMPT = 1
@@ -52,9 +59,18 @@ const MARKUP_ERROR_MESSAGE = '<img src=x onerror="alert(1)"> chooser crashed'
 const INJECTED_ELEMENT_SELECTOR = 'img'
 
 const TOKENS_PATH = 'src/styles/tokens.css'
+const TAILWIND_CONFIG_PATH = 'tailwind.config.ts'
+const ROOT_SELECTOR = ':root'
 const HEIGHT_CLASS_PREFIX = 'h-gc-'
 const WIDTH_CLASS_PREFIX = 'w-gc-'
+const MIN_WIDTH_CLASS_PREFIX = 'min-w-gc-'
+const GAP_CLASS_PREFIX = 'gap-gc-'
 const MINIMUM_HIT_TARGET_PX = 24
+const MINIMUM_DASHBOARD_LABEL_WIDTH_PX = 48
+const DASHBOARD_BORDER_COUNT = 2
+const DASHBOARD_PADDING_SIDE_COUNT = 2
+const NAVIGATION_GAP_COUNT = 3
+const TOKENS_STYLESHEET = parseCss(readFileSync(resolve(process.cwd(), TOKENS_PATH), 'utf8'))
 
 enableAutoUnmount(afterEach)
 afterEach(() => {
@@ -96,11 +112,29 @@ function closeButton(wrapper: VueWrapper, tabId: string) {
   return wrapper.get(`[data-tab-id="${tabId}"] [data-ui="workspace-tab-close"]`)
 }
 
+function declaration(selector: string, variable: string): string | undefined {
+  let value: string | undefined
+  TOKENS_STYLESHEET.walkRules((rule) => {
+    if (rule.selector !== selector) return
+    rule.walkDecls(variable, (item) => { value = item.value })
+  })
+  return value
+}
+
 function tokenPixels(token: string): number {
-  const tokens = readFileSync(resolve(process.cwd(), TOKENS_PATH), 'utf8')
-  const match = new RegExp(`--gc-size-${token}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(tokens)
-  if (match === null || match[1] === undefined) throw new Error(`Missing --gc-size-${token} in ${TOKENS_PATH}`)
-  return Number(match[1])
+  const value = declaration(ROOT_SELECTOR, `--gc-size-${token}`)
+  if (value === undefined || !/^\d+(?:\.\d+)?px$/.test(value)) throw new Error(`Missing --gc-size-${token} in ${TOKENS_PATH}`)
+  return Number.parseFloat(value)
+}
+
+function variableSizeToken(variable: string, density: (typeof DENSITY_OPTIONS)[number]['value']): string {
+  const base = declaration(ROOT_SELECTOR, variable)
+  if (base === undefined) throw new Error(`Missing ${variable} at ${ROOT_SELECTOR} in ${TOKENS_PATH}`)
+  const override = density === 'comfortable' ? undefined : declaration(`[data-gc-density='${density}']`, variable)
+  const value = override ?? base
+  const match = /^var\(--gc-size-([\d_]+)\)$/.exec(value)
+  if (match === null || match[1] === undefined) throw new Error(`Missing size token for ${variable} at ${density} in ${TOKENS_PATH}`)
+  return match[1]
 }
 
 function classToken(classes: string[], prefix: string): string {
@@ -128,6 +162,121 @@ describe('GcWorkspaceTabs', () => {
     expect(stripClasses).not.toContain('min-w-0')
     for (const name of stripClasses) expect(strip.classes()).toContain(name)
     expect(wrapper.classes()).not.toContain('min-w-0')
+  })
+
+  it('reserves enough tab navigation width at every density for the dashboard, menu, scroll strip, new tab, and gaps', () => {
+    const { wrapper } = setup()
+    const dashboard = wrapper.get(DASHBOARD_SELECTOR)
+    const menu = wrapper.get(TAB_MENU_TRIGGER_SELECTOR)
+    const strip = wrapper.get('.workspace-tab-strip')
+    const newTab = wrapper.get(NEW_TAB_SELECTOR)
+    expect(wrapper.element.children.length).toBeGreaterThan(0)
+    expect(wrapper.element.children).toHaveLength(NAVIGATION_GAP_COUNT + 1)
+    expect(dashboard.text()).toBe(WORKSPACE_TAB_COPY.dashboardLabel)
+    const navigationWidthToken = classToken(wrapper.classes(), MIN_WIDTH_CLASS_PREFIX)
+    const tailwindConfig = readFileSync(resolve(process.cwd(), TAILWIND_CONFIG_PATH), 'utf8')
+    expect(tailwindConfig).toContain(`'gc-${navigationWidthToken}': 'var(--gc-size-${navigationWidthToken})'`)
+    expect(DENSITY_OPTIONS.length).toBeGreaterThan(0)
+    expect(DENSITY_OPTIONS.map((option) => option.value)).toContain('spacious')
+    for (const { value: density } of DENSITY_OPTIONS) {
+      const dashboardMinimum = MINIMUM_DASHBOARD_LABEL_WIDTH_PX
+        + tokenPixels(classToken(dashboard.get('svg').classes(), WIDTH_CLASS_PREFIX))
+        + tokenPixels(variableSizeToken('--gc-shell-tab-gap', density))
+        + DASHBOARD_PADDING_SIDE_COUNT * tokenPixels(variableSizeToken('--gc-shell-tab-padding-x', density))
+        + DASHBOARD_BORDER_COUNT * tokenPixels('1')
+      const controlsMinimum = dashboardMinimum
+        + tokenPixels(classToken(menu.classes(), WIDTH_CLASS_PREFIX))
+        + tokenPixels(classToken(strip.classes(), MIN_WIDTH_CLASS_PREFIX))
+        + tokenPixels(classToken(newTab.classes(), WIDTH_CLASS_PREFIX))
+        + NAVIGATION_GAP_COUNT * tokenPixels(classToken(wrapper.classes(), GAP_CLASS_PREFIX))
+      expect(tokenPixels(navigationWidthToken), density).toBeGreaterThanOrEqual(controlsMinimum)
+    }
+  })
+
+  it('lists every open tab by full name in a menu and activates a hidden tab', async () => {
+    const { wrapper, workspace, shell } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(0)
+    shell.activeView = 'home'
+    const trigger = wrapper.get(TAB_MENU_TRIGGER_SELECTOR)
+    expect(trigger.attributes('aria-label')).toBe(WORKSPACE_TAB_COPY.tabMenuLabel)
+    await trigger.trigger('click')
+    await nextTick()
+    const panel = document.querySelector(`[role="menu"][aria-label="${WORKSPACE_TAB_COPY.tabMenuLabel}"]`)
+    if (panel === null) throw new Error('Missing workspace tab menu')
+    const items = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    expect(items.length).toBeGreaterThan(0)
+    expect(items).toHaveLength(workspace.tabCount)
+    expect(items.map((item) => item.textContent?.trim())).toEqual(workspace.tabs.map((tab) => tab.label))
+    for (const [index, item] of items.entries()) expect(item.title).toBe(workspace.tabs[index]?.label)
+    const target = workspace.tabs.at(-1)
+    if (target === undefined) throw new Error('Missing fixture tab')
+    const menuItem = items.at(-1)
+    if (menuItem === undefined) throw new Error('Missing last tab menu item')
+    await new DOMWrapper(menuItem).trigger('click')
+    expect(workspace.activeTabId).toBe(target.id)
+    expect(shell.activeView).toBe('repository')
+    expect(document.querySelector(`[role="menu"][aria-label="${WORKSPACE_TAB_COPY.tabMenuLabel}"]`)).toBeNull()
+  })
+
+  it('shows the remote connection name in the tab menu and updates it with the visible tab', async () => {
+    const { wrapper, pinia, shell, workspace } = setup()
+    const connections = useRemoteConnectionsStore(pinia)
+    const remoteTabId = workspace.openRepositoryTab(REMOTE_ENDPOINT)
+    const remoteTab = workspace.tabFor(remoteTabId)
+    if (remoteTab === null) throw new Error('Missing remote tab')
+    expect(remoteTab.label).not.toBe(REMOTE_LABEL)
+    connections.connections[REMOTE_ENDPOINT] = {
+      endpoint: REMOTE_ENDPOINT, host: 'box-96core', user: null, port: 22, path: '/home/ada/project',
+      label: REMOTE_LABEL, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      daemonVersion: 'daemon-1', health: { status: 'connected' },
+    }
+    const localTab = workspace.tabs[0]
+    if (localTab === undefined) throw new Error('Missing local tab fixture')
+    workspace.activateTab(localTab.id)
+    shell.activeView = 'home'
+    await nextTick()
+    const member = wrapper.get(`[data-ui="workspace-tab"][data-tab-id="${remoteTabId}"] [data-ui="workspace-tab-member"]`)
+    expect(member.text()).toBe(REMOTE_LABEL)
+    await wrapper.get(TAB_MENU_TRIGGER_SELECTOR).trigger('click')
+    await nextTick()
+    const items = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"][data-tab-id]'))
+    expect(items.length).toBeGreaterThan(0)
+    expect(items).toHaveLength(workspace.tabCount)
+    const item = items.find((candidate) => candidate.dataset.tabId === remoteTabId)
+    if (item === undefined) throw new Error('Missing remote tab menu item')
+    expect(item.textContent?.trim()).toBe(REMOTE_LABEL)
+    expect(item.title).toBe(REMOTE_LABEL)
+    expect(item.textContent).not.toContain(remoteTab.label)
+
+    const connection = connections.recordFor(REMOTE_ENDPOINT)
+    if (connection === null) throw new Error('Missing remote connection fixture')
+    connection.label = RENAMED_REMOTE_LABEL
+    await nextTick()
+    expect(member.text()).toBe(RENAMED_REMOTE_LABEL)
+    expect(item.textContent?.trim()).toBe(RENAMED_REMOTE_LABEL)
+    expect(item.title).toBe(RENAMED_REMOTE_LABEL)
+
+    mockRepositoryReady(pinia)
+    await new DOMWrapper(item).trigger('click')
+    expect(workspace.activeTabId).toBe(remoteTabId)
+    expect(shell.activeView).toBe('repository')
+  })
+
+  it('marks an unavailable tab in the menu and leaves it selectable for recovery', async () => {
+    const { wrapper, workspace } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(0)
+    const target = workspace.tabs.at(-1)
+    if (target === undefined) throw new Error('Missing fixture tab')
+    workspace.setTabAvailability(target.id, false)
+    await wrapper.get(TAB_MENU_TRIGGER_SELECTOR).trigger('click')
+    await nextTick()
+    const item = document.querySelector<HTMLButtonElement>(`[role="menuitem"][data-tab-id="${target.id}"]`)
+    if (item === null) throw new Error('Missing unavailable tab menu item')
+    expect(item.textContent).toContain(WORKSPACE_TAB_COPY.unavailableLabel)
+    expect(item.title).toBe(target.label)
+    expect(item.disabled).toBe(false)
+    await new DOMWrapper(item).trigger('click')
+    expect(workspace.activeTabId).toBe(target.id)
   })
 
   it('renders one member per open tab plus the Dashboard member, in tabs order', () => {

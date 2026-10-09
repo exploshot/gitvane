@@ -163,10 +163,15 @@
   --gc-definition-label-width: 9rem;
   --gc-track-badge: 0.08em;
   --gc-size-42: 42px;
+  --gc-size-66: 66px;
   --gc-size-75: 75px;
   --gc-size-90: 90px;
+  --gc-size-116: 116px;
+  --gc-size-125: 125px;
   --gc-size-140: 140px;
+  --gc-size-158: 158px;
   --gc-size-180: 180px;
+  --gc-size-182: 182px;
   --gc-size-210: 210px;
   --gc-size-230: 230px;
   --gc-size-260: 260px;
@@ -224,6 +229,7 @@
   --gc-size-238: 238px;
   --gc-size-258: 258px;
   --gc-size-300: 300px;
+  --gc-size-326: 326px;
   --gc-size-392: 392px;
   --gc-font-sans: 'IBM Plex Sans', system-ui, sans-serif;
   --gc-font-mono: 'IBM Plex Mono', ui-monospace, monospace;

@@ -1259,6 +1259,35 @@ fn launch_fixture_with_proposal(
     LaunchFixture { _repository: directory, _data: data, service, identity, request }
 }
 
+#[test]
+fn configured_preview_without_session_reports_absent() {
+    let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
+    let outcome = fixture.service.session(fixture.identity).expect("session lookup");
+    assert_eq!(outcome, PreviewSessionOutcome::Absent);
+}
+
+#[test]
+fn missing_session_record_does_not_hide_active_preparation() {
+    let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
+    let session = PreviewSession {
+        identity: fixture.identity.clone(),
+        generation: 1,
+        phase: PreviewPhase::Preparing,
+        connection: shared_types::preview::PreviewConnection::Disconnected,
+        failure: None,
+        stop_reason: None,
+        cleanup_error: false,
+        endpoint: None,
+        logs: Vec::new(),
+        dropped_log_bytes: 0,
+        guest_running: None,
+        snapshot_residue: None,
+    };
+    fixture.service.register_preparing_for_test(&session).expect("register preparation");
+    let outcome = fixture.service.session(fixture.identity).expect("session lookup");
+    assert_eq!(outcome, PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session));
+}
+
 async fn running_fixture(
     launcher: Arc<FakeLauncher>,
     clock: Arc<FakeClock>,

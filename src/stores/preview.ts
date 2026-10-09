@@ -16,6 +16,7 @@ export interface PreviewState {
   error: string | null
   loading: boolean
   sessionLookups: number
+  sessionLookupGeneration: number
   starting: boolean
   stopping: boolean
   cancelRequested: boolean
@@ -42,7 +43,7 @@ export const usePreviewStore = defineStore('preview', () => {
     const state = reactive<PreviewState>({
       key, revision, identity: null, settings: null, session: null,
       staleRevision: force ? null : prior?.session?.identity.revision ?? prior?.staleRevision ?? null,
-      unavailable: null, error: null, loading: false, sessionLookups: 0,
+      unavailable: null, error: null, loading: false, sessionLookups: 0, sessionLookupGeneration: 0,
       starting: false, stopping: false, cancelRequested: false,
     })
     records.value[tabId] = state
@@ -83,20 +84,28 @@ export const usePreviewStore = defineStore('preview', () => {
     const observed = state.session
     const generation = state.session?.generation ?? null
     state.sessionLookups += 1
+    const lookupGeneration = ++state.sessionLookupGeneration
     try {
       const outcome = await getPreviewSession(identity)
-      if (!current(tabId, state) || state.identity !== identity || state.session !== observed) return
+      if (!current(tabId, state) || state.identity !== identity || state.session !== observed
+        || state.sessionLookupGeneration !== lookupGeneration) return
       if (outcome.kind === 'session' && (!identityMatches(outcome.value.identity, identity)
         || (generation !== null && outcome.value.generation < generation))) return
       if (outcome.kind === 'session') {
         state.session = outcome.value
         state.unavailable = null
+      } else if (outcome.kind === 'absent') {
+        state.session = null
+        state.unavailable = null
       } else {
         state.session = null
-        state.unavailable = outcome.kind === 'unavailable' ? outcome.value : 'session'
+        state.unavailable = outcome.value
       }
     } catch {
-      if (current(tabId, state) && state.session === observed) { state.session = null; state.unavailable = 'session' }
+      if (current(tabId, state) && state.session === observed && state.sessionLookupGeneration === lookupGeneration) {
+        state.session = null
+        state.unavailable = 'session'
+      }
     } finally {
       state.sessionLookups -= 1
     }

@@ -42,12 +42,41 @@ beforeEach(() => {
   vi.resetAllMocks()
   api.resolvePreviewIdentity.mockResolvedValue({ kind: 'identity', value: identity })
   api.getPreviewConfiguration.mockResolvedValue({ kind: 'settings', value: settings })
-  api.getPreviewSession.mockResolvedValue({ kind: 'unavailable', value: 'session' })
+  api.getPreviewSession.mockResolvedValue({ kind: 'absent' })
   api.startPreview.mockResolvedValue({ kind: 'session', value: session(1) })
   api.stopPreview.mockResolvedValue({ kind: 'session', value: { ...session(1), phase: 'stopped', guestRunning: false } })
 })
 
 describe('preview store', () => {
+  it('treats an absent session as known idle while retaining storage failures as unavailable', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    expect(store.records[TAB]?.session).toBeNull()
+    expect(store.records[TAB]?.unavailable).toBeNull()
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'unavailable', value: 'storage' })
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.session).toBeNull()
+    expect(store.records[TAB]?.unavailable).toBe('storage')
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'absent' })
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.unavailable).toBeNull()
+  })
+
+  it('keeps a newer unavailable lookup when an older absent lookup settles last', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const older = deferred<{ kind: 'absent' }>()
+    api.getPreviewSession.mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce({ kind: 'unavailable', value: 'storage' })
+    const pending = store.refresh(TAB)
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.unavailable).toBe('storage')
+    older.resolve({ kind: 'absent' })
+    await pending
+    expect(store.records[TAB]?.sessionLookups).toBe(0)
+    expect(store.records[TAB]?.unavailable).toBe('storage')
+  })
+
   it('loads configuration without executing until the reviewer starts preview', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)

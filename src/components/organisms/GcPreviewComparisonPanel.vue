@@ -40,6 +40,8 @@ const configurationError = ref<string | null>(null)
 const copying = ref(false)
 const beforeSessionPending = computed(() => baseState.value?.loading === true
   || (baseState.value?.sessionLookups ?? 0) > 0)
+const beforeSessionBlocked = computed(() => beforeSessionPending.value
+  || baseState.value?.unavailable != null || baseState.value?.error != null)
 const confirmingOverwrite = ref(false)
 const closing = ref(false)
 const stale = computed(() => pair.value.tabId !== props.tabId
@@ -109,7 +111,7 @@ async function refreshPair(): Promise<void> {
 
 function requestCopyConfiguration(): void {
   const before = baseState.value
-  if (stale.value || copying.value || beforeSessionPending.value || !before?.identity || !headState.value?.settings
+  if (stale.value || copying.value || beforeSessionBlocked.value || !before?.identity || !headState.value?.settings
     || copySettingsMatch.value) return
   if (before.settings !== null) {
     confirmingOverwrite.value = true
@@ -122,7 +124,7 @@ async function copyConfiguration(): Promise<void> {
   const identity = baseState.value?.identity
   const source = headState.value?.settings
   if (identity === undefined || identity === null || source === undefined || source === null
-    || stale.value || copying.value || beforeSessionPending.value || copySettingsMatch.value) return
+    || stale.value || copying.value || beforeSessionBlocked.value || copySettingsMatch.value) return
   confirmingOverwrite.value = false
   copying.value = true
   copiedFrom.value = null
@@ -132,12 +134,17 @@ async function copyConfiguration(): Promise<void> {
   try {
     if (active(baseState.value)) {
       const stopped = await store.stop(baseId.value)
-      if (!stopped || active(baseState.value) || beforeSessionPending.value) {
+      if (!stopped || active(baseState.value) || beforeSessionBlocked.value) {
         configurationError.value = copy.copyConfigurationFailed
         return
       }
     }
+    if (beforeSessionBlocked.value) { configurationError.value = copy.copyConfigurationFailed; return }
     await savePreviewProposal(identity, layers, context)
+    if (beforeSessionBlocked.value || active(baseState.value)) {
+      configurationError.value = copy.copyConfigurationFailed
+      return
+    }
     if (source.localAuthorization === null) await revokePreviewAuthorization(identity)
     else await authorizePreviewConfiguration(identity, source.localAuthorization)
     await store.open(baseId.value, pair.value.repositoryPath, pair.value.pullRequestId,
@@ -145,7 +152,7 @@ async function copyConfiguration(): Promise<void> {
     const refreshed = baseState.value
     if (refreshed === null || refreshed.identity === null || refreshed.settings === null
       || refreshed.error !== null
-      || (refreshed.unavailable !== null && refreshed.unavailable !== 'session')
+      || refreshed.unavailable !== null
       || refreshed.identity.repositoryIdentity !== identity.repositoryIdentity
       || refreshed.identity.providerRepositoryId !== identity.providerRepositoryId
       || refreshed.identity.pullRequestId !== identity.pullRequestId
@@ -214,7 +221,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
             :revision="pair.baseRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
             :side-label="copy.before" :comparison-stale="stale" :start-allowed="canStart('base')"
             :comparison-viewport="viewport" :browser-visible="view !== 'after'" @viewport-change="viewport = $event" @close="closeComparison" />
-          <GcButton v-if="baseState?.identity && headState?.settings && !copySettingsMatch && !stale && !beforeSessionPending"
+          <GcButton v-if="baseState?.identity && headState?.settings && !copySettingsMatch && !stale && !beforeSessionBlocked"
             :disabled="copying" data-ui="preview.copy-configuration" @click="requestCopyConfiguration">
             {{ copy.copyConfiguration }}
           </GcButton>
@@ -232,7 +239,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p>{{ copy.overwriteDescription }}</p>
       <div class="flex gap-gc-8">
         <GcButton data-ui="preview.cancel-overwrite" variant="secondary" autofocus @click="confirmingOverwrite = false">{{ copy.cancelOverwrite }}</GcButton>
-        <GcButton data-ui="preview.confirm-overwrite" variant="primary" :disabled="copying || beforeSessionPending" @click="copyConfiguration">{{ copy.confirmOverwrite }}</GcButton>
+        <GcButton data-ui="preview.confirm-overwrite" variant="primary" :disabled="copying || beforeSessionBlocked" @click="copyConfiguration">{{ copy.confirmOverwrite }}</GcButton>
       </div>
     </GcModal>
   </aside>

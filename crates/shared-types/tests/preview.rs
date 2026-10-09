@@ -2,9 +2,9 @@ use shared_types::preview::{
     MAX_PREVIEW_COMMAND_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
     PreviewConnection, PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
     PreviewProposalLayer, PreviewReadiness, PreviewRejection, PreviewRequirement,
-    PreviewRouteAvailability, PreviewSession, PreviewSettings, PreviewStartAuthorization,
-    PreviewStopReason, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
-    validate_preview_route,
+    PreviewRouteAvailability, PreviewSession, PreviewSessionOutcome, PreviewSettings,
+    PreviewStartAuthorization, PreviewStopReason, StartPreviewRequest, preview_revision_is_current,
+    resolve_preview_proposal, validate_preview_route,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 
@@ -89,6 +89,14 @@ fn preview_route_probe_not_found_has_an_advisory_wire_variant() {
     let value = serde_json::to_value(PreviewRouteAvailability::NotFoundByProbe)
         .expect("serialize route availability");
     assert_eq!(value, serde_json::json!("notFoundByProbe"));
+}
+
+#[test]
+fn absent_preview_session_has_a_distinct_wire_state() {
+    let value = serde_json::to_value(PreviewSessionOutcome::Absent).expect("serialize outcome");
+    assert_eq!(value, serde_json::json!({ "kind": "absent" }));
+    let decoded = serde_json::from_value::<PreviewSessionOutcome>(value).expect("decode outcome");
+    assert_eq!(decoded, PreviewSessionOutcome::Absent);
 }
 
 #[test]

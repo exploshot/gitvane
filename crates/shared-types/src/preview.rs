@@ -449,6 +449,7 @@ pub enum PreviewIdentityOutcome {
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum PreviewSessionOutcome {
     Session(PreviewSession),
+    Absent,
     Unavailable(PreviewUnavailable),
 }
 

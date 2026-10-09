@@ -565,7 +565,17 @@ impl PreviewService {
         let mut session = match self.store.get_preview_session(identity.clone()) {
             Ok(Some(session)) => session,
             Ok(None) => {
-                return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session));
+                let live = match self.live.lock() {
+                    Ok(live) => live,
+                    Err(_) => {
+                        return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage));
+                    }
+                };
+                return Ok(if live.contains_key(&identity) {
+                    PreviewSessionOutcome::Unavailable(PreviewUnavailable::Session)
+                } else {
+                    PreviewSessionOutcome::Absent
+                });
             }
             Err(_) => return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)),
         };

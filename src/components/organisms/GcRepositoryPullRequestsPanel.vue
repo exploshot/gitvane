@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
@@ -29,7 +29,12 @@ type PanelState =
   | Extract<ProviderMapping, { kind: 'unavailable' }>
   | { kind: 'resolved'; repository: ProviderRepository; staleRemoteUrl?: StaleRemoteUrl | null }
 
-const state = ref<PanelState>({ kind: 'loading' })
+const snapshot = ref<{ repoPath: string | null; state: PanelState }>({ repoPath: props.repoPath, state: { kind: 'loading' } })
+const state = computed<PanelState>(() => {
+  if (snapshot.value.repoPath === props.repoPath) return snapshot.value.state
+  if (props.repoPath === null) return { kind: 'unavailable', scope: 'repository', message: COPY.noRepository }
+  return { kind: 'loading' }
+})
 const revalidating = ref(false)
 useBackgroundStatusTask({ kind: 'component-progress', active: () => state.value.kind === 'loading' && props.repoPath !== null,
   repoPath: () => props.repoPath, subject: () => COPY.loading,
@@ -60,61 +65,65 @@ function scheduleExpiry(repoPath: string, identity: string, key: string, signatu
   }, delay)
 }
 
-function showMapping(value: ProviderMapping): void {
-  state.value = value.kind === 'resolved'
+function showState(repoPath: string | null, value: PanelState): void {
+  snapshot.value = { repoPath, state: value }
+}
+
+function showMapping(repoPath: string, value: ProviderMapping): void {
+  showState(repoPath, value.kind === 'resolved'
     ? { kind: 'resolved', repository: value.mapped.repository, staleRemoteUrl: value.mapped.staleRemoteUrl }
-    : value
+    : value)
 }
 
 async function load(repoPath: string | null): Promise<void> {
   const owner = ++generation
   clearExpiryTimer()
   revalidating.value = false
-  if (repoPath === null) { state.value = { kind: 'unavailable', scope: 'repository', message: COPY.noRepository }; return }
+  if (repoPath === null) { showState(repoPath, { kind: 'unavailable', scope: 'repository', message: COPY.noRepository }); return }
   const identity = repositoryIdentity(repoPath)
   if (identity === null || (repository.refreshState === 'error'
     && repository.refreshError !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code))) {
     invalidateProviderMapping(repoPath, false)
-    state.value = repository.repoPath === repoPath && repository.loadState === 'loading'
+    showState(repoPath, repository.repoPath === repoPath && repository.loadState === 'loading'
       ? { kind: 'loading' }
-      : { kind: 'unavailable', scope: 'repository', message: COPY.repositoryUnavailable }
+      : { kind: 'unavailable', scope: 'repository', message: COPY.repositoryUnavailable })
     return
   }
   const signature = remoteSignature()
   const warm = cachedProviderMapping(repoPath, identity, undefined, signature)
-  if (warm !== null) showMapping(warm.value)
-  else state.value = { kind: 'loading' }
+  if (warm !== null) showMapping(repoPath, warm.value)
+  else showState(repoPath, { kind: 'loading' })
   let link: RepositoryProviderLink
   try {
     link = await resolveRepositoryProviderLink(repoPath)
   } catch (reason: unknown) {
-    if (owner === generation) state.value = { kind: 'error', message: errorMessage(reason, COPY.errorHeading) }
+    if (owner === generation) showState(repoPath, { kind: 'error', message: errorMessage(reason, COPY.errorHeading) })
     return
   }
   if (owner !== generation || repositoryIdentity(repoPath) !== identity) return
   if (link.kind !== 'connected') {
     if (warm !== null) invalidateProviderMapping(repoPath, false)
-    state.value = link
+    showState(repoPath, link)
     return
   }
   const key = providerMappingKey(link.connectionId, link.repository, link.linkedRemoteId)
   const cached = cachedProviderMapping(repoPath, identity, key, signature)
   if (cached !== null) {
-    showMapping(cached.value)
+    showMapping(repoPath, cached.value)
     if (!providerMappingDue(repoPath, identity, key, signature)) {
       scheduleExpiry(repoPath, identity, key, signature)
       return
     }
     revalidating.value = true
   } else if (warm !== null) {
-    state.value = { kind: 'loading' }
+    showState(repoPath, { kind: 'loading' })
     invalidateProviderMapping(repoPath, false)
   }
   const value = await revalidateProviderMapping(repoPath, identity, key, link.connectionId, link.repository, link.linkedRemoteId, signature)
   if (owner !== generation || repositoryIdentity(repoPath) !== identity) return
   revalidating.value = false
   if (cachedProviderMapping(repoPath, identity, key, signature) !== null) {
-    showMapping(value)
+    showMapping(repoPath, value)
     scheduleExpiry(repoPath, identity, key, signature)
   }
 }

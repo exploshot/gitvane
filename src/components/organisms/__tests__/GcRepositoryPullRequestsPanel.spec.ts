@@ -294,6 +294,47 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2)
   })
 
+  it('never sets the dashboard repository against another tab path', async () => {
+    const firstPath = '/repos/group/project'
+    const secondPath = '/repos/group/another-project'
+    const secondLink = { ...linked, fullPath: 'group/another-project' }
+    const secondRepository = { ...providerRepository, remoteId: '43', fullPath: secondLink.fullPath,
+      webUrl: 'https://github.com/group/another-project' }
+    bindings.resolveRepositoryProviderLink.mockImplementation(async (path: string) => ok(outcome({
+      kind: 'resolved', repository: path === firstPath ? linked : secondLink,
+    })))
+    bindings.mapLinkedProviderRepository.mockImplementation(async (
+      _connectionId: string, _providerAccountId: string, fullPath: string,
+    ) => ok({ repository: fullPath === linked.fullPath ? providerRepository : secondRepository }))
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    readyRepository(pinia, firstPath)
+    const repository = useRepositoryStore(pinia)
+    expect(repository.registerTab('tab-2')).toBe(true)
+    const setRepository = vi.spyOn(usePullRequestDashboardStore(pinia), 'setRepository')
+    const Host = defineComponent({
+      setup() { return () => h(GcRepositoryPullRequestsPanel, { repoPath: repository.repoPath }) },
+    })
+    const wrapper = mount(Host, { global: { plugins: [pinia] } })
+    const dashboard = () => wrapper.findComponent(GcPullRequestDashboard)
+    await vi.waitFor(() => expect(dashboard().props('repository')).toEqual(providerRepository))
+
+    expect(repository.activateTab('tab-2')).toBe(true)
+    repository.$patch({ repoPath: secondPath, loadState: 'ready', loadGeneration: 1 })
+    await vi.waitFor(() => expect(dashboard().props('repository')).toEqual(secondRepository))
+
+    expect(repository.activateTab('tab-1')).toBe(true)
+    await vi.waitFor(() => expect(dashboard().props('repository')).toEqual(providerRepository))
+    await flushPromises()
+    const pairs = setRepository.mock.calls.map(([mapping, path]) => [mapping.fullPath, path])
+    expect(pairs.length).toBeGreaterThan(0)
+    expect(pairs).toContainEqual([linked.fullPath, firstPath])
+    expect(pairs).toContainEqual([secondLink.fullPath, secondPath])
+    expect(pairs.every(([fullPath, path]) => (fullPath === linked.fullPath && path === firstPath)
+      || (fullPath === secondLink.fullPath && path === secondPath))).toBe(true)
+  })
+
   it('drops a mounted mapping when local repository refresh reports an unavailable path', async () => {
     const path = '/repos/group/project'
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))

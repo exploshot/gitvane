@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+#[cfg(not(target_os = "macos"))]
 use git2::build::CheckoutBuilder;
 use git2::{ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions};
 use shared_errors::{Error, StackRejection};
@@ -27,7 +28,7 @@ pub const STACK_RESTACK_CANCELLED_REF_PREFIX: &str = "refs/ngg/stack-cancelled/"
 pub const STACK_RESTACK_PROVISIONAL_REF_PREFIX: &str = "refs/ngg/stack-provisional/";
 pub const STACK_OPERATION_ID_MAX_BYTES: usize = 64;
 
-const OPERATION: &str = "stack_restack_refs";
+pub(super) const OPERATION: &str = "stack_restack_refs";
 const REFLOG_MESSAGE: &str = "gitvane: stack restack";
 const OPERATION_ID_INVALID: &str =
     "stack operation id must be 1-64 ASCII letters, digits, '-' or '_'";
@@ -772,14 +773,28 @@ fn force_checkout_head(
     repository: &Repository,
     guard: &LinkedWorktreeWriteGuard,
 ) -> Result<(), Error> {
+    force_checkout_head_with_step(repository, guard, || {})
+}
+
+fn force_checkout_head_with_step(
+    repository: &Repository,
+    guard: &LinkedWorktreeWriteGuard,
+    before_checkout: impl FnOnce(),
+) -> Result<(), Error> {
     guard.verify()?;
     guard.attach_index(repository)?;
-    let mut builder = CheckoutBuilder::new();
-    let checkout_path = guard.checkout_path()?;
-    builder.force().target_dir(&checkout_path);
-    guard.verify()?;
-    repository.checkout_head(Some(&mut builder)).map_err(|err| git_err(OPERATION, err))?;
-    guard.confirm_checkout_path(&checkout_path)?;
+    #[cfg(target_os = "macos")]
+    super::checkout::checkout_head(repository, guard, before_checkout)?;
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = before_checkout;
+        let mut builder = CheckoutBuilder::new();
+        let checkout_path = guard.checkout_path()?;
+        builder.force().target_dir(&checkout_path);
+        guard.verify()?;
+        repository.checkout_head(Some(&mut builder)).map_err(|err| git_err(OPERATION, err))?;
+        guard.confirm_checkout_path(&checkout_path)?;
+    }
     guard.verify()?;
     let head_tree = repository
         .head()
@@ -791,6 +806,10 @@ fn force_checkout_head(
     index.write().map_err(|err| git_err(OPERATION, err))?;
     guard.verify()
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/stack_restack_checkout.rs"]
+mod tests;
 
 fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
     let commit = match repository.find_commit(oid) {

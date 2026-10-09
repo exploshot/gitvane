@@ -74,6 +74,10 @@ pub enum ReadOperation {
         upstream_oid: String,
         head_oid: String,
     },
+    RebaseAvailability {
+        upstream_oid: String,
+        head_oid: String,
+    },
     ParseRebase {
         plan: RebasePlan,
     },
@@ -207,6 +211,7 @@ pub enum ReadResult {
     ConfiguredFetchRefspecs(Vec<String>),
     ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
     BuildRebase(RebasePlan),
+    RebaseAvailability(shared_types::RebaseAvailability),
     ParseRebase(RebasePlan),
     MergeConflicts(Vec<MergeConflict>),
     StructuralMergePaths(Vec<String>),
@@ -273,6 +278,7 @@ impl ReadOperation {
             Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
             Self::CommitPatch { .. } => "create_patch_from_commit",
             Self::BuildRebase { .. } => "build_rebase_plan",
+            Self::RebaseAvailability { .. } => "get_rebase_availability",
             Self::ParseRebase { .. } => "parse_rebase_plan",
             Self::MergeConflicts { .. } => "get_merge_conflicts",
             Self::StructuralMergePaths { .. } => "structurally_resolved_merge_paths",
@@ -331,6 +337,7 @@ impl ReadOperation {
                 GitOperationKind::Read
             }
             Self::BuildRebase { .. } => GitOperationKind::Read,
+            Self::RebaseAvailability { .. } => GitOperationKind::Read,
             Self::ParseRebase { .. } => GitOperationKind::Read,
             Self::MergeConflicts { .. } => GitOperationKind::Read,
             Self::StructuralMergePaths { .. } => GitOperationKind::Read,
@@ -387,6 +394,7 @@ impl ReadResult {
         into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
+        into_rebase_availability => RebaseAvailability: shared_types::RebaseAvailability,
         into_parse_rebase_plan => ParseRebase: RebasePlan,
         into_get_merge_conflicts => MergeConflicts: Vec<MergeConflict>,
         into_structural_merge_paths => StructuralMergePaths: Vec<String>,
@@ -444,6 +452,7 @@ impl ReadResult {
                 | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
                 | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy {})
                 | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
+                | (Self::RebaseAvailability(_), ReadOperation::RebaseAvailability { .. })
                 | (Self::ParseRebase(_), ReadOperation::ParseRebase { .. })
                 | (Self::MergeConflicts(_), ReadOperation::MergeConflicts { .. })
                 | (Self::StructuralMergePaths(_), ReadOperation::StructuralMergePaths { .. })
@@ -761,6 +770,10 @@ fn dispatch_read(
         ReadOperation::BuildRebase { upstream_oid, head_oid } => {
             git_engine::build_rebase_plan(path, &upstream_oid, &head_oid)
                 .map(ReadResult::BuildRebase)
+        }
+        ReadOperation::RebaseAvailability { upstream_oid, head_oid } => {
+            git_engine::rebase_availability(path, &upstream_oid, &head_oid)
+                .map(ReadResult::RebaseAvailability)
         }
         ReadOperation::ParseRebase { plan } => {
             git_engine::parse_rebase_plan(path, plan).map(ReadResult::ParseRebase)

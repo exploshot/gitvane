@@ -1,4 +1,4 @@
-const EXPECTED_COMMAND_COUNT: usize = 328;
+const EXPECTED_COMMAND_COUNT: usize = 331;
 const EXPECTED_SET_PREVIEW_VIEWPORT_SIGNATURE_COUNT: usize = 1;
 const SET_PREVIEW_VIEWPORT_SIGNATURE: &str = "async setPreviewViewport(sessionId: string, bounds: PreviewBounds | null) : Promise<Result<null, IpcError>> {";
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;

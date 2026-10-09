@@ -1,7 +1,9 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use tokio::sync::Notify;
 
 use providers::contract::{
     auth::{
@@ -33,7 +35,7 @@ use providers::transport::{
 };
 use providers::{
     github::{self, GithubAdapter, MAX_GITHUB_ISSUE_SCAN_PAGES},
-    gitlab::{self, GitlabAdapter},
+    gitlab::{self, GitlabAdapter, GitlabDraftNote},
 };
 use reqwest::{
     Method, Request, StatusCode, Url,
@@ -187,7 +189,7 @@ fn instance(kind: ProviderKind, deployment: Deployment) -> ProviderInstance {
 fn account_scope(kind: ProviderKind, deployment: Deployment, account: &str) -> AccountScope {
     AccountScope::new(instance(kind, deployment), AccountId::new(account).unwrap())
 }
-fn client(scope: AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
+fn client<T: HttpTransport + 'static>(scope: AccountScope, transport: Arc<T>) -> ApiClient {
     let credential = BoundCredential::new(
         scope.clone(),
         scope.instance().origin().clone(),
@@ -500,6 +502,11 @@ fn gitlab_merge(instance: &ProviderInstance) -> Value {
     json!({"id":900,"iid":7,"title":"Review","description":"body","state":"opened","draft":false,
         "author":{"username":"author"},"source_project_id":99,"target_project_id":42,"source_branch":"topic","target_branch":"main","sha":HEAD,
         "diff_refs":{"head_sha":HEAD,"base_sha":BASE,"start_sha":BASE},"web_url":format!("{}/group/project/-/merge_requests/7",instance.web_origin().canonical()),"created_at":CREATED,"updated_at":CREATED})
+}
+fn same_project_gitlab_merge(instance: &ProviderInstance) -> Value {
+    let mut merge = gitlab_merge(instance);
+    merge["source_project_id"] = json!(42);
+    merge
 }
 fn github_review() -> Value {
     json!({"id":25,"user":{"login":"reviewer"},"state":"APPROVED","body":"looks good","commit_id":HEAD,"submitted_at":CREATED})
@@ -912,6 +919,10 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
         (429, ConnectionFailure::RateLimited),
         (502, ConnectionFailure::ServerUnavailable),
         (302, ConnectionFailure::Redirect),
+        (301, ConnectionFailure::Moved),
+        (308, ConnectionFailure::Moved),
+        (404, ConnectionFailure::NotFound),
+        (409, ConnectionFailure::Protocol),
     ];
     assert!(cases.len() > 1);
     for (status, expected) in cases {
@@ -1746,7 +1757,9 @@ fn gitlab_ce_approval_omits_enterprise_requirement_count() {
     let approval = gitlab::parse_approvals(&gitlab_ce_approval()).unwrap();
     assert_eq!(approval.required, None);
     assert_eq!(approval.granted, 1);
-    assert_eq!(approval.approvers, vec!["root".to_owned()]);
+    assert_eq!(approval.approvers.len(), 1);
+    assert_eq!(approval.approvers[0].username, "root");
+    assert_eq!(approval.approvers[0].approved_at, None);
     assert!(approval.approved);
 
     let mut enterprise = gitlab_ce_approval();
@@ -1964,8 +1977,10 @@ async fn self_hosted_version_failure_has_a_distinct_secret_free_diagnostic() {
     let gitlab = GitlabAdapter::new(client(gitlab_scope, gitlab_transport.clone())).unwrap();
     let gitlab_error = gitlab.verify_connection().await.unwrap_err();
     assert!(!gitlab_error.to_string().contains(SECRET));
-    assert!(matches!(gitlab_error, Error::Provider { provider, detail }
-        if provider == "gitlab" && detail == ConnectionFailure::UnsupportedVersion.detail()));
+    assert!(
+        matches!(gitlab_error, Error::ProviderVersionBelowMinimum { provider, release, minimum }
+        if provider == "gitlab" && release == "17.0.0" && minimum == "18.0")
+    );
     gitlab_transport.assert_exhausted(2);
 }
 
@@ -2033,14 +2048,11 @@ async fn pagination_keeps_a_successful_page_with_an_http_date_retry_after() {
     transport.assert_exhausted(1);
 }
 
-#[tokio::test]
-async fn gitlab_inline_discussion_keeps_the_diff_version_and_renamed_paths() {
-    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
-    let transport = ScriptedTransport::new(vec![
-        response(gitlab_merge(scope.instance())),
-        response(json!({"id":"discussion","notes":[note()]})),
-    ]);
-    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+fn gitlab_branch(tip: &str) -> Value {
+    json!({"name":"topic","commit":{"id":tip}})
+}
+
+fn gitlab_renamed_inline_note() -> GitlabDraftNote {
     let version = DiffVersion {
         head_oid: HEAD.into(),
         base_oid: Some(BASE.into()),
@@ -2052,21 +2064,250 @@ async fn gitlab_inline_discussion_keeps_the_diff_version_and_renamed_paths() {
         line: 7,
         body: "note".into(),
     };
-    assert!(matches!(
-        adapter
-            .submit_discussion(&identity(&scope), 7, &version, comment, Some("src/old.rs"))
-            .await
-            .unwrap(),
-        WriteOutcome::Confirmed(_)
-    ));
-    transport.assert_exhausted(2);
+    GitlabDraftNote::inline(&version, comment, Some("src/old.rs")).unwrap()
+}
+
+#[tokio::test]
+async fn gitlab_inline_draft_note_keeps_the_diff_version_and_renamed_paths_through_a_204_publish() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(json!([])),
+        response(json!({"id":5})),
+        response(same_project_gitlab_merge(scope.instance())),
+        response(gitlab_branch(HEAD)),
+        text_response(StatusCode::NO_CONTENT, ""),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter
+        .publish_review_notes(&identity(&scope), 7, HEAD, vec![gitlab_renamed_inline_note()])
+        .await
+        .unwrap();
+    assert!(matches!(outcome, WriteOutcome::Confirmed(())));
+    transport.assert_exhausted(5);
     let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[1].method(), Method::POST);
     let payload: Value =
         serde_json::from_slice(requests[1].body().unwrap().as_bytes().unwrap()).unwrap();
     assert_eq!(payload["position"]["head_sha"], HEAD);
     assert_eq!(payload["position"]["base_sha"], BASE);
     assert_eq!(payload["position"]["new_path"], "src/new.rs");
     assert_eq!(payload["position"]["old_path"], "src/old.rs");
+    assert!(requests[3].url().path().ends_with("/projects/42/repository/branches/topic"));
+    assert!(requests[4].url().path().ends_with("/merge_requests/7/draft_notes/bulk_publish"));
+}
+
+struct ConcurrentReviewTransport {
+    merge: Value,
+    first_stage_entered: Notify,
+    release_first_stage: Notify,
+    second_draft_read: Notify,
+    draft_reads: AtomicUsize,
+    staged: AtomicUsize,
+    published: AtomicUsize,
+}
+
+impl HttpTransport for ConcurrentReviewTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            let path = request.url().path();
+            if request.method() == Method::GET && path.ends_with("/draft_notes") {
+                if self.draft_reads.fetch_add(1, Ordering::SeqCst) > 0 {
+                    self.second_draft_read.notify_one();
+                }
+                return response(json!([]));
+            }
+            if request.method() == Method::POST && path.ends_with("/draft_notes") {
+                let stage = self.staged.fetch_add(1, Ordering::SeqCst);
+                if stage == 0 {
+                    self.first_stage_entered.notify_one();
+                    self.release_first_stage.notified().await;
+                }
+                return response(json!({"id": stage + 1}));
+            }
+            if request.method() == Method::GET && path.ends_with("/merge_requests/7") {
+                return response(self.merge.clone());
+            }
+            if request.method() == Method::GET && path.ends_with("/repository/branches/topic") {
+                return response(gitlab_branch(HEAD));
+            }
+            if request.method() == Method::POST && path.ends_with("/bulk_publish") {
+                self.published.fetch_add(1, Ordering::SeqCst);
+                return text_response(StatusCode::NO_CONTENT, "");
+            }
+            panic!("unexpected review request: {} {path}", request.method());
+        })
+    }
+}
+
+#[tokio::test]
+async fn same_account_review_submissions_serialize_before_the_draft_check() {
+    const SECOND_READ_TIMEOUT: Duration = Duration::from_millis(50);
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = Arc::new(ConcurrentReviewTransport {
+        merge: same_project_gitlab_merge(scope.instance()),
+        first_stage_entered: Notify::new(),
+        release_first_stage: Notify::new(),
+        second_draft_read: Notify::new(),
+        draft_reads: AtomicUsize::new(0),
+        staged: AtomicUsize::new(0),
+        published: AtomicUsize::new(0),
+    });
+    let first = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let second = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let first_repository = identity(&scope);
+    let second_repository = identity(&scope);
+    let first_task = tokio::spawn(async move {
+        first
+            .publish_review_notes(&first_repository, 7, HEAD, vec![GitlabDraftNote::body("first")?])
+            .await
+    });
+    transport.first_stage_entered.notified().await;
+    let second_task = tokio::spawn(async move {
+        second
+            .publish_review_notes(
+                &second_repository,
+                7,
+                HEAD,
+                vec![GitlabDraftNote::body("second")?],
+            )
+            .await
+    });
+    let raced =
+        tokio::time::timeout(SECOND_READ_TIMEOUT, transport.second_draft_read.notified()).await;
+    transport.release_first_stage.notify_one();
+    assert!(raced.is_err(), "a second draft check ran while the first batch was staged");
+    assert!(matches!(first_task.await.unwrap(), Ok(WriteOutcome::Confirmed(()))));
+    assert!(matches!(second_task.await.unwrap(), Ok(WriteOutcome::Confirmed(()))));
+    assert_eq!(transport.draft_reads.load(Ordering::SeqCst), 2);
+    assert_eq!(transport.staged.load(Ordering::SeqCst), 2);
+    assert_eq!(transport.published.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn gitlab_fork_review_head_comes_from_the_merge_request_not_the_unreadable_fork() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(json!([])),
+        response(json!({"id":5})),
+        response(gitlab_merge(scope.instance())),
+        text_response(StatusCode::NO_CONTENT, ""),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter
+        .publish_review_notes(&identity(&scope), 7, HEAD, vec![gitlab_renamed_inline_note()])
+        .await
+        .unwrap();
+    assert!(matches!(outcome, WriteOutcome::Confirmed(())));
+    transport.assert_exhausted(4);
+    let requests = transport.requests.lock().unwrap();
+    assert!(requests.len() >= 4);
+    assert!(requests.iter().all(|request| !request.url().path().contains("/repository/branches")));
+}
+
+#[tokio::test]
+async fn gitlab_fork_review_refuses_a_merge_request_head_that_moved() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let mut moved = gitlab_merge(scope.instance());
+    moved["sha"] = json!(BASE);
+    let transport = ScriptedTransport::new(vec![
+        response(json!([])),
+        response(json!({"id":5})),
+        response(moved),
+        text_response(StatusCode::NO_CONTENT, ""),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let refused = adapter
+        .publish_review_notes(&identity(&scope), 7, HEAD, vec![gitlab_renamed_inline_note()])
+        .await;
+    assert!(matches!(refused, Err(Error::Validation { .. })), "{refused:?}");
+    transport.assert_exhausted(4);
+    let requests = transport.requests.lock().unwrap();
+    assert!(requests.iter().all(|request| !request.url().path().ends_with("bulk_publish")));
+    assert!(requests.iter().all(|request| !request.url().path().contains("/repository/branches")));
+}
+
+#[tokio::test]
+async fn gitlab_failed_stage_deletes_its_created_draft_through_a_204_response() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(json!([])),
+        response(json!({"id":5})),
+        response(same_project_gitlab_merge(scope.instance())),
+        response(gitlab_branch(BASE)),
+        text_response(StatusCode::NO_CONTENT, ""),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let refused = adapter
+        .publish_review_notes(&identity(&scope), 7, HEAD, vec![gitlab_renamed_inline_note()])
+        .await;
+    assert!(matches!(refused, Err(Error::Validation { .. })), "{refused:?}");
+    transport.assert_exhausted(5);
+    let requests = transport.requests.lock().unwrap();
+    let deletions: Vec<&Request> =
+        requests.iter().filter(|request| request.method() == Method::DELETE).collect();
+    assert_eq!(deletions.len(), 1);
+    assert!(deletions[0].url().path().ends_with("/draft_notes/5"));
+    assert!(requests.iter().all(|request| !request.url().path().ends_with("bulk_publish")));
+}
+
+#[tokio::test]
+async fn failed_review_cleanup_ignores_a_second_clients_pending_note() {
+    const OWN_DRAFT_ID: u64 = 5;
+    const OTHER_CLIENT_DRAFT_ID: u64 = 99;
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(json!([])),
+        response(json!({"id": OWN_DRAFT_ID})),
+        response(same_project_gitlab_merge(scope.instance())),
+        response(gitlab_branch(BASE)),
+        text_response(StatusCode::NO_CONTENT, ""),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let refused = adapter
+        .publish_review_notes(&identity(&scope), 7, HEAD, vec![gitlab_renamed_inline_note()])
+        .await;
+    assert!(matches!(refused, Err(Error::Validation { .. })), "{refused:?}");
+    transport.assert_exhausted(5);
+    let requests = transport.requests.lock().unwrap();
+    assert!(!requests.is_empty());
+    let deletions: Vec<&Request> =
+        requests.iter().filter(|request| request.method() == Method::DELETE).collect();
+    assert_eq!(deletions.len(), 1);
+    assert!(deletions[0].url().path().ends_with(&format!("/draft_notes/{OWN_DRAFT_ID}")));
+    assert!(requests.iter().all(|request| {
+        !request.url().path().ends_with(&format!("/draft_notes/{OTHER_CLIENT_DRAFT_ID}"))
+    }));
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.method() == Method::GET
+                && request.url().path().ends_with("/draft_notes"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn unattributed_created_note_returns_typed_partial_cleanup_and_deletes_only_known_ids() {
+    const OWN_DRAFT_ID: u64 = 5;
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(json!([])),
+        response(json!({"id": OWN_DRAFT_ID})),
+        response(json!({})),
+        text_response(StatusCode::NO_CONTENT, ""),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let notes = vec![gitlab_renamed_inline_note(), gitlab_renamed_inline_note()];
+    let refused = adapter.publish_review_notes(&identity(&scope), 7, HEAD, notes).await;
+    assert!(matches!(refused, Err(Error::ReviewDraftCleanupIncomplete { .. })), "{refused:?}");
+    transport.assert_exhausted(4);
+    let requests = transport.requests.lock().unwrap();
+    assert!(!requests.is_empty());
+    let deletions: Vec<&Request> =
+        requests.iter().filter(|request| request.method() == Method::DELETE).collect();
+    assert_eq!(deletions.len(), 1);
+    assert!(deletions[0].url().path().ends_with(&format!("/draft_notes/{OWN_DRAFT_ID}")));
 }
 
 #[test]
@@ -2864,4 +3105,132 @@ async fn gitlab_diff_pages_reject_changed_identity_defaults_and_endpoint() {
     }
     assert!(checked > 0);
     assert_eq!(checked, expected);
+}
+
+#[tokio::test]
+async fn gitlab_renamed_project_is_found_by_id_after_a_permanent_redirect_that_is_not_followed() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let redirect_target = "https://evil.test/api/v4/projects/stolen";
+    let transport = ScriptedTransport::new(vec![
+        response_with(StatusCode::MOVED_PERMANENTLY, &[("location", redirect_target)]),
+        response(json!({
+            "id": 42,
+            "path_with_namespace": "group/subgroup/renamed",
+            "web_url": "https://gitlab.com/group/subgroup/renamed"
+        })),
+    ]);
+    let gitlab = GitlabAdapter::new(client(scope, transport.clone())).unwrap();
+    let stale = gitlab
+        .repository(&RepositoryLocator::parse("group/subgroup/project").unwrap())
+        .await
+        .unwrap_err();
+    assert!(matches!(stale, Error::ProviderResponse { status_code: 301, .. }));
+    let found = gitlab.repository_by_remote_id(&RemoteRepositoryId::from_number(42)).await.unwrap();
+    assert_eq!(found.full_path, "group/subgroup/renamed");
+    assert_eq!(found.remote_id, RemoteRepositoryId::from_number(42));
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    let paths: Vec<&str> = requests.iter().map(|request| request.url().path()).collect();
+    assert_eq!(paths.len(), 2);
+    assert!(paths[0].ends_with("/projects/group%2Fsubgroup%2Fproject"));
+    assert!(paths[1].ends_with("/projects/42"));
+    assert!(requests.iter().all(|request| request.url().host_str() == Some("gitlab.com")));
+}
+
+#[tokio::test]
+async fn gitlab_lookup_by_id_rejects_a_project_with_another_numeric_id() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![response(json!({
+        "id": 43,
+        "path_with_namespace": "group/subgroup/renamed",
+        "web_url": "https://gitlab.com/group/subgroup/renamed"
+    }))]);
+    let gitlab = GitlabAdapter::new(client(scope, transport.clone())).unwrap();
+    let outcome = gitlab.repository_by_remote_id(&RemoteRepositoryId::from_number(42)).await;
+    assert!(matches!(outcome, Err(Error::ProviderResponseField { .. })));
+    transport.assert_exhausted(1);
+}
+
+#[test]
+fn gitlab_account_compatibility_reports_the_verdict_and_the_unavailable_capabilities() {
+    use shared_types::provider::{
+        ProviderCapability, ProviderCompatibilityVerdict, ProviderDeployment,
+    };
+    let cases = [
+        (ProviderDeployment::Cloud, None, ProviderCompatibilityVerdict::Compatible),
+        (
+            ProviderDeployment::SelfHosted,
+            Some("18.0.0-ee"),
+            ProviderCompatibilityVerdict::Compatible,
+        ),
+        (
+            ProviderDeployment::SelfHosted,
+            Some("17.11.2"),
+            ProviderCompatibilityVerdict::BelowMinimum,
+        ),
+        (ProviderDeployment::SelfHosted, None, ProviderCompatibilityVerdict::Unverified),
+    ];
+    let mut checked = 0;
+    for (deployment, release, expected) in cases {
+        let report = gitlab::account_compatibility(deployment, release).unwrap();
+        assert_eq!(report.verdict, expected);
+        assert_eq!(report.minimum_version, "18.0");
+        assert_eq!(report.server_version.as_deref(), release);
+        let unavailable: std::collections::BTreeSet<_> =
+            report.unavailable_capabilities.iter().copied().collect();
+        let expected: std::collections::BTreeSet<_> = [
+            ProviderCapability::ReviewSummaries,
+            ProviderCapability::CheckRuns,
+            ProviderCapability::TeamMembership,
+            ProviderCapability::NativeStacks,
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(unavailable.len(), report.unavailable_capabilities.len());
+        assert_eq!(
+            report.unavailable_capabilities.len(),
+            gitlab::GITLAB_UNAVAILABLE_CAPABILITIES.len()
+        );
+        assert!(!unavailable.is_empty());
+        assert_eq!(unavailable, expected);
+        checked += 1;
+    }
+    assert_eq!(checked, cases.len());
+}
+
+#[test]
+fn gitlab_assess_and_account_compatibility_agree_on_every_server_version() {
+    use providers::contract::capability::ServerVersion;
+    use shared_types::provider::{ProviderCompatibilityVerdict, ProviderDeployment};
+    let cases = [
+        (ServerVersion::Cloud, ProviderDeployment::Cloud, None),
+        (
+            ServerVersion::SelfHosted { release: "18.0.0-ee".to_owned() },
+            ProviderDeployment::SelfHosted,
+            Some("18.0.0-ee"),
+        ),
+        (ServerVersion::Undisclosed, ProviderDeployment::SelfHosted, None),
+    ];
+    let case_count = cases.len();
+    let mut checked = 0;
+    for (version, deployment, release) in cases {
+        let expected = gitlab::account_compatibility(deployment, release).unwrap();
+        let assessed = gitlab::GitlabCompatibility::assess(version).unwrap();
+        assert_eq!(assessed.verdict, expected.verdict);
+        assert_eq!(assessed.report(), expected);
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, case_count);
+    let undisclosed = gitlab::GitlabCompatibility::assess(ServerVersion::Undisclosed).unwrap();
+    assert_eq!(undisclosed.verdict, ProviderCompatibilityVerdict::Unverified);
+}
+
+#[test]
+fn gitlab_assess_refuses_only_a_release_below_the_minimum() {
+    use providers::contract::capability::ServerVersion;
+    let below = gitlab::GitlabCompatibility::assess(ServerVersion::SelfHosted {
+        release: "17.11.2".to_owned(),
+    });
+    assert!(matches!(below, Err(Error::ProviderVersionBelowMinimum { .. })));
 }

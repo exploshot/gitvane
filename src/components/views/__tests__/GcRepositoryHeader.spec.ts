@@ -1,13 +1,14 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { defineComponent, h, nextTick } from 'vue'
 
 import { childCommit, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { REPOSITORY_HEADER_COMPACT_BELOW_PX, REPOSITORY_HEADER_COPY, REPOSITORY_VIEW_TABS } from '@/constants/repositoryHeader'
+import { CONFLICT_COPY } from '@/constants/conflict'
 import { COMMIT_ACTION_IDS } from '@/constants/commitActions'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
@@ -15,6 +16,7 @@ import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import type { StatusEntry } from '@/types/generated/bindings'
+import { commitRange } from '@/utils/commitSelection'
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getMergeConflicts: vi.fn(), listBranchIntegrationSessions: vi.fn(),
@@ -27,6 +29,15 @@ const E2E_WINDOW_WORKSPACE_PX = 1188
 const E2E_COMPACT_MARGIN_PX = 64
 const unmerged: StatusEntry = { path: 'story.txt', origPath: null, indexStatus: 'conflicted', worktreeStatus: 'conflicted' }
 const observed: { callback: ResizeObserverCallback; target: Element | null }[] = []
+const IndexedGraphStub = defineComponent({
+  name: 'GcIndexedCommitGraph',
+  props: ['rangeShas', 'compareSha'],
+  emits: ['select', 'commitAction'],
+  setup(_, { expose }) {
+    expose({ resolveCommitRange: async (anchor: string, target: string) => commitRange([childCommit.sha, rootCommit.sha], anchor, target) })
+    return () => h('div')
+  },
+})
 
 class RecordingResizeObserver {
   private readonly entry: { callback: ResizeObserverCallback; target: Element | null }
@@ -71,7 +82,7 @@ function mountView(entries: StatusEntry[] = []) {
   })
   const wrapper = mount(GcRepositoryView, {
     attachTo: document.body,
-    global: { plugins: [pinia], stubs: { GcCommitGraphList: true, GcIndexedCommitGraph: true } },
+    global: { plugins: [pinia], stubs: { GcCommitGraphList: true, GcIndexedCommitGraph: IndexedGraphStub } },
   })
   return { wrapper, repository, shell: useShellStore(pinia), rebase: useRebaseStore(pinia) }
 }
@@ -118,6 +129,24 @@ describe('merged repository header', () => {
     repository.status = { head: 'main', headSha: HEAD_SHA, detached: false, entries: [] }
     await nextTick()
     expect(wrapper.find('[data-ui="repo.operation"]').exists()).toBe(false)
+  })
+
+  it('passes an external merge source from status to the conflict panel', async () => {
+    const { wrapper, repository, shell } = mountView()
+    repository.status = {
+      head: 'main', headSha: HEAD_SHA, detached: false,
+      mergeState: { sourceRef: 'refs/heads/feature/external' }, entries: [unmerged],
+    }
+    await nextTick()
+    shell.navigate({ view: 'repository', surface: 'conflicts' })
+    await flushPromises()
+    expect(wrapper.get('[data-merging]').text()).toBe(CONFLICT_COPY.merging('feature/external', 'main'))
+    repository.status = {
+      head: 'main', headSha: HEAD_SHA, detached: false,
+      mergeState: { sourceRef: null }, entries: [unmerged],
+    }
+    await nextTick()
+    expect(wrapper.get('[data-merging]').text()).toBe(CONFLICT_COPY.mergingInto('main'))
   })
 
   it('replaces the switcher with the rebase mode bar and returns on Cancel', async () => {
@@ -224,6 +253,34 @@ describe('merged repository header', () => {
     expect(wrapper.get('[data-repository-surface="compare"]').attributes('aria-selected')).toBe('true')
   })
 
+  it('gives Shift a highlighted range and Ctrl or Cmd a toggled single partner', async () => {
+    const { wrapper, repository } = mountView()
+    await flushPromises()
+    repository.selectedSha = HEAD_SHA
+    await nextTick()
+    const graph = wrapper.getComponent(GcIndexedCommitGraph)
+    graph.element.addEventListener('click', () => graph.vm.$emit('select', rootCommit.sha))
+
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    await flushPromises()
+    const range = graph.props('rangeShas')
+    expect(range?.size).toBeGreaterThanOrEqual(2)
+    expect(range?.has(HEAD_SHA)).toBe(true)
+    expect(range?.has(rootCommit.sha)).toBe(true)
+
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
+    await nextTick()
+    expect(graph.props('rangeShas')?.size).toBe(0)
+    expect(graph.props('compareSha')).toBeNull()
+    expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(false)
+
+    graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+    await nextTick()
+    expect(graph.props('rangeShas')?.size).toBe(0)
+    expect(graph.props('compareSha')).toBe(rootCommit.sha)
+    expect(wrapper.find('[data-ui="repo.history.compare"]').exists()).toBe(true)
+  })
+
   it('offers Compare once a second commit is added to the History selection', async () => {
     const { wrapper, repository, shell } = mountView()
     await flushPromises()
@@ -233,7 +290,7 @@ describe('merged repository header', () => {
     const graph = wrapper.getComponent(GcIndexedCommitGraph)
     graph.element.addEventListener('click', () => graph.vm.$emit('select', rootCommit.sha))
     graph.element.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
-    await nextTick()
+    await flushPromises()
     expect(repository.selectedSha).toBe(HEAD_SHA)
     const compare = wrapper.get('[data-ui="repo.history.compare"]')
     expect(compare.text()).toBe(REPOSITORY_HEADER_COPY.compareSelected)

@@ -149,6 +149,7 @@ pub fn classify(error: &Error) -> ProviderSignInFailure {
         Error::Provider { .. }
         | Error::ProviderResponse { .. }
         | Error::ProviderRefused { .. }
+        | Error::ProviderVersionBelowMinimum { .. }
         | Error::Validation { .. }
         | Error::Authentication { .. } => ProviderSignInErrorCode::ProviderRejected,
         _ => ProviderSignInErrorCode::Unknown,

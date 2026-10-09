@@ -14,6 +14,7 @@ const RELOCATED_HEAD_SEED: &str = "cc";
 const SECOND_COMMENT_SEED: &str = "29";
 const SECOND_DRAFT_SEED: &str = "f7";
 const DISCARDED_AT: i64 = BASE_TIMESTAMP + 1;
+const SERVER_STARTED_AT: i64 = BASE_TIMESTAMP + 5_000;
 const RELOCATED_START: i32 = 3;
 const RELOCATED_END: i32 = 5;
 const AUTOSAVE_ATTEMPTS: i64 = 3;
@@ -547,4 +548,118 @@ fn appending_a_comment_to_a_submitting_draft_is_refused() {
         store::count_draft_comments(&mut connection, &draft.id).expect("comment count"),
         ZERO_ROWS
     );
+}
+
+#[test]
+fn an_unconfirmed_draft_can_be_discarded_and_a_submitted_one_cannot() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let stuck = review_draft(&head, ReviewDraftState::Drafting);
+    store::save_review_draft(&mut connection, &stuck, &[]).expect("draft written");
+    for (expected, next, at) in [
+        (ReviewDraftState::Drafting, ReviewDraftState::Submitting, DISCARDED_AT),
+        (ReviewDraftState::Submitting, ReviewDraftState::Unconfirmed, DISCARDED_AT + 1),
+    ] {
+        store::transition_review_draft_state(&mut connection, &stuck.id, expected, next, at)
+            .expect("transition");
+    }
+    store::discard_review_draft(&mut connection, &stuck.id, DISCARDED_AT + 2)
+        .expect("unconfirmed discarded");
+    let discarded = store::find_review_draft(&mut connection, &stuck.id).expect("draft lookup");
+    assert_eq!(discarded.map(|record| record.state), Some(ReviewDraftState::Discarded));
+
+    let mut landed = review_draft(&head, ReviewDraftState::Drafting);
+    landed.id = seeded_id(SECOND_DRAFT_SEED);
+    store::save_review_draft(&mut connection, &landed, &[]).expect("second draft written");
+    for (expected, next) in [
+        (ReviewDraftState::Drafting, ReviewDraftState::Submitting),
+        (ReviewDraftState::Submitting, ReviewDraftState::Submitted),
+    ] {
+        store::transition_review_draft_state(
+            &mut connection,
+            &landed.id,
+            expected,
+            next,
+            DISCARDED_AT + 3,
+        )
+        .expect("transition");
+    }
+    assert!(store::discard_review_draft(&mut connection, &landed.id, DISCARDED_AT + 4).is_err());
+    let kept = store::find_review_draft(&mut connection, &landed.id).expect("draft lookup");
+    assert_eq!(kept.map(|record| record.state), Some(ReviewDraftState::Submitted));
+}
+
+#[test]
+fn beginning_a_submission_records_its_start_and_a_later_attempt_replaces_it() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    store::save_review_draft(&mut connection, &draft, &[]).expect("draft written");
+    assert_eq!(
+        store::find_review_draft_submission_started_at(&mut connection, &draft.id)
+            .expect("start lookup before submission"),
+        None
+    );
+
+    store::begin_review_draft_submission(
+        &mut connection,
+        &draft.id,
+        &draft.pull_request_id,
+        DISCARDED_AT,
+        Some(SERVER_STARTED_AT),
+    )
+    .expect("submission begun");
+    store::transition_review_draft_state(
+        &mut connection,
+        &draft.id,
+        ReviewDraftState::Submitting,
+        ReviewDraftState::Unconfirmed,
+        DISCARDED_AT + 1,
+    )
+    .expect("submitting to unconfirmed");
+    assert_eq!(
+        store::find_review_draft_submission_started_at(&mut connection, &draft.id)
+            .expect("start lookup after landing"),
+        Some(SERVER_STARTED_AT)
+    );
+
+    store::reopen_unconfirmed_review_draft(&mut connection, &draft.id, DISCARDED_AT + 2)
+        .expect("reopened");
+    store::begin_review_draft_submission(
+        &mut connection,
+        &draft.id,
+        &draft.pull_request_id,
+        DISCARDED_AT + 3,
+        Some(SERVER_STARTED_AT + 7),
+    )
+    .expect("second submission begun");
+    assert_eq!(
+        store::find_review_draft_submission_started_at(&mut connection, &draft.id)
+            .expect("start lookup after second attempt"),
+        Some(SERVER_STARTED_AT + 7)
+    );
+}
+
+#[test]
+fn a_missing_draft_row_is_not_found_while_a_null_start_is_none() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    store::save_review_draft(&mut connection, &draft, &[]).expect("draft written");
+    assert_eq!(
+        store::find_review_draft_submission_started_at(&mut connection, &draft.id)
+            .expect("null start is a present row"),
+        None
+    );
+    let missing = seeded_id(SECOND_DRAFT_SEED);
+    assert_ne!(missing, draft.id);
+    let error = store::find_review_draft_submission_started_at(&mut connection, &missing)
+        .expect_err("a missing row is not a null start");
+    assert!(matches!(error, shared_errors::Error::RecordNotFound { .. }), "{error:?}");
 }

@@ -22,8 +22,10 @@ export const REBASE_ACTION_LABELS = {
 export const REBASE_ACTIONS = Object.keys(REBASE_ACTION_LABELS) as RebaseAction[]
 export const REBASE_MOVE = { up: -1, down: 1 } as const
 export const REBASE_STEP_PAGE_SIZE = 50
+export const REBASE_RANGE_CONTAINS_MERGE_CODE = 'rebase_range_contains_merge'
 export const REBASE_COPY = {
   heading: 'Interactive rebase',
+  rangeContainsMerge: 'Interactive rebase cannot replay a range that contains a merge commit. Choose a starting commit above the merge.',
   idle: 'Open a repository to prepare a rebase.',
   upstream: 'Upstream commit OID',
   head: 'Head commit OID',

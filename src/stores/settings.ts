@@ -67,8 +67,9 @@ function applyAppearance(appearance: AppSettings['appearance']): void {
   const root = document.documentElement
   root.dataset[ACCENT_DOCUMENT_ATTRIBUTE] = appearance.accent
   root.dataset[CONTENT_WIDTH_DOCUMENT_ATTRIBUTE] = appearance.contentWidth
-  root.style.setProperty(UI_FONT_SIZE_TOKEN, `${appearance.fontSizePx}px`)
-  root.style.setProperty(UI_FONT_OFFSET_TOKEN, `${appearance.fontSizePx - DEFAULT_UI_FONT_SIZE_PX}px`)
+  const fontSizePx = appearance.fontSizePx ?? DEFAULT_UI_FONT_SIZE_PX
+  root.style.setProperty(UI_FONT_SIZE_TOKEN, `${fontSizePx}px`)
+  root.style.setProperty(UI_FONT_OFFSET_TOKEN, `${fontSizePx - DEFAULT_UI_FONT_SIZE_PX}px`)
 }
 
 export const useSettingsStore = defineStore('settings', {
@@ -99,7 +100,7 @@ export const useSettingsStore = defineStore('settings', {
       return state.settings.appearance.accent
     },
     fontSizePx(state): number {
-      return state.settings.appearance.fontSizePx
+      return state.settings.appearance.fontSizePx ?? DEFAULT_UI_FONT_SIZE_PX
     },
     contentWidth(state): AppSettings['appearance']['contentWidth'] {
       return state.settings.appearance.contentWidth

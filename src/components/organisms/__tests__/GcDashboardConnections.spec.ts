@@ -43,6 +43,18 @@ describe('GcDashboardConnections', () => {
     expect(wrapper.get('[data-pr-bucket="authored"]').text()).toContain(DASHBOARD_PR_COPY.empty.authored)
   })
 
+  it('wraps the pull request meta row instead of truncating it in a narrow window', async () => {
+    const { wrapper, store } = mountConnections()
+    store.pages = { reviewRequested: inboxPage('reviewRequested', [inboxRow(1)]), authored: inboxPage('authored', [inboxRow(2)]) }
+    await wrapper.vm.$nextTick()
+    const metaRows = wrapper.findAll('.dashboard-pr-meta')
+    expect(metaRows.length).toBeGreaterThan(0)
+    for (const meta of metaRows) {
+      expect(meta.classes()).toContain('flex-wrap')
+      expect(meta.findAll('.truncate')).toHaveLength(0)
+    }
+  })
+
   it('shows actual review work with account identities and opens the selected request', async () => {
     const { wrapper, store, open, shell } = mountConnections()
     const review = inboxRow(1)

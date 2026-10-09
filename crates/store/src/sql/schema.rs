@@ -792,6 +792,7 @@ diesel::table! {
         verdict -> Text,
         body -> Text,
         updated_at -> BigInt,
+        submission_started_at -> Nullable<BigInt>,
     }
 }
 

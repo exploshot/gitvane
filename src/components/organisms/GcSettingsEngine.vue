@@ -34,6 +34,7 @@ const branchLabel = computed(() => repositoryBranchLabel(
   { unavailable: copy.repositoryUnavailable, loading: copy.branchLoading, detached: copy.detached },
 ))
 const remotesUnavailable = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null || repository.remoteEntriesError !== null)
+const remotesRetryable = computed(() => remotesUnavailable.value || (error.value !== null && !remotesLoaded.value && !remotesLoading.value))
 const options = computed(() => [
   { value: '', label: copy.chooseRemote, disabled: true },
   ...remotes.value.map(entry => ({ value: entry.name, label: `${entry.name} · ${entry.sanitizedUrl}` })),
@@ -114,7 +115,7 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
         <GcSettingsSelect v-model="selected" :label="copy.remote" :options="options" :disabled="pending || remotesLoading" />
       </GcSettingsRow>
       <GcSettingsRow v-if="!remotesUnavailable && remotesLoaded && !remotesLoading && !error && !remotes.length" :label="copy.noRemotes" :description="copy.noRemotesHint" />
-      <div class="gc-settings-row">
+      <div v-if="remotesRetryable" class="gc-settings-row">
         <button type="button" class="gc-settings-button" data-settings-engine-retry :disabled="pending || remotesLoading" @click="load">{{ copy.retry }}</button>
       </div>
     </GcSettingsGroup>

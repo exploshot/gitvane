@@ -10,12 +10,15 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const PLAN_ABOUT: &str = "Build a rebase plan onto an upstream";
+const AVAILABILITY_ABOUT: &str =
+    "Report whether the commits above an upstream can be rebased interactively";
 const RUN_ABOUT: &str = "Build and execute a rebase onto an upstream";
 const CONTINUE_ABOUT: &str = "Continue a paused rebase";
 const SKIP_ABOUT: &str = "Skip the paused commit and continue rebasing";
 const ABORT_ABOUT: &str = "Abort a paused rebase and restore the original head";
 const RECOVERIES_ABOUT: &str = "List recoverable rebase sequencer states";
 const PLAN_COMMAND: &str = "rebase.plan";
+const AVAILABILITY_COMMAND: &str = "rebase.availability";
 const RUN_COMMAND: &str = "rebase.run";
 const CONTINUE_COMMAND: &str = "rebase.continue";
 const SKIP_COMMAND: &str = "rebase.skip";
@@ -40,6 +43,11 @@ pub enum RebaseCommand {
         #[arg(value_name = "UPSTREAM", help = UPSTREAM_HELP, value_parser = parse_text)]
         upstream: String,
     },
+    #[command(about = AVAILABILITY_ABOUT)]
+    Availability {
+        #[arg(value_name = "UPSTREAM", help = UPSTREAM_HELP, value_parser = parse_text)]
+        upstream: String,
+    },
     #[command(about = RUN_ABOUT)]
     Run {
         #[arg(value_name = "UPSTREAM", help = UPSTREAM_HELP, value_parser = parse_text)]
@@ -60,6 +68,7 @@ pub enum RebaseCommand {
 pub async fn run(command: RebaseCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         RebaseCommand::Plan { upstream } => plan(target, &upstream).await,
+        RebaseCommand::Availability { upstream } => availability(target, &upstream).await,
         RebaseCommand::Run { upstream, onto } => {
             run_rebase(target, &upstream, onto.as_deref()).await
         }
@@ -79,6 +88,17 @@ async fn plan(target: &Target, upstream: &str) -> Result<Output, Failure> {
     };
     let text = views::rebase_plan(built);
     Output::new(PLAN_COMMAND, &result, text)
+}
+
+async fn availability(target: &Target, upstream: &str) -> Result<Output, Failure> {
+    let upstream_oid = resolve_revision(target, AVAILABILITY_COMMAND, upstream).await?;
+    let head_oid = resolve_revision(target, AVAILABILITY_COMMAND, HEAD_ALIAS).await?;
+    let result = target.read(ReadOperation::RebaseAvailability { upstream_oid, head_oid }).await?;
+    let ReadResult::RebaseAvailability(availability) = &result else {
+        return Err(result_mismatch(AVAILABILITY_COMMAND));
+    };
+    let text = views::rebase_availability(availability);
+    Output::new(AVAILABILITY_COMMAND, &result, text)
 }
 
 async fn run_rebase(

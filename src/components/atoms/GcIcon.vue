@@ -53,6 +53,8 @@ import {
   GripVertical,
   Copy,
   Loader,
+  ListOrdered,
+  GitCompareArrows,
 } from '@lucide/vue'
 import { ICON_SIZES } from '@/constants/shell'
 import type { IconName } from '@/constants/shell'
@@ -84,6 +86,8 @@ const ICONS: Record<IconName, Component> = {
   copy: Copy,
   close: X,
   spinner: Loader,
+  listOrdered: ListOrdered,
+  gitCompare: GitCompareArrows,
   chevronDown: ChevronDown,
   chevronUp: ChevronUp,
   chevronLeft: ChevronLeft,

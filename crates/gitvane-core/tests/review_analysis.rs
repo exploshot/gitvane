@@ -71,7 +71,7 @@ fn commit_hotspot_review(repository: &git2::Repository) -> String {
 }
 
 #[test]
-fn repository_hotspots_change_published_review_order() {
+fn repository_hotspots_change_order_and_broken_history_records_unavailability() {
     let directory = tempfile::tempdir().expect("review fixture directory");
     let repository = git2::Repository::init(directory.path()).expect("review repository");
     for file in [FIRST_REVIEW_FILE, SECOND_REVIEW_FILE] {
@@ -164,6 +164,28 @@ fn repository_hotspots_change_published_review_order() {
         .find(|file| file.path == SECOND_REVIEW_FILE)
         .expect("second published file");
     assert!(second.ranking.order_rank < first.ranking.order_rank);
+    std::fs::write(directory.path().join(".git/refs/heads/broken"), format!("{HEAD_OID}\n"))
+        .expect("broken unrelated ref");
+    assert!(git_engine::get_commit_graph(path).is_err());
+    let mut published_summary = None;
+    let (degraded, _) = analyze_with_repository_hotspots(
+        path,
+        &inventory,
+        &ReviewOrderRuleTable::default(),
+        &ReviewOrderRuleSource::Global,
+        HOTSPOT_REVIEW_TIME,
+        &|| Ok(()),
+        &mut |_, _, _, _| Ok(()),
+        &mut |partition| {
+            published_summary = Some(partition.summary.clone());
+            Ok("degraded-generation".to_owned())
+        },
+        &mut |_| Ok(()),
+    )
+    .expect("published review without hotspot history");
+    assert_eq!(degraded.files.len(), inventory.files.len());
+    assert!(degraded.summary.contains("Hotspot history unavailable:"));
+    assert_eq!(published_summary, Some(degraded.summary));
 }
 
 struct NoHttp;

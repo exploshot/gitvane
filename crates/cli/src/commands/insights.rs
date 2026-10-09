@@ -11,6 +11,12 @@ use crate::target::Target;
 const HOTSPOTS_COMMAND: &str = "insights.hotspots";
 const DEFAULT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
 const SECONDS_OUT_OF_RANGE: &str = "current time is outside the hotspot window range";
+const UNAVAILABLE_PREFIX: &str = "Unavailable: ";
+
+pub fn unavailable(reason: String) -> Result<Output, Failure> {
+    let hotspots = FileHotspots::Unavailable { reason: reason.clone() };
+    Output::new(HOTSPOTS_COMMAND, &hotspots, format!("{UNAVAILABLE_PREFIX}{reason}\n"))
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum InsightsCommand {
@@ -38,21 +44,29 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
                     })?
                 }
             };
-            let result = target
+            let result = match target
                 .indexed_read(
                     ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
                     None,
                 )
-                .await?;
+                .await
+            {
+                Ok(result) => result,
+                Err(error) => return unavailable(error.message()),
+            };
             let ReadResult::CommitIndexStatus(status) = result else {
                 return Err(result_mismatch(HOTSPOTS_COMMAND));
             };
-            let result = target
+            let result = match target
                 .indexed_read(
                     ReadOperation::FileHotspots { snapshot: status.snapshot, since },
                     None,
                 )
-                .await?;
+                .await
+            {
+                Ok(result) => result,
+                Err(error) => return unavailable(error.message()),
+            };
             let ReadResult::FileHotspots(hotspots) = result else {
                 return Err(result_mismatch(HOTSPOTS_COMMAND));
             };

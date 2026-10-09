@@ -1,7 +1,7 @@
-use std::collections::BTreeMap;
-
-use review_analysis::{ReviewAnalysisPhaseDurations, analyze_pull_request_with_rules_and_hotspots};
-use shared_errors::{Result, ReviewOrderRuleSource};
+use review_analysis::{
+    ReviewAnalysisPhaseDurations, ReviewHotspotInput, analyze_pull_request_with_rules_and_hotspots,
+};
+use shared_errors::{Error, Result, ReviewOrderRuleSource, ReviewRepositoryRejection};
 use shared_types::{
     ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewOrderRuleTable,
 };
@@ -9,6 +9,16 @@ use workspace_runtime::file_hotspots::{FileHotspots, from_indexed_commits};
 
 const REVIEW_HOTSPOT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
 const REVIEW_HOTSPOT_TIME_OUT_OF_RANGE: &str = "review hotspot window is outside timestamp range";
+const REVIEW_HOTSPOT_GRAPH_LIMIT: &str = "commit graph exceeds the hotspot analysis limit";
+
+fn hotspot_error(error: Error) -> Result<ReviewHotspotInput> {
+    match error {
+        Error::ReviewAnalysisCancelled
+        | Error::JobCancelled { .. }
+        | Error::ReviewRepository { reason: ReviewRepositoryRejection::Interrupted } => Err(error),
+        error => Ok(ReviewHotspotInput::Unavailable { reason: error.to_string() }),
+    }
+}
 
 pub fn analyze_with_repository_hotspots(
     repo_path: &str,
@@ -25,18 +35,37 @@ pub fn analyze_with_repository_hotspots(
         shared_errors::Error::Validation { reason: REVIEW_HOTSPOT_TIME_OUT_OF_RANGE.to_owned() }
     })?;
     checkpoint()?;
-    let commits = git_engine::get_commit_graph(repo_path)?;
+    let commits = match git_engine::get_commit_graph(repo_path) {
+        Ok(commits) => commits,
+        Err(error) => {
+            let availability = hotspot_error(error)?;
+            checkpoint()?;
+            return analyze_pull_request_with_rules_and_hotspots(
+                repo_path,
+                inventory,
+                rule_table,
+                table_source,
+                &availability,
+                progress,
+                begin,
+                publish,
+            );
+        }
+    };
     checkpoint()?;
-    let scores = if commits.len() >= git_engine::MAX_COMMIT_GRAPH_NODES {
-        BTreeMap::new()
+    let availability = if commits.len() >= git_engine::MAX_COMMIT_GRAPH_NODES {
+        ReviewHotspotInput::Unavailable { reason: REVIEW_HOTSPOT_GRAPH_LIMIT.to_owned() }
     } else {
-        match from_indexed_commits(repo_path, &commits, since, checkpoint)? {
-            FileHotspots::Available { files, .. } => files
-                .into_iter()
-                .filter(|file| file.hotspot)
-                .map(|file| (file.path, file.commit_count))
-                .collect(),
-            FileHotspots::Unavailable { .. } => BTreeMap::new(),
+        match from_indexed_commits(repo_path, &commits, since, checkpoint) {
+            Ok(FileHotspots::Available { files, .. }) => ReviewHotspotInput::Available(
+                files
+                    .into_iter()
+                    .filter(|file| file.hotspot)
+                    .map(|file| (file.path, file.commit_count))
+                    .collect(),
+            ),
+            Ok(FileHotspots::Unavailable { reason }) => ReviewHotspotInput::Unavailable { reason },
+            Err(error) => hotspot_error(error)?,
         }
     };
     checkpoint()?;
@@ -45,7 +74,7 @@ pub fn analyze_with_repository_hotspots(
         inventory,
         rule_table,
         table_source,
-        &scores,
+        &availability,
         progress,
         begin,
         publish,

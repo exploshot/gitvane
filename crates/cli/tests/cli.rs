@@ -7,6 +7,8 @@ use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, GlobalArgs};
 use std::ffi::OsString;
 
+const BROKEN_REF_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
 #[test]
 fn hotspots_accept_since_and_json_in_both_global_positions() {
     let forms = [
@@ -35,6 +37,29 @@ fn hotspots_json_exposes_repository_scoped_file_churn() {
     assert_eq!(files[0]["insertions"], 1);
     assert_eq!(files[0]["commitCount"], 1);
     assert_eq!(reply["result"]["state"], "available");
+}
+
+#[test]
+fn hotspots_json_reports_unavailable_when_repository_path_is_missing() {
+    let directory = tempfile::tempdir().expect("directory");
+    let missing = directory.path().join("missing");
+    let (exit, reply) = common::json_in(&missing, ["insights", "hotspots", "--since", "0"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"]["state"], "unavailable");
+    assert!(reply["result"]["reason"].as_str().expect("reason").contains("not accessible"));
+}
+
+#[test]
+fn hotspots_json_reports_unavailable_when_history_status_fails() {
+    let fixture = common::repository();
+    let reference = fixture.path.join(".git/refs/heads/broken");
+    std::fs::write(reference, format!("{BROKEN_REF_OID}\n")).expect("broken history ref");
+    assert!(git_engine::get_commit_graph(fixture.path.to_str().expect("repository path")).is_err());
+    let (exit, reply) = common::json_in(&fixture.path, ["insights", "hotspots", "--since", "0"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["result"]["state"], "unavailable");
+    assert!(!reply["result"]["reason"].as_str().expect("reason").is_empty());
 }
 
 #[test]

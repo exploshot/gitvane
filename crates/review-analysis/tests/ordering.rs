@@ -4,7 +4,7 @@ use std::path::Path;
 
 use git2::{IndexAddOption, Repository, Signature};
 use review_analysis::{
-    analyze_pull_request, analyze_pull_request_with_rules,
+    ReviewHotspotInput, analyze_pull_request, analyze_pull_request_with_rules,
     analyze_pull_request_with_rules_and_hotspots,
     analyze_pull_request_with_rules_and_phase_durations, validate_review_analysis,
     validate_review_analysis_with_rules,
@@ -2120,7 +2120,7 @@ fn hotspot_file_precedes_tied_unrelated_file_in_review_order() {
         &fixture.inventory,
         &ReviewOrderRuleTable::default(),
         &ReviewOrderRuleSource::Global,
-        &hotspots,
+        &ReviewHotspotInput::Available(hotspots),
         &mut |_, _, _, _| Ok(()),
         &mut |_| Ok("generation".to_owned()),
         &mut |_| Ok(()),
@@ -2131,6 +2131,29 @@ fn hotspot_file_precedes_tied_unrelated_file_in_review_order() {
         file_of(&analysis, second).ranking.order_rank
             < file_of(&analysis, first).ranking.order_rank
     );
+}
+
+#[test]
+fn unavailable_hotspot_history_is_recorded_before_review_publication() {
+    let fixture = fixture();
+    let mut published_summary = None;
+    let (analysis, _) = analyze_pull_request_with_rules_and_hotspots(
+        &repository_path(&fixture),
+        &fixture.inventory,
+        &ReviewOrderRuleTable::default(),
+        &ReviewOrderRuleSource::Global,
+        &ReviewHotspotInput::Unavailable { reason: "broken unrelated ref".to_owned() },
+        &mut |_, _, _, _| Ok(()),
+        &mut |partition| {
+            published_summary = Some(partition.summary.clone());
+            Ok("generation".to_owned())
+        },
+        &mut |_| Ok(()),
+    )
+    .expect("review without hotspot history");
+    assert!(analysis.files.len() >= 2);
+    assert!(analysis.summary.contains("Hotspot history unavailable: broken unrelated ref"));
+    assert_eq!(published_summary, Some(analysis.summary));
 }
 
 #[test]

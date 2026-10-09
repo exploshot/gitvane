@@ -20,6 +20,9 @@ const INITIAL_COMMIT: &str = "initial";
 const EXECUTABLE_MODE: u32 = 0o755;
 const FILE_BYTES: &[u8] = b"\xff\x80\r\nlast";
 const MOUNT_DIRECTORY: &str = "mounted-directory";
+const MOUNT_NONCE_FILE: &str = ".gitvane-mount-nonce";
+const MOUNT_NONCE_MODE: u32 = 0o600;
+const MOUNT_NONCE_BYTES: usize = 32;
 
 struct Fixture {
     _root: TempDir,
@@ -92,6 +95,42 @@ fn real_agent_worktree_has_one_share_and_preserves_file_properties() {
     assert_eq!(read.mode & EXECUTABLE_MODE, EXECUTABLE_MODE);
     assert_eq!(read.modified, metadata.modified().expect("host mtime"));
     assert_eq!(read.modified, timestamp);
+}
+
+#[test]
+fn mount_challenge_is_fresh_private_and_removed_after_verification_or_failure() {
+    let fixture = Fixture::new();
+    let challenge = fixture.identity.canonical_path.join(MOUNT_NONCE_FILE);
+    let mut first = fixture.share();
+    let first_bytes = fs::read(&challenge).expect("first challenge");
+    assert_eq!(first_bytes.len(), MOUNT_NONCE_BYTES);
+    assert_eq!(
+        fs::metadata(&challenge).expect("challenge mode").permissions().mode() & 0o777,
+        MOUNT_NONCE_MODE
+    );
+    let first_identity = first.mount_identity().expect("first mount identity");
+    first.clear_mount_identity().expect("clear after verification");
+    assert!(!challenge.exists());
+    drop(first);
+    let second = fixture.share();
+    let second_bytes = fs::read(&challenge).expect("second challenge");
+    assert_eq!(second_bytes.len(), MOUNT_NONCE_BYTES);
+    assert_ne!(first_bytes, second_bytes);
+    assert_ne!(first_identity, second.mount_identity().expect("second mount identity"));
+    drop(second);
+    assert!(!challenge.exists());
+}
+
+#[test]
+fn stale_mount_challenge_is_refused_before_boot() {
+    let fixture = Fixture::new();
+    let challenge = fixture.identity.canonical_path.join(MOUNT_NONCE_FILE);
+    fs::write(&challenge, [7_u8; MOUNT_NONCE_BYTES]).expect("stale challenge");
+    assert_unsafe(
+        WorktreeShare::prepare(&fixture.identity, &fixture.checkout, fence()),
+        MicroVmStage::Mount,
+    );
+    assert_eq!(fs::read(&challenge).expect("stale challenge retained"), [7_u8; MOUNT_NONCE_BYTES]);
 }
 
 #[test]

@@ -20,8 +20,8 @@ use agents::microvm::backend::{
 };
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::protocol::{
-    GuestChannel, GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity, PROTOCOL_VERSION,
-    StdioChannel,
+    GuestChannel, GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MANIFEST_DIGEST_HEX_BYTES,
+    MountIdentity, PROTOCOL_VERSION, StdioChannel,
 };
 use agents::microvm::session::{
     GatewayEgressDecision, GatewayEgressOutcome, GatewayEgressRequest, GatewayEgressResponse,
@@ -1578,7 +1578,7 @@ impl SessionBackend for FakeBackend {
             fs::rename(&self.worktree_path, &moved).expect("move held worktree");
             fs::create_dir(&self.worktree_path).expect("replacement share");
             *self.mounted_root.lock().expect("mounted root") =
-                Some(MountIdentity { gitlink: "other-worktree".to_owned() });
+                Some(MountIdentity { sha256: "a".repeat(MANIFEST_DIGEST_HEX_BYTES) });
             fs::remove_dir(&self.worktree_path).expect("remove replacement");
             fs::rename(&moved, &self.worktree_path).expect("restore held worktree");
         }
@@ -2046,6 +2046,7 @@ impl GuestTransport for FakeTransport {
         _backend: &BackendHandle,
         description: &SessionDescription,
         nonce: &[u8; HOST_NONCE_BYTES],
+        _mount_identity: &MountIdentity,
     ) -> Result<GuestHandshake> {
         self.log.lock().expect("log").push("handshake");
         let mut accepted = GuestHandshake {
@@ -2714,6 +2715,7 @@ async fn hardlink_added_during_mount_refuses_before_guest_task() {
 #[tokio::test]
 async fn swapped_mount_root_is_refused_before_guest_task() {
     let fixture = Fixture::new(Some(Failure::MountSwapped));
+    let challenge = fixture.worktree.canonical_path.join(".gitvane-mount-nonce");
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
     assert!(matches!(
         result,
@@ -2727,13 +2729,16 @@ async fn swapped_mount_root_is_refused_before_guest_task() {
     assert!(log.contains(&"handshake"));
     assert!(log.contains(&"backend_stop"));
     assert!(!log.contains(&"issue"));
+    assert!(!challenge.exists());
 }
 
 #[tokio::test]
 async fn matching_mount_root_is_accepted() {
     let fixture = Fixture::new(Some(Failure::MountMatching));
+    let challenge = fixture.worktree.canonical_path.join(".gitvane-mount-nonce");
     let (session, _events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("matching mount");
+    assert!(!challenge.exists());
     assert!(fixture.log.lock().expect("log").contains(&"issue"));
     session.stop(STOP_GRACE).await.expect("stop");
 }

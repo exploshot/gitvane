@@ -11,7 +11,7 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 const CHANNEL_COUNT: usize = 6;
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_SESSION_ID: &str = "fedcba9876543210fedcba9876543210";
-const TEST_GITLINK: &str = "6769746469723a202f7265706f2f776f726b74726565";
+const TEST_MOUNT_HASH: &str = "a3bdc1f718e7f314326fb22d95facb9f96e6b193178c8a549a9d0a40dd72c957";
 const VERSION_OFFSET: usize = FRAME_LENGTH_PREFIX_BYTES;
 const CHANNEL_OFFSET: usize = FRAME_LENGTH_PREFIX_BYTES + 1;
 
@@ -179,7 +179,7 @@ fn malformed_handshake_identity_bytes_are_refused() {
 #[test]
 fn malformed_mount_root_report_is_mount_mismatch() {
     let mut proof = serde_json::to_value(handshake()).expect("handshake value");
-    proof["mount_root"] = serde_json::json!({ "gitlink": 1 });
+    proof["mount_root"] = serde_json::json!({ "sha256": 1 });
     let payload = serde_json::to_vec(&proof).expect("handshake payload");
     assert!(matches!(
         GuestHandshake::decode(&payload),
@@ -193,7 +193,7 @@ fn malformed_mount_root_report_is_mount_mismatch() {
     let missing = GuestHandshake::decode(&serde_json::to_vec(&missing).expect("missing root"))
         .expect("handshake without root");
     assert!(matches!(
-        missing.verify_mount_root(&MountIdentity { gitlink: TEST_GITLINK.to_owned() }),
+        missing.verify_mount_root(&MountIdentity { sha256: TEST_MOUNT_HASH.to_owned() }),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Mount,
             reason: MicroVmRefusal::ShareMountMismatch,
@@ -202,12 +202,12 @@ fn malformed_mount_root_report_is_mount_mismatch() {
 }
 
 #[test]
-fn mount_proof_uses_gitlink_bytes_and_rejects_legacy_device_identity() {
-    let expected = MountIdentity { gitlink: TEST_GITLINK.to_owned() };
+fn mount_proof_rejects_copied_gitlink_and_stale_nonce_hash() {
+    let expected = MountIdentity { sha256: TEST_MOUNT_HASH.to_owned() };
     let mut proof = handshake();
     proof.mount_root = Some(expected.clone());
-    proof.verify_mount_root(&expected).expect("matching gitlink");
-    let different = MountIdentity { gitlink: "6769746469723a202f6f74686572".to_owned() };
+    proof.verify_mount_root(&expected).expect("matching challenge");
+    let different = MountIdentity { sha256: "b".repeat(MANIFEST_DIGEST_HEX_BYTES) };
     assert!(matches!(
         proof.verify_mount_root(&different),
         Err(Error::MicroVmRefused {
@@ -215,8 +215,16 @@ fn mount_proof_uses_gitlink_bytes_and_rejects_legacy_device_identity() {
             reason: MicroVmRefusal::ShareMountMismatch,
         })
     ));
+    proof.mount_root = Some(different);
+    assert!(matches!(
+        proof.verify_mount_root(&expected),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::ShareMountMismatch,
+        })
+    ));
     let mut legacy = serde_json::to_value(&proof).expect("handshake value");
-    legacy["mount_root"] = serde_json::json!({ "device": 1, "inode": 1 });
+    legacy["mount_root"] = serde_json::json!({ "gitlink": "same bytes" });
     let legacy = serde_json::to_vec(&legacy).expect("legacy handshake");
     assert!(matches!(
         GuestHandshake::decode(&legacy),

@@ -47,7 +47,7 @@ use super::backend::{
 use super::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use super::protocol::{
     FrameLimits, GuestChannel, GuestFrame, GuestFrameValidator, GuestHandshake, HOST_NONCE_BYTES,
-    StdioChannel,
+    MountIdentity, StdioChannel,
 };
 use super::share::{WorktreeShare, scan_held_tree};
 use super::task_protocol::{self, GuestTaskProtocol};
@@ -1000,6 +1000,7 @@ pub trait GuestTransport: Send + Sync {
         backend: &BackendHandle,
         description: &SessionDescription,
         nonce: &[u8; HOST_NONCE_BYTES],
+        mount_identity: &MountIdentity,
     ) -> Result<GuestHandshake>;
     fn send(&self, frame: GuestFrame) -> Result<()>;
     fn exchange(&self, frame: GuestFrame) -> Result<GuestFrame>;
@@ -1459,8 +1460,14 @@ impl MicroVmSession {
             Err(error) => return guard.abort(error).await,
         };
         let binding = backend.share_binding();
+        let hello_mount_identity = mount_identity.clone();
         let handshake = tokio::task::spawn_blocking(move || {
-            handshake_transport.handshake(&handshake_backend, &handshake_description, &nonce)
+            handshake_transport.handshake(
+                &handshake_backend,
+                &handshake_description,
+                &nonce,
+                &hello_mount_identity,
+            )
         })
         .await
         .map_err(|_| failed(MicroVmStage::Handshake, &spec.description.session_id))
@@ -1476,7 +1483,12 @@ impl MicroVmSession {
             }
             Ok(())
         });
-        if let Err(error) = handshake {
+        let cleared = guard
+            .share
+            .as_mut()
+            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch))
+            .and_then(WorktreeShare::clear_mount_identity);
+        if let Err(error) = handshake.and(cleared) {
             return guard.abort(error).await;
         }
         let capability = match services.gateway.issue(
@@ -3597,12 +3609,17 @@ impl GuestTransport for NativeGuestTransport {
         backend: &BackendHandle,
         description: &SessionDescription,
         nonce: &[u8; HOST_NONCE_BYTES],
+        mount_identity: &MountIdentity,
     ) -> Result<GuestHandshake> {
         let mut control = backend.connect_vsock(RELAY_PORT)?;
-        let mut greeting =
-            Vec::with_capacity(CONTROL_HELLO.len() + description.guest_manifest_sha256().len());
+        let mut greeting = Vec::with_capacity(
+            CONTROL_HELLO.len()
+                + description.guest_manifest_sha256().len()
+                + mount_identity.sha256.len(),
+        );
         greeting.extend_from_slice(CONTROL_HELLO);
         greeting.extend_from_slice(description.guest_manifest_sha256().as_bytes());
+        greeting.extend_from_slice(mount_identity.sha256.as_bytes());
         let hello = GuestFrame::new(
             GuestChannel::Control,
             description.session_id.clone(),

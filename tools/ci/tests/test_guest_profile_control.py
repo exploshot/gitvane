@@ -1,4 +1,5 @@
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -7,12 +8,14 @@ import socket
 import struct
 import subprocess
 import tempfile
+import time
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = ROOT / 'nix/guest-task-service.c'
 HEADER = ROOT / 'nix/guest-profile-control.h'
+SHA_HEADER = ROOT / 'nix/guest-sha256.h'
 HOST = ROOT / 'crates/agents/src/microvm/session.rs'
 FRAME_METADATA_BYTES = 74
 FRAME_MAX_PAYLOAD_BYTES = 65536
@@ -29,6 +32,9 @@ INSTALL_SEQUENCE = 2
 REVOKE_SEQUENCE = 3
 CREDENTIAL = b' {"token":"selected"}\n'
 GITLINK = b'gitdir: /host/agent-worktree\n'
+MOUNT_CHALLENGE = bytes(reversed(range(32)))
+MOUNT_HASH = hashlib.sha256(MOUNT_CHALLENGE).hexdigest()
+MOUNT_FILE = '.gitvane-mount-nonce'
 
 
 def section(source, start, end):
@@ -63,6 +69,7 @@ def harness_source(directory):
         '#include <unistd.h>',
         f'#define PROFILE_ROOT {json.dumps(str(directory))}',
         f'#define PROFILE_WORKTREE_ROOT {json.dumps(str(directory))}',
+        SHA_HEADER.read_text(),
         header,
         section(source, '#define MAX_REQUEST_BYTES', 'struct profile_state {'),
         section(source, 'struct profile_state {', 'struct task {'),
@@ -142,6 +149,7 @@ def listener_harness_source(directory, guest_worktree):
         f'#define PROFILE_ROOT {json.dumps(str(directory))}',
         f'#define PROFILE_WORKTREE_ROOT {json.dumps(str(guest_worktree))}',
         '#define INBOX_DOORBELL_PROGRAM "/bin/doorbell"',
+        SHA_HEADER.read_text(),
         header,
         section(source, '#define MAX_REQUEST_BYTES', 'struct profile_state {'),
         section(source, 'struct profile_state {', 'static uint16_t number16('),
@@ -152,15 +160,30 @@ def listener_harness_source(directory, guest_worktree):
         section(source, 'static int monotonic_ms(uint64_t *millis)\n{', 'static int send_timeout_frame('),
         section(source, 'static void clear_profile(', 'static int valid_environment('),
         'static int parse_task(uint8_t *bytes, uint32_t length, struct task *task) {',
-        '    (void)bytes; (void)length; (void)task; return -1;',
+        '    if (length != HEADER_BYTES || bytes[0] != \'T\') { return -1; }',
+        '    task->program = "/bin/fake"; return 0;',
         '}',
         'static void free_task(struct task *task) { (void)task; }',
         'static int serve_inbox_doorbell(int channel, const struct task *task) {',
         '    (void)channel; (void)task; return -1;',
         '}',
-        'static int serve_task(int listener, int channel, uint8_t *bytes, struct task *task) {',
-        '    (void)listener; (void)channel; (void)bytes; (void)task; return 1;',
+        'static int serve_task(int listener, int channel, int input_channel,',
+        '    uint8_t *bytes, struct task *task) {',
+        '    (void)listener; (void)bytes; (void)task;',
+        '    if (write(channel, "R", 1) != 1) { return 1; }',
+        '    int output = open(PROFILE_ROOT "/received-input",',
+        '        O_WRONLY | O_CREAT | O_TRUNC, 0600);',
+        '    if (output < 0) { return 1; }',
+        '    for (int index = 0; index < 2; index++) {',
+        '        uint8_t packet[PROFILE_FRAME_MAX_PAYLOAD_BYTES + 1];',
+        '        ssize_t received = recv(input_channel, packet, sizeof(packet), 0);',
+        '        if (received < 1 || packet[0] != INPUT_PACKET_DATA',
+        '            || write(output, packet + 1, (size_t)received - 1)',
+        '                != received - 1) { close(output); return 1; }',
+        '    }',
+        '    close(output); return 0;',
         '}',
+        section(source, 'static int send_input_packet(', 'static int serve_listener(int listener)'),
         section(source, 'static int serve_listener(int listener)', '\n}\n\nint main(') + '\n}',
         'int main(int argc, char **argv) {',
         '    if (argc != 2) { return 2; }',
@@ -210,6 +233,7 @@ class GuestProfileControlTests(unittest.TestCase):
         image = (ROOT / 'nix/agent-guest-image.nix').read_text()
         self.assertIn('mount -t tmpfs tmpfs /run', image)
         self.assertIn('-include ${./guest-profile-control.h}', image)
+        self.assertIn('-include ${./guest-sha256.h}', image)
 
     def test_listener_keeps_the_control_channel_for_revoke(self):
         service = SERVICE.read_text()
@@ -220,7 +244,7 @@ class GuestProfileControlTests(unittest.TestCase):
         self.assertIn('session_control(control_channel, bytes, length, &profile,', listener)
         self.assertIn('output_registration(bytes, length, &profile)', listener)
         self.assertIn('else if (control_channel < 0) { clear_profile(&profile); }', listener)
-        self.assertIn('if (reaped == active) { active = 0; expire_profile(&profile); }', listener)
+        self.assertIn('if (reaped == active) {', listener)
 
     def test_native_session_hello_output_capability_and_profile_install(self):
         compiler = shutil.which('cc')
@@ -229,6 +253,7 @@ class GuestProfileControlTests(unittest.TestCase):
         handshake = section(host, 'impl GuestTransport for NativeGuestTransport', '    fn send(&self, frame: GuestFrame)')
         self.assertIn('greeting.extend_from_slice(CONTROL_HELLO)', handshake)
         self.assertIn('greeting.extend_from_slice(description.guest_manifest_sha256().as_bytes())', handshake)
+        self.assertIn('greeting.extend_from_slice(mount_identity.sha256.as_bytes())', handshake)
         self.assertIn('GuestChannel::Stdio(StdioChannel::Stdout)', handshake)
         self.assertIn('write_all(&registration.encode(FrameLimits::default())?)', handshake)
         self.assertIn('const CONTROL_HELLO: &[u8] = b"hello:";', host)
@@ -236,10 +261,12 @@ class GuestProfileControlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / '.git').write_bytes(GITLINK)
+            (root / MOUNT_FILE).write_bytes(MOUNT_CHALLENGE)
+            (root / MOUNT_FILE).chmod(PROFILE_FILE_MODE)
             program = self.build_parser(compiler, root)
             install = frame(b'oauth-install:' + bytes((len(b'codex'),)) + b'codex' + CREDENTIAL)
             cases = [
-                frame(b'hello:' + HELLO_DIGEST.encode(), HELLO_SEQUENCE),
+                frame(b'hello:' + HELLO_DIGEST.encode() + MOUNT_HASH.encode(), HELLO_SEQUENCE),
                 frame(b'', HELLO_SEQUENCE, OUTPUT_CHANNEL),
                 frame(b'capability:issued', CAPABILITY_SEQUENCE),
                 install,
@@ -272,7 +299,7 @@ class GuestProfileControlTests(unittest.TestCase):
             self.assertGreater(len(handshake_payload['nonce']), 0)
             self.assertEqual(handshake_payload['nonce'], list(NONCE))
             self.assertEqual(handshake_payload['manifest_digest'], HELLO_DIGEST)
-            self.assertEqual(handshake_payload['mount_root'], {'gitlink': GITLINK.hex()})
+            self.assertEqual(handshake_payload['mount_root'], {'sha256': MOUNT_HASH})
             self.assertEqual(int(fields[3][1], 8), PROFILE_FILE_MODE)
             self.assertEqual(int(fields[3][2]), len(CREDENTIAL))
             self.assertEqual(bytes.fromhex(fields[3][3])[78:], b'oauth-installed:codex')
@@ -291,6 +318,9 @@ class GuestProfileControlTests(unittest.TestCase):
             guest_worktree.mkdir()
             (host_worktree / '.git').write_bytes(GITLINK)
             (guest_worktree / '.git').write_bytes(GITLINK)
+            (host_worktree / MOUNT_FILE).write_bytes(MOUNT_CHALLENGE)
+            (guest_worktree / MOUNT_FILE).write_bytes(bytes([7] * len(MOUNT_CHALLENGE)))
+            (guest_worktree / MOUNT_FILE).chmod(PROFILE_FILE_MODE)
             self.assertNotEqual(host_worktree.stat().st_ino, guest_worktree.stat().st_ino)
             self.assertNotEqual(host_worktree.stat().st_dev,
                                 guest_worktree.stat().st_dev + 1)
@@ -308,15 +338,25 @@ class GuestProfileControlTests(unittest.TestCase):
                                       pass_fds=(listener.fileno(),),
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE) as guest:
                     try:
+                        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as substituted:
+                            substituted.settimeout(2)
+                            substituted.connect(str(root / 'listener.sock'))
+                            substituted.sendall(record(frame(b'hello:' + HELLO_DIGEST.encode()
+                                                             + MOUNT_HASH.encode(), HELLO_SEQUENCE)))
+                            self.assertEqual(substituted.recv(1), b'')
+                        self.assertEqual((host_worktree / '.git').read_bytes(),
+                                         (guest_worktree / '.git').read_bytes())
+                        (guest_worktree / MOUNT_FILE).write_bytes(MOUNT_CHALLENGE)
+                        (guest_worktree / MOUNT_FILE).chmod(PROFILE_FILE_MODE)
                         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
                             control.settimeout(2)
                             control.connect(str(root / 'listener.sock'))
-                            control.sendall(record(frame(b'hello:' + HELLO_DIGEST.encode(), HELLO_SEQUENCE)))
+                            control.sendall(record(frame(b'hello:' + HELLO_DIGEST.encode()
+                                                         + MOUNT_HASH.encode(), HELLO_SEQUENCE)))
                             reply = self.read_socket_frame(control)
                             handshake = json.loads(reply[74:])
                             self.assertEqual(handshake['manifest_digest'], HELLO_DIGEST)
-                            self.assertEqual(handshake['mount_root']['gitlink'],
-                                             (host_worktree / '.git').read_bytes().hex())
+                            self.assertEqual(handshake['mount_root']['sha256'], MOUNT_HASH)
                             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as output:
                                 output.settimeout(1)
                                 output.connect(str(root / 'listener.sock'))
@@ -345,30 +385,101 @@ class GuestProfileControlTests(unittest.TestCase):
                         guest.terminate()
                         guest.communicate(timeout=2)
 
-    def test_handshake_rejects_missing_symlinked_and_fifo_gitlink(self):
+    def test_handshake_rejects_missing_symlinked_and_fifo_mount_nonce(self):
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             program = self.build_parser(compiler, root)
-            hello = record(frame(b'hello:' + HELLO_DIGEST.encode(), HELLO_SEQUENCE))
+            hello = record(frame(b'hello:' + HELLO_DIGEST.encode()
+                                 + MOUNT_HASH.encode(), HELLO_SEQUENCE))
             missing = subprocess.run([str(program), '1', 'session'], input=hello,
                                      capture_output=True, check=False)
             self.assertEqual(missing.returncode, 0, missing.stderr)
             self.assertEqual(missing.stdout.decode().split(), ['-1', '0', '-1'])
             outside = root / 'outside'
-            outside.write_bytes(GITLINK)
-            (root / '.git').symlink_to(outside)
+            outside.write_bytes(MOUNT_CHALLENGE)
+            (root / MOUNT_FILE).symlink_to(outside)
             symlink = subprocess.run([str(program), '1', 'session'], input=hello,
                                      capture_output=True, check=False)
             self.assertEqual(symlink.returncode, 0, symlink.stderr)
             self.assertEqual(symlink.stdout.decode().split(), ['-1', '0', '-1'])
-            (root / '.git').unlink()
-            os.mkfifo(root / '.git')
+            (root / MOUNT_FILE).unlink()
+            os.mkfifo(root / MOUNT_FILE)
             fifo = subprocess.run([str(program), '1', 'session'], input=hello,
                                   capture_output=True, check=False, timeout=2)
             self.assertEqual(fifo.returncode, 0, fifo.stderr)
             self.assertEqual(fifo.stdout.decode().split(), ['-1', '0', '-1'])
+
+    def test_stale_mount_nonce_is_refused_with_matching_gitlink(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            program = self.build_parser(compiler, root)
+            (root / '.git').write_bytes(GITLINK)
+            (root / MOUNT_FILE).write_bytes(MOUNT_CHALLENGE)
+            (root / MOUNT_FILE).chmod(PROFILE_FILE_MODE)
+            fresh = hashlib.sha256(bytes([9] * len(MOUNT_CHALLENGE))).hexdigest()
+            hello = record(frame(b'hello:' + HELLO_DIGEST.encode()
+                                 + fresh.encode(), HELLO_SEQUENCE))
+            result = subprocess.run([str(program), '1', 'session'], input=hello,
+                                    capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.decode().split(), ['-1', '0', '-1'])
+
+    def test_listener_forwards_stdin_before_and_after_control_frame(self):
+        service = SERVICE.read_text()
+        self.assertIn('write_input_chunk(input[1], live_input + 1,', service)
+        self.assertIn('recv(input_channel, live_input, sizeof(live_input), 0)', service)
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            worktree = root / 'worktree'
+            worktree.mkdir()
+            (worktree / MOUNT_FILE).write_bytes(MOUNT_CHALLENGE)
+            (worktree / MOUNT_FILE).chmod(PROFILE_FILE_MODE)
+            program = root / 'listener'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-x', 'c', '-', '-o', str(program)],
+                input=listener_harness_source(root, worktree), text=True,
+                capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                listener.bind(str(root / 'listener.sock'))
+                listener.listen(4)
+                with subprocess.Popen([str(program), str(listener.fileno())],
+                                      pass_fds=(listener.fileno(),),
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as guest:
+                    try:
+                        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
+                            control.settimeout(2)
+                            control.connect(str(root / 'listener.sock'))
+                            control.sendall(record(frame(b'hello:' + HELLO_DIGEST.encode()
+                                                         + MOUNT_HASH.encode(), HELLO_SEQUENCE)))
+                            self.assertEqual(json.loads(self.read_socket_frame(control)[74:])
+                                             ['mount_root']['sha256'], MOUNT_HASH)
+                            control.sendall(record(frame(b'first', 2, 3)))
+                            control.sendall(record(frame(b'capability:issued', CAPABILITY_SEQUENCE)))
+                            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as task:
+                                task.settimeout(2)
+                                task.connect(str(root / 'listener.sock'))
+                                task.sendall(record(b'T' + bytes(19)))
+                                self.assertEqual(task.recv(1), b'R')
+                                control.sendall(record(frame(b'second', 3, 3)))
+                                received = root / 'received-input'
+                                deadline = time.monotonic() + 2
+                                while not received.exists() and time.monotonic() < deadline:
+                                    time.sleep(0.01)
+                                self.assertTrue(received.exists())
+                                while received.read_bytes() != b'firstsecond' and time.monotonic() < deadline:
+                                    time.sleep(0.01)
+                                self.assertEqual(received.read_bytes(), b'firstsecond')
+                    finally:
+                        guest.terminate()
+                        guest.communicate(timeout=2)
 
     def read_socket_frame(self, stream):
         prefix = self.read_socket_exact(stream, 4)

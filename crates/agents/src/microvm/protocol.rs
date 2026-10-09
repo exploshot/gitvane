@@ -276,7 +276,7 @@ pub struct GuestHandshake {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MountIdentity {
-    pub gitlink: String,
+    pub sha256: String,
 }
 
 impl GuestHandshake {
@@ -301,7 +301,24 @@ impl GuestHandshake {
     }
 
     pub fn verify_mount_root(&self, expected: &MountIdentity) -> Result<()> {
-        if self.mount_root.as_ref() != Some(expected) {
+        let matching = self.mount_root.as_ref().is_some_and(|actual| {
+            if actual.sha256.len() != MANIFEST_DIGEST_HEX_BYTES
+                || expected.sha256.len() != MANIFEST_DIGEST_HEX_BYTES
+            {
+                return false;
+            }
+            let difference = actual
+                .sha256
+                .bytes()
+                .zip(expected.sha256.bytes())
+                .fold(0_u8, |difference, (a, b)| difference | (a ^ b));
+            let invalid =
+                actual.sha256.bytes().chain(expected.sha256.bytes()).fold(0_u8, |invalid, byte| {
+                    invalid | u8::from(!byte.is_ascii_hexdigit() || byte.is_ascii_uppercase())
+                });
+            (difference | invalid) == 0
+        });
+        if !matching {
             return Err(Error::MicroVmRefused {
                 stage: MicroVmStage::Mount,
                 reason: MicroVmRefusal::ShareMountMismatch,

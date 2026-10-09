@@ -13,11 +13,13 @@ use shared_types::provider::ProviderRepository;
 use shared_types::{MappedProviderRepository, StaleRemoteUrl};
 
 const CONNECTION_ID: &str = "gitlab|https://gitlab.com|1";
+const GITHUB_CONNECTION_ID: &str = "github|https://github.com|1";
 const REMOTE_ID: &str = "42";
 const OTHER_REMOTE_ID: &str = "43";
 const OLD_PATH: &str = "example/old-name";
 const NEW_PATH: &str = "example/new-name";
 const WEB_URL: &str = "https://gitlab.com/example/new-name";
+const GITHUB_WEB_URL: &str = "https://github.com/example/old-name";
 const COMMAND: &str = "account.provider.map";
 const MOVED_STATUS: u16 = 301;
 const ISSUE_NUMBER: &str = "7";
@@ -185,6 +187,36 @@ async fn repo_less_gitlab_mapping_refuses_a_different_project_at_the_cached_id()
     )
     .await;
     assert!(matches!(mapped, Err(Error::ProviderRepositoryIdentityChanged { .. })), "{mapped:?}");
+}
+
+#[tokio::test]
+async fn repo_less_github_mapping_rejects_a_reassigned_cached_path() {
+    let locator = RepositoryLocator::parse(OLD_PATH).unwrap();
+    let mapped = map_account_repository(
+        GITHUB_CONNECTION_ID,
+        ProviderKind::GitHub,
+        &locator,
+        Some(REMOTE_ID),
+        || async {
+            Ok(RepositorySummary {
+                remote_id: RemoteRepositoryId::new(OTHER_REMOTE_ID).unwrap(),
+                full_path: OLD_PATH.to_owned(),
+                default_branch: None,
+                is_fork: false,
+                upstream: None,
+                upstream_full_path: None,
+                permissions: RepositoryPermissions::default(),
+                web_url: GITHUB_WEB_URL.to_owned(),
+            })
+        },
+        |_| async { Err(Error::Validation { reason: "id lookup must not run".to_owned() }) },
+    )
+    .await;
+
+    assert!(matches!(
+        mapped,
+        Err(Error::ProviderRepositoryIdentityChanged { full_path }) if full_path == OLD_PATH
+    ));
 }
 
 #[test]

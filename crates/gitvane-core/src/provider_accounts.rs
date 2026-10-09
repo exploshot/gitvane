@@ -592,8 +592,8 @@ impl Session {
             |id| async move { self.adapter.repository_by_remote_id_within_token_scope(&id).await },
         )
         .await?;
-        if let Some(record) = &record {
-            persist_repository_rename(&self.store, &record.id, &mapped).await?;
+        if let Some(cached) = &cached {
+            persist_repository_rename(&self.store, &cached.provider_account_id, &mapped).await?;
         }
         Ok(mapped)
     }

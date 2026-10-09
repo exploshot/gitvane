@@ -480,8 +480,10 @@ where
     {
         return map_repository_by_remote_id(connection_id, locator, remote_id, by_remote_id).await;
     }
+    let summary = by_path().await?;
+    require_cached_identity(remote_id, &summary)?;
     Ok(MappedProviderRepository {
-        repository: mapped_repository(connection_id, locator, by_path().await?)?,
+        repository: mapped_repository(connection_id, locator, summary)?,
         stale_remote_url: None,
     })
 }

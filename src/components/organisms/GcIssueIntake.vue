@@ -123,7 +123,8 @@ async function loadTrackerDetail(): Promise<void> {
     const result = await commands.getIssueTrackerPreview(path, entry.issue.connectionId, entry.issue.issueId)
     if (request !== detailRequest || path !== props.repoPath || selected.value?.key !== entry.key) return
     if (result.status === 'error') {
-      trackerDetail.value = { kind: 'unavailable', reason: isUnavailableRepositoryError(result.error) ? copy.unavailable : copy.connectionUnavailable }
+      if (isUnavailableRepositoryError(result.error)) { unavailableRepository(); return }
+      trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
       return
     }
     const outcome = result.data
@@ -135,11 +136,12 @@ async function loadTrackerDetail(): Promise<void> {
       : outcome.kind === 'signInRequired' ? copy.signInRequired : trackerFailureDetail(outcome.reason) }
   } catch (error) {
     if (request === detailRequest && path === props.repoPath && selected.value?.key === entry.key) {
-      trackerDetail.value = { kind: 'unavailable', reason: isUnavailableRepositoryError(error) ? copy.unavailable : copy.connectionUnavailable }
+      if (isUnavailableRepositoryError(error)) { unavailableRepository(); return }
+      trackerDetail.value = { kind: 'unavailable', reason: copy.connectionUnavailable }
     }
   }
 }
-watch(() => [selectedKey.value, props.repoPath, selected.value?.issue.updatedAtMillis], () => { void loadTrackerDetail() }, { flush: 'sync' })
+watch([selectedKey, () => props.repoPath, () => selected.value?.issue], () => { void loadTrackerDetail() }, { flush: 'sync' })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => selected.value?.kind === 'tracker' && trackerDetail.value.kind === 'loading',
   repoPath: () => props.repoPath, subject: () => copy.detailLoading,
   identityKey: () => JSON.stringify([props.repoPath, selectedKey.value, detailRequest]),

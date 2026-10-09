@@ -1128,6 +1128,49 @@ it('shows a typed detail failure with Retry and clears stale description and com
   expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
 })
 
+it.each(['error result', 'rejected promise'] as const)('clears issue actions when tracker detail reports a missing repository through %s', async outcome => {
+  configureTrackerDetail()
+  const missing = { code: 'repository_not_found', message: 'repository disappeared' }
+  if (outcome === 'error result') ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'error', error: missing })
+  else ipc.getIssueTrackerPreview.mockRejectedValueOnce(missing)
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  expect(wrapper.findAll('.issue-row').length).toBeGreaterThan(0)
+  await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(wrapper.findAll('.issue-row')).toHaveLength(0)
+  expect(wrapper.find('[data-ui="issue.start"]').exists()).toBe(false)
+  expect(wrapper.find('.issue-detail').exists()).toBe(false)
+  expect(useToastStore().items).toEqual([])
+})
+
+it('reloads selected tracker detail after a list refresh with no update timestamp', async () => {
+  let current = { ...detailFixture, summary: 'Before refresh', descriptionExcerpt: 'Old description', updatedAtMillis: null }
+  configureTrackerDetail()
+  ipc.listOpenIssueTrackerIssues.mockImplementation(async () => ({ status: 'ok', data: {
+    kind: 'fresh', issues: [current], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: Date.now(),
+  } }))
+  ipc.getIssueTrackerPreview.mockImplementation(async () => ({ status: 'ok', data: { kind: 'found', issue: current } }))
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  expect(wrapper.findAll('.issue-row').length).toBeGreaterThan(0)
+  await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-issue-description]').text()).toContain('Old description')
+
+  current = { ...current, summary: 'After refresh', descriptionExcerpt: 'New description' }
+  await wrapper.get('[data-ui="issues.refresh"]').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.get('[data-issue-key="work:NGG-59"]').text()).toContain('After refresh')
+  expect(wrapper.get('[data-issue-description]').text()).toContain('New description')
+  expect(wrapper.get('[data-issue-description]').text()).not.toContain('Old description')
+  expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
+})
+
 it('keeps pending detail progress in Background jobs and discards a result after repository loss', async () => {
   configureTrackerDetail()
   let finish!: (value: { status: 'ok'; data: { kind: 'found'; issue: typeof detailFixture } }) => void

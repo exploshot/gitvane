@@ -57,7 +57,7 @@ export function graphDateWindow(selection: GraphDateSelection | null): { first: 
 export const graphInsightsIpc = {
   dateMap: (repoPath: string, snapshot: string) => invoke<GraphDateMap>('get_graph_date_map', { repoPath, snapshot }),
   dateSelection: (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number) =>
-    invoke<GraphDateSelection>('get_graph_date_selection', { repoPath, snapshot, fromTimestamp, toTimestamp }),
+    invoke<GraphDateSelection>('get_graph_date_selection', { repoPath, request: { snapshot, fromTimestamp, toTimestamp } }),
   heatRange: (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric) =>
-    invoke<GraphHeatRange>('get_graph_heat_range', { repoPath, snapshot, start, count, metric }),
+    invoke<GraphHeatRange>('get_graph_heat_range', { repoPath, request: { snapshot, start, count, metric } }),
 }

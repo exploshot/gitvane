@@ -114,7 +114,7 @@ async fn coupling(path: String, target: &Target) -> Result<Output, Failure> {
         Ok(result) => result,
         Err(_) => return coupling_unavailable(),
     };
-    let report = match result.into_coupling(&[path.clone()]) {
+    let report = match result.into_coupling(std::slice::from_ref(&path)) {
         Ok(report) => report,
         Err(_) => return coupling_unavailable(),
     };

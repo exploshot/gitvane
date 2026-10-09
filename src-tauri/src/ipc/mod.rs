@@ -106,6 +106,23 @@ pub struct CommitGraphReadRequest {
 
 #[derive(serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+pub struct GraphDateSelectionRequest {
+    pub snapshot: String,
+    pub from_timestamp: i64,
+    pub to_timestamp: i64,
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphHeatRangeRequest {
+    pub snapshot: String,
+    pub start: u64,
+    pub count: u32,
+    pub metric: GraphHeatMetric,
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub struct CommitRangeReadRequest {
     pub snapshot: String,
     pub start: u64,
@@ -2422,14 +2439,13 @@ pub async fn get_graph_date_map(
 #[specta::specta]
 pub async fn get_graph_date_selection(
     repo_path: String,
-    snapshot: String,
-    from_timestamp: i64,
-    to_timestamp: i64,
+    request: GraphDateSelectionRequest,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<GraphDateSelection, IpcError> {
+    let GraphDateSelectionRequest { snapshot, from_timestamp, to_timestamp } = request;
     if remote_routing::is_remote(&repo_path)? {
         let operation =
             ReadOperation::GraphDateSelection { snapshot, from_timestamp, to_timestamp };
@@ -2455,15 +2471,13 @@ pub async fn get_graph_date_selection(
 #[specta::specta]
 pub async fn get_graph_heat_range(
     repo_path: String,
-    snapshot: String,
-    start: u64,
-    count: u32,
-    metric: GraphHeatMetric,
+    request: GraphHeatRangeRequest,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<GraphHeatRange, IpcError> {
+    let GraphHeatRangeRequest { snapshot, start, count, metric } = request;
     if remote_routing::is_remote(&repo_path)? {
         let operation = ReadOperation::GraphHeatRange { snapshot, start, count, metric };
         let result =

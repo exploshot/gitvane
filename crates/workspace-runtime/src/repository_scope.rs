@@ -18,6 +18,7 @@ const REPOSITORY_SCOPE_LOCK_POISONED: &str = "repository scope lock is poisoned"
 const REPOSITORY_GRANT_GENERATION_EXHAUSTED: &str = "repository grant generation is exhausted";
 
 const REPOSITORY_SCOPE_IDENTITY_OPERATION: &str = "repository_scope_identity";
+const REPOSITORY_SCOPE_METADATA_OPERATION: &str = "repository_scope_metadata";
 
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
@@ -40,6 +41,24 @@ fn map_repository_identity_error(error: RepositoryIdentityError) -> shared_error
         RepositoryIdentityError::NotUtf8 { .. } => {
             shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_string() }
         }
+    }
+}
+
+pub fn classify_registered_repository_metadata_error(
+    path: &Path,
+    error: std::io::Error,
+    registered: bool,
+) -> shared_errors::Error {
+    if !registered {
+        return refuse_repository(path);
+    }
+    if error.kind() == std::io::ErrorKind::NotFound {
+        return shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() };
+    }
+    shared_errors::Error::Repo {
+        operation: REPOSITORY_SCOPE_METADATA_OPERATION,
+        path: Some(path.to_path_buf()),
+        detail: error.to_string(),
     }
 }
 
@@ -644,28 +663,27 @@ impl RepositoryScope {
         let registered = || -> shared_errors::Result<bool> {
             Ok(self.list()?.iter().any(|(_, entry)| entry.canonical == path))
         };
-        let unavailable =
-            || shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() };
-        let metadata = path.metadata().map_err(|error| error.kind());
-        let metadata = match metadata {
+        let metadata = match path.metadata() {
             Ok(metadata) => metadata,
-            Err(std::io::ErrorKind::NotFound) => {
-                if registered()? {
-                    return Err(unavailable());
-                }
-                return Err(refuse_repository(path));
-            }
-            Err(_) => {
-                return Err(if registered()? { unavailable() } else { refuse_repository(path) });
+            Err(error) => {
+                return Err(classify_registered_repository_metadata_error(
+                    path,
+                    error,
+                    registered()?,
+                ));
             }
         };
         if !metadata.is_dir() {
-            return Err(if registered()? { unavailable() } else { refuse_repository(path) });
+            return Err(refuse_repository(path));
         }
         let identity = match RepositoryIdentity::from_directory(path) {
             Ok(identity) => identity,
-            Err(_) => {
-                return Err(if registered()? { unavailable() } else { refuse_repository(path) });
+            Err(error) => {
+                return Err(if registered()? {
+                    map_repository_identity_error(error)
+                } else {
+                    refuse_repository(path)
+                });
             }
         };
         match self.authorization(&identity)? {

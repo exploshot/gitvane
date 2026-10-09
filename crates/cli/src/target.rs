@@ -49,6 +49,7 @@ const TOKEN_BYTES: usize = 32;
 const NONCE_BYTES: usize = 16;
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
+const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
 const DAEMON_UNREACHABLE: &str = "gitvane-daemon runtime directory is unreachable";
 const NONCE_OPERATION: &str = "cli_handshake_nonce";
@@ -603,9 +604,7 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBu
     })?;
     match &global.repo {
         Some(path) => {
-            let selected = path
-                .canonicalize()
-                .map_err(|_| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            let selected = canonicalized_repository_path(path, path.canonicalize())?;
             let root = git_engine::discover_repository_root(&selected, false)?;
             Ok((root, selected, current))
         }
@@ -616,6 +615,21 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBu
             Ok((root, invocation, current))
         }
     }
+}
+
+pub fn canonicalized_repository_path(
+    path: &Path,
+    canonical: std::io::Result<PathBuf>,
+) -> Result<PathBuf, Failure> {
+    canonical.map_err(|error| match error.kind() {
+        ErrorKind::NotFound => Error::RepositoryPathUnavailable { path: path.to_path_buf() }.into(),
+        _ => Error::Repo {
+            operation: REPOSITORY_SELECTION_OPERATION,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        }
+        .into(),
+    })
 }
 
 impl Local {
@@ -631,8 +645,8 @@ impl Local {
         honor_repository_environment: bool,
         lease: Option<Arc<RepositoryLeaseHandoff>>,
     ) -> Result<Self, Failure> {
-        let canonical = std::fs::canonicalize(&repository)
-            .map_err(|_| Error::RepositoryPathUnavailable { path: repository.clone() })?;
+        let canonical =
+            canonicalized_repository_path(&repository, std::fs::canonicalize(&repository))?;
         git_engine::configure_repository_selection(&canonical, honor_repository_environment)?;
         let identity = repository_identity_from_directory(&canonical)?;
         let scope = Arc::new(RepositoryScope::default());

@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::repository_scope::{
-    GrantSource, RepositoryScope, RestoredGrant, repository_identity_from_directory,
+    GrantSource, RepositoryScope, RestoredGrant, classify_registered_repository_metadata_error,
+    repository_identity_from_directory,
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -28,6 +29,35 @@ fn enroll(scope: &RepositoryScope, path: &Path) -> String {
     let recorded = identity.as_str().to_owned();
     scope.grant_repository_identity(identity, path, GrantSource::UserDialog).unwrap();
     recorded
+}
+
+#[test]
+fn registered_repository_metadata_errors_only_mark_missing_paths_unavailable() {
+    let selected = Path::new("registered-repository");
+    let missing = classify_registered_repository_metadata_error(
+        selected,
+        std::io::Error::from(std::io::ErrorKind::NotFound),
+        true,
+    );
+    assert!(
+        matches!(missing, Error::RepositoryPathUnavailable { path } if path.as_path() == selected)
+    );
+
+    for kind in [std::io::ErrorKind::PermissionDenied, std::io::ErrorKind::NotADirectory] {
+        let error = classify_registered_repository_metadata_error(
+            selected,
+            std::io::Error::from(kind),
+            true,
+        );
+        assert!(matches!(
+            error,
+            Error::Repo {
+                operation: "repository_scope_metadata",
+                path: Some(path),
+                detail,
+            } if path.as_path() == selected && !detail.is_empty()
+        ));
+    }
 }
 
 #[cfg(unix)]

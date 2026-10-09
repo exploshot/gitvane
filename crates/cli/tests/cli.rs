@@ -7,6 +7,8 @@ use gitvane_cli::commands::insights::{self, InsightsCommand};
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, GlobalArgs};
 use std::ffi::OsString;
+use std::io::ErrorKind as IoErrorKind;
+use std::path::Path;
 
 const BROKEN_REF_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -362,6 +364,37 @@ fn coupling_missing_explicit_repository_is_typed_unavailable() {
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["result"]["status"], "unavailable");
     assert_eq!(reply["result"]["reason"], "repository");
+}
+
+#[test]
+fn explicit_repository_permission_and_other_io_errors_are_not_unavailable() {
+    let selected = Path::new("denied-repository");
+    for kind in [IoErrorKind::PermissionDenied, IoErrorKind::NotADirectory] {
+        let error = gitvane_cli::target::canonicalized_repository_path(
+            selected,
+            Err(std::io::Error::from(kind)),
+        )
+        .expect_err("repository selection must fail");
+        assert!(matches!(
+            error,
+            gitvane_cli::Failure::Local(shared_errors::Error::Repo {
+                operation: "cli_repository_selection",
+                path: Some(path),
+                detail,
+            }) if path.as_path() == selected && !detail.is_empty()
+        ));
+    }
+}
+
+#[test]
+fn coupling_explicit_repository_symlink_loop_is_a_failure() {
+    let directory = tempfile::tempdir().expect("directory");
+    let loop_path = directory.path().join("loop-repository");
+    std::os::unix::fs::symlink("loop-repository", &loop_path).expect("symlink loop");
+    let (status, reply) = json_in(&loop_path, ["insights", "coupling", common::TRACKED]);
+    assert_ne!(status, 0);
+    assert_eq!(reply["status"], "failure");
+    assert_eq!(reply["code"], "repo");
 }
 
 #[test]

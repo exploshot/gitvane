@@ -146,8 +146,8 @@ class ResourceSizingWiringTests(unittest.TestCase):
             self.assertIn('this.probedReleaseCargoJobs(source)', body, name)
         self.assertGreaterEqual(population, len(build_functions))
         self.assertNotIn('daemonBundle', source)
-        self.assertEqual(source.count('DAEMON_TEST_PROFILE'), 3)
-        self.assertIn('[profile.release-test]', (ROOT / 'Cargo.toml').read_text())
+        self.assertNotIn('DAEMON_TEST_PROFILE', source)
+        self.assertIn('[profile.test.package."*"]', (ROOT / 'Cargo.toml').read_text())
 
     def test_cargo_containers_install_the_pinned_toolchain_before_the_source_mount(self):
         source = SOURCE.read_text()
@@ -214,16 +214,16 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB', source)
         self.assertNotIn('CPU_CORES_RESERVED_PER_LANE', source)
 
-    def test_cargo_feature_lanes_have_disjoint_target_volumes(self):
+    def test_cargo_feature_lanes_share_only_compatible_target_volumes(self):
         source = SOURCE.read_text()
         volumes = re.findall(r'const (CARGO_\w*VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`', source)
-        self.assertEqual(len(volumes), 4)
-        self.assertEqual(len({key for _, key in volumes}), 4)
+        self.assertEqual(len(volumes), 3)
+        self.assertEqual(len({key for _, key in volumes}), 3)
         self.assertIn("RUST_IMAGE.split('-')[0].replace(':', '-')", source)
         self.assertEqual(source.count("'debug-mcp'"), 1)
         self.assertEqual(source.count("'release-default'"), 1)
         self.assertIn('CARGO_GENERATED_TYPES_VOLUME', self.method(source, 'rawGeneratedTypes'))
-        self.assertIn('CARGO_REPOSITORY_LEASE_VOLUME', self.method(source, 'repositoryLeaseTests'))
+        self.assertIn('this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))', self.method(source, 'repositoryLeaseTests'))
         verify = self.method(source, 'verify')
         self.assertIn(
             'let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)',
@@ -238,6 +238,18 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertNotIn('await this.generatedTypes(source, sizing.cargoJobs).sync()', verify)
         self.assertIn('laneTiming(name, started)', verify)
         self.assertEqual(source.count('ci_lane_time lane=${name} elapsed_s='), 1)
+
+    def test_real_snapshot_acceptance_runs_beside_the_workspace_tests(self):
+        source = SOURCE.read_text()
+        verify = self.method(source, 'verify')
+        self.assertIn("const CARGO_REAL_ACCEPTANCE = 'tools/ci/acceptance/run_parallel.py'", source)
+        self.assertIn("const CARGO_REAL_ACCEPTANCE_JOBS = '1'", source)
+        self.assertIn("acceptanceRust = rust.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS)", verify)
+        self.assertIn(".withExec(['python3', CARGO_REAL_ACCEPTANCE])", verify)
+        self.assertIn('const outputs = await Promise.all([', verify)
+        self.assertIn('rust.stdout(),', verify)
+        self.assertIn('acceptanceRust.stdout()', verify)
+        self.assertNotIn(".withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])", verify)
 
     def test_tauri_mcp_rust_uses_its_isolated_volume(self):
         source = SOURCE.read_text()

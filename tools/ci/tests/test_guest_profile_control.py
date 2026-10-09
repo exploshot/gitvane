@@ -307,7 +307,7 @@ class GuestProfileControlTests(unittest.TestCase):
             self.assertEqual([row[3] for row in fields[5:7]], ['', ''])
             self.assertFalse((root / 'codex/auth.json').exists())
 
-    def test_listener_socket_reaches_credential_install_after_native_hello(self):
+    def test_listener_socket_accepts_same_user_host_substitution_with_copied_nonce(self):
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:

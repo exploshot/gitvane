@@ -43,6 +43,17 @@ const RESULT_MISMATCH: &str = "repository read response does not match its opera
     deny_unknown_fields
 )]
 pub enum ReadOperation {
+    CurrentOwnershipGaps {
+        since: i64,
+        provider_kind: Option<shared_types::provider::ProviderKind>,
+    },
+    CurrentFileHotspots {
+        since: i64,
+    },
+    FileHotspots {
+        snapshot: String,
+        since: i64,
+    },
     CommitIndexStatus {
         seed_filter: Option<GraphSeedFilter>,
         retry_failed: bool,
@@ -216,6 +227,8 @@ pub enum ReadOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
+    OwnershipGaps(shared_types::repository_insights::OwnershipGaps),
+    FileHotspots(crate::file_hotspots::FileHotspots),
     CommitIndexStatus(HistoryIndexStatus),
     CommitIndexProgress(HistoryIndexStatus),
     CommitRange(CommitRange),
@@ -285,6 +298,8 @@ impl shared_types::remote_protocol::RpcOperation for ReadOperation {
 impl ReadOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
+            Self::CurrentOwnershipGaps { .. } => "get_ownership_gaps",
+            Self::CurrentFileHotspots { .. } | Self::FileHotspots { .. } => "get_file_hotspots",
             Self::CommitIndexStatus { .. } => "get_commit_index_status",
             Self::CommitIndexProgress { .. } => "get_commit_index_progress",
             Self::CommitRange { .. } => "get_commit_range",
@@ -346,6 +361,10 @@ impl ReadOperation {
 
     fn kind(&self) -> GitOperationKind {
         match self {
+            Self::CurrentOwnershipGaps { .. } => GitOperationKind::HeavyRead,
+            Self::CurrentFileHotspots { .. } | Self::FileHotspots { .. } => {
+                GitOperationKind::HeavyRead
+            }
             Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
             Self::CommitIndexProgress { .. } | Self::CommitRange { .. } => {
                 GitOperationKind::IndexedRead
@@ -409,6 +428,8 @@ impl ReadOperation {
 
 impl ReadResult {
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+        into_ownership_gaps => OwnershipGaps: shared_types::repository_insights::OwnershipGaps,
+        into_file_hotspots => FileHotspots: crate::file_hotspots::FileHotspots,
         into_commit_index_status => CommitIndexStatus: HistoryIndexStatus,
         into_commit_index_progress => CommitIndexProgress: HistoryIndexStatus,
         into_commit_range => CommitRange: CommitRange,
@@ -465,7 +486,10 @@ impl ReadResult {
     pub fn matches(&self, operation: &ReadOperation) -> bool {
         matches!(
             (self, operation),
-            (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
+            (Self::OwnershipGaps(_), ReadOperation::CurrentOwnershipGaps { .. })
+                | (Self::FileHotspots(_), ReadOperation::CurrentFileHotspots { .. })
+                | (Self::FileHotspots(_), ReadOperation::FileHotspots { .. })
+                | (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
                 | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
                 | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
@@ -737,6 +761,34 @@ fn dispatch_read(
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
     match operation {
+        ReadOperation::CurrentOwnershipGaps { since, provider_kind } => {
+            let result = history_index(services)?.current_ownership_gaps(
+                path,
+                &authority.history_admission()?,
+                since,
+                provider_kind,
+                checkpoint,
+            )?;
+            Ok(ReadResult::OwnershipGaps(result))
+        }
+        ReadOperation::CurrentFileHotspots { since } => {
+            let result = history_index(services)?.current_file_hotspots(
+                path,
+                &authority.history_admission()?,
+                since,
+                checkpoint,
+            )?;
+            Ok(ReadResult::FileHotspots(result))
+        }
+        ReadOperation::FileHotspots { snapshot, since } => {
+            let result = history_index(services)?.file_hotspots(
+                &authority.history_admission()?,
+                &snapshot,
+                since,
+                checkpoint,
+            )?;
+            Ok(ReadResult::FileHotspots(result))
+        }
         ReadOperation::CommitIndexStatus { seed_filter, retry_failed } => {
             let request =
                 ReadOperation::CommitIndexStatus { seed_filter: seed_filter.clone(), retry_failed };

@@ -12,8 +12,7 @@ use providers::review_capture::{
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
     ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
-    ReviewAnalysisPhaseDurations, analyze_pull_request_with_rules_and_publication,
-    reconcile_review_capture,
+    ReviewAnalysisPhaseDurations, reconcile_review_capture,
 };
 use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
@@ -42,6 +41,7 @@ use crate::review_repository::{
     ResolvedReviewRepository, ReviewRepositoryService, linked_repository, managed_identity,
     progress as send_review_progress, refused as repository_refused,
 };
+use gitvane_core::review_hotspots::analyze_with_repository_hotspots;
 use workspace_runtime::review_inventory::{
     ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot,
     select_review_inventory,
@@ -745,11 +745,18 @@ async fn publish_captured_review(
                     })
                     .map_err(|error| Error::Ipc { detail: error.to_string() })
             };
-            let (analysis, durations) = analyze_pull_request_with_rules_and_publication(
+            let (analysis, durations) = analyze_with_repository_hotspots(
                 &workdir,
                 &inventory,
                 &table,
                 &table_source,
+                saved_at,
+                &|| {
+                    if let Some(cancellation) = &worker_cancellation {
+                        cancellation.checkpoint()?;
+                    }
+                    Ok(())
+                },
                 &mut report,
                 &mut begin,
                 &mut publish,

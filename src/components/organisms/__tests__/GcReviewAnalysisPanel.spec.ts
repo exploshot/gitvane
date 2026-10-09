@@ -1,13 +1,17 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive } from 'vue'
 
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
+import { getOwnershipGaps } from '@/api/ownershipGaps'
+import { useRepositoryStore } from '@/stores/repository'
+import { commands } from '@/types/generated/bindings'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_DENSITY_OPTIONS,
+  REVIEW_HOTSPOT_INDEX_POLL_MS,
   REVIEW_NODE_EXPANSION_BATCH_LIMIT,
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
   REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
@@ -16,6 +20,9 @@ import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewA
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewDensity, ReviewNodeId, SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
+vi.mock('@/api/ownershipGaps', () => ({
+  getOwnershipGaps: vi.fn(async () => ({ state: 'unavailable', reason: 'unavailable' })),
+}))
 const headOid = '2'.repeat(40)
 const digest = 'a'.repeat(64)
 const densityCases = [
@@ -91,9 +98,207 @@ function densityButton(wrapper: ReturnType<typeof panel>, density: ReviewDensity
   return match
 }
 
-beforeEach(() => setActivePinia(createPinia()))
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.mocked(getOwnershipGaps).mockReset().mockResolvedValue({ state: 'unavailable', reason: 'unavailable' })
+})
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('GcReviewAnalysisPanel', () => {
+  it('shows repository owner coverage gaps and clears them when the repository disappears', async () => {
+    vi.mocked(getOwnershipGaps).mockResolvedValueOnce({
+      state: 'available', since: 0, codeownersPath: 'CODEOWNERS',
+      files: [{ path: 'src/request.ts', commitCount: 3, insertions: 19, deletions: 7 }],
+      directories: [{ path: 'src/', uncoveredHotspotFiles: 1 }],
+    })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repository',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-owners').text()).toContain('src/request.ts')
+    expect(wrapper.find('.review-analysis-owners').text()).toContain('src/')
+    await wrapper.setProps({ repositoryPath: null })
+    await nextTick()
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(true)
+  })
+
+  it('shows ownership as unavailable when the watched repository disappears without changing its path', async () => {
+    const repository = useRepositoryStore()
+    repository.registerTab('ownership-review')
+    repository.$patch({ repoPath: '/repository', loadState: 'ready' })
+    vi.mocked(getOwnershipGaps).mockResolvedValueOnce({
+      state: 'available', since: 0, codeownersPath: 'CODEOWNERS',
+      files: [{ path: 'src/request.ts', commitCount: 3, insertions: 19, deletions: 7 }],
+      directories: [{ path: 'src/', uncoveredHotspotFiles: 1 }],
+    })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repository',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(true)
+
+    repository.$patch({ refreshState: 'error', refreshError: {
+      code: 'repository_path_unavailable', message: 'The repository directory is missing.',
+    } })
+    await nextTick()
+    expect(repository.repoPath).toBe('/repository')
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+  })
+
+  it('reloads ownership coverage after a CODEOWNERS watch revision at the same path', async () => {
+    const repository = useRepositoryStore()
+    repository.registerTab('ownership-review')
+    repository.$patch({ repoPath: '/repository', loadState: 'ready' })
+    repository.registerTab('other-review')
+    repository.activateTab('other-review')
+    const watched = repository.resolveTab('ownership-review')
+    if (watched === null) throw new Error('Expected the linked repository tab to resolve')
+    vi.mocked(getOwnershipGaps)
+      .mockResolvedValueOnce({
+        state: 'available', since: 0, codeownersPath: 'CODEOWNERS',
+        files: [{ path: 'src/request.ts', commitCount: 3, insertions: 19, deletions: 7 }],
+        directories: [{ path: 'src/', uncoveredHotspotFiles: 1 }],
+      })
+      .mockResolvedValueOnce({
+        state: 'available', since: 0, codeownersPath: '.github/CODEOWNERS',
+        files: [{ path: 'src/review.ts', commitCount: 2, insertions: 8, deletions: 1 }],
+        directories: [{ path: 'src/', uncoveredHotspotFiles: 1 }],
+      })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repository',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-owners').text()).toContain('src/request.ts')
+
+    watched.state.refreshRevision += 1
+    await flushPromises()
+    expect(watched.state.repoPath).toBe('/repository')
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.review-analysis-owners').text()).toContain('src/review.ts')
+    expect(wrapper.find('.review-analysis-owners').text()).not.toContain('src/request.ts')
+  })
+
+  it('shows typed unavailable when the ownership read rejects', async () => {
+    vi.mocked(getOwnershipGaps).mockRejectedValueOnce(new Error('session closed'))
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repository',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+  })
+
+  it('badges a changed hotspot with commit and line counts', async () => {
+    const hotspot = { path: 'src/request.ts', insertions: 19, deletions: 7,
+      commitCount: 3, lastTouch: 1_700_000_100, hotspot: true }
+    const request = vi.spyOn(commands, 'getFileHotspots').mockResolvedValueOnce({
+      status: 'ok', data: { state: 'available', since: 1_700_000_000, files: [hotspot] },
+    })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repo',
+    } })
+    await flushPromises()
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-hotspot').text()).toContain('3 commits')
+    expect(wrapper.find('.review-analysis-hotspot').attributes('title')).toContain('+19 −7')
+  })
+
+  it('shows an unavailable state without a hotspot badge when the repository is missing', async () => {
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: null,
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.hotspotsUnavailable)
+    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
+  })
+
+  const hotspotReadCases = [
+    { status: 'building', reads: ['indexBuilding', 'available'] },
+    { status: 'complete', reads: ['indexBuilding', 'snapshotReplaced', 'available'] },
+    { status: 'building', reads: ['snapshotReplaced', 'indexBuilding', 'available'] },
+    { status: 'complete', reads: ['snapshotReplaced', 'available'] },
+    { status: 'building', reads: ['available'] },
+    { status: 'complete', reads: ['available'] },
+    { status: 'building', reads: ['unavailable'] },
+    { status: 'complete', reads: ['unavailable'] },
+    { status: 'building', reads: ['indexBuilding', 'unavailable'] },
+    { status: 'complete', reads: ['snapshotReplaced', 'unavailable'] },
+  ] as const
+  if (hotspotReadCases.length === 0) throw new Error('hotspot read cases are empty')
+
+  it.each(hotspotReadCases)(
+    'uses hotspot reads when status is $status and reads are $reads',
+    async ({ status: indexState, reads }) => {
+      vi.useFakeTimers()
+      const hotspot = { path: 'src/request.ts', insertions: 19, deletions: 7,
+        commitCount: 3, lastTouch: 1_700_000_100, hotspot: true }
+      const request = vi.spyOn(commands, 'getFileHotspots')
+      for (const state of reads) {
+        const data = state === 'available'
+          ? { state, since: 0, files: [hotspot] }
+          : state === 'unavailable'
+            ? { state, reason: 'repository is unavailable' }
+            : { state }
+        request.mockResolvedValueOnce({ status: 'ok', data })
+      }
+      const status = vi.spyOn(commands, 'getCommitIndexStatus').mockResolvedValue({
+        status: 'ok', data: {
+          snapshot: 'observed', indexedCount: indexState === 'complete' ? 2 : 1,
+          totalCount: 2, isComplete: indexState === 'complete',
+        },
+      })
+      const progress = vi.spyOn(commands, 'getCommitIndexProgress')
+      const wrapper = mount(GcReviewAnalysisPanel, { props: {
+        analysis: analysis(), density: '10x', repositoryPath: '/repo',
+      } })
+
+      await Promise.resolve()
+      await Promise.resolve()
+      await nextTick()
+      for (let index = 1; index < reads.length; index += 1) {
+        await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)
+      }
+      await nextTick()
+      expect(request).toHaveBeenCalledTimes(reads.length)
+      expect(status).not.toHaveBeenCalled()
+      expect(progress).not.toHaveBeenCalled()
+      if (reads[reads.length - 1] === 'available') {
+        expect(wrapper.find('.review-analysis-hotspot').text()).toContain('3 commits')
+        expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
+      } else {
+        expect(wrapper.find('.review-analysis-unavailable[role="status"]').text()).toBe(REVIEW_ANALYSIS_COPY.hotspotsUnavailable)
+        expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
+      }
+      await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)
+      expect(request).toHaveBeenCalledTimes(reads.length)
+      wrapper.unmount()
+    },
+  )
+
+  it('cancels a pending hotspot refresh when the repository changes', async () => {
+    vi.useFakeTimers()
+    const request = vi.spyOn(commands, 'getFileHotspots')
+      .mockResolvedValueOnce({ status: 'ok', data: { state: 'indexBuilding' } })
+      .mockResolvedValueOnce({ status: 'ok', data: { state: 'available', since: 0, files: [] } })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/old',
+    } })
+    await Promise.resolve()
+    await Promise.resolve()
+    await wrapper.setProps({ repositoryPath: '/new' })
+    await vi.advanceTimersByTimeAsync(REVIEW_HOTSPOT_INDEX_POLL_MS)
+
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls.map(([path]) => path)).toEqual(['/old', '/new'])
+    expect(wrapper.find('.review-analysis-unavailable').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('mounts a bounded route window for more than 3,000 files and 256 stack slots', async () => {
     const fileCount = 3_145
     const stackCount = 300

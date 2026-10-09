@@ -83,6 +83,7 @@ pub mod local_review;
 pub mod local_review_threads;
 pub mod recent_repositories;
 pub mod repository_unavailable;
+pub mod repository_insights;
 pub mod review_marks;
 
 pub use endpoint::{RepositoryEndpoint, parse_repository_endpoint, repository_endpoint_uri};

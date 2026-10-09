@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use providers::contract::identity;
 use serde::Serialize;
 use shared_errors::{Error, PullRequestStartRejection};
+use shared_types::provider::ProviderKind;
 use shared_types::provider::ProviderRepository;
 use shared_types::{
     ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, LinkedProviderRepository,
@@ -49,6 +50,8 @@ const LOCAL_REPOSITORY_WORKTREE_UNAVAILABLE: &str = "local repository has no ava
 const GIT_DIRECTORY_NAME: &str = ".git";
 const REMOTE_BRANCH_REVIEW_REPOSITORY_CHANGED: &str =
     "remote branch review repository identity changed during inspection";
+const GITHUB_CLOUD_HOST: &str = "github.com";
+const GITLAB_CLOUD_HOST: &str = "gitlab.com";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -935,6 +938,45 @@ pub async fn resolve_remote_forward_link(
 ) -> Result<ForwardRepositoryLinkOutcome, Error> {
     let (identities, failures) = partition_remote_identities(remotes);
     resolve_forward_link_with_target(store, None, identities, failures).await
+}
+
+pub async fn resolve_ownership_provider_kind(
+    store: &store::SqlStore,
+    remotes: &[git_engine::RemoteEntry],
+) -> Result<Option<ProviderKind>, Error> {
+    let (identities, failures) = partition_remote_identities(remotes);
+    if !failures.is_empty() {
+        return Ok(None);
+    }
+    let mut kind = None;
+    for identity in identities {
+        let mut remote_kind = match identity.host.as_str() {
+            GITHUB_CLOUD_HOST => Some(ProviderKind::GitHub),
+            GITLAB_CLOUD_HOST => Some(ProviderKind::GitLab),
+            _ => None,
+        };
+        let host = store::ProviderHost::parse(&identity.host)?;
+        for account in store.find_provider_accounts_by_host(host).await? {
+            if !ports_match(identity.port, provider_origin_port(&account.origin)?, identity.is_ssh)
+            {
+                continue;
+            }
+            let account_kind =
+                crate::stack_convert::stored_provider_kind_to_dto(account.provider_kind);
+            if remote_kind.is_some_and(|previous| previous != account_kind) {
+                return Ok(None);
+            }
+            remote_kind = Some(account_kind);
+        }
+        let Some(current) = remote_kind else {
+            return Ok(None);
+        };
+        if kind.is_some_and(|previous| previous != current) {
+            return Ok(None);
+        }
+        kind = Some(current);
+    }
+    Ok(kind)
 }
 
 async fn resolve_forward_link_with_target(

@@ -1,7 +1,7 @@
 use redb::{Database, ReadableTableMetadata, TableDefinition, TableHandle};
 
 const V13: u32 = 13;
-const V15: u32 = 15;
+const V16: u32 = 16;
 const GUI_CACHE_FILE: &str = "cache-gui.redb";
 const AFFECTED_TABLES: [&str; 7] = [
     "commit_index_v2",
@@ -83,8 +83,8 @@ fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
         .expect("version")
         .expect("version row")
         .value();
-    assert_eq!(store::SCHEMA_VERSION, V15);
-    assert_eq!(version, V15);
+    assert_eq!(store::SCHEMA_VERSION, V16);
+    assert_eq!(version, V16);
     let durable = read.open_table(store::APP_SETTINGS_TABLE).expect("durable");
     assert_eq!(durable.get("durable").expect("sentinel").expect("retained").value(), b"preserved");
     drop(durable);
@@ -155,12 +155,12 @@ fn v13_gui_cache_reopened_after_adoption_is_migrated() {
     drop(db);
 
     let db = store::open_gui_cache_store(root.path(), &sql).expect("reopen");
-    assert_eq!(schema_version(&db), V15);
+    assert_eq!(schema_version(&db), V16);
     assert_eq!(affected_tables(&db), 0);
 }
 
 #[test]
-fn pre_pin_v14_index_reports_zero_pinned_coverage() {
+fn pre_pin_index_reports_zero_pinned_coverage() {
     let directory = tempfile::tempdir().expect("directory");
     let db = store::open_or_create(&directory.path().join("state.redb")).expect("db");
     store::begin_commit_index(&db, "repo", "snapshot").expect("begin");

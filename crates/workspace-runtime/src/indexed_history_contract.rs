@@ -43,9 +43,23 @@ fn valid_seed_ref(name: &str) -> bool {
         && (name.starts_with(REF_PREFIX) || git_engine::is_canonical_oid(name))
         && !name.chars().any(char::is_control)
 }
+fn owner_gap_directories(
+    files: &[shared_types::repository_insights::OwnershipGapFile],
+) -> Option<std::collections::BTreeMap<String, u32>> {
+    let mut directories = std::collections::BTreeMap::<String, u32>::new();
+    for file in files {
+        for (index, _) in file.path.match_indices('/') {
+            let count = directories.entry(file.path[..=index].to_owned()).or_default();
+            *count = count.checked_add(1)?;
+        }
+    }
+    Some(directories)
+}
 impl ReadOperation {
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
+            Self::CurrentFileHotspots { .. } | Self::CurrentOwnershipGaps { .. } => true,
+            Self::FileHotspots { snapshot: value, .. } => snapshot(value),
             Self::CommitIndexStatus { seed_filter, .. } => {
                 seed_filter.as_ref().is_none_or(|filter| {
                     filter.hidden_refs.len() <= FILTER_REFS
@@ -151,6 +165,108 @@ impl ReadResult {
             return Err(invalid(INVALID_RESPONSE));
         }
         let valid = match (self, request) {
+            (
+                Self::OwnershipGaps(shared_types::repository_insights::OwnershipGaps::Available {
+                    since,
+                    codeowners_path,
+                    files,
+                    directories,
+                }),
+                ReadOperation::CurrentOwnershipGaps { since: requested, provider_kind },
+            ) => {
+                *since == *requested
+                    && provider_kind.is_some_and(|kind| {
+                        codeowners_path.as_ref().is_none_or(|path| {
+                            crate::ownership_gaps::codeowners_paths(kind).contains(&path.as_str())
+                        })
+                    })
+                    && files.len() <= crate::file_hotspots::MAX_HOTSPOT_FILES
+                    && files.iter().all(|file| {
+                        !file.path.is_empty()
+                            && file.path.len() <= crate::file_hotspots::MAX_HOTSPOT_PATH_BYTES
+                            && !file.path.chars().any(char::is_control)
+                            && file
+                                .path
+                                .split('/')
+                                .all(|part| !part.is_empty() && part != "." && part != "..")
+                            && file.commit_count >= crate::file_hotspots::HOTSPOT_COMMIT_FLOOR
+                            && file.insertions.saturating_add(file.deletions)
+                                >= crate::file_hotspots::HOTSPOT_LINE_FLOOR
+                    })
+                    && files
+                        .iter()
+                        .map(|file| &file.path)
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        == files.len()
+                    && owner_gap_directories(files).is_some_and(|expected| {
+                        directories.len() == expected.len()
+                            && directories.iter().zip(expected).all(|(directory, (path, count))| {
+                                directory.path == path && directory.uncovered_hotspot_files == count
+                            })
+                    })
+            }
+            (
+                Self::OwnershipGaps(
+                    shared_types::repository_insights::OwnershipGaps::IndexBuilding
+                    | shared_types::repository_insights::OwnershipGaps::SnapshotReplaced,
+                ),
+                ReadOperation::CurrentOwnershipGaps { .. },
+            ) => true,
+            (
+                Self::OwnershipGaps(
+                    shared_types::repository_insights::OwnershipGaps::Unavailable { reason },
+                ),
+                ReadOperation::CurrentOwnershipGaps { .. },
+            ) => {
+                !reason.is_empty()
+                    && reason.len() <= crate::file_hotspots::MAX_HOTSPOT_PATH_BYTES
+                    && !reason.chars().any(char::is_control)
+            }
+            (
+                Self::FileHotspots(crate::file_hotspots::FileHotspots::Available { since, files }),
+                ReadOperation::CurrentFileHotspots { since: requested }
+                | ReadOperation::FileHotspots { since: requested, .. },
+            ) => {
+                *since == *requested
+                    && files.len() <= crate::file_hotspots::MAX_HOTSPOT_FILES
+                    && files.iter().all(|file| {
+                        !file.path.is_empty()
+                            && file.path.len() <= crate::file_hotspots::MAX_HOTSPOT_PATH_BYTES
+                            && !file.path.chars().any(char::is_control)
+                            && file.commit_count > 0
+                            && file.last_touch >= *since
+                            && file.hotspot
+                                == (file.commit_count >= crate::file_hotspots::HOTSPOT_COMMIT_FLOOR
+                                    && file.insertions.saturating_add(file.deletions)
+                                        >= crate::file_hotspots::HOTSPOT_LINE_FLOOR)
+                    })
+                    && files.windows(2).all(|pair| {
+                        crate::file_hotspots::hotspot_order(&pair[0], &pair[1])
+                            != std::cmp::Ordering::Greater
+                    })
+                    && files
+                        .iter()
+                        .map(|file| &file.path)
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        == files.len()
+            }
+            (
+                Self::FileHotspots(
+                    crate::file_hotspots::FileHotspots::IndexBuilding
+                    | crate::file_hotspots::FileHotspots::SnapshotReplaced,
+                ),
+                ReadOperation::CurrentFileHotspots { .. } | ReadOperation::FileHotspots { .. },
+            ) => true,
+            (
+                Self::FileHotspots(crate::file_hotspots::FileHotspots::Unavailable { reason }),
+                ReadOperation::CurrentFileHotspots { .. } | ReadOperation::FileHotspots { .. },
+            ) => {
+                !reason.is_empty()
+                    && reason.len() <= crate::file_hotspots::MAX_HOTSPOT_PATH_BYTES
+                    && !reason.chars().any(char::is_control)
+            }
             (Self::CommitIndexStatus(value), ReadOperation::CommitIndexStatus { .. }) => {
                 status(value)
             }

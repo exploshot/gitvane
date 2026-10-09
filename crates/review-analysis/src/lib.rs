@@ -59,6 +59,7 @@ const RELATION_GRAPH_PHASE: &str = "analyze-relation-graph";
 const STACK_GROUPING_PHASE: &str = "analyze-stack-grouping";
 const NODE_ORDERING_PHASE: &str = "analyze-node-ordering";
 const ANALYSIS_VALIDATION_PHASE: &str = "analyze-validation";
+const HOTSPOT_UNAVAILABLE_SUMMARY: &str = "Hotspot history unavailable:";
 const STACK_ID_PREFIX: &str = "stack";
 const SECTION_ID_PREFIX: &str = "section";
 const SECTION_ID_HEX_BYTES: usize = 24;
@@ -927,7 +928,7 @@ fn build_section_tree(
     if members.is_empty() {
         return Ok(None);
     }
-    let ordered = order_group(graph, members, &scored.scores)?;
+    let ordered = order_group(graph, members, &scored.scores, &BTreeMap::new())?;
     let mut ranks = BTreeMap::new();
     for (position, node) in ordered.iter().enumerate() {
         ranks.insert(node.index, (order_rank(position)?, node.reason.clone()));
@@ -987,6 +988,8 @@ struct AssemblyContext<'a, 'source> {
     groups: &'a [stacks::StackGroup],
     scored: &'a ScoredNodes,
     table: &'a ReviewOrderRuleTable,
+    hotspot_scores: &'a BTreeMap<String, u32>,
+    hotspot_unavailable_reason: Option<&'a str>,
     inventory: &'a ReviewAnalysisInventory,
     diff: &'a BTreeMap<String, AuthoritativeDiffFile>,
     base_reader: &'a RevisionBlobReader<'source>,
@@ -1002,6 +1005,8 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         groups,
         scored,
         table,
+        hotspot_scores,
+        hotspot_unavailable_reason,
         inventory,
         diff,
         base_reader,
@@ -1015,7 +1020,7 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
     let mut stacks = Vec::with_capacity(groups.len());
     let mut trees = Vec::with_capacity(groups.len());
     for (position, group) in groups.iter().enumerate() {
-        let ordered = order_group(graph, &group.members, &scored.scores)?;
+        let ordered = order_group(graph, &group.members, &scored.scores, hotspot_scores)?;
         let ids = node_ids_for(graph, &group.members)?;
         let branches = ordering::branches_for(graph, &ordered, &ids)?;
         let mut file_ids = Vec::with_capacity(ordered.len());
@@ -1069,6 +1074,10 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
     } else {
         ""
     };
+    let hotspot_notice = match hotspot_unavailable_reason {
+        Some(reason) => format!(" {HOTSPOT_UNAVAILABLE_SUMMARY} {reason}."),
+        None => String::new(),
+    };
     let mut analysis = ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
         scope: inventory.scope.clone(),
@@ -1076,7 +1085,7 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             .to_string(),
         summary: format!(
             "Review {file_count} changed files across {stack_count} stacks linked by \
-             {relation_count} relations.{truncation_notice}"
+             {relation_count} relations.{truncation_notice}{hotspot_notice}"
         ),
         confidence: None,
         stacks,
@@ -1273,6 +1282,39 @@ pub fn analyze_pull_request_with_rules_and_publication(
     begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
     publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
+    analyze_pull_request_with_rules_and_hotspots(
+        repo_path,
+        inventory,
+        rule_table,
+        table_source,
+        &ReviewHotspotInput::Available(BTreeMap::new()),
+        progress,
+        begin,
+        publish,
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewHotspotInput {
+    Available(BTreeMap<String, u32>),
+    Unavailable { reason: String },
+}
+
+pub fn analyze_pull_request_with_rules_and_hotspots(
+    repo_path: &str,
+    inventory: &ReviewAnalysisInventory,
+    rule_table: &ReviewOrderRuleTable,
+    table_source: &ReviewOrderRuleSource,
+    hotspots: &ReviewHotspotInput,
+    progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
+    begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
+    publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
+) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
+    let empty_scores = BTreeMap::new();
+    let (hotspot_scores, hotspot_unavailable_reason) = match hotspots {
+        ReviewHotspotInput::Available(scores) => (scores, None),
+        ReviewHotspotInput::Unavailable { reason } => (&empty_scores, Some(reason.as_str())),
+    };
     let setup_phase = PhaseTimer::start();
     validate_inventory_fence(inventory)?;
     let rule_table = rule_table.validated(table_source)?;
@@ -1319,6 +1361,8 @@ pub fn analyze_pull_request_with_rules_and_publication(
             groups: &groups,
             scored: &scored,
             table: rule_table,
+            hotspot_scores,
+            hotspot_unavailable_reason,
             inventory,
             diff: &diff,
             base_reader: &base_reader,

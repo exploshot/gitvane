@@ -14,6 +14,19 @@ SPEC.loader.exec_module(repin)
 
 
 class RepinTests(unittest.TestCase):
+    def test_repin_adds_review_test_targets_and_digest_slots(self):
+        source = "ADDITIONAL_TESTS = (\n    ('existing', 'target', 1),\n)\nEXPECTED_NAME_DIGESTS = {\n    'existing/target': 'digest',\n}\n"
+        updated = repin.add_missing_additional_targets(source)
+        targets = repin.assignment_value(updated, 'ADDITIONAL_TESTS')
+        digests = repin.assignment_value(updated, 'EXPECTED_NAME_DIGESTS')
+        self.assertGreater(len(repin.REQUIRED_ADDITIONAL_TARGETS), 0)
+        self.assertEqual(len(targets), 1 + len(repin.REQUIRED_ADDITIONAL_TARGETS))
+        self.assertEqual(len(digests), len(targets))
+        for package, target in repin.REQUIRED_ADDITIONAL_TARGETS:
+            self.assertIn((package, target, 0), targets)
+            self.assertIn(f'{package}/{target}', digests)
+        self.assertEqual(repin.add_missing_additional_targets(updated), updated)
+
     def test_raw_strings_do_not_hide_following_tests(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'tests.rs'

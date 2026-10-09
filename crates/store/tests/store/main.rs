@@ -20,6 +20,8 @@ mod commit_index;
 mod commit_index_layout_migration;
 #[path = "../commit_node_cache.rs"]
 mod commit_node_cache;
+#[path = "../ownership_gaps_cache.rs"]
+mod ownership_gaps_cache;
 #[path = "../durable_payload_limit.rs"]
 mod durable_payload_limit;
 #[path = "../durable_workspace.rs"]

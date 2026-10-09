@@ -31,14 +31,16 @@ const MACOS_APP_RESOURCE_DIRECTORY: &str = "Applications/GitVane.app/Contents/Re
 #[cfg(target_os = "linux")]
 const LINUX_RESOURCE_DIRECTORY: &str = "GitVane";
 #[cfg(target_os = "linux")]
+const LINUX_LIB_DIRECTORY: &str = "../lib";
+#[cfg(target_os = "linux")]
 pub const PACKAGED_LINUX_PROBE_ARGUMENT: &str = "--gitvane-packaged-linux-probe";
 
 #[cfg(target_os = "linux")]
 pub fn run_packaged_linux_probe(
-    gui_resources: Option<&Path>,
+    executable: &Path,
 ) -> Result<workspace_runtime::agent_run_microvm::LinuxProbeReport> {
     let resource =
-        packaged_gui_resource_directory(gui_resources)?.ok_or_else(|| Error::MicroVmRefused {
+        packaged_gui_resource_directory(executable)?.ok_or_else(|| Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::InvalidGuestDigest,
         })?;
@@ -114,11 +116,23 @@ pub fn discover_packaged_resource_directory(
     )
 }
 
-pub fn packaged_gui_resource_directory(gui_resources: Option<&Path>) -> Result<Option<PathBuf>> {
-    match gui_resources.filter(|path| path.is_absolute()) {
-        Some(directory) if guest_image_installed(directory)? => Ok(Some(directory.to_path_buf())),
-        _ => Ok(None),
-    }
+#[cfg(target_os = "linux")]
+pub fn discover_packaged_gui_resource_directory() -> Result<Option<PathBuf>> {
+    let executable = std::env::current_exe()
+        .map_err(|error| Error::Ipc { detail: format!("{EXECUTABLE_LOCATION_FAILED}: {error}") })?;
+    packaged_gui_resource_directory(&executable)
+}
+
+#[cfg(target_os = "linux")]
+pub fn packaged_gui_resource_directory(executable: &Path) -> Result<Option<PathBuf>> {
+    let Some(directory) = executable
+        .parent()
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join(LINUX_LIB_DIRECTORY).join(LINUX_RESOURCE_DIRECTORY))
+    else {
+        return Ok(None);
+    };
+    if guest_image_installed(&directory)? { Ok(Some(directory)) } else { Ok(None) }
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -171,7 +185,8 @@ pub fn packaged_cli_resource_directory(
     #[cfg(target_os = "linux")]
     {
         let _ = home;
-        let adjacent = executable_directory.join("../lib").join(LINUX_RESOURCE_DIRECTORY);
+        let adjacent =
+            executable_directory.join(LINUX_LIB_DIRECTORY).join(LINUX_RESOURCE_DIRECTORY);
         let app_image = appdir
             .filter(|root| root.is_absolute())
             .map(|root| root.join("usr/lib").join(LINUX_RESOURCE_DIRECTORY));

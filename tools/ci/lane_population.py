@@ -71,7 +71,7 @@ EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': '0ca7b8e4abd9f5b3567ef77af67f1701308ac27e91ddf07c848e0d40a511a291',
     'agents': '224440b992d12542730bfec7cad3e60ace525cf20c8fb916d5f30d333c4ca859',
-    'ngg': '3f9f4a14548f110f4e247e2d4d18c70323a8d606a4b4de97d1913cb990d5c76c',
+    'ngg': 'f43b65e8b3d21f83fd0bc7e99976e964ff6e0b73cc5d5542d16ee81df3408fda',
     'gitvane-core': '100ac3acaf1d72e4f0fca23b2e1613587165d46db7d2a347fb3438173c78259c',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
     'gitvane-core/stack_import_binding': '74fbd6048733c71e398f8e9adc448a3b880f6ed85f6a8c93509f71603ef963f7',

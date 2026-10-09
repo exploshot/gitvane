@@ -21,17 +21,17 @@ fn tauri_bundle_declares_structural_helper_sidecar() {
 }
 
 #[test]
-fn linux_gui_startup_uses_only_its_tauri_resource_directory() {
+fn linux_gui_startup_uses_only_its_adjacent_resource_directory() {
     let source = include_str!("../src/main.rs");
     let startup = source
-        .split_once("let tauri_resource_dir =")
+        .split_once("#[cfg(target_os = \"linux\")]\n    let agent_resource_dir")
         .expect("GUI resource setup")
         .1
         .split_once("let preview_launcher")
         .expect("preview resource setup")
         .0;
-    assert!(startup.contains("packaged_gui_resource_directory("));
-    assert!(startup.contains("tauri_resource_dir.as_deref()"));
+    assert!(startup.contains("discover_packaged_gui_resource_directory()"));
+    assert!(!startup.contains("resource_dir()"));
     assert!(!startup.contains("discover_packaged_resource_directory("));
     let probe = source
         .split_once("if std::env::args_os().nth(1).as_deref()")
@@ -40,10 +40,9 @@ fn linux_gui_startup_uses_only_its_tauri_resource_directory() {
         .split_once("if std::env::args_os().nth(1).as_deref()")
         .expect("structural helper branch")
         .0;
-    assert!(probe.contains("tauri::utils::platform::resource_dir("));
-    assert!(probe.contains("context.package_info()"));
-    assert!(probe.contains("&tauri::utils::Env::default()"));
-    assert!(probe.contains("run_packaged_linux_probe(tauri_resource_dir.as_deref())"));
+    assert!(probe.contains("std::env::current_exe()"));
+    assert!(!probe.contains("tauri::utils::platform::resource_dir("));
+    assert!(probe.contains("run_packaged_linux_probe(&executable)"));
     let core = include_str!("../../crates/gitvane-core/src/agent_run_setup.rs");
     let core_probe = core
         .split_once("pub fn run_packaged_linux_probe(")
@@ -52,7 +51,7 @@ fn linux_gui_startup_uses_only_its_tauri_resource_directory() {
         .split_once("pub fn guest_image_installed(")
         .expect("guest image setup")
         .0;
-    assert!(core_probe.contains("packaged_gui_resource_directory(gui_resources)"));
+    assert!(core_probe.contains("packaged_gui_resource_directory(executable)"));
     assert!(!core_probe.contains("discover_packaged_resource_directory("));
 }
 
@@ -60,28 +59,29 @@ fn linux_gui_startup_uses_only_its_tauri_resource_directory() {
 #[test]
 fn packaged_probe_refuses_missing_gui_resources_when_cli_finds_another_installation() {
     let directory = tempfile::tempdir().expect("temporary directory");
-    let executable = directory.path().join("other/usr/bin/ngg");
+    let executable = directory.path().join("relocated/usr/bin/ngg");
     let other_resources = directory.path().join("other/usr/lib/GitVane");
-    std::fs::create_dir_all(executable.parent().expect("other bin directory"))
-        .expect("other bin directory");
+    std::fs::create_dir_all(executable.parent().expect("relocated bin directory"))
+        .expect("relocated bin directory");
     std::fs::create_dir_all(other_resources.join("guest-image")).expect("other guest directory");
     std::fs::write(other_resources.join("guest-image/manifest.json"), b"fixture")
         .expect("other guest manifest");
-    let missing_resources = directory.path().join("current/usr/lib/GitVane");
+    let missing_resources = directory.path().join("relocated/usr/lib/GitVane");
+    assert!(!missing_resources.exists());
     let discovered =
-        packaged_cli_resource_directory(&executable, None, None, None, Some(&missing_resources))
+        packaged_cli_resource_directory(&executable, None, None, None, Some(&other_resources))
             .expect("CLI resource discovery")
             .expect("other installation discovered");
     assert_eq!(discovered.canonicalize().expect("installed resources"), other_resources);
     assert!(matches!(
-        run_packaged_linux_probe(Some(&missing_resources)),
+        run_packaged_linux_probe(&executable),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::InvalidGuestDigest,
         })
     ));
     assert!(matches!(
-        run_packaged_linux_probe(None),
+        run_packaged_linux_probe(std::path::Path::new("ngg")),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::InvalidGuestDigest,

@@ -444,7 +444,8 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(Arc::clone(&registry));
     register_oauth_deep_link(app, registry)?;
     seed_scope_and_recover_stacks(&sql_store)?;
-    let tauri_resource_dir = match app.path().resource_dir() {
+    #[cfg(not(target_os = "linux"))]
+    let agent_resource_dir = match app.path().resource_dir() {
         Ok(path) => Some(path),
         Err(error) => {
             eprintln!("agent run isolation unavailable: {error}");
@@ -452,17 +453,14 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         }
     };
     #[cfg(target_os = "linux")]
-    let agent_resource_dir = match gitvane_core::agent_run_setup::packaged_gui_resource_directory(
-        tauri_resource_dir.as_deref(),
-    ) {
-        Ok(directory) => directory,
-        Err(error) => {
-            eprintln!("agent run isolation unavailable: {error}");
-            None
-        }
-    };
-    #[cfg(not(target_os = "linux"))]
-    let agent_resource_dir = tauri_resource_dir;
+    let agent_resource_dir =
+        match gitvane_core::agent_run_setup::discover_packaged_gui_resource_directory() {
+            Ok(directory) => directory,
+            Err(error) => {
+                eprintln!("agent run isolation unavailable: {error}");
+                None
+            }
+        };
     let preview_launcher: Arc<dyn workspace_runtime::preview::PreviewGuestLauncher> =
         match agent_resource_dir.as_deref() {
             Some(resource_dir) => {
@@ -881,19 +879,14 @@ fn main() {
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new(gitvane_core::agent_run_setup::PACKAGED_LINUX_PROBE_ARGUMENT))
     {
-        let context = tauri::generate_context!();
-        let tauri_resource_dir = match tauri::utils::platform::resource_dir(
-            context.package_info(),
-            &tauri::utils::Env::default(),
-        ) {
-            Ok(directory) => Some(directory),
+        let executable = match std::env::current_exe() {
+            Ok(executable) => executable,
             Err(error) => {
-                eprintln!("packaged Linux resource directory unavailable: {error}");
-                None
+                eprintln!("packaged Linux probe: {error}");
+                std::process::exit(FATAL_EXIT_CODE);
             }
         };
-        match gitvane_core::agent_run_setup::run_packaged_linux_probe(tauri_resource_dir.as_deref())
-        {
+        match gitvane_core::agent_run_setup::run_packaged_linux_probe(&executable) {
             Ok(report) => {
                 println!("app: {}", report.app_profile);
                 println!("vm: {}", report.vm_profile);

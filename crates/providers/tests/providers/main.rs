@@ -42,6 +42,8 @@ mod oauth_sign_in;
 mod oauth_units;
 #[path = "../os_keychain.rs"]
 mod os_keychain;
+#[path = "../preview_route.rs"]
+mod preview_route;
 #[path = "../provider_connectivity.rs"]
 mod provider_connectivity;
 #[path = "../provider_contracts.rs"]

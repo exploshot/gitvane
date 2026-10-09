@@ -1,0 +1,376 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import GcButton from '@/components/atoms/GcButton.vue'
+import { closePreviewWebview, navigatePreview, openPreviewWebview, setPreviewViewport } from '@/api/preview'
+import {
+  PREVIEW_COPY as copy, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_MAX_VIEWPORT_FRACTION,
+  PREVIEW_PANEL_MIN_WIDTH_PX, PREVIEW_POLL_MS, PREVIEW_RESIZE_STEP_PX,
+  PREVIEW_VIEWPORT_THROTTLE_MS, PREVIEW_TABLET_WIDTH_PX, PREVIEW_MOBILE_WIDTH_PX,
+} from '@/constants/preview'
+import { usePreviewStore } from '@/stores/preview'
+import type { PreviewBounds, PreviewNavigation } from '@/types/generated/bindings'
+
+const props = defineProps<{
+  tabId: string
+  repositoryPath: string | null
+  pullRequestId: string | null
+  revision: string
+  width: number
+  sideLabel?: string
+  comparisonStale?: boolean
+  startAllowed?: boolean
+  comparisonViewport?: 'desktop' | 'tablet' | 'mobile'
+  browserVisible?: boolean
+}>()
+const emit = defineEmits<{ close: []; resize: [width: number]; viewportChange: [viewport: 'desktop' | 'tablet' | 'mobile'] }>()
+const store = usePreviewStore()
+const state = computed(() => store.records[props.tabId] ?? null)
+const closeButton = ref<InstanceType<typeof GcButton> | null>(null)
+const viewport = ref<'desktop' | 'tablet' | 'mobile'>('desktop')
+const panel = ref<HTMLElement | null>(null)
+const surface = ref<HTMLElement | null>(null)
+const browserReady = ref(false)
+const browserUnavailable = ref(false)
+const route = ref('/')
+type RouteAvailability = 'available' | 'notFoundByProbe' | 'unknown' | 'unavailable'
+const routeResult = ref<{ route: string; sessionId: string | null; revision: string; availability: RouteAvailability } | null>(null)
+const logs = computed(() => {
+  const bytes = state.value?.session?.logs
+  if (bytes === undefined) return ''
+  return new TextDecoder().decode(new Uint8Array(bytes)).slice(-PREVIEW_LOG_CHAR_LIMIT)
+})
+const active = computed(() => state.value?.session?.phase === 'running' || state.value?.session?.phase === 'ready')
+const endpoint = computed(() => {
+  const current = state.value
+  const session = current?.session
+  if (current === null || session === null || session === undefined || !active.value
+    || current.revision !== props.revision || session.identity.revision !== props.revision
+    || session.connection !== 'connected') return null
+  return session.endpoint
+})
+const stale = computed(() => props.comparisonStale === true
+  || (state.value !== null && state.value.staleRevision !== null && state.value.staleRevision !== props.revision))
+const sessionId = computed(() => {
+  const session = state.value?.session
+  if (endpoint.value === null || session === null || session === undefined) return null
+  return JSON.stringify({ identity: session.identity, generation: session.generation })
+})
+const visibleRouteResult = computed(() => {
+  const result = routeResult.value
+  return result !== null && result.route === route.value
+    && result.sessionId === sessionId.value && result.revision === props.revision ? result : null
+})
+const status = computed(() => {
+  const current = state.value
+  if (current === null || current.loading) return ''
+  if (current.error !== null) return current.error
+  if (current.unavailable !== null) return copy.unavailableReason(current.unavailable)
+  if (current.session?.phase === 'failed') return copy.failure(current.session.failure ?? 'unknown')
+  if (current.session?.phase === 'stopped') return copy.stopped
+  if (active.value && endpoint.value !== null) return copy.running
+  if (active.value) return copy.endpointUnavailable
+  if (current.settings === null) return copy.noConfiguration
+  if (current.settings.localAuthorization === null) return copy.authorization
+  if (!current.settings.proposal.capabilities.browser) return copy.unsupported
+  return copy.noSession
+})
+let poll: ReturnType<typeof setInterval> | undefined
+let observer: ResizeObserver | undefined
+let viewportTimer: ReturnType<typeof setTimeout> | undefined
+let attachedSessionId: string | null = null
+let browserEpoch = 0
+let routeEpoch = 0
+let waitingForBounds = false
+let panelClosing = false
+let dragX: number | null = null
+let dragWidth = 0
+
+function surfaceBounds(): PreviewBounds | null {
+  const rectangle = surface.value?.getBoundingClientRect()
+  if (rectangle === undefined || !Number.isFinite(rectangle.left) || !Number.isFinite(rectangle.top)
+    || !Number.isFinite(rectangle.width) || !Number.isFinite(rectangle.height)
+    || rectangle.width <= 0 || rectangle.height <= 0) return null
+  const width = viewport.value === 'mobile' ? Math.min(rectangle.width, PREVIEW_MOBILE_WIDTH_PX)
+    : viewport.value === 'tablet' ? Math.min(rectangle.width, PREVIEW_TABLET_WIDTH_PX) : rectangle.width
+  return { x: rectangle.left + (rectangle.width - width) / 2, y: rectangle.top,
+    width, height: rectangle.height }
+}
+
+async function updateViewport(id: string): Promise<boolean> {
+  if (props.browserVisible === false) return false
+  const bounds = surfaceBounds()
+  if (bounds === null) { waitingForBounds = true; browserUnavailable.value = true; return false }
+  waitingForBounds = false
+  try {
+    await setPreviewViewport(id, bounds)
+    if (props.browserVisible === false) {
+      await setPreviewViewport(id, null)
+      return false
+    }
+    return true
+  } catch {
+    if (sessionId.value === id) {
+      browserReady.value = false
+      browserUnavailable.value = true
+      void store.refresh(props.tabId)
+      if (attachedSessionId === id) {
+        attachedSessionId = null
+        void closePreviewWebview(id).catch(() => undefined)
+      }
+    }
+    return false
+  }
+}
+
+async function attachBrowser(id: string, epoch: number): Promise<void> {
+  await nextTick()
+  if (epoch !== browserEpoch || sessionId.value !== id || !await updateViewport(id)) return
+  if (epoch !== browserEpoch || sessionId.value !== id) return
+  try {
+    await openPreviewWebview(id)
+    if (epoch !== browserEpoch || sessionId.value !== id) {
+      await closePreviewWebview(id)
+      return
+    }
+    attachedSessionId = id
+    if (props.browserVisible === false) await setPreviewViewport(id, null)
+    browserReady.value = true
+    browserUnavailable.value = false
+  } catch {
+    if (epoch === browserEpoch) {
+      browserUnavailable.value = true
+      void store.refresh(props.tabId)
+    }
+  }
+}
+
+function scheduleViewport(): void {
+  if (viewportTimer !== undefined) clearTimeout(viewportTimer)
+  viewportTimer = setTimeout(() => {
+    viewportTimer = undefined
+    const id = attachedSessionId
+    if (props.browserVisible === false) return
+    if (id !== null && sessionId.value === id) void updateViewport(id)
+    else if (waitingForBounds && sessionId.value !== null) void attachBrowser(sessionId.value, browserEpoch)
+  }, PREVIEW_VIEWPORT_THROTTLE_MS)
+}
+
+watch(sessionId, (id) => {
+  if (panelClosing) return
+  ++browserEpoch
+  ++routeEpoch
+  browserReady.value = false
+  browserUnavailable.value = false
+  routeResult.value = null
+  waitingForBounds = false
+  const previous = attachedSessionId
+  attachedSessionId = null
+  if (previous !== null) void closePreviewWebview(previous).catch(() => {
+    if (sessionId.value === previous) browserUnavailable.value = true
+  })
+  if (id !== null && props.browserVisible !== false) void attachBrowser(id, browserEpoch)
+}, { immediate: true })
+
+watch(viewport, scheduleViewport)
+watch(() => props.browserVisible, async visible => {
+  const id = sessionId.value
+  if (id === null) return
+  if (visible === false) {
+    if (attachedSessionId === id) {
+      try { await setPreviewViewport(id, null) } catch { browserUnavailable.value = true }
+    }
+    return
+  }
+  await nextTick()
+  if (sessionId.value !== id) return
+  if (attachedSessionId === id) void updateViewport(id)
+  else void attachBrowser(id, browserEpoch)
+})
+watch(route, () => { ++routeEpoch; routeResult.value = null }, { flush: 'sync' })
+watch(viewport, value => emit('viewportChange', value))
+watch(() => props.comparisonViewport, value => {
+  if (value !== undefined && viewport.value !== value) viewport.value = value
+}, { immediate: true })
+
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined') return
+  observer = new ResizeObserver(scheduleViewport)
+  if (panel.value !== null) observer.observe(panel.value)
+  if (surface.value !== null) observer.observe(surface.value)
+})
+
+function clampWidth(width: number): number {
+  return Math.max(PREVIEW_PANEL_MIN_WIDTH_PX, Math.min(window.innerWidth * PREVIEW_PANEL_MAX_VIEWPORT_FRACTION, width))
+}
+
+function beginResize(event: PointerEvent): void {
+  dragX = event.clientX
+  dragWidth = props.width
+  if (event.currentTarget instanceof HTMLElement) event.currentTarget.setPointerCapture(event.pointerId)
+}
+
+function moveResize(event: PointerEvent): void {
+  if (dragX !== null) emit('resize', clampWidth(dragWidth + dragX - event.clientX))
+}
+
+function endResize(): void { dragX = null }
+
+function keyResize(event: KeyboardEvent): void {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  emit('resize', clampWidth(props.width + (event.key === 'ArrowLeft' ? PREVIEW_RESIZE_STEP_PX : -PREVIEW_RESIZE_STEP_PX)))
+}
+
+watch(() => [props.tabId, props.repositoryPath, props.pullRequestId, props.revision] as const,
+  () => { void store.open(props.tabId, props.repositoryPath, props.pullRequestId, props.revision) }, { immediate: true })
+
+poll = setInterval(() => { void store.refresh(props.tabId) }, PREVIEW_POLL_MS)
+onUnmounted(() => {
+  ++browserEpoch
+  if (poll !== undefined) clearInterval(poll)
+  if (viewportTimer !== undefined) clearTimeout(viewportTimer)
+  observer?.disconnect()
+  const id = panelClosing ? null : attachedSessionId ?? sessionId.value
+  if (id !== null) void closePreviewWebview(id).catch(() => undefined)
+})
+
+async function closePanel(): Promise<void> {
+  panelClosing = true
+  ++browserEpoch
+  const id = attachedSessionId ?? sessionId.value
+  attachedSessionId = null
+  if (id !== null) {
+    try { await closePreviewWebview(id) } catch { browserUnavailable.value = true }
+  }
+  emit('close')
+}
+
+function retry(): void {
+  void store.open(props.tabId, props.repositoryPath, props.pullRequestId, props.revision, true)
+}
+
+function start(): void {
+  if (props.repositoryPath !== null && !stale.value && props.startAllowed !== false) void store.start(props.tabId, props.repositoryPath)
+}
+
+function navigate(direction: PreviewNavigation): void {
+  const id = attachedSessionId
+  if (id === null || sessionId.value !== id) return
+  void navigatePreview(id, direction).catch(() => {
+    if (sessionId.value === id) {
+      browserReady.value = false
+      browserUnavailable.value = true
+      void store.refresh(props.tabId)
+    }
+  })
+}
+
+async function openRoute(path: string): Promise<void> {
+  route.value = path
+  const request = ++routeEpoch
+  const id = attachedSessionId
+  if (id === null || sessionId.value !== id) {
+    routeResult.value = { route: path, sessionId: sessionId.value, revision: props.revision, availability: 'unavailable' }
+    return
+  }
+  try {
+    const availability = await navigatePreview(id, { route: { path } })
+    if (sessionId.value === id && routeEpoch === request && route.value === path) {
+      routeResult.value = { route: path, sessionId: id, revision: props.revision, availability }
+    }
+  } catch {
+    if (sessionId.value === id && routeEpoch === request && route.value === path) {
+      routeResult.value = { route: path, sessionId: id, revision: props.revision, availability: 'unavailable' }
+      void store.refresh(props.tabId)
+    }
+  }
+}
+
+function navigateRoute(): void { void openRoute(route.value) }
+
+defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus() }, openRoute })
+</script>
+
+<template>
+  <aside ref="panel" class="preview-panel" :style="{ width: `${width}px` }" :aria-label="copy.title" data-ui="preview.panel">
+    <div class="preview-resize" role="separator" tabindex="0" aria-orientation="vertical" :aria-label="copy.resize"
+      :aria-valuenow="width" :aria-valuemin="PREVIEW_PANEL_MIN_WIDTH_PX"
+      @pointerdown="beginResize" @pointermove="moveResize" @pointerup="endResize" @lostpointercapture="endResize"
+      @keydown="keyResize" />
+    <header class="preview-header">
+      <h2>{{ sideLabel ?? copy.title }}</h2>
+      <GcButton ref="closeButton" :aria-label="copy.close" @click="closePanel">{{ copy.close }}</GcButton>
+    </header>
+    <div class="preview-meta">
+      <p>{{ copy.revision }} <code>{{ revision }}</code></p>
+      <p v-if="state?.session || state?.staleRevision">{{ copy.sessionRevision }} <code>{{ state?.session?.identity.revision ?? state?.staleRevision }}</code></p>
+      <p v-if="stale">{{ copy.stale }}</p>
+      <p v-else-if="state?.identity">{{ copy.current }}</p>
+      <p v-if="state?.settings?.localAuthorization">{{ copy.configuration }} <code>{{ state.settings.localAuthorization.proposalSha256 }}</code></p>
+      <p v-if="state?.settings">{{ copy.image }} <code>{{ state.settings.proposal.image }}</code></p>
+      <p v-if="state?.settings">{{ copy.toolchain }} <code>{{ state.settings.proposal.toolchain }}</code></p>
+      <p v-if="state?.settings">{{ copy.projectRoot }} <code>{{ state.settings.proposal.projectRoot }}</code></p>
+      <p v-if="state?.settings">{{ copy.installCommand }} <code>{{ state.settings.proposal.install.executable }} {{ state.settings.proposal.install.args.join(' ') }}</code></p>
+      <p v-if="state?.settings">{{ copy.serviceCommand }} <code>{{ state.settings.proposal.start.executable }} {{ state.settings.proposal.start.args.join(' ') }}</code></p>
+      <p v-if="state?.settings">{{ copy.readinessRoute }} <code>{{ state.settings.proposal.readiness.port }}{{ state.settings.proposal.readiness.route }}</code></p>
+      <p v-if="state?.settings?.proposal.requirements.length">{{ copy.requirements }}
+        <span v-for="requirement in state.settings.proposal.requirements" :key="requirement.name">
+          {{ requirement.seedData ? copy.seededRequirement(requirement.name) : requirement.name }}
+        </span>
+      </p>
+      <p v-if="state?.identity">{{ copy.identity }} <code>{{ state.identity.repositoryIdentity }}</code></p>
+    </div>
+    <div class="preview-controls">
+      <GcButton v-if="!active" data-ui="preview.start" :disabled="state?.starting || state?.loading || state?.settings?.localAuthorization == null || !state?.settings?.proposal.capabilities.browser || stale || startAllowed === false"
+        @click="start">{{ copy.start }}</GcButton>
+      <GcButton v-if="active || state?.starting" :disabled="state?.stopping" @click="store.stop(tabId)">{{ copy.stop }}</GcButton>
+      <GcButton :disabled="state?.loading || state?.starting" @click="retry">{{ copy.retry }}</GcButton>
+    </div>
+    <div class="preview-browser-controls" role="group" :aria-label="copy.title">
+      <GcButton :disabled="!browserReady" :aria-label="copy.back" @click="navigate('back')">{{ copy.back }}</GcButton>
+      <GcButton :disabled="!browserReady" :aria-label="copy.forward" @click="navigate('forward')">{{ copy.forward }}</GcButton>
+      <GcButton :disabled="!browserReady" :aria-label="copy.reload" @click="navigate('reload')">{{ copy.reload }}</GcButton>
+      <input :aria-label="copy.address" :value="endpoint ?? copy.browserUnavailable" readonly />
+      <label>{{ copy.viewport }}
+        <select v-model="viewport" :disabled="!browserReady">
+          <option value="desktop">{{ copy.desktop }}</option>
+          <option value="tablet">{{ copy.tablet }}</option>
+          <option value="mobile">{{ copy.mobile }}</option>
+        </select>
+      </label>
+      <label>{{ copy.route }}
+        <input v-model="route" :aria-label="copy.route" :disabled="!browserReady" @keydown.enter="navigateRoute" />
+      </label>
+      <GcButton :disabled="!browserReady" :aria-label="copy.openRoute" @click="navigateRoute">{{ copy.openRoute }}</GcButton>
+    </div>
+    <p v-if="visibleRouteResult?.availability === 'notFoundByProbe'" role="status" data-ui="preview.route-not-found-by-probe">{{ copy.routeNotFoundByProbe(visibleRouteResult.route) }}</p>
+    <p v-else-if="visibleRouteResult?.availability === 'unknown'" role="status" data-ui="preview.route-unknown">{{ copy.routeUnknown }}</p>
+    <p v-else-if="visibleRouteResult?.availability === 'unavailable'" role="status" data-ui="preview.route-unavailable">{{ copy.routeUnavailable }}</p>
+    <div ref="surface" class="preview-surface" role="status" data-ui="preview.surface">
+      <p v-if="status && !browserReady">{{ status }}</p>
+      <p v-if="active && endpoint !== null && browserUnavailable">{{ copy.browserUnavailable }}</p>
+    </div>
+    <section class="preview-logs" :aria-label="copy.logs">
+      <h3>{{ copy.logs }}</h3>
+      <p v-if="state?.session?.droppedLogBytes">{{ copy.dropped(state.session.droppedLogBytes) }}</p>
+      <pre>{{ logs }}</pre>
+    </section>
+  </aside>
+</template>
+
+<style scoped>
+.preview-panel { position: absolute; z-index: 3; inset: 0 0 0 auto; display: flex; flex-direction: column; min-width: 0; max-width: 65%; border-left: 1px solid var(--gc-bd); background: var(--gc-elev); }
+.preview-resize { position: absolute; inset: 0 auto 0 -5px; width: 10px; cursor: col-resize; touch-action: none; }
+.preview-resize:focus-visible { outline: 2px solid var(--gc-ac); }
+.preview-header, .preview-controls, .preview-browser-controls { display: flex; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-8); border-bottom: 1px solid var(--gc-bd); }
+.preview-header h2 { flex: 1; font-weight: 650; }
+.preview-meta { padding: var(--gc-size-8); overflow-wrap: anywhere; border-bottom: 1px solid var(--gc-bd); }
+.preview-meta p { margin-bottom: var(--gc-size-4); }
+.preview-browser-controls { flex-wrap: wrap; }
+.preview-browser-controls input { min-width: 0; flex: 1; }
+.preview-surface { flex: 1; display: grid; place-content: center; padding: var(--gc-size-16); text-align: center; }
+.preview-logs { max-height: 30%; overflow: auto; border-top: 1px solid var(--gc-bd); padding: var(--gc-size-8); }
+.preview-logs h3 { font-weight: 650; }
+.preview-logs pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .preview-panel { inset: auto 0 0; width: 100% !important; max-width: none; height: 55%; border-left: 0; border-top: 1px solid var(--gc-bd); } .preview-resize { display: none; } }
+</style>

@@ -1,0 +1,598 @@
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use specta::Type;
+
+use crate::repository_configuration::{
+    ConfigurationScope, MAX_CONFIGURATION_LAYERS, McpSecretReference, ResolutionContext,
+    branch_pattern_matches,
+};
+
+pub const PREVIEW_SCHEMA_VERSION: u16 = 1;
+pub const PREVIEW_OID_BYTES: usize = 40;
+pub const MAX_PREVIEW_ID_BYTES: usize = 256;
+pub const MAX_PREVIEW_PATH_BYTES: usize = 1024;
+pub const MAX_PREVIEW_SOURCE_PATH_BYTES: usize = 4096;
+pub const MAX_PREVIEW_COMMAND_BYTES: usize = 4096;
+pub const MAX_PREVIEW_ARGUMENTS: usize = 64;
+pub const MAX_PREVIEW_REQUIREMENTS: usize = 32;
+pub const MAX_PREVIEW_ROUTE_BYTES: usize = 512;
+pub const PREVIEW_DEFAULT_VCPUS: u8 = 2;
+pub const PREVIEW_DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
+pub const PREVIEW_DEFAULT_DISK_BYTES: u64 = 1024 * 1024 * 1024;
+pub const PREVIEW_DEFAULT_MAX_PROCESSES: u32 = 128;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewGuestLimits {
+    pub vcpus: u8,
+    pub memory_bytes: u64,
+    pub disk_bytes: u64,
+    pub max_processes: u32,
+}
+
+impl Default for PreviewGuestLimits {
+    fn default() -> Self {
+        Self {
+            vcpus: PREVIEW_DEFAULT_VCPUS,
+            memory_bytes: PREVIEW_DEFAULT_MEMORY_BYTES,
+            disk_bytes: PREVIEW_DEFAULT_DISK_BYTES,
+            max_processes: PREVIEW_DEFAULT_MAX_PROCESSES,
+        }
+    }
+}
+const MAX_PREVIEW_IMAGE_BYTES: usize = 256;
+const SHA256_HEX_BYTES: usize = 64;
+const SPECIFICITY_REPOSITORY: u8 = 0;
+const SPECIFICITY_BRANCH: u8 = 1;
+const SPECIFICITY_WORKTREE: u8 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewRejection {
+    UnsupportedVersion,
+    InvalidIdentity,
+    InvalidRevision,
+    InvalidPath,
+    InvalidImage,
+    InvalidCommand,
+    InvalidPort,
+    InvalidRoute,
+    InvalidRequirement,
+    Unauthorized,
+    StaleRevision,
+    InvalidTransition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewIdentity {
+    pub repository_identity: String,
+    pub provider_repository_id: String,
+    pub pull_request_id: String,
+    pub revision: String,
+}
+
+impl PreviewIdentity {
+    pub fn validate(&self) -> Result<(), PreviewRejection> {
+        for value in
+            [&self.repository_identity, &self.provider_repository_id, &self.pull_request_id]
+        {
+            if value.is_empty()
+                || value.len() > MAX_PREVIEW_ID_BYTES
+                || !value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
+            {
+                return Err(PreviewRejection::InvalidIdentity);
+            }
+        }
+        if self.revision.len() != PREVIEW_OID_BYTES
+            || !self
+                .revision
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return Err(PreviewRejection::InvalidRevision);
+        }
+        Ok(())
+    }
+
+    pub fn require_revision(&self, current: &str) -> Result<(), PreviewRejection> {
+        self.validate()?;
+        if self.revision != current {
+            return Err(PreviewRejection::StaleRevision);
+        }
+        Ok(())
+    }
+}
+
+pub fn preview_revision_is_current(revision: &str, head: &str, base: Option<&str>) -> bool {
+    revision == head || base == Some(revision)
+}
+
+pub fn validate_preview_path(value: &str) -> Result<(), PreviewRejection> {
+    if value == "." {
+        return Ok(());
+    }
+    if value.is_empty()
+        || value.len() > MAX_PREVIEW_PATH_BYTES
+        || value.contains('\\')
+        || value.starts_with('/')
+        || value.split('/').any(|component| {
+            component.is_empty()
+                || component == "."
+                || component == ".."
+                || !component
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        })
+    {
+        return Err(PreviewRejection::InvalidPath);
+    }
+    Ok(())
+}
+
+pub fn validate_preview_route(route: &str) -> Result<(), PreviewRejection> {
+    if !route.starts_with('/')
+        || route.len() > MAX_PREVIEW_ROUTE_BYTES
+        || route.contains("..")
+        || route.starts_with("//")
+        || route.bytes().any(|byte| byte.is_ascii_control() || b"\\?#%@".contains(&byte))
+    {
+        return Err(PreviewRejection::InvalidRoute);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewCommand {
+    pub executable: String,
+    pub args: Vec<String>,
+}
+
+impl PreviewCommand {
+    pub fn validate(&self) -> Result<(), PreviewRejection> {
+        if self.executable.is_empty()
+            || self.executable.len() > MAX_PREVIEW_COMMAND_BYTES
+            || self.executable.chars().any(char::is_control)
+            || self.args.len() > MAX_PREVIEW_ARGUMENTS
+            || self.args.iter().enumerate().any(|(index, argument)| {
+                argument.len() > MAX_PREVIEW_COMMAND_BYTES
+                    || argument.chars().any(char::is_control)
+                    || crate::agent_tooling::contains_credential_assignment(argument)
+                    || argument.contains("://") && argument.contains('@')
+                    || index + 1 < self.args.len()
+                        && crate::agent_tooling::is_credential_flag(argument)
+            })
+        {
+            return Err(PreviewRejection::InvalidCommand);
+        }
+        if self.executable.contains('/') {
+            let relative = if self.executable.starts_with("./") {
+                &self.executable["./".len()..]
+            } else {
+                &self.executable
+            };
+            validate_preview_path(relative).map_err(|_| PreviewRejection::InvalidCommand)?;
+        } else if !self
+            .executable
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        {
+            return Err(PreviewRejection::InvalidCommand);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewReadiness {
+    pub port: u16,
+    pub route: String,
+}
+
+impl PreviewReadiness {
+    pub fn validate(&self) -> Result<(), PreviewRejection> {
+        if self.port == 0 {
+            return Err(PreviewRejection::InvalidPort);
+        }
+        validate_preview_route(&self.route)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewCapabilities {
+    pub browser: bool,
+    pub screenshots: bool,
+    pub interaction: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewRequirement {
+    pub name: String,
+    pub seed_data: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewProposal {
+    pub schema_version: u16,
+    pub project_root: String,
+    pub image: String,
+    pub toolchain: String,
+    pub install: PreviewCommand,
+    pub start: PreviewCommand,
+    pub readiness: PreviewReadiness,
+    pub capabilities: PreviewCapabilities,
+    pub requirements: Vec<PreviewRequirement>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewProposalLayer {
+    pub scope: ConfigurationScope,
+    pub proposal: PreviewProposal,
+}
+
+pub fn resolve_preview_proposal(
+    layers: &[PreviewProposalLayer],
+    context: &ResolutionContext,
+) -> Result<Option<PreviewProposal>, PreviewRejection> {
+    if layers.len() > MAX_CONFIGURATION_LAYERS || context.validate().is_err() {
+        return Err(PreviewRejection::InvalidRequirement);
+    }
+    for (index, layer) in layers.iter().enumerate() {
+        layer.scope.validate().map_err(|_| PreviewRejection::InvalidRequirement)?;
+        layer.proposal.validate()?;
+        if layers[..index].iter().any(|prior| prior.scope.scope_key() == layer.scope.scope_key()) {
+            return Err(PreviewRejection::InvalidRequirement);
+        }
+    }
+    let mut applicable: Vec<&PreviewProposalLayer> = layers
+        .iter()
+        .filter(|layer| match &layer.scope {
+            ConfigurationScope::Repository => true,
+            ConfigurationScope::BranchPattern { pattern } => context
+                .branch_name
+                .as_deref()
+                .is_some_and(|branch| branch_pattern_matches(pattern, branch)),
+            ConfigurationScope::Worktree { worktree_identity } => {
+                context.worktree_identity.as_deref() == Some(worktree_identity.as_str())
+            }
+        })
+        .collect();
+    applicable.sort_by_key(|layer| match &layer.scope {
+        ConfigurationScope::Repository => (SPECIFICITY_REPOSITORY, 0, String::new()),
+        ConfigurationScope::BranchPattern { pattern } => (
+            SPECIFICITY_BRANCH,
+            pattern.bytes().take_while(|byte| *byte != b'*').count(),
+            pattern.clone(),
+        ),
+        ConfigurationScope::Worktree { worktree_identity } => {
+            (SPECIFICITY_WORKTREE, worktree_identity.len(), worktree_identity.clone())
+        }
+    });
+    Ok(applicable.last().map(|layer| layer.proposal.clone()))
+}
+
+impl PreviewProposal {
+    pub fn digest(&self) -> Result<String, PreviewRejection> {
+        self.validate()?;
+        let bytes = serde_json::to_vec(self).map_err(|_| PreviewRejection::InvalidCommand)?;
+        Ok(format!("{:x}", Sha256::digest(bytes)))
+    }
+
+    pub fn validate(&self) -> Result<(), PreviewRejection> {
+        if self.schema_version != PREVIEW_SCHEMA_VERSION {
+            return Err(PreviewRejection::UnsupportedVersion);
+        }
+        validate_preview_path(&self.project_root)?;
+        if self.image.len() > MAX_PREVIEW_IMAGE_BYTES
+            || !self.image.starts_with("sha256:")
+            || self.image.len() != "sha256:".len() + SHA256_HEX_BYTES
+            || !self.image["sha256:".len()..]
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return Err(PreviewRejection::InvalidImage);
+        }
+        if self.toolchain.is_empty()
+            || self.toolchain.len() > MAX_PREVIEW_ID_BYTES
+            || !self
+                .toolchain
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        {
+            return Err(PreviewRejection::InvalidImage);
+        }
+        self.install.validate()?;
+        self.start.validate()?;
+        self.readiness.validate()?;
+        if self.requirements.len() > MAX_PREVIEW_REQUIREMENTS {
+            return Err(PreviewRejection::InvalidRequirement);
+        }
+        for (index, requirement) in self.requirements.iter().enumerate() {
+            if requirement.name.is_empty()
+                || requirement.name.len() > MAX_PREVIEW_ID_BYTES
+                || !requirement
+                    .name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+                || self.requirements[..index].iter().any(|prior| prior.name == requirement.name)
+            {
+                return Err(PreviewRejection::InvalidRequirement);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewLocalAuthorization {
+    pub proposal_sha256: String,
+    pub secret_refs: Vec<McpSecretReference>,
+    pub allowed_requirements: Vec<String>,
+}
+
+impl PreviewLocalAuthorization {
+    pub fn validate(&self, proposal: &PreviewProposal) -> Result<(), PreviewRejection> {
+        if self.proposal_sha256.len() != SHA256_HEX_BYTES
+            || !self
+                .proposal_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            || self.secret_refs.len() > MAX_PREVIEW_REQUIREMENTS
+            || self.allowed_requirements.len() > MAX_PREVIEW_REQUIREMENTS
+            || self.allowed_requirements.iter().any(|name| {
+                !proposal.requirements.iter().any(|requirement| &requirement.name == name)
+            })
+            || self
+                .allowed_requirements
+                .iter()
+                .enumerate()
+                .any(|(index, name)| self.allowed_requirements[..index].contains(name))
+            || self
+                .secret_refs
+                .iter()
+                .enumerate()
+                .any(|(index, reference)| self.secret_refs[..index].contains(reference))
+            || self.proposal_sha256 != proposal.digest()?
+        {
+            return Err(PreviewRejection::Unauthorized);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewSettings {
+    pub identity: PreviewIdentity,
+    pub proposal: PreviewProposal,
+    pub local_authorization: Option<PreviewLocalAuthorization>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartPreviewRequest {
+    pub repository_path: String,
+    pub identity: PreviewIdentity,
+}
+
+impl StartPreviewRequest {
+    pub fn validate(&self) -> Result<(), PreviewRejection> {
+        self.identity.validate()?;
+        if !std::path::Path::new(&self.repository_path).is_absolute()
+            || self.repository_path.len() > MAX_PREVIEW_SOURCE_PATH_BYTES
+            || self.repository_path.chars().any(char::is_control)
+            || self
+                .repository_path
+                .split('/')
+                .skip(1)
+                .any(|component| component.is_empty() || component == "." || component == "..")
+        {
+            return Err(PreviewRejection::InvalidPath);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewUnavailable {
+    Repository,
+    PullRequest,
+    Revision,
+    Configuration,
+    Authorization,
+    Session,
+    Workspace,
+    Guest,
+    Storage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewRouteAvailability {
+    Available,
+    NotFoundByProbe,
+    Unknown,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewStartOutcome {
+    Session(PreviewSession),
+    Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewSettingsOutcome {
+    Settings(Box<PreviewSettings>),
+    Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewIdentityOutcome {
+    Identity(PreviewIdentity),
+    Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewSessionOutcome {
+    Session(PreviewSession),
+    Absent,
+    Unavailable(PreviewUnavailable),
+}
+
+impl PreviewSettings {
+    pub fn validate(&self) -> Result<(), PreviewRejection> {
+        self.identity.validate()?;
+        self.proposal.validate()?;
+        if let Some(authorization) = &self.local_authorization {
+            authorization.validate(&self.proposal)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewPhase {
+    Preparing,
+    Installing,
+    Starting,
+    Running,
+    Ready,
+    Failed,
+    Stopping,
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewStopReason {
+    Cancelled,
+    Superseded,
+    Disconnected,
+    Restarted,
+    Completed,
+    CleanupFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewConnection {
+    Connected,
+    Reconnecting,
+    Disconnected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewFailure {
+    Workspace,
+    Install,
+    Start,
+    Readiness,
+    Guest,
+    Cleanup,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewSession {
+    pub identity: PreviewIdentity,
+    pub generation: u64,
+    pub phase: PreviewPhase,
+    pub connection: PreviewConnection,
+    pub failure: Option<PreviewFailure>,
+    pub stop_reason: Option<PreviewStopReason>,
+    pub cleanup_error: bool,
+    pub endpoint: Option<String>,
+    pub logs: Vec<u8>,
+    pub dropped_log_bytes: u64,
+    pub guest_running: Option<bool>,
+    pub snapshot_residue: Option<bool>,
+}
+
+impl PreviewSession {
+    pub fn transition(&mut self, next: PreviewPhase) -> Result<(), PreviewRejection> {
+        use PreviewPhase::*;
+        if !matches!(
+            (self.phase, next),
+            (Preparing, Installing | Starting | Failed | Stopping)
+                | (Installing, Starting | Failed | Stopping)
+                | (Starting, Running | Ready | Failed | Stopping)
+                | (Running, Failed | Stopping)
+                | (Ready, Failed | Stopping)
+                | (Failed, Stopping)
+                | (Stopping, Stopped | Failed)
+        ) {
+            return Err(PreviewRejection::InvalidTransition);
+        }
+        self.phase = next;
+        if matches!(next, PreviewPhase::Running | PreviewPhase::Ready) {
+            self.connection = PreviewConnection::Connected;
+        } else {
+            self.connection = PreviewConnection::Disconnected;
+            self.endpoint = None;
+        }
+        if next == PreviewPhase::Failed && self.failure.is_none() {
+            self.failure = Some(PreviewFailure::Unknown);
+        }
+        Ok(())
+    }
+
+    pub fn reconnect(&mut self, next: PreviewConnection) -> Result<(), PreviewRejection> {
+        if !matches!(self.phase, PreviewPhase::Running | PreviewPhase::Ready)
+            || !matches!(
+                (self.connection, next),
+                (PreviewConnection::Connected, PreviewConnection::Disconnected)
+                    | (PreviewConnection::Disconnected, PreviewConnection::Reconnecting)
+                    | (
+                        PreviewConnection::Reconnecting,
+                        PreviewConnection::Connected | PreviewConnection::Disconnected
+                    )
+            )
+        {
+            return Err(PreviewRejection::InvalidTransition);
+        }
+        self.connection = next;
+        Ok(())
+    }
+
+    pub fn after_restart(mut self) -> Self {
+        if self.phase != PreviewPhase::Stopped {
+            self.phase = PreviewPhase::Stopped;
+            self.stop_reason = Some(PreviewStopReason::Restarted);
+        }
+        self.connection = PreviewConnection::Disconnected;
+        self.endpoint = None;
+        self
+    }
+}
+
+pub struct PreviewStartAuthorization {
+    identity: PreviewIdentity,
+}
+
+impl PreviewStartAuthorization {
+    pub fn reviewer_action(identity: PreviewIdentity) -> Result<Self, PreviewRejection> {
+        identity.validate()?;
+        Ok(Self { identity })
+    }
+
+    pub fn identity(&self) -> &PreviewIdentity {
+        &self.identity
+    }
+}

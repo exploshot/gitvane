@@ -362,6 +362,13 @@ impl LinuxDriver {
             .arg(&self.paths.virtiofs)
             .arg("--sandbox")
             .arg("namespace");
+        if plan
+            .devices()
+            .iter()
+            .any(|device| matches!(device, Device::Share { read_only: true, .. }))
+        {
+            virtio.arg("--readonly");
+        }
         prepare_child(&mut virtio, &[&sidecars.virtiofsd], namespace, Some(share));
         let child = virtio.spawn().map_err(|_| failed(MicroVmStage::Mount, &self.session_id))?;
         self.lock()?.virtiofsd = Some(child);
@@ -730,12 +737,16 @@ fn prepare_child(
     let directory_descriptor = working_directory.map(|file| file.as_raw_fd());
     let uid = unsafe { libc::geteuid() };
     let gid = unsafe { libc::getegid() };
+    let parent_pid = unsafe { libc::getpid() };
     let uid_map = format!("0 {uid} 1\n").into_bytes();
     let gid_map = format!("0 {gid} 1\n").into_bytes();
     unsafe {
         command.pre_exec(move || {
             if libc::setpgid(0, 0) != 0 || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
                 return Err(io::Error::last_os_error());
+            }
+            if libc::getppid() != parent_pid {
+                return Err(io::Error::from_raw_os_error(libc::ECHILD));
             }
             if libc::syscall(
                 libc::SYS_close_range,

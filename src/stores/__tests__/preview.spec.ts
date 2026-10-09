@@ -253,6 +253,26 @@ describe('preview store', () => {
     expect(api.stopPreview).toHaveBeenCalledWith(identity, 2)
   })
 
+  it('stops a guest left starting after a post-launch session update failure', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    store.records[TAB]!.session = { ...session(1), phase: 'stopped', guestRunning: false }
+    api.startPreview.mockResolvedValueOnce({ kind: 'unavailable', value: 'session' })
+    await store.start(TAB, REPOSITORY)
+    expect(store.records[TAB]?.startPendingConfirmation).toBe(true)
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(2), phase: 'starting', guestRunning: true,
+    } })
+    api.stopPreview.mockResolvedValueOnce({ kind: 'session', value: {
+      ...session(2), phase: 'stopped', guestRunning: false,
+    } })
+    expect(await store.stop(TAB)).toBe(true)
+    expect(api.getPreviewSession).toHaveBeenCalledTimes(2)
+    expect(api.stopPreview).toHaveBeenCalledWith(identity, 2)
+    expect(store.records[TAB]?.session?.phase).toBe('stopped')
+    expect(store.records[TAB]?.stopPendingConfirmation).toBe(false)
+  })
+
   it('stops a live guest returned by a lookup after a typed start refusal', async () => {
     const store = usePreviewStore()
     await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)

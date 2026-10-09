@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use diesel::RunQueryDsl;
 use git2::{Repository, Signature};
 use shared_types::preview::{
     PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure,
@@ -32,6 +33,9 @@ const STOP_QUEUED_OUTPUT: &[u8] = b"queued preview output";
 const STOP_FINAL_OUTPUT: &[u8] = b"final preview output";
 const HTTP_PROBE_OK: u16 = 200;
 const HTTP_PROBE_NOT_FOUND: u16 = 404;
+const REFUSE_RUNNING_SESSION_UPDATE: &str = "CREATE TRIGGER refuse_running_preview_session_update BEFORE UPDATE ON preview_sessions WHEN NEW.phase = 'running' BEGIN SELECT RAISE(ABORT, 'running session update refused'); END";
+const REMOVE_RUNNING_SESSION_UPDATE_REFUSAL: &str =
+    "DROP TRIGGER refuse_running_preview_session_update";
 
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");
@@ -1343,6 +1347,79 @@ fn start_error_requires_confirmation_for_new_or_unknown_generation() {
         &PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage),
         &PreviewSessionOutcome::Session(prior),
     ));
+}
+
+#[tokio::test]
+async fn post_launch_session_update_failure_requires_guest_stop_confirmation() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
+    let predecessor = begin_authorized_session(&fixture.store, fixture.identity.clone());
+    fixture
+        .store
+        .advance_preview_session(
+            fixture.identity.clone(),
+            predecessor.generation,
+            PreviewPhase::Stopping,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("stopping predecessor");
+    fixture
+        .store
+        .advance_preview_session(
+            fixture.identity.clone(),
+            predecessor.generation,
+            PreviewPhase::Stopped,
+            None,
+            Some(PreviewStopReason::Cancelled),
+            false,
+        )
+        .expect("stopped predecessor");
+    let PreviewSessionOutcome::Session(before) =
+        fixture.service.session(fixture.identity.clone()).expect("before start")
+    else {
+        panic!("predecessor unavailable");
+    };
+    assert_eq!(before.phase, PreviewPhase::Stopped);
+    assert_eq!(before.guest_running, Some(false));
+    let mut connection =
+        store::open_migrated(&store::sql_database_path(fixture._data.path())).expect("database");
+    diesel::sql_query(REFUSE_RUNNING_SESSION_UPDATE)
+        .execute(&mut connection)
+        .expect("install update refusal");
+    let outcome = fixture.service.start(fixture.request).await.expect("start outcome");
+    assert_eq!(outcome, PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 0);
+    let session = fixture
+        .store
+        .get_preview_session(fixture.identity.clone())
+        .expect("stored session")
+        .expect("new generation");
+    assert_eq!(session.phase, PreviewPhase::Starting);
+    assert!(session.generation > before.generation);
+    let PreviewSessionOutcome::Session(visible) =
+        fixture.service.session(fixture.identity.clone()).expect("new guest lookup")
+    else {
+        panic!("new guest unavailable");
+    };
+    assert_eq!(visible.generation, session.generation);
+    assert_eq!(visible.guest_running, Some(true));
+    let launches = launcher.launches.lock().expect("launches");
+    assert_eq!(launches.len(), 1);
+    assert!(launches[0].snapshot_path.parent().expect("snapshot").exists());
+    drop(launches);
+    diesel::sql_query(REMOVE_RUNNING_SESSION_UPDATE_REFUSAL)
+        .execute(&mut connection)
+        .expect("remove update refusal");
+    let PreviewSessionOutcome::Session(stopped) =
+        fixture.service.stop(fixture.identity, session.generation).expect("stop live guest")
+    else {
+        panic!("stop unavailable");
+    };
+    assert_eq!(stopped.phase, PreviewPhase::Stopped);
+    assert_eq!(stopped.guest_running, Some(false));
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
 }
 
 async fn running_fixture(

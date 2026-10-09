@@ -16,7 +16,7 @@ use shared_types::preview::{
     PreviewUnavailable, StartPreviewRequest, validate_preview_route,
 };
 use shared_types::repository_configuration::ResolutionContext;
-use workspace_runtime::preview::{PreviewService, cleanup_pending};
+use workspace_runtime::preview::{PreviewService, active_preview_session_count, cleanup_pending};
 
 use crate::GlobalArgs;
 use crate::reply::{Failure, Output};
@@ -73,12 +73,63 @@ const PREVIEW_STREAM_INTERVAL: Duration = Duration::from_secs(1);
 const PREVIEW_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct LiveComparison {
-    service: PreviewService,
+    service: Arc<PreviewService>,
+    guard: ComparisonSessionGuard,
     store: Arc<store::SqlStore>,
     common: PathBuf,
     pull_request_id: String,
     comparison: PreviewComparison,
     sessions: Vec<OwnedComparisonSession>,
+}
+
+pub struct ComparisonSessionGuard {
+    sessions: Vec<(PreviewIdentity, u64)>,
+    stop: Box<dyn FnMut(PreviewIdentity, u64) -> Result<PreviewSessionOutcome, Error>>,
+}
+
+impl ComparisonSessionGuard {
+    pub fn new(
+        stop: impl FnMut(PreviewIdentity, u64) -> Result<PreviewSessionOutcome, Error> + 'static,
+    ) -> Self {
+        Self { sessions: Vec::new(), stop: Box::new(stop) }
+    }
+
+    pub fn track(&mut self, identity: PreviewIdentity, generation: u64) {
+        self.sessions.push((identity, generation));
+    }
+
+    fn cleanup(&mut self) -> Result<(), Error> {
+        let mut failures = Vec::new();
+        for (identity, generation) in self.sessions.drain(..) {
+            match (self.stop)(identity, generation) {
+                Ok(PreviewSessionOutcome::Session(_)) => {}
+                Ok(PreviewSessionOutcome::Unavailable(reason)) => {
+                    failures.push(format!("{reason:?}"));
+                }
+                Ok(PreviewSessionOutcome::Absent) => failures.push("absent".to_owned()),
+                Err(error) => failures.push(error.to_string()),
+            }
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::Ipc {
+                detail: format!("{COMPARE_TEARDOWN_FAILED}: {}", failures.join("; ")),
+            })
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.sessions.clear();
+    }
+}
+
+impl Drop for ComparisonSessionGuard {
+    fn drop(&mut self) {
+        if let Err(error) = self.cleanup() {
+            eprintln!("{error}");
+        }
+    }
 }
 
 pub struct OwnedComparisonSession {
@@ -977,6 +1028,7 @@ pub async fn run_foreground_compare_with_capacity(
             }
         }
         if complete == live.sessions.len() {
+            live.guard.disarm();
             return Ok(if failed || code != crate::reply::EXIT_SUCCESS {
                 crate::reply::exit_code(ErrorClass::Unavailable)
             } else {
@@ -1050,41 +1102,64 @@ async fn prepare_comparison(
             return comparison_output(comparison, None);
         }
     }
-    let active_count = usize::from(active_comparison_session(&comparison.before))
-        + usize::from(active_comparison_session(&comparison.after));
+    let active_count = match active_preview_session_count(&store) {
+        Ok(count) => count,
+        Err(_) => return Ok((unavailable_for(COMPARE, PreviewUnavailable::Storage)?, None)),
+    };
     let available_slots = capacity.saturating_sub(active_count);
-    let owner = if launch && available_slots > 0 {
+    let mut live = if launch && available_slots > 0 {
         let resource_dir = resource_dir();
-        Some(PreviewService::from_resources(
+        let service = Arc::new(PreviewService::from_resources(
             Arc::clone(&store),
             &directory,
             resource_dir.as_deref(),
-        ))
+        ));
+        let guard_service = Arc::clone(&service);
+        Some(LiveComparison {
+            service,
+            guard: ComparisonSessionGuard::new(move |identity, generation| {
+                guard_service.stop(identity, generation)
+            }),
+            store: Arc::clone(&store),
+            common: common.clone(),
+            pull_request_id: pull_request_id.to_owned(),
+            comparison: comparison.clone(),
+            sessions: Vec::new(),
+        })
     } else {
         None
     };
-    let mut started_sessions = Vec::new();
     for selected in comparison_launch_sides(side, capacity) {
         let side = match selected {
             ComparisonSide::Before => &mut comparison.before,
             ComparisonSide::After => &mut comparison.after,
         };
-        if started_sessions.len() >= available_slots || side.session.is_some() {
+        if live.as_ref().is_some_and(|live| live.sessions.len() >= available_slots)
+            || side.session.is_some()
+        {
+            if launch && side.session.is_none() && ready_to_start(side).is_some() {
+                side.session = Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Capacity));
+            }
             continue;
         }
         let Some(identity) = ready_to_start(side) else {
             continue;
         };
-        let Some(service) = &owner else {
+        let Some(live) = &mut live else {
+            if launch && available_slots == 0 && ready_to_start(side).is_some() {
+                side.session = Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Capacity));
+            }
             continue;
         };
-        let started = service
+        let started = live
+            .service
             .start(StartPreviewRequest {
                 repository_path: repository_path.clone(),
                 identity: identity.clone(),
             })
             .await?;
         if let PreviewStartOutcome::Session(session) = &started {
+            live.guard.track(session.identity.clone(), session.generation);
             match store.get_durable_preview_session(identity) {
                 Ok(Some(record)) if record.session.generation == session.generation => {
                     side.session_id = record.session_id;
@@ -1099,26 +1174,24 @@ async fn prepare_comparison(
                 }
             }
             if let Some(session_id) = &side.session_id {
-                started_sessions.push(OwnedComparisonSession {
+                live.sessions.push(OwnedComparisonSession {
                     identity: session.identity.clone(),
                     session_id: session_id.clone(),
                 });
             } else {
-                service.stop(session.identity.clone(), session.generation)?;
+                live.service.stop(session.identity.clone(), session.generation)?;
             }
         }
         if side.session.is_none() {
             side.session = Some(started);
         }
     }
-    let live = owner.filter(|_| !started_sessions.is_empty()).map(|service| LiveComparison {
-        service,
-        store,
-        common,
-        pull_request_id: pull_request_id.to_owned(),
-        comparison: comparison.clone(),
-        sessions: started_sessions,
-    });
+    if let Some(owner) = &mut live {
+        owner.comparison = comparison.clone();
+    }
+    if live.as_ref().is_some_and(|owner| owner.sessions.is_empty()) {
+        live = None;
+    }
     comparison_output(comparison, live)
 }
 

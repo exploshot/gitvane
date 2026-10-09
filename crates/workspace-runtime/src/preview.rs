@@ -88,6 +88,22 @@ pub fn cleanup_pending(session: &PreviewSession) -> bool {
     session.cleanup_error
 }
 
+pub fn active_preview_session_count(store: &SqlStore) -> Result<usize> {
+    Ok(store
+        .list_preview_sessions_for_recovery()?
+        .into_iter()
+        .filter(|record| {
+            matches!(
+                record.session.phase,
+                PreviewPhase::Starting
+                    | PreviewPhase::Running
+                    | PreviewPhase::Ready
+                    | PreviewPhase::Stopping
+            ) || record.session.guest_running == Some(true)
+        })
+        .count())
+}
+
 pub fn prepare_preview_workspace(
     authorization: &PreviewStartAuthorization,
     repository_path: &str,

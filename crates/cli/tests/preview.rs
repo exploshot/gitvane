@@ -25,6 +25,7 @@ const STOP_REQUEST_DEADLINE: Duration = Duration::from_secs(3);
 const STOP_REQUEST_POLL: Duration = Duration::from_millis(20);
 const STOP_RETRY_SETTLE_DELAY: Duration = Duration::from_millis(200);
 const EXPECTED_TWO_VM_MEMORY_BUDGET_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const COMPARISON_GUARD_GENERATION: u64 = 1;
 
 fn identity(repository: &Path, revision: &str) -> PreviewIdentity {
     let common = git_engine::repository_identity(repository.to_str().expect("repository path"))
@@ -800,6 +801,48 @@ fn linked_comparison_pair(
     (pull_id, before, after)
 }
 
+fn record_foreign_running_session(
+    sql: &store::SqlStore,
+    identity: &PreviewIdentity,
+    data: &Path,
+) -> std::path::PathBuf {
+    let foreign = sql.begin_preview_session(identity.clone()).expect("foreign session");
+    let owner = agents::current_process_identity_json().expect("foreign owner");
+    assert!(
+        sql.claim_preview_session_owner(identity.clone(), foreign.generation, None, owner)
+            .expect("claim foreign owner")
+    );
+    sql.advance_preview_session(
+        identity.clone(),
+        foreign.generation,
+        PreviewPhase::Starting,
+        None,
+        None,
+        false,
+    )
+    .expect("starting");
+    let share = data.join("foreign-share");
+    std::fs::create_dir(&share).expect("foreign share");
+    sql.record_preview_vm(
+        identity.clone(),
+        foreign.generation,
+        OTHER_VM_SESSION_ID.to_owned(),
+        share.to_str().expect("share path").to_owned(),
+        data.join("foreign-scratch").to_str().expect("scratch path").to_owned(),
+    )
+    .expect("VM record");
+    sql.advance_preview_session(
+        identity.clone(),
+        foreign.generation,
+        PreviewPhase::Running,
+        None,
+        None,
+        false,
+    )
+    .expect("running");
+    share
+}
+
 #[test]
 fn preview_identity_resolves_linked_pull_request() {
     let fixture = common::repository();
@@ -912,40 +955,7 @@ fn preview_compare_preserves_foreign_session_when_capacity_is_full() {
         )
         .expect("authorization");
     }
-    let foreign = sql.begin_preview_session(after.clone()).expect("foreign session");
-    let owner = agents::current_process_identity_json().expect("foreign owner");
-    assert!(
-        sql.claim_preview_session_owner(after.clone(), foreign.generation, None, owner)
-            .expect("claim foreign owner")
-    );
-    sql.advance_preview_session(
-        after.clone(),
-        foreign.generation,
-        PreviewPhase::Starting,
-        None,
-        None,
-        false,
-    )
-    .expect("starting");
-    let share = data.path().join("foreign-share");
-    std::fs::create_dir(&share).expect("foreign share");
-    sql.record_preview_vm(
-        after.clone(),
-        foreign.generation,
-        OTHER_VM_SESSION_ID.to_owned(),
-        share.to_str().expect("share path").to_owned(),
-        data.path().join("foreign-scratch").to_str().expect("scratch path").to_owned(),
-    )
-    .expect("VM record");
-    sql.advance_preview_session(
-        after.clone(),
-        foreign.generation,
-        PreviewPhase::Running,
-        None,
-        None,
-        false,
-    )
-    .expect("running");
+    let share = record_foreign_running_session(&sql, &after, data.path());
     let global = gitvane_cli::GlobalArgs { repo: Some(fixture.path.clone()), ..Default::default() };
     let mut outputs = Vec::new();
     let code = tokio::runtime::Runtime::new()
@@ -971,6 +981,73 @@ fn preview_compare_preserves_foreign_session_when_capacity_is_full() {
     assert_eq!(outputs[0].result["value"]["after"]["sessionId"], OTHER_VM_SESSION_ID);
     assert_eq!(outputs[0].text, "preview comparison unavailable\n");
     let record = sql.get_durable_preview_session(after).expect("foreign record").expect("session");
+    assert!(!record.stop_requested);
+    assert_eq!(record.session.phase, PreviewPhase::Running);
+    assert!(share.exists());
+}
+
+#[test]
+fn preview_compare_rejects_launch_when_another_pull_request_uses_the_only_vm_slot() {
+    use gitvane_cli::commands::preview::{
+        ComparisonSide, comparison_capacity_for_memory, run_foreground_compare_with_capacity,
+    };
+
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let (pull_id, before, after) = linked_comparison_pair(data.path(), &fixture);
+    let sql = store::open_app_sql_store(data.path()).expect("store");
+    let configuration = proposal();
+    for identity in [&before, &after] {
+        sql.put_preview_layers(
+            identity.clone(),
+            vec![PreviewProposalLayer {
+                scope: ConfigurationScope::Repository,
+                proposal: configuration.clone(),
+            }],
+            configuration.clone(),
+        )
+        .expect("configuration");
+        sql.set_preview_authorization(
+            identity.clone(),
+            PreviewLocalAuthorization {
+                proposal_sha256: configuration.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+            },
+        )
+        .expect("authorization");
+    }
+    let mut foreign_identity = after.clone();
+    foreign_identity.pull_request_id = "foreign-request".to_owned();
+    let share = record_foreign_running_session(&sql, &foreign_identity, data.path());
+    let global = gitvane_cli::GlobalArgs { repo: Some(fixture.path.clone()), ..Default::default() };
+    let mut outputs = Vec::new();
+    let code = tokio::runtime::Runtime::new()
+        .expect("runtime")
+        .block_on(run_foreground_compare_with_capacity(
+            &global,
+            pull_id.as_str(),
+            ComparisonSide::Before,
+            comparison_capacity_for_memory(None),
+            Some(data.path()),
+            |output| {
+                outputs.push(output);
+                Ok(())
+            },
+        ))
+        .expect("comparison");
+    assert_ne!(code, 0);
+    assert!(!outputs.is_empty());
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(
+        outputs[0].result["value"]["before"]["session"],
+        json!({"kind":"unavailable","value":"capacity"})
+    );
+    assert_eq!(outputs[0].result["value"]["after"]["session"], Value::Null);
+    let record = sql
+        .get_durable_preview_session(foreign_identity)
+        .expect("foreign record")
+        .expect("session");
     assert!(!record.stop_requested);
     assert_eq!(record.session.phase, PreviewPhase::Running);
     assert!(share.exists());
@@ -1006,6 +1083,56 @@ fn preview_compare_teardown_attempts_every_owned_session_and_combines_errors() {
     let Error::Ipc { detail } = error else { panic!("unexpected teardown error") };
     assert!(detail.contains(VM_SESSION_ID));
     assert!(detail.contains(OTHER_VM_SESSION_ID));
+}
+
+fn assert_comparison_guard_stops_after_failure(
+    sessions: usize,
+    failure: impl FnOnce() -> Result<(), Error>,
+) {
+    use gitvane_cli::commands::preview::ComparisonSessionGuard;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let fixture = common::repository();
+    let attempted = Rc::new(RefCell::new(Vec::new()));
+    let stop_attempted = Rc::clone(&attempted);
+    let result = (|| {
+        let mut guard = ComparisonSessionGuard::new(move |identity, generation| {
+            stop_attempted.borrow_mut().push((identity, generation));
+            Err(Error::Ipc { detail: "stop failed".to_owned() })
+        });
+        for generation in COMPARISON_GUARD_GENERATION..COMPARISON_GUARD_GENERATION + sessions as u64
+        {
+            guard.track(identity(&fixture.path, &fixture.head.to_string()), generation);
+        }
+        failure()?;
+        Ok(())
+    })();
+    assert!(result.is_err());
+    let attempted = attempted.borrow();
+    assert!(!attempted.is_empty());
+    assert_eq!(attempted.len(), sessions);
+}
+
+#[test]
+fn preview_compare_guard_stops_both_sessions_when_output_fails() {
+    assert_comparison_guard_stops_after_failure(2, || {
+        Err(Error::Ipc { detail: "output failed".to_owned() })
+    });
+}
+
+#[test]
+fn preview_compare_guard_stops_session_when_signal_setup_fails() {
+    assert_comparison_guard_stops_after_failure(1, || {
+        Err(Error::Ipc { detail: "signal setup failed".to_owned() })
+    });
+}
+
+#[test]
+fn preview_compare_guard_stops_first_session_when_second_launch_fails() {
+    assert_comparison_guard_stops_after_failure(1, || {
+        Err(Error::Ipc { detail: "second launch failed".to_owned() })
+    });
 }
 
 #[test]

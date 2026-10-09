@@ -34,6 +34,8 @@ const DISABLED_ACCOUNT_ID: &str = "22222222-2222-2222-2222-222222222222";
 const MODEL_HOST: &str = "api.anthropic.com";
 const DISABLED_MODEL_HOST: &str = "api.openai.com";
 const CHATGPT_MODEL_HOST: &str = "chatgpt.com";
+const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
+const CHATGPT_SUBSCRIPTION_ID: &str = "acct-subscription";
 const PACKAGE_HOST: &str = "registry.npmjs.org";
 const LARGE_POST_BYTES: usize = 32 * 1024;
 const TEST_MODEL_HANDLE: &str = "keychain:egress-test";
@@ -372,6 +374,61 @@ async fn guest_auth_headers_cannot_leave_selected_model_host() {
     assert_eq!(transport.calls.lock().expect("calls").len(), 0);
 }
 
+#[tokio::test]
+async fn codex_account_header_reaches_only_chatgpt_transport() {
+    let policy = EgressPolicy::new(vec![
+        AllowedHost::new(CHATGPT_MODEL_HOST, vec![EgressMethod::Post]).expect("chatgpt host"),
+        AllowedHost::new(MODEL_HOST, vec![EgressMethod::Post]).expect("anthropic host"),
+    ]);
+    assert_eq!(policy.hosts().len(), 2);
+    let service = EgressService::new(policy);
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let headers = vec![(CHATGPT_ACCOUNT_HEADER.to_owned(), CHATGPT_SUBSCRIPTION_ID.to_owned())];
+    let allowed = service
+        .execute(
+            session('a'),
+            EgressRequest {
+                url: format!("https://{CHATGPT_MODEL_HOST}/backend-api/codex/responses"),
+                method: EgressMethod::Post,
+                account_id: MODEL_ACCOUNT_ID.to_owned(),
+                headers: headers.clone(),
+            },
+            b"{}",
+            &resolver,
+            &transport,
+            &NoCredentials,
+        )
+        .await
+        .expect("chatgpt decision");
+    assert_eq!(allowed.response.expect("response").status, 200);
+    let denied = service
+        .execute(
+            session('b'),
+            EgressRequest {
+                url: format!("https://{MODEL_HOST}/v1/messages"),
+                method: EgressMethod::Post,
+                account_id: MODEL_ACCOUNT_ID.to_owned(),
+                headers: headers.clone(),
+            },
+            b"{}",
+            &resolver,
+            &transport,
+            &NoCredentials,
+        )
+        .await
+        .expect("anthropic decision");
+    assert_denied(denied.response);
+    assert_eq!(denied.decisions.len(), 1);
+    assert_eq!(
+        denied.decisions[0].decision,
+        EgressDecision::Refused(EgressRefusal::InvalidRequest)
+    );
+    let calls = transport.calls.lock().expect("calls");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].3, headers);
+}
+
 struct FakeResolver {
     answers: RefCell<Vec<IpAddr>>,
 }
@@ -493,7 +550,7 @@ fn assert_denied<T>(result: Result<T>) {
 
 struct FakeHttpTransport {
     replies: Mutex<VecDeque<HttpResponse>>,
-    calls: Mutex<Vec<(SocketAddr, String, Option<HeaderValue>)>>,
+    calls: Mutex<Vec<(SocketAddr, String, Option<HeaderValue>, Vec<(String, String)>)>>,
 }
 
 impl FakeHttpTransport {
@@ -506,7 +563,7 @@ impl HttpTransport for FakeHttpTransport {
     fn exchange<'a>(
         &'a self,
         destination: &'a PinnedDestination,
-        _request: &'a EgressRequest,
+        request: &'a EgressRequest,
         _body: &'a [u8],
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {
@@ -517,6 +574,7 @@ impl HttpTransport for FakeHttpTransport {
             destination.address(),
             destination.tls_host().to_owned(),
             authorization.map(|(_, value)| value),
+            request.headers.clone(),
         ));
         let reply = self.replies.lock().expect("replies").pop_front().expect("reply");
         Box::pin(async move { Ok(reply) })

@@ -170,7 +170,7 @@ class GuestEgressTests(unittest.TestCase):
 
     def test_model_http_bridge_forwards_selected_account_and_host_chunks(self):
         account = '11111111-1111-1111-1111-111111111111'
-        body = b'{"stream":true}'
+        body = b'{"stream": true}'
         reply_body = b'data: first\n\ndata: second\n\n'
         forwarded = []
         with tempfile.TemporaryDirectory() as directory:
@@ -267,7 +267,8 @@ class GuestEgressTests(unittest.TestCase):
                         denied.read()
                         client.request('POST',
                                        f'/chatgpt/{account}/backend-api/codex/responses', b'{}',
-                                       {'Authorization': 'Bearer subscription-token'})
+                                       {'Authorization': 'Bearer subscription-token',
+                                        'ChatGPT-Account-ID': 'acct-subscription'})
                         accepted = client.getresponse()
                         self.assertEqual(accepted.status, HTTP_OK)
                         self.assertEqual(accepted.read(), b'ok')
@@ -284,3 +285,19 @@ class GuestEgressTests(unittest.TestCase):
                                  'https://chatgpt.com/backend-api/codex/responses')
                 self.assertIn(['authorization', 'Bearer subscription-token'],
                               forwarded[0]['headers'])
+                self.assertIn(['chatgpt-account-id', 'acct-subscription'],
+                              forwarded[0]['headers'])
+
+    def test_stream_response_requires_true_json_field(self):
+        bodies = [
+            b'{"stream":true}',
+            b'{"stream" : true}',
+            b'{"model":"test","stream": true}',
+        ]
+        self.assertGreater(len(bodies), 0)
+        for body in bodies:
+            with self.subTest(body=body):
+                self.assertTrue(module.is_stream_request(body))
+        self.assertFalse(module.is_stream_request(b'{"stream":false}'))
+        self.assertFalse(module.is_stream_request(b'{"message":"\\"stream\\":true"}'))
+        self.assertFalse(module.is_stream_request(b'not json'))

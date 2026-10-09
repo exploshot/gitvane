@@ -21,6 +21,7 @@ MODEL_ORIGINS = {
 }
 FORWARDED_HEADERS = frozenset((
     "authorization", "x-api-key", "anthropic-version", "anthropic-beta", "accept",
+    "chatgpt-account-id",
 ))
 MAX_PAYLOAD = 4 * 1024 * 1024
 HEADER_BYTES = 74
@@ -59,6 +60,14 @@ def read_message(stream, deadline=None):
 
 def write_message(stream, payload):
     stream.sendall(struct.pack(">I", len(payload)) + payload)
+
+
+def is_stream_request(body):
+    try:
+        request = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return isinstance(request, dict) and request.get("stream") is True
 
 
 def serve_client(client, host, identity, capability, sequence):
@@ -180,7 +189,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 raise ValueError("invalid egress response length")
             self.send_response(status)
             self.send_header("Content-Length", str(remaining))
-            self.send_header("Content-Type", "text/event-stream" if b'"stream":true' in body
+            self.send_header("Content-Type", "text/event-stream" if is_stream_request(body)
                              else "application/json")
             self.send_header("Connection", "close")
             self.end_headers()

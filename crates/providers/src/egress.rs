@@ -45,6 +45,7 @@ const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
 const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 const ACCEPT_HEADER: &str = "accept";
+const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
 const MAX_GUEST_HEADERS: usize = 8;
 const MAX_GUEST_HEADER_VALUE_BYTES: usize = 4096;
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -564,6 +565,8 @@ impl EgressService {
         credentials: &(impl CredentialAttachment + ?Sized),
     ) -> Result<EgressResponse> {
         let session = &proxy.session.clone();
+        let header_host =
+            Url::parse(&request.url).ok().and_then(|url| url.host_str().map(str::to_owned));
         if request.headers.len() > MAX_GUEST_HEADERS
             || request.headers.iter().any(|(name, value)| {
                 !matches!(
@@ -573,15 +576,15 @@ impl EgressService {
                         | ANTHROPIC_VERSION_HEADER
                         | ANTHROPIC_BETA_HEADER
                         | ACCEPT_HEADER
-                ) || value.len() > MAX_GUEST_HEADER_VALUE_BYTES
+                        | CHATGPT_ACCOUNT_HEADER
+                ) || (name == CHATGPT_ACCOUNT_HEADER
+                    && header_host.as_deref() != Some(MODEL_CHATGPT_HOST))
+                    || value.len() > MAX_GUEST_HEADER_VALUE_BYTES
                     || HeaderValue::try_from(value.as_str()).is_err()
             })
             || (!request.headers.is_empty()
                 && !matches!(
-                    Url::parse(&request.url)
-                        .ok()
-                        .and_then(|url| url.host_str().map(str::to_owned))
-                        .as_deref(),
+                    header_host.as_deref(),
                     Some(MODEL_OPENAI_HOST | MODEL_ANTHROPIC_HOST | MODEL_CHATGPT_HOST)
                 ))
         {

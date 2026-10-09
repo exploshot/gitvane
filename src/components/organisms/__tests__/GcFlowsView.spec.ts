@@ -136,6 +136,28 @@ describe('GcFlowsView', () => {
     expect(wrapper.find('[data-ui="flow.selected-run"]').exists()).toBe(false)
   })
 
+  it('hides a selected execution when linked run history becomes unavailable', async () => {
+    mocks.getFlowExecutionForRun.mockResolvedValue(executionFixture())
+    mocks.listFlowExecutions.mockResolvedValue([executionFixture()])
+    const wrapper = mount(GcFlowsView, { props: {
+      runId: 'run-1', runDetail: null, runHistoryPhase: 'ready', showRun: true,
+    } })
+    await flushPromises()
+    await wrapper.get('[data-node="worker"]').trigger('click')
+    expect(wrapper.find('[data-ui="flow.checkpoint-approve"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(true)
+    await wrapper.setProps({ runHistoryPhase: 'unavailable' })
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('The selected run history is unavailable.')
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).not.toContain('no recorded flow link')
+    expect(wrapper.find('[data-ui="flow.execution-canvas"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="flow.checkpoint-approve"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="flow.checkpoint-stop"]').exists()).toBe(false)
+    expect(wrapper.find('[data-execution]').exists()).toBe(false)
+    await wrapper.get('[data-ui="flow.tab.overview"]').trigger('click')
+    expect(wrapper.find('[data-ui="flow.latest-execution"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('The selected run history is unavailable.')
+  })
+
   it('keeps a linked execution separate from unavailable history and drops it after a failed refresh', async () => {
     mocks.getFlowExecutionForRun.mockResolvedValue(executionFixture())
     mocks.listFlowExecutions.mockRejectedValue(new Error('repository unavailable'))

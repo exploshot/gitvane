@@ -194,7 +194,12 @@ impl FlowService {
         self.store.list_flow_executions(flow_id).await
     }
 
-    async fn claim(&self, id: String, expected_revision: u64) -> Result<(FlowExecution, u64)> {
+    async fn claim(
+        &self,
+        id: String,
+        expected_revision: u64,
+        approved: bool,
+    ) -> Result<(FlowExecution, bool)> {
         let execution = self.store.get_flow_execution(id).await?;
         if execution.revision != expected_revision {
             return Err(rejected(FlowRejection::ExecutionChanged));
@@ -208,14 +213,30 @@ impl FlowService {
             return Err(rejected(FlowRejection::Checkpoint));
         }
         let mut claimed = execution.clone();
-        claimed.state = FlowExecutionState::Running;
-        claimed.revision = claimed
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| rejected(FlowRejection::ExecutionChanged))?;
-        claimed.updated_at_ms = now_ms()?;
+        let review_decided = claimed.state == FlowExecutionState::WaitingReview;
+        if review_decided {
+            flow_execution::decide_review(&mut claimed, approved, now_ms()?)?;
+        } else if !approved {
+            flow_execution::reject_delivery(&mut claimed, now_ms()?)?;
+        } else {
+            claimed.state = FlowExecutionState::Running;
+            claimed.revision = claimed
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| rejected(FlowRejection::ExecutionChanged))?;
+            claimed.updated_at_ms = now_ms()?;
+        }
         self.store.update_flow_execution(claimed.clone(), expected_revision).await?;
-        Ok((execution, claimed.revision))
+        let mut continued = execution;
+        continued.revision = claimed.revision;
+        Ok((
+            if review_decided || claimed.state == FlowExecutionState::Rejected {
+                claimed
+            } else {
+                continued
+            },
+            review_decided,
+        ))
     }
 
     pub async fn approve(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
@@ -230,16 +251,25 @@ impl FlowService {
             .try_lock_flow_execution_driver(&id)?
             .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
         let mut driver = register_driver(&id, lock)?;
-        let (mut execution, claimed_revision) = self.claim(id, expected_revision).await?;
-        execution.revision = claimed_revision;
-        let progress = StoreProgress::new(Arc::clone(&self.store), claimed_revision, &driver);
-        let driven = flow_execution::approve_with_progress(
-            self.runner.as_ref(),
-            &progress,
-            &mut execution,
-            now_ms()?,
-        )
-        .await;
+        let (mut execution, review_decided) = self.claim(id, expected_revision, true).await?;
+        let progress = StoreProgress::new(Arc::clone(&self.store), execution.revision, &driver);
+        let driven = if review_decided {
+            flow_execution::drive_with_progress(
+                self.runner.as_ref(),
+                &progress,
+                &mut execution,
+                now_ms()?,
+            )
+            .await
+        } else {
+            flow_execution::approve_with_progress(
+                self.runner.as_ref(),
+                &progress,
+                &mut execution,
+                now_ms()?,
+            )
+            .await
+        };
         driver.acknowledge(&driven);
         driven?;
         Ok(execution)
@@ -251,16 +281,19 @@ impl FlowService {
             .try_lock_flow_execution_driver(&id)?
             .ok_or_else(|| rejected(FlowRejection::Checkpoint))?;
         let mut driver = register_driver(&id, lock)?;
-        let (mut execution, claimed_revision) = self.claim(id, expected_revision).await?;
-        execution.revision = claimed_revision;
-        let progress = StoreProgress::new(Arc::clone(&self.store), claimed_revision, &driver);
-        let driven = flow_execution::reject_with_progress(
-            self.runner.as_ref(),
-            &progress,
-            &mut execution,
-            now_ms()?,
-        )
-        .await;
+        let (mut execution, _) = self.claim(id, expected_revision, false).await?;
+        let progress = StoreProgress::new(Arc::clone(&self.store), execution.revision, &driver);
+        let driven = if execution.state == FlowExecutionState::Rejected {
+            Ok(())
+        } else {
+            flow_execution::drive_with_progress(
+                self.runner.as_ref(),
+                &progress,
+                &mut execution,
+                now_ms()?,
+            )
+            .await
+        };
         driver.acknowledge(&driven);
         driven?;
         Ok(execution)

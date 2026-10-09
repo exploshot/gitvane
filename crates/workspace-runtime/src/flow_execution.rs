@@ -471,8 +471,7 @@ pub async fn approve_with_progress(
 ) -> Result<()> {
     match execution.state {
         FlowExecutionState::WaitingReview => {
-            follow(execution, OUTCOME_ACCEPTED, now_ms)?;
-            execution.state = FlowExecutionState::Running;
+            decide_review(execution, true, now_ms)?;
             progress.persist(execution).await?;
             drive_with_progress(runner, progress, execution, now_ms).await
         }
@@ -521,18 +520,36 @@ pub async fn reject_with_progress(
 ) -> Result<()> {
     match execution.state {
         FlowExecutionState::WaitingReview => {
-            follow(execution, OUTCOME_CHANGES_NEEDED, now_ms)?;
-            execution.state = FlowExecutionState::Running;
+            decide_review(execution, false, now_ms)?;
             progress.persist(execution).await?;
             drive_with_progress(runner, progress, execution, now_ms).await
         }
         FlowExecutionState::WaitingDelivery | FlowExecutionState::WaitingGateRetry => {
-            execution.state = FlowExecutionState::Rejected;
-            change_node(execution, FlowNodeState::Failed, None, now_ms)?;
+            reject_delivery(execution, now_ms)?;
             progress.persist(execution).await
         }
         _ => Err(rejected(FlowRejection::Checkpoint)),
     }
+}
+
+pub fn decide_review(execution: &mut FlowExecution, approved: bool, now_ms: i64) -> Result<()> {
+    if execution.state != FlowExecutionState::WaitingReview {
+        return Err(rejected(FlowRejection::Checkpoint));
+    }
+    follow(execution, if approved { OUTCOME_ACCEPTED } else { OUTCOME_CHANGES_NEEDED }, now_ms)?;
+    execution.state = FlowExecutionState::Running;
+    Ok(())
+}
+
+pub fn reject_delivery(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
+    if !matches!(
+        execution.state,
+        FlowExecutionState::WaitingDelivery | FlowExecutionState::WaitingGateRetry
+    ) {
+        return Err(rejected(FlowRejection::Checkpoint));
+    }
+    execution.state = FlowExecutionState::Rejected;
+    change_node(execution, FlowNodeState::Failed, None, now_ms)
 }
 
 pub fn stop(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {

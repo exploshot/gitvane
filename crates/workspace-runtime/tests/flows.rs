@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use diesel::{Connection, RunQueryDsl, sql_query};
 use tokio::sync::Notify;
 
 use shared_errors::{Error, FlowRejection};
@@ -89,6 +90,8 @@ async fn execution_retries_review_then_waits_for_explicit_delivery_approval() {
         "passed",
         "cleanup",
     ]);
+    let queued_outcomes = runner.outcomes.lock().expect("stub outcome lock").len();
+    assert!(queued_outcomes > 0);
     let mut execution =
         flow_execution::start("execution-1".to_owned(), 1, built_in_definition(), package(), 10)
             .expect("start execution");
@@ -250,6 +253,132 @@ async fn saved_execution_with_stub_runner_requires_current_checkpoint_revision()
     let listed = service.list(completed.flow_id.clone()).await.expect("list executions");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0], completed);
+}
+
+async fn review_decision_survives_failed_followup_update(approved: bool) {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
+    let outcomes = if approved {
+        &["completed", "completed", "accepted", "completed", "passed", "cleanup"][..]
+    } else {
+        &["completed", "completed", "accepted", "completed", "accepted"][..]
+    };
+    let runner = Arc::new(StubFlowRunner::new(outcomes));
+    let service = FlowService::new(Arc::clone(&store), runner);
+    let waiting =
+        service.start(built_in_definition().id, 1, package()).await.expect("start saved flow");
+    assert_eq!(waiting.state, FlowExecutionState::WaitingReview);
+    let database = store::sql_database_path(directory.path());
+    let mut connection =
+        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
+            .expect("fault connection");
+    let claim_revision = waiting.revision + 1;
+    sql_query(format!(
+        "CREATE TRIGGER fail_followup_update BEFORE UPDATE ON flow_executions WHEN NEW.revision > {claim_revision} BEGIN SELECT RAISE(ABORT, 'followup update failed'); END"
+    ))
+    .execute(&mut connection)
+    .expect("install store fault");
+    let result = if approved {
+        service.approve(waiting.id.clone(), waiting.revision).await
+    } else {
+        service.reject(waiting.id.clone(), waiting.revision).await
+    };
+    assert!(result.is_err());
+    sql_query("DROP TRIGGER fail_followup_update")
+        .execute(&mut connection)
+        .expect("remove store fault");
+    let claimed = store.get_flow_execution(waiting.id.clone()).await.expect("durable decision");
+    assert_eq!(claimed.state, FlowExecutionState::Running);
+    assert_eq!(claimed.revision, claim_revision);
+    assert_eq!(claimed.current_node_id, if approved { "harvest" } else { "repair" });
+    let decision = claimed.events.last().expect("durable review event");
+    assert_eq!(decision.node_id, "review");
+    assert_eq!(
+        decision.outcome.as_deref(),
+        Some(if approved { "accepted" } else { "changes_needed" })
+    );
+    workspace_runtime::flow_service::reconcile_running(store.as_ref())
+        .await
+        .expect("reconcile claimed execution");
+    let interrupted = service.get(waiting.id.clone()).await.expect("interrupted decision");
+    assert_eq!(interrupted.state, FlowExecutionState::Interrupted);
+    assert_eq!(interrupted.current_node_id, claimed.current_node_id);
+    let resumed =
+        service.resume(waiting.id, interrupted.revision).await.expect("resume recorded decision");
+    assert_eq!(
+        resumed.state,
+        if approved {
+            FlowExecutionState::WaitingDelivery
+        } else {
+            FlowExecutionState::WaitingReview
+        }
+    );
+}
+
+#[tokio::test]
+async fn approved_review_survives_crash_after_claim() {
+    review_decision_survives_failed_followup_update(true).await;
+}
+
+#[tokio::test]
+async fn rejected_review_survives_crash_after_claim() {
+    review_decision_survives_failed_followup_update(false).await;
+}
+
+async fn terminal_rejection_survives_failed_followup_update(gate_passed: bool) {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
+    let gate_outcome = if gate_passed { "passed" } else { "failed" };
+    let runner = Arc::new(StubFlowRunner::new(&[
+        "completed",
+        "completed",
+        "accepted",
+        "completed",
+        gate_outcome,
+    ]));
+    let service = FlowService::new(Arc::clone(&store), runner);
+    let waiting =
+        service.start(built_in_definition().id, 1, package()).await.expect("start saved flow");
+    let gate = service.approve(waiting.id.clone(), waiting.revision).await.expect("approve review");
+    assert_eq!(
+        gate.state,
+        if gate_passed {
+            FlowExecutionState::WaitingDelivery
+        } else {
+            FlowExecutionState::WaitingGateRetry
+        }
+    );
+    let database = store::sql_database_path(directory.path());
+    let mut connection =
+        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
+            .expect("fault connection");
+    let claim_revision = gate.revision + 1;
+    sql_query(format!(
+        "CREATE TRIGGER fail_followup_update BEFORE UPDATE ON flow_executions WHEN NEW.revision > {claim_revision} BEGIN SELECT RAISE(ABORT, 'followup update failed'); END"
+    ))
+    .execute(&mut connection)
+    .expect("install store fault");
+    let rejected = service.reject(gate.id.clone(), gate.revision).await.expect("durable rejection");
+    sql_query("DROP TRIGGER fail_followup_update")
+        .execute(&mut connection)
+        .expect("remove store fault");
+    assert_eq!(rejected.state, FlowExecutionState::Rejected);
+    assert_eq!(rejected.revision, claim_revision);
+    assert_eq!(rejected.current_node_id, "integrate");
+    workspace_runtime::flow_service::reconcile_running(store.as_ref())
+        .await
+        .expect("reconcile terminal execution");
+    assert_eq!(store.get_flow_execution(gate.id).await.expect("stored rejection"), rejected);
+}
+
+#[tokio::test]
+async fn delivery_rejection_survives_crash_after_claim() {
+    terminal_rejection_survives_failed_followup_update(true).await;
+}
+
+#[tokio::test]
+async fn gate_retry_rejection_survives_crash_after_claim() {
+    terminal_rejection_survives_failed_followup_update(false).await;
 }
 
 #[tokio::test]

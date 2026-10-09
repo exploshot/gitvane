@@ -98,11 +98,12 @@ const branchingNodes = computed(() => draft.value?.nodes.filter(node => (nodeTyp
 const canSaveVersion = computed(() => draft.value !== null && !validating.value && validationError.value === null && !pending.value)
 const simulationEvents = computed(() => simulation.value?.events ?? [])
 const currentEvent = computed(() => simulationEvents.value[simulationStep.value] ?? null)
-const availableExecutions = computed(() => executionList.value.phase === 'available' ? executionList.value.executions : [])
-const latestExecution = computed(() => executionList.value.phase === 'available'
-  ? executionList.value.executions[0] ?? null : null)
-const selectedExecution = computed(() => availableExecutions.value.find(item => item.id === selectedExecutionId.value)
-  ?? (openedExecution.value?.id === selectedExecutionId.value ? openedExecution.value : null))
+const availableExecutions = computed(() => executionList.value.phase === 'available' && !runUnavailable.value
+  ? executionList.value.executions : [])
+const latestExecution = computed(() => availableExecutions.value[0] ?? null)
+const selectedExecution = computed(() => runUnavailable.value ? null
+  : availableExecutions.value.find(item => item.id === selectedExecutionId.value)
+    ?? (openedExecution.value?.id === selectedExecutionId.value ? openedExecution.value : null))
 const selectedExecutionNode = computed(() => selectedExecution.value?.nodes.find(node => node.nodeId === selectedNodeId.value) ?? null)
 const selectedExecutionEvents = computed(() => selectedExecution.value?.events.filter(event => event.nodeId === selectedNodeId.value) ?? [])
 function canResumeExecution(execution: FlowExecution): boolean {
@@ -783,7 +784,7 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
   <GcIsland class="flows-view" data-ui="agent-workspace.flows">
     <section v-if="showRun && runId && selectedExecution === null && (record === null || tab === 'runs')" class="flows-page flows-run" data-ui="flow.selected-run">
       <h3>{{ FLOW_COPY.selectedRun }} · {{ runId }}</h3>
-      <p v-if="executionList.phase !== 'unavailable'">{{ FLOW_COPY.runUnlinked }}</p>
+      <p v-if="!runUnavailable && executionList.phase !== 'unavailable'">{{ FLOW_COPY.runUnlinked }}</p>
       <GcEmptyState v-if="runUnavailable" icon="warning" :line="FLOW_COPY.runUnavailable" />
       <GcEmptyState v-else-if="executionList.phase === 'unavailable'" icon="warning" :line="executionList.reason" />
       <template v-else-if="recordedRun">
@@ -874,13 +875,14 @@ onBeforeUnmount(() => { if (executionPoll !== null) clearInterval(executionPoll)
         </div>
         <h3>{{ FLOW_COPY.latestExecution }}</h3>
         <GcButton v-if="latestExecution" data-ui="flow.latest-execution" @click="openExecution(latestExecution.id)">{{ latestExecution.id }} · {{ latestExecution.state }}</GcButton>
-        <GcEmptyState v-else icon="agents" :line="executionList.phase === 'unavailable' ? executionList.reason : FLOW_COPY.noExecution" />
+        <GcEmptyState v-else icon="agents" :line="runUnavailable ? FLOW_COPY.runUnavailable : executionList.phase === 'unavailable' ? executionList.reason : FLOW_COPY.noExecution" />
       </div>
       <div v-else-if="tab === 'runs'" class="flows-page">
         <h3>{{ FLOW_COPY.executions }}</h3>
-        <GcEmptyState v-if="executionList.phase === 'unavailable'" icon="warning" :line="executionList.reason" />
+        <GcEmptyState v-if="runUnavailable" icon="warning" :line="FLOW_COPY.runUnavailable" />
+        <GcEmptyState v-else-if="executionList.phase === 'unavailable'" icon="warning" :line="executionList.reason" />
         <GcEmptyState v-else-if="availableExecutions.length === 0 && selectedExecution === null" icon="agents" :line="FLOW_COPY.noExecution" />
-        <div v-if="availableExecutions.length > 0 || selectedExecution !== null" class="flows-executions"
+        <div v-if="!runUnavailable && (availableExecutions.length > 0 || selectedExecution !== null)" class="flows-executions"
           :class="{ 'flows-executions--opened': executionList.phase !== 'available' }" data-ui="flow.executions">
           <nav v-if="executionList.phase === 'available'" class="flows-execution-list">
             <button v-for="execution in availableExecutions" :key="execution.id" type="button" :data-execution="execution.id"

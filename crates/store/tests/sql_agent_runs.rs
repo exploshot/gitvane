@@ -1063,11 +1063,11 @@ fn run_origin_metadata_survives_get_and_list() {
     assert_eq!(read.run.ticket_ref.as_deref(), Some(ORIGIN_TICKET_REF));
     let page = AgentRunRepository::list(&mut connection, REPOSITORY, None, MIGRATION_READ_LIMIT)
         .expect("list runs");
-    assert!(page.rows.iter().any(|run| run.run_id == record.run.run_id));
-    assert_eq!(page.rows.len(), 1);
-    assert_eq!(page.rows[0].display_name.as_deref(), Some(ORIGIN_DISPLAY_NAME));
-    assert_eq!(page.rows[0].provider.as_deref(), Some(ORIGIN_PROVIDER));
-    assert_eq!(page.rows[0].ticket_ref.as_deref(), Some(ORIGIN_TICKET_REF));
+    assert!(page.rows().iter().any(|run| run.run_id == record.run.run_id));
+    assert_eq!(page.rows().len(), 1);
+    assert_eq!(page.rows()[0].display_name.as_deref(), Some(ORIGIN_DISPLAY_NAME));
+    assert_eq!(page.rows()[0].provider.as_deref(), Some(ORIGIN_PROVIDER));
+    assert_eq!(page.rows()[0].ticket_ref.as_deref(), Some(ORIGIN_TICKET_REF));
 }
 
 #[test]

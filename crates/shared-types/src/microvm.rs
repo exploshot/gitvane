@@ -36,6 +36,7 @@ pub struct SessionDescription {
     isolation: IsolationClass,
     pub architecture: GuestArchitecture,
     pub state: MicroVmState,
+    pub scratch_used_bytes: Option<u64>,
     guest_manifest_sha256: String,
 }
 
@@ -47,6 +48,7 @@ struct SessionDescriptionWire {
     isolation: IsolationClass,
     architecture: GuestArchitecture,
     state: MicroVmState,
+    scratch_used_bytes: Option<u64>,
     guest_manifest_sha256: String,
 }
 
@@ -66,6 +68,7 @@ impl SessionDescription {
             isolation,
             architecture: arch,
             state: MicroVmState::Preparing,
+            scratch_used_bytes: None,
             guest_manifest_sha256: digest,
         })
     }
@@ -76,6 +79,11 @@ impl SessionDescription {
 
     pub fn guest_manifest_sha256(&self) -> &str {
         &self.guest_manifest_sha256
+    }
+
+    pub fn with_scratch_used_bytes(mut self, scratch_used_bytes: Option<u64>) -> Self {
+        self.scratch_used_bytes = scratch_used_bytes;
+        self
     }
 }
 
@@ -91,6 +99,7 @@ impl TryFrom<SessionDescriptionWire> for SessionDescription {
             isolation: value.isolation,
             architecture: value.architecture,
             state: value.state,
+            scratch_used_bytes: value.scratch_used_bytes,
             guest_manifest_sha256: value.guest_manifest_sha256,
         })
     }
@@ -243,6 +252,7 @@ pub enum SessionEvent {
 #[serde(rename_all = "camelCase")]
 pub struct TeardownReport {
     pub session_id: MicroVmSessionId,
+    pub scratch_used_bytes: Option<u64>,
     pub guest_stopped: bool,
     pub sidecars_reaped: bool,
     pub mounts_released: bool,

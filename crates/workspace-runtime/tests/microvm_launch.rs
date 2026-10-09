@@ -1,10 +1,12 @@
 #![cfg(unix)]
 
+use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::{
     AccountPool, AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, ModelAccount,
     RunContext, RunHandle, RunnerLiveness, RunnerStopReport, SystemAccountPoolClock,
     SystemLeaseClock,
 };
+use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmSessionId};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
@@ -17,9 +19,12 @@ use shared_types::microvm::{
     GuestArchitecture, GuestExit, SessionDescription, SessionEvent, TeardownReport,
 };
 use std::ffi::OsString;
+use std::fs;
+use std::io::{Seek, SeekFrom, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 use store::{AccountRegistryMutation, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::watch;
@@ -90,15 +95,22 @@ fn install_model_account(store: Arc<store::SqlStore>) -> (AccountId, String) {
 struct FakeVmRunner {
     starts: AtomicUsize,
     stops: Arc<AtomicUsize>,
+    vm_exited: Arc<AtomicBool>,
 }
 
 struct FakeVmHandle {
     session_id: MicroVmSessionId,
     status: watch::Sender<RunnerLiveness>,
     stops: Arc<AtomicUsize>,
+    vm_exited: Arc<AtomicBool>,
 }
 
 impl MicroVmBackendHandle for FakeVmHandle {
+    fn probe_liveness(&self) -> AgentRunFuture<bool> {
+        let live = !self.vm_exited.load(Ordering::SeqCst);
+        Box::pin(async move { Ok(live) })
+    }
+
     fn session_id(&self) -> MicroVmSessionId {
         self.session_id.clone()
     }
@@ -136,6 +148,7 @@ impl MicroVmBackendHandle for FakeVmHandle {
             status.send_replace(RunnerLiveness::Fenced);
             Ok(TeardownReport {
                 session_id,
+                scratch_used_bytes: None,
                 guest_stopped: true,
                 sidecars_reaped: true,
                 mounts_released: true,
@@ -154,13 +167,14 @@ impl AgentRunner for FakeVmRunner {
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         self.starts.fetch_add(1, Ordering::SeqCst);
         let stops = Arc::clone(&self.stops);
+        let vm_exited = Arc::clone(&self.vm_exited);
         Box::pin(async move {
             let session_id = MicroVmSessionId::try_from(context.run_id.to_hex())?;
             let (status, _) = watch::channel(RunnerLiveness::Alive);
             RunHandle::micro_vm(
                 context.run_id,
                 context.attempt,
-                Box::new(FakeVmHandle { session_id, status, stops }),
+                Box::new(FakeVmHandle { session_id, status, stops, vm_exited }),
             )
         })
     }
@@ -396,19 +410,74 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         "a".repeat(64),
     )
     .expect("description");
+    const BASE_BYTES: &[u8] = b"fixture base";
+    const SCRATCH_BYTES: u64 = 4096;
+    const SUPERBLOCK_OFFSET: u64 = 1024;
+    const BLOCK_COUNT_OFFSET: u64 = 4;
+    const FREE_COUNT_OFFSET: u64 = 12;
+    const BLOCK_SIZE_OFFSET: u64 = 24;
+    const MAGIC_OFFSET: u64 = 56;
+    const EXPECTED_USED_BYTES: u64 = 2048;
+    let base_path = scratch.path().join("base.img");
+    fs::write(&base_path, BASE_BYTES).expect("base image");
+    fs::set_permissions(&base_path, fs::Permissions::from_mode(0o444)).expect("base permissions");
+    let scratch_root = ScratchRoot::new(scratch.path().to_path_buf()).expect("scratch root");
+    let layer = ScratchLayer::create(
+        &description.session_id,
+        &scratch_root,
+        &BaseImage::new(base_path, Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("layer");
+    let mut disk = layer.scratch_device().file().try_clone().expect("scratch disk");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + BLOCK_COUNT_OFFSET)).expect("blocks");
+    disk.write_all(&4_u32.to_le_bytes()).expect("blocks");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free blocks");
+    disk.write_all(&2_u32.to_le_bytes()).expect("free blocks");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + BLOCK_SIZE_OFFSET)).expect("block size");
+    disk.write_all(&0_u32.to_le_bytes()).expect("block size");
+    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + MAGIC_OFFSET)).expect("magic");
+    disk.write_all(&[0x53, 0xef]).expect("magic");
     store
         .record_microvm_preparing(NewMicroVmRecord {
             session: description.clone(),
             run_fence: 1,
             sidecar_digest: None,
             process_identity: HOST_SECRET.to_owned(),
-            scratch_path: scratch.path().to_str().expect("host path").to_owned(),
+            scratch_path: layer.scratch_path().to_str().expect("host path").to_owned(),
             worktree_identity: "fixture-worktree".to_owned(),
         })
         .await
         .expect("record session");
     let returned = services.get_session_description(started.run_id).await.expect("session");
-    assert_eq!(returned, description);
+    assert_eq!(returned, description.clone().with_scratch_used_bytes(Some(EXPECTED_USED_BYTES)));
+    store
+        .transition_microvm_state(
+            description.session_id.clone(),
+            shared_types::microvm::MicroVmState::Preparing,
+            shared_types::microvm::MicroVmState::Booting,
+        )
+        .await
+        .expect("booting session");
+    store
+        .transition_microvm_state(
+            description.session_id.clone(),
+            shared_types::microvm::MicroVmState::Booting,
+            shared_types::microvm::MicroVmState::Ready,
+        )
+        .await
+        .expect("ready session");
+    assert_eq!(
+        services.get_session_description(started.run_id).await.expect("live ready session").state,
+        shared_types::microvm::MicroVmState::Ready
+    );
+    runner.vm_exited.store(true, Ordering::SeqCst);
+    assert!(layer.scratch_path().is_file());
+    assert!(matches!(
+        services.get_session_description(started.run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })
+    ));
+    runner.vm_exited.store(false, Ordering::SeqCst);
     let serialized = serde_json::to_string(&returned).expect("serialized session");
     assert!(!serialized.contains(HOST_SECRET));
     assert!(!serialized.contains(scratch.path().to_str().expect("host path")));
@@ -432,10 +501,22 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
             .expect("cancel VM timeout")
             .expect("cancel VM");
     assert_eq!(cancelled.state, RunState::Cancelled);
-    assert_eq!(
-        services.get_session_description(cancelled.run_id).await.expect("recorded session"),
-        description
-    );
+    assert!(layer.scratch_path().is_file());
+    assert!(matches!(
+        services.get_session_description(cancelled.run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })
+    ));
+    let scratch_path = layer.scratch_path();
+    assert!(layer.discard().expect("discard").is_empty());
+    assert!(matches!(
+        services.get_session_description(started.run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })
+    ));
+    fs::create_dir_all(&scratch_path).expect("unreadable scratch path");
+    assert!(matches!(
+        services.get_session_description(started.run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })
+    ));
     assert_eq!(runner.starts.load(Ordering::SeqCst), EXPECTED_STARTS);
     assert_eq!(runner.stops.load(Ordering::SeqCst), EXPECTED_STOPS);
     store

@@ -9,6 +9,7 @@ use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_from_directory};
 use agents::guest_mcp::effective_configuration_digest;
+use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::session::McpHostChannel;
 use agents::{
     AccountLeaseGuard, AgentCliDriver, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture,
@@ -3022,10 +3023,29 @@ impl RunServices {
         {
             return Err(isolation_unavailable());
         }
-        self.store
-            .get_microvm_session_for_run(run_id)
-            .await?
-            .ok_or_else(|| run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() }))
+        let record = self.store.get_microvm_record_for_run(run_id).await?.ok_or_else(|| {
+            run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() })
+        })?;
+        if record.session.state == MicroVmState::Ready {
+            let handle = {
+                let live = self.live.lock().await;
+                let entry = live.get(&run_id).ok_or_else(|| {
+                    run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() })
+                })?;
+                Arc::clone(&entry.handle)
+            };
+            if !matches!(self.runner.inspect(handle.as_ref()).await, Ok(RunnerLiveness::Alive)) {
+                return Err(run_error(AgentRunError::SessionUnavailable {
+                    run_id: run_id.to_hex(),
+                }));
+            }
+        }
+        let used = ScratchLayer::recorded_used_bytes(
+            &record.session.session_id,
+            Path::new(&record.scratch_path),
+        )
+        .map_err(|_| run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() }))?;
+        Ok(record.session.with_scratch_used_bytes(Some(used)))
     }
 
     pub async fn list(

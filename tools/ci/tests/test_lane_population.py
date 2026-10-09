@@ -95,7 +95,8 @@ pub(crate) fn conditional() {}
         files = [(tests / module).resolve() for module in modules]
         self.assertIn('mod linux_backend;', main)
         files.append(tests / 'linux_backend.rs')
-        self.assertEqual(len(files), 14)
+        self.assertGreater(len(files), 0)
+        self.assertEqual(len(files), 15)
         declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:pub\s+)?(?:async\s+)?fn\s+(\w+)')
         names = []
         for file in files:

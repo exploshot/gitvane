@@ -1,15 +1,21 @@
+import errno
 import os
 import pathlib
+import shutil
 import sys
 import time
 
 
 ROOT = pathlib.Path("/worktree")
 SCRATCH = pathlib.Path("/scratch")
-MARKER = SCRATCH / "installed-package-marker"
+PACKAGE = "gitvane_guest_fixture"
+PACKAGE_SOURCE = ROOT / f"{PACKAGE}.py"
+PACKAGE_DIRECTORY = SCRATCH / "site-packages"
+PACKAGE_TARGET = PACKAGE_DIRECTORY / f"{PACKAGE}.py"
 MTIME_NS = 1700000000000000000
 MODE = 0o755
 BUFFER_BYTES = 1024 * 1024
+QUOTA_BUFFER = b"x" * BUFFER_BYTES
 
 
 def write_share():
@@ -34,20 +40,40 @@ def escape():
 
 
 def install():
-    MARKER.write_bytes(b"installed-package")
-    if not MARKER.is_file():
-        raise AssertionError("scratch package marker missing")
+    PACKAGE_DIRECTORY.mkdir()
+    shutil.copyfile(PACKAGE_SOURCE, PACKAGE_TARGET)
+    sys.path.insert(0, str(PACKAGE_DIRECTORY))
+    package = __import__(PACKAGE)
+    if package.NAME != PACKAGE or package.VALUE != "installed":
+        raise AssertionError("installed package could not be imported")
+    os.sync()
+    print(f"{PACKAGE}:installed", flush=True)
 
 
 def check_absent():
-    if MARKER.exists():
+    if PACKAGE_TARGET.exists():
         raise AssertionError("scratch package survived restart")
+    print(f"{PACKAGE}:absent", flush=True)
 
 
 def hold():
     install()
     while True:
         time.sleep(1)
+
+
+def fill_quota():
+    target = SCRATCH / "quota-probe"
+    with target.open("wb", buffering=0) as output:
+        while True:
+            try:
+                output.write(QUOTA_BUFFER)
+            except OSError as error:
+                if error.errno != errno.ENOSPC:
+                    raise
+                break
+    os.sync()
+    print("scratch-quota:refused", flush=True)
 
 
 def transfer():
@@ -84,6 +110,7 @@ PHASES = {
     "install": install,
     "check-absent": check_absent,
     "hold": hold,
+    "fill-quota": fill_quota,
     "transfer": transfer,
 }
 

@@ -26,7 +26,7 @@ MIN_ACCOUNT_POOL_TESTS = 15
 MIN_PATH_MODULES = 500
 MIN_GITLAB_SCOPE_TESTS = 4
 ACCOUNT_POOL_TEST_COUNT = 23
-AGENTS_INTEGRATION_MODULE_FILES = 14
+AGENTS_INTEGRATION_MODULE_FILES = 15
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')

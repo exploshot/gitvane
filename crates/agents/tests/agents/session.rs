@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::future::Future;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -32,6 +32,8 @@ use agents::microvm::session::{
     validate_preview_snapshot_mount, validate_worker_mount,
 };
 
+#[cfg(target_os = "macos")]
+use agents::ContainedVmLaunch;
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
     AccountLease, AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession,
@@ -110,6 +112,12 @@ const STREAM_FRAME_COUNT: usize = 16;
 const EMPTY_FRAME_OUTPUT_LIMIT: u64 = 64;
 const EMPTY_FRAME_FLOOD_COUNT: usize = 128;
 const RUNTIME: Duration = Duration::from_secs(60);
+#[cfg(target_os = "macos")]
+const WORKER_STOP_DEADLINE: Duration = Duration::from_secs(2);
+#[cfg(target_os = "macos")]
+const WORKER_MANIFEST_BYTES: &[u8] = b"worker manifest";
+#[cfg(target_os = "macos")]
+const WORKER_KERNEL_BYTES: &[u8] = b"worker kernel";
 const REVISION: u64 = 1;
 const DOORBELL_REPLY: &[u8] = b"\0\0\0\x04ACK1\0\0\0\x06\x03\0\0\0\0\0";
 const CLI_OUTPUT: &[u8] = b"CLI output";
@@ -121,6 +129,13 @@ const INITIAL_COMMIT: &str = "initial";
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
 const STOP_GRACE: Duration = Duration::from_millis(10);
+const EXT4_SUPERBLOCK_OFFSET: u64 = 1024;
+const EXT4_BLOCK_COUNT_OFFSET: u64 = 4;
+const EXT4_FREE_COUNT_OFFSET: u64 = 12;
+const EXT4_BLOCK_SIZE_OFFSET: u64 = 24;
+const EXT4_MAGIC_OFFSET: u64 = 56;
+const EXT4_BLOCK_COUNT: u32 = 4;
+const EXT4_MAGIC: [u8; 2] = [0x53, 0xef];
 const SLOW_GUEST_MCP_EXCHANGE: Duration = Duration::from_secs(3);
 const GUEST_MCP_TEST_DEADLINE: Duration = Duration::from_millis(2500);
 const GUEST_MCP_SERVER_ID: &str = "server";
@@ -176,6 +191,20 @@ const BLOCKING_MCP_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const BLOCKING_MCP_READ_BYTES: usize = 1;
 const BLOCKING_MCP_REQUEST: &[u8] = b"?";
 const BLOCKING_MCP_RESPONSE: &[u8] = b"!";
+
+fn write_scratch_usage(scratch: &ScratchLayer, free_blocks: u32) {
+    let mut disk = scratch.scratch_device().file().try_clone().expect("scratch disk");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_BLOCK_COUNT_OFFSET)).expect("blocks");
+    disk.write_all(&EXT4_BLOCK_COUNT.to_le_bytes()).expect("blocks");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_FREE_COUNT_OFFSET))
+        .expect("free blocks");
+    disk.write_all(&free_blocks.to_le_bytes()).expect("free blocks");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_BLOCK_SIZE_OFFSET))
+        .expect("block size");
+    disk.write_all(&0_u32.to_le_bytes()).expect("block size");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_MAGIC_OFFSET)).expect("magic");
+    disk.write_all(&EXT4_MAGIC).expect("magic");
+}
 
 struct ContainedAuthority {
     path: PathBuf,
@@ -392,6 +421,7 @@ fn contained_backend(
 fn clean_contained_report() -> TeardownReport {
     TeardownReport {
         session_id: session_id(),
+        scratch_used_bytes: None,
         guest_stopped: true,
         sidecars_reaped: true,
         mounts_released: true,
@@ -1553,7 +1583,7 @@ impl SessionBackend for FakeBackend {
         &self,
         _spec: &SessionSpec,
         share: &agents::microvm::share::WorktreeShare,
-        _scratch: &agents::microvm::overlay::ScratchLayer,
+        scratch: &agents::microvm::overlay::ScratchLayer,
     ) -> Result<BackendHandle> {
         self.log.lock().expect("log").push("launch");
         if self.failure == Some(Failure::PendingLaunch) {
@@ -1586,6 +1616,7 @@ impl SessionBackend for FakeBackend {
             *self.mounted_root.lock().expect("mounted root") = Some(share.mount_identity()?);
         }
         self.refuse(Failure::Launch, MicroVmStage::Boot)?;
+        write_scratch_usage(scratch, EXT4_BLOCK_COUNT);
         Ok(BackendHandle::from_driver(Box::new(FakeDriver {
             log: Arc::clone(&self.log),
             stop_fails: Arc::clone(&self.stop_fails),
@@ -1652,6 +1683,10 @@ struct FakeDriver {
 impl BackendDriver for FakeDriver {
     fn in_process_vm_active(&self) -> Result<bool> {
         Ok(self.in_process_vm_active.load(Ordering::Acquire))
+    }
+
+    fn probe_liveness(&self) -> Result<bool> {
+        Ok(!self.early_exit.load(Ordering::Acquire))
     }
 
     fn share_binding(&self) -> ShareBinding {
@@ -2892,6 +2927,104 @@ async fn teardown_residue_is_durable_and_never_clean() {
 }
 
 #[tokio::test]
+async fn stopped_session_reports_guest_scratch_usage() {
+    const FREE_BLOCKS: u32 = 2;
+    const EXPECTED_USED_BYTES: u64 = 2048;
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let scratch_path = fixture.records.lock().expect("records")[0].scratch_path.clone();
+    let mut disk = fs::OpenOptions::new().write(true).open(scratch_path).expect("scratch disk");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_FREE_COUNT_OFFSET))
+        .expect("free blocks");
+    disk.write_all(&FREE_BLOCKS.to_le_bytes()).expect("free blocks");
+    assert_eq!(session.scratch_used_bytes().expect("live usage"), EXPECTED_USED_BYTES);
+    let report = session.stop(STOP_GRACE).await.expect("stop");
+    assert_eq!(report.scratch_used_bytes, Some(EXPECTED_USED_BYTES));
+}
+
+#[tokio::test]
+async fn unreadable_scratch_usage_blocks_clean_teardown_after_overlay_removal() {
+    let fixture = Fixture::new(None);
+    let records = Arc::clone(&fixture.records);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let scratch_path = records.lock().expect("records")[0].scratch_path.clone();
+    let mut disk = fs::OpenOptions::new().write(true).open(&scratch_path).expect("scratch disk");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_MAGIC_OFFSET)).expect("magic offset");
+    disk.write_all(&[0_u8; EXT4_MAGIC.len()]).expect("corrupt magic");
+    assert!(matches!(
+        session.stop(STOP_GRACE).await,
+        Err(Error::MicroVmTeardown { ref residue, .. })
+            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
+    ));
+    assert!(!Path::new(&scratch_path).exists());
+    let records = records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].session.state, MicroVmState::Stopping);
+    assert_eq!(records[0].residue.len(), 1);
+    assert_eq!(records[0].residue[0].kind, ResidueKind::Overlay);
+    drop(records);
+    assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn failed_worker_launch_reports_scratch_usage_error_without_deadlock() {
+    let fixture = Fixture::new(None);
+    let root = fixture.base_path.parent().expect("canonical fixture root");
+    let manifest = root.join("worker-manifest");
+    let kernel = root.join("worker-kernel");
+    fs::write(&manifest, WORKER_MANIFEST_BYTES).expect("manifest");
+    fs::write(&kernel, WORKER_KERNEL_BYTES).expect("kernel");
+    let artifacts = SessionArtifacts::new(
+        manifest,
+        kernel.clone(),
+        sha2::Sha256::digest(WORKER_KERNEL_BYTES).into(),
+        fixture.base_path.clone(),
+        sha2::Sha256::digest(BASE_BYTES).into(),
+        None,
+        root.join("worker-runtime"),
+    )
+    .expect("worker artifacts");
+    let backend = Arc::new(
+        MicroVmWorkerBackend::new(
+            fixture.spec.description().architecture,
+            format!("{:x}", sha2::Sha256::digest(WORKER_MANIFEST_BYTES)),
+            artifacts,
+            fixture.scratch_root.clone(),
+            fixture.limits,
+        )
+        .expect("worker backend"),
+    );
+    fs::remove_file(kernel).expect("remove kernel after verification");
+    let id = fixture.spec.description().session_id.clone();
+    let worktree = fixture.worktree.canonical_path.clone();
+    let directory = Arc::new(fs::File::open(&worktree).expect("held worktree"));
+    let launch = ContainedVmLaunch::new(worktree, root.join("checkout"), directory, FENCE);
+    assert!(backend.start(id.clone(), launch).await.is_err());
+    let scratch_path = ScratchLayer::planned_path(&fixture.scratch_root, &id);
+    assert!(scratch_path.is_file());
+    let runtime = tokio::runtime::Handle::current();
+    let stopping = Arc::clone(&backend);
+    let stop_id = id.clone();
+    let result = tokio::time::timeout(
+        WORKER_STOP_DEADLINE,
+        tokio::task::spawn_blocking(move || runtime.block_on(stopping.stop_start(stop_id))),
+    )
+    .await
+    .expect("stop deadline")
+    .expect("stop task");
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmTeardown { ref residue, .. })
+            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
+    ));
+    assert!(!scratch_path.exists());
+    assert!(matches!(backend.stop_start(id).await, Err(Error::MicroVmTeardown { .. })));
+}
+
+#[tokio::test]
 async fn changed_worktree_identity_refuses_mcp() {
     let fixture = Fixture::new(None);
     let path = fixture.worktree.canonical_path.clone();
@@ -2980,6 +3113,7 @@ fn native_recovery_reclaims_only_proven_preparing_scratch() {
         ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
     )
     .expect("scratch");
+    write_scratch_usage(&scratch, EXT4_BLOCK_COUNT);
     let scratch_path = fixture._root.path().join("scratch").join(id.as_str()).join("scratch.raw");
     let record = MicroVmRecord {
         session: fixture.spec.description().clone(),
@@ -2999,6 +3133,39 @@ fn native_recovery_reclaims_only_proven_preparing_scratch() {
     assert!(report.overlay_removed);
     assert!(!scratch_path.exists());
     drop(scratch);
+}
+
+#[test]
+fn preparing_recovery_reports_unreadable_scratch_usage_after_reclaim() {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let record = MicroVmRecord {
+        session: fixture.spec.description().clone(),
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: format!("session:{id}"),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: fixture.worktree.admin_identity,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    assert!(scratch_path.is_file());
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { ref residue, .. })
+            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
+    ));
+    assert!(!scratch_path.exists());
 }
 
 #[cfg(target_os = "linux")]
@@ -3844,6 +4011,21 @@ async fn host_mcp_write_completes_while_guest_read_is_pending() {
 }
 
 #[tokio::test]
+async fn micro_vm_inspection_probes_exit_before_monitor_changes_cached_status() {
+    let fixture = Fixture::new(None);
+    let early_exit = Arc::clone(&fixture.early_exit);
+    let (session, events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let handle = session.into_run_handle(events, RunAttempt::new(1)).expect("run handle");
+    assert_eq!(handle.inspect_micro_vm().await.expect("live probe"), RunnerLiveness::Alive);
+    early_exit.store(true, Ordering::Release);
+    assert_eq!(handle.cached_liveness_for_test(), RunnerLiveness::Alive);
+    assert_eq!(handle.inspect_micro_vm().await.expect("exit probe"), RunnerLiveness::Unknown);
+    assert_eq!(handle.cached_liveness_for_test(), RunnerLiveness::Alive);
+    handle.stop_micro_vm().await.expect("stop");
+}
+
+#[tokio::test]
 async fn run_handle_exposes_bounded_session_events_once() {
     let fixture = Fixture::new_with_stream(None, 1);
     let (session, events) =
@@ -4169,6 +4351,7 @@ fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
         ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
     )
     .expect("scratch");
+    write_scratch_usage(&scratch, EXT4_BLOCK_COUNT);
     let scratch_path = scratch.scratch_path();
     let mut description = fixture.spec.description().clone();
     description.state = MicroVmState::Booting;
@@ -4204,7 +4387,7 @@ fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn reused_pid_is_not_proof_of_liveness_or_death() {
+fn reused_pid_and_unreadable_scratch_fail_closed() {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let runtime_root = fixture._root.path().join("runtime");
@@ -4272,8 +4455,12 @@ fn reused_pid_is_not_proof_of_liveness_or_death() {
     backend["boot_id"] = serde_json::json!("different-boot-id");
     identity["backend"] = serde_json::json!(backend.to_string());
     record.process_identity = identity.to_string();
-    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("old boot");
-    assert!(report.guest_stopped && report.sidecars_reaped);
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { ref residue, .. })
+            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
+    ));
+    assert!(!scratch_path.exists());
     assert!(unrelated.try_wait().expect("child status").is_none());
     assert!(other.try_wait().expect("second child status").is_none());
     unrelated.kill().expect("kill unrelated child");

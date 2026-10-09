@@ -31,6 +31,8 @@ const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const KERNEL_BYTES: &[u8] = b"kernel image";
 const BASE_BYTES: &[u8] = b"base";
 const SCRATCH_BYTES: &[u8] = b"scratch";
+#[cfg(target_os = "macos")]
+const SINGLE_SCRATCH_LINK: u64 = 1;
 const PREVIEW_TEST_SCRATCH_BYTES: u64 = 4096;
 const PREVIEW_TEST_TRANSFER_LIMIT: usize = 8 * 1024 * 1024;
 const PREVIEW_TEST_EXCESS_BYTES: usize = 1024;
@@ -110,6 +112,114 @@ fn preview_share_is_read_only_in_device_plan() {
         .collect();
     assert_eq!(shares.len(), 1);
     assert_eq!(shares, vec![true]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_staged_scratch_rejects_path_replacement_after_validation() {
+    let (_root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec).expect("validated plan");
+    let scratch = plan
+        .devices()
+        .iter()
+        .find_map(|device| match device {
+            Device::ScratchDisk { path, .. } => Some(path.clone()),
+            _ => None,
+        })
+        .expect("scratch device");
+    let held = scratch.with_extension("held");
+    fs::rename(&scratch, &held).expect("move validated scratch");
+    fs::write(&scratch, b"replaced").expect("replacement scratch");
+    assert!(matches!(
+        agents::microvm::backend::stage_macos_artifacts_for_test(&plan),
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Mount, .. })
+    ));
+    assert_eq!(fs::read(&scratch).expect("replacement remains"), b"replaced");
+    assert_eq!(fs::read(&held).expect("validated scratch remains"), SCRATCH_BYTES);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_staged_scratch_keeps_validated_inode_after_path_replacement() {
+    let (_root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec).expect("validated plan");
+    let original = plan
+        .devices()
+        .iter()
+        .find_map(|device| match device {
+            Device::ScratchDisk { path, .. } => Some(path.clone()),
+            _ => None,
+        })
+        .expect("scratch device");
+    let (_artifacts, stage, devices) =
+        agents::microvm::backend::stage_macos_artifacts_for_test(&plan).expect("staged plan");
+    let staged = devices
+        .iter()
+        .find_map(|device| match device {
+            Device::ScratchDisk { path, .. } => Some(path.clone()),
+            _ => None,
+        })
+        .expect("staged scratch device");
+    assert_ne!(staged, original);
+    let validated = plan.artifact_files().2.metadata().expect("validated metadata");
+    let staged_metadata = fs::metadata(&staged).expect("staged metadata");
+    assert_eq!((validated.dev(), validated.ino()), (staged_metadata.dev(), staged_metadata.ino()));
+    let held = original.with_extension("held");
+    fs::rename(&original, &held).expect("move scratch path");
+    fs::write(&original, b"replaced").expect("replacement scratch");
+    fs::write(&staged, b"updated").expect("write staged scratch");
+    assert_eq!(fs::read(&held).expect("validated scratch"), b"updated");
+    assert_eq!(fs::read(&original).expect("replacement scratch"), b"replaced");
+    agents::microvm::backend::release_macos_staged_scratch_for_test(&stage)
+        .expect("release staged path");
+    assert!(!staged.exists());
+    assert_eq!(fs::metadata(&held).expect("validated metadata").nlink(), SINGLE_SCRATCH_LINK);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_stages_scratch_in_the_source_directory() {
+    let (_root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec).expect("validated plan");
+    let source_paths: Vec<_> = plan
+        .devices()
+        .iter()
+        .filter_map(|device| match device {
+            Device::ScratchDisk { path, .. } => Some(path.as_path()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(source_paths.len(), 1);
+    let source = source_paths[0];
+    let (artifacts, scratch_stage, devices) =
+        agents::microvm::backend::stage_macos_artifacts_for_test(&plan).expect("staged plan");
+    let staged_paths: Vec<_> = devices
+        .iter()
+        .filter_map(|device| match device {
+            Device::ScratchDisk { path, .. } => Some(path.as_path()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(staged_paths.len(), 1);
+    let staged = staged_paths[0];
+    assert_eq!(scratch_stage.path().parent(), source.parent());
+    assert_eq!(
+        scratch_stage.path().file_name(),
+        Some(std::ffi::OsStr::new(agents::microvm::overlay::STAGED_SCRATCH_DIRECTORY_NAME))
+    );
+    assert_eq!(staged.parent(), Some(scratch_stage.path()));
+    assert_eq!(
+        fs::metadata(staged).expect("staged metadata").dev(),
+        fs::metadata(source).expect("source metadata").dev()
+    );
+    assert_ne!(artifacts.path(), scratch_stage.path());
+    agents::microvm::backend::release_macos_staged_scratch_for_test(&scratch_stage)
+        .expect("release staged scratch");
+    let stage_path = scratch_stage.path().to_path_buf();
+    drop(scratch_stage);
+    assert!(!stage_path.exists());
+    assert!(!staged.exists());
+    assert!(source.is_file());
 }
 
 #[test]
@@ -543,6 +653,10 @@ struct FakeDriver {
 }
 
 impl BackendDriver for FakeDriver {
+    fn probe_liveness(&self) -> shared_errors::Result<bool> {
+        Ok(self.outcome.lock().expect("lock").is_none())
+    }
+
     fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
         let mut outcome = self.outcome.lock().expect("lock");
         let exit = GuestExit::Code { code: 0 };
@@ -589,6 +703,10 @@ struct PreviewProxyDriver {
 }
 
 impl BackendDriver for PreviewProxyDriver {
+    fn probe_liveness(&self) -> shared_errors::Result<bool> {
+        Ok(true)
+    }
+
     fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
         Ok(GuestExit::Code { code: 0 })
     }
@@ -681,6 +799,10 @@ struct PreviewChunkedDriver {
 }
 
 impl BackendDriver for PreviewChunkedDriver {
+    fn probe_liveness(&self) -> shared_errors::Result<bool> {
+        Ok(true)
+    }
+
     fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
         Ok(GuestExit::Code { code: 0 })
     }
@@ -728,6 +850,10 @@ struct PreviewDelayedHeadDriver {
 }
 
 impl BackendDriver for PreviewDelayedHeadDriver {
+    fn probe_liveness(&self) -> shared_errors::Result<bool> {
+        Ok(true)
+    }
+
     fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
         Ok(GuestExit::Code { code: 0 })
     }
@@ -770,6 +896,10 @@ impl BackendDriver for PreviewDelayedHeadDriver {
 }
 
 impl BackendDriver for PreviewUnavailableDriver {
+    fn probe_liveness(&self) -> shared_errors::Result<bool> {
+        Ok(true)
+    }
+
     fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
         Ok(GuestExit::Code { code: 0 })
     }
@@ -810,6 +940,10 @@ impl BackendDriver for PreviewUnavailableDriver {
 }
 
 impl BackendDriver for PreviewActivityDriver {
+    fn probe_liveness(&self) -> shared_errors::Result<bool> {
+        Ok(true)
+    }
+
     fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
         Ok(GuestExit::Code { code: 0 })
     }

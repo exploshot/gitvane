@@ -3,12 +3,14 @@ import { resolve } from 'node:path'
 
 import { enableAutoUnmount, flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { parse as parseCss } from 'postcss'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { CLOSE_TAB_SHORTCUT, NEW_TAB_SHORTCUT } from '@/constants/keyboardShortcuts'
+import { DENSITY_OPTIONS } from '@/constants/settings'
 import {
   CLASS_SEPARATOR,
   CLOSED_TAB_COUNT_DELTA,
@@ -57,6 +59,8 @@ const MARKUP_ERROR_MESSAGE = '<img src=x onerror="alert(1)"> chooser crashed'
 const INJECTED_ELEMENT_SELECTOR = 'img'
 
 const TOKENS_PATH = 'src/styles/tokens.css'
+const TAILWIND_CONFIG_PATH = 'tailwind.config.ts'
+const ROOT_SELECTOR = ':root'
 const HEIGHT_CLASS_PREFIX = 'h-gc-'
 const WIDTH_CLASS_PREFIX = 'w-gc-'
 const MIN_WIDTH_CLASS_PREFIX = 'min-w-gc-'
@@ -66,6 +70,7 @@ const MINIMUM_DASHBOARD_LABEL_WIDTH_PX = 48
 const DASHBOARD_BORDER_COUNT = 2
 const DASHBOARD_PADDING_SIDE_COUNT = 2
 const NAVIGATION_GAP_COUNT = 3
+const TOKENS_STYLESHEET = parseCss(readFileSync(resolve(process.cwd(), TOKENS_PATH), 'utf8'))
 
 enableAutoUnmount(afterEach)
 afterEach(() => {
@@ -107,17 +112,28 @@ function closeButton(wrapper: VueWrapper, tabId: string) {
   return wrapper.get(`[data-tab-id="${tabId}"] [data-ui="workspace-tab-close"]`)
 }
 
-function tokenPixels(token: string): number {
-  const tokens = readFileSync(resolve(process.cwd(), TOKENS_PATH), 'utf8')
-  const match = new RegExp(`--gc-size-${token}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(tokens)
-  if (match === null || match[1] === undefined) throw new Error(`Missing --gc-size-${token} in ${TOKENS_PATH}`)
-  return Number(match[1])
+function declaration(selector: string, variable: string): string | undefined {
+  let value: string | undefined
+  TOKENS_STYLESHEET.walkRules((rule) => {
+    if (rule.selector !== selector) return
+    rule.walkDecls(variable, (item) => { value = item.value })
+  })
+  return value
 }
 
-function variableSizeToken(variable: string): string {
-  const tokens = readFileSync(resolve(process.cwd(), TOKENS_PATH), 'utf8')
-  const match = new RegExp(`${variable}:\\s*var\\(--gc-size-([\\d_]+)\\)`).exec(tokens)
-  if (match === null || match[1] === undefined) throw new Error(`Missing size token for ${variable} in ${TOKENS_PATH}`)
+function tokenPixels(token: string): number {
+  const value = declaration(ROOT_SELECTOR, `--gc-size-${token}`)
+  if (value === undefined || !/^\d+(?:\.\d+)?px$/.test(value)) throw new Error(`Missing --gc-size-${token} in ${TOKENS_PATH}`)
+  return Number.parseFloat(value)
+}
+
+function variableSizeToken(variable: string, density: (typeof DENSITY_OPTIONS)[number]['value']): string {
+  const base = declaration(ROOT_SELECTOR, variable)
+  if (base === undefined) throw new Error(`Missing ${variable} at ${ROOT_SELECTOR} in ${TOKENS_PATH}`)
+  const override = density === 'comfortable' ? undefined : declaration(`[data-gc-density='${density}']`, variable)
+  const value = override ?? base
+  const match = /^var\(--gc-size-([\d_]+)\)$/.exec(value)
+  if (match === null || match[1] === undefined) throw new Error(`Missing size token for ${variable} at ${density} in ${TOKENS_PATH}`)
   return match[1]
 }
 
@@ -148,7 +164,7 @@ describe('GcWorkspaceTabs', () => {
     expect(wrapper.classes()).not.toContain('min-w-0')
   })
 
-  it('reserves enough tab navigation width for the dashboard, menu, scroll strip, new tab, and gaps', () => {
+  it('reserves enough tab navigation width at every density for the dashboard, menu, scroll strip, new tab, and gaps', () => {
     const { wrapper } = setup()
     const dashboard = wrapper.get(DASHBOARD_SELECTOR)
     const menu = wrapper.get(TAB_MENU_TRIGGER_SELECTOR)
@@ -157,17 +173,24 @@ describe('GcWorkspaceTabs', () => {
     expect(wrapper.element.children.length).toBeGreaterThan(0)
     expect(wrapper.element.children).toHaveLength(NAVIGATION_GAP_COUNT + 1)
     expect(dashboard.text()).toBe(WORKSPACE_TAB_COPY.dashboardLabel)
-    const dashboardMinimum = MINIMUM_DASHBOARD_LABEL_WIDTH_PX
-      + tokenPixels(classToken(dashboard.get('svg').classes(), WIDTH_CLASS_PREFIX))
-      + tokenPixels(variableSizeToken('--gc-shell-tab-gap'))
-      + DASHBOARD_PADDING_SIDE_COUNT * tokenPixels(variableSizeToken('--gc-shell-tab-padding-x'))
-      + DASHBOARD_BORDER_COUNT * tokenPixels('1')
-    const controlsMinimum = dashboardMinimum
-      + tokenPixels(classToken(menu.classes(), WIDTH_CLASS_PREFIX))
-      + tokenPixels(classToken(strip.classes(), MIN_WIDTH_CLASS_PREFIX))
-      + tokenPixels(classToken(newTab.classes(), WIDTH_CLASS_PREFIX))
-      + NAVIGATION_GAP_COUNT * tokenPixels(classToken(wrapper.classes(), GAP_CLASS_PREFIX))
-    expect(tokenPixels(classToken(wrapper.classes(), MIN_WIDTH_CLASS_PREFIX))).toBeGreaterThanOrEqual(controlsMinimum)
+    const navigationWidthToken = classToken(wrapper.classes(), MIN_WIDTH_CLASS_PREFIX)
+    const tailwindConfig = readFileSync(resolve(process.cwd(), TAILWIND_CONFIG_PATH), 'utf8')
+    expect(tailwindConfig).toContain(`'gc-${navigationWidthToken}': 'var(--gc-size-${navigationWidthToken})'`)
+    expect(DENSITY_OPTIONS.length).toBeGreaterThan(0)
+    expect(DENSITY_OPTIONS.map((option) => option.value)).toContain('spacious')
+    for (const { value: density } of DENSITY_OPTIONS) {
+      const dashboardMinimum = MINIMUM_DASHBOARD_LABEL_WIDTH_PX
+        + tokenPixels(classToken(dashboard.get('svg').classes(), WIDTH_CLASS_PREFIX))
+        + tokenPixels(variableSizeToken('--gc-shell-tab-gap', density))
+        + DASHBOARD_PADDING_SIDE_COUNT * tokenPixels(variableSizeToken('--gc-shell-tab-padding-x', density))
+        + DASHBOARD_BORDER_COUNT * tokenPixels('1')
+      const controlsMinimum = dashboardMinimum
+        + tokenPixels(classToken(menu.classes(), WIDTH_CLASS_PREFIX))
+        + tokenPixels(classToken(strip.classes(), MIN_WIDTH_CLASS_PREFIX))
+        + tokenPixels(classToken(newTab.classes(), WIDTH_CLASS_PREFIX))
+        + NAVIGATION_GAP_COUNT * tokenPixels(classToken(wrapper.classes(), GAP_CLASS_PREFIX))
+      expect(tokenPixels(navigationWidthToken), density).toBeGreaterThanOrEqual(controlsMinimum)
+    }
   })
 
   it('lists every open tab by full name in a menu and activates a hidden tab', async () => {

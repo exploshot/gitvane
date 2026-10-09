@@ -100,9 +100,14 @@ pub fn walk_history_blob_headers(
             }
             if entry.kind() == Some(ObjectType::Blob) {
                 head_blobs.insert(entry.id());
-                if let Some(name) = entry.name() {
-                    let path = format!("{root}{name}");
-                    head_paths.insert(path, entry.id());
+                match entry.name() {
+                    Ok(name) => {
+                        head_paths.insert(format!("{root}{name}"), entry.id());
+                    }
+                    Err(_) => {
+                        failure = Some(path_unavailable());
+                        return TreeWalkResult::Abort;
+                    }
                 }
             }
             TreeWalkResult::Ok

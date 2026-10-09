@@ -107,6 +107,22 @@ function firstEgressArtifactPage() {
 }
 
 describe('GcAgentsView', () => {
+  it('shows coalesced denial counts and overflow from run history', async () => {
+    mocks.getAgentRunDetail.mockResolvedValue({
+      run: agentRun(), worktreeAvailability: 'none', steps: [], artifacts: [],
+      nextStepSequence: null, nextArtifactId: null,
+      egressDenials: [{ host: 'api.example.test', port: 443, reason: 'hostNotAllowed',
+        count: 4, firstSeenAtMs: 1, lastSeenAtMs: 8 }], egressDenialOverflow: 3,
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+    const section = wrapper.get('[data-ui="agent-workspace.egress-denied"]')
+    expect(section.text()).toContain('api.example.test:443')
+    expect(section.text()).toContain(AGENT_EGRESS_DENIAL_COPY.count(4))
+    expect(section.text()).toContain(AGENT_EGRESS_DENIAL_COPY.overflow(3))
+    expect(mocks.readAgentArtifactChunk).not.toHaveBeenCalled()
+  })
+
   it('shows a denied egress host and reason after replay without showing request secrets', async () => {
     const artifactId = 'e'.repeat(32)
     const host = 'api.example.test'

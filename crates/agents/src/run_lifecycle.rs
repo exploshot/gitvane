@@ -109,8 +109,10 @@ impl RunnerOutputStream {
                 }
                 let liveness =
                     observed_liveness(IsolationClass::MicroVm, *status.borrow_and_update());
-                if let Ok(event) = events.try_recv() {
-                    break map_vm_output(event, &mut self.last_sequence)?;
+                match events.try_recv() {
+                    Ok(event) => break map_vm_output(event, &mut self.last_sequence)?,
+                    Err(mpsc::error::TryRecvError::Empty) => {}
+                    Err(mpsc::error::TryRecvError::Disconnected) => {}
                 }
                 match liveness {
                     RunnerLiveness::Exited(exit) => {

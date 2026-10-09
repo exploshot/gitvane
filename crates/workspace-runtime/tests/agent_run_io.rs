@@ -13,8 +13,8 @@ use shared_types::agent_runtime::{
     MAX_AGENT_RUN_TEXT_BYTES, RunAttempt, RunKind, RunState, RunStepKind, RunTerminal,
 };
 use shared_types::microvm::{
-    EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmSessionId, SessionEvent,
-    TeardownReport,
+    EGRESS_HTTPS_PORT, EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmSessionId,
+    SessionEvent, TeardownReport,
 };
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -24,9 +24,8 @@ use store::{open_app_sql_store, sql_database_path};
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{
-    DEFAULT_RUN_CAPACITY, EGRESS_DENIAL_ARTIFACT_KIND, MAX_RETAINED_RUN_OUTPUTS, RunGate,
-    RunServices, egress_denial_payload, record_egress_denial, validate_runner_output,
-    validate_runner_output_with_limit,
+    DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunServices, record_egress_denial,
+    validate_egress_denial_host, validate_runner_output, validate_runner_output_with_limit,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
@@ -63,24 +62,17 @@ const FIRST_RUN_BYTE: u8 = 1;
 const SECOND_RUN_BYTE: u8 = 2;
 const EXIT_CODE: i32 = 0;
 const INITIAL_ATTEMPT: u64 = 1;
-const DENIAL_ARTIFACT_READ_BYTES: u32 = 512;
 const RUN_DETAIL_PAGE_LIMIT: u32 = 10;
 const INITIAL_EVENT_CURSOR: u64 = 0;
 
 #[test]
-fn egress_denial_payload_contains_only_validated_host_and_reason() {
+fn egress_denial_host_validation_rejects_request_secrets() {
     let host = EgressHost::try_from("api.example.test".to_owned()).expect("host");
-    let payload = egress_denial_payload(&host, EgressDenyReason::HostNotAllowed).expect("payload");
-    let value: serde_json::Value = serde_json::from_slice(&payload).expect("json");
-    let object = value.as_object().expect("record");
-    assert_eq!(object.len(), 2);
-    assert_eq!(object.get("host").and_then(serde_json::Value::as_str), Some("api.example.test"));
-    assert_eq!(object.get("reason").and_then(serde_json::Value::as_str), Some("hostNotAllowed"));
-    assert!(!String::from_utf8(payload).expect("UTF-8").contains("https://"));
+    assert!(validate_egress_denial_host(&host).is_ok());
     let credential_host = EgressHost::try_from("user@api.example.test".to_owned()).expect("host");
-    assert!(egress_denial_payload(&credential_host, EgressDenyReason::HostNotAllowed).is_err());
+    assert!(validate_egress_denial_host(&credential_host).is_err());
     let invalid_host = EgressHost::try_from("<invalid>".to_owned()).expect("invalid host marker");
-    assert!(egress_denial_payload(&invalid_host, EgressDenyReason::InvalidRequest).is_ok());
+    assert!(validate_egress_denial_host(&invalid_host).is_ok());
 }
 
 struct RecordingRunner {
@@ -465,7 +457,7 @@ async fn egress_denial_frame_is_visible_in_live_and_replayed_run_history() {
             &mut stream,
             false,
             false,
-            Some((Arc::clone(&fixture.store), fixture._scratch.path())),
+            Some(Arc::clone(&fixture.store)),
         )
         .await
         .expect("ingest denial frame");
@@ -486,27 +478,12 @@ async fn egress_denial_frame_is_visible_in_live_and_replayed_run_history() {
         let denial_steps: Vec<_> =
             detail.steps.iter().filter(|step| step.kind == RunStepKind::EgressDenied).collect();
         assert_eq!(denial_steps.len(), 1);
-        assert!(!detail.artifacts.is_empty());
-        let denials: Vec<_> = detail
-            .artifacts
-            .iter()
-            .filter(|artifact| artifact.kind == EGRESS_DENIAL_ARTIFACT_KIND)
-            .collect();
-        assert_eq!(denials.len(), 1);
-        assert_eq!(denials[0].step_sequence, Some(denial_steps[0].sequence));
-        let chunk = fixture
-            .store
-            .read_agent_artifact_chunk(
-                fixture._scratch.path(),
-                denials[0].id.clone(),
-                0,
-                DENIAL_ARTIFACT_READ_BYTES,
-            )
-            .await
-            .expect("denial artifact");
-        let value: serde_json::Value = serde_json::from_slice(&chunk.bytes).expect("denial json");
-        assert_eq!(value["host"], "api.example.test");
-        assert_eq!(value["reason"], "hostNotAllowed");
+        assert!(!detail.egress_denials.is_empty());
+        assert_eq!(detail.egress_denials.len(), 1);
+        assert_eq!(detail.egress_denials[0].host, "api.example.test");
+        assert_eq!(detail.egress_denials[0].port, Some(EGRESS_HTTPS_PORT));
+        assert_eq!(detail.egress_denials[0].reason, EgressDenyReason::HostNotAllowed);
+        assert_eq!(detail.egress_denials[0].count, 1);
         fixture.services.cancel(request.run_id, detail.run.revision).await.expect("cancel");
     })
     .await
@@ -514,7 +491,7 @@ async fn egress_denial_frame_is_visible_in_live_and_replayed_run_history() {
 }
 
 #[tokio::test]
-async fn cancelled_run_does_not_record_an_orphaned_egress_artifact() {
+async fn cancelled_run_does_not_record_an_orphaned_egress_denial() {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         let fixture = fixture_with_argument(LONG_RUNNING_ARGUMENT).await;
         let request = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
@@ -539,15 +516,14 @@ async fn cancelled_run_does_not_record_an_orphaned_egress_artifact() {
         assert!(matches!(
             fixture
                 .store
-                .write_agent_artifact_with_transition(
-                    fixture._scratch.path(),
+                .record_agent_egress_denial(
                     request.run_id,
                     record.run.revision,
                     stale_next,
                     stale_step,
-                    EGRESS_DENIAL_ARTIFACT_KIND.to_owned(),
-                    egress_denial_payload(&host, EgressDenyReason::HostNotAllowed)
-                        .expect("denial payload"),
+                    host.as_str().to_owned(),
+                    Some(EGRESS_HTTPS_PORT),
+                    EgressDenyReason::HostNotAllowed,
                     record.run.updated_at_ms,
                 )
                 .await,
@@ -555,7 +531,6 @@ async fn cancelled_run_does_not_record_an_orphaned_egress_artifact() {
         ));
         record_egress_denial(
             Arc::clone(&fixture.store),
-            fixture._scratch.path(),
             request.run_id,
             &host,
             EgressDenyReason::HostNotAllowed,
@@ -574,13 +549,8 @@ async fn cancelled_run_does_not_record_an_orphaned_egress_artifact() {
             .await
             .expect("detail");
         assert!(!detail.steps.is_empty());
-        assert!(!detail.artifacts.is_empty());
-        let denials: Vec<_> = detail
-            .artifacts
-            .iter()
-            .filter(|artifact| artifact.kind == EGRESS_DENIAL_ARTIFACT_KIND)
-            .collect();
-        assert!(denials.is_empty());
+        assert!(detail.egress_denials.is_empty());
+        assert_eq!(detail.egress_denial_overflow, 0);
     })
     .await
     .expect("test operation deadline");

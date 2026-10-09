@@ -34,7 +34,7 @@ use crate::transport::origin::InstanceOrigin;
 
 const NONCE_BYTES: usize = 32;
 pub const MAX_EGRESS_EVENTS: usize = 256;
-const HTTPS_PORT: u16 = 443;
+const HTTPS_PORT: u16 = shared_types::microvm::EGRESS_HTTPS_PORT;
 const MAX_REDIRECTS: usize = 5;
 pub const MAX_EGRESS_BODY_BYTES: usize = 512 * 1024;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;

@@ -86,7 +86,8 @@ const selectedRunUnavailable = computed(() => selectedRunId.value !== null
   && agentRuns.phase !== 'loading' && selectedRun.value === null)
 const detail = computed(() => history.value.phase === 'ready' && selectedRun.value !== null ? history.value.detail : null)
 type EgressReason = keyof typeof AGENT_EGRESS_DENIAL_COPY.reasons
-const egressDenials = ref<{ host: string; reason: EgressReason }[]>([])
+const egressDenials = ref<{ host: string; reason: EgressReason; count: number; port: number | null }[]>([])
+const egressOverflow = ref(0)
 const egressUnavailable = ref(false)
 let egressGeneration = 0
 const partialHistory = computed(() => detail.value !== null
@@ -168,8 +169,11 @@ onBeforeUnmount(() => { logGeneration += 1; egressGeneration += 1; agentRuns.sto
 async function loadEgressDenials(value: AgentRunDetail | null): Promise<void> {
   const generation = ++egressGeneration
   egressDenials.value = []
+  egressOverflow.value = 0
   egressUnavailable.value = false
   if (value === null) return
+  egressDenials.value = value.egressDenials ?? []
+  egressOverflow.value = value.egressDenialOverflow ?? 0
   let page = value
   let afterStepSequence = page.nextStepSequence ?? page.steps.at(-1)?.sequence ?? null
   while (true) {
@@ -188,7 +192,7 @@ async function loadEgressDenials(value: AgentRunDetail | null): Promise<void> {
           throw new RangeError(AGENT_EGRESS_DENIAL_COPY.unavailable)
         }
         if (generation !== egressGeneration) return
-        egressDenials.value.push({ host, reason: reason as EgressReason })
+        egressDenials.value.push({ host, reason: reason as EgressReason, count: 1, port: null })
       } catch {
         if (generation !== egressGeneration) return
         egressUnavailable.value = true
@@ -830,17 +834,18 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
                   :line="AGENT_WORKSPACE_COPY.failed"
                 />
                 <template v-else-if="detail">
-                  <section v-if="egressDenials.length > 0 || egressUnavailable" data-ui="agent-workspace.egress-denied">
-                    <h4>{{ AGENT_EGRESS_DENIAL_COPY.title }}</h4>
-                    <p v-for="(denial, index) in egressDenials" :key="index">
-                      {{ denial.host }} · {{ AGENT_EGRESS_DENIAL_COPY.reasons[denial.reason] }}
-                    </p>
-                    <p v-if="egressUnavailable">{{ AGENT_EGRESS_DENIAL_COPY.unavailable }}</p>
-                  </section>
                   <div
                     v-show="detailTab === 'overview'"
                     class="agents-overview"
                   >
+                    <section v-if="egressDenials.length > 0 || egressOverflow > 0 || egressUnavailable" data-ui="agent-workspace.egress-denied">
+                      <h4>{{ AGENT_EGRESS_DENIAL_COPY.title }}</h4>
+                      <p v-for="(denial, index) in egressDenials" :key="index">
+                        {{ denial.host }}<template v-if="denial.port !== null">:{{ denial.port }}</template> · {{ AGENT_EGRESS_DENIAL_COPY.reasons[denial.reason] }} · {{ AGENT_EGRESS_DENIAL_COPY.count(denial.count) }}
+                      </p>
+                      <p v-if="egressOverflow > 0">{{ AGENT_EGRESS_DENIAL_COPY.overflow(egressOverflow) }}</p>
+                      <p v-if="egressUnavailable">{{ AGENT_EGRESS_DENIAL_COPY.unavailable }}</p>
+                    </section>
                     <div class="agents-update">
                       <strong>
                         {{ AGENT_WORKBENCH_COPY.latestUpdate }}

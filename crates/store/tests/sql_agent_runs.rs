@@ -13,16 +13,17 @@ use shared_types::agent_runtime::{
     RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::CliSessionId;
+use shared_types::microvm::{EGRESS_HTTPS_PORT, EgressDenyReason};
 use store::{
-    AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRepository,
-    MIGRATIONS, open_migrated, sql_database_path,
+    AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RUN_PAGE_LIMIT,
+    AgentRunRecord, AgentRunRepository, MIGRATIONS, open_migrated, sql_database_path,
 };
 
 use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000099";
+const LATEST_VERSION: &str = "00000000000100";
 const SESSION_INBOX_PREVIOUS_VERSION: &str = "00000000000087";
 const SESSION_INBOX_VERSION: &str = "00000000000088";
 const PROCESS_IDENTITY_PREVIOUS_VERSION: &str = "00000000000089";
@@ -70,10 +71,10 @@ const HISTORY_PAGE_LIMIT: u32 = 10;
 const HISTORY_BATCH_LIMIT: u32 = 2;
 const HISTORY_AGE_MS: i64 = 100;
 const HISTORY_ARTIFACT_BYTES: &[u8] = b"durable artifact";
-const HISTORY_EGRESS_DENIAL_BYTES: &[u8] =
-    b"{\"host\":\"blocked.example.test\",\"reason\":\"hostNotAllowed\"}";
-const HISTORY_EGRESS_DENIAL_KIND: &str = "egress-denied";
+const HISTORY_EGRESS_DENIAL_HOST: &str = "blocked.example.test";
 const HISTORY_EGRESS_DENIAL_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
+const HISTORY_REASON_VARIANT_INDEX: usize = 1;
+const HISTORY_PORT_VARIANT_INDEX: usize = 2;
 const ARTIFACT_MIGRATION_PREVIOUS_VERSION: &str = "00000000000080";
 const ARTIFACT_MIGRATION_VERSION: &str = "00000000000081";
 const ARTIFACT_TABLE: &str = "agent_artifacts";
@@ -785,7 +786,7 @@ fn run_history_and_artifacts_survive_restart_and_removed_worktree() {
 }
 
 #[tokio::test]
-async fn egress_denial_transition_persists_after_regular_artifact_capacity() {
+async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
     let directory = scratch();
     let store = store::open_app_sql_store(directory.path()).expect("store");
     let initial = record(ARTIFACT_OWNER_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
@@ -872,57 +873,133 @@ async fn egress_denial_transition_persists_after_regular_artifact_capacity() {
         RunStepKind::EgressDenied,
         HISTORY_EGRESS_DENIAL_SEQUENCE,
     );
-    let denial = store
-        .write_agent_artifact_with_transition(
-            directory.path(),
+    store
+        .record_agent_egress_denial(
             run_id,
             running.run.revision,
             next.clone(),
             step.clone(),
-            HISTORY_EGRESS_DENIAL_KIND.to_owned(),
-            HISTORY_EGRESS_DENIAL_BYTES.to_vec(),
+            HISTORY_EGRESS_DENIAL_HOST.to_owned(),
+            Some(EGRESS_HTTPS_PORT),
+            EgressDenyReason::HostNotAllowed,
             next.run.updated_at_ms,
         )
         .await
         .expect("denial survives regular capacity");
-    assert_eq!(denial.step_sequence, Some(step.sequence));
     assert_eq!(store.get_agent_run(run_id).await.expect("advanced run"), next);
-
-    let mut cursor = None;
-    let mut artifacts = Vec::new();
-    let mut page_count = 0;
-    loop {
-        let page = store
-            .get_agent_run_detail(run_id, None, cursor, AGENT_RUN_PAGE_LIMIT)
+    let denial_capacity =
+        usize::try_from(AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX).expect("denial capacity");
+    assert!(denial_capacity > 1);
+    let mut current = next;
+    for index in 1..denial_capacity {
+        let (following, following_step) = advance(
+            &current,
+            RunState::Running,
+            RunStepKind::EgressDenied,
+            HISTORY_EGRESS_DENIAL_SEQUENCE + index as u64,
+        );
+        let host = if index == HISTORY_REASON_VARIANT_INDEX || index == HISTORY_PORT_VARIANT_INDEX {
+            HISTORY_EGRESS_DENIAL_HOST.to_owned()
+        } else {
+            format!("blocked-{index}.example.test")
+        };
+        let port = if index == HISTORY_PORT_VARIANT_INDEX { None } else { Some(EGRESS_HTTPS_PORT) };
+        let reason = if index == HISTORY_REASON_VARIANT_INDEX {
+            EgressDenyReason::AddressForbidden
+        } else {
+            EgressDenyReason::HostNotAllowed
+        };
+        store
+            .record_agent_egress_denial(
+                run_id,
+                current.run.revision,
+                following.clone(),
+                following_step,
+                host,
+                port,
+                reason,
+                following.run.updated_at_ms,
+            )
             .await
-            .expect("artifact page");
-        assert!(!page.steps.is_empty());
-        assert!(page.steps.iter().any(|entry| {
-            entry.kind == RunStepKind::EgressDenied
-                && entry.sequence == step.sequence
-                && entry.revision == step.revision
-        }));
-        assert!(!page.artifacts.is_empty());
-        page_count += 1;
-        artifacts.extend(page.artifacts);
-        match page.next_artifact_id {
-            Some(next) => cursor = Some(next),
-            None => break,
-        }
+            .expect("distinct denial");
+        current = following;
     }
-    assert!(page_count > 1);
-    assert_eq!(artifacts.len(), regular.len() + 1);
-    assert_eq!(artifacts.iter().filter(|artifact| artifact.id == denial.id).count(), 1);
-    let chunk = store
-        .read_agent_artifact_chunk(
-            directory.path(),
-            denial.id,
-            0,
-            u32::try_from(HISTORY_EGRESS_DENIAL_BYTES.len()).expect("denial size"),
+    let (ignored, ignored_step) = advance(
+        &current,
+        RunState::Running,
+        RunStepKind::EgressDenied,
+        HISTORY_EGRESS_DENIAL_SEQUENCE + denial_capacity as u64,
+    );
+    for index in 0..2 {
+        store
+            .record_agent_egress_denial(
+                run_id,
+                current.run.revision,
+                ignored.clone(),
+                ignored_step.clone(),
+                format!("overflow-{index}.example.test"),
+                Some(EGRESS_HTTPS_PORT),
+                EgressDenyReason::HostNotAllowed,
+                ignored.run.updated_at_ms,
+            )
+            .await
+            .expect("overflow denial");
+    }
+    store
+        .record_agent_egress_denial(
+            run_id,
+            current.run.revision,
+            ignored,
+            ignored_step,
+            HISTORY_EGRESS_DENIAL_HOST.to_owned(),
+            Some(EGRESS_HTTPS_PORT),
+            EgressDenyReason::HostNotAllowed,
+            current.run.updated_at_ms + 1,
         )
         .await
-        .expect("durable denial payload");
-    assert_eq!(chunk.bytes, HISTORY_EGRESS_DENIAL_BYTES);
+        .expect("coalesced denial");
+    let detail = store
+        .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("bounded history");
+    assert!(!detail.artifacts.is_empty());
+    assert_eq!(detail.artifacts.len(), regular.len());
+    assert!(!detail.egress_denials.is_empty());
+    assert_eq!(detail.egress_denials.len(), denial_capacity);
+    assert_eq!(detail.egress_denial_overflow, 2);
+    let first = detail
+        .egress_denials
+        .iter()
+        .find(|denial| denial.host == HISTORY_EGRESS_DENIAL_HOST)
+        .expect("coalesced key");
+    assert_eq!(first.port, Some(EGRESS_HTTPS_PORT));
+    assert_eq!(first.reason, EgressDenyReason::HostNotAllowed);
+    assert_eq!(first.count, 2);
+    assert_eq!(
+        detail
+            .egress_denials
+            .iter()
+            .filter(|denial| denial.host == HISTORY_EGRESS_DENIAL_HOST)
+            .count(),
+        3
+    );
+    assert_eq!(first.first_seen_at_ms, step.started_at_ms);
+    assert_eq!(first.last_seen_at_ms, current.run.updated_at_ms + 1);
+    assert_eq!(detail.run, current.run);
+    assert!(!detail.steps.is_empty());
+    assert_eq!(
+        detail.steps.iter().filter(|entry| entry.kind == RunStepKind::EgressDenied).count(),
+        denial_capacity
+    );
+    drop(store);
+    let reopened = store::open_app_sql_store(directory.path()).expect("reopened store");
+    let persisted = reopened
+        .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("persisted denial ledger");
+    assert!(!persisted.egress_denials.is_empty());
+    assert_eq!(persisted.egress_denials, detail.egress_denials);
+    assert_eq!(persisted.egress_denial_overflow, detail.egress_denial_overflow);
 }
 
 #[test]

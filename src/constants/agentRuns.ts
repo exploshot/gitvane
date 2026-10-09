@@ -9,10 +9,14 @@ export const AGENT_LOG_ARTIFACT_KIND = 'log'
 export const AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX = 'run-output-'
 export const AGENT_EGRESS_DENIAL_ARTIFACT_KIND = 'egress-denied'
 export const AGENT_EGRESS_DENIAL_MAX_BYTES = 512
+export const AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX = 32
+export const AGENT_EGRESS_PORT_MAX = 65_535
 export const AGENT_EGRESS_HOST_PATTERN = /^(?:<invalid>|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:.]+\]|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)$/
 export const AGENT_EGRESS_DENIAL_COPY = {
   title: 'Egress denied',
   unavailable: 'Egress denial details unavailable.',
+  count: (count: number) => `${count} denied`,
+  overflow: (count: number) => `${count} further denials used the overflow counter.`,
   reasons: {
     hostNotAllowed: 'Host not allowed',
     addressForbidden: 'Address forbidden',

@@ -138,6 +138,8 @@ pub enum EgressDenyReason {
     TransportFailed,
 }
 
+pub const EGRESS_HTTPS_PORT: u16 = 443;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(try_from = "Vec<u8>", into = "Vec<u8>")]
 #[specta(transparent)]

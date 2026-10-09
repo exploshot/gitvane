@@ -1243,6 +1243,24 @@ fn detail_text(detail: &AgentRunDetail) -> String {
             artifact.size_bytes
         )
     }));
+    lines.extend(detail.egress_denials.iter().take(MAX_HUMAN_ROWS).map(|denial| {
+        let port = match denial.port {
+            Some(port) => port.to_string(),
+            None => "unknown".to_owned(),
+        };
+        format!(
+            "egress-denied\t{}\t{}\t{:?}\t{}\t{}\t{}",
+            field(&denial.host),
+            port,
+            denial.reason,
+            denial.count,
+            denial.first_seen_at_ms,
+            denial.last_seen_at_ms
+        )
+    }));
+    if detail.egress_denial_overflow > 0 {
+        lines.push(format!("egress-denied-overflow\t{}", detail.egress_denial_overflow));
+    }
     lines.join("\n")
 }
 

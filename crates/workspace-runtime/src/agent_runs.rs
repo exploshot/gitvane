@@ -44,7 +44,7 @@ use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTempla
 use shared_types::agent_tooling::{CliSessionId, LimitSignal, ModelField};
 use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;
-use shared_types::microvm::{EgressDenyReason, EgressHost, GuestExit};
+use shared_types::microvm::{EGRESS_HTTPS_PORT, EgressDenyReason, EgressHost, GuestExit};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
     EffectiveConfiguration, ResolutionContext, resolve_configuration,
@@ -72,7 +72,6 @@ use crate::repository_scope::RepositoryAdmission;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
 pub const MAX_RETAINED_RUN_OUTPUTS: usize = 16;
-pub const EGRESS_DENIAL_ARTIFACT_KIND: &str = "egress-denied";
 const INVALID_EGRESS_HOST: &str = "<invalid>";
 const EGRESS_EVENT_TRANSITION_RETRIES: usize = 3;
 const FIRST_REVISION: u64 = 0;
@@ -1899,9 +1898,7 @@ impl RunServices {
                             &mut stream,
                             observe_cli_limits,
                             strict_cli_records,
-                            slot.artifact_root
-                                .as_ref()
-                                .map(|root| (Arc::clone(&artifact_store), root.as_path())),
+                            slot.artifact_root.as_ref().map(|_| Arc::clone(&artifact_store)),
                         )
                         .await
                     }
@@ -4366,14 +4363,7 @@ pub async fn validate_runner_output(
         .and_then(|(output, _, _, _)| output)
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct EgressDenialPayload<'a> {
-    host: &'a str,
-    reason: EgressDenyReason,
-}
-
-pub fn egress_denial_payload(host: &EgressHost, reason: EgressDenyReason) -> Result<Vec<u8>> {
+pub fn validate_egress_denial_host(host: &EgressHost) -> Result<()> {
     let value = host.as_str();
     let ip = value.trim_start_matches('[').trim_end_matches(']');
     let valid_domain = value.split('.').all(|label| {
@@ -4385,18 +4375,17 @@ pub fn egress_denial_payload(host: &EgressHost, reason: EgressDenyReason) -> Res
     if value != INVALID_EGRESS_HOST && ip.parse::<std::net::IpAddr>().is_err() && !valid_domain {
         return Err(run_error(AgentRunError::InvalidRequest));
     }
-    serde_json::to_vec(&EgressDenialPayload { host: host.as_str(), reason })
-        .map_err(|_| run_error(AgentRunError::InvalidRequest))
+    Ok(())
 }
 
 pub async fn record_egress_denial(
     store: Arc<SqlStore>,
-    root: &Path,
     run_id: AgentRunId,
     host: &EgressHost,
     reason: EgressDenyReason,
 ) -> Result<()> {
-    let payload = egress_denial_payload(host, reason)?;
+    validate_egress_denial_host(host)?;
+    let port = if host.as_str() == INVALID_EGRESS_HOST { None } else { Some(EGRESS_HTTPS_PORT) };
     for _ in 0..EGRESS_EVENT_TRANSITION_RETRIES {
         let current = store.get_agent_run(run_id).await?;
         if current.run.state != RunState::Running {
@@ -4405,19 +4394,19 @@ pub async fn record_egress_denial(
         let now = now_ms()?.max(current.run.updated_at_ms);
         let (next, step) = apply_run_transition(&current, &RunTransition::EgressDenied, now)?;
         match store
-            .write_agent_artifact_with_transition(
-                root,
+            .record_agent_egress_denial(
                 run_id,
                 current.run.revision,
                 next,
                 step,
-                EGRESS_DENIAL_ARTIFACT_KIND.to_owned(),
-                payload.clone(),
+                host.as_str().to_owned(),
+                port,
+                reason,
                 now,
             )
             .await
         {
-            Ok(_) => return Ok(()),
+            Ok(()) => return Ok(()),
             Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {}
             Err(error) => return Err(error),
         }
@@ -4461,7 +4450,7 @@ pub async fn validate_runner_output_with_limit(
     stream: &mut RunnerOutputStream,
     observe_cli_limits: bool,
     strict_cli_records: bool,
-    egress: Option<(Arc<SqlStore>, &Path)>,
+    egress: Option<Arc<SqlStore>>,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
     let mut bytes = Vec::new();
     let mut invalid = false;
@@ -4491,8 +4480,8 @@ pub async fn validate_runner_output_with_limit(
                 invalid = true
             }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { host, reason }) => {
-                if let Some((store, root)) = &egress {
-                    record_egress_denial(Arc::clone(store), root, run_id, &host, reason).await?;
+                if let Some(store) = &egress {
+                    record_egress_denial(Arc::clone(store), run_id, &host, reason).await?;
                 }
                 invalid = true;
             }

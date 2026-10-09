@@ -2110,7 +2110,7 @@ async fn microvm_settlement_waits_for_denial_output_ingestion() {
         .await
         .expect("held history");
     assert!(!detail.steps.is_empty());
-    assert!(!detail.artifacts.is_empty());
+    assert!(!detail.egress_denials.is_empty());
     assert_eq!(
         detail
             .steps
@@ -2119,15 +2119,8 @@ async fn microvm_settlement_waits_for_denial_output_ingestion() {
             .count(),
         1
     );
-    assert_eq!(
-        detail
-            .artifacts
-            .iter()
-            .filter(|artifact| artifact.kind
-                == workspace_runtime::agent_runs::EGRESS_DENIAL_ARTIFACT_KIND)
-            .count(),
-        1
-    );
+    assert_eq!(detail.egress_denials.len(), 1);
+    assert_eq!(detail.egress_denials[0].count, 1);
     gate.release.notify_one();
     let completed = wait_for_state(&services, running.run_id, RunState::Completed).await;
     assert_eq!(completed.state, RunState::Completed);

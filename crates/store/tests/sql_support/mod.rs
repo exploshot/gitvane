@@ -22,7 +22,7 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 102;
+pub const EMBEDDED_MIGRATION_COUNT: usize = 104;
 const CONTIGUOUS_MIGRATION_COUNT: usize = 89;
 const PROCESS_IDENTITY_MIGRATION_VERSION: &str = "00000000000091";
 const RETENTION_SWEEP_STATUS_MIGRATION_VERSION: &str = "00000000000092";
@@ -37,6 +37,8 @@ const PREVIEW_PROCESS_OWNERSHIP_MIGRATION_VERSION: &str = "00000000000100";
 const PREVIEW_STOP_REQUEST_MIGRATION_VERSION: &str = "00000000000101";
 const PREVIEW_GUEST_LIVENESS_MIGRATION_VERSION: &str = "00000000000102";
 const PREVIEW_ENDPOINT_MIGRATION_VERSION: &str = "00000000000103";
+const FLOWS_MIGRATION_VERSION: &str = "00000000000104";
+const FLOW_EXECUTIONS_MIGRATION_VERSION: &str = "00000000000105";
 
 pub fn expected_migration_versions() -> Vec<String> {
     let mut versions: Vec<String> =
@@ -54,6 +56,8 @@ pub fn expected_migration_versions() -> Vec<String> {
     versions.push(PREVIEW_STOP_REQUEST_MIGRATION_VERSION.to_owned());
     versions.push(PREVIEW_GUEST_LIVENESS_MIGRATION_VERSION.to_owned());
     versions.push(PREVIEW_ENDPOINT_MIGRATION_VERSION.to_owned());
+    versions.push(FLOWS_MIGRATION_VERSION.to_owned());
+    versions.push(FLOW_EXECUTIONS_MIGRATION_VERSION.to_owned());
     versions
 }
 pub const WORKTREE_ID_SEED: &str = "b2";

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use shared_errors::{
     AgentRunError, BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
-    PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
+    FlowRejection, PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
 const EXPECTED_CLASS_COUNT: usize = 9;
@@ -33,6 +33,28 @@ fn stale_preview_proposal_has_a_distinct_conflict_code() {
     let error = Error::PreviewProposalStale;
     assert_eq!(error.code(), "preview_proposal_stale");
     assert_eq!(error.class(), ErrorClass::Conflict);
+}
+
+#[test]
+fn flow_execution_failures_have_typed_codes_and_classes() {
+    let cases = [
+        (FlowRejection::Package, "flow_package", ErrorClass::InvalidInput),
+        (FlowRejection::ExecutionNotFound, "flow_execution_not_found", ErrorClass::NotFound),
+        (FlowRejection::Checkpoint, "flow_checkpoint", ErrorClass::Refused),
+        (FlowRejection::ExecutionChanged, "flow_execution_changed", ErrorClass::Conflict),
+        (
+            FlowRejection::ExecutionUnavailable,
+            "flow_execution_unavailable",
+            ErrorClass::Unavailable,
+        ),
+    ];
+    let flow_code_population = ERROR_CODES.iter().filter(|code| code.starts_with("flow_")).count();
+    assert!(flow_code_population >= cases.len());
+    for (reason, code, class) in cases {
+        let error = Error::Flow { reason };
+        assert_eq!(error.code(), code);
+        assert_eq!(error.class(), class);
+    }
 }
 
 #[test]

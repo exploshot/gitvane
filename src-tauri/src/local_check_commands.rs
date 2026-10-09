@@ -96,7 +96,7 @@ impl Drop for CancelOnDrop {
     }
 }
 
-fn local_check_backend<R: Runtime>(app: &AppHandle<R>) -> Option<BackendGuest> {
+pub(crate) fn local_check_backend<R: Runtime>(app: &AppHandle<R>) -> Option<BackendGuest> {
     let located = app
         .path()
         .resource_dir()

@@ -48,6 +48,8 @@ mod e2e_guard;
 mod file_inspection;
 #[path = "../file_open_reveal.rs"]
 mod file_open_reveal;
+#[path = "../flow.rs"]
+mod flow;
 #[path = "../git_editing.rs"]
 mod git_editing;
 #[path = "../graph.rs"]

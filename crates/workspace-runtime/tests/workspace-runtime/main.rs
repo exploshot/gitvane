@@ -36,6 +36,8 @@ mod credential_settlement;
 mod dependency_boundary;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
+#[path = "../flows.rs"]
+mod flows;
 #[path = "../graph_cache.rs"]
 mod graph_cache;
 #[path = "../common/guarded_mutation_execution.rs"]

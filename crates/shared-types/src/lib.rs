@@ -16,6 +16,7 @@ pub use conflict_agent::{
     ConflictAgentPath, ConflictAgentProposal, ConflictAgentStages,
 };
 pub mod agent_tooling;
+pub mod flow;
 pub mod guest_manifest;
 pub mod microvm;
 pub mod model_pool_history;

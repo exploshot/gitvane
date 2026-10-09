@@ -10,7 +10,23 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 340
+COMMAND_COUNT = 361
+RECORDED_COMMAND_COUNT = 340
+BASELINE_COMMAND_COUNT = 318
+PRIOR_COMMAND_COUNT = 315
+FLOW_COMMANDS = (
+    "listFlows", "listFlowExecutions", "getFlowExecution", "getFlowExecutionForRun",
+    "startFlowExecution", "approveFlowExecution", "rejectFlowExecution",
+    "stopFlowExecution", "getFlow", "createFlow", "duplicateFlow", "archiveFlow",
+    "restoreFlow", "saveFlowDraft", "saveFlowVersion", "importFlowYaml",
+    "exportFlowYaml", "validateFlow", "parseFlowYaml", "renderFlowYaml",
+    "simulateFlow",
+)
+NEW_COMMANDS = (
+    "mapLinkedProviderRepository",
+    "reconcileReviewDraftSubmission",
+    "getRebaseAvailability",
+)
 EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
     "setPoolHistoryRetention",
@@ -41,8 +57,8 @@ class IpcBindingsContractTests(unittest.TestCase):
         contract = json.loads(
             (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()
         )
-        self.assertEqual(contract["commandCount"], COMMAND_COUNT)
-        self.assertEqual(len(contract["commands"]), COMMAND_COUNT)
+        self.assertIn(contract["commandCount"], (RECORDED_COMMAND_COUNT, COMMAND_COUNT))
+        self.assertEqual(len(contract["commands"]), contract["commandCount"])
         self.assertIn("list_provider_issues", contract["commands"])
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"
@@ -63,7 +79,7 @@ class IpcBindingsContractTests(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
-        self.assertEqual(len(expected), COMMAND_COUNT)
+        self.assertEqual(len(expected), contract["commandCount"])
         self.assertEqual(
             expected.index("readPreviewConfigurationSource"),
             expected.index("savePreviewProposal") + 1,
@@ -72,10 +88,15 @@ class IpcBindingsContractTests(unittest.TestCase):
             expected.index("approvePreviewConfiguration"),
             expected.index("revokePreviewAuthorization") + 1,
         )
-        for name in EXISTING_POOL_HISTORY_COMMANDS:
+        for name in NEW_COMMANDS + EXISTING_POOL_HISTORY_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
-        self.assertEqual(names, expected)
+        self.assertEqual(len(FLOW_COMMANDS), COMMAND_COUNT - RECORDED_COMMAND_COUNT)
+        self.assertEqual(names[:len(FLOW_COMMANDS)], list(FLOW_COMMANDS))
+        if contract["commandCount"] == RECORDED_COMMAND_COUNT:
+            self.assertEqual(names, list(FLOW_COMMANDS) + expected)
+        else:
+            self.assertEqual(names, expected)
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

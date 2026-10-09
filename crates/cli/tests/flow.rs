@@ -1,0 +1,315 @@
+use clap::Parser;
+use gitvane_cli::Cli;
+use gitvane_cli::commands::{
+    Command,
+    flow::{FlowCommand, FlowRunCommand},
+};
+use shared_types::flow::{FlowExecutionState, FlowPackage};
+use std::process::Command as ProcessCommand;
+
+#[test]
+fn flow_subcommands_parse_without_a_repository() {
+    let cases: [&[&str]; 6] = [
+        &["gv", "flow", "list"],
+        &["gv", "flow", "show", "flow-example"],
+        &["gv", "flow", "validate", "flow.yaml"],
+        &["gv", "flow", "simulate", "flow-example"],
+        &["gv", "flow", "import", "flow.yaml"],
+        &["gv", "flow", "export", "flow-example"],
+    ];
+    let mut parsed = 0;
+    for case in cases {
+        let cli = Cli::try_parse_from(case.iter().copied()).expect("flow command");
+        assert!(matches!(cli.command, Command::Flow { .. }));
+        parsed += 1;
+    }
+    assert!(parsed > 0);
+    assert_eq!(parsed, cases.len());
+}
+
+#[test]
+fn flow_simulation_choices_and_version_parse() {
+    let simulation = Cli::try_parse_from([
+        "gv",
+        "flow",
+        "simulate",
+        "flow-example",
+        "--choice",
+        "worker=failed",
+    ])
+    .expect("simulate command");
+    assert!(matches!(simulation.command, Command::Flow {
+        command: FlowCommand::Simulate { choices, .. }
+    } if choices == ["worker=failed"]));
+    let export = Cli::try_parse_from(["gv", "flow", "export", "flow-example", "--version", "2"])
+        .expect("export command");
+    assert!(matches!(
+        export.command,
+        Command::Flow { command: FlowCommand::Export { version: Some(2), .. } }
+    ));
+}
+
+#[tokio::test]
+async fn flow_validation_runs_without_opening_a_repository() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = directory.path().join("flow.yaml");
+    let yaml =
+        workspace_runtime::flows::export_yaml(&workspace_runtime::flows::built_in_definition())
+            .expect("built-in YAML");
+    std::fs::write(&path, yaml).expect("write YAML");
+    let result = gitvane_cli::commands::flow::run(FlowCommand::Validate { path }).await;
+    assert!(result.is_ok());
+}
+
+#[test]
+fn flow_run_subcommands_parse_without_a_repository() {
+    let cases: [&[&str]; 6] = [
+        &["gv", "flow", "run", "start", "flow-example", "--version", "1", "--package", "{}"],
+        &["gv", "flow", "run", "status", "execution-1"],
+        &["gv", "flow", "run", "approve", "execution-1", "--revision", "2"],
+        &["gv", "flow", "run", "reject", "execution-1", "--revision", "2"],
+        &["gv", "flow", "run", "resume", "execution-1", "--revision", "2"],
+        &["gv", "flow", "run", "stop", "execution-1", "--revision", "2"],
+    ];
+    let mut parsed = 0;
+    for case in cases {
+        let cli = Cli::try_parse_from(case.iter().copied()).expect("flow run command");
+        assert!(matches!(cli.command, Command::Flow { command: FlowCommand::Run { .. } }));
+        parsed += 1;
+    }
+    assert!(parsed > 0);
+    assert_eq!(parsed, cases.len());
+    let cli = Cli::try_parse_from([
+        "gv",
+        "flow",
+        "run",
+        "stop",
+        "execution-1",
+        "--revision",
+        "2",
+        "--json",
+    ])
+    .expect("flow stop JSON command");
+    assert!(cli.global.json);
+    assert!(matches!(
+        cli.command,
+        Command::Flow {
+            command: FlowCommand::Run { command: FlowRunCommand::Stop { revision: 2, .. } }
+        }
+    ));
+}
+
+fn run_flow_json(directory: &std::path::Path, arguments: &[&str]) -> serde_json::Value {
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .args(arguments)
+        .arg("--json")
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory)
+        .output()
+        .expect("run gv flow JSON");
+    assert!(
+        output.status.success(),
+        "{}: {}",
+        arguments.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("flow JSON reply")
+}
+
+#[test]
+fn gv_flow_run_start_status_and_stop_preserve_unavailable_execution() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let package = FlowPackage {
+        repository_path: directory
+            .path()
+            .join("missing-repository")
+            .to_str()
+            .expect("repository path")
+            .to_owned(),
+        title: "CLI execution".to_owned(),
+        brief: "Implement the package".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: Some(vec!["Implement task".to_owned()]),
+    };
+    let package_json = serde_json::to_string(&package).expect("package JSON");
+    let started = run_flow_json(
+        directory.path(),
+        &[
+            "flow",
+            "run",
+            "start",
+            workspace_runtime::flows::BUILTIN_FLOW_ID,
+            "--version",
+            "1",
+            "--package",
+            &package_json,
+        ],
+    );
+    assert_eq!(started["command"], "flow.run.start");
+    assert_eq!(started["result"]["state"], "unavailable");
+    let id = started["result"]["id"].as_str().expect("execution id");
+    let revision = started["result"]["revision"].as_u64().expect("execution revision").to_string();
+    let status = run_flow_json(directory.path(), &["flow", "run", "status", id]);
+    assert_eq!(status["command"], "flow.run.status");
+    assert_eq!(status["result"]["id"], id);
+    assert_eq!(status["result"]["state"], "unavailable");
+    let stopped =
+        run_flow_json(directory.path(), &["flow", "run", "stop", id, "--revision", &revision]);
+    assert_eq!(stopped["command"], "flow.run.stop");
+    assert_eq!(stopped["result"]["state"], "stopped");
+}
+
+#[tokio::test]
+async fn gv_flow_run_approve_reject_and_resume_use_saved_revisions() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("open flow store");
+    workspace_runtime::flows::ensure_builtin(&sql).await.expect("built-in flow");
+    let package = FlowPackage {
+        repository_path: directory
+            .path()
+            .join("missing-repository")
+            .to_str()
+            .expect("repository path")
+            .to_owned(),
+        title: "CLI decision".to_owned(),
+        brief: "Review the package".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: Some(vec!["Implement task".to_owned()]),
+    };
+    let approve_id =
+        shared_types::agent_runtime::AgentRunId::generate().expect("approve id").to_hex();
+    let reject_id =
+        shared_types::agent_runtime::AgentRunId::generate().expect("reject id").to_hex();
+    let resume_id =
+        shared_types::agent_runtime::AgentRunId::generate().expect("resume id").to_hex();
+    let states = [
+        (approve_id.as_str(), FlowExecutionState::WaitingDelivery),
+        (reject_id.as_str(), FlowExecutionState::WaitingDelivery),
+        (resume_id.as_str(), FlowExecutionState::Running),
+    ];
+    for &(id, state) in &states {
+        let mut execution = workspace_runtime::flow_execution::start(
+            id.to_owned(),
+            1,
+            workspace_runtime::flows::built_in_definition(),
+            package.clone(),
+            1,
+        )
+        .expect("execution fixture");
+        execution.state = state;
+        sql.create_flow_execution(execution).await.expect("save execution");
+    }
+    let saved = sql
+        .list_flow_executions(workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned())
+        .await
+        .expect("saved executions");
+    assert!(saved.len() > 0);
+    assert_eq!(saved.len(), states.len());
+    drop(sql);
+    let approved = run_flow_json(
+        directory.path(),
+        &["flow", "run", "approve", &approve_id, "--revision", "0"],
+    );
+    assert_eq!(approved["command"], "flow.run.approve");
+    assert_eq!(approved["result"]["state"], "unavailable");
+    let rejected =
+        run_flow_json(directory.path(), &["flow", "run", "reject", &reject_id, "--revision", "0"]);
+    assert_eq!(rejected["command"], "flow.run.reject");
+    assert_eq!(rejected["result"]["state"], "rejected");
+    let stale = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["flow", "run", "reject", &reject_id, "--revision", "0", "--json"])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
+        .output()
+        .expect("run gv flow with stale revision");
+    assert!(!stale.status.success());
+    let stale: serde_json::Value =
+        serde_json::from_slice(&stale.stdout).expect("stale revision JSON");
+    assert_eq!(stale["code"], "flow_execution_changed");
+    let interrupted = run_flow_json(directory.path(), &["flow", "run", "status", &resume_id]);
+    assert_eq!(interrupted["result"]["state"], "interrupted");
+    let interrupted_revision =
+        interrupted["result"]["revision"].as_u64().expect("interrupted revision").to_string();
+    let resumed = run_flow_json(
+        directory.path(),
+        &["flow", "run", "resume", &resume_id, "--revision", &interrupted_revision],
+    );
+    assert_eq!(resumed["command"], "flow.run.resume");
+    assert_eq!(resumed["result"]["state"], "unavailable");
+}
+
+#[test]
+fn gv_flow_library_commands_work_without_a_repository() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let yaml_path = directory.path().join("import.yaml");
+    let yaml =
+        workspace_runtime::flows::export_yaml(&workspace_runtime::flows::built_in_definition())
+            .expect("built-in YAML")
+            .replace(workspace_runtime::flows::BUILTIN_FLOW_ID, "imported-flow");
+    std::fs::write(&yaml_path, yaml).expect("write import YAML");
+    let yaml_path = yaml_path.to_str().expect("YAML path");
+
+    for arguments in [
+        vec!["flow", "validate", yaml_path],
+        vec!["flow", "import", yaml_path],
+        vec!["flow", "list"],
+        vec!["flow", "show", "imported-flow"],
+        vec!["flow", "simulate", "imported-flow"],
+        vec!["flow", "export", "imported-flow"],
+    ] {
+        let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+            .args(&arguments)
+            .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
+            .output()
+            .expect("run gv flow");
+        assert!(
+            output.status.success(),
+            "{}: {}",
+            arguments.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!output.stdout.is_empty(), "{}", arguments.join(" "));
+    }
+
+    let duplicate_choice = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "flow",
+            "simulate",
+            "imported-flow",
+            "--choice",
+            "implement=failed",
+            "--choice",
+            "implement=completed",
+            "--json",
+        ])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
+        .output()
+        .expect("run gv flow with duplicate choice");
+    assert!(!duplicate_choice.status.success());
+    let response: serde_json::Value =
+        serde_json::from_slice(&duplicate_choice.stdout).expect("flow failure JSON");
+    assert_eq!(response["code"], "flow_simulation_choice");
+}
+
+#[tokio::test]
+async fn flow_show_renders_a_saved_unwired_gui_draft() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("open flow store");
+    workspace_runtime::flows::ensure_builtin(&sql).await.expect("built-in flow");
+    let mut draft = workspace_runtime::flows::built_in_definition();
+    let edge_count = draft.edges.len();
+    assert!(edge_count > 0);
+    let expected_edges = edge_count - 1;
+    draft.edges.pop().expect("built-in connection");
+    assert!(workspace_runtime::flows::validate(&draft).is_err());
+    sql.save_flow_draft(draft.clone()).await.expect("save GUI draft");
+    drop(sql);
+
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["flow", "show", &draft.id])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
+        .output()
+        .expect("show saved draft");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let yaml = String::from_utf8(output.stdout).expect("flow YAML");
+    assert!(yaml.contains(&draft.id));
+    assert_eq!(yaml.matches("outcome:").count(), expected_edges);
+}

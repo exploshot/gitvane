@@ -17,6 +17,7 @@ assert SPEC.loader is not None
 module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 MIN_WORKSPACE_RUNTIME_TESTS = 500
+EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
 
 
 def additional_count(package, target):
@@ -538,3 +539,43 @@ pub(crate) fn conditional() {}
         writer = source.split('pub async fn write_agent_artifact(', 1)[1].split(
             'pub async fn read_agent_artifact_chunk(', 1)[0]
         self.assertIn('format!("{id}{STAGING_SUFFIX}")', writer)
+
+    def test_live_flow_outcomes_use_execution_constants(self):
+        repin_path = MODULE_PATH.with_name('repin.py')
+        spec = importlib.util.spec_from_file_location('repin_for_flow_outcomes', repin_path)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        repin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(repin)
+        root = Path(__file__).resolve().parents[3]
+        execution = repin.tokens((root / 'crates/workspace-runtime/src/flow_execution.rs').read_text())
+        live = repin.tokens((root / 'crates/workspace-runtime/src/flow_live.rs').read_text())
+        graph = repin.tokens((root / 'crates/workspace-runtime/src/flows.rs').read_text())
+        names = {
+            'OUTCOME_COMPLETED', 'OUTCOME_ACCEPTED', 'OUTCOME_CHANGES_NEEDED',
+            'OUTCOME_PASSED', 'OUTCOME_FAILED',
+        }
+        definitions = {
+            execution[index + 1]: execution[index + 6]
+            for index in range(len(execution) - 6)
+            if execution[index] == 'const' and execution[index + 1] in names
+            and execution[index + 2:index + 6] == [':', '&', 'str', '=']
+        }
+        producers = [
+            index for index in range(len(live) - 5)
+            if live[index:index + 5] == ['FlowNodeResult', ':', ':', 'new', '(']
+        ]
+        producers += [
+            index for index in range(len(live) - 4)
+            if live[index:index + 4] == ['result', '.', 'outcome', '=']
+        ]
+        self.assertGreater(len(definitions), 0)
+        self.assertEqual(set(definitions), names)
+        self.assertGreater(len(graph), 0)
+        self.assertGreater(len(producers), 0)
+        self.assertEqual(len(producers), EXPECTED_LIVE_OUTCOME_PRODUCERS)
+        for name, literal in definitions.items():
+            self.assertIn(name, live)
+            self.assertNotIn(literal, live)
+            self.assertIn(name, graph)
+            self.assertNotIn(literal, graph)

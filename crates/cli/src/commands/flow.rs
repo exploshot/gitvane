@@ -1,0 +1,337 @@
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use clap::Subcommand;
+use shared_errors::{Error, ErrorClass, FlowRejection};
+use shared_types::agent_runtime::validate_agent_run_repository_path;
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowNode, FlowPackage};
+use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
+use workspace_runtime::flow_live::LiveFlowRunner;
+use workspace_runtime::flow_service::FlowService;
+use workspace_runtime::flows;
+use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
+
+use crate::GlobalArgs;
+use crate::commands::review_local;
+use crate::reply::{Failure, Output};
+use crate::target::Target;
+
+const FLOW_LIST: &str = "flow.list";
+const FLOW_SHOW: &str = "flow.show";
+const FLOW_VALIDATE: &str = "flow.validate";
+const FLOW_SIMULATE: &str = "flow.simulate";
+const FLOW_IMPORT: &str = "flow.import";
+const FLOW_EXPORT: &str = "flow.export";
+const FLOW_RUN_START: &str = "flow.run.start";
+const FLOW_RUN_STATUS: &str = "flow.run.status";
+const FLOW_RUN_APPROVE: &str = "flow.run.approve";
+const FLOW_RUN_REJECT: &str = "flow.run.reject";
+const FLOW_RUN_RESUME: &str = "flow.run.resume";
+const FLOW_RUN_STOP: &str = "flow.run.stop";
+const PACKAGE_INVALID: &str = "flow execution package is invalid";
+const PACKAGE_TOO_LARGE: &str = "flow execution package exceeds the size limit";
+const MAX_PACKAGE_JSON_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum FlowCommand {
+    List,
+    Show {
+        id: String,
+    },
+    Validate {
+        path: PathBuf,
+    },
+    Simulate {
+        id: String,
+        #[arg(long = "choice")]
+        choices: Vec<String>,
+    },
+    Import {
+        path: PathBuf,
+    },
+    Export {
+        id: String,
+        #[arg(long)]
+        version: Option<u32>,
+    },
+    Run {
+        #[command(subcommand)]
+        command: FlowRunCommand,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum FlowRunCommand {
+    Start {
+        id: String,
+        #[arg(long)]
+        version: u32,
+        #[arg(long, value_name = "JSON", value_parser = crate::parse_text)]
+        package: String,
+    },
+    Status {
+        id: String,
+    },
+    Approve {
+        id: String,
+        #[arg(long)]
+        revision: u64,
+    },
+    Reject {
+        id: String,
+        #[arg(long)]
+        revision: u64,
+    },
+    Resume {
+        id: String,
+        #[arg(long)]
+        revision: u64,
+    },
+    Stop {
+        id: String,
+        #[arg(long)]
+        revision: u64,
+    },
+}
+
+fn flow_error(reason: FlowRejection) -> Error {
+    Error::Flow { reason }
+}
+
+fn read_yaml(path: &PathBuf) -> Result<String, Error> {
+    let bytes = std::fs::read(path).map_err(|error| Error::Ipc { detail: error.to_string() })?;
+    if bytes.len() > flows::MAX_FLOW_YAML_BYTES {
+        return Err(flow_error(FlowRejection::Yaml));
+    }
+    String::from_utf8(bytes).map_err(|_| flow_error(FlowRejection::Yaml))
+}
+
+fn parse_choices(values: &[String]) -> Result<BTreeMap<String, String>, Error> {
+    let mut choices = BTreeMap::new();
+    for value in values {
+        let (node, outcome) =
+            value.split_once('=').ok_or_else(|| flow_error(FlowRejection::SimulationChoice))?;
+        if node.is_empty()
+            || outcome.is_empty()
+            || choices.insert(node.to_owned(), outcome.to_owned()).is_some()
+        {
+            return Err(flow_error(FlowRejection::SimulationChoice));
+        }
+    }
+    Ok(choices)
+}
+
+fn connection() -> Result<store::SqlStore, Error> {
+    let directory = crate::data_dir::app_data_dir()?;
+    store::open_peer_sql_store(&directory)
+}
+
+struct UnavailableRunner;
+
+impl FlowNodeRunner for UnavailableRunner {
+    fn execute<'a>(
+        &'a self,
+        _node: &'a FlowNode,
+        _execution: &'a mut FlowExecution,
+        _progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
+        Box::pin(async { Err(flow_error(FlowRejection::ExecutionUnavailable)) })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+        _progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async { Err(flow_error(FlowRejection::ExecutionUnavailable)) })
+    }
+}
+
+fn parse_package(value: &str) -> Result<FlowPackage, Error> {
+    if value.len() > MAX_PACKAGE_JSON_BYTES {
+        return Err(Error::Validation { reason: PACKAGE_TOO_LARGE.to_owned() });
+    }
+    serde_json::from_str(value)
+        .map_err(|error| Error::Validation { reason: format!("{PACKAGE_INVALID}: {error}") })
+}
+
+fn execution_output(command: &'static str, execution: &FlowExecution) -> Result<Output, Failure> {
+    Output::new(
+        command,
+        execution,
+        format!("{}\t{:?}\tr{}\n", execution.id, execution.state, execution.revision),
+    )
+}
+
+async fn live_runner(
+    store: Arc<store::SqlStore>,
+    repository_path: &str,
+) -> Result<Arc<dyn FlowNodeRunner>, Failure> {
+    let global = GlobalArgs { repo: Some(PathBuf::from(repository_path)), ..GlobalArgs::default() };
+    let target =
+        Target::open(&global).await.map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
+    let result = async {
+        let local = target.local()?;
+        let runs = review_local::services(local, Arc::clone(&store), None)
+            .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
+        let root = crate::data_dir::app_data_dir()?;
+        let resource_dir =
+            gitvane_core::agent_run_setup::discover_packaged_resource_directory(None)
+                .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
+        let backend = resource_dir
+            .map(|directory| {
+                gitvane_core::agent_run_setup::locate_installed_worker_backend(&directory, &root)
+            })
+            .transpose()
+            .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?
+            .flatten();
+        let guest =
+            backend.map(|backend| Arc::new(BackendGuest::new(backend)) as Arc<dyn LocalCheckGuest>);
+        Ok(Arc::new(LiveFlowRunner::new(runs, store, guest)) as Arc<dyn FlowNodeRunner>)
+    }
+    .await;
+    Failure::settle(result, target.close().await)
+}
+
+async fn runner_for_repository(
+    store: Arc<store::SqlStore>,
+    repository_path: &str,
+) -> Result<Arc<dyn FlowNodeRunner>, Failure> {
+    match live_runner(store, repository_path).await {
+        Ok(runner) => Ok(runner),
+        Err(failure)
+            if matches!(failure.class(), ErrorClass::Unavailable | ErrorClass::NotFound) =>
+        {
+            Ok(Arc::new(UnavailableRunner))
+        }
+        Err(failure) => Err(failure),
+    }
+}
+
+async fn run_execution(
+    command: FlowRunCommand,
+    store: Arc<store::SqlStore>,
+) -> Result<Output, Failure> {
+    match command {
+        FlowRunCommand::Start { id, version, package } => {
+            let package = parse_package(&package)?;
+            validate_agent_run_repository_path(&package.repository_path)?;
+            let runner =
+                runner_for_repository(Arc::clone(&store), &package.repository_path).await?;
+            let execution = FlowService::new(store, runner).start(id, version, package).await?;
+            execution_output(FLOW_RUN_START, &execution)
+        }
+        FlowRunCommand::Status { id } => {
+            let service = FlowService::new(store, Arc::new(UnavailableRunner));
+            let execution = service.get(id).await?;
+            execution_output(FLOW_RUN_STATUS, &execution)
+        }
+        FlowRunCommand::Approve { id, revision } => {
+            let execution = store.get_flow_execution(id.clone()).await?;
+            let runner =
+                runner_for_repository(Arc::clone(&store), &execution.package.repository_path)
+                    .await?;
+            let service = FlowService::new(store, runner);
+            let execution = service.approve(id, revision).await?;
+            execution_output(FLOW_RUN_APPROVE, &execution)
+        }
+        FlowRunCommand::Reject { id, revision } => {
+            let execution = store.get_flow_execution(id.clone()).await?;
+            let runner =
+                runner_for_repository(Arc::clone(&store), &execution.package.repository_path)
+                    .await?;
+            let service = FlowService::new(store, runner);
+            let execution = service.reject(id, revision).await?;
+            execution_output(FLOW_RUN_REJECT, &execution)
+        }
+        FlowRunCommand::Resume { id, revision } => {
+            let execution = store.get_flow_execution(id.clone()).await?;
+            let runner =
+                runner_for_repository(Arc::clone(&store), &execution.package.repository_path)
+                    .await?;
+            let service = FlowService::new(store, runner);
+            let execution = service.resume(id, revision).await?;
+            execution_output(FLOW_RUN_RESUME, &execution)
+        }
+        FlowRunCommand::Stop { id, revision } => {
+            let service = FlowService::new(store, Arc::new(UnavailableRunner));
+            let execution = service.stop(id, revision).await?;
+            execution_output(FLOW_RUN_STOP, &execution)
+        }
+    }
+}
+
+pub async fn run(command: FlowCommand) -> Result<Output, Failure> {
+    let command = match command {
+        FlowCommand::Validate { path } => {
+            let yaml = read_yaml(&path)?;
+            let definition = flows::import_yaml(&yaml)?;
+            return Output::new(
+                FLOW_VALIDATE,
+                &definition,
+                format!("Valid flow: {}\n", definition.name),
+            );
+        }
+        other => other,
+    };
+    let sql = Arc::new(connection()?);
+    flows::ensure_builtin(&sql).await?;
+    match command {
+        FlowCommand::List => {
+            let rows = sql.list_flows().await?;
+            let text = rows
+                .iter()
+                .map(|row| format!("{}\t{}\tv{}\n", row.id, row.name, row.latest_version))
+                .collect::<String>();
+            Output::new(FLOW_LIST, &rows, text)
+        }
+        FlowCommand::Show { id } => {
+            let record = sql.get_flow(id).await?;
+            let text = flows::render_draft_yaml(&record.draft)?;
+            Output::new(FLOW_SHOW, &record, text)
+        }
+        FlowCommand::Validate { .. } => Err(flow_error(FlowRejection::Yaml).into()),
+        FlowCommand::Simulate { id, choices } => {
+            let record = sql.get_flow(id.clone()).await?;
+            let simulation = flows::simulate(&record.draft, parse_choices(&choices)?)?;
+            sql.record_flow_simulation(id, simulation.clone()).await?;
+            let text = simulation
+                .events
+                .iter()
+                .map(|event| {
+                    let outcome = match event.outcome.as_deref() {
+                        Some(outcome) => outcome,
+                        None => "",
+                    };
+                    format!("{}\t{}\n", event.node_id, outcome)
+                })
+                .collect::<String>();
+            Output::new(FLOW_SIMULATE, &simulation, text)
+        }
+        FlowCommand::Import { path } => {
+            let definition: FlowDefinition = flows::import_yaml(&read_yaml(&path)?)?;
+            let record = sql.create_flow(definition).await?;
+            Output::new(FLOW_IMPORT, &record, format!("Imported {}\n", record.summary.id))
+        }
+        FlowCommand::Export { id, version } => {
+            let record = sql.get_flow(id).await?;
+            let definition = match version {
+                Some(number) => {
+                    &record
+                        .versions
+                        .iter()
+                        .find(|entry| entry.number == number)
+                        .ok_or_else(|| flow_error(FlowRejection::VersionNotFound))?
+                        .definition
+                }
+                None => &record.draft,
+            };
+            let yaml = flows::export_yaml(definition)?;
+            Output::new(FLOW_EXPORT, &yaml, yaml.clone())
+        }
+        FlowCommand::Run { command } => run_execution(command, sql).await,
+    }
+}

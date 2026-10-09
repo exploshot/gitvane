@@ -42,6 +42,7 @@ export const AGENT_MAP_LAYOUT = {
   rootX: 48, rootY: 64, flowX: 292, runX: 292, groupedRunX: 536,
   rowGap: 116, shortId: 8, runningOrder: 0, reviewOrder: 1, queuedOrder: 2,
 } as const
+export const AGENT_MAP_LINK_LIMIT = 100
 export const AGENT_MAP_COPY = {
   orchestrator: 'Internal orchestrator',
   orchestratorSubtitle: 'orchestrator · repository',
@@ -56,6 +57,7 @@ export const AGENT_MAP_COPY = {
   latestEvent: 'Latest event',
   latestLoadedEvent: 'Latest loaded event',
   worktree: 'Worktree',
+  target: 'Target',
   unavailableWorktree: 'Worktree unavailable',
   running: 'Running',
   awaitingReview: 'Awaiting review',
@@ -118,15 +120,12 @@ export const AGENT_WORKBENCH_COPY = {
   runsStartedPerDay: 'Runs started per day',
   runLedger: 'Run ledger',
   noRuns: 'No runs reported for this repository.',
-  flowExecutions: 'Flow executions',
-  designer: 'Designer',
-  execution: 'Execution',
-  definitionsUnavailable: 'Flow definitions are not available yet. Use the Execution tab to review recorded runs.',
-  recordedPath: 'Recorded execution path',
   ticketUnavailable: 'Ticket unavailable',
 } as const
 
 export const AGENT_WORKSPACE_COPY = {
+  flowExecution: 'Flow execution',
+  target: 'Target',
   title: 'Agent workspace',
   returnToRepository: 'Return to repository',
   returnToHome: 'Return to home',
@@ -149,12 +148,6 @@ export const AGENT_WORKSPACE_COPY = {
   completedSteps: 'Completed steps loaded',
   failedSteps: 'Failed steps loaded',
   moreRecords: 'More history is available.',
-  noFlow: 'No recorded steps for this run.',
-  workspaceReceipts: 'Workspace message receipts',
-  workspaceReceiptsScope: 'GUI mailbox receipts are shown separately because messages do not identify a run.',
-  noReceipts: 'No workspace receipts loaded.',
-  receiptsUnavailable: 'Workspace receipts unavailable',
-  receiptsLoading: 'Loading workspace receipts…',
   selectedRunUnavailable: 'Selected run unavailable for this repository.',
   unavailable: 'Run history unavailable',
   failed: 'Run history could not be loaded.',

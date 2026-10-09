@@ -58,6 +58,8 @@ mod diff_context;
 mod diff_lazy_files;
 #[path = "../enum_field_bindings.rs"]
 mod enum_field_bindings;
+#[path = "../flow_commands.rs"]
+mod flow_commands;
 #[path = "../graph_cache.rs"]
 mod graph_cache;
 #[path = "../ipc_command_signatures.rs"]

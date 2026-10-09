@@ -16,10 +16,11 @@ use shared_types::{
     ResolveLocalReviewThreadRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
 };
 
+use crate::flow_execution::FlowProgress;
 use crate::local_checks::{
     LocalCheckGuest, LocalCheckMutationGate, resolve_local_check_programs,
-    run_local_check_suite_contained, run_review_check_suite_contained_with_checkpoint,
-    run_review_check_suite_contained_with_gate,
+    run_flow_check_suite_contained, run_local_check_suite_contained,
+    run_review_check_suite_contained_with_checkpoint, run_review_check_suite_contained_with_gate,
 };
 
 const INVALID_PATH: &str = "local review repository path is not UTF-8";
@@ -324,6 +325,28 @@ pub async fn run_checks(
     request: RunLocalChecksRequest,
     guest: Option<&dyn LocalCheckGuest>,
 ) -> Result<RunLocalChecksOutcome> {
+    run_checks_inner(path, common, store, request, guest, None).await
+}
+
+pub async fn run_flow_checks(
+    path: &Path,
+    common: &Path,
+    store: &store::SqlStore,
+    request: RunLocalChecksRequest,
+    guest: Option<&dyn LocalCheckGuest>,
+    progress: &dyn FlowProgress,
+) -> Result<RunLocalChecksOutcome> {
+    run_checks_inner(path, common, store, request, guest, Some(progress)).await
+}
+
+async fn run_checks_inner(
+    path: &Path,
+    common: &Path,
+    store: &store::SqlStore,
+    request: RunLocalChecksRequest,
+    guest: Option<&dyn LocalCheckGuest>,
+    progress: Option<&dyn FlowProgress>,
+) -> Result<RunLocalChecksOutcome> {
     let repository_identity = identity(common)?;
     let repo_path = path_str(path)?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
@@ -346,17 +369,35 @@ pub async fn run_checks(
     }
     let definitions = store.list_local_check_definitions(repository_identity.clone()).await?;
     let checks = resolve_local_check_programs(definitions, guest);
-    let outcome = run_local_check_suite_contained(
-        repo_path,
-        request.id.as_str(),
-        request.expected_head_oid.as_str(),
-        checks,
-        guest,
-    )
-    .await?;
+    let outcome = match progress {
+        Some(progress) => {
+            run_flow_check_suite_contained(
+                repo_path,
+                request.id.as_str(),
+                request.expected_head_oid.as_str(),
+                checks,
+                guest,
+                progress,
+            )
+            .await?
+        }
+        None => {
+            run_local_check_suite_contained(
+                repo_path,
+                request.id.as_str(),
+                request.expected_head_oid.as_str(),
+                checks,
+                guest,
+            )
+            .await?
+        }
+    };
     if let RunLocalChecksOutcome::Started { run } = &outcome
         && recordable_local_check_run(run)
     {
+        if let Some(progress) = progress {
+            progress.ensure_active()?;
+        }
         store.record_local_check_run(repository_identity, request.id, run.clone()).await?;
     }
     Ok(outcome)
@@ -459,6 +500,59 @@ pub async fn merge(
     request: MergeLocalPullRequestRequest,
     environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<MergeLocalPullRequestOutcome> {
+    merge_with_target(path, common, store, request, None, environment, || Ok(())).await
+}
+
+pub async fn merge_on_target(
+    path: &Path,
+    common: &Path,
+    store: &store::SqlStore,
+    request: MergeLocalPullRequestRequest,
+    expected_target_oid: &str,
+    environment: git_engine::GitEnvironmentPolicy,
+) -> Result<MergeLocalPullRequestOutcome> {
+    merge_on_target_with_checkpoint(
+        path,
+        common,
+        store,
+        request,
+        expected_target_oid,
+        environment,
+        || Ok(()),
+    )
+    .await
+}
+
+pub async fn merge_on_target_with_checkpoint(
+    path: &Path,
+    common: &Path,
+    store: &store::SqlStore,
+    request: MergeLocalPullRequestRequest,
+    expected_target_oid: &str,
+    environment: git_engine::GitEnvironmentPolicy,
+    checkpoint: impl Fn() -> Result<()>,
+) -> Result<MergeLocalPullRequestOutcome> {
+    merge_with_target(
+        path,
+        common,
+        store,
+        request,
+        Some(expected_target_oid),
+        environment,
+        checkpoint,
+    )
+    .await
+}
+
+async fn merge_with_target(
+    path: &Path,
+    common: &Path,
+    store: &store::SqlStore,
+    request: MergeLocalPullRequestRequest,
+    expected_target_oid: Option<&str>,
+    environment: git_engine::GitEnvironmentPolicy,
+    checkpoint: impl Fn() -> Result<()>,
+) -> Result<MergeLocalPullRequestOutcome> {
     let worktree = path_str(path)?;
     let common = path_str(common)?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
@@ -486,12 +580,15 @@ pub async fn merge(
             });
         }
     };
-    let outcome = crate::mutations::merge_local_pull_request_mutation(
+    checkpoint()?;
+    let outcome = crate::mutations::merge_local_pull_request_mutation_on_target_with_checkpoint(
         worktree,
         request,
+        expected_target_oid,
         checks,
         unresolved,
         environment,
+        checkpoint,
     )?;
     if matches!(&outcome, MergeLocalPullRequestOutcome::Merged { .. }) {
         let projection_result = match git_engine::open_local_pull_request(worktree, &id) {

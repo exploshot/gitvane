@@ -8,12 +8,15 @@ import GcAgentWorkerConsole from '@/components/organisms/GcAgentWorkerConsole.vu
 import { deriveAgentMap } from '@/composables/useAgentMap'
 import type { AgentMapFlowExecution } from '@/composables/useAgentMap'
 import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT, AGENT_RUN_COPY, AGENT_WORKBENCH_COPY } from '@/constants/agentRuns'
+import { FLOW_COPY } from '@/constants/flows'
+import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import type { AgentRunsPhase } from '@/stores/agentRuns'
 import type { AgentRun, AgentRunDetail, AgentRunId, AgentWorktreeOwnership } from '@/types/generated/bindings'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
 
 const props = defineProps<{
   phase: AgentRunsPhase
+  flowUnavailable?: boolean
   runs: readonly AgentRun[]
   owners: readonly AgentWorktreeOwnership[]
   flows: readonly AgentMapFlowExecution[]
@@ -31,6 +34,7 @@ const emit = defineEmits<{
   openWorkbench: []
   newTask: []
   startFlow: []
+  openFlowExecution: [id: string]
   loadMore: []
 }>()
 defineSlots<{
@@ -49,10 +53,16 @@ const groupedNodes = computed(() => {
       nodes: runs.filter(node => node.state === 'queued' || node.state === 'idle') },
   ]
 })
+const flowNodes = computed(() => graph.value.nodes.filter(node => node.id.startsWith(AGENT_MAP_LAYOUT.flowPrefix)))
 
 function selectNode(id: string): void {
   if (id === AGENT_MAP_LAYOUT.rootId) {
     emit('selectRun', null)
+    return
+  }
+  const flow = props.flows.find(entry => id === `${AGENT_MAP_LAYOUT.flowPrefix}${entry.id}`)
+  if (flow !== undefined) {
+    emit('openFlowExecution', flow.id)
     return
   }
   const run = props.runs.find(entry => id === `${AGENT_MAP_LAYOUT.runPrefix}${entry.runId}`)
@@ -67,7 +77,8 @@ function selectNode(id: string): void {
         <h3>{{ AGENT_WORKBENCH_COPY.mapTitle }}</h3>
       </div>
     </div>
-    <GcEmptyState v-if="phase === 'repositoryUnavailable' || phase === 'error'" icon="warning" :line="AGENT_RUN_COPY.unavailable" />
+    <GcEmptyState v-if="phase === 'repositoryUnavailable' || phase === 'error' || flowUnavailable" icon="warning"
+      :line="flowUnavailable ? FLOW_COPY.executionUnavailable : AGENT_RUN_COPY.unavailable" />
     <div v-else-if="phase === 'ready'" class="agents-map-main">
       <div class="agents-map-surface" data-ui="agent-workspace.map.nodes">
         <slot name="canvas" :graph="graph" :selected-id="selectedId" :select="selectNode">
@@ -80,6 +91,19 @@ function selectNode(id: string): void {
                   <span>{{ graph.nodes[0]?.subtitle }}</span>
                 </button>
               </li>
+              <li v-if="flowNodes.length > 0">
+                <h4>{{ AGENT_MAP_COPY.flowExecution }}</h4>
+                <ul>
+                  <li v-for="node in flowNodes" :key="node.id">
+                    <button type="button" class="agents-map-node flow" :data-node-id="node.id"
+                      :data-flow-execution="node.id.slice(AGENT_MAP_LAYOUT.flowPrefix.length)"
+                      :data-state="node.state" @click="selectNode(node.id)">
+                      <strong>{{ node.label }}</strong>
+                      <span>{{ node.subtitle }}</span>
+                    </button>
+                  </li>
+                </ul>
+              </li>
               <li v-for="group in groupedNodes" :key="group.id">
                 <h4>{{ group.label }}</h4>
                 <ul>
@@ -89,6 +113,27 @@ function selectNode(id: string): void {
                       <strong>{{ node.label }}</strong>
                       <span>{{ node.subtitle }}</span>
                     </button>
+                  </li>
+                </ul>
+              </li>
+              <li v-if="owners.length > 0">
+                <h4>{{ AGENT_MAP_COPY.worktree }}</h4>
+                <ul>
+                  <li v-for="owner in owners" :key="owner.worktree.path">
+                    <div class="agents-map-node worktree">
+                      <strong>{{ owner.worktree.branchName === null ? AGENT_MAP_COPY.unavailableWorktree : visibleRepositoryText(owner.worktree.branchName) }}</strong>
+                      <span>{{ owner.owner?.runId.slice(0, AGENT_MAP_LAYOUT.shortId) ?? AGENT_MAP_COPY.unavailableWorktree }}</span>
+                    </div>
+                  </li>
+                </ul>
+              </li>
+              <li v-if="flows.some(flow => flow.targetBranch !== undefined)">
+                <h4>{{ AGENT_MAP_COPY.target }}</h4>
+                <ul>
+                  <li v-for="flow in flows.filter(entry => entry.targetBranch !== undefined)" :key="flow.id">
+                    <div class="agents-map-node target">
+                      <strong>{{ flow.targetBranch }}</strong>
+                    </div>
                   </li>
                 </ul>
               </li>
@@ -130,6 +175,7 @@ function selectNode(id: string): void {
 .agents-map-node span { color: var(--gc-tx3); }
 .agents-map-node[aria-pressed="true"] { border-color: var(--gc-ac); box-shadow: 0 0 0 var(--gc-size-2) var(--gc-ac); }
 .agents-map-node[data-state="running"], .agents-map-node[data-state="waiting"] { border-left: var(--gc-size-4) solid var(--gc-amber); }
+.agents-map-node.flow { border-color: var(--gc-ac); }
 .agents-map-node[data-state="done"] { border-left: var(--gc-size-4) solid var(--gc-green); }
 .agents-map-node[data-state="failed"], .agents-map-node[data-state="attention"] { border-left: var(--gc-size-4) solid var(--gc-red); }
 .agents-map-empty { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }

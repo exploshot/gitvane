@@ -2688,6 +2688,37 @@ impl RunServices {
         Ok(record.run)
     }
 
+    pub async fn remove_completed_author_worktree(&self, run_id: AgentRunId) -> Result<AgentRun> {
+        let record = self.store.get_agent_run(run_id).await?;
+        self.admit_record(&record)?;
+        if record.run.kind != RunKind::Author
+            || record.run.state != RunState::Completed
+            || record.run.disposition != WorktreeDisposition::CleanRemovable
+        {
+            return Err(run_error(AgentRunError::InvalidRequest));
+        }
+        let admission = self.admit_source(&record)?;
+        let identity = AgentWorktreeIdentity {
+            repository_id: record.run.repository_id.clone(),
+            worktree_id: record.run.worktree_id.ok_or_else(persistence)?,
+            canonical_path: PathBuf::from(
+                record.run.worktree_path.as_deref().ok_or_else(persistence)?,
+            ),
+            admin_identity: record.worktree_admin_identity.clone().ok_or_else(persistence)?,
+        };
+        let source = admission
+            .canonical()
+            .to_str()
+            .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
+        git_engine::remove_clean_agent_worktree(source, &identity)?;
+        let (next, step) = apply_run_transition(
+            &record,
+            &RunTransition::Cleanup(WorktreeDisposition::Removed),
+            now_ms()?.max(record.run.updated_at_ms),
+        )?;
+        self.store.transition_agent_run(run_id, record.run.revision, next, step).await
+    }
+
     pub async fn verify_fence(&self, run_id: AgentRunId, expected_fence: u64) -> Result<()> {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;

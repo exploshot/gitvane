@@ -92,6 +92,7 @@ describe('GcDiffViewer', () => {
     const big = { ...diffFile, hunks: [{ ...firstHunk, lines: Array.from({ length: 20_000 }, () => firstHunk.lines[0]!) }] }
     const files = Array.from({ length: 50 }, (_, index) => ({ ...big, oldPath: `file-${index}.ts`, newPath: `file-${index}.ts` }))
     const { store, wrapper } = mountViewer()
+    store.repoPath = '/repo'
     store.diffFiles = [files[0]!]
     store.diffFileSummaries = summaries(files)
     store.workingDiffPath = files[0]!.newPath

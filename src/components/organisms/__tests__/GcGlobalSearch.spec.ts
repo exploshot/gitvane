@@ -290,9 +290,9 @@ describe('GcGlobalSearch', () => {
 
     stash.repoState('/repo').savePending = false
     await flushPromises()
-    expect(result.attributes('aria-disabled')).toBeUndefined()
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBeUndefined()
     expect(stashRequests).toBe(0)
-    await result.trigger('click')
+    await wrapper.get('[data-ui="global-search.result"]').trigger('click')
     await flushPromises()
     expect(stashRequests).toBe(1)
     expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)

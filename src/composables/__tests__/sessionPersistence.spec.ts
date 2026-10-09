@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick, type EffectScope } from 'vue'
 
 import {
   persistSession,
@@ -35,6 +35,17 @@ const session = {
   ],
   activeTabId: 'tab-2',
 }
+let persistenceScope: EffectScope | null = null
+
+function watchSession(): void {
+  persistenceScope = effectScope()
+  persistenceScope.run(useSessionPersistence)
+}
+
+afterEach(() => {
+  persistenceScope?.stop()
+  persistenceScope = null
+})
 
 function stubLoadRepository(failingPath: string | null): void {
   const repository = useRepositoryStore()
@@ -68,7 +79,7 @@ beforeEach(() => {
 describe('session restore', () => {
   it('keeps persistence disarmed when settings could not be read', async () => {
     useSettingsStore().loaded = false
-    useSessionPersistence()
+    watchSession()
     expect(await restoreSession()).toBe(false)
     useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
     await nextTick()
@@ -80,7 +91,7 @@ describe('session restore', () => {
     enableRestore()
     stubLoadRepository(null)
     commands.getWorkspaceSession.mockRejectedValue(new Error('corrupt record'))
-    useSessionPersistence()
+    watchSession()
     expect(await restoreSession()).toBe(false)
     expect(commands.getWorkspaceSession).toHaveBeenCalledTimes(SESSION_READ_MAX_ATTEMPTS)
     useWorkspaceStore().openRepositoryTab('/Volumes/repos/new-work')
@@ -309,7 +320,7 @@ describe('session persistence', () => {
   it('does not write a partial session before restoration has settled', async () => {
     enableRestore()
     stubLoadRepository(null)
-    useSessionPersistence()
+    watchSession()
 
     useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
     await nextTick()

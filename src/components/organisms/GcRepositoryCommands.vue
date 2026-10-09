@@ -131,7 +131,7 @@ async function openBranchSection(section: 'create' | 'delete'): Promise<void> {
   if (section === 'delete' && active.value === 'branch') panel.value?.querySelector<HTMLElement>('.delete-branch select:not(:disabled)')?.focus()
 }
 function commandDisabled(kind: RepositoryCommandKind): boolean {
-  return repositoryActionUnavailability(shell, kind) !== null
+  return props.locked || repositoryActionUnavailability(shell, kind) !== null
 }
 async function toggle(kind: RepositoryCommandKind, anchor: HTMLButtonElement | null): Promise<void> {
   if (pending.value) {

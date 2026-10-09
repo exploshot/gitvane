@@ -44,6 +44,7 @@ import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_SURFACES } from '@/constants/repositoryView'
+import type { RepositorySurface } from '@/constants/repositoryView'
 import { REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import * as worktreeLoadCache from '@/utils/worktreeLoadCache'
@@ -66,7 +67,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { c
 
 const { useRepositoryStore } = await import('@/stores/repository')
 const REMOTE_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
-const repositorySurfaceCases = REPOSITORY_SURFACES.flatMap(({ id }) => id === 'graph'
+const repositorySurfaceCases = REPOSITORY_SURFACES.flatMap(({ id }): { surface: RepositorySurface; tab: 'history' | 'changes' | 'panel' }[] => id === 'graph'
   ? [{ surface: id, tab: 'history' as const }, { surface: id, tab: 'changes' as const }]
   : [{ surface: id, tab: 'panel' as const }])
 
@@ -460,7 +461,7 @@ describe('GcRepositoryView', () => {
     })
 
     await wrapper.get('[data-ui="repo.grant-action"]').trigger('click')
-    await flushPromises()
+    await vi.waitFor(() => expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true))
 
     expect(load).toHaveBeenCalledWith(path, tabId)
     expect(workspace.activeTabId).toBe(tabId)
@@ -1744,9 +1745,12 @@ describe('repository view tab round trips', () => {
     const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
-    expect(toasts.items.map(item => item.message)).toEqual([
-      `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`,
-    ])
+    await vi.waitFor(() => {
+      expect(toasts.items.length).toBeGreaterThan(0)
+      expect(toasts.items.map(item => item.message)).toEqual([
+        `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`,
+      ])
+    })
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe(dropsSelection ? '/repo-a' : '/linked')
     if (dropsSelection) expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
     else {

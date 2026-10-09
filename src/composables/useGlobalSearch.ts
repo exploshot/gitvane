@@ -159,13 +159,16 @@ export function useGlobalSearch() {
       }
     }))
 
-  const sections = computed<GlobalSearchSection[]>(() => (commandMode.value ? [
-    { id: 'actions', label: GLOBAL_SEARCH_COPY.sections.actions, results: commandResults.value },
-  ] : [
-    { id: 'repositories', label: GLOBAL_SEARCH_COPY.sections.repositories, results: repositoryResults.value },
-    { id: 'refs', label: GLOBAL_SEARCH_COPY.sections.refs, results: refResults.value },
-    { id: 'pullRequests', label: GLOBAL_SEARCH_COPY.sections.pullRequests, results: pullRequestResults.value },
-  ] satisfies GlobalSearchSection[]).filter((section) => section.results.length > 0))
+  const sections = computed<GlobalSearchSection[]>(() => {
+    const available: GlobalSearchSection[] = commandMode.value ? [
+      { id: 'actions', label: GLOBAL_SEARCH_COPY.sections.actions, results: commandResults.value },
+    ] : [
+      { id: 'repositories', label: GLOBAL_SEARCH_COPY.sections.repositories, results: repositoryResults.value },
+      { id: 'refs', label: GLOBAL_SEARCH_COPY.sections.refs, results: refResults.value },
+      { id: 'pullRequests', label: GLOBAL_SEARCH_COPY.sections.pullRequests, results: pullRequestResults.value },
+    ]
+    return available.filter(section => section.results.length > 0)
+  })
 
   const flatResults = computed<GlobalSearchResult[]>(() => sections.value.flatMap((section) => section.results))
 

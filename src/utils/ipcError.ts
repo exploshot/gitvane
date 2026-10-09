@@ -5,15 +5,15 @@ export function errorMessage(reason: unknown, fallback: string): string
 export function errorMessage(reason: unknown, fallback: string | null): string | null
 export function errorMessage(reason: unknown, fallback: string | null): string | null {
   if (reason instanceof Error) return reason.message
-  if (typeof reason === 'string' && reason.length > 0) return reason
   if (typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string' && reason.message.length > 0) return reason.message
   return fallback
 }
 
 export function toIpcError(reason: unknown, fallback: string): IpcError {
   const message = errorMessage(reason, fallback)
+  const contractMessage = typeof reason === 'string' ? reason : message
   if ((reason instanceof Error || typeof reason === 'string')
-    && IPC_CONTRACT_MISMATCH_PATTERNS.some(pattern => pattern.test(message))) {
+    && IPC_CONTRACT_MISMATCH_PATTERNS.some(pattern => pattern.test(contractMessage))) {
     return { code: 'ipc', message: IPC_CONTRACT_COPY.recovery }
   }
   return { code: 'ipc', message }

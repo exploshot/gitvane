@@ -1314,7 +1314,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     const { wrapper } = mountSidebar(true)
     await flushPromises()
     expect(commands.resolveRepositoryProviderLink).toHaveBeenCalledWith(REPO_PATH)
-    expect(wrapper.getComponent(GcSavedPrViewPanel).props('accountId')).toBe(providerAccountId)
+    await vi.waitFor(() => expect(wrapper.getComponent(GcSavedPrViewPanel).props('accountId')).toBe(providerAccountId))
     expect(commands.listSavedPrViews).toHaveBeenCalledWith(providerAccountId)
     expect(wrapper.text()).not.toContain(SAVED_PR_VIEW_COPY.noAccount)
   })

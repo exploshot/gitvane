@@ -57,6 +57,7 @@ const PROC_START_FIELD_INDEX: usize = 19;
 const MIN_SIGNALABLE_PID: i32 = 2;
 const PIDFD_FLAGS: libc::c_uint = 0;
 const KERNEL_COMMAND_LINE: &str = "console=hvc0 root=/dev/vda ro";
+const RNG_SOURCE: &str = "src=/dev/urandom";
 const CHILD_PATH: &str = "/usr/bin:/bin";
 const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
 const APPARMOR_ENABLED: &str = "/sys/module/apparmor/parameters/enabled";
@@ -813,6 +814,8 @@ fn build_vm_args(
         .arg(format!("boot={}", plan.vcpus()))
         .arg("--api-socket")
         .arg(&paths.api)
+        .arg("--rng")
+        .arg(RNG_SOURCE)
         .arg("--seccomp")
         .arg("true");
     Ok(())

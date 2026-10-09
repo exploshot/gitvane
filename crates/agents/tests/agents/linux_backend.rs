@@ -487,6 +487,7 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
     assert_eq!(lines.iter().filter(|line| line.contains("readonly=on")).count(), 1);
     assert_eq!(lines.iter().filter(|line| line.contains("readonly=off")).count(), 1);
     assert!(lines.windows(2).any(|pair| pair == ["--seccomp", "true"]));
+    assert_eq!(lines.windows(2).filter(|pair| *pair == ["--rng", "src=/dev/urandom"]).count(), 1);
     let virtio_args = fs::read_to_string(fixture.root.path().join("virtiofsd.args")).expect("args");
     let virtio_lines: Vec<_> = virtio_args.lines().collect();
     assert!(virtio_lines.windows(2).any(|pair| pair == ["--sandbox", "namespace"]));

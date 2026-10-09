@@ -72,15 +72,19 @@ let
     CONFIG_DEVTMPFS=y
     CONFIG_PROC_FS=y
     CONFIG_SYSFS=y
+    CONFIG_SHMEM=y
     CONFIG_TMPFS=y
     CONFIG_FUSE_FS=y
     CONFIG_VIRTIO_FS=y
     CONFIG_PCI=y
+    CONFIG_VIRTIO_MENU=y
     CONFIG_VIRTIO=y
     CONFIG_VIRTIO_BLK=y
     CONFIG_VIRTIO_CONSOLE=y
     CONFIG_VIRTIO_MMIO=y
     CONFIG_VIRTIO_PCI=y
+    CONFIG_HW_RANDOM=y
+    CONFIG_HW_RANDOM_VIRTIO=y
     CONFIG_VSOCKETS=y
     CONFIG_VIRTIO_VSOCKETS=y
     CONFIG_CGROUPS=y
@@ -105,6 +109,7 @@ let
   '';
   kernelArchConfig = pkgs.writeText "gitvane-guest-kernel-arch.config" (
     if system == "x86_64-linux" then ''
+      CONFIG_HYPERVISOR_GUEST=y
       CONFIG_PVH=y
       CONFIG_SERIAL_8250=y
       CONFIG_SERIAL_8250_CONSOLE=y
@@ -142,11 +147,21 @@ let
       for fragment in ${kernelCommonConfig} ${kernelArchConfig}; do
         while IFS= read -r option; do
           case "$option" in
-            CONFIG_*=y) grep -Fqx "$option" .config ;;
+            CONFIG_*=y)
+              if ! grep -Fqx "$option" .config; then
+                name="''${option%%=*}"
+                printf 'kernel config dropped %s; resolved entry: ' "$option" >&2
+                grep -E "^$name=|^# $name is not set$" .config >&2 || printf 'absent\n' >&2
+                exit 1
+              fi
+              ;;
           esac
         done < "$fragment"
       done
-      grep -Fqx '# CONFIG_MODULES is not set' .config
+      if ! grep -Fqx '# CONFIG_MODULES is not set' .config; then
+        printf 'kernel config did not disable CONFIG_MODULES\n' >&2
+        exit 1
+      fi
     '';
     installPhase = ''
       cp .config "$out"
@@ -231,10 +246,11 @@ pkgs.stdenvNoCC.mkDerivation {
     nativeBuildInputs = [ pkgs.e2fsprogs pkgs.fakeroot pkgs.gzip pkgs.libfaketime pkgs.proot pkgs.python3 ];
     buildPhase = ''
       export LC_ALL=C
-      for option in CGROUPS CGROUP_PIDS DEVTMPFS EXT4_FS FUSE_FS PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
+      for option in CGROUPS CGROUP_PIDS DEVTMPFS EXT4_FS FUSE_FS HW_RANDOM HW_RANDOM_VIRTIO PCI PROC_FS SYSFS TMPFS VIRTIO VIRTIO_BLK VIRTIO_CONSOLE VIRTIO_FS VIRTIO_MENU VIRTIO_MMIO VIRTIO_PCI VSOCKETS VIRTIO_VSOCKETS; do
         grep -qx "CONFIG_$option=y" ${kernel.configfile}
       done
       grep -qx '# CONFIG_MODULES is not set' ${kernel.configfile}
+      ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_HYPERVISOR_GUEST=y" ${kernel.configfile}''}
       ${lib.optionalString (system == "x86_64-linux") ''grep -qx "CONFIG_PVH=y" ${kernel.configfile}''}
       python3 - ${manifest} ${kernelImage} <<'PY' > guest-manifest.json
 import hashlib

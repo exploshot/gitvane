@@ -5,7 +5,7 @@ import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { DIFF_COPY } from '@/constants/diff'
 import { errorMessage } from '@/utils/ipcError'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 
 const COMPARE_COMMITS_TOAST_KEY = 'compare-commits'
 

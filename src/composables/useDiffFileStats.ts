@@ -5,7 +5,7 @@ import { sameDiffTarget } from '@/composables/useDiffTarget'
 import { diffFilePath, fileDiffStats } from '@/composables/useDiffStats'
 import { DIFF_COPY, MAX_LINE_NUMBER } from '@/constants/diff'
 import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { DiffFile, DiffFileStats, DiffFileSummary, DiffTarget } from '@/types/generated/bindings'
 
 export type PathDiffFileStats =

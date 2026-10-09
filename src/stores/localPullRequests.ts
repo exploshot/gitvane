@@ -19,7 +19,7 @@ import {
   localReviewThreadRefusal,
 } from '@/constants/localPullRequests'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type {
   DiffFile,
   LocalCheckRun,

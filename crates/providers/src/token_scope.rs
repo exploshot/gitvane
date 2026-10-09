@@ -2,11 +2,8 @@ use shared_errors::Error;
 
 use crate::contract::identity::ProviderKind;
 
-pub const ACCOUNT_MISMATCH: &str =
-    "the token belongs to a different account than the linked connection";
-
 pub fn account_mismatch(kind: ProviderKind) -> Error {
-    Error::Provider { provider: kind.label().to_owned(), detail: ACCOUNT_MISMATCH.to_owned() }
+    Error::ProviderAccountMismatch { provider: kind.label().to_owned() }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

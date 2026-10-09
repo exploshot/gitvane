@@ -8,8 +8,10 @@ use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
 };
 use providers::contract::time::Clock;
+use providers::gitlab::GitlabAdapter;
 use providers::oauth::config::{
-    GITHUB_TOKEN_URL, GITLAB_TOKEN_URL, OAuthClientConfig, api_origin, web_origin,
+    GITHUB_TOKEN_URL, GITLAB_READ_ONLY_SCOPES, GITLAB_TOKEN_URL, OAuthClientConfig, api_origin,
+    web_origin,
 };
 use providers::oauth::grant::GrantedToken;
 use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
@@ -17,6 +19,7 @@ use providers::oauth::session::{
     MetadataFuture, OAuthMetadataSink, OAuthRefreshLock, OAuthSession, OAuthSessionParts,
     RefreshLockFuture,
 };
+use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture,
     origin::InstanceOrigin,
@@ -190,6 +193,36 @@ fn fixture_scope(kind: ProviderKind) -> &'static str {
         ProviderKind::GitHub => "repo",
         ProviderKind::GitLab => "api",
     }
+}
+
+#[tokio::test]
+async fn gitlab_oauth_read_only_session_resolves_through_token_scope_without_introspection() {
+    let fixture = Fixture::new(ProviderKind::GitLab);
+    let mut parts = fixture.parts();
+    parts.scopes = GITLAB_READ_ONLY_SCOPES.iter().map(|scope| (*scope).to_owned()).collect();
+    let granted = GrantedToken::parse(&json!({
+        "access_token": OLD_ACCESS,
+        "scope": GITLAB_READ_ONLY_SCOPES.join(" ")
+    }))
+    .unwrap();
+    let prepared = OAuthSession::prepare(parts, granted).unwrap();
+    let credential = BoundCredential::new(
+        fixture.scope.clone(),
+        fixture.scope.instance().origin().clone(),
+        AuthScheme::Bearer,
+        prepared.token,
+    )
+    .unwrap();
+    let client = ApiClient::new(credential, fixture.transport.clone())
+        .unwrap()
+        .with_session(Arc::new(prepared.session))
+        .unwrap();
+    let adapter = GitlabAdapter::new(client).unwrap();
+
+    let access = adapter.token_write_access().await.unwrap();
+
+    assert_eq!(access, TokenWriteAccess::ReadOnly);
+    assert!(!access.permits_write());
 }
 
 fn assert_token(token: &ApiToken, scope: &AccountScope, expected: &str) {

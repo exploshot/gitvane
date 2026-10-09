@@ -16,6 +16,7 @@ import {
 import { findPortHolder, isStaleOrphanOfThisTool, portIsFree } from '../port-guard.mjs';
 import { runRestartLoop } from '../restart-loop.mjs';
 import { findTauriAncestor } from '../vite-dev.mjs';
+import { runViteDev } from '../vite-dev.mjs';
 
 const supervisorFixture = resolve(toolDirectory, 'tests/supervised-port-fixture.mjs');
 const portHolderFixture = resolve(toolDirectory, 'tests/port-holder-fixture.mjs');
@@ -23,6 +24,18 @@ const loopbackHost = '127.0.0.1';
 const teardownTimeoutMs = 5000;
 const recheckMs = 25;
 const bridgePort = 19323;
+
+test('vite launcher refuses to spawn when generated bindings are stale', async () => {
+  let checked = false;
+  await assert.rejects(runViteDev({
+    checkBindings: () => {
+      checked = true;
+      throw new Error('Run make generate-types');
+    },
+    command: 'this-command-must-not-run',
+  }), /make generate-types/);
+  assert.equal(checked, true);
+});
 
 test('development launch restarts after a child exits until shutdown is requested', async () => {
   const exits = [{ code: 101, signal: null }, { code: 0, signal: null }];
@@ -190,6 +203,7 @@ test('vite launcher frees its child port when its matching tauri ancestor exits'
       command: process.execPath,
       args: ${JSON.stringify([portHolderFixture, String(port), loopbackHost])},
       matchesTauriCommand: command => command.includes('stand-in-tauri'),
+      checkBindings: () => {},
     });
   `;
   const parentScript = `

@@ -1,3 +1,4 @@
+import { PR_DISPLAY_UNAVAILABLE } from '@/constants/pullRequestDashboard'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h } from 'vue'
@@ -27,6 +28,7 @@ const pullRequest: NormalizedPullRequest = {
   title: 'Fix checks', state: 'open', headOid: 'a'.repeat(40), fetchedAt: 1_700_000_000,
   baseOid: 'b'.repeat(40), author: 'octocat', labels: [], reviewDecision: null,
   providerUpdatedAt: 1_700_000_000,
+  display: PR_DISPLAY_UNAVAILABLE,
 }
 
 const Host = defineComponent({

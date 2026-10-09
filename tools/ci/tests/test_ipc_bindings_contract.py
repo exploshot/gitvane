@@ -6,13 +6,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 336
-BASELINE_COMMAND_COUNT = 336
-PRIOR_COMMAND_COUNT = 333
 NEW_COMMANDS = (
     "getMessageInsights",
     "getHistorySize",
@@ -22,10 +20,10 @@ EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
     "setPoolHistoryRetention",
 )
-IN_FLIGHT_COMMANDS = ()
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
+SYNTHETIC_COMMAND_COUNT = 334
 
 
 def contract_module():
@@ -33,6 +31,9 @@ def contract_module():
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
     return module
+
+
+COMMAND_COUNT = len(contract_module().registered_command_names())
 
 
 def rendered(names, size):
@@ -45,12 +46,62 @@ def default_names(count=COMMAND_COUNT):
 
 
 class IpcBindingsContractTests(unittest.TestCase):
+    def test_registered_command_parser_handles_paths_comments_and_trailing_comma(self):
+        source = '''
+const IGNORED: &str = "tauri_specta::collect_commands![fake::command]";
+// tauri_specta::collect_commands![fake::command]
+tauri_specta::collect_commands![
+    ipc::nested::first,
+    /* outer /* nested */ comment */ second::third,
+    ::absolute::r#type,
+    nested::r#match,
+]
+'''
+        self.assertEqual(
+            contract_module().registered_commands(source),
+            ["first", "third", "type", "match"],
+        )
+
+    def test_registered_command_parser_detects_raw_identifier_duplicates(self):
+        source = "tauri_specta::collect_commands![one::r#shared, two::shared,]"
+        with self.assertRaisesRegex(Exception, "duplicate commands"):
+            contract_module().registered_commands(source)
+
+    def test_registered_command_parser_refuses_incomplete_absolute_path(self):
+        with self.assertRaisesRegex(Exception, "invalid collect_commands path segment"):
+            contract_module().registered_commands("tauri_specta::collect_commands![::]")
+
+    def test_registered_command_parser_refuses_empty_macro(self):
+        with self.assertRaisesRegex(Exception, "no commands"):
+            contract_module().registered_commands("tauri_specta::collect_commands![]")
+        with self.assertRaisesRegex(Exception, "found 0"):
+            contract_module().registered_commands("fn no_registration() {}")
+
+    def test_registered_command_parser_refuses_duplicate_names(self):
+        source = "tauri_specta::collect_commands![one::shared, two::shared,]"
+        with self.assertRaisesRegex(Exception, "duplicate commands"):
+            contract_module().registered_commands(source)
+
+    def test_registered_command_parser_refuses_unbalanced_macro(self):
+        sources = (
+            "tauri_specta::collect_commands![one::first,",
+            "tauri_specta::collect_commands![one::first, (two::second]",
+        )
+        self.assertGreaterEqual(len(sources), 2)
+        for source in sources:
+            with self.subTest(source=source):
+                with self.assertRaisesRegex(Exception, "unbalanced"):
+                    contract_module().registered_commands(source)
+
     def test_recorded_commands_match_registered_signature_fixture(self):
+        registered = contract_module().registered_command_names()
+        self.assertGreaterEqual(len(registered), 300)
+        self.assertEqual(len(registered), len(set(registered)))
         contract = json.loads(
             (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()
         )
-        self.assertEqual(contract["commandCount"], BASELINE_COMMAND_COUNT)
-        self.assertEqual(len(contract["commands"]), BASELINE_COMMAND_COUNT)
+        self.assertEqual(contract["commandCount"], len(registered))
+        self.assertEqual(contract["commands"], registered)
         self.assertIn("list_provider_issues", contract["commands"])
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"
@@ -66,19 +117,14 @@ class IpcBindingsContractTests(unittest.TestCase):
             names.append(match.group(1))
         expected = [
             parts[0] + "".join(part.title() for part in parts[1:])
-            for command in contract["commands"]
+            for command in registered
             for parts in [command.split("_")]
         ]
-        self.assertGreaterEqual(len(names), 200)
-        self.assertEqual(len(names), COMMAND_COUNT)
-        self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)
-        self.assertEqual(COMMAND_COUNT, BASELINE_COMMAND_COUNT + len(IN_FLIGHT_COMMANDS))
+        self.assertEqual(len(names), len(registered))
         for name in NEW_COMMANDS + EXISTING_POOL_HISTORY_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
-        for name in IN_FLIGHT_COMMANDS:
-            self.assertEqual(names.count(name), 1)
-        self.assertEqual([name for name in names if name not in IN_FLIGHT_COMMANDS], expected)
+        self.assertEqual(names, expected)
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -192,9 +238,36 @@ class IpcBindingsContractTests(unittest.TestCase):
 
     def test_tool_and_test_command_population_agree(self):
         module = contract_module()
-        self.assertGreaterEqual(COMMAND_COUNT, 1)
-        self.assertEqual(module.EXPECTED_COMMAND_COUNT, COMMAND_COUNT)
+        self.assertGreaterEqual(COMMAND_COUNT, 300)
+        self.assertEqual(len(module.registered_command_names()), COMMAND_COUNT)
         self.assertEqual(module.MIN_BINDINGS_BYTES, MIN_BINDINGS_BYTES)
+
+    def test_count_checks_follow_a_334_command_registration_and_fixture(self):
+        module = contract_module()
+        names = default_names(SYNTHETIC_COMMAND_COUNT)
+        registration = self.directory / "lib.rs"
+        registration.write_text(
+            "fn fixture() { let _ = tauri_specta::collect_commands!["
+            + ",".join(names)
+            + ",]; }"
+        )
+        self.artifact(names)
+        with patch.object(module, "REGISTRATION_PATH", registration):
+            facts = module.binding_facts(self.bindings)
+            self.assertEqual(facts["commandCount"], SYNTHETIC_COMMAND_COUNT)
+            self.assertEqual(facts["commands"], names)
+            self.contract.write_text(
+                json.dumps(
+                    {"version": 1, "baselineCommit": BASELINE_COMMIT, **facts}
+                )
+            )
+            self.assertEqual(module.manifest(self.contract), json.loads(self.contract.read_text()))
+            self.artifact(names[:-1])
+            with self.assertRaisesRegex(
+                module.ContractError,
+                f"{SYNTHETIC_COMMAND_COUNT - 1} commands; expected {SYNTHETIC_COMMAND_COUNT}",
+            ):
+                module.binding_facts(self.bindings)
 
     def test_strict_capture_refuses_baseline_drift(self):
         self.artifact()

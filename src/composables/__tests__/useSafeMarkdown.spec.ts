@@ -14,10 +14,18 @@ describe('renderSafeMarkdown', () => {
     expect(rendered).not.toContain('<a ')
   })
 
-  it('rejects input whose UTF-8 size exceeds the rendering bound', () => {
-    const oversized = 'é'.repeat(Math.ceil((SAFE_MARKDOWN_MAX_SOURCE_BYTES + 1) / 2))
+  it('preserves and escapes full prose when UTF-8 bytes exceed the rich markdown bound', () => {
+    const oversized = `${'é'.repeat(Math.ceil((SAFE_MARKDOWN_MAX_SOURCE_BYTES + 1) / 2))}\n<script>alert(1)</script> End of body`
     expect(new TextEncoder().encode(oversized).length).toBeGreaterThan(SAFE_MARKDOWN_MAX_SOURCE_BYTES)
-    expect(renderSafeMarkdown(oversized)).toBe('')
+    const rendered = renderSafeMarkdown(oversized)
+    expect(rendered).toContain(`${'é'.repeat(Math.ceil((SAFE_MARKDOWN_MAX_SOURCE_BYTES + 1) / 2))}<br>&lt;script&gt;alert(1)&lt;/script&gt; End of body`)
+    expect(rendered).not.toContain('<script>')
+  })
+
+  it('preserves the tail when character count exceeds the rich markdown bound', () => {
+    const oversized = `${'a'.repeat(SAFE_MARKDOWN_MAX_SOURCE_BYTES)} End of body`
+    expect(oversized.length).toBeGreaterThan(SAFE_MARKDOWN_MAX_SOURCE_BYTES)
+    expect(renderSafeMarkdown(oversized)).toContain(oversized)
   })
 
   it('stays fast on a pathological body of unmatched brackets (NGG-232 H2)', () => {

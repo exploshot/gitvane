@@ -1216,6 +1216,8 @@ async fn ungranted_link_relinks_the_only_live_matching_clone_and_rebinds_draft()
             review_decision: None,
             provider_updated_at: None,
             facts: Default::default(),
+
+            display: Default::default(),
         })
         .await
         .expect("pull request stored");
@@ -1367,6 +1369,8 @@ async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
             review_decision: None,
             provider_updated_at: None,
             facts: Default::default(),
+
+            display: Default::default(),
         })
         .await
         .expect("pull request stored");
@@ -1676,6 +1680,8 @@ async fn selected_resolution_preserves_missing_link_owned_outside_scope_and_its_
             review_decision: None,
             provider_updated_at: None,
             facts: Default::default(),
+
+            display: Default::default(),
         })
         .await
         .expect("pull request stored");

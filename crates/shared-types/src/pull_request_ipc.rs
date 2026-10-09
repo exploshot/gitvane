@@ -76,6 +76,48 @@ pub enum PrSyncSummary {
     Unsupported,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullRequestDisplay {
+    pub draft: Option<bool>,
+    pub head_branch: Option<String>,
+    pub base_branch: Option<String>,
+    pub ci_rollup: Option<String>,
+    pub ci_success_count: Option<i64>,
+    pub ci_failure_count: Option<i64>,
+    pub ci_pending_count: Option<i64>,
+    pub reviewers: Option<Vec<PullRequestReviewerDisplay>>,
+    pub comment_count: Option<i64>,
+    pub additions: Option<i64>,
+    pub deletions: Option<i64>,
+    pub changed_file_count: Option<i64>,
+    pub labels: Option<Vec<PullRequestLabelDisplay>>,
+    pub description: Option<String>,
+    pub stack_position: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullRequestReviewerDisplay {
+    pub kind: Option<PullRequestReviewerDisplayKind>,
+    pub login: String,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum PullRequestReviewerDisplayKind {
+    User,
+    Team,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullRequestLabelDisplay {
+    pub name: String,
+    pub color: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NormalizedPullRequest {
@@ -92,6 +134,7 @@ pub struct NormalizedPullRequest {
     pub labels: Option<Vec<String>>,
     pub review_decision: Option<PrReviewDecision>,
     pub provider_updated_at: Option<i64>,
+    pub display: PullRequestDisplay,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

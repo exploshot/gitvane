@@ -9,8 +9,9 @@ import { HISTORY_PURGE_COPY as copy, HISTORY_SIZE_CONTROL_MAX_CODE, HISTORY_SIZE
   HISTORY_SIZE_RESULT_LIMIT, HISTORY_SIZE_SCHEMA_VERSION, HISTORY_SIZE_SNAPSHOT_HEX_LENGTH,
   HISTORY_SIZE_UNAVAILABLE_REASONS } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
-import { commands } from '@/types/generated/bindings'
-import type { HistorySizeOutcome, RemoteRef } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
+import type { RemoteRef } from '@/types/generated/bindings'
+import type { HistorySizeOutcome } from '@/types/generated/bindings'
 import { toIpcError } from '@/utils/ipcError'
 import { issueJobId } from '@/utils/jobId'
 

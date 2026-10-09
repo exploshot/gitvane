@@ -45,6 +45,8 @@ export const BRANCH_ACTION_COPY = {
   upstreamSet: (branch: string, target: string) => `${branch} now tracks ${target}.`,
   renamed: (name: string) => `The branch is now ${name}.`,
   removeLinkedBranch: 'Delete branch and linked worktree',
+  deleteLocalBranchSucceeded: (branch: string) => `Deleted local branch ${branch}.`,
+  deleteLocalBranchChanged: 'The branch changed since the confirmation opened. Open the menu again.',
   removeLinkedBranchTitle: 'Delete branch and linked worktree?',
   removeLinkedBranchBody: (branch: string, path: string) => `Delete ${branch} and its linked worktree at ${path}?`,
   removeLinkedBranchConfirm: 'Delete branch and worktree',

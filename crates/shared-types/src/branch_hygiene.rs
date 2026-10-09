@@ -154,6 +154,39 @@ pub struct BranchHygieneReport {
     pub base_ref_name: String,
     pub base_tip_oid: String,
     pub entries: Vec<BranchHygieneEntry>,
+    pub health: Option<BranchHealthReport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchHealthReport {
+    pub stale_after_days: u32,
+    pub rows: Vec<BranchHealthRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchHealthRow {
+    pub branch_name: String,
+    pub tip_oid: Option<String>,
+    pub age_days: Option<u64>,
+    pub ahead: Option<usize>,
+    pub behind: Option<usize>,
+    pub stale: bool,
+    pub merged: bool,
+    pub debt: Option<u64>,
+    pub reason: BranchHealthReason,
+    pub protected: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum BranchHealthReason {
+    Unknown,
+    Merged,
+    Stale,
+    Diverged,
+    Current,
 }
 
 // see NGG-398: the caller echoes back the verdict and tip it observed, so a

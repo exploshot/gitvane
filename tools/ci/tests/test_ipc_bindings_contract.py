@@ -10,9 +10,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 345
-BASELINE_COMMAND_COUNT = 330
-PRIOR_COMMAND_COUNT = 319
+COMMAND_COUNT = 348
+BASELINE_COMMAND_COUNT = 333
+PRIOR_COMMAND_COUNT = 330
 FLOW_COMMANDS = (
     "listFlows", "getFlow", "createFlow", "duplicateFlow", "archiveFlow",
     "restoreFlow", "saveFlowDraft", "saveFlowVersion", "importFlowYaml",
@@ -22,17 +22,9 @@ FLOW_COMMANDS = (
 CREATE_STACK_COMMAND = "createStack"
 UPDATE_STACK_COMMAND = "updateStack"
 NEW_COMMANDS = (
-    "savePreviewProposal",
-    "authorizePreviewConfiguration",
-    "getPreviewConfiguration",
-    "resolvePreviewIdentity",
-    "startPreview",
-    "getPreviewSession",
-    "stopPreview",
-    "openPreviewWebview",
-    "setPreviewViewport",
-    "navigatePreview",
-    "closePreviewWebview",
+    "inspectContextTarget",
+    "getFileHistory",
+    "getFileBlame",
 )
 EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",

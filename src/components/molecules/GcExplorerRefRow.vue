@@ -24,6 +24,7 @@ import type { ExplorerTreeItemAttrs } from '@/composables/explorerTree'
 import type { ExplorerDivergence, ExplorerWorktree } from '@/composables/useExplorer'
 import { localBranchNameOf } from '@/composables/useBranchTargets'
 import { useBranchActions } from '@/composables/useBranchActions'
+import { useContextTargetState } from '@/composables/useContextTargetState'
 import { useRemoteBranchReview } from '@/composables/useRemoteBranchReview'
 import { useStartPullRequest } from '@/composables/useStartPullRequest'
 import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
@@ -75,10 +76,15 @@ const seedFilter = computed(() => graphSeedFilterFor(repository.repoPath))
 const { labels, unavailable } = CONTEXT_MENU_COPY
 const branchCopy = BRANCH_ACTION_COPY
 const actions = useBranchActions(toRef(props, 'branch'))
+const targetState = useContextTargetState(
+  computed(() => props.branch.targetSha),
+  computed(() => props.branch.kind === 'localBranch' ? props.branch.name : null),
+  computed(() => repository.repoPath),
+)
 const remoteReview = useRemoteBranchReview(toRef(props, 'branch'))
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() => props.branch))
 const {
-  error, notice, warnings, prompt, resetReason, revertReason, mutationReason, remoteDelete, branchRemoval, pending,
+  error, notice, warnings, prompt, resetReason, revertReason, mutationReason, remoteDelete, localDelete, branchRemoval, pending,
 } = actions
 const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmDestructive, selectMainline,
@@ -142,10 +148,10 @@ function contextActions(): ContextMenuAction[] {
     menuSeparator('separator-remote'),
     ...(remote ? [menuItem('copy', labels.copyBranchName)] : []),
     menuSeparator('separator-commit'),
-    actionItem(mutationReason.value, 'edit-message', labels.editCommitMessage),
+    actionItem(mutationReason.value ?? targetState.rewriteReason.value, 'edit-message', labels.editCommitMessage),
     actionItem(revertReason.value, 'revert', labels.revertCommit, true),
-    actionItem(mutationReason.value, 'drop', labels.dropCommit, true),
-    actionItem(mutationReason.value, 'move-down', labels.moveCommitDown),
+    actionItem(mutationReason.value ?? targetState.rewriteReason.value, 'drop', labels.dropCommit, true),
+    actionItem(mutationReason.value ?? targetState.moveDownReason.value, 'move-down', labels.moveCommitDown),
     menuSeparator('separator-review'),
     conditionalItem(startPullRequest.reason.value === null, 'pull-request',
       remote ? labels.pullRequestTo(props.branch.fullName) : labels.startPullRequest,
@@ -160,6 +166,11 @@ function contextActions(): ContextMenuAction[] {
     ...(remote ? [] : [actionItem(mutationReason.value, 'rename', labels.renameRef(props.branch.name))]),
     ...(remote || props.branch.isHead || worktree === undefined ? []
       : [actionItem(mutationReason.value, 'delete-branch', branchCopy.removeLinkedBranch, true)]),
+    ...(props.branch.kind === 'localBranch' && !props.branch.isHead && worktree === undefined
+      ? [actionItem(mutationReason.value ?? targetState.reason.value
+        ?? (targetState.state.value?.branchCheckedOut === true ? unavailable.branchDeleteCheckedOut
+          : targetState.state.value?.branchCheckedOut !== false ? unavailable.branchDeleteWorktreeUnavailable : null),
+      'delete-local', labels.deleteRef(props.branch.name), true)] : []),
     menuSeparator('separator-copy'),
     menuItem('copy-sha', labels.copyCommitSha),
     menuSeparator('separator-view'),
@@ -212,6 +223,8 @@ async function chooseContextAction(action: string): Promise<void> {
     catch (reason: unknown) { error.value = errorMessage(reason, branchCopy.failed) }
   }
   else if (action === 'delete-remote') actions.requestRemoteDelete()
+  else if (action === 'delete-local' && targetState.reason.value === null
+    && targetState.state.value?.branchCheckedOut === false) actions.requestLocalDelete(targetState.state.value)
   else if (action === 'delete-branch' && props.worktrees[0] !== undefined) {
     await actions.prepareBranchRemoval(props.worktrees[0].row.worktree.path)
   }
@@ -220,9 +233,9 @@ async function chooseContextAction(action: string): Promise<void> {
   else if (action === RESET_ACTION_IDS.mixed) actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.mixed])
   else if (action === RESET_ACTION_IDS.hard) actions.requestResetHard()
   else if (action === 'revert') actions.requestRevertCommit()
-  else if (action === 'drop') actions.requestDropCommit()
-  else if (action === 'move-down') actions.moveCommitDown()
-  else if (action === 'edit-message') actions.openPrompt('reword')
+  else if (action === 'drop' && targetState.rewriteReason.value === null) actions.requestDropCommit()
+  else if (action === 'move-down' && targetState.moveDownReason.value === null) actions.moveCommitDown()
+  else if (action === 'edit-message' && targetState.rewriteReason.value === null) actions.openPrompt('reword')
   else if (action === 'rename') actions.openPrompt('rename')
   else if (action === 'tag') actions.openPrompt('tag')
   else if (action === 'upstream') actions.openPrompt('upstream')
@@ -232,7 +245,7 @@ async function chooseContextAction(action: string): Promise<void> {
 </script>
 
 <template>
-  <GcContextMenu :actions="contextActions()" :label="branch.name" @open="remoteReview.open(); startPullRequest.check()" @close="remoteReview.close(); startPullRequest.close()" @select="chooseContextAction">
+  <GcContextMenu :actions="contextActions()" :label="branch.name" @open="remoteReview.open(); startPullRequest.check(); targetState.inspect()" @close="remoteReview.close(); startPullRequest.close(); targetState.clear()" @select="chooseContextAction">
     <div data-ui="explorer-ref" :data-ref="branch.fullName" :data-valid-drop="integration.validTarget(branch.fullName)"
       :title="integration.targetReason(branch.fullName) ?? undefined"
       :draggable="branch.kind === 'localBranch'" class="explorer-ref-row flex h-full min-w-0 items-center px-gc-4"
@@ -279,6 +292,17 @@ async function chooseContextAction(action: string): Promise<void> {
       :pending="pending"
       @cancel="actions.cancelRemoteDelete()"
       @confirm="actions.confirmRemoteDelete()"
+    />
+    <GcDestructiveConfirmation
+      v-if="localDelete !== null"
+      :operation="{ kind: 'deleteLocalBranch', branchName: localDelete.branchName, merged: localDelete.merged }"
+      :consequence="null"
+      :mainline-candidates="[]"
+      :selected-mainline-index="null"
+      :error="error === null ? null : { code: 'ipc', message: error }"
+      :pending="pending"
+      @cancel="actions.cancelLocalDelete()"
+      @confirm="actions.confirmLocalDelete()"
     />
     <GcModal v-if="branchRemoval !== null" open :title="branchCopy.removeLinkedBranchTitle" @close="actions.cancelBranchRemoval()">
       <div class="flex flex-col gap-gc-8">

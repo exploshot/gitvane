@@ -2,6 +2,60 @@ use shared_types::{
     BranchContentEquivalence, BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict,
     BranchLandedEvidence, BranchWorktreeBinding, BranchWorktreeCleanliness,
 };
+
+fn indexed_node(sha: &str, parents: &[&str]) -> shared_types::CommitNode {
+    let signature = shared_types::Signature {
+        name: "fixture".to_owned(),
+        email: "fixture@example.test".to_owned(),
+        timestamp: 0,
+        offset_minutes: 0,
+    };
+    shared_types::CommitNode {
+        sha: sha.to_owned(),
+        parents: parents.iter().map(|parent| (*parent).to_owned()).collect(),
+        author: signature.clone(),
+        committer: signature,
+        summary: sha.to_owned(),
+        body: None,
+    }
+}
+
+#[test]
+fn indexed_divergence_counts_reachable_commits_and_refuses_incomplete_history() {
+    let nodes = vec![
+        indexed_node("root", &[]),
+        indexed_node("base", &["root"]),
+        indexed_node("topic", &["root"]),
+        indexed_node("merge", &["base", "topic"]),
+    ];
+    assert_eq!(nodes.len(), 4);
+    let tips = vec!["topic".to_owned(), "merge".to_owned()];
+    assert_eq!(
+        workspace_runtime::branch_hygiene::indexed_divergences(&nodes, "base", &tips),
+        Some(vec![(1, 1), (2, 0)])
+    );
+    assert_eq!(
+        workspace_runtime::branch_hygiene::indexed_divergences(
+            &nodes[..3],
+            "base",
+            &["merge".to_owned()]
+        ),
+        None
+    );
+}
+
+#[test]
+fn branch_health_rejects_invalid_stale_threshold_before_repository_access() {
+    for threshold in [0, workspace_runtime::branch_hygiene::MAX_STALE_AFTER_DAYS + 1] {
+        let error = workspace_runtime::branch_hygiene::classify_with_threshold(
+            "/missing/repository",
+            "HEAD",
+            threshold,
+        )
+        .expect_err("threshold must be rejected first");
+        assert!(matches!(error, shared_errors::Error::Validation { .. }));
+    }
+}
 use workspace_runtime::branch_hygiene::{
     BranchCleanupDecision, BranchCleanupSkipReason, classify, cleanup_plan,
 };
@@ -48,6 +102,81 @@ fn binding(cleanliness: BranchWorktreeCleanliness, locked: bool) -> BranchWorktr
 }
 
 #[test]
+fn health_report_ranks_debt_marks_stale_and_protects_worktree_branches() {
+    let mut merged = entry("merged", false, None);
+    merged.last_activity_unix_seconds = Some(10 * 86_400);
+    let mut active = entry("active", false, Some(binding(BranchWorktreeCleanliness::Clean, false)));
+    active.last_activity_unix_seconds = Some(39 * 86_400);
+    let report = BranchHygieneReport {
+        base_ref: "main".to_owned(),
+        base_ref_name: "refs/heads/main".to_owned(),
+        base_tip_oid: "base-tip".to_owned(),
+        entries: vec![merged, active],
+        health: None,
+    };
+    assert_eq!(report.entries.len(), 2);
+    let health = workspace_runtime::branch_hygiene::health_report(
+        &report,
+        30,
+        40 * 86_400,
+        &[Some((3, 4)), Some((1, 0))],
+    );
+    assert_eq!(health.rows.len(), report.entries.len());
+    assert_eq!(health.rows[0].branch_name, "merged");
+    assert_eq!(health.rows[0].age_days, Some(30));
+    assert_eq!((health.rows[0].ahead, health.rows[0].behind), (Some(3), Some(4)));
+    assert!(health.rows[0].stale && health.rows[0].merged);
+    assert_eq!(health.rows[0].debt, Some(37));
+    assert_eq!(health.rows[0].reason, shared_types::BranchHealthReason::Merged);
+    assert!(health.rows[1].protected);
+    assert!(!health.rows[1].stale);
+    let later_threshold = workspace_runtime::branch_hygiene::health_report(
+        &report,
+        31,
+        40 * 86_400,
+        &[Some((3, 4)), Some((1, 0))],
+    );
+    assert_eq!(later_threshold.rows.len(), report.entries.len());
+    assert!(!later_threshold.rows[0].stale);
+}
+
+#[test]
+fn unavailable_branch_divergence_keeps_other_health_rows_aligned() {
+    let tips = vec!["unreadable".to_owned(), "readable".to_owned()];
+    let divergences =
+        workspace_runtime::branch_hygiene::branch_divergences_best_effort(&tips, |tip| match tip {
+            "unreadable" => Err("tip cannot be read"),
+            "readable" => Ok(Some((2, 1))),
+            _ => Ok(None),
+        });
+    assert_eq!(divergences.len(), tips.len());
+    assert_eq!(divergences, vec![None, Some((2, 1))]);
+    let report = BranchHygieneReport {
+        base_ref: "main".to_owned(),
+        base_ref_name: "refs/heads/main".to_owned(),
+        base_tip_oid: "base-tip".to_owned(),
+        entries: vec![entry("unreadable", false, None), entry("readable", false, None)],
+        health: None,
+    };
+    assert!(report.entries.len() >= 2);
+    let health =
+        workspace_runtime::branch_hygiene::health_report(&report, 30, 40 * 86_400, &divergences);
+    assert_eq!(health.rows.len(), report.entries.len());
+    let unreadable = health.rows.iter().find(|row| row.branch_name == "unreadable");
+    let readable = health.rows.iter().find(|row| row.branch_name == "readable");
+    assert!(unreadable.is_some());
+    assert!(readable.is_some());
+    assert_eq!(
+        (unreadable.map(|row| row.ahead), unreadable.map(|row| row.behind)),
+        (Some(None), Some(None))
+    );
+    assert_eq!(
+        (readable.map(|row| row.ahead), readable.map(|row| row.behind)),
+        (Some(Some(2)), Some(Some(1)))
+    );
+}
+
+#[test]
 fn missing_worktree_byte_measurement_reports_unavailable() {
     let root = tempfile::tempdir().expect("fixture root");
     let missing = root.path().join("missing-worktree");
@@ -67,6 +196,7 @@ async fn cleanup_plan_skips_head_base_dirty_locked_and_main_then_keeps_clean_ent
         base_ref: "main".to_owned(),
         base_ref_name: "refs/heads/main".to_owned(),
         base_tip_oid: "base-tip".to_owned(),
+        health: None,
         entries: vec![
             entry("head", true, None),
             entry("main", false, None),
@@ -158,6 +288,7 @@ fn cleanup_plan_keeps_patch_and_tree_equivalent_landed_branches() {
         base_ref: "main".to_owned(),
         base_ref_name: "refs/heads/main".to_owned(),
         base_tip_oid: "base-tip".to_owned(),
+        health: None,
         entries: vec![patch, tree],
     };
     assert!(report.entries.len() >= 2);
@@ -179,6 +310,7 @@ async fn cleanup_keeps_prior_actions_when_a_later_branch_fails() {
         base_ref: "main".to_owned(),
         base_ref_name: "refs/heads/main".to_owned(),
         base_tip_oid: "base-tip".to_owned(),
+        health: None,
         entries: vec![entry("first", false, None), entry("second", false, None)],
     };
     assert!(report.entries.len() >= 2);
@@ -219,6 +351,7 @@ async fn cleanup_records_a_refusal_and_processes_the_next_branch() {
         base_ref: "main".to_owned(),
         base_ref_name: "refs/heads/main".to_owned(),
         base_tip_oid: "base-tip".to_owned(),
+        health: None,
         entries: vec![
             entry("refused", false, Some(binding(BranchWorktreeCleanliness::Clean, false))),
             entry("next", false, None),
@@ -267,6 +400,7 @@ async fn cleanup_removes_unmeasurable_worktree_and_independent_candidate() {
         base_ref: "main".to_owned(),
         base_ref_name: "refs/heads/main".to_owned(),
         base_tip_oid: "base-tip".to_owned(),
+        health: None,
         entries: vec![
             entry("unreadable", false, Some(unreadable)),
             entry("readable", false, Some(readable)),

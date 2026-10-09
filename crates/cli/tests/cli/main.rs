@@ -44,6 +44,8 @@ mod diff;
 mod diff_git_parity;
 #[path = "../e2e_guard.rs"]
 mod e2e_guard;
+#[path = "../file_inspection.rs"]
+mod file_inspection;
 #[path = "../file_open_reveal.rs"]
 mod file_open_reveal;
 #[path = "../flow.rs"]

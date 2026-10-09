@@ -236,6 +236,9 @@ pub enum Error {
     #[error("git operation '{operation}' failed: {detail}")]
     Git { operation: &'static str, detail: String },
 
+    #[error("file inspection refused for '{path}': {reason}")]
+    FileInspectionRefused { path: String, reason: &'static str },
+
     #[error("git operation '{operation}' exceeded its {timeout_milliseconds} ms deadline")]
     GitSubprocessTimeout { operation: &'static str, timeout_milliseconds: u64 },
 

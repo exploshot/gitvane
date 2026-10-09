@@ -3,17 +3,24 @@ import type { ConsequenceBlocker, DeleteRemoteBranchRequest, DestructiveOperatio
 import { pluralize } from '@/utils/pluralize'
 
 export type RemoteDeleteOperation = Omit<DeleteRemoteBranchRequest, 'expectedRemoteOid'> & { kind: 'deleteRemoteBranch'; expectedRemoteOid: string }
+export type LocalDeleteOperation = { kind: 'deleteLocalBranch'; branchName: string; merged: boolean }
 export type LocalMergeConfirmationOperation = {
   kind: 'mergeLocalPullRequest'
   strategy: LocalMergeStrategy
   targetBranch: string
 }
-export type ConfirmationOperation = DestructiveOperation | RemoteDeleteOperation | LocalMergeConfirmationOperation
+export type ConfirmationOperation = DestructiveOperation | RemoteDeleteOperation | LocalDeleteOperation | LocalMergeConfirmationOperation
 
 export const REMOTE_DELETE_COPY = {
   title: 'Delete remote branch',
   description: (remoteName: string, branchName: string, oid: string) => `Delete branch ${branchName} from remote ${remoteName} at ${oid}.`,
   deleted: (remoteName: string, branchName: string) => `Deleted ${branchName} from remote ${remoteName}.`,
+} as const
+
+export const LOCAL_DELETE_COPY = {
+  title: 'Delete local branch?',
+  description: (branch: string) => `Delete local branch ${branch}?`,
+  unmerged: (branch: string) => `${branch} is not merged into the current branch. Deleting it may discard commits.`,
 } as const
 
 export const LOCAL_MERGE_CONFIRMATION_COPY = {

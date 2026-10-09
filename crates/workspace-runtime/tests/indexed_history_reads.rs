@@ -485,8 +485,12 @@ async fn owned_completed(fixture: &Fixture, owner: &str, snapshot: &str) -> Hist
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn four_indexed_operations_execute_against_a_real_repository_through_typed_reads() {
+async fn indexed_operations_and_file_history_execute_against_a_real_repository() {
     let fixture = Fixture::build();
+    let file = "inspected.txt";
+    std::fs::write(fixture.path.join(file), "indexed\n").unwrap();
+    git(&fixture.path, &["add", file]);
+    git(&fixture.path, &["commit", "--amend", "--no-edit"]);
     let expected = revision_shas(&fixture.path);
 
     let started = fixture
@@ -502,6 +506,23 @@ async fn four_indexed_operations_execute_against_a_real_repository_through_typed
     assert_eq!(complete.snapshot, snapshot);
     assert_eq!(complete.indexed_count, COMMITS as u64);
     assert_eq!(complete.total_count, Some(COMMITS as u64));
+
+    let admission = workspace_runtime::history_index::HistoryAdmission::new(
+        Arc::clone(&fixture.scope),
+        fixture.admission(),
+        HistoryOwner::in_process(),
+    )
+    .unwrap();
+    let order = fixture.history().completed_commit_order(&admission).unwrap().unwrap();
+    assert_eq!(order.len(), complete.indexed_count as usize);
+    let history = fixture
+        .read(ReadOperation::FileHistory { path: file.to_owned(), revision: None })
+        .await
+        .unwrap()
+        .into_file_history()
+        .unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].sha, order[0]);
 
     let range = fixture
         .read(ReadOperation::CommitRange {

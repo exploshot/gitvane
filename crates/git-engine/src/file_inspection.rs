@@ -1,0 +1,312 @@
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+
+use git2::{BlameOptions, Delta, DiffOptions, ErrorCode, ObjectType, Oid, Repository, Sort, Tree};
+use shared_errors::Error;
+use shared_types::{FileBlame, FileBlameLine, FileHistoryEntry};
+
+use crate::repository::{git_err, open_repository};
+use crate::validation::validated_diff_path;
+
+const OPERATION: &str = "file_inspection";
+const REGULAR_FILE_MODE: i32 = 0o100644;
+const EXECUTABLE_FILE_MODE: i32 = 0o100755;
+const MAX_FILE_BYTES: usize = 1024 * 1024;
+const MAX_HISTORY_COMMITS: usize = 10_000;
+const MAX_BLAME_LINES: usize = 10_000;
+const MAX_REVISION_BYTES: usize = 4096;
+const DEFAULT_REVISION: &str = "HEAD";
+const LARGE_FILE: &str = "file exceeds the inspection size limit";
+const BINARY_FILE: &str = "binary file cannot be inspected";
+const MISSING_FILE: &str = "path is absent at this revision";
+const HISTORY_LIMIT: &str = "file history exceeds the commit limit";
+const INVALID_TEXT: &str = "file is not UTF-8 text";
+const INVALID_REVISION: &str = "revision is invalid";
+const LINE_MISSING: &str = "blame line is missing";
+const TOO_MANY_LINES: &str = "file has too many lines to blame";
+
+fn refused(path: &str, reason: &'static str) -> Error {
+    Error::FileInspectionRefused { path: path.to_owned(), reason }
+}
+
+fn entry<'tree>(
+    tree: &'tree Tree<'_>,
+    path: &Path,
+) -> Result<Option<git2::TreeEntry<'tree>>, Error> {
+    match tree.get_path(path) {
+        Ok(entry) => Ok(Some(entry)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
+
+fn text_at(
+    repo: &Repository,
+    tree: &Tree<'_>,
+    path: &Path,
+    display: &str,
+) -> Result<Vec<u8>, Error> {
+    let item = entry(tree, path)?.ok_or_else(|| refused(display, MISSING_FILE))?;
+    if item.filemode() != REGULAR_FILE_MODE && item.filemode() != EXECUTABLE_FILE_MODE {
+        return Err(refused(display, BINARY_FILE));
+    }
+    let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
+    let (size, kind) = odb.read_header(item.id()).map_err(|error| git_err(OPERATION, error))?;
+    if kind != ObjectType::Blob {
+        return Err(refused(display, BINARY_FILE));
+    }
+    if size > MAX_FILE_BYTES {
+        return Err(refused(display, LARGE_FILE));
+    }
+    let blob = repo.find_blob(item.id()).map_err(|error| git_err(OPERATION, error))?;
+    if blob.is_binary() || blob.content().contains(&0) {
+        return Err(refused(display, BINARY_FILE));
+    }
+    std::str::from_utf8(blob.content()).map_err(|_| refused(display, INVALID_TEXT))?;
+    Ok(blob.content().to_vec())
+}
+
+fn revision_commit<'repo>(
+    repo: &'repo Repository,
+    revision: Option<&str>,
+) -> Result<git2::Commit<'repo>, Error> {
+    let selected = revision.map_or(DEFAULT_REVISION, |value| value);
+    if selected.is_empty()
+        || selected.len() > MAX_REVISION_BYTES
+        || selected.chars().any(char::is_control)
+    {
+        return Err(Error::Validation { reason: INVALID_REVISION.to_owned() });
+    }
+    repo.revparse_single(selected)
+        .and_then(|object| object.peel_to_commit())
+        .map_err(|error| git_err(OPERATION, error))
+}
+
+fn parent_path(
+    repo: &Repository,
+    origin: &git2::Commit<'_>,
+    path: &str,
+) -> Result<Option<String>, Error> {
+    if origin.parent_count() == 0 {
+        return Ok(None);
+    }
+    let parent = origin.parent(0).map_err(|error| git_err(OPERATION, error))?;
+    let tree = parent.tree().map_err(|error| git_err(OPERATION, error))?;
+    let relative = validated_diff_path(path)?;
+    if entry(&tree, &relative)?.is_some() {
+        return Ok(Some(path.to_owned()));
+    }
+    let diff = history_diff(
+        repo,
+        Some(&tree),
+        &origin.tree().map_err(|error| git_err(OPERATION, error))?,
+    )?;
+    Ok(diff.deltas().find_map(|delta| {
+        if delta.status() == Delta::Renamed
+            && delta.new_file().path_bytes() == Some(relative.as_os_str().as_encoded_bytes())
+        {
+            delta.old_file().path_bytes().map(crate::path_identity::encode)
+        } else {
+            None
+        }
+    }))
+}
+
+fn history_diff<'repo>(
+    repo: &'repo Repository,
+    parent: Option<&Tree<'_>>,
+    current: &Tree<'_>,
+) -> Result<git2::Diff<'repo>, Error> {
+    let mut options = DiffOptions::new();
+    options.disable_pathspec_match(true);
+    let mut diff = repo
+        .diff_tree_to_tree(parent, Some(current), Some(&mut options))
+        .map_err(|error| git_err(OPERATION, error))?;
+    crate::diff::detect_tree_renames(&mut diff)?;
+    Ok(diff)
+}
+
+pub fn file_history(
+    repo_path: &str,
+    path: &str,
+    revision: Option<&str>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<FileHistoryEntry>, Error> {
+    file_history_with_index(repo_path, path, revision, None, checkpoint)
+}
+
+pub fn file_history_with_index(
+    repo_path: &str,
+    path: &str,
+    revision: Option<&str>,
+    indexed_commits: Option<&[String]>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<FileHistoryEntry>, Error> {
+    let selected_path = validated_diff_path(path)?;
+    checkpoint()?;
+    let repo = open_repository(repo_path)?;
+    let selected = revision_commit(&repo, revision)?;
+    let tree = selected.tree().map_err(|error| git_err(OPERATION, error))?;
+    let mut seen = entry(&tree, &selected_path)?.is_some();
+    if seen {
+        text_at(&repo, &tree, &selected_path, path)?;
+    }
+    let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME).map_err(|error| git_err(OPERATION, error))?;
+    walk.push(selected.id()).map_err(|error| git_err(OPERATION, error))?;
+    let selected_sha = selected.id().to_string();
+    let indexed = indexed_commits
+        .filter(|commits| commits.iter().any(|sha| sha == &selected_sha))
+        .map(|commits| {
+            commits
+                .iter()
+                .map(|sha| Oid::from_str(sha).map_err(|error| git_err(OPERATION, error)))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
+    let commits: Box<dyn Iterator<Item = Result<Oid, Error>> + '_> = match indexed {
+        Some(commits) => Box::new(commits.into_iter().map(Ok)),
+        None => Box::new(walk.map(|oid| oid.map_err(|error| git_err(OPERATION, error)))),
+    };
+    let mut paths = HashMap::from([(selected.id(), BTreeSet::from([path.to_owned()]))]);
+    let mut history = Vec::new();
+    for oid in commits {
+        checkpoint()?;
+        let oid = oid?;
+        let Some(current_paths) = paths.remove(&oid) else { continue };
+        let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
+        let tree = commit.tree().map_err(|error| git_err(OPERATION, error))?;
+        let mut parents = Vec::new();
+        for parent in commit.parents() {
+            let parent_tree = parent.tree().map_err(|error| git_err(OPERATION, error))?;
+            parents.push((parent, parent_tree));
+        }
+        for current_path in current_paths {
+            let relative = validated_diff_path(&current_path)?;
+            let current_entry = entry(&tree, &relative)?;
+            let current_identity = current_entry.as_ref().map(|item| (item.id(), item.filemode()));
+            let mut selected_change = None;
+            if parents.is_empty() && current_identity.is_some() {
+                selected_change = Some((None, None));
+            }
+            for (parent, parent_tree) in &parents {
+                let parent_entry = entry(parent_tree, &relative)?;
+                let parent_identity =
+                    parent_entry.as_ref().map(|item| (item.id(), item.filemode()));
+                let changed = parent_identity != current_identity;
+                let previous_path =
+                    if changed && current_identity.is_some() && parent_identity.is_none() {
+                        let diff = history_diff(&repo, Some(parent_tree), &tree)?;
+                        diff.deltas().find_map(|delta| {
+                            if delta.status() == Delta::Renamed
+                                && delta.new_file().path_bytes()
+                                    == Some(relative.as_os_str().as_encoded_bytes())
+                            {
+                                delta.old_file().path_bytes().map(crate::path_identity::encode)
+                            } else {
+                                None
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                if changed && selected_change.is_none() {
+                    selected_change = Some((Some(parent.id()), previous_path.clone()));
+                }
+                let inherited = match previous_path.as_deref() {
+                    Some(previous) => previous,
+                    None => &current_path,
+                };
+                paths.entry(parent.id()).or_insert_with(BTreeSet::new).insert(inherited.to_owned());
+                if !seen && changed && parent_entry.is_some() {
+                    text_at(&repo, parent_tree, &relative, path)?;
+                    seen = true;
+                }
+            }
+            if let Some((parent, previous_path)) = selected_change {
+                if history.len() == MAX_HISTORY_COMMITS {
+                    return Err(refused(path, HISTORY_LIMIT));
+                }
+                history.push(FileHistoryEntry {
+                    sha: oid.to_string(),
+                    path: current_path,
+                    previous_path,
+                    parent_sha: parent.map(|value| value.to_string()),
+                    summary: commit
+                        .summary()
+                        .map_err(|_| refused(path, INVALID_TEXT))?
+                        .ok_or_else(|| refused(path, INVALID_TEXT))?
+                        .to_owned(),
+                    timestamp: commit.author().when().seconds(),
+                });
+                seen = true;
+            }
+        }
+    }
+    if seen { Ok(history) } else { Err(refused(path, MISSING_FILE)) }
+}
+
+pub fn file_blame(
+    repo_path: &str,
+    path: &str,
+    revision: Option<&str>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<FileBlame, Error> {
+    let relative = validated_diff_path(path)?;
+    checkpoint()?;
+    let repo = open_repository(repo_path)?;
+    let commit = revision_commit(&repo, revision)?;
+    let tree = commit.tree().map_err(|error| git_err(OPERATION, error))?;
+    let bytes = text_at(&repo, &tree, &relative, path)?;
+    let source = std::str::from_utf8(&bytes).map_err(|_| refused(path, INVALID_TEXT))?;
+    if source.lines().count() > MAX_BLAME_LINES {
+        return Err(refused(path, TOO_MANY_LINES));
+    }
+    let mut options = BlameOptions::new();
+    options.newest_commit(commit.id());
+    let blame = repo
+        .blame_file(&relative, Some(&mut options))
+        .map_err(|error| git_err(OPERATION, error))?;
+    let mut lines = Vec::new();
+    let mut parent_paths: HashMap<(Oid, String), Option<String>> = HashMap::new();
+    for (index, content) in source.lines().enumerate() {
+        checkpoint()?;
+        let number = index + 1;
+        let hunk = blame.get_line(number).ok_or_else(|| refused(path, LINE_MISSING))?;
+        let sha: Oid = hunk.final_commit_id();
+        let origin = repo.find_commit(sha).map_err(|error| git_err(OPERATION, error))?;
+        let original_path = hunk
+            .path()
+            .map(|value| crate::path_identity::encode(value.as_os_str().as_encoded_bytes()))
+            .ok_or_else(|| refused(path, MISSING_FILE))?;
+        let parent_key = (sha, original_path.clone());
+        let previous_path = match parent_paths.get(&parent_key) {
+            Some(cached) => cached.clone(),
+            None => {
+                let computed = parent_path(&repo, &origin, &original_path)?;
+                parent_paths.insert(parent_key, computed.clone());
+                computed
+            }
+        };
+        lines.push(FileBlameLine {
+            number,
+            content: content.to_owned(),
+            sha: sha.to_string(),
+            original_path,
+            original_line: hunk.orig_start_line() + number - hunk.final_start_line(),
+            timestamp: origin.author().when().seconds(),
+            summary: origin
+                .summary()
+                .map_err(|_| refused(path, INVALID_TEXT))?
+                .ok_or_else(|| refused(path, INVALID_TEXT))?
+                .to_owned(),
+            parent_sha: if origin.parent_count() == 0 {
+                None
+            } else {
+                Some(origin.parent_id(0).map_err(|error| git_err(OPERATION, error))?.to_string())
+            },
+            parent_path: previous_path,
+        });
+    }
+    Ok(FileBlame { revision: commit.id().to_string(), path: path.to_owned(), lines })
+}

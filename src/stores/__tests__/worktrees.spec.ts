@@ -109,6 +109,84 @@ describe('repository worktree slice', () => {
     expect(store.error).toEqual(missing)
   })
 
+  it.each(['result', 'rejection'] as const)('keeps a healthy repository open when a linked worktree blocks a full %s scan', async failureMode => {
+    const store = useRepositoryStore()
+    const refusal: IpcError = { code: 'repository_not_in_session', message: 'Linked worktree grant failed.' }
+    store.$patch({ repoPath: current.path, loadState: 'ready', status })
+    expect(records.length).toBeGreaterThan(1)
+    if (failureMode === 'result') commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: refusal })
+    else commands.getWorktreeStates.mockRejectedValueOnce(refusal)
+
+    await store.loadWorktrees()
+
+    expect(commands.getRepositoryStatus).toHaveBeenCalledWith(current.path)
+    expect(store.loadState).toBe('ready')
+    expect(store.error).toBeNull()
+    expect(store.worktreeLoadState).toBe('ready')
+    expect(store.worktreeRows).toHaveLength(records.length)
+    expect(store.worktreeRows.find(row => row.worktree.path === current.path)?.state?.status).toEqual(status)
+    const linkedRows = store.worktreeRows.filter(row => row.worktree.path !== current.path)
+    expect(linkedRows.length).toBeGreaterThan(0)
+    expect(linkedRows.every(row => row.state === null && row.error?.code === 'worktree'
+      && row.error?.message === WORKTREE_COPY.unavailable)).toBe(true)
+  })
+
+  it.each(['result', 'rejection'] as const)('keeps a healthy repository open when a linked worktree blocks a lazy %s scan', async failureMode => {
+    const store = useRepositoryStore()
+    const refusal: IpcError = { code: 'repository_not_in_session', message: 'Linked worktree grant failed.' }
+    store.$patch({ repoPath: current.path, loadState: 'ready', status })
+    await store.loadWorktrees(null, true)
+    expect(store.worktreeRows.length).toBeGreaterThan(1)
+    if (failureMode === 'result') commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: refusal })
+    else commands.getWorktreeStates.mockRejectedValueOnce(refusal)
+
+    await store.loadLazyWorktreeStatuses()
+
+    expect(commands.getRepositoryStatus).toHaveBeenCalledWith(current.path)
+    expect(store.loadState).toBe('ready')
+    expect(store.error).toBeNull()
+    expect(store.worktreeRows.find(row => row.worktree.path === current.path)?.state?.status).toEqual(status)
+    const linkedRows = store.worktreeRows.filter(row => row.worktree.path !== current.path)
+    expect(linkedRows.length).toBeGreaterThan(0)
+    expect(linkedRows.every(row => row.state === null && row.error?.code === 'worktree'
+      && row.error?.message === WORKTREE_COPY.unavailable)).toBe(true)
+  })
+
+  it('marks the repository unavailable when its status probe confirms the bulk refusal', async () => {
+    const store = useRepositoryStore()
+    const refusal: IpcError = { code: 'repository_not_in_session', message: 'Repository grant expired.' }
+    store.$patch({ repoPath: current.path, loadState: 'ready', status })
+    expect(records.length).toBeGreaterThan(1)
+    commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: refusal })
+    commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'error', error: refusal })
+
+    await store.loadWorktrees()
+
+    expect(store.loadState).toBe('error')
+    expect(store.error).toEqual(refusal)
+    expect(store.worktreeLoadState).toBe('error')
+  })
+
+  it.each(['error', 'rejection', 'invalid'] as const)('keeps the repository open when its linked-scan status probe returns %s', async outcome => {
+    const store = useRepositoryStore()
+    const refusal: IpcError = { code: 'repository_not_in_session', message: 'Linked worktree grant failed.' }
+    store.$patch({ repoPath: current.path, loadState: 'ready', status })
+    expect(records.length).toBeGreaterThan(1)
+    commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: refusal })
+    if (outcome === 'error') commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'error', error: failure })
+    if (outcome === 'rejection') commands.getRepositoryStatus.mockRejectedValueOnce(failure)
+    if (outcome === 'invalid') commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: { head: 42 } })
+
+    await store.loadWorktrees()
+
+    expect(store.loadState).toBe('ready')
+    expect(store.error).toBeNull()
+    expect(store.worktreeRows).toHaveLength(records.length)
+    expect(store.worktreeRows.length).toBeGreaterThan(0)
+    expect(store.worktreeRows.every(row => row.state === null
+      && row.error?.code === (outcome === 'invalid' ? 'validation' : 'worktree'))).toBe(true)
+  })
+
   it('shares an in-flight list request between worktree callers for one repository', async () => {
     const store = useRepositoryStore()
     store.$patch({ repoPath: current.path, loadState: 'ready', status })

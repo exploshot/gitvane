@@ -11,7 +11,7 @@ import { SHELL_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import { READ_LANE } from '@/constants/repositoryRefresh'
-import { WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
+import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { useGraphPages } from '@/composables/useGraphPages'
 import { workingListScope } from '@/composables/useDiffTarget'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -96,6 +96,25 @@ describe('repository refresh reconciliation', () => {
     const failures = useBackgroundTasksStore().failures
     expect(failures.length).toBeGreaterThan(0)
     expect(failures[0]?.retry).toBeNull()
+  })
+
+  it('keeps refresh ready when a linked worktree grant fails after the repository status succeeds', async () => {
+    const store = ready()
+    const refusal: IpcError = { code: 'repository_not_in_session', message: 'Linked worktree grant failed.' }
+    commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: refusal })
+
+    expect(await store.refreshRepository()).toBe(true)
+
+    expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(2)
+    expect(store.loadState).toBe('ready')
+    expect(store.error).toBeNull()
+    expect(store.refreshState).toBe('ready')
+    expect(store.worktreeRows.length).toBeGreaterThan(1)
+    expect(store.worktreeRows.find(row => row.worktree.path === repoPath)?.state?.status).toEqual(clean)
+    const linkedRows = store.worktreeRows.filter(row => row.worktree.path !== repoPath)
+    expect(linkedRows.length).toBeGreaterThan(0)
+    expect(linkedRows.every(row => row.state === null && row.error?.code === 'worktree'
+      && row.error?.message === WORKTREE_COPY.unavailable)).toBe(true)
   })
 
   it.each(refreshCommands)('marks bindings unavailable when refresh %s rejects', async command => {

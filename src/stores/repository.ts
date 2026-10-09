@@ -30,7 +30,7 @@ import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { READ_LANE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { READ_LANE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
@@ -46,12 +46,30 @@ import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, 
 async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: ReadLane = READ_LANE.interactive): Promise<Result<WorktreeRow[], IpcError>> {
   if (worktrees.length === 0) return { status: 'ok', data: [] }
   const requested = new Map(worktrees.map(worktree => [worktree.path, worktree]))
+  const readFailure = async (error: IpcError): Promise<Result<WorktreeRow[], IpcError>> => {
+    if (error.code !== REPOSITORY_SESSION_ERROR_CODE || !worktrees.some(worktree => worktree.path !== repoPath)) {
+      if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) return { status: 'error', error }
+      return { status: 'ok', data: worktrees.map(worktree => ({ worktree, state: null, error })) }
+    }
+    let rootStatus: Result<RepositoryStatus, IpcError>
+    try {
+      rootStatus = await fetchRepositoryStatus(repoPath)
+    } catch (reason: unknown) {
+      rootStatus = { status: 'error', error: repositoryIpcError(reason, WORKTREE_COPY.unavailable) }
+    }
+    if (rootStatus.status === 'error') {
+      if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(rootStatus.error.code)) return rootStatus
+      return { status: 'ok', data: worktrees.map(worktree => ({ worktree, state: null, error: { code: 'worktree', message: WORKTREE_COPY.unavailable } })) }
+    }
+    if (!isRefreshStatus(rootStatus.data)) return { status: 'ok', data: worktrees.map(worktree => ({ worktree, state: null, error: { code: 'validation', message: WORKTREE_COPY.invalid } })) }
+    const verifiedStatus = rootStatus.data
+    return { status: 'ok', data: worktrees.map(worktree => worktree.path === repoPath
+      ? { worktree, state: { worktree, isCurrent: true, status: verifiedStatus }, error: null }
+      : { worktree, state: null, error: { code: 'worktree', message: WORKTREE_COPY.unavailable } }) }
+  }
   try {
     const response = await commands.getWorktreeStates(repoPath, worktrees.map(worktree => worktree.path), lane)
-    if (response.status === 'error') {
-      if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(response.error.code)) return response
-      return { status: 'ok', data: worktrees.map(worktree => ({ worktree, state: null, error: response.error })) }
-    }
+    if (response.status === 'error') return readFailure(response.error)
     if (!Array.isArray(response.data) || response.data.length !== requested.size) {
       return { status: 'ok', data: worktrees.map(worktree => ({ worktree, state: null, error: { code: 'validation', message: WORKTREE_COPY.invalid } })) }
     }
@@ -76,8 +94,10 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
     return { status: 'ok', data: worktrees.map(worktree => results.get(worktree.path)!) }
   } catch (reason: unknown) {
     const error = repositoryIpcError(reason, WORKTREE_COPY.unavailable)
-    if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) return { status: 'error', error }
-    return { status: 'ok', data: worktrees.map(worktree => ({ worktree, state: null, error: worktreeError(reason) })) }
+    if (!REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
+      return { status: 'ok', data: worktrees.map(worktree => ({ worktree, state: null, error: worktreeError(reason) })) }
+    }
+    return readFailure(error)
   }
 }
 

@@ -34,7 +34,7 @@ CONSOLIDATED_TESTS = {
     'shared-errors': ('shared_errors_integration', 25),
     'shared-types': ('shared_types_integration', 407),
     'workspace-runtime': ('workspace_runtime_integration', 835),
-    'gitvane-cli': ('gitvane_cli_integration', 1069),
+    'gitvane-cli': ('gitvane_cli_integration', 1070),
 }
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'stack_land', 27),
@@ -85,12 +85,12 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': '485cf936df71bdffb8741307dcc0e57dafafc119d6ef31bb9f07b0914e6ec393',
     'store': 'a77336ae6e931394cad303ac6d4839475f66b450fd740093f95d284d3df09e10',
-    'providers': 'e5587bdb0c826f6909529b6eeb8ad306b0a1c667d869e21532e18b88a5562804',
+    'providers': 'dcbbe883dea8bb509594e97b6bf1c9a10353e8757a8d4cb715847ad58212dae4',
     'shared-errors': '666f08b1284cc535f1382621b977610ca9cc57c186f985542b73493f27612065',
     'shared-types': 'eef22e581e1f6f757d5ac581d62a4d279c54cbbc275be4e518bab214c5f02fb0',
     'workspace-runtime': 'e74303e5c7c97281b8d485061abeb3014942c3d387f2dde006210290942253e0',
     'workspace-runtime+lease-test-support': '78961f74105fad273058676ebead0ba92475123408ec44d14e33d45ea331bd6d',
-    'gitvane-cli': 'beab148aa96fae093ae25cbdbf09894238d2c04e43bb2598701e22c686247a23',
+    'gitvane-cli': '5d8e127442ced469c807de4ed24163c3ddb7e9be64ee7b32057cbc555428441e',
     'gitvane-core/review_analysis': '50c125e6b43e78ef251fd15041f185d7163c67faacc1d8d217d193f18b42ec72',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }

@@ -20,8 +20,10 @@ POLL_SECONDS = 1
 STOP_SECONDS = 3
 OUTPUT_CHUNK_BYTES = 65536
 RED = 'GATE RED'
+GREEN = 'GATE GREEN'
 STALLED = 'GATE STALLED'
 ROOT = Path(__file__).resolve().parents[2]
+GATE_SUMMARY = ROOT / 'tools/agent-queue/agentq_gate.py'
 GIT_HOOKS_PATH = Path('.claude/hooks/git')
 EXECUTABLE_GIT_MODE = '100755'
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
@@ -320,6 +322,58 @@ def run(args):
                 signal.signal(signum, handler)
 
 
+def git(*arguments):
+    result = subprocess.run(['git', *arguments], capture_output=True, text=True, check=True)
+    return result.stdout.strip()
+
+
+def verify(args):
+    stamp = Path(args.stamp)
+    log = Path(args.log)
+    raw = Path(args.raw)
+    stamp.unlink(missing_ok=True)
+    try:
+        revision = git('rev-parse', '--verify', 'HEAD^{commit}')
+        tree = git('rev-parse', '--verify', revision + '^{tree}')
+        if git('status', '--porcelain', '--untracked-files=all'):
+            raise ValueError('verify refuses a dirty tree: commit or stash first')
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        verdict(log, RED, str(error))
+        print(f'verify: {error}', file=sys.stderr)
+        return 1
+
+    status = run(args)
+    if status:
+        if log.exists() and log.read_text().startswith(STALLED):
+            return status
+        try:
+            summary = subprocess.run([sys.executable, str(GATE_SUMMARY), 'summary', str(raw)],
+                                     capture_output=True, check=True).stdout
+            log.write_bytes(summary + b'---\n' + raw.read_bytes())
+            raw.unlink()
+        except (OSError, subprocess.CalledProcessError) as error:
+            verdict(log, RED, f'Cannot summarize gate failure ({error})')
+        print(RED)
+        return status
+
+    try:
+        if (git('rev-parse', '--verify', 'HEAD^{commit}') != revision
+                or git('rev-parse', '--verify', 'HEAD^{tree}') != tree
+                or git('status', '--porcelain', '--untracked-files=all')):
+            raise ValueError('HEAD or working tree changed during verification')
+        output = raw.read_bytes()
+        log.write_bytes(f'{GREEN}\nfailing tests: none\n'.encode() + output)
+        stamp.write_text(revision + '\n')
+        raw.unlink()
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        stamp.unlink(missing_ok=True)
+        verdict(log, RED, f'Verification evidence rejected ({error})')
+        print(f'verify: {error}', file=sys.stderr)
+        return 1
+    print(GREEN)
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='action', required=True)
@@ -334,22 +388,25 @@ def main():
             sub.add_argument('--pid', required=True, type=int)
         if action != 'stale':
             sub.add_argument('--token', required=True)
-    supervise = commands.add_parser('run')
-    supervise.add_argument('--log', required=True)
-    supervise.add_argument('--raw', required=True)
-    supervise.add_argument('--silence-seconds', required=True, type=float)
-    supervise.add_argument('--lock')
-    supervise.add_argument('--token')
-    supervise.add_argument('--stream', action='store_true')
-    supervise.add_argument('command', nargs=argparse.REMAINDER)
+    for action in ('run', 'verify'):
+        supervise = commands.add_parser(action)
+        supervise.add_argument('--log', required=True)
+        supervise.add_argument('--raw', required=True)
+        supervise.add_argument('--silence-seconds', required=True, type=float)
+        supervise.add_argument('--lock')
+        supervise.add_argument('--token')
+        supervise.add_argument('--stream', action='store_true')
+        if action == 'verify':
+            supervise.add_argument('--stamp', required=True)
+        supervise.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if args.action == 'run':
+    if args.action in ('run', 'verify'):
         if args.command[:1] == ['--']:
             args.command = args.command[1:]
         if not args.command:
-            parser.error('run requires a command')
+            parser.error(f'{args.action} requires a command')
     return {'preflight': preflight, 'owner': owner, 'stale': stale,
-            'release': release, 'run': run}[args.action](args)
+            'release': release, 'run': run, 'verify': verify}[args.action](args)
 
 
 if __name__ == '__main__':

@@ -158,3 +158,45 @@ async fn gui_owner_recovers_selected_interrupted_draft_while_peer_remains_blocke
     peer.close().await.expect("peer closed");
     owner.close().await.expect("owner closed");
 }
+
+#[tokio::test]
+async fn gui_recovery_waits_for_peer_submission_receipt() {
+    let directory = tempfile::TempDir::new().expect("temporary directory");
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let head = seeded_oid(HEAD_SEED);
+    let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
+    seed_chain_async(&owner, &head).await;
+    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    owner.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
+    let peer = store::open_peer_sql_store(&app_data_dir).expect("peer store opened");
+
+    peer.begin_review_draft_submission(
+        draft.id.clone(),
+        draft.pull_request_id.clone(),
+        SUBMITTING_AT,
+        None,
+    )
+    .await
+    .expect("peer submission started");
+    let recovery = owner
+        .recover_interrupted_review_draft_submission(draft.id.clone(), SUBMITTING_AT + 1)
+        .await;
+    assert!(matches!(recovery, Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })));
+
+    peer.transition_review_draft_state(
+        draft.id.clone(),
+        ReviewDraftState::Submitting,
+        ReviewDraftState::Submitted,
+        SUBMITTING_AT + 2,
+    )
+    .await
+    .expect("peer recorded provider receipt");
+    let recorded = owner
+        .find_review_draft(draft.id)
+        .await
+        .expect("confirmed draft lookup")
+        .expect("confirmed draft present");
+    assert_eq!(recorded.state, ReviewDraftState::Submitted);
+    peer.close().await.expect("peer closed");
+    owner.close().await.expect("owner closed");
+}

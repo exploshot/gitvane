@@ -41,8 +41,8 @@ use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::local_checks;
 use crate::sql::migrate::{apply_migrations, require_current_migrations};
 use crate::sql::open::{
-    GuiOwnerLock, acquire_gui_owner_lock, open_migrated, restrict_sidecars, sidecar_path,
-    sql_database_path, with_migration_lock,
+    GuiOwnerLock, ReviewSubmissionLock, acquire_gui_owner_lock, acquire_review_submission_lock,
+    open_migrated, restrict_sidecars, sidecar_path, sql_database_path, with_migration_lock,
 };
 use crate::sql::presets::PresetSeedOutcome;
 use crate::sql::provider_account_teams::{self, ProviderAccountTeamRefresh};
@@ -121,6 +121,7 @@ type Job = Box<dyn FnOnce(&mut WorkerState) + Send>;
 struct WorkerState {
     connection: Option<SqliteConnection>,
     gui_owner_lock: Option<GuiOwnerLock>,
+    review_submission_locks: Vec<(RecordId, ReviewSubmissionLock)>,
     path: PathBuf,
     closed: bool,
     schema_policy: SchemaPolicy,
@@ -159,6 +160,7 @@ impl WorkerState {
         self.connection = None;
         self.closed = true;
         self.gui_owner_lock = None;
+        self.review_submission_locks.clear();
         flushed
     }
 
@@ -417,6 +419,7 @@ fn start_store(
         WorkerState {
             connection: Some(connection),
             gui_owner_lock,
+            review_submission_locks: Vec::new(),
             path: path.clone(),
             closed: false,
             schema_policy,
@@ -1828,8 +1831,18 @@ impl SqlStore {
         next: ReviewDraftState,
         updated_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
-            store::transition_review_draft_state(connection, &id, expected, next, updated_at)
+        self.with_state(move |state| {
+            store::transition_review_draft_state(
+                state.connection()?,
+                &id,
+                expected,
+                next,
+                updated_at,
+            )?;
+            if expected == ReviewDraftState::Submitting && next != ReviewDraftState::Submitting {
+                state.review_submission_locks.retain(|(locked_id, _)| locked_id != &id);
+            }
+            Ok(())
         })
         .await
     }
@@ -1845,6 +1858,7 @@ impl SqlStore {
             } else {
                 Some(acquire_gui_owner_lock(&state.path)?)
             };
+            let _submission = acquire_review_submission_lock(&state.path, true)?;
             store::transition_review_draft_state(
                 state.connection()?,
                 &id,
@@ -1863,14 +1877,17 @@ impl SqlStore {
         updated_at: i64,
         server_started_at: Option<i64>,
     ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
-        self.call(move |connection| {
-            store::begin_review_draft_submission(
-                connection,
+        self.with_state(move |state| {
+            let lock = acquire_review_submission_lock(&state.path, false)?;
+            let result = store::begin_review_draft_submission(
+                state.connection()?,
                 &id,
                 &expected_pull_request_id,
                 updated_at,
                 server_started_at,
-            )
+            )?;
+            state.review_submission_locks.push((id, lock));
+            Ok(result)
         })
         .await
     }
@@ -1885,8 +1902,10 @@ impl SqlStore {
         id: RecordId,
         confirmed_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
-            store::confirm_review_draft_submission(connection, &id, confirmed_at)
+        self.with_state(move |state| {
+            store::confirm_review_draft_submission(state.connection()?, &id, confirmed_at)?;
+            state.review_submission_locks.retain(|(locked_id, _)| locked_id != &id);
+            Ok(())
         })
         .await
     }

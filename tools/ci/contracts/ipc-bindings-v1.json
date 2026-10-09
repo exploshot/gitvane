@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "bd42f7e31a25b55b45e141ee43b82d346afa985a",
-  "commandCount": 335,
+  "commandCount": 338,
   "commands": [
     "send_bus_message",
     "get_gui_bus_principal",
@@ -179,6 +179,7 @@
     "revert_commit",
     "apply_history_edit",
     "preview_destructive_operation",
+    "inspect_context_target",
     "create_branch",
     "delete_branch",
     "rename_branch",
@@ -215,6 +216,8 @@
     "list_diff_files",
     "resolve_merge_base",
     "get_diff_file",
+    "get_file_history",
+    "get_file_blame",
     "get_diff_file_stats",
     "get_diff_context",
     "read_working_file",

@@ -1,11 +1,13 @@
 use std::path::Path;
 
 use git2::{
-    Branch, BranchType, CheckoutNotificationType, ErrorClass, ErrorCode, Repository,
+    Branch, BranchType, CheckoutNotificationType, ConfigLevel, ErrorClass, ErrorCode, Repository,
     build::CheckoutBuilder,
 };
 use shared_errors::Error;
-use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, CheckoutRequest};
+use shared_types::{
+    BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, CheckoutRequest, ContextTargetState,
+};
 
 use crate::{
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -19,6 +21,8 @@ const CHECKOUT: &str = "checkout";
 const CHECKOUT_REFUSED: &str = "checkout_refused";
 const CREATE: &str = "create_branch";
 const DELETE: &str = "delete_branch";
+const INSPECT_CONTEXT_TARGET: &str = "inspect_context_target";
+const STALE_BRANCH: &str = "branch tip changed since the menu opened";
 const INVALID_BRANCH: &str = "invalid local branch name";
 const INVALID_REMOTE: &str = "remote-tracking branch must identify a concrete branch";
 const INVALID_STATE: &str =
@@ -186,6 +190,11 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
     validate_branch_name(&request.branch_name)?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
+    let _reservation_lock = if request.expected_tip_oid.is_some() {
+        Some(crate::checkout_reservations::lock(repo_path)?)
+    } else {
+        None
+    };
     let mut branch = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {
         if err.code() == ErrorCode::NotFound {
             Error::GitRefNotFound {
@@ -196,6 +205,15 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
             git_err(DELETE, err)
         }
     })?;
+    if let Some(expected_tip_oid) = &request.expected_tip_oid {
+        let expected_tip = validated_oid(expected_tip_oid)?;
+        if branch.get().target() != Some(expected_tip) {
+            return Err(Error::BranchMutationRefused {
+                branch_name: request.branch_name.clone(),
+                detail: STALE_BRANCH.into(),
+            });
+        }
+    }
     if branch.is_head() {
         return Err(Error::BranchMutationRefused {
             branch_name: request.branch_name.clone(),
@@ -207,6 +225,47 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
             branch_name: request.branch_name.clone(),
             detail: UNMERGED_BRANCH.into(),
         });
+    }
+    if let Some(expected_tip_oid) = &request.expected_tip_oid {
+        let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name);
+        let worktrees = list_worktrees(repo_path)?;
+        if let Some(reason) =
+            worktrees.iter().find_map(|worktree| worktree.unavailable_reason.as_ref())
+        {
+            return Err(Error::Git {
+                operation: DELETE,
+                detail: format!("{WORKTREE_STATE_UNVERIFIED}: {reason:?}"),
+            });
+        }
+        if let Some(worktree) = worktrees
+            .into_iter()
+            .find(|worktree| worktree.branch_name.as_deref() == Some(&request.branch_name))
+        {
+            return Err(Error::BranchMutationRefused {
+                branch_name: request.branch_name.clone(),
+                detail: format!("{OCCUPIED_BRANCH}: {}", worktree.path),
+            });
+        }
+        let mut transaction = repo.transaction().map_err(|err| git_err(DELETE, err))?;
+        transaction.lock_ref(&branch_ref).map_err(|err| git_err(DELETE, err))?;
+        let current = repo.find_reference(&branch_ref).map_err(|err| {
+            if err.code() == ErrorCode::NotFound {
+                Error::GitRefNotFound { operation: DELETE, git_ref: branch_ref.clone() }
+            } else {
+                git_err(DELETE, err)
+            }
+        })?;
+        let expected_tip = validated_oid(expected_tip_oid)?;
+        if current.target() != Some(expected_tip) {
+            return Err(Error::BranchMutationRefused {
+                branch_name: request.branch_name.clone(),
+                detail: STALE_BRANCH.into(),
+            });
+        }
+        transaction.remove(&branch_ref).map_err(|err| git_err(DELETE, err))?;
+        transaction.commit().map_err(|err| git_err(DELETE, err))?;
+        remove_branch_config(&repo, &request.branch_name)?;
+        return Ok(());
     }
     branch.delete().map_err(|err| {
         let linked_worktree_refusal = format!(
@@ -221,6 +280,122 @@ pub fn delete_branch(repo_path: &str, request: &BranchDeleteRequest) -> Result<(
         } else {
             git_err(DELETE, err)
         }
+    })
+}
+
+fn remove_branch_config(repo: &Repository, branch_name: &str) -> Result<(), Error> {
+    let prefix = format!("branch.{branch_name}.");
+    let mut config = repo
+        .config()
+        .and_then(|config| config.open_level(ConfigLevel::Local))
+        .map_err(|err| git_err(DELETE, err))?;
+    let mut names = Vec::new();
+    let mut entries = config.entries(None).map_err(|err| git_err(DELETE, err))?;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|err| git_err(DELETE, err))?;
+        let name = String::from_utf8_lossy(entry.name_bytes());
+        if name.strip_prefix(&prefix).is_some_and(|variable| !variable.contains('.')) {
+            names.push(name.into_owned());
+        }
+    }
+    drop(entries);
+    for name in names {
+        config.remove_multivar(&name, ".*").map_err(|err| git_err(DELETE, err))?;
+    }
+    Ok(())
+}
+
+pub fn inspect_context_target(
+    repo_path: &str,
+    commit_oid: &str,
+    branch_name: Option<&str>,
+) -> Result<ContextTargetState, Error> {
+    let repo = open_repository(repo_path)?;
+    let oid = validated_oid(commit_oid)?;
+    let commit = repo.find_commit(oid).map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
+    let (branch_merged, branch_checked_out) = if let Some(name) = branch_name {
+        validate_branch_name(name)?;
+        let branch = repo.find_branch(name, BranchType::Local).map_err(|err| {
+            if err.code() == ErrorCode::NotFound {
+                Error::GitRefNotFound {
+                    operation: INSPECT_CONTEXT_TARGET,
+                    git_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{name}"),
+                }
+            } else {
+                git_err(INSPECT_CONTEXT_TARGET, err)
+            }
+        })?;
+        if branch.get().target() != Some(oid) {
+            return Err(Error::BranchMutationRefused {
+                branch_name: name.to_owned(),
+                detail: STALE_BRANCH.into(),
+            });
+        }
+        let merged = branch_is_merged(&repo, &branch, INSPECT_CONTEXT_TARGET)?;
+        let worktrees = list_worktrees(repo_path)?;
+        let occupied = if worktrees.iter().any(|tree| tree.branch_name.as_deref() == Some(name)) {
+            Some(true)
+        } else if worktrees.iter().any(|tree| tree.unavailable_reason.is_some()) {
+            None
+        } else {
+            Some(false)
+        };
+        (Some(merged), occupied)
+    } else {
+        (None, None)
+    };
+    let head = match repo.head() {
+        Ok(head) if head.is_branch() => Some(head),
+        Ok(_) => None,
+        Err(err) if matches!(err.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
+        Err(err) => return Err(git_err(INSPECT_CONTEXT_TARGET, err)),
+    };
+    let (rewrite_reachable, interactive_rebase_range, replay_blocked) = if let Some(head) = head {
+        let head_oid =
+            head.peel_to_commit().map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?.id();
+        let reachable = head_oid == oid
+            || repo
+                .graph_descendant_of(head_oid, oid)
+                .map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
+        let range_available = head_oid != oid && reachable;
+        let replay_blocked = if range_available {
+            let mut walk = repo.revwalk().map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
+            walk.push(head_oid).map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
+            walk.hide(oid).map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
+            let mut blocked = false;
+            for range_oid in walk {
+                let range_oid = range_oid.map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
+                if repo
+                    .find_commit(range_oid)
+                    .map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?
+                    .parent_count()
+                    > 1
+                {
+                    blocked = true;
+                    break;
+                }
+            }
+            blocked
+        } else {
+            false
+        };
+        (reachable, range_available, replay_blocked)
+    } else {
+        (false, false, false)
+    };
+    let parent = if commit.parent_count() > 0 {
+        Some(commit.parent(0).map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?)
+    } else {
+        None
+    };
+    Ok(ContextTargetState {
+        rewrite_reachable,
+        interactive_rebase_range,
+        replay_blocked,
+        has_parent: parent.is_some(),
+        has_older_neighbor: parent.is_some_and(|older| older.parent_count() > 0),
+        branch_merged,
+        branch_checked_out,
     })
 }
 

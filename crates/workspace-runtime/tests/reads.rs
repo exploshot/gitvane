@@ -233,12 +233,19 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     let operations = vec![
         ReadOperation::CommitGraph { seed_filter: None },
         ReadOperation::Branches {},
-        ReadOperation::BranchHygiene { base_ref: "HEAD".into() },
+        ReadOperation::BranchHygiene {
+            base_ref: "HEAD".into(),
+            stale_after_days: workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+        },
         ReadOperation::Tags {},
         ReadOperation::ResolveRevision { revision: "HEAD".into() },
         ReadOperation::ResolveMergeBase {
             base_sha: commit_sha.clone(),
             head_sha: commit_sha.clone(),
+        },
+        ReadOperation::ContextTarget {
+            commit_oid: commit_sha.clone(),
+            branch_name: Some("main".into()),
         },
         ReadOperation::Status {},
         ReadOperation::WorktreeStates { paths: vec![path.to_str().unwrap().to_owned()] },
@@ -328,6 +335,8 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::GraphDateMap(_)
             | ReadResult::GraphDateSelection(_)
             | ReadResult::GraphHeatRange(_)
+            | ReadResult::FileHistory(_)
+            | ReadResult::FileBlame(_)
             | ReadResult::LogPage { .. } => panic!("unexpected operation"),
             ReadResult::ConfiguredFetchRefspecs(refspecs) => {
                 assert_eq!(refspecs.len(), 1);
@@ -335,6 +344,15 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             }
             ReadResult::ConfiguredPullPolicy(policy) => {
                 assert_eq!(policy, Some(shared_types::PullPolicy::Rebase));
+            }
+            ReadResult::ContextTarget(state) => {
+                assert!(state.rewrite_reachable);
+                assert!(!state.interactive_rebase_range);
+                assert!(!state.replay_blocked);
+                assert!(!state.has_parent);
+                assert!(!state.has_older_neighbor);
+                assert_eq!(state.branch_merged, Some(true));
+                assert_eq!(state.branch_checked_out, Some(true));
             }
             ReadResult::StashShowConfig(config) => {
                 assert!(config.stat);

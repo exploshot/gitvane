@@ -73,6 +73,10 @@ const LOG_AUTHOR_HELP: &str = "Select commits whose author matches this Git patt
 const LOG_SINCE_HELP: &str = "Select commits newer than this Git date";
 const LOG_UNTIL_HELP: &str = "Select commits older than this Git date";
 const LOG_ONELINE_HELP: &str = "Show abbreviated commit ids and subjects";
+const LOG_FOLLOW_HELP: &str = "Show commits affecting a file across renames";
+const BLAME_ABOUT: &str = "Show the commit responsible for each file line";
+const BLAME_PATH_HELP: &str = "File path relative to the repository root";
+const BLAME_REV_HELP: &str = "Revision to blame instead of the current commit";
 const SHOW_ABOUT: &str = "Show a commit and its first-parent diff";
 const DIFF_ABOUT: &str = "Show a diff";
 const DIFF_STAGED_HELP: &str = "Diff the index against HEAD";
@@ -108,6 +112,8 @@ const STACK_ABOUT: &str = "Inspect and manage stacked branches";
 const MCP_ABOUT: &str = "Serve commands as MCP tools over stdio";
 const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository command";
 const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log selection";
+const LOG_FOLLOW_OPTIONS_ERROR: &str =
+    "file history does not accept graph, page, filter or ref options";
 const GRAPH_SUBCOMMAND_OPTIONS_ERROR: &str =
     "graph page options cannot be used with graph subcommands";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
@@ -241,8 +247,17 @@ pub enum Command {
         until: Option<String>,
         #[arg(long, help = LOG_ONELINE_HELP)]
         oneline: bool,
+        #[arg(long, alias = "path", value_name = "PATH", help = LOG_FOLLOW_HELP, value_parser = crate::parse_text)]
+        follow: Option<String>,
         #[arg(value_name = "REF", help = LOG_REF_HELP)]
         refs: Vec<String>,
+    },
+    #[command(about = BLAME_ABOUT)]
+    Blame {
+        #[arg(value_name = "PATH", help = BLAME_PATH_HELP, value_parser = crate::parse_text)]
+        path: String,
+        #[arg(long, value_name = "REV", help = BLAME_REV_HELP, value_parser = crate::parse_text)]
+        rev: Option<String>,
     },
     #[command(about = SHOW_ABOUT)]
     Show {
@@ -432,8 +447,17 @@ pub async fn stream_log(
     global: &GlobalArgs,
     emit: impl FnMut(&str) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    let Command::Log { limit: None, cursor: None, graph, author, since, until, oneline, refs } =
-        command
+    let Command::Log {
+        limit: None,
+        cursor: None,
+        graph,
+        author,
+        since,
+        until,
+        oneline,
+        follow: None,
+        refs,
+    } = command
     else {
         return Err(shared_errors::Error::Validation {
             reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
@@ -459,8 +483,17 @@ pub async fn stream_log_json(
     global: &GlobalArgs,
     emit: impl FnMut(&Output) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    let Command::Log { limit: None, cursor: None, graph, author, since, until, oneline, refs } =
-        command
+    let Command::Log {
+        limit: None,
+        cursor: None,
+        graph,
+        author,
+        since,
+        until,
+        oneline,
+        follow: None,
+        refs,
+    } = command
     else {
         return Err(shared_errors::Error::Validation {
             reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
@@ -657,7 +690,24 @@ async fn dispatch(
         Command::Worktree { command } => worktree::run(command, target, placement).await,
         Command::Submodule { command } => submodule::run(command, target, mcp).await,
         Command::Subtree { command } => subtree::run(command, target, mcp).await,
-        Command::Log { limit, cursor, graph, author, since, until, oneline, refs } => {
+        Command::Log { limit, cursor, graph, author, since, until, oneline, follow, refs } => {
+            if let Some(path) = follow {
+                if limit.is_some()
+                    || cursor.is_some()
+                    || graph
+                    || author.is_some()
+                    || since.is_some()
+                    || until.is_some()
+                    || oneline
+                    || !refs.is_empty()
+                {
+                    return Err(shared_errors::Error::Validation {
+                        reason: LOG_FOLLOW_OPTIONS_ERROR.to_owned(),
+                    }
+                    .into());
+                }
+                return log::follow(target, &path).await;
+            }
             log::run(
                 target,
                 limit,
@@ -669,6 +719,7 @@ async fn dispatch(
             )
             .await
         }
+        Command::Blame { path, rev } => log::blame(target, &path, rev.as_deref()).await,
         Command::Show { revision } => show::run(target, &revision).await,
         Command::Graph { command: Some(command), limit, cursor, solo_ref, hidden_ref, pinned } => {
             if limit.is_some()

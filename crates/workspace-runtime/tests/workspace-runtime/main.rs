@@ -36,6 +36,8 @@ mod credential_settlement;
 mod dependency_boundary;
 #[path = "../file_hotspots.rs"]
 mod file_hotspots;
+#[path = "../file_inspection.rs"]
+mod file_inspection;
 #[path = "../graph_cache.rs"]
 mod graph_cache;
 #[path = "../graph_insights_contract.rs"]

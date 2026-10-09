@@ -1058,6 +1058,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_commit_graph: (): CommitGraph => ({ nodes: commits, layout: graphLayout }),
   get_repository_coupling: unavailableQaCommand,
   get_file_hotspots: unavailableQaCommand,
+  inspect_context_target: unavailableQaCommand,
+  get_file_history: unavailableQaCommand,
+  get_file_blame: unavailableQaCommand,
   get_commit_index_status: (): HistoryIndexStatus => ({
     snapshot: HEAD_SHA, indexedCount: commits.length, isComplete: true, totalCount: commits.length,
   }),

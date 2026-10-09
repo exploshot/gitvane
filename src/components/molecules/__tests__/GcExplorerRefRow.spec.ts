@@ -10,8 +10,9 @@ import { clearGraphPins, graphPinFor, seedGraphPin } from '@/composables/graphPi
 
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
+import { DEFAULT_STALE_AFTER_DAYS } from '@/constants/branchHealth'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
-import { REMOTE_DELETE_COPY, shortOid } from '@/constants/destructiveConfirmation'
+import { LOCAL_DELETE_COPY, REMOTE_DELETE_COPY, shortOid } from '@/constants/destructiveConfirmation'
 import { HISTORY_ACTION_COPY } from '@/constants/historyActions'
 import { PUSH_WARNING_COPY } from '@/constants/pushWarnings'
 import type {
@@ -32,6 +33,8 @@ const commands = vi.hoisted(() => ({
   renameBranch: vi.fn(),
   setBranchUpstream: vi.fn(),
   deleteRemoteBranch: vi.fn(),
+  deleteBranch: vi.fn(),
+  inspectContextTarget: vi.fn(),
   openChangeRequestInBrowser: vi.fn(),
   checkStartPullRequest: vi.fn(),
   startPullRequestInBrowser: vi.fn(),
@@ -90,7 +93,7 @@ const MUTATION_ENTRY_LABELS = [
   labels.resetCurrentBranchSoft, labels.resetCurrentBranchMixed, labels.resetCurrentBranchHard,
   labels.editCommitMessage, labels.revertCommit, labels.dropCommit, labels.moveCommitDown,
   labels.applyPatch, labels.renameRef(localBranch.name), labels.setUpstream, labels.createTag,
-  labels.createAnnotatedTag,
+  labels.createAnnotatedTag, labels.deleteRef(localBranch.name),
 ]
 const headBranch: BranchRef = {
   name: 'main', fullName: 'refs/heads/main', kind: 'localBranch',
@@ -147,6 +150,13 @@ beforeEach(() => {
   commands.revertCommit.mockResolvedValue({ status: 'ok', data: { commitOid: 'f00dbeef' } })
   commands.applyHistoryEdit.mockResolvedValue({ status: 'ok', data: COMPLETED_HISTORY_EDIT })
   commands.deleteRemoteBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', branchName: 'topic', deletedRemoteOid: remoteBranch.targetSha, warnings: [] } })
+  commands.deleteBranch.mockResolvedValue({ status: 'ok', data: null })
+  commands.inspectContextTarget.mockImplementation((_path: string, oid: string, branchName: string | null) => Promise.resolve({
+    status: 'ok', data: { rewriteReachable: true, interactiveRebaseRange: true, replayBlocked: false,
+      hasParent: oid !== rootBranch.targetSha,
+      hasOlderNeighbor: oid !== rootBranch.targetSha, branchMerged: branchName === null ? null : true,
+      branchCheckedOut: branchName === null ? null : false },
+  }))
   commands.openChangeRequestInBrowser.mockResolvedValue({ status: 'ok', data: null })
   commands.checkStartPullRequest.mockResolvedValue({ status: 'error', error: {
     code: 'pull_request_start_refused', message: 'Remote is not linked',
@@ -211,7 +221,7 @@ it.each(['clean', 'ignored'])('deletes a %s linked branch from its context menu 
   await wrapper.get('[data-ui="explorer-ref"]').trigger('contextmenu', { clientX: 20, clientY: 20 })
   await itemFor(wrapper.findAll('[role="menuitem"]'), BRANCH_ACTION_COPY.removeLinkedBranch).trigger('click')
   await flushPromises()
-  expect(commands.classifyBranchHygiene).toHaveBeenCalledWith(REPO_PATH, headBranch.fullName)
+  expect(commands.classifyBranchHygiene).toHaveBeenCalledWith(REPO_PATH, headBranch.fullName, DEFAULT_STALE_AFTER_DAYS)
   await wrapper.get('[data-ui="branch-action.confirm-removal"]').trigger('click')
   await flushPromises()
   expect(commands.removeBranchAndWorktree).toHaveBeenCalledWith(REPO_PATH, headBranch.fullName, {
@@ -340,6 +350,7 @@ async function openMenu(branch: BranchRef, remoteUrl = 'https://github.com/group
   useRepositoryStore().remoteEntries = [{ name: 'origin', sanitizedUrl: remoteUrl }]
   await wrapper.get('[data-ui="explorer-ref"]').trigger('contextmenu', { clientX: 20, clientY: 20 })
   await nextTick()
+  await flushPromises()
   const items = wrapper.findAll('[role="menuitem"]')
   expect(items.length).toBeGreaterThan(0)
   return { wrapper, items }
@@ -711,7 +722,7 @@ describe('GcExplorerRefRow', () => {
     expect(items.length).toBeGreaterThan(12)
     for (const label of MUTATION_ENTRY_LABELS) expect(itemFor(items, label).attributes('aria-disabled')).toBe('true')
     const reasons = wrapper.findAllComponents(GcTooltip).map((tooltip) => tooltip.props('text'))
-    expect(reasons.filter((reason) => reason === BRANCH_ACTION_COPY.unavailable.busy)).toHaveLength(12)
+    expect(reasons.filter((reason) => reason === BRANCH_ACTION_COPY.unavailable.busy)).toHaveLength(MUTATION_ENTRY_LABELS.length)
   })
   it('keeps a confirmed reset result with its originating repository tab', async () => {
     primeStore()
@@ -898,6 +909,102 @@ describe('Remote branch actions', () => {
     expect(description).toContain(remoteBranch.targetSha)
     await wrapper.get('[data-ui="destructive-confirmation.cancel"]').trigger('click')
     expect(commands.deleteRemoteBranch).not.toHaveBeenCalled()
+  })
+
+  it('confirms deletion of a plain merged local branch through IPC', async () => {
+    const wrapper = await chooseFromMenu(localBranch, labels.deleteRef(localBranch.name))
+    expect(commands.deleteBranch).not.toHaveBeenCalled()
+    vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+    expect(commands.inspectContextTarget).toHaveBeenCalledWith(REPO_PATH, localBranch.targetSha, localBranch.name)
+    expect(commands.deleteBranch).toHaveBeenCalledWith(REPO_PATH, {
+      branchName: localBranch.name, force: false, expectedTipOid: localBranch.targetSha,
+    })
+  })
+
+  it('warns before forcing deletion of an unmerged local branch', async () => {
+    commands.inspectContextTarget.mockImplementation((_path: string, _oid: string, branchName: string | null) => Promise.resolve({
+      status: 'ok', data: { rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
+        hasParent: true, hasOlderNeighbor: true,
+        branchMerged: branchName === null ? null : false, branchCheckedOut: branchName === null ? null : false },
+    }))
+    const wrapper = await chooseFromMenu(localBranch, labels.deleteRef(localBranch.name))
+    expect(wrapper.get('[data-ui="branch-action.unmerged-warning"]').text()).toBe(LOCAL_DELETE_COPY.unmerged(localBranch.name))
+    expect(commands.deleteBranch).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+    expect(commands.deleteBranch).toHaveBeenCalledWith(REPO_PATH, {
+      branchName: localBranch.name, force: true, expectedTipOid: localBranch.targetSha,
+    })
+  })
+
+  it('cancels local branch deletion without IPC and refuses a changed merge state', async () => {
+    const wrapper = await chooseFromMenu(localBranch, labels.deleteRef(localBranch.name))
+    await wrapper.get('[data-ui="destructive-confirmation.cancel"]').trigger('click')
+    expect(commands.deleteBranch).not.toHaveBeenCalled()
+    const reopened = await chooseFromMenu(localBranch, labels.deleteRef(localBranch.name))
+    commands.inspectContextTarget.mockResolvedValueOnce({ status: 'ok', data: {
+      rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
+      hasParent: true, hasOlderNeighbor: true, branchMerged: false, branchCheckedOut: false,
+    } })
+    await reopened.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+    expect(commands.deleteBranch).not.toHaveBeenCalled()
+    expect(reopened.get('[data-ui="destructive-confirmation.error"]').text()).toBe(BRANCH_ACTION_COPY.deleteLocalBranchChanged)
+  })
+
+  it('does not delete the confirmed branch after switching tabs during reinspection', async () => {
+    const wrapper = await chooseFromMenu(localBranch, labels.deleteRef(localBranch.name))
+    commands.inspectContextTarget.mockImplementationOnce(async () => {
+      useRepositoryStore().activeTabId = 'different-tab'
+      return { status: 'ok', data: {
+        rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
+        hasParent: true, hasOlderNeighbor: true, branchMerged: true, branchCheckedOut: false,
+      } }
+    })
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+    expect(commands.deleteBranch).not.toHaveBeenCalled()
+  })
+
+  it('disables rewrite actions when the branch tip is outside HEAD', async () => {
+    commands.inspectContextTarget.mockResolvedValue({ status: 'ok', data: {
+      rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
+      hasParent: true, hasOlderNeighbor: true, branchMerged: false, branchCheckedOut: false,
+    } })
+    const { wrapper, items } = await openMenu(localBranch)
+    for (const label of [labels.editCommitMessage, labels.dropCommit, labels.moveCommitDown]) {
+      expect(itemFor(items, label).attributes('aria-disabled')).toBe('true')
+    }
+    expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text')))
+      .toContain(CONTEXT_MENU_COPY.unavailable.rewriteOutsideHead)
+    expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
+  })
+
+  it('disables local deletion when another worktree holds the branch or occupancy is unavailable', async () => {
+    for (const branchCheckedOut of [true, null]) {
+      commands.inspectContextTarget.mockResolvedValue({ status: 'ok', data: {
+        rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
+        hasParent: true, hasOlderNeighbor: true,
+        branchMerged: true, branchCheckedOut,
+      } })
+      const { wrapper, items } = await openMenu(localBranch)
+      expect(itemFor(items, labels.deleteRef(localBranch.name)).attributes('aria-disabled')).toBe('true')
+      expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text'))).toContain(branchCheckedOut
+        ? CONTEXT_MENU_COPY.unavailable.branchDeleteCheckedOut
+        : CONTEXT_MENU_COPY.unavailable.branchDeleteWorktreeUnavailable)
+    }
+    expect(commands.deleteBranch).not.toHaveBeenCalled()
+  })
+
+  it('invalidates an open branch menu when the branch tip changes', async () => {
+    const { wrapper } = await openMenu(localBranch)
+    await wrapper.setProps({ branch: { ...localBranch, targetSha: 'changed-tip' } })
+    const items = wrapper.findAll('[role="menuitem"]')
+    expect(itemFor(items, labels.deleteRef(localBranch.name)).attributes('aria-disabled')).toBe('true')
+    expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text')))
+      .toContain(CONTEXT_MENU_COPY.unavailable.targetChanged)
   })
 
   it('confirms the exact remote deletion snapshot and refreshes refs', async () => {

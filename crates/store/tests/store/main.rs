@@ -6,6 +6,8 @@ mod advisory_store;
 mod agent_tooling;
 #[path = "../authorized_repository.rs"]
 mod authorized_repository;
+#[path = "../branch_health_cache.rs"]
+mod branch_health_cache;
 #[path = "../cache_budget.rs"]
 mod cache_budget;
 #[path = "../cache_roles.rs"]
@@ -22,6 +24,8 @@ mod commit_node_cache;
 mod durable_payload_limit;
 #[path = "../durable_workspace.rs"]
 mod durable_workspace;
+#[path = "../file_inspection_cache.rs"]
+mod file_inspection_cache;
 #[path = "../graph_insights.rs"]
 mod graph_insights;
 #[path = "../issue_tracker.rs"]

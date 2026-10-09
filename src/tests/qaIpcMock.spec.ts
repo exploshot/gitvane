@@ -135,6 +135,14 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     })
   })
 
+  it.each(['inspect_context_target', 'get_file_history', 'get_file_blame'])(
+    'reports a typed unavailable result for %s without a QA repository', async command => {
+      await expect(internals.invoke(command, { repoPath: '/missing' })).rejects.toMatchObject({
+        code: 'ipc', message: QA_COMMAND_UNAVAILABLE,
+      })
+    },
+  )
+
   it('reconciles every branch in the QA stack with a typed in-sync outcome', async () => {
     const stack = await internals.invoke('get_stack') as Stack
     expect(stack.nodes).toHaveLength(1)

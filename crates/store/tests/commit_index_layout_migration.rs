@@ -1,8 +1,8 @@
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition, TableHandle};
 
 const V13: u32 = 13;
-const V14: u32 = 14;
 const V15: u32 = 15;
+const V16: u32 = 16;
 const COUPLING_CACHE_ENTRY_LIMIT: usize = 32;
 const PREVIOUS_COUPLING_CACHE_VERSION: u8 = 1;
 const GUI_CACHE_FILE: &str = "cache-gui.redb";
@@ -17,7 +17,7 @@ const AFFECTED_TABLES: [&str; 7] = [
 ];
 
 #[test]
-fn v14_cache_migrates_to_rebuildable_coupling_table() {
+fn v15_cache_migrates_to_rebuildable_coupling_table() {
     let directory = tempfile::tempdir().expect("directory");
     let path = directory.path().join("state.redb");
     let db = Database::create(&path).expect("database");
@@ -25,13 +25,28 @@ fn v14_cache_migrates_to_rebuildable_coupling_table() {
     write
         .open_table(store::META_TABLE)
         .expect("meta")
-        .insert(store::SCHEMA_VERSION_KEY, V14)
+        .insert(store::SCHEMA_VERSION_KEY, V15)
         .expect("version");
+    write
+        .open_table(TableDefinition::<&str, &[u8]>::new("branch_health_cache_v1"))
+        .expect("branch health")
+        .insert("repo", b"preserved".as_slice())
+        .expect("branch health row");
     write.commit().expect("commit");
     drop(db);
 
     let db = store::open_or_create(&path).expect("migration");
-    assert_eq!(schema_version(&db), V15);
+    assert_eq!(schema_version(&db), V16);
+    let read = db.begin_read().expect("read");
+    let branch_health = read
+        .open_table(TableDefinition::<&str, &[u8]>::new("branch_health_cache_v1"))
+        .expect("branch health");
+    assert_eq!(
+        branch_health.get("repo").expect("branch health row").expect("preserved").value(),
+        b"preserved"
+    );
+    drop(branch_health);
+    drop(read);
     let snapshot = shared_types::repository_insights::CouplingSnapshot {
         head: "head".to_owned(),
         commits: vec![shared_types::repository_insights::CouplingCommit {
@@ -165,8 +180,8 @@ fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
         .expect("version")
         .expect("version row")
         .value();
-    assert_eq!(store::SCHEMA_VERSION, V15);
-    assert_eq!(version, V15);
+    assert_eq!(store::SCHEMA_VERSION, V16);
+    assert_eq!(version, V16);
     let durable = read.open_table(store::APP_SETTINGS_TABLE).expect("durable");
     assert_eq!(durable.get("durable").expect("sentinel").expect("retained").value(), b"preserved");
     drop(durable);
@@ -237,7 +252,7 @@ fn v13_gui_cache_reopened_after_adoption_is_migrated() {
     drop(db);
 
     let db = store::open_gui_cache_store(root.path(), &sql).expect("reopen");
-    assert_eq!(schema_version(&db), V15);
+    assert_eq!(schema_version(&db), V16);
     assert_eq!(affected_tables(&db), 0);
 }
 

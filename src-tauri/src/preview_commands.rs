@@ -228,10 +228,13 @@ pub fn deny_preview_webkit_permission(deny: impl FnOnce()) -> bool {
 }
 
 #[cfg(target_os = "linux")]
+pub type PreviewPermissionHandler<R> = Box<dyn Fn(&R) -> bool>;
+
+#[cfg(target_os = "linux")]
 pub trait PreviewPermissionPlatform {
     type Request: 'static;
 
-    fn connect(&self, handler: Box<dyn Fn(&Self::Request) -> bool>);
+    fn connect(&self, handler: PreviewPermissionHandler<Self::Request>);
     fn deny(request: &Self::Request);
 }
 
@@ -242,7 +245,7 @@ struct WebkitPreviewPermissionPlatform(tauri::webview::PlatformWebview);
 impl PreviewPermissionPlatform for WebkitPreviewPermissionPlatform {
     type Request = webkit2gtk::PermissionRequest;
 
-    fn connect(&self, handler: Box<dyn Fn(&Self::Request) -> bool>) {
+    fn connect(&self, handler: PreviewPermissionHandler<Self::Request>) {
         use webkit2gtk::WebViewExt;
 
         let _handler =

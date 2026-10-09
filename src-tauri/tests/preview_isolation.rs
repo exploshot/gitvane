@@ -340,16 +340,18 @@ fn preview_media_capture_permission_callback_returns_deny() {
 fn preview_linux_permission_signal_denies_and_handles_requests() {
     use std::cell::{Cell, RefCell};
 
-    use ngg::preview_commands::{PreviewPermissionPlatform, register_preview_permission_handler};
+    use ngg::preview_commands::{
+        PreviewPermissionHandler, PreviewPermissionPlatform, register_preview_permission_handler,
+    };
 
     struct Fixture {
-        handler: RefCell<Option<Box<dyn Fn(&Cell<bool>) -> bool>>>,
+        handler: RefCell<Option<PreviewPermissionHandler<Cell<bool>>>>,
     }
 
     impl PreviewPermissionPlatform for Fixture {
         type Request = Cell<bool>;
 
-        fn connect(&self, handler: Box<dyn Fn(&Self::Request) -> bool>) {
+        fn connect(&self, handler: PreviewPermissionHandler<Self::Request>) {
             self.handler.replace(Some(handler));
         }
 

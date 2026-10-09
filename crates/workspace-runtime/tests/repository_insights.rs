@@ -185,3 +185,75 @@ fn ready_without_relations_requires_observed_selected_paths() {
             .is_ok()
     );
 }
+
+#[test]
+fn remote_coupling_missing_is_rebuilt_from_validated_relations() {
+    let selected = vec![SOURCE.to_owned()];
+    let commits = (0..3)
+        .map(|sequence| CouplingCommit {
+            oid: sequence.to_string(),
+            files: vec![SOURCE.to_owned(), COMPANION.to_owned()],
+        })
+        .collect::<Vec<_>>();
+    assert!(commits.len() >= workspace_runtime::repository_insights::COUPLING_MIN_SUPPORT as usize);
+    let local = workspace_runtime::repository_insights::score(&commits, &selected);
+    let CouplingReport::Ready { relations, missing, .. } = &local else {
+        panic!("expected ready coupling report");
+    };
+    assert_eq!(relations.len(), 1);
+    assert_eq!(missing.len(), 1);
+    let mut wire = serde_json::to_value(workspace_runtime::reads::ReadResult::Coupling(local))
+        .expect("serialize coupling report");
+    wire["data"]["missing"] = serde_json::json!([]);
+    let received: workspace_runtime::reads::ReadResult =
+        serde_json::from_value(wire).expect("deserialize coupling report");
+    let request = workspace_runtime::reads::ReadOperation::Coupling { paths: selected.clone() };
+    let result = received.reconciled_indexed_history(&request).expect("valid remote coupling");
+    let workspace_runtime::reads::ReadResult::Coupling(CouplingReport::Ready {
+        relations,
+        missing,
+        ..
+    }) = result
+    else {
+        panic!("expected ready coupling report");
+    };
+    assert_eq!(relations.len(), 1);
+    assert_eq!(missing, relations);
+
+    let both = vec![SOURCE.to_owned(), COMPANION.to_owned()];
+    let local = workspace_runtime::repository_insights::score(&commits, &both);
+    let CouplingReport::Ready { relations, missing, .. } = &local else {
+        panic!("expected ready coupling report");
+    };
+    assert_eq!(relations.len(), 2);
+    assert!(missing.is_empty());
+    let forged = relations[0].clone();
+    let mut wire = serde_json::to_value(workspace_runtime::reads::ReadResult::Coupling(local))
+        .expect("serialize coupling report");
+    wire["data"]["missing"] =
+        serde_json::to_value(vec![forged.clone()]).expect("serialize forged warning");
+    let received: workspace_runtime::reads::ReadResult =
+        serde_json::from_value(wire).expect("deserialize coupling report");
+    let workspace_runtime::reads::ReadResult::Coupling(CouplingReport::Ready {
+        relations,
+        missing,
+        ..
+    }) = &received
+    else {
+        panic!("expected ready coupling report");
+    };
+    assert_eq!(relations.len(), 2);
+    assert_eq!(missing, &vec![forged]);
+    let request = workspace_runtime::reads::ReadOperation::Coupling { paths: both };
+    let result = received.reconciled_indexed_history(&request).expect("valid remote coupling");
+    let workspace_runtime::reads::ReadResult::Coupling(CouplingReport::Ready {
+        relations,
+        missing,
+        ..
+    }) = result
+    else {
+        panic!("expected ready coupling report");
+    };
+    assert_eq!(relations.len(), 2);
+    assert!(missing.is_empty());
+}

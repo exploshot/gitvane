@@ -132,7 +132,7 @@ impl ReadResult {
                     eligible_commits,
                     observed_paths,
                     relations,
-                    missing,
+                    ..
                 } => {
                     *window_commits <= git_engine::COUPLING_WINDOW as u32
                         && eligible_commits <= window_commits
@@ -143,7 +143,7 @@ impl ReadResult {
                                 .into_iter()
                                 .cloned()
                                 .collect::<Vec<_>>()
-                        && relations.iter().chain(missing).all(|relation| {
+                        && relations.iter().all(|relation| {
                             crate::repository_insights::valid_selection_path(&relation.path)
                                 && crate::repository_insights::valid_selection_path(
                                     &relation.companion,
@@ -155,9 +155,6 @@ impl ReadResult {
                                 && relation.support
                                     >= crate::repository_insights::COUPLING_MIN_SUPPORT
                                 && relation.support <= relation.path_commits
-                        })
-                        && missing.iter().all(|relation| {
-                            relations.contains(relation) && !paths.contains(&relation.companion)
                         })
                 }
             },
@@ -256,5 +253,21 @@ impl ReadResult {
             _ => false,
         };
         if valid { Ok(()) } else { Err(invalid(INVALID_RESPONSE)) }
+    }
+
+    pub fn reconciled_indexed_history(mut self, request: &ReadOperation) -> Result<Self> {
+        self.validate_indexed_history(request)?;
+        if let (
+            Self::Coupling(shared_types::repository_insights::CouplingReport::Ready {
+                relations,
+                missing,
+                ..
+            }),
+            ReadOperation::Coupling { paths },
+        ) = (&mut self, request)
+        {
+            *missing = crate::repository_insights::missing_relations(relations, paths);
+        }
+        Ok(self)
     }
 }

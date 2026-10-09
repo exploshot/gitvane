@@ -297,8 +297,10 @@ impl Target {
         match self {
             Self::Local(local) => local.read(operation).await,
             Self::Remote(remote) => {
-                match remote.request(RepositoryOperation::Read(operation)).await? {
-                    RepositoryResult::Read(result) => Ok(result),
+                match remote.request(RepositoryOperation::Read(operation.clone())).await? {
+                    RepositoryResult::Read(result) => {
+                        Ok(result.reconciled_indexed_history(&operation)?)
+                    }
                     _ => Err(result_mismatch(READ_COMMAND)),
                 }
             }

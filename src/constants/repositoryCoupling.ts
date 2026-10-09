@@ -8,3 +8,4 @@ export const COUPLING_COPY = {
 } as const
 
 export const COUPLING_STAGED_IGNORED = new Set(['unmodified', 'ignored', 'untracked', 'conflicted'])
+export const COUPLING_RENAMED_FILE_KIND = 'renamed'

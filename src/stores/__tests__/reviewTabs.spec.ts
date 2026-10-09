@@ -18,6 +18,7 @@ import { useShellStore } from '@/stores/shell'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
+import { COUPLING_COPY } from '@/constants/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
@@ -92,6 +93,32 @@ describe('independent provider review tabs', () => {
     expect(paths).toEqual(['first.ts', 'companion.ts'])
     expect(commands.getRepositoryCoupling).toHaveBeenCalledWith('/repo', paths)
     expect(wrapper.find('[data-ui="coupling"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it.each(['copied', 'added'] as const)('warns when a PR file is %s and names an unchanged previous path', async kind => {
+    const detail = review()
+    const newPath = kind === 'copied' ? 'copied.ts' : 'added.ts'
+    detail.files.items.push({ path: newPath, previousPath: 'companion.ts', kind,
+      additions: 1, deletions: 0, binary: false, patch: '+new' })
+    detail.request.changedFiles = detail.files.items.length
+    detail.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValue({ status: 'ok', data: detail })
+    const relation = { path: 'first.ts', companion: 'companion.ts', score: 0.75, support: 3, pathCommits: 4 }
+    commands.getRepositoryCoupling.mockImplementation((_repoPath: string, paths: string[]) =>
+      Promise.resolve({ status: 'ok', data: { status: 'ready', windowCommits: 4,
+        eligibleCommits: 4, observedPaths: paths, relations: [relation], missing: [relation] } }))
+    const id = open()
+    await useReviewTabsStore().load(id)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const paths = wrapper.getComponent(GcCouplingWarnings).props('paths') as string[]
+    expect(detail.files.items.length).toBeGreaterThan(1)
+    expect(paths.length).toBe(detail.files.items.length)
+    expect(paths).toEqual(['first.ts', newPath])
+    expect(commands.getRepositoryCoupling).toHaveBeenCalledWith('/repo', paths)
+    expect(wrapper.get('[data-ui="coupling"]').text()).toBe(COUPLING_COPY.reviewWarning('first.ts', 'companion.ts'))
     wrapper.unmount()
   })
   it('routes review workspace operations through store actions', async () => {

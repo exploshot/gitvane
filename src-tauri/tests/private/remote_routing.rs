@@ -24,7 +24,7 @@ use shared_types::remote_protocol::{
     JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteIncarnationId, RemoteSessionId, RequestId,
     RpcFailure, RpcRequest, RpcTypedFailure, ServerWelcome,
 };
-use shared_types::repository_insights::CouplingReport;
+use shared_types::repository_insights::{CouplingRelation, CouplingReport};
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchRef, CommitNode, DeleteRemoteBranchOutcome,
     DeleteRemoteBranchRequest, DiffFile, DiffFileStatus, DiffFileSummary, DiffTarget, FetchOutcome,
@@ -58,6 +58,10 @@ const REMOTE_NAME: &str = "origin";
 const REMOTE_URL: &str = "https://example.test/repository.git";
 const WORKTREE_PATH: &str = "/fixture/repository";
 const CHANGED_FILE: &str = "tracked.txt";
+const COUPLING_SOURCE: &str = "src/a.ts";
+const COUPLING_COMPANION: &str = "src/b.ts";
+const COUPLING_WINDOW_COMMITS: u32 = 4;
+const COUPLING_SUPPORT: u32 = 3;
 const OCCUPIED_FILE: &str = "occupied.txt";
 const UNCONFIRMED_FILE: &str = "unconfirmed.txt";
 const OCCUPIED_OWNER: &str = "AgentQ";
@@ -265,6 +269,24 @@ impl Script {
         cancellation: Cancellation,
     ) -> BackendResult<ReadResult> {
         Ok(match operation {
+            ReadOperation::Coupling { ref paths }
+                if paths.len() == 1
+                    && paths.first().is_some_and(|path| path.as_str() == COUPLING_SOURCE) =>
+            {
+                ReadResult::Coupling(CouplingReport::Ready {
+                    window_commits: COUPLING_WINDOW_COMMITS,
+                    eligible_commits: COUPLING_WINDOW_COMMITS,
+                    observed_paths: paths.clone(),
+                    relations: vec![CouplingRelation {
+                        path: COUPLING_SOURCE.to_owned(),
+                        companion: COUPLING_COMPANION.to_owned(),
+                        score: f64::from(COUPLING_SUPPORT) / f64::from(COUPLING_WINDOW_COMMITS),
+                        support: COUPLING_SUPPORT,
+                        path_commits: COUPLING_WINDOW_COMMITS,
+                    }],
+                    missing: Vec::new(),
+                })
+            }
             ReadOperation::Coupling { .. } => ReadResult::Coupling(CouplingReport::Ready {
                 window_commits: 1,
                 eligible_commits: 1,
@@ -770,6 +792,25 @@ async fn remote_coupling_rejects_ready_without_selected_path_coverage() {
     let operation = ReadOperation::Coupling { paths: vec![CHANGED_FILE.to_owned()] };
     let error = dispatched(harness.route(MAIN), &harness.endpoint, operation).await.unwrap_err();
     assert_eq!(error, validation_error(INVALID_READ_RESPONSE));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn remote_coupling_rebuilds_suppressed_warning_before_ipc() {
+    let harness = Harness::new(1).await;
+    let selected = vec![COUPLING_SOURCE.to_owned()];
+    let operation = ReadOperation::Coupling { paths: selected.clone() };
+    let result = dispatched(harness.route(MAIN), &harness.endpoint, operation).await.unwrap();
+    let ReadResult::Coupling(CouplingReport::Ready { observed_paths, relations, missing, .. }) =
+        result
+    else {
+        panic!("expected ready coupling report");
+    };
+    assert!(!observed_paths.is_empty());
+    assert_eq!(observed_paths, selected);
+    assert_eq!(relations.len(), 1);
+    assert_eq!(missing, relations);
+    assert_eq!(missing[0].companion, COUPLING_COMPANION);
     harness.finish().await;
 }
 

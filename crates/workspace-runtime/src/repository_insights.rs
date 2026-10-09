@@ -17,6 +17,18 @@ pub fn valid_selection_path(path: &str) -> bool {
         && !path.chars().any(char::is_control)
 }
 
+pub fn missing_relations(
+    relations: &[CouplingRelation],
+    paths: &[String],
+) -> Vec<CouplingRelation> {
+    let selected: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
+    relations
+        .iter()
+        .filter(|relation| !selected.contains(relation.companion.as_str()))
+        .cloned()
+        .collect()
+}
+
 pub fn coupling(
     repo_path: &str,
     paths: &[String],
@@ -108,7 +120,6 @@ pub fn score(commits: &[CouplingCommit], paths: &[String]) -> CouplingReport {
         return CouplingReport::Unavailable { reason: CouplingUnavailableReason::Path };
     }
     let mut relations = Vec::new();
-    let mut missing = Vec::new();
     for ((path, companion), support) in pairs {
         if !selected.contains(path) || support < COUPLING_MIN_SUPPORT {
             continue;
@@ -125,11 +136,9 @@ pub fn score(commits: &[CouplingCommit], paths: &[String]) -> CouplingReport {
             support,
             path_commits,
         };
-        if !selected.contains(companion) {
-            missing.push(relation.clone());
-        }
         relations.push(relation);
     }
+    let missing = missing_relations(&relations, paths);
     CouplingReport::Ready {
         window_commits: commits.len() as u32,
         eligible_commits: eligible,

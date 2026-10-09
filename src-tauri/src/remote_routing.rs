@@ -100,10 +100,7 @@ pub(crate) async fn read_job_in_lane(
     let route = route.ok_or_else(unsupported)?;
     let request = RepositoryOperation::ReadInLane { operation: operation.clone(), lane };
     match route.request(repo_path, request, job).await? {
-        RepositoryResult::Read(result) => {
-            result.validate_indexed_history(&operation)?;
-            Ok(result)
-        }
+        RepositoryResult::Read(result) => Ok(result.reconciled_indexed_history(&operation)?),
         _ => Err(transport(RESULT_MISMATCH).into()),
     }
 }

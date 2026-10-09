@@ -483,7 +483,7 @@ fn uncovered_hotspots_group_into_directories_and_cache_tracks_codeowners_edits()
 }
 
 #[test]
-fn missing_repository_is_typed_unavailable_even_with_cached_hotspots() {
+fn missing_repository_is_typed_repository_unavailable_even_with_cached_hotspots() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let database = store::open_in_memory().expect("cache opened");
     let result = from_hotspots(
@@ -493,7 +493,20 @@ fn missing_repository_is_typed_unavailable_even_with_cached_hotspots() {
         FileHotspots::Available { since: SINCE, files: vec![hotspot("src/lib.rs")] },
     )
     .expect("typed result");
-    assert!(matches!(result, OwnershipGaps::Unavailable { .. }));
+    assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
+}
+
+#[test]
+fn missing_repository_from_hotspot_read_is_typed_repository_unavailable() {
+    let database = store::open_in_memory().expect("cache opened");
+    let result = from_hotspots(
+        &database,
+        "/missing-repository",
+        Some(ProviderKind::GitHub),
+        FileHotspots::Unavailable { reason: "repository is unavailable".to_owned() },
+    )
+    .expect("typed result");
+    assert!(matches!(result, OwnershipGaps::RepositoryUnavailable { .. }));
 }
 
 #[test]

@@ -64,6 +64,7 @@ enum SourceRead {
     Found(Source),
     Missing,
     Unavailable(&'static str),
+    RepositoryUnavailable,
 }
 
 pub(crate) fn codeowners_paths(kind: ProviderKind) -> &'static [&'static str] {
@@ -345,7 +346,7 @@ fn read_source(repository_path: &str, provider_kind: ProviderKind) -> Result<Sou
                 | Error::RepositoryPathUnavailable { .. }
                 | Error::Repo { .. }
                 | Error::Validation { .. },
-            ) => return Ok(SourceRead::Unavailable(UNAVAILABLE_REPOSITORY)),
+            ) => return Ok(SourceRead::RepositoryUnavailable),
             Err(Error::WorkingFile { .. } | Error::WorkingFileUnsupported { .. }) => {
                 return Ok(SourceRead::Unavailable(UNAVAILABLE_CODEOWNERS));
             }
@@ -439,6 +440,9 @@ pub fn from_hotspots(
         FileHotspots::Available { since, files } => (since, files),
         FileHotspots::IndexBuilding => return Ok(OwnershipGaps::IndexBuilding),
         FileHotspots::SnapshotReplaced => return Ok(OwnershipGaps::SnapshotReplaced),
+        FileHotspots::Unavailable { reason } if reason == UNAVAILABLE_REPOSITORY => {
+            return Ok(OwnershipGaps::RepositoryUnavailable { reason });
+        }
         FileHotspots::Unavailable { reason } => return Ok(OwnershipGaps::Unavailable { reason }),
     };
     let provider_kind = match provider_kind {
@@ -454,6 +458,11 @@ pub fn from_hotspots(
     let source = match read_source(repository_path, provider_kind)? {
         SourceRead::Found(source) => Some(source),
         SourceRead::Missing => None,
+        SourceRead::RepositoryUnavailable => {
+            return Ok(OwnershipGaps::RepositoryUnavailable {
+                reason: UNAVAILABLE_REPOSITORY.to_owned(),
+            });
+        }
         SourceRead::Unavailable(reason) => {
             return Ok(OwnershipGaps::Unavailable { reason: reason.to_owned() });
         }

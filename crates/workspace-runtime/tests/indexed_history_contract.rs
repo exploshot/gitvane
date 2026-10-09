@@ -66,6 +66,21 @@ fn owner_gap_read_rejects_misleading_directories_and_duplicate_files() {
 }
 
 #[test]
+fn owner_gap_read_accepts_typed_repository_loss_with_valid_reason() {
+    let request = ReadOperation::CurrentOwnershipGaps {
+        since: CURRENT_HOTSPOT_SINCE,
+        provider_kind: Some(ProviderKind::GitHub),
+    };
+    let unavailable = ReadResult::OwnershipGaps(OwnershipGaps::RepositoryUnavailable {
+        reason: "repository is unavailable".to_owned(),
+    });
+    assert!(unavailable.validate_indexed_history(&request).is_ok());
+    let invalid =
+        ReadResult::OwnershipGaps(OwnershipGaps::RepositoryUnavailable { reason: "".to_owned() });
+    assert!(invalid.validate_indexed_history(&request).is_err());
+}
+
+#[test]
 fn hotspot_read_rejects_mismatched_window_and_duplicate_paths() {
     let request = ReadOperation::FileHotspots { snapshot: "snapshot".to_owned(), since: 1 };
     let file = FileHotspot {

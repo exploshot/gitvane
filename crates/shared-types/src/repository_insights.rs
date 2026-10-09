@@ -30,4 +30,7 @@ pub enum OwnershipGaps {
     Unavailable {
         reason: String,
     },
+    RepositoryUnavailable {
+        reason: String,
+    },
 }

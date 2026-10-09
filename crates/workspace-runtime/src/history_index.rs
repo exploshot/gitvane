@@ -1000,9 +1000,11 @@ impl HistoryIndexService {
                 | Error::RepositoryPathUnavailable { .. }
                 | Error::Repo { .. },
             ) => {
-                return Ok(shared_types::repository_insights::OwnershipGaps::Unavailable {
-                    reason: crate::ownership_gaps::UNAVAILABLE_REPOSITORY.to_owned(),
-                });
+                return Ok(
+                    shared_types::repository_insights::OwnershipGaps::RepositoryUnavailable {
+                        reason: crate::ownership_gaps::UNAVAILABLE_REPOSITORY.to_owned(),
+                    },
+                );
             }
             Err(error) => return Err(error),
         };

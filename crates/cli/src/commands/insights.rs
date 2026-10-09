@@ -59,7 +59,9 @@ pub fn present_owners(gaps: OwnershipGaps) -> Result<Output, Failure> {
                 text
             }
         }
-        OwnershipGaps::Unavailable { reason } => format!("{UNAVAILABLE_PREFIX}{reason}\n"),
+        OwnershipGaps::Unavailable { reason } | OwnershipGaps::RepositoryUnavailable { reason } => {
+            format!("{UNAVAILABLE_PREFIX}{reason}\n")
+        }
         OwnershipGaps::IndexBuilding => INDEX_BUILDING_TEXT.to_owned(),
         OwnershipGaps::SnapshotReplaced => SNAPSHOT_REPLACED_TEXT.to_owned(),
     };

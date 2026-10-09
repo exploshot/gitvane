@@ -9,7 +9,6 @@ import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
-  OWNERSHIP_REPOSITORY_UNAVAILABLE_REASON,
   OWNERSHIP_SYNTAX_UNKNOWN_REASON,
   REVIEW_ANALYSIS_COPY,
   REVIEW_DENSITY_OPTIONS,
@@ -256,11 +255,37 @@ describe('GcReviewAnalysisPanel', () => {
     expect(request).toHaveBeenCalledTimes(1)
   })
 
-  it('clears hotspot data when a periodic ownership read finds an unavailable repository', async () => {
+  it('clears hotspot data when a periodic ownership read finds repository loss during remotes lookup', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     vi.mocked(getOwnershipGaps)
       .mockResolvedValueOnce({ state: 'available', since: 0, codeownersPath: 'CODEOWNERS', files: [], directories: [] })
-      .mockResolvedValueOnce({ state: 'unavailable', reason: OWNERSHIP_REPOSITORY_UNAVAILABLE_REASON })
+      .mockResolvedValueOnce({ state: 'repositoryUnavailable', reason: 'ownership insights unavailable: repository is unavailable' })
+    const request = vi.spyOn(commands, 'getFileHotspots').mockResolvedValue({
+      status: 'ok', data: { state: 'available', since: 0, files: [{
+        path: 'src/request.ts', insertions: 19, deletions: 7,
+        commitCount: 3, lastTouch: 1_700_000_100, hotspot: true,
+      }] },
+    })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repo',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(true)
+    expect(request).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    await flushPromises()
+
+    expect(wrapper.find('.review-analysis-hotspot').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-unavailable[role="status"]').exists()).toBe(true)
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears hotspot data when a periodic ownership read loses its session', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.mocked(getOwnershipGaps)
+      .mockResolvedValueOnce({ state: 'available', since: 0, codeownersPath: 'CODEOWNERS', files: [], directories: [] })
+      .mockRejectedValueOnce(new Error('session closed'))
     const request = vi.spyOn(commands, 'getFileHotspots').mockResolvedValue({
       status: 'ok', data: { state: 'available', since: 0, files: [{
         path: 'src/request.ts', insertions: 19, deletions: 7,

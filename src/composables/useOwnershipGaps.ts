@@ -1,7 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { getOwnershipGaps } from '@/api/ownershipGaps'
 import type { OwnershipGaps } from '@/api/ownershipGaps'
-import { OWNERSHIP_REPOSITORY_UNAVAILABLE_REASON, REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS, REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND, REVIEW_HOTSPOT_WINDOW_SECONDS } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_HOTSPOT_INDEX_POLL_MS, REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND, REVIEW_HOTSPOT_WINDOW_SECONDS } from '@/constants/reviewAnalysis'
 import type { OwnershipWatchReason } from '@/constants/reviewAnalysis'
 import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { isWatchBudgetError, watchRepositoryPath } from '@/composables/repositoryPathWatch'
@@ -23,8 +23,7 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
   const repositoryAvailable = computed(() => {
     const path = repositoryPath()
     if (path === null || path === undefined || pathAvailability.value !== 'available'
-      || (result.value?.state === 'unavailable'
-        && result.value.reason === OWNERSHIP_REPOSITORY_UNAVAILABLE_REASON)) return false
+      || result.value?.state === 'repositoryUnavailable') return false
     const watched = watchedRepository(path)
     if (watched === null) return true
     const unavailable = watched.state.loadState === 'error'
@@ -110,7 +109,7 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
       try {
         const response = await getOwnershipGaps(path, since)
         if (currentRequest !== request) return
-        if (recoveringPath && response.state !== 'unavailable') {
+        if (recoveringPath && response.state !== 'repositoryUnavailable') {
           pathAvailability.value = 'available'
         }
         result.value = response
@@ -120,7 +119,7 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
         if (delay !== null) timer = setTimeout(() => { timer = null; void read() }, delay)
       } catch {
         if (currentRequest === request) {
-          result.value = { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
+          result.value = { state: 'repositoryUnavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
           if (standalone || recoveringPath || listenerFailed) {
             timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
           }

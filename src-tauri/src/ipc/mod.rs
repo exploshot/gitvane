@@ -2372,7 +2372,7 @@ pub async fn get_ownership_gaps(
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<OwnershipGaps, IpcError> {
-    let unavailable = |reason: &str| OwnershipGaps::Unavailable {
+    let unavailable = |reason: &str| OwnershipGaps::RepositoryUnavailable {
         reason: format!("{OWNERSHIP_GAPS_UNAVAILABLE_PREFIX}{reason}"),
     };
     let is_remote = match remote_routing::is_remote(&repo_path) {
@@ -2402,7 +2402,11 @@ pub async fn get_ownership_gaps(
         .await
         {
             Ok(kind) => kind,
-            Err(error) => return Ok(unavailable(&error.to_string())),
+            Err(error) => {
+                return Ok(OwnershipGaps::Unavailable {
+                    reason: format!("{OWNERSHIP_GAPS_UNAVAILABLE_PREFIX}{error}"),
+                });
+            }
         };
     if is_remote {
         let target = route(&window, &remote, &windows);

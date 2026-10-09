@@ -285,7 +285,12 @@ fn cold_rebuild_matches_warm_graph_and_removes_closed_instance() {
     assert_graph_matches(&cold.nodes, &expected);
     assert_eq!(cold.diagnostics.len(), 1, "a distinct cache file must reconstruct cold state");
     assert_eq!(store::CACHE_RETENTION_POLICY, "drop-inactive");
-    assert_eq!(store::CACHE_FILE_LOGICAL_BUDGET_BYTES, 1536 * 1024 * 1024 + 64 * 1024 * 1024);
+    assert_eq!(
+        store::CACHE_FILE_LOGICAL_BUDGET_BYTES,
+        store::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES
+            + store::GLOBAL_CACHE_BUDGET_BYTES as u64
+            + store::GRAPH_INSIGHTS_CACHE_BUDGET_BYTES
+    );
     assert_eq!(
         store::cache_aggregate_logical_budget_bytes(3).unwrap(),
         3 * store::CACHE_FILE_LOGICAL_BUDGET_BYTES

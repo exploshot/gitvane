@@ -4,6 +4,8 @@ use shared_types::HistoryIndexStatus;
 
 const SNAPSHOT_BYTES: usize = 1024;
 const RANGE_COUNT: u32 = 5000;
+const HEAT_RANGE_COUNT: u32 = 256;
+const DATE_BIN_COUNT: usize = 64;
 const FILTER_REFS: usize = 10_000;
 const REF_BYTES: usize = 4096;
 const REVISION_BYTES: usize = 4096;
@@ -46,6 +48,14 @@ fn valid_seed_ref(name: &str) -> bool {
 impl ReadOperation {
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
+            Self::CurrentFileHotspots { .. } => true,
+            Self::FileHotspots { snapshot: value, .. } => snapshot(value),
+            Self::Coupling { paths } => {
+                paths.len() <= crate::repository_insights::COUPLING_SELECTION_LIMIT
+                    && paths
+                        .iter()
+                        .all(|path| crate::repository_insights::valid_selection_path(path))
+            }
             Self::CommitIndexStatus { seed_filter, .. } => {
                 seed_filter.as_ref().is_none_or(|filter| {
                     filter.hidden_refs.len() <= FILTER_REFS
@@ -66,6 +76,15 @@ impl ReadOperation {
                         .is_none_or(|value| crate::graph_layout::valid_pinned_sha(value))
             }
             Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
+            Self::GraphDateMap { snapshot: value } => snapshot(value),
+            Self::GraphDateSelection { snapshot: value, from_timestamp, to_timestamp } => {
+                snapshot(value) && from_timestamp <= to_timestamp
+            }
+            Self::GraphHeatRange { snapshot: value, start, count, .. } => {
+                snapshot(value)
+                    && (1..=HEAT_RANGE_COUNT).contains(count)
+                    && start.checked_add(u64::from(*count)).is_some()
+            }
             Self::ResolveMergeBase { base_sha, head_sha } => sha(base_sha) && sha(head_sha),
             Self::BranchHygiene { stale_after_days, .. } => {
                 (crate::branch_hygiene::MIN_STALE_AFTER_DAYS
@@ -152,6 +171,63 @@ impl ReadResult {
             return Err(invalid(INVALID_RESPONSE));
         }
         let valid = match (self, request) {
+            (
+                Self::FileHotspots(crate::file_hotspots::FileHotspots::Available { since, files }),
+                ReadOperation::CurrentFileHotspots { since: requested }
+                | ReadOperation::FileHotspots { since: requested, .. },
+            ) => {
+                *since == *requested
+                    && files.len() <= crate::file_hotspots::MAX_HOTSPOT_FILES
+                    && files.iter().all(|file| {
+                        !file.path.is_empty()
+                            && file.path.len() <= crate::file_hotspots::MAX_HOTSPOT_PATH_BYTES
+                            && !file.path.chars().any(char::is_control)
+                            && file.commit_count > 0
+                            && file.last_touch >= *since
+                            && file.hotspot
+                                == (file.commit_count >= crate::file_hotspots::HOTSPOT_COMMIT_FLOOR
+                                    && file.insertions.saturating_add(file.deletions)
+                                        >= crate::file_hotspots::HOTSPOT_LINE_FLOOR)
+                    })
+                    && files.windows(2).all(|pair| {
+                        crate::file_hotspots::hotspot_order(&pair[0], &pair[1])
+                            != std::cmp::Ordering::Greater
+                    })
+                    && files
+                        .iter()
+                        .map(|file| &file.path)
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        == files.len()
+            }
+            (
+                Self::FileHotspots(
+                    crate::file_hotspots::FileHotspots::IndexBuilding
+                    | crate::file_hotspots::FileHotspots::SnapshotReplaced,
+                ),
+                ReadOperation::CurrentFileHotspots { .. } | ReadOperation::FileHotspots { .. },
+            ) => true,
+            (
+                Self::FileHotspots(crate::file_hotspots::FileHotspots::Unavailable { reason }),
+                ReadOperation::CurrentFileHotspots { .. } | ReadOperation::FileHotspots { .. },
+            ) => {
+                !reason.is_empty()
+                    && reason.len() <= crate::file_hotspots::MAX_HOTSPOT_PATH_BYTES
+                    && !reason.chars().any(char::is_control)
+            }
+            (Self::Coupling(sample), ReadOperation::Coupling { .. }) => match sample {
+                crate::repository_insights::CouplingSample::Unavailable { .. } => true,
+                crate::repository_insights::CouplingSample::Ready { window_commits, commits } => {
+                    *window_commits <= git_engine::COUPLING_WINDOW as u32
+                        && commits.len() <= *window_commits as usize
+                        && commits.iter().all(|commit| {
+                            commit.len() <= git_engine::COUPLING_FILE_CAP
+                                && commit.iter().all(|path| {
+                                    crate::repository_insights::valid_selection_path(path)
+                                })
+                        })
+                }
+            },
             (Self::CommitIndexStatus(value), ReadOperation::CommitIndexStatus { .. }) => {
                 status(value)
             }
@@ -196,6 +272,47 @@ impl ReadResult {
                     )
             }
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
+            (Self::GraphDateMap(value), ReadOperation::GraphDateMap { snapshot }) => {
+                let layout =
+                    store::GraphDateBins::new(value.earliest_timestamp, value.latest_timestamp)
+                        .map_err(|_| invalid(INVALID_RESPONSE))?;
+                value.snapshot == *snapshot
+                    && value.bins.len() <= DATE_BIN_COUNT
+                    && (value.indexed_count == 0) == value.bins.is_empty()
+                    && (value.indexed_count == 0 || value.bins.len() == layout.bin_count())
+                    && value.bins.iter().enumerate().all(|(index, bin)| {
+                        layout.bounds(index).is_ok_and(|(start, _)| bin.start_timestamp == start)
+                    })
+                    && value.bins.iter().try_fold(0_u64, |total, bin| total.checked_add(bin.count))
+                        == Some(value.indexed_count)
+            }
+            (
+                Self::GraphDateSelection(value),
+                ReadOperation::GraphDateSelection { snapshot, from_timestamp, to_timestamp },
+            ) => {
+                value.snapshot == *snapshot
+                    && value.from_timestamp == *from_timestamp
+                    && value.to_timestamp == *to_timestamp
+                    && value.first_position.is_some() == value.last_position.is_some()
+                    && value
+                        .first_position
+                        .zip(value.last_position)
+                        .is_none_or(|(first, last)| first <= last && last < value.indexed_count)
+            }
+            (
+                Self::GraphHeatRange(value),
+                ReadOperation::GraphHeatRange { snapshot, start, count, metric },
+            ) => {
+                value.snapshot == *snapshot
+                    && value.start == *start
+                    && value.metric == *metric
+                    && value.points.len() <= *count as usize
+                    && value
+                        .points
+                        .iter()
+                        .enumerate()
+                        .all(|(offset, point)| point.position == *start + offset as u64)
+            }
             (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),
             (Self::ResolveMergeBase(oid), ReadOperation::ResolveMergeBase { .. }) => sha(oid),
             (Self::HistorySearch(value), ReadOperation::HistorySearch { .. }) => {
@@ -222,6 +339,8 @@ impl ReadResult {
                 Self::Remotes(_)
                 | Self::ResolveRepositoryProviderLink(_)
                 | Self::RemoteShow(_)
+                | Self::ConfiguredFetchRefspecs(_)
+                | Self::ConfiguredPullPolicy(_)
                 | Self::BuildRebase(_)
                 | Self::RebaseAvailability(_)
                 | Self::ParseRebase(_)
@@ -246,6 +365,7 @@ impl ReadResult {
                 | Self::ContextTarget(_)
                 | Self::CommitGraph(_)
                 | Self::Branches(_)
+                | Self::BranchHygiene(_)
                 | Self::Tags(_)
                 | Self::Status(_)
                 | Self::StatusSnapshot(_)
@@ -270,5 +390,10 @@ impl ReadResult {
             _ => false,
         };
         if valid { Ok(()) } else { Err(invalid(INVALID_RESPONSE)) }
+    }
+
+    pub fn reconciled_indexed_history(self, request: &ReadOperation) -> Result<Self> {
+        self.validate_indexed_history(request)?;
+        Ok(self)
     }
 }

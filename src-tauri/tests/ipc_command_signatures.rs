@@ -1,3 +1,4 @@
+const EXPECTED_COMMAND_COUNT: usize = 339;
 mod ipc_registration {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/ipc_registration.rs"));
 }
@@ -8,6 +9,11 @@ const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;
 const COMMAND_SIGNATURE_PREFIX: &str = "async ";
+const GRAPH_INSIGHT_SIGNATURES: [&str; 3] = [
+    "async getGraphDateMap(repoPath: string, snapshot: string) : Promise<Result<GraphDateMap, IpcError>> {",
+    "async getGraphDateSelection(repoPath: string, request: GraphDateSelectionRequest) : Promise<Result<GraphDateSelection, IpcError>> {",
+    "async getGraphHeatRange(repoPath: string, request: GraphHeatRangeRequest) : Promise<Result<GraphHeatRange, IpcError>> {",
+];
 const REVIEW_NODE_EXPANSION_SIGNATURES: [&str; EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT] = [
     "async setReviewNodeExpanded(request: SetReviewNodeExpandedRequest) : Promise<Result<ReviewNodeExpansion, IpcError>> {",
     "async setReviewNodesExpanded(request: SetReviewNodesExpandedRequest) : Promise<Result<ReviewNodeExpansion[], IpcError>> {",
@@ -68,6 +74,21 @@ fn registered_command_signatures_match_the_specta_export() {
     for (index, (expected, actual)) in expected.iter().zip(&actual).enumerate() {
         assert_eq!(actual, expected, "registered command signature {index}");
     }
+}
+#[test]
+fn graph_insight_signatures_are_pinned_in_the_registered_order() {
+    let signatures: Vec<&str> =
+        include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
+    assert_eq!(signatures.len(), EXPECTED_COMMAND_COUNT);
+    let insights = signatures
+        .iter()
+        .copied()
+        .filter(|line| {
+            line.starts_with("async getGraphDate") || line.starts_with("async getGraphHeat")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(insights.len(), GRAPH_INSIGHT_SIGNATURES.len());
+    assert_eq!(insights, GRAPH_INSIGHT_SIGNATURES);
 }
 
 #[test]

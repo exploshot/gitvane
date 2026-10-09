@@ -2079,6 +2079,7 @@ async fn shared_start_publishes_cached_review_without_analysis() {
 async fn gv_start_analyzes_cached_review_without_a_manifest() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     fixture.prepare_managed_repository().await;
+    fixture.break_unrelated_managed_ref();
     let review = serde_json::to_string(&workspace_review()).expect("review payload");
     let output = gitvane_cli::commands::review_analysis::run_with_context(
         gitvane_cli::commands::review_analysis::AnalysisCommand::Start { review },
@@ -2092,6 +2093,12 @@ async fn gv_start_analyzes_cached_review_without_a_manifest() {
     assert_eq!(output.command, "review.analysis.start");
     assert_eq!(output.result["scope"]["headOid"], fixture.head);
     assert_eq!(output.result["complete"], true);
+    assert!(
+        output.result["summary"]
+            .as_str()
+            .expect("summary")
+            .contains("Hotspot history unavailable:")
+    );
     assert!(output.text.contains("files"));
     let json: Value = serde_json::from_str(
         &gitvane_cli::Reply::from_output(&output).to_json().expect("CLI start JSON"),
@@ -2378,6 +2385,16 @@ struct ManagedCommandFixture {
 }
 
 impl ManagedCommandFixture {
+    fn break_unrelated_managed_ref(&self) {
+        let reference = self.sandbox().join("refs/heads/broken");
+        std::fs::create_dir_all(reference.parent().expect("reference parent"))
+            .expect("reference directory");
+        std::fs::write(reference, format!("{HEAD_OID}\n")).expect("broken unrelated ref");
+        assert!(
+            git_engine::get_commit_graph(self.sandbox().to_str().expect("sandbox path")).is_err()
+        );
+    }
+
     async fn prepare_managed_repository(&self) {
         let connection = self
             .provider
@@ -2572,7 +2589,10 @@ async fn no_link_analysis_and_cached_lookup_use_sandbox() {
 #[tokio::test]
 async fn manifest_and_page_lookup_read_published_chunks() {
     let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    fixture.break_unrelated_managed_ref();
     let analysis = fixture.analyze().await.unwrap();
+    assert!(analysis.summary.contains("Hotspot history unavailable:"));
     let phases = Arc::new(Mutex::new(Vec::new()));
     let captured_phases = Arc::clone(&phases);
     let progress = Channel::new(move |body| {
@@ -2597,6 +2617,7 @@ async fn manifest_and_page_lookup_read_published_chunks() {
     assert!(!analysis.stacks.is_empty());
     assert_eq!(manifest.stack_ids.len(), analysis.stacks.len());
     assert_eq!(manifest.scope, analysis.scope);
+    assert_eq!(manifest.summary, analysis.summary);
     for (ordinal, stack) in analysis.stacks.iter().enumerate() {
         let page = get_review_analysis_page_impl(
             workspace_review(),

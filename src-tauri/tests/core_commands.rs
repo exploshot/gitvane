@@ -47,6 +47,81 @@ async fn delete_branch(repo_path: String, request: BranchDeleteRequest) -> Resul
     Ok(mutate(repo_path, operation).await?.into_delete_branch()?)
 }
 
+#[tokio::test]
+async fn context_menu_delete_uses_inspected_merge_state_and_existing_ipc_mutation() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-b", "main"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    std::fs::write(path.join("file.txt"), "initial\n").unwrap();
+    git(path, &["add", "file.txt"]);
+    git(path, &["commit", "-m", "initial"]);
+    git(path, &["branch", "merged"]);
+    git(path, &["checkout", "-b", "topic"]);
+    std::fs::write(path.join("file.txt"), "topic\n").unwrap();
+    git(path, &["commit", "-am", "topic"]);
+    let topic_oid = git(path, &["rev-parse", "HEAD"]);
+    git(path, &["checkout", "main"]);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_owned();
+    let read = run_repository_read(
+        None,
+        repo_path.clone(),
+        ReadOperation::ContextTarget {
+            commit_oid: topic_oid.clone(),
+            branch_name: Some("topic".into()),
+        },
+        ReadServices::default(),
+        None,
+    )
+    .await
+    .unwrap()
+    .into_context_target()
+    .unwrap();
+    assert_eq!(read.branch_merged, Some(false));
+    assert_eq!(read.branch_checked_out, Some(false));
+    assert!(!read.rewrite_reachable);
+    let refused = delete_branch(
+        repo_path.clone(),
+        BranchDeleteRequest { branch_name: "topic".into(), force: false, expected_tip_oid: None },
+    )
+    .await;
+    assert!(refused.is_err());
+    assert_eq!(git(path, &["rev-parse", "refs/heads/topic"]), topic_oid);
+    delete_branch(
+        repo_path.clone(),
+        BranchDeleteRequest { branch_name: "topic".into(), force: true, expected_tip_oid: None },
+    )
+    .await
+    .unwrap();
+    assert!(
+        git2::Repository::open(path)
+            .unwrap()
+            .find_branch("topic", git2::BranchType::Local)
+            .is_err()
+    );
+    let merged_oid = git(path, &["rev-parse", "refs/heads/merged"]);
+    let merged = run_repository_read(
+        None,
+        repo_path.clone(),
+        ReadOperation::ContextTarget { commit_oid: merged_oid, branch_name: Some("merged".into()) },
+        ReadServices::default(),
+        None,
+    )
+    .await
+    .unwrap()
+    .into_context_target()
+    .unwrap();
+    assert_eq!(merged.branch_merged, Some(true));
+    delete_branch(
+        repo_path,
+        BranchDeleteRequest { branch_name: "merged".into(), force: false, expected_tip_oid: None },
+    )
+    .await
+    .unwrap();
+}
+
 async fn list_remotes(repo_path: String) -> Result<Vec<RemoteEntry>, IpcError> {
     let operation = ReadOperation::Remotes {};
     let read = run_repository_read(None, repo_path, operation, ReadServices::default(), None);
@@ -110,7 +185,7 @@ async fn desktop_commands_stage_commit_amend_and_manage_a_branch() {
     assert_eq!(git(path, &["rev-parse", "refs/heads/topic"]), amended.commit_oid);
     delete_branch(
         repo_path.clone(),
-        BranchDeleteRequest { branch_name: "topic".into(), force: false },
+        BranchDeleteRequest { branch_name: "topic".into(), force: false, expected_tip_oid: None },
     )
     .await
     .unwrap();
@@ -135,7 +210,7 @@ async fn invalid_repository_and_unsafe_branch_input_return_typed_errors() {
     enroll(directory.path());
     let error = delete_branch(
         directory.path().to_str().unwrap().into(),
-        BranchDeleteRequest { branch_name: "../HEAD".into(), force: false },
+        BranchDeleteRequest { branch_name: "../HEAD".into(), force: false, expected_tip_oid: None },
     )
     .await
     .unwrap_err();

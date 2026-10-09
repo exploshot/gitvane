@@ -11,17 +11,21 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
 COMMAND_COUNT = 335
-BASELINE_COMMAND_COUNT = 335
-PRIOR_COMMAND_COUNT = 333
+BASELINE_COMMAND_COUNT = 333
+PRIOR_COMMAND_COUNT = 330
 NEW_COMMANDS = (
-    "getFileHotspots",
-    "getOwnershipGaps",
+    "inspectContextTarget",
+    "getFileHistory",
+    "getFileBlame",
 )
 EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
     "setPoolHistoryRetention",
 )
-IN_FLIGHT_COMMANDS = ()
+IN_FLIGHT_COMMANDS = (
+    ("getCommitIndexStatus", "getFileHotspots"),
+    ("getFileHotspots", "getOwnershipGaps"),
+)
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
@@ -63,6 +67,21 @@ class IpcBindingsContractTests(unittest.TestCase):
             match = re.fullmatch(r"async ([A-Za-z][A-Za-z0-9]*)\(.*", signature)
             self.assertIsNotNone(match, signature)
             names.append(match.group(1))
+        registrations = (
+            ROOT / "src-tauri/src/lib.rs"
+        ).read_text().split("collect_commands![", 1)[1].split("])", 1)[0]
+        registered = re.findall(
+            r"^\s*(?:[a-z_]+::)+([a-z_]+),\s*$", registrations, re.M
+        )
+        self.assertEqual(len(registered), COMMAND_COUNT)
+        self.assertEqual(
+            names,
+            [
+                parts[0] + "".join(part.title() for part in parts[1:])
+                for command in registered
+                for parts in [command.split("_")]
+            ],
+        )
         expected = [
             parts[0] + "".join(part.title() for part in parts[1:])
             for command in contract["commands"]

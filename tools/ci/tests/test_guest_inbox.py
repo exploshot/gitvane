@@ -55,7 +55,7 @@ class GuestInboxTests(unittest.TestCase):
     def test_incomplete_guest_request_expires_without_blocking_the_listener_forever(self):
         service = (ROOT / 'nix/guest-task-service.c').read_text()
         reader = service.split('static int read_all_until(', 1)[1].split('static int monotonic_ms(', 1)[0]
-        listener = service.split('int main(', 1)[1]
+        listener = service.split('static int serve_listener(', 1)[1].split('int main(', 1)[0]
         self.assertIn('#define REQUEST_READ_DEADLINE_MS 2000', service)
         self.assertIn('now_ms >= deadline_ms', reader)
         self.assertIn('poll(&stream, 1, wait_ms)', reader)

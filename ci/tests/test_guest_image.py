@@ -192,6 +192,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('filesystemHeadroomBytes = 134217728;', source)
         self.assertNotIn('filesystemCapacityFactor', source)
         self.assertIn('mount -o remount,ro /', source)
+        self.assertLess(source.index('mount -t proc proc /proc'), source.index('mount -o remount,ro /'))
         self.assertIn('root/bin/gitvane-mcp-relay', source)
         self.assertIn('chown -hR 0:0 root', source)
         self.assertNotIn('systemd', source)

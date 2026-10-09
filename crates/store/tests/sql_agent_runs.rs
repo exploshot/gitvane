@@ -15,8 +15,9 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::{EGRESS_HTTPS_PORT, EgressDenyReason};
 use store::{
-    AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RUN_PAGE_LIMIT,
-    AgentRunRecord, AgentRunRepository, MIGRATIONS, open_migrated, sql_database_path,
+    AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX,
+    AGENT_EGRESS_DENIAL_REVISION_INTERVAL_MS, AGENT_RUN_PAGE_LIMIT, AgentRunRecord,
+    AgentRunRepository, MIGRATIONS, open_migrated, sql_database_path,
 };
 
 use crate::sql_support::{
@@ -94,6 +95,7 @@ const ADMISSION_OUTPUT_CAPACITY: usize = 4;
 const ADMISSION_OWNER: &str = "test-owner";
 const ADMISSION_LEASE: &str = "0123456789abcdef0123456789abcdef";
 const ADMISSION_FENCE: u64 = 1;
+const EGRESS_DENIAL_FLOOD_COUNT: i64 = 3;
 
 #[test]
 fn concurrent_run_admission_reserves_global_and_repository_capacity() {
@@ -1002,6 +1004,196 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
     assert_eq!(persisted.egress_denial_overflow, detail.egress_denial_overflow);
 }
 
+#[tokio::test]
+async fn coalesced_egress_denials_refresh_run_history_once_per_interval() {
+    let directory = scratch();
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let initial = record(ARTIFACT_OWNER_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    let run_id = initial.run.run_id;
+    store.insert_agent_run(initial.clone()).await.expect("run");
+    let (preparing, admission) =
+        advance(&initial, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
+    store
+        .transition_agent_run(run_id, initial.run.revision, preparing.clone(), admission)
+        .await
+        .expect("preparing");
+    let (running, started) = advance(
+        &preparing,
+        RunState::Running,
+        RunStepKind::RunnerStart,
+        SECOND_TRANSITION_SEQUENCE,
+    );
+    store
+        .transition_agent_run(run_id, preparing.run.revision, running.clone(), started)
+        .await
+        .expect("running");
+
+    let denial_capacity =
+        usize::try_from(AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX).expect("denial capacity");
+    assert!(denial_capacity > 0);
+    let mut current = running;
+    let mut sequence = HISTORY_EGRESS_DENIAL_SEQUENCE;
+    for index in 0..denial_capacity {
+        let (next, step) =
+            advance(&current, RunState::Running, RunStepKind::EgressDenied, sequence);
+        let host = if index == 0 {
+            HISTORY_EGRESS_DENIAL_HOST.to_owned()
+        } else {
+            format!("blocked-{index}.example.test")
+        };
+        store
+            .record_agent_egress_denial(
+                run_id,
+                current.run.revision,
+                next.clone(),
+                step,
+                host,
+                Some(EGRESS_HTTPS_PORT),
+                EgressDenyReason::HostNotAllowed,
+                next.run.updated_at_ms,
+            )
+            .await
+            .expect("distinct denial");
+        current = next;
+        sequence += 1;
+    }
+    let baseline = store
+        .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("baseline history");
+    assert_eq!(baseline.egress_denials.len(), denial_capacity);
+    assert!(baseline.steps.len() >= denial_capacity);
+    let baseline_event_sequence = baseline.steps.last().expect("last baseline step").event_sequence;
+
+    let repeat_at = current.run.updated_at_ms + AGENT_EGRESS_DENIAL_REVISION_INTERVAL_MS;
+    let (repeated, repeated_step) = denial_transition_at(&current, sequence, repeat_at);
+    store
+        .record_agent_egress_denial(
+            run_id,
+            current.run.revision,
+            repeated.clone(),
+            repeated_step,
+            HISTORY_EGRESS_DENIAL_HOST.to_owned(),
+            Some(EGRESS_HTTPS_PORT),
+            EgressDenyReason::HostNotAllowed,
+            repeat_at,
+        )
+        .await
+        .expect("coalesced denial refresh");
+    let refreshed = store
+        .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("refreshed history");
+    assert_eq!(refreshed.run.revision, repeated.run.revision);
+    assert_eq!(refreshed.steps.len(), baseline.steps.len() + 1);
+    current = repeated;
+    sequence += 1;
+
+    for offset in 1..=EGRESS_DENIAL_FLOOD_COUNT {
+        let seen_at_ms = repeat_at + offset;
+        let (next, step) = denial_transition_at(&current, sequence, seen_at_ms);
+        store
+            .record_agent_egress_denial(
+                run_id,
+                current.run.revision,
+                next,
+                step,
+                HISTORY_EGRESS_DENIAL_HOST.to_owned(),
+                Some(EGRESS_HTTPS_PORT),
+                EgressDenyReason::HostNotAllowed,
+                seen_at_ms,
+            )
+            .await
+            .expect("coalesced denial flood");
+    }
+    let flooded = store
+        .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("flooded history");
+    assert_eq!(flooded.run.revision, refreshed.run.revision);
+    assert_eq!(flooded.steps.len(), refreshed.steps.len());
+    assert_eq!(flooded.egress_denials.len(), denial_capacity);
+    let repeat_events = store
+        .agent_run_events_since(
+            REPOSITORY.to_owned(),
+            baseline_event_sequence,
+            AGENT_RUN_PAGE_LIMIT,
+        )
+        .await
+        .expect("repeat events");
+    assert_eq!(repeat_events.len(), 1);
+    assert_eq!(repeat_events[0].revision, refreshed.run.revision);
+    let first = flooded
+        .egress_denials
+        .iter()
+        .find(|denial| denial.host == HISTORY_EGRESS_DENIAL_HOST)
+        .expect("coalesced key");
+    assert_eq!(first.count, 2 + EGRESS_DENIAL_FLOOD_COUNT as u64);
+
+    let overflow_at = current.run.updated_at_ms + AGENT_EGRESS_DENIAL_REVISION_INTERVAL_MS;
+    let (overflow, overflow_step) = denial_transition_at(&current, sequence, overflow_at);
+    store
+        .record_agent_egress_denial(
+            run_id,
+            current.run.revision,
+            overflow.clone(),
+            overflow_step,
+            "overflow.example.test".to_owned(),
+            Some(EGRESS_HTTPS_PORT),
+            EgressDenyReason::HostNotAllowed,
+            overflow_at,
+        )
+        .await
+        .expect("overflow refresh");
+    let overflow_detail = store
+        .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("overflow history");
+    assert_eq!(overflow_detail.run.revision, overflow.run.revision);
+    assert_eq!(overflow_detail.steps.len(), flooded.steps.len() + 1);
+    assert_eq!(overflow_detail.egress_denials.len(), denial_capacity);
+    assert_eq!(overflow_detail.egress_denial_overflow, 1);
+    current = overflow;
+    sequence += 1;
+
+    for offset in 1..=EGRESS_DENIAL_FLOOD_COUNT {
+        let seen_at_ms = overflow_at + offset;
+        let (next, step) = denial_transition_at(&current, sequence, seen_at_ms);
+        store
+            .record_agent_egress_denial(
+                run_id,
+                current.run.revision,
+                next,
+                step,
+                format!("overflow-{offset}.example.test"),
+                Some(EGRESS_HTTPS_PORT),
+                EgressDenyReason::HostNotAllowed,
+                seen_at_ms,
+            )
+            .await
+            .expect("overflow flood");
+    }
+    let final_detail = store
+        .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("final history");
+    assert_eq!(final_detail.run.revision, overflow_detail.run.revision);
+    assert_eq!(final_detail.steps.len(), overflow_detail.steps.len());
+    assert_eq!(final_detail.egress_denials.len(), denial_capacity);
+    assert_eq!(final_detail.egress_denial_overflow, 1 + EGRESS_DENIAL_FLOOD_COUNT as u64);
+    let final_events = store
+        .agent_run_events_since(
+            REPOSITORY.to_owned(),
+            baseline_event_sequence,
+            AGENT_RUN_PAGE_LIMIT,
+        )
+        .await
+        .expect("refresh events");
+    assert_eq!(final_events.len(), 2);
+    assert_eq!(final_events[0].revision, refreshed.run.revision);
+    assert_eq!(final_events[1].revision, overflow_detail.run.revision);
+}
+
 #[test]
 fn artifact_digest_mismatch_is_typed() {
     let directory = scratch();
@@ -1321,6 +1513,19 @@ fn advance(
         finished_at_ms: Some(next.run.updated_at_ms),
         failure: None,
     };
+    (next, step)
+}
+
+fn denial_transition_at(
+    current: &AgentRunRecord,
+    sequence: u64,
+    seen_at_ms: i64,
+) -> (AgentRunRecord, AgentRunStep) {
+    let (mut next, mut step) =
+        advance(current, RunState::Running, RunStepKind::EgressDenied, sequence);
+    next.run.updated_at_ms = seen_at_ms;
+    step.started_at_ms = seen_at_ms;
+    step.finished_at_ms = Some(seen_at_ms);
     (next, step)
 }
 

@@ -35,6 +35,7 @@ pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const AGENT_ARTIFACT_CHUNK_MAX_BYTES: u32 = 64 * 1024;
 pub const AGENT_ARTIFACTS_PER_RUN_MAX: i64 = 100;
 pub const AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX: i64 = 32;
+pub const AGENT_EGRESS_DENIAL_REVISION_INTERVAL_MS: i64 = 1_000;
 pub const AGENT_RETENTION_BATCH_MAX: u32 = 100;
 pub const AGENT_ARTIFACT_ORPHAN_GRACE_MS: i64 = 60 * 60 * 1000;
 const ARTIFACT_DIRECTORY: &str = "agent-artifacts";
@@ -488,6 +489,13 @@ impl SqlStore {
                         .set(&row)
                         .execute(connection)
                         .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
+                    if seen_at_ms.saturating_sub(current.run.updated_at_ms)
+                        >= AGENT_EGRESS_DENIAL_REVISION_INTERVAL_MS
+                    {
+                        AgentRunRepository::transition_in_transaction(
+                            connection, run_id, revision, &next, &step,
+                        )?;
+                    }
                     return Ok(());
                 }
                 let count: i64 = agent_egress_denials::table
@@ -520,6 +528,13 @@ impl SqlStore {
                                 .execute(connection)
                                 .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
                         }
+                    }
+                    if seen_at_ms.saturating_sub(current.run.updated_at_ms)
+                        >= AGENT_EGRESS_DENIAL_REVISION_INTERVAL_MS
+                    {
+                        AgentRunRepository::transition_in_transaction(
+                            connection, run_id, revision, &next, &step,
+                        )?;
                     }
                     return Ok(());
                 }

@@ -249,7 +249,6 @@
   --gc-line-subject: 1.35;
   --gc-line-commit-body: 1.55;
   --gc-line-diff: 1.7;
-  --gc-dashboard-columns: 1.35fr 1fr;
   --gc-icon-stroke: 1.7;
   --gc-shell-topbar-height: var(--gc-size-52);
   --gc-shell-native-controls-inset: var(--gc-size-72);

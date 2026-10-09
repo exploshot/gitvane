@@ -40,6 +40,7 @@ const MEMBER_SELECTOR = '[data-ui="workspace-tab-member"]'
 const CLOSE_SELECTOR = '[data-ui="workspace-tab-close"]'
 const DASHBOARD_SELECTOR = '[data-ui="workspace-tab-dashboard"]'
 const NEW_TAB_SELECTOR = '[data-ui="workspace-tab-new"]'
+const TAB_MENU_TRIGGER_SELECTOR = '[data-ui="workspace-tab-menu"] [data-ui="menu-button.trigger"]'
 const PICKER_ERROR_SELECTOR = '[data-ui="workspace-tab-error"]'
 const ALERT_SELECTOR = '[role="alert"]'
 const SINGLE_PICKER_ATTEMPT = 1
@@ -128,6 +129,48 @@ describe('GcWorkspaceTabs', () => {
     expect(stripClasses).not.toContain('min-w-0')
     for (const name of stripClasses) expect(strip.classes()).toContain(name)
     expect(wrapper.classes()).not.toContain('min-w-0')
+  })
+
+  it('lists every open tab by full name in a menu and activates a hidden tab', async () => {
+    const { wrapper, workspace, shell } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(0)
+    shell.activeView = 'home'
+    const trigger = wrapper.get(TAB_MENU_TRIGGER_SELECTOR)
+    expect(trigger.attributes('aria-label')).toBe(WORKSPACE_TAB_COPY.tabMenuLabel)
+    await trigger.trigger('click')
+    await nextTick()
+    const panel = document.querySelector(`[role="menu"][aria-label="${WORKSPACE_TAB_COPY.tabMenuLabel}"]`)
+    if (panel === null) throw new Error('Missing workspace tab menu')
+    const items = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    expect(items.length).toBeGreaterThan(0)
+    expect(items).toHaveLength(workspace.tabCount)
+    expect(items.map((item) => item.textContent?.trim())).toEqual(workspace.tabs.map((tab) => tab.label))
+    for (const [index, item] of items.entries()) expect(item.title).toBe(workspace.tabs[index]?.label)
+    const target = workspace.tabs.at(-1)
+    if (target === undefined) throw new Error('Missing fixture tab')
+    const menuItem = items.at(-1)
+    if (menuItem === undefined) throw new Error('Missing last tab menu item')
+    await new DOMWrapper(menuItem).trigger('click')
+    expect(workspace.activeTabId).toBe(target.id)
+    expect(shell.activeView).toBe('repository')
+    expect(document.querySelector(`[role="menu"][aria-label="${WORKSPACE_TAB_COPY.tabMenuLabel}"]`)).toBeNull()
+  })
+
+  it('marks an unavailable tab in the menu and leaves it selectable for recovery', async () => {
+    const { wrapper, workspace } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(0)
+    const target = workspace.tabs.at(-1)
+    if (target === undefined) throw new Error('Missing fixture tab')
+    workspace.setTabAvailability(target.id, false)
+    await wrapper.get(TAB_MENU_TRIGGER_SELECTOR).trigger('click')
+    await nextTick()
+    const item = document.querySelector<HTMLButtonElement>(`[role="menuitem"][data-tab-id="${target.id}"]`)
+    if (item === null) throw new Error('Missing unavailable tab menu item')
+    expect(item.textContent).toContain(WORKSPACE_TAB_COPY.unavailableLabel)
+    expect(item.title).toBe(target.label)
+    expect(item.disabled).toBe(false)
+    await new DOMWrapper(item).trigger('click')
+    expect(workspace.activeTabId).toBe(target.id)
   })
 
   it('renders one member per open tab plus the Dashboard member, in tabs order', () => {

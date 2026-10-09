@@ -264,9 +264,8 @@ describe('GcNavigationRail', () => {
     // see NGG-244: Clone now lives inside GcMenuButton's dropdown panel,
     // teleported to document.body once opened - it is no longer a
     // top-level topbar button findable via GcTopBar's own findAll('button').
-    const menuTrigger = buttons.find((button) => button.attributes('data-ui') === 'menu-button.trigger')
-    expect(menuTrigger).toBeDefined()
-    await menuTrigger!.trigger('click')
+    const menuTrigger = wrapper.getComponent(GcTopBar).get('[data-ui="repo-source.group"] [data-ui="menu-button.trigger"]')
+    await menuTrigger.trigger('click')
     await nextTick()
     const cloneButton = document.querySelector<HTMLButtonElement>('[data-ui="repo-source.clone"]')
     expect(cloneButton).not.toBeNull()

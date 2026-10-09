@@ -29,6 +29,13 @@ fn commit(repo: &git2::Repository, message: &str) -> git2::Oid {
     repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &parents).unwrap()
 }
 
+fn unattached_commit(repo: &git2::Repository, message: &str) -> git2::Oid {
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree_oid = repo.index().unwrap().write_tree().unwrap();
+    let tree = repo.find_tree(tree_oid).unwrap();
+    repo.commit(None, &signature, &signature, message, &tree, &[]).unwrap()
+}
+
 fn ready(outcome: HistorySizeOutcome) -> shared_types::repository_insights::HistorySizeReport {
     match outcome {
         HistorySizeOutcome::Ready(report) => report,
@@ -86,6 +93,63 @@ fn cache_snapshot_changes_when_history_gains_a_larger_blob() {
 }
 
 #[test]
+fn reachable_history_includes_stash_and_notes_refs() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(directory.path()).unwrap();
+    add(&repo, "head.bin", b"a");
+    commit(&repo, "head");
+    add(&repo, "stash.bin", b"12345678");
+    let stash = unattached_commit(&repo, "stash");
+    repo.reference("refs/stash", stash, false, "fixture stash").unwrap();
+    remove(&repo, "stash.bin");
+    add(&repo, "note.bin", b"123456789");
+    let note = unattached_commit(&repo, "note");
+    repo.reference("refs/notes/fixture", note, false, "fixture note").unwrap();
+
+    let path = directory.path().to_str().unwrap();
+    let report = ready(audit(path, None, &|| Ok(())).unwrap());
+    assert!(report.blobs.len() >= 3);
+    assert!(report.blobs.iter().any(|blob| blob.path == "stash.bin" && blob.oid.len() == 40));
+    assert!(report.blobs.iter().any(|blob| blob.path == "note.bin" && blob.oid.len() == 40));
+    assert_eq!(report.blobs[0].path, "note.bin");
+    assert_eq!(report.blobs[1].path, "stash.bin");
+
+    repo.find_reference("refs/notes/fixture").unwrap().delete().unwrap();
+    let changed = ready(audit(path, None, &|| Ok(())).unwrap());
+    assert!(changed.blobs.len() >= 2);
+    assert_ne!(changed.snapshot, report.snapshot);
+    assert!(!changed.blobs.iter().any(|blob| blob.path == "note.bin"));
+}
+
+#[test]
+fn detached_linked_worktree_history_is_included_or_typed_unavailable() {
+    let directory = tempfile::tempdir().unwrap();
+    let main_path = directory.path().join("main");
+    let linked_path = directory.path().join("linked");
+    let repo = git2::Repository::init(&main_path).unwrap();
+    add(&repo, "head.bin", b"a");
+    commit(&repo, "head");
+    add(&repo, "detached.bin", b"123456789");
+    let detached = unattached_commit(&repo, "detached");
+    repo.worktree("linked", &linked_path, None).unwrap();
+    let linked = git2::Repository::open(&linked_path).unwrap();
+    linked.set_head_detached(detached).unwrap();
+
+    let path = main_path.to_str().unwrap();
+    let cache = store::open_in_memory().unwrap();
+    let report = ready(audit(path, Some(&cache), &|| Ok(())).unwrap());
+    assert!(report.blobs.len() >= 2);
+    assert!(report.blobs.iter().any(|blob| blob.path == "detached.bin"));
+
+    std::fs::remove_dir_all(&linked_path).unwrap();
+    let outcome = audit(path, Some(&cache), &|| Ok(())).unwrap();
+    assert_eq!(
+        outcome,
+        HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Repository }
+    );
+}
+
+#[test]
 fn ranking_keeps_only_the_largest_bounded_set() {
     let directory = tempfile::tempdir().unwrap();
     let repo = git2::Repository::init(directory.path()).unwrap();
@@ -114,6 +178,17 @@ fn unrepresentable_history_path_is_typed_unavailable() {
     let repo = git2::Repository::init(directory.path()).unwrap();
     add(&repo, "line\nbreak.bin", b"value");
     commit(&repo, "path with newline");
+    let outcome = audit(directory.path().to_str().unwrap(), None, &|| Ok(())).unwrap();
+    assert_eq!(outcome, HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Path });
+}
+
+#[cfg(unix)]
+#[test]
+fn backslash_history_path_is_typed_unavailable() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(directory.path()).unwrap();
+    add(&repo, "back\\slash.bin", b"value");
+    commit(&repo, "path with backslash");
     let outcome = audit(directory.path().to_str().unwrap(), None, &|| Ok(())).unwrap();
     assert_eq!(outcome, HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Path });
 }

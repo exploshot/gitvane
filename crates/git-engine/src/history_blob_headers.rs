@@ -8,8 +8,12 @@ use crate::repository::{git_err, open_repository};
 const OPERATION: &str = "history_blob_headers";
 const MAX_COMMITS: usize = 200_000;
 pub const PATH_UNAVAILABLE: &str = "history contains a path that cannot be represented";
+pub const WORKTREE_UNAVAILABLE: &str = "history contains an unavailable worktree";
 const SCAN_LIMIT: &str = "history size scan exceeds its commit limit";
 const FIELD_SEPARATOR: u8 = 0;
+const WORKTREE_TIP_PREFIX: &str = "worktree:";
+const REPOSITORY_ID_UNAVAILABLE: &str = "repository path is not UTF-8";
+const REFERENCE_NAME_UNAVAILABLE: &str = "reference name is not UTF-8";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryBlobSnapshot {
@@ -29,28 +33,54 @@ pub struct HistoryBlobHeader<'a> {
 }
 
 pub fn capture_history_blob_snapshot(repo_path: &str) -> Result<HistoryBlobSnapshot> {
-    let references = crate::capture_commit_graph_refs(repo_path)?;
     let repository = open_repository(repo_path)?;
+    let repository_id = repository.path().to_str().ok_or_else(|| Error::Git {
+        operation: OPERATION,
+        detail: REPOSITORY_ID_UNAVAILABLE.to_owned(),
+    })?;
     let head_oid = match repository.head() {
         Ok(head) => Some(head.peel_to_commit().map_err(|error| git_err(OPERATION, error))?.id()),
         Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => None,
         Err(error) => return Err(git_err(OPERATION, error)),
     };
+    let mut references = Vec::new();
+    for next in repository.references().map_err(|error| git_err(OPERATION, error))? {
+        let reference = next.map_err(|error| git_err(OPERATION, error))?;
+        let name = reference.name().ok_or_else(|| Error::Git {
+            operation: OPERATION,
+            detail: REFERENCE_NAME_UNAVAILABLE.to_owned(),
+        })?;
+        let object = reference.peel(ObjectType::Any).map_err(|error| git_err(OPERATION, error))?;
+        if object.kind() == Some(ObjectType::Commit) {
+            references.push((name.to_owned(), object.id()));
+        }
+    }
+    for worktree in crate::list_worktrees(repo_path).map_err(|_| worktree_unavailable())? {
+        if worktree.unavailable_reason.is_some() {
+            return Err(worktree_unavailable());
+        }
+        if let Some(head) = worktree.head_oid {
+            let oid = Oid::from_str(&head).map_err(|_| worktree_unavailable())?;
+            references.push((format!("{WORKTREE_TIP_PREFIX}{}", worktree.path), oid));
+        }
+    }
+    references.sort_unstable();
     let mut hasher = Sha256::new();
-    let mut tips = Vec::with_capacity(references.tips().len());
-    for tip in references.tips() {
-        hasher.update(tip.name().as_bytes());
+    let mut tips = Vec::with_capacity(references.len() + usize::from(head_oid.is_some()));
+    for (name, oid) in &references {
+        hasher.update(name.as_bytes());
         hasher.update([FIELD_SEPARATOR]);
-        hasher.update(tip.target_oid().as_bytes());
+        hasher.update(oid.as_bytes());
         hasher.update([FIELD_SEPARATOR]);
-        tips.push(tip.target_oid().to_owned());
+        tips.push(oid.to_string());
     }
     if let Some(head) = head_oid.as_ref() {
         hasher.update(head.as_bytes());
+        tips.push(head.to_string());
     }
-    let shallow = references.shallow_boundaries().next().is_some();
+    let shallow = repository.is_shallow();
     Ok(HistoryBlobSnapshot {
-        repository_id: references.repository_id().to_owned(),
+        repository_id: repository_id.to_owned(),
         digest: format!("{:x}", hasher.finalize()),
         head_oid: head_oid.map(|oid| oid.to_string()),
         tips,
@@ -102,6 +132,8 @@ pub fn walk_history_blob_headers(
                 if path.len() > SIZE_INSIGHT_PATH_BYTES
                     || path.chars().any(char::is_control)
                     || path.trim() != path
+                    || path.contains('\\')
+                    || path.split('/').any(|segment| matches!(segment, "" | "." | ".."))
                 {
                     return Err(path_unavailable());
                 }
@@ -144,4 +176,8 @@ fn scan_limit() -> Error {
 
 fn path_unavailable() -> Error {
     Error::Validation { reason: PATH_UNAVAILABLE.to_owned() }
+}
+
+fn worktree_unavailable() -> Error {
+    Error::Validation { reason: WORKTREE_UNAVAILABLE.to_owned() }
 }

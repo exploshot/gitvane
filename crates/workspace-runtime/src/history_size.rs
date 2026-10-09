@@ -12,7 +12,18 @@ pub fn audit(
     cache: Option<&store::StoreHandle>,
     checkpoint: &impl Fn() -> Result<()>,
 ) -> Result<HistorySizeOutcome> {
-    let snapshot = git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path)?;
+    let snapshot = match git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path)
+    {
+        Ok(snapshot) => snapshot,
+        Err(Error::Validation { reason })
+            if reason == git_engine::history_blob_headers::WORKTREE_UNAVAILABLE =>
+        {
+            return Ok(HistorySizeOutcome::Unavailable {
+                reason: HistorySizeUnavailable::Repository,
+            });
+        }
+        Err(error) => return Err(error),
+    };
     if snapshot.head_oid.is_none() {
         return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Head });
     }
@@ -70,7 +81,17 @@ pub fn audit(
     if !complete {
         return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::ScanLimit });
     }
-    let current = git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path)?;
+    let current = match git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path) {
+        Ok(snapshot) => snapshot,
+        Err(Error::Validation { reason })
+            if reason == git_engine::history_blob_headers::WORKTREE_UNAVAILABLE =>
+        {
+            return Ok(HistorySizeOutcome::Unavailable {
+                reason: HistorySizeUnavailable::Repository,
+            });
+        }
+        Err(error) => return Err(error),
+    };
     if current != snapshot {
         return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Changed });
     }

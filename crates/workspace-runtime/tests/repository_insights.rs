@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use git2::{Repository, Signature};
@@ -7,6 +8,7 @@ use shared_types::repository_insights::{
 
 const SOURCE: &str = "a.txt";
 const COMPANION: &str = "b.txt";
+const REWRITE_REF: &str = "refs/heads/rewrite";
 const LARGE_COMMIT_FILES: usize = git_engine::COUPLING_FILE_CAP + 1;
 
 fn coupling(
@@ -115,6 +117,62 @@ fn known_pairs_exclude_large_commits_and_update_incrementally() {
         panic!("expected cached coupling report");
     };
     assert_eq!(window_commits, 6);
+}
+
+#[test]
+fn fallback_snapshot_keeps_resolved_head_when_history_advances_before_walk() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    commit(&repo, directory.path(), &[SOURCE, COMPANION], 0);
+    let base = repo.head().expect("base head").target().expect("base oid");
+    commit(&repo, directory.path(), &[SOURCE, COMPANION], 1);
+    commit(&repo, directory.path(), &[SOURCE, COMPANION], 2);
+    let cache = store::open_in_memory().expect("cache");
+    let path = directory.path().to_str().expect("path");
+    let selected = vec![SOURCE.to_owned()];
+    let initial = coupling(path, &selected, Some(&cache));
+    assert!(matches!(initial, CouplingReport::Ready { .. }));
+
+    repo.reference(REWRITE_REF, base, false, "rewrite").expect("rewrite reference");
+    repo.set_head(REWRITE_REF).expect("rewrite head");
+    commit(&repo, directory.path(), &[SOURCE, COMPANION], 3);
+    let resolved = git_engine::coupling_head(path).expect("head").expect("rewrite commit");
+    commit(&repo, directory.path(), &[SOURCE, COMPANION], 4);
+
+    let fallback = workspace_runtime::repository_insights::coupling_sample_at_head(
+        path,
+        Some(&cache),
+        Some(&resolved),
+    )
+    .report(&selected);
+    let CouplingReport::Ready { window_commits, relations, .. } = fallback else {
+        panic!("expected fallback report");
+    };
+    assert_eq!(window_commits, 2);
+    assert!(window_commits > 0);
+    assert!(relations.is_empty());
+    let repository = git_engine::repository_identity(path).expect("identity");
+    let repository = repository.to_str().expect("identity path");
+    let pinned =
+        store::get_coupling_snapshot(&cache, repository).expect("snapshot").expect("cached");
+    assert_eq!(pinned.head, resolved);
+    assert_eq!(pinned.commits.len(), 2);
+    assert_eq!(pinned.commits[0].oid, resolved);
+    assert_eq!(pinned.commits[1].oid, base.to_string());
+
+    let updated = coupling(path, &selected, Some(&cache));
+    let CouplingReport::Ready { window_commits, relations, .. } = updated else {
+        panic!("expected incremental report");
+    };
+    assert_eq!(window_commits, 3);
+    assert_eq!(relations.len(), 1);
+    assert_eq!(relations[0].support, 3);
+    assert_eq!(relations[0].path_commits, 3);
+    let advanced =
+        store::get_coupling_snapshot(&cache, repository).expect("snapshot").expect("cached");
+    assert_eq!(advanced.commits.len(), 3);
+    let unique: BTreeSet<_> = advanced.commits.iter().map(|commit| &commit.oid).collect();
+    assert_eq!(unique.len(), advanced.commits.len());
 }
 
 #[test]

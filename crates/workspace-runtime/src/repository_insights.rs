@@ -61,6 +61,20 @@ pub fn missing_relations(
 }
 
 pub fn coupling_sample(repo_path: &str, cache: Option<&store::StoreHandle>) -> CouplingSample {
+    let head = match git_engine::coupling_head(repo_path) {
+        Ok(head) => head,
+        Err(_) => {
+            return CouplingSample::Unavailable { reason: CouplingUnavailableReason::Repository };
+        }
+    };
+    coupling_sample_at_head(repo_path, cache, head.as_deref())
+}
+
+pub fn coupling_sample_at_head(
+    repo_path: &str,
+    cache: Option<&store::StoreHandle>,
+    resolved_head: Option<&str>,
+) -> CouplingSample {
     let repository = match git_engine::repository_identity(repo_path) {
         Ok(path) => match path.to_str() {
             Some(path) => path.to_owned(),
@@ -84,24 +98,23 @@ pub fn coupling_sample(repo_path: &str, cache: Option<&store::StoreHandle>) -> C
     let since =
         cached.as_ref().map(|snapshot| snapshot.head.as_str()).filter(|head| !head.is_empty());
     let had_cache = since.is_some();
-    let walk = match git_engine::coupling_commits(repo_path, since) {
+    let walk = match git_engine::coupling_commits(repo_path, resolved_head, since) {
         Ok(walk) => walk,
         Err(_) => {
             return CouplingSample::Unavailable { reason: CouplingUnavailableReason::Repository };
         }
     };
-    let head = walk.head.clone();
     let can_extend = walk.incremental && walk.commits.len() <= git_engine::COUPLING_WINDOW;
-    let commits = if can_extend {
+    let (head, commits) = if can_extend {
         let mut commits = walk.commits;
         if let Some(snapshot) = cached {
             commits.extend(snapshot.commits);
         }
         commits.truncate(git_engine::COUPLING_WINDOW);
-        commits
+        (walk.head, commits)
     } else {
         let fresh = if had_cache {
-            match git_engine::coupling_commits(repo_path, None) {
+            match git_engine::coupling_commits(repo_path, resolved_head, None) {
                 Ok(walk) => walk,
                 Err(_) => {
                     return CouplingSample::Unavailable {
@@ -112,7 +125,7 @@ pub fn coupling_sample(repo_path: &str, cache: Option<&store::StoreHandle>) -> C
         } else {
             walk
         };
-        fresh.commits.into_iter().take(git_engine::COUPLING_WINDOW).collect()
+        (fresh.head, fresh.commits.into_iter().take(git_engine::COUPLING_WINDOW).collect())
     };
     let snapshot = CouplingSnapshot { head, commits };
     if let Some(database) = cache {

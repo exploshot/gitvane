@@ -21,17 +21,31 @@ pub struct CouplingWalk {
     pub commits: Vec<CouplingCommit>,
 }
 
-pub fn coupling_commits(repo_path: &str, since: Option<&str>) -> Result<CouplingWalk, Error> {
+pub fn coupling_head(repo_path: &str) -> Result<Option<String>, Error> {
     let repo = open_repository(repo_path)?;
     if repo.is_empty().map_err(|error| git_err(HEAD_OPERATION, error))? {
-        return Ok(CouplingWalk { head: String::new(), incremental: false, commits: Vec::new() });
+        return Ok(None);
     }
     let head = repo
         .head()
         .map_err(|error| git_err(HEAD_OPERATION, error))?
         .peel_to_commit()
         .map_err(|error| git_err(HEAD_OPERATION, error))?;
-    let head_oid = head.id();
+    Ok(Some(head.id().to_string()))
+}
+
+pub fn coupling_commits(
+    repo_path: &str,
+    head: Option<&str>,
+    since: Option<&str>,
+) -> Result<CouplingWalk, Error> {
+    let repo = open_repository(repo_path)?;
+    let Some(head) = head else {
+        return Ok(CouplingWalk { head: String::new(), incremental: false, commits: Vec::new() });
+    };
+    let head_oid = Oid::from_str(head).map_err(|error| git_err(HEAD_OPERATION, error))?;
+    let head_commit = repo.find_commit(head_oid).map_err(|error| git_err(HEAD_OPERATION, error))?;
+    let head_oid = head_commit.id();
     let previous = since
         .map(|value| Oid::from_str(value).map_err(|error| git_err(WALK_OPERATION, error)))
         .transpose()?;

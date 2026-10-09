@@ -1283,11 +1283,11 @@ async fn launch_refuses_fifo_advisory_with_a_typed_error() -> TestResult {
     let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
     let metadata = git_engine::worktree_metadata_directory(worktree)?;
     let directory = std::fs::File::open(&metadata)?;
-    rustix::fs::mkfifoat(
-        &directory,
-        ADVISORY_FILE,
-        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-    )?;
+    let fifo = std::process::Command::new("mkfifo")
+        .args(["-m", "600"])
+        .arg(metadata.join(ADVISORY_FILE))
+        .status()?;
+    assert!(fifo.success());
     let writer = rustix::fs::openat(
         &directory,
         ADVISORY_FILE,

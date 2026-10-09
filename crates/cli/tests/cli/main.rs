@@ -46,6 +46,8 @@ mod diff_git_parity;
 mod e2e_guard;
 #[path = "../file_open_reveal.rs"]
 mod file_open_reveal;
+#[path = "../flow.rs"]
+mod flow;
 #[path = "../git_editing.rs"]
 mod git_editing;
 #[path = "../graph.rs"]

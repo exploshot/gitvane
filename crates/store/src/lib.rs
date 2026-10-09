@@ -163,6 +163,10 @@ pub use sql::agent_tooling::{
     MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
     set_server_activation,
 };
+pub use sql::flows::{
+    create_flow, get_flow, list_flows, record_flow_simulation, save_flow_draft, save_flow_version,
+    set_flow_archived,
+};
 pub use sql::microvm::{MicroVmRecord, MicroVmRepository, NewMicroVmRecord};
 pub use sql::network_mount::{
     is_local_linux_filesystem, is_local_macos_filesystem, require_local_linux_filesystem,

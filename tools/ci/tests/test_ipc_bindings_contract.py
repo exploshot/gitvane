@@ -10,9 +10,15 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 318
+COMMAND_COUNT = 332
 BASELINE_COMMAND_COUNT = 318
 PRIOR_COMMAND_COUNT = 315
+FLOW_COMMANDS = (
+    "listFlows", "getFlow", "createFlow", "duplicateFlow", "archiveFlow",
+    "restoreFlow", "saveFlowDraft", "saveFlowVersion", "importFlowYaml",
+    "exportFlowYaml", "validateFlow", "parseFlowYaml", "renderFlowYaml",
+    "simulateFlow",
+)
 NEW_COMMANDS = (
     "mapLinkedProviderRepository",
     "reconcileReviewDraftSubmission",
@@ -70,12 +76,12 @@ class IpcBindingsContractTests(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
+        self.assertEqual(len(FLOW_COMMANDS), COMMAND_COUNT - BASELINE_COMMAND_COUNT)
         self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)
-        self.assertEqual(COMMAND_COUNT, BASELINE_COMMAND_COUNT)
         for name in NEW_COMMANDS + EXISTING_POOL_HISTORY_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
-        self.assertEqual(names, expected)
+        self.assertEqual(names, list(FLOW_COMMANDS) + expected)
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

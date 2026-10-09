@@ -50,7 +50,8 @@ vi.mock('@/api/agentBus', () => ({
   },
 }))
 vi.mock('@/components/organisms/GcFlowsView.vue', () => ({
-  default: { template: '<div data-ui="agent-workspace.flows">Flow library</div>' },
+  default: { props: ['runId', 'runDetail', 'runHistoryPhase', 'showRun'],
+    template: '<div data-ui="agent-workspace.flows">Flow library<span v-if="showRun" data-ui="agent-workspace.flows.state">{{ runHistoryPhase }}</span><span v-if="showRun && runDetail" data-ui="agent-workspace.flows.steps">{{ runId }} {{ runDetail.steps[0]?.kind }} {{ runDetail.artifacts[0]?.kind }}</span></div>' },
 }))
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
@@ -878,16 +879,24 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('.agents-ticket').text()).toBe('Ticket unavailable')
   })
 
-  it('opens the flow library from a run without showing old execution steps', async () => {
+  it('opens the selected run execution path and receipts in Flows', async () => {
     mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none',
       steps: [{ runId: agentRun().runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,
         runState: 'running', kind: 'admission', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
-      artifacts: [], nextStepSequence: null, nextArtifactId: null })
+      artifacts: [{ id: 'a'.repeat(32), runId: agentRun().runId, stepSequence: 1,
+        kind: 'snapshot', sha256Hex: 'b'.repeat(64), sizeBytes: 12, createdAtMs: 150, expiresAtMs: null }],
+      nextStepSequence: null, nextArtifactId: null })
     const { wrapper } = mountView()
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.view-flow"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-workspace.tab.flows"]').attributes('aria-current')).toBe('page')
     expect(wrapper.get('[data-ui="agent-workspace.flows"]').text()).toContain('Flow library')
+    expect(wrapper.get('[data-ui="agent-workspace.flows.steps"]').text()).toContain('admission')
+    expect(wrapper.get('[data-ui="agent-workspace.flows.steps"]').text()).toContain('snapshot')
+    const subscriptionFailure = mocks.subscribeAgentRuns.mock.calls[0][4] as (error: Error) => void
+    subscriptionFailure(new Error('subscription failed'))
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-workspace.flows.state"]').text()).toBe('unavailable')
     expect(wrapper.find('[data-ui="agent-workspace.flows.steps"]').exists()).toBe(false)
   })
 

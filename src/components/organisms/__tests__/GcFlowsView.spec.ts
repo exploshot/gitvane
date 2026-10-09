@@ -2,7 +2,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcFlowsView from '@/components/organisms/GcFlowsView.vue'
 import GcNodeCanvas from '@/components/organisms/GcNodeCanvas.vue'
-import type { FlowDefinition, FlowRecord, FlowSimulation } from '@/types/generated/bindings'
+import type { AgentRunDetail, FlowDefinition, FlowRecord, FlowSimulation } from '@/types/generated/bindings'
+import { agentRun } from '@/tests/support/agentRunFixtures'
 
 const mocks = vi.hoisted(() => ({
   listFlows: vi.fn(), getFlow: vi.fn(), createFlow: vi.fn(), duplicateFlow: vi.fn(),
@@ -77,6 +78,47 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('GcFlowsView', () => {
+  it('shows the selected recorded run path and artifacts separately from flow definitions', async () => {
+    const run = agentRun()
+    const detail: AgentRunDetail = {
+      run, worktreeAvailability: 'removed',
+      steps: [{ runId: run.runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,
+        runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
+      artifacts: [{ id: 'a'.repeat(32), runId: run.runId, stepSequence: 1, kind: 'snapshot',
+        sha256Hex: 'b'.repeat(64), sizeBytes: 12, createdAtMs: 150, expiresAtMs: null }],
+      nextStepSequence: null, nextArtifactId: null,
+    }
+    const wrapper = mount(GcFlowsView, { props: {
+      runId: run.runId, runDetail: detail, runHistoryPhase: 'ready', showRun: true,
+    } })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain(run.runId)
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('no recorded flow link')
+    expect(wrapper.get('[data-ui="flow.run-steps"]').text()).toContain('execution · succeeded')
+    expect(wrapper.get('[data-ui="flow.run-receipts"]').text()).toContain('snapshot')
+    expect(wrapper.get('[data-ui="flow.run-receipts"]').text()).toContain('12 bytes')
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    expect(wrapper.get('[data-ui="flow.run-steps"]').text()).toContain('execution · succeeded')
+  })
+
+  it('shows unavailable run history and never reuses a different run receipt', async () => {
+    const stale = agentRun()
+    const selected = agentRun({ runId: '00000000000000000000000000000002' })
+    const wrapper = mount(GcFlowsView, { props: {
+      runId: selected.runId, runDetail: { run: stale, worktreeAvailability: 'none',
+        steps: [], artifacts: [{ id: 'a'.repeat(32), runId: stale.runId, stepSequence: null,
+          kind: 'stale-snapshot', sha256Hex: 'b'.repeat(64), sizeBytes: 12, createdAtMs: 1, expiresAtMs: null }],
+        nextStepSequence: null, nextArtifactId: null },
+      runHistoryPhase: 'ready', showRun: true,
+    } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="flow.run-receipts"]').exists()).toBe(false)
+    await wrapper.setProps({ runHistoryPhase: 'unavailable' })
+    expect(wrapper.get('[data-ui="flow.selected-run"]').text()).toContain('The selected run history is unavailable.')
+    expect(wrapper.find('[data-ui="flow.run-receipts"]').exists()).toBe(false)
+  })
   it('edits the designer and saves an immutable version after the draft', async () => {
     const wrapper = await openDesigner()
     await wrapper.get('[data-node="worker"]').trigger('click')

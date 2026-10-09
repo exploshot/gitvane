@@ -97,7 +97,7 @@ pub async fn run(command: FlowCommand) -> Result<Output, Failure> {
         }
         FlowCommand::Show { id } => {
             let record = sql.get_flow(id).await?;
-            let text = flows::export_yaml(&record.draft)?;
+            let text = flows::render_draft_yaml(&record.draft)?;
             Output::new(FLOW_SHOW, &record, text)
         }
         FlowCommand::Validate { .. } => Err(flow_error(FlowRejection::Yaml).into()),

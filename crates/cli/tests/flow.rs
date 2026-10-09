@@ -106,3 +106,28 @@ fn gv_flow_library_commands_work_without_a_repository() {
         serde_json::from_slice(&duplicate_choice.stdout).expect("flow failure JSON");
     assert_eq!(response["code"], "flow_simulation_choice");
 }
+
+#[tokio::test]
+async fn flow_show_renders_a_saved_unwired_gui_draft() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("open flow store");
+    workspace_runtime::flows::ensure_builtin(&sql).await.expect("built-in flow");
+    let mut draft = workspace_runtime::flows::built_in_definition();
+    let edge_count = draft.edges.len();
+    assert!(edge_count > 0);
+    let expected_edges = edge_count - 1;
+    draft.edges.pop().expect("built-in connection");
+    assert!(workspace_runtime::flows::validate(&draft).is_err());
+    sql.save_flow_draft(draft.clone()).await.expect("save GUI draft");
+    drop(sql);
+
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["flow", "show", &draft.id])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
+        .output()
+        .expect("show saved draft");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let yaml = String::from_utf8(output.stdout).expect("flow YAML");
+    assert!(yaml.contains(&draft.id));
+    assert_eq!(yaml.matches("outcome:").count(), expected_edges);
+}

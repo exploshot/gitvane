@@ -16,7 +16,7 @@ import {
   FLOW_MAX_YAML_BYTES, FLOW_PROVIDERS, FLOW_TABS, FLOW_VALIDATION_COPY, FLOW_WORKSPACE,
 } from '@/constants/flows'
 import type {
-  FlowDefinition, FlowNodeType, FlowRecord, FlowSimulation, FlowSummary,
+  AgentRunDetail, AgentRunId, FlowDefinition, FlowNodeType, FlowRecord, FlowSimulation, FlowSummary,
 } from '@/types/generated/bindings'
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas'
 
@@ -24,6 +24,13 @@ type FlowTab = 'overview' | 'designer' | 'runs' | 'simulations' | 'versions'
 type FlowNode = FlowDefinition['nodes'][number]
 type FlowEdge = FlowDefinition['edges'][number]
 type Phase = 'loading' | 'ready' | 'unavailable'
+
+const props = defineProps<{
+  runId?: AgentRunId | null
+  runDetail?: AgentRunDetail | null
+  runHistoryPhase?: 'loading' | 'ready' | 'unavailable' | 'error'
+  showRun?: boolean
+}>()
 
 const phase = ref<Phase>('loading')
 const summaries = ref<FlowSummary[]>([])
@@ -52,6 +59,11 @@ const clipboard = ref<FlowNode[]>([])
 const past = ref<FlowDefinition[]>([])
 const future = ref<FlowDefinition[]>([])
 const dirty = ref(false)
+const recordedRun = computed(() => props.showRun && props.runHistoryPhase === 'ready'
+  && props.runId !== null && props.runId !== undefined && props.runDetail !== null
+  && props.runDetail !== undefined && props.runDetail.run.runId === props.runId ? props.runDetail : null)
+const runUnavailable = computed(() => props.showRun && props.runId !== null && props.runId !== undefined
+  && (props.runHistoryPhase === 'unavailable' || props.runHistoryPhase === 'error'))
 let validationGeneration = 0
 let yamlGeneration = 0
 let selectionGeneration = 0
@@ -598,6 +610,31 @@ onMounted(() => { void refresh() })
 
 <template>
   <GcIsland class="flows-view" data-ui="agent-workspace.flows">
+    <section v-if="showRun && runId && (record === null || tab === 'runs')" class="flows-page flows-run" data-ui="flow.selected-run">
+      <h3>{{ FLOW_COPY.selectedRun }} · {{ runId }}</h3>
+      <p>{{ FLOW_COPY.runUnlinked }}</p>
+      <GcEmptyState v-if="runUnavailable" icon="warning" :line="FLOW_COPY.runUnavailable" />
+      <template v-else-if="recordedRun">
+        <p>{{ FLOW_COPY.runState }} · {{ recordedRun.run.state }}</p>
+        <h4>{{ FLOW_COPY.executionPath }}</h4>
+        <GcEmptyState v-if="recordedRun.steps.length === 0" icon="agents" :line="FLOW_COPY.noRecordedSteps" />
+        <ol v-else data-ui="flow.run-steps">
+          <li v-for="step in recordedRun.steps" :key="step.sequence">
+            {{ step.sequence }} · {{ step.kind }} · {{ step.state }} · {{ FLOW_COPY.attempt }} {{ step.attempt }}
+          </li>
+        </ol>
+        <h4>{{ FLOW_COPY.receipts }}</h4>
+        <GcEmptyState v-if="recordedRun.artifacts.length === 0" icon="file" :line="FLOW_COPY.noReceipts" />
+        <ul v-else data-ui="flow.run-receipts">
+          <li v-for="artifact in recordedRun.artifacts" :key="artifact.id">
+            {{ artifact.kind }} · {{ artifact.id }} · {{ artifact.sizeBytes }} {{ FLOW_COPY.bytes }}
+          </li>
+        </ul>
+        <p v-if="recordedRun.nextStepSequence !== null || recordedRun.nextArtifactId !== null">
+          {{ FLOW_COPY.partialRun }}
+        </p>
+      </template>
+    </section>
     <template v-if="phase === 'unavailable'">
       <GcEmptyState icon="warning" :line="FLOW_COPY.unavailable" :detail="FLOW_COPY.unavailableDetail" />
       <GcButton @click="refresh">{{ FLOW_COPY.retry }}</GcButton>
@@ -659,7 +696,7 @@ onMounted(() => { void refresh() })
         <GcEmptyState icon="agents" :line="FLOW_COPY.noExecution" />
       </div>
       <div v-else-if="tab === 'runs'" class="flows-page">
-        <GcEmptyState icon="agents" :line="FLOW_COPY.runsEmpty" />
+        <GcEmptyState v-if="!showRun || !runId" icon="agents" :line="FLOW_COPY.runsEmpty" />
       </div>
       <div v-else-if="tab === 'versions'" class="flows-page">
         <h3>{{ FLOW_COPY.versions }}</h3>

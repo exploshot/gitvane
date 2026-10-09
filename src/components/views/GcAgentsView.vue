@@ -65,6 +65,7 @@ defineProps<{ busPrincipalId: BusPrincipalId | null }>()
 const selectedRunId = ref<AgentRunId | null>(shell.agentRunTarget)
 shell.agentRunTarget = null
 const surface = ref<AgentWorkspaceSurface>('workbench')
+const showFlowRun = ref(false)
 const detailTab = ref<'overview' | 'timeline' | 'events' | 'messages' | 'tools'>('overview')
 const consoleTab = ref<'output' | 'comments' | 'raw'>('output')
 const runQuery = ref('')
@@ -238,6 +239,7 @@ async function loadRecordedLog(value: AgentRunDetail | null): Promise<void> {
 
 function selectRun(runId: AgentRunId | null): void {
   if (selectedRunId.value === runId) return
+  showFlowRun.value = false
   logGeneration += 1
   recordedLog.value = { phase: 'loading', text: '' }
   selectedRunId.value = runId
@@ -299,6 +301,7 @@ async function openSelectedWorktree(): Promise<void> {
 }
 
 function viewFlowExecution(): void {
+  showFlowRun.value = true
   surface.value = 'flows'
 }
 
@@ -504,7 +507,7 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
           type="button"
           :data-ui="`agent-workspace.tab.${tab}`"
           :aria-current="surface === tab ? 'page' : undefined"
-          @click="surface = tab"
+          @click="surface = tab; showFlowRun = false"
         >
           {{ AGENT_WORKSPACE_COPY.surfaces[tab] }}
         </button>
@@ -1388,7 +1391,8 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
             <GcEmptyState v-else icon="spinner" :line="AGENT_WORKSPACE_COPY.loading" />
           </GcCard>
         </div>
-        <GcFlowsView v-if="surface === 'flows'" />
+        <GcFlowsView v-if="surface === 'flows'" :run-id="selectedRunId" :run-detail="detail"
+          :run-history-phase="selectedRunUnavailable ? 'unavailable' : history.phase" :show-run="showFlowRun" />
       </div>
       <p
         v-if="authorMessage"

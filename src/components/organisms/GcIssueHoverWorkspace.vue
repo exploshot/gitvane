@@ -162,9 +162,8 @@ const hover = useIssueHovercard(context, async reference => {
       reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.invalidResponse)
       return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
     }
-    const result = await useProvidersStore().getIssue(target, number)
-    if (result.status === 'error') {
-      reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable)
+    const result = await useProvidersStore().getIssue(target, number).catch(() => null)
+    if (result === null || result.status === 'error') {
       return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
     }
     if (result.data.number !== number) {
@@ -188,7 +187,6 @@ const hover = useIssueHovercard(context, async reference => {
     const connectionId = connectionIds[index]
     if (connectionId === undefined) continue
     if (result.status === 'rejected' || result.value.status === 'error') {
-      reportFailure('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable)
       failed = true
       continue
     }
@@ -199,7 +197,6 @@ const hover = useIssueHovercard(context, async reference => {
       failed = true
     } else if (outcome.kind === 'found') hits.push(outcome.issue)
     else if (outcome.kind === 'unavailable' || outcome.kind === 'signInRequired') {
-      reportFailure('tracker', connectionId, outcome.kind === 'signInRequired' ? REPOSITORY_ISSUES_COPY.signInRequired : trackerFailureDetail(outcome.reason))
       failed = true
     }
   }

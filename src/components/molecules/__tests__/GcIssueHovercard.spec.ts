@@ -70,6 +70,21 @@ it('renders all new groups with safe Markdown and a hoverable linked issue chip'
   chip.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
   expect(enter).toHaveBeenCalledWith(expect.objectContaining({ issueId: 'NGG-22', connectionId: 'tracker' }), chip)
 })
+it('renders full tracker details, comments and custom values as untrusted data', async () => {
+  fixture({ kind: 'found', issue: { ...found.issue, details: {
+    description: 'Fourth line <script>alert(1)</script>',
+    comments: [{ body: 'Reply **bold** <img src=x>', author: 'reviewer', createdAtMillis: 1_800_000_123_456 }],
+    customFields: [{ name: 'Team', values: ['Platform'] }],
+    linkedIssues: [{ source: 'youTrack', id: 'NGG-22', title: 'Dependency', relationship: 'blocks', webUrl: null }],
+    linkedPullRequests: null,
+  } } })
+  await flushPromises()
+  const panel = document.querySelector<HTMLElement>('[data-issue-hovercard]')!
+  expect(panel.textContent).toContain('Fourth line')
+  expect(panel.textContent).toContain('Reply bold')
+  expect(panel.textContent).toContain('Platform')
+  expect(panel.querySelector('script,img')).toBeNull()
+})
 it('omits absent hovercard fields without placeholders', async () => {
   fixture({ kind: 'found', issue: { ...found.issue, descriptionExcerpt: null, reporter: null, createdAtMillis: null,
     updatedAtMillis: null, linkedIssues: [], subtaskProgress: null, estimateMinutes: null, spentMinutes: null,

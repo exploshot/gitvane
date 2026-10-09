@@ -3,6 +3,7 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
+use shared_types::IssueDetails;
 use shared_types::provider::{
     ProviderCapability, ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment,
     ProviderIssue, ProviderIssueState,
@@ -463,7 +464,7 @@ impl GitlabAdapter {
         let mut path = self.repository_path(repository)?;
         path.extend(["issues".into(), positive_number(number)?]);
         let value = self.client.get(&borrow_path(&path)).await?;
-        let issue = crate::provider_issues::gitlab_issue(
+        let mut issue = crate::provider_issues::gitlab_issue(
             &value,
             self.scope().instance(),
             repository.locator(),
@@ -471,6 +472,43 @@ impl GitlabAdapter {
         if issue.number != number {
             return Err(wire::rejected("issue number"));
         }
+        let mut notes_path = path.clone();
+        notes_path.push("notes".to_owned());
+        let comments = crate::provider_issues::issue_rows(&self.client, &borrow_path(&notes_path))
+            .await?
+            .iter()
+            .map(crate::provider_issues::gitlab_comment)
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect();
+        let mut links_path = path.clone();
+        links_path.push("links".to_owned());
+        let linked_issues =
+            crate::provider_issues::issue_rows(&self.client, &borrow_path(&links_path))
+                .await?
+                .iter()
+                .map(|row| {
+                    crate::provider_issues::gitlab_relation(row, self.scope().instance(), false)
+                })
+                .collect::<Result<Vec<_>>>()?;
+        let mut pulls_path = path;
+        pulls_path.push("related_merge_requests".to_owned());
+        let linked_pull_requests =
+            crate::provider_issues::issue_rows(&self.client, &borrow_path(&pulls_path))
+                .await?
+                .iter()
+                .map(|row| {
+                    crate::provider_issues::gitlab_relation(row, self.scope().instance(), true)
+                })
+                .collect::<Result<Vec<_>>>()?;
+        issue.details = Some(IssueDetails {
+            description: issue.description.clone(),
+            comments: crate::provider_issues::complete_comments(issue.comment_count, comments),
+            custom_fields: Some(crate::provider_issues::gitlab_custom_fields(&value)?),
+            linked_issues: Some(linked_issues),
+            linked_pull_requests: Some(linked_pull_requests),
+        });
         Ok(issue)
     }
 

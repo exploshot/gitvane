@@ -446,6 +446,7 @@ async fn tracker_preview_inlines_available_assets_and_types_missing_assets() {
         spent_minutes: None,
         comment_count: None,
         latest_comment: None,
+        details: None,
     };
     let preview = gitvane_cli::commands::issue::inline_preview_assets(
         TrackerIssueOutcome::Found { issue: Box::new(issue) },

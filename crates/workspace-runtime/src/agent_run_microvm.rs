@@ -14,6 +14,7 @@ use shared_types::guest_manifest::decode_guest_manifest;
 use shared_types::microvm::GuestArchitecture;
 use std::fs::{self, File};
 use std::io::{Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,6 +28,8 @@ const MANIFEST_FILE: &str = "manifest.json";
 const KERNEL_FILE: &str = "kernel";
 const BASE_DISK_FILE: &str = "rootfs.img.gz";
 const SCRATCH_DIRECTORY: &str = "microvm-scratch";
+const SCRATCH_ROOT_ENVIRONMENT: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
 const RUNTIME_DIRECTORY: &str = "microvm-runtime";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_COMPRESSED_DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -110,8 +113,7 @@ impl MicroVmBundle {
             manifest.rootfs_uncompressed_bytes(),
             &runtime_directory,
         )?;
-        let scratch_root =
-            ScratchRoot::new(secure_directory(app_data_dir.join(SCRATCH_DIRECTORY))?)?;
+        let scratch_root = ScratchRoot::new(scratch_directory(app_data_dir)?)?;
         let artifacts = SessionArtifacts::new(
             manifest_path,
             guest_dir.join(KERNEL_FILE),
@@ -278,6 +280,23 @@ fn secure_directory(path: PathBuf) -> Result<PathBuf> {
         || metadata.file_type().is_symlink()
         || metadata.uid() != rustix::process::geteuid().as_raw()
         || metadata.mode() & UNTRUSTED_MODE_BITS != 0
+    {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    Ok(path)
+}
+
+fn scratch_directory(app_data_dir: &Path) -> Result<PathBuf> {
+    let Some(raw) = std::env::var_os(SCRATCH_ROOT_ENVIRONMENT) else {
+        return secure_directory(app_data_dir.join(SCRATCH_DIRECTORY));
+    };
+    let path = PathBuf::from(raw);
+    if path.as_os_str().as_bytes().is_empty()
+        || path.as_os_str().as_bytes().len() > MAX_SCRATCH_ROOT_PATH_BYTES
+        || !path.is_absolute()
+        || !path.components().all(|component| {
+            matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_))
+        })
     {
         return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
     }

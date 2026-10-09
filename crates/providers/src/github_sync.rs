@@ -400,7 +400,7 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
                 )?),
             },
             stack_position: match value.get("stackEntry") {
-                Some(Value::Object(entry)) => optional_count(entry, "position")?,
+                Some(entry @ Value::Object(_)) => optional_count(entry, "position")?,
                 None | Some(Value::Null) => None,
                 Some(_) => return Err(wire::rejected("stackEntry")),
             },

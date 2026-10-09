@@ -139,7 +139,7 @@ impl MicroVmBundle {
         let sidecars = LinuxSidecars::resolve(sidecar_dir, self.architecture)?;
         let session = MicroVmSessionId::try_from(AgentRunId::generate()?.to_hex())?;
         let spec = BackendSpec::new(
-            session,
+            session.clone(),
             self.architecture,
             self.artifacts.preview_artifacts(scratch),
             share,

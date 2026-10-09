@@ -662,18 +662,15 @@ fn stop_worker_state(
         Vec::new()
     };
     let mut overlay_removed = true;
-    match scratch {
-        Some(scratch) => {
-            let usage = scratch_usage_or_residue(scratch.used_bytes(), id, &mut residue);
-            let mut state = lock(state, id)?;
-            state.scratch_used_bytes = usage;
-            state.scratch_usage_failed = usage.is_none();
-            drop(state);
-            let discarded = scratch.discard()?;
-            overlay_removed = discarded.is_empty();
-            residue.extend(discarded);
-        }
-        None => {}
+    if let Some(scratch) = scratch {
+        let usage = scratch_usage_or_residue(scratch.used_bytes(), id, &mut residue);
+        let mut state = lock(state, id)?;
+        state.scratch_used_bytes = usage;
+        state.scratch_usage_failed = usage.is_none();
+        drop(state);
+        let discarded = scratch.discard()?;
+        overlay_removed = discarded.is_empty();
+        residue.extend(discarded);
     }
     if !overlay_removed {
         return Err(Error::MicroVmTeardown { session_id: id.clone(), residue });
@@ -3783,10 +3780,10 @@ impl AgentRunner for MicroVmRunner {
             .with_egress_account_id(egress_account_id);
             let mut guest_command = None;
             if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
-                let lease = context.account_lease.as_ref().ok_or_else(|| Error::AgentTooling {
+                let lease = context.account_lease.as_ref().ok_or(Error::AgentTooling {
                     reason: AgentToolingRejection::ModelUnavailable,
                 })?;
-                let loader = selected_cli_profile.as_ref().ok_or_else(|| Error::AgentTooling {
+                let loader = selected_cli_profile.as_ref().ok_or(Error::AgentTooling {
                     reason: AgentToolingRejection::ModelUnavailable,
                 })?;
                 let profile = loader(&lease.account_id)?;

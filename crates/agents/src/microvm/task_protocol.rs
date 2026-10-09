@@ -428,7 +428,7 @@ pub fn write_cancel(stream: &mut impl Write) -> Result<()> {
 }
 
 pub fn is_timeout_frame(frame: &[u8]) -> bool {
-    frame == &[TIMEOUT_KIND]
+    frame == [TIMEOUT_KIND]
 }
 
 pub fn read_event_frame(stream: &mut impl Read, deadline: Instant) -> Result<Vec<u8>> {

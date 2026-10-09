@@ -18,6 +18,7 @@ import type {
   PrTeamMembershipUnavailableReason,
   PrQueryState,
   PrReviewDecision,
+  PullRequestReviewerDisplayKind,
   SavedPrInboxFilterDto,
   SavedPrInboxFilterInput,
   SavedPrInboxFilterPage,
@@ -49,6 +50,7 @@ const TEAM_UNAVAILABLE_REASONS = {
   teamLimitExceeded: true, invalidTeamResponse: true,
 } as const satisfies Record<PrTeamMembershipUnavailableReason, true>
 const PROVIDER_KINDS = { gitHub: true, gitLab: true } as const satisfies Record<PrInboxRow['providerKind'], true>
+const REVIEWER_KINDS = { user: true, team: true } as const satisfies Record<PullRequestReviewerDisplayKind, true>
 
 type Fields = Record<string, unknown>
 
@@ -93,7 +95,8 @@ function isPullRequestDisplay(value: unknown): boolean {
     && optionalText(value.headBranch) && optionalText(value.baseBranch) && optionalText(value.ciRollup)
     && optionalCount(value.ciSuccessCount) && optionalCount(value.ciFailureCount) && optionalCount(value.ciPendingCount)
     && (value.reviewers === null || (Array.isArray(value.reviewers) && value.reviewers.every(reviewer =>
-      fields(reviewer) && text(reviewer.login) && optionalText(reviewer.avatarUrl))))
+      fields(reviewer) && (reviewer.kind === null || member(REVIEWER_KINDS, reviewer.kind))
+      && text(reviewer.login) && optionalText(reviewer.avatarUrl))))
     && optionalCount(value.commentCount) && optionalCount(value.additions) && optionalCount(value.deletions)
     && optionalCount(value.changedFileCount)
     && (value.labels === null || (Array.isArray(value.labels) && value.labels.every(label =>

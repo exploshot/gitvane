@@ -5,7 +5,10 @@ use std::collections::HashSet;
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use shared_errors::Error;
-use shared_types::{PullRequestDisplay, PullRequestLabelDisplay, PullRequestReviewerDisplay};
+use shared_types::{
+    PullRequestDisplay, PullRequestLabelDisplay, PullRequestReviewerDisplay,
+    PullRequestReviewerDisplayKind,
+};
 use store::{
     CredentialReference, PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT,
     ProviderAccountRecord, ProviderRepositoryRecord, PullRequestCacheRegistration,
@@ -57,6 +60,7 @@ fn provider_display_survives_cache_reopen_and_old_rows_remain_unavailable() {
         ci_failure_count: Some(0),
         ci_pending_count: Some(1),
         reviewers: Some(vec![PullRequestReviewerDisplay {
+            kind: Some(PullRequestReviewerDisplayKind::User),
             login: "reviewer".to_owned(),
             avatar_url: Some("https://example.com/reviewer.png".to_owned()),
         }]),
@@ -78,6 +82,44 @@ fn provider_display_survives_cache_reopen_and_old_rows_remain_unavailable() {
     assert!(snapshot.items.len() >= 1);
     let restored = snapshot.items.iter().find(|item| item.id == record.id).expect("record");
     assert_eq!(restored.display, record.display);
+}
+
+#[test]
+fn cached_reviewer_without_kind_remains_readable_as_unavailable() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("aa");
+    seed_chain(&mut connection, &head);
+    let mut record = pull_request(&head);
+    record.display.reviewers = Some(vec![PullRequestReviewerDisplay {
+        kind: Some(PullRequestReviewerDisplayKind::User),
+        login: "platform".to_owned(),
+        avatar_url: None,
+    }]);
+    store::upsert_pull_request(&mut connection, &record).expect("write display");
+    let mut old_display = serde_json::to_value(&record.display).expect("display JSON");
+    let reviewers = old_display["reviewers"].as_array_mut().expect("reviewer array");
+    assert!(reviewers.len() >= 1);
+    reviewers[0].as_object_mut().expect("reviewer object").remove("kind").expect("kind field");
+    let old_json = serde_json::to_string(&old_display).expect("old display JSON");
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let updated = diesel::update(pr_dsl::pull_request.filter(pr_dsl::id.eq(record.id.clone())))
+        .set(pr_dsl::display_json.eq(Some(old_json)))
+        .execute(&mut connection)
+        .expect("write old display JSON");
+    assert!(updated >= 1);
+    assert_eq!(updated, 1);
+    let scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
+    };
+    let snapshot = read_pull_request_cache(&mut connection, &scope, None).expect("read old cache");
+    assert!(snapshot.items.len() >= 1);
+    let restored = snapshot.items.iter().find(|item| item.id == record.id).expect("record");
+    let reviewers = restored.display.reviewers.as_ref().expect("reviewers");
+    assert!(reviewers.len() >= 1);
+    assert_eq!(reviewers[0].login, "platform");
+    assert_eq!(reviewers[0].kind, None);
 }
 
 #[test]

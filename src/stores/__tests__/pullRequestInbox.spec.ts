@@ -65,6 +65,28 @@ describe('pull request inbox store', () => {
     } }] }
     expect(isPrInboxPage(invalid)).toBe(false)
   })
+  it('requires a known reviewer kind or an unavailable kind in cached display', () => {
+    const row = inboxRow(1)
+    const display = { ...row.pullRequest.display, reviewers: [
+      { kind: 'user', login: 'platform', avatarUrl: null },
+      { kind: 'team', login: 'platform', avatarUrl: null },
+    ] }
+    const page = inboxPage('authored', [{ ...row, pullRequest: { ...row.pullRequest, display } }])
+    expect(page.items.length).toBeGreaterThan(0)
+    expect(isPrInboxPage(page)).toBe(true)
+    const unavailable = { ...page, items: [{ ...row, pullRequest: { ...row.pullRequest, display: {
+      ...display, reviewers: [{ kind: null, login: 'platform', avatarUrl: null }],
+    } } }] }
+    expect(isPrInboxPage(unavailable)).toBe(true)
+    const invalid = { ...page, items: [{ ...row, pullRequest: { ...row.pullRequest, display: {
+      ...display, reviewers: [{ kind: 'organization', login: 'platform', avatarUrl: null }],
+    } } }] }
+    expect(isPrInboxPage(invalid)).toBe(false)
+    const missing = { ...page, items: [{ ...row, pullRequest: { ...row.pullRequest, display: {
+      ...display, reviewers: [{ login: 'platform', avatarUrl: null }],
+    } } }] }
+    expect(isPrInboxPage(missing)).toBe(false)
+  })
   it('refreshes the selected PR view and count after a changed manual sweep', async () => {
     const dashboard = usePullRequestDashboardStore()
     const views = useSavedPrViewsStore()

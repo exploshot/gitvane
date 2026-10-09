@@ -4,7 +4,7 @@ use shared_types::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrQueryState, PrReviewDecision,
     PrStaleReason, PrSyncStatus, PrSyncSummary, PrTeamMembershipStatus,
     PrTeamMembershipUnavailableReason, PullRequestDisplay, PullRequestLabelDisplay,
-    PullRequestReviewerDisplay,
+    PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
 };
 
 fn sample_normalized_pr(number: i32) -> NormalizedPullRequest {
@@ -201,6 +201,7 @@ fn provider_display_fields_and_unavailable_values_round_trip_through_ipc() {
         ci_failure_count: Some(0),
         ci_pending_count: Some(1),
         reviewers: Some(vec![PullRequestReviewerDisplay {
+            kind: Some(PullRequestReviewerDisplayKind::User),
             login: "reviewer".to_owned(),
             avatar_url: Some("https://example.com/reviewer.png".to_owned()),
         }]),
@@ -225,6 +226,36 @@ fn provider_display_fields_and_unavailable_values_round_trip_through_ipc() {
     assert_eq!(decoded[0], populated);
     assert_eq!(decoded[1], unavailable);
     assert_eq!(decoded[1].display, PullRequestDisplay::default());
+}
+
+#[test]
+fn reviewer_display_kind_round_trips_and_old_cached_identity_is_unavailable() {
+    let reviewers = [
+        PullRequestReviewerDisplay {
+            kind: Some(PullRequestReviewerDisplayKind::User),
+            login: "platform".to_owned(),
+            avatar_url: None,
+        },
+        PullRequestReviewerDisplay {
+            kind: Some(PullRequestReviewerDisplayKind::Team),
+            login: "platform".to_owned(),
+            avatar_url: None,
+        },
+    ];
+    let encoded = serde_json::to_value(&reviewers).expect("reviewer display wire value");
+    let decoded: Vec<PullRequestReviewerDisplay> =
+        serde_json::from_value(encoded).expect("reviewer display wire decode");
+    let population = decoded.len();
+    assert!(population >= 2);
+    assert_eq!(population, reviewers.len());
+    assert_eq!(decoded[0].kind, Some(PullRequestReviewerDisplayKind::User));
+    assert_eq!(decoded[1].kind, Some(PullRequestReviewerDisplayKind::Team));
+    assert_eq!(decoded.as_slice(), reviewers.as_slice());
+
+    let old: PullRequestReviewerDisplay =
+        serde_json::from_str(r#"{"login":"platform","avatarUrl":null}"#)
+            .expect("old reviewer display decode");
+    assert_eq!(old.kind, None);
 }
 
 #[test]

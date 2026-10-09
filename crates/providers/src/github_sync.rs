@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use shared_errors::{Error, Result};
-use shared_types::{PullRequestDisplay, PullRequestLabelDisplay, PullRequestReviewerDisplay};
+use shared_types::{
+    PullRequestDisplay, PullRequestLabelDisplay, PullRequestReviewerDisplay,
+    PullRequestReviewerDisplayKind,
+};
 
 use crate::contract::{
     capability::{Capability, CapabilityOutcome},
@@ -223,7 +226,14 @@ fn parse_reviewer_display(value: &Value) -> Result<Vec<PullRequestReviewerDispla
     }
     Ok(reviewers
         .into_iter()
-        .map(|((_, login), avatar_url)| PullRequestReviewerDisplay { login, avatar_url })
+        .map(|((kind, login), avatar_url)| PullRequestReviewerDisplay {
+            kind: Some(match kind {
+                PullRequestReviewerKind::User => PullRequestReviewerDisplayKind::User,
+                PullRequestReviewerKind::Team => PullRequestReviewerDisplayKind::Team,
+            }),
+            login,
+            avatar_url,
+        })
         .collect())
 }
 

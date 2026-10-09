@@ -99,8 +99,16 @@ pub struct PullRequestDisplay {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PullRequestReviewerDisplay {
+    pub kind: Option<PullRequestReviewerDisplayKind>,
     pub login: String,
     pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum PullRequestReviewerDisplayKind {
+    User,
+    Team,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

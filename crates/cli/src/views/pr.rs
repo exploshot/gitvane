@@ -4,7 +4,7 @@ use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxPage, SavedPrInboxF
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrReviewDecision};
 use shared_types::saved_pr_view_ipc::{SavedPrViewPage, SavedPrViewResults};
 use shared_types::{
-    ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution,
+    ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, PullRequestReviewerDisplayKind,
     ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, StaleRemoteUrl,
 };
 
@@ -51,6 +51,8 @@ const DISPLAY_FIELDS: [&str; 15] = [
 ];
 const UNAVAILABLE: &str = "unavailable";
 const NO_VALUES: &str = "none";
+const REVIEWER_USER: &str = "user";
+const REVIEWER_TEAM: &str = "team";
 const INBOX_TITLE: &str = "Pull request inbox";
 const INBOX_HEADERS: [&str; 5] = ["NUMBER", "TITLE", "REPOSITORY", "ACCOUNT", "STATE"];
 const FILTER_TITLE: &str = "Saved inbox filters";
@@ -297,9 +299,17 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
             Some(reviewers) if reviewers.is_empty() => NO_VALUES.to_owned(),
             Some(reviewers) => reviewers
                 .iter()
-                .map(|reviewer| match &reviewer.avatar_url {
-                    Some(url) => format!("{} ({})", sanitize(&reviewer.login), sanitize(url)),
-                    None => sanitize(&reviewer.login),
+                .map(|reviewer| {
+                    let kind = match reviewer.kind {
+                        Some(PullRequestReviewerDisplayKind::User) => REVIEWER_USER,
+                        Some(PullRequestReviewerDisplayKind::Team) => REVIEWER_TEAM,
+                        None => UNAVAILABLE,
+                    };
+                    let name = format!("{kind}: {}", sanitize(&reviewer.login));
+                    match &reviewer.avatar_url {
+                        Some(url) => format!("{name} ({})", sanitize(url)),
+                        None => name,
+                    }
                 })
                 .collect::<Vec<_>>()
                 .join(", "),

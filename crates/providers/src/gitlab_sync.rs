@@ -4,7 +4,10 @@ use reqwest::Url;
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::pull_request_change_size::ChangeSizeStatus;
-use shared_types::{PullRequestDisplay, PullRequestLabelDisplay, PullRequestReviewerDisplay};
+use shared_types::{
+    PullRequestDisplay, PullRequestLabelDisplay, PullRequestReviewerDisplay,
+    PullRequestReviewerDisplayKind,
+};
 
 use crate::contract::{
     capability::CapabilityOutcome,
@@ -665,6 +668,7 @@ pub(crate) fn parse_gitlab_item_for_project(
                 .iter()
                 .map(|node| {
                     Ok(PullRequestReviewerDisplay {
+                        kind: Some(PullRequestReviewerDisplayKind::User),
                         login: wire::text(node, "username")?,
                         avatar_url: wire::optional_text(node, "avatar_url")?,
                     })

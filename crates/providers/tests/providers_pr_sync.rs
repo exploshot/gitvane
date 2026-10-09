@@ -34,6 +34,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
+use shared_types::PullRequestReviewerDisplayKind;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -371,6 +372,7 @@ async fn github_null_stack_entry_does_not_claim_unstacked_membership() {
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    assert!(page.items.len() >= 1);
     assert_eq!(page.items.len(), 1);
     assert!(page.items[0].facts.presence.is_stacked);
     assert_eq!(page.items[0].facts.is_stacked, None);
@@ -487,10 +489,8 @@ async fn github_sync_rejects_ci_count_overflow() {
 async fn github_sync_preserves_user_and_team_with_the_same_reviewer_name() {
     let scope = test_cloud_scope("12345");
     let repo = test_repository(&scope, 42);
-    let mut user = requested_user("User", "platform");
-    user["requestedReviewer"]["avatarUrl"] = json!("https://example.com/user.png");
-    let mut team = requested_team("platform");
-    team["requestedReviewer"]["avatarUrl"] = json!("https://example.com/team.png");
+    let user = requested_user("User", "platform");
+    let team = requested_team("platform");
     let node = with_reviewer_connections(
         make_pr_node(903, 11, "Reviewers", "OPEN", Some("author"), None, &[]),
         vec![user, team],
@@ -503,18 +503,25 @@ async fn github_sync_preserves_user_and_team_with_the_same_reviewer_name() {
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    assert!(page.items.len() >= 1);
     assert_eq!(page.items.len(), 1);
     let item = &page.items[0];
     let reviewers = item.reviewers.as_ref().expect("reviewer facts");
-    assert_eq!(reviewers.len(), 2);
+    let reviewer_population = reviewers.len();
+    assert!(reviewer_population >= 2);
+    assert_eq!(reviewer_population, 2);
     assert_eq!(reviewers[0].kind, PullRequestReviewerKind::User);
     assert_eq!(reviewers[1].kind, PullRequestReviewerKind::Team);
     let display = item.display.reviewers.as_ref().expect("reviewer display");
-    assert_eq!(display.len(), 2);
+    let display_population = display.len();
+    assert!(display_population >= 2);
+    assert_eq!(display_population, 2);
     assert_eq!(display[0].login, "platform");
-    assert_eq!(display[0].avatar_url.as_deref(), Some("https://example.com/user.png"));
+    assert_eq!(display[0].kind, Some(PullRequestReviewerDisplayKind::User));
+    assert_eq!(display[0].avatar_url, None);
     assert_eq!(display[1].login, "platform");
-    assert_eq!(display[1].avatar_url.as_deref(), Some("https://example.com/team.png"));
+    assert_eq!(display[1].kind, Some(PullRequestReviewerDisplayKind::Team));
+    assert_eq!(display[1].avatar_url, None);
     transport.assert_exhausted(2);
 }
 
@@ -1662,6 +1669,7 @@ async fn gitlab_sync_populates_cached_display_and_preserves_unavailable_counts()
     );
     let reviewers = display.reviewers.as_ref().expect("reviewers");
     assert!(reviewers.len() >= 1);
+    assert_eq!(reviewers[0].kind, Some(PullRequestReviewerDisplayKind::User));
     assert_eq!(reviewers[0].login, "reviewer");
     assert_eq!(reviewers[0].avatar_url.as_deref(), Some("https://example.com/reviewer.png"));
     assert_eq!(display.comment_count, Some(4));

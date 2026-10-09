@@ -310,6 +310,7 @@ pub struct ProviderService {
     pub state: tokio::sync::Mutex<ProviderConnections>,
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
     review_reconciliation: Arc<ReviewReconciliationQueue>,
+    linked_repository_cache: crate::provider_commands::LinkedRepositoryCache,
 }
 
 type ReviewReconciliationWork = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -356,6 +357,10 @@ impl ReviewReconciliationQueue {
 }
 
 impl ProviderService {
+    pub fn linked_repository_cache(&self) -> &crate::provider_commands::LinkedRepositoryCache {
+        &self.linked_repository_cache
+    }
+
     pub async fn enqueue_review_reconciliation(
         &self,
         work: impl Future<Output = ()> + Send + 'static,
@@ -406,6 +411,7 @@ impl ProviderService {
             }),
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
+            linked_repository_cache: crate::provider_commands::LinkedRepositoryCache::default(),
         })
     }
 
@@ -461,6 +467,7 @@ impl ProviderService {
             state: tokio::sync::Mutex::new(restored),
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
+            linked_repository_cache: crate::provider_commands::LinkedRepositoryCache::default(),
         })
     }
 
@@ -536,11 +543,23 @@ impl ProviderService {
             .await
             .map_err(|_| invalid("Provider restoration task failed"))??;
             restored.account_ids = retained_account_ids(&state, &restored);
+            let accounts_changed = state.connections.len() != restored.connections.len()
+                || state.connections.iter().any(|(id, connection)| {
+                    !restored
+                        .connections
+                        .get(id)
+                        .is_some_and(|current| Arc::ptr_eq(current, connection))
+                })
+                || state.account_ids != restored.account_ids;
+            if accounts_changed {
+                self.linked_repository_cache.clear().await;
+            }
             *state = restored;
             let restored: Vec<Arc<Connection>> = state.connections.values().cloned().collect();
             for connection in restored {
                 if let Err(error) = seed_validators(&self.sql, &connection).await {
                     mark_unavailable(&mut state, &connection.account.connection_id, &error);
+                    self.linked_repository_cache.clear().await;
                 }
             }
         }
@@ -842,6 +861,7 @@ impl ProviderService {
         let mut state = self.state.lock().await;
         state.connections.insert(connection_id.clone(), connection);
         state.account_ids.insert(connection_id, provider_account_id.as_str().to_owned());
+        self.linked_repository_cache.clear().await;
     }
 
     pub async fn disconnect_test_connection(&self, connection_id: &str) -> Result<(), Error> {
@@ -852,6 +872,7 @@ impl ProviderService {
         if let Some(account_id) = state.account_ids.remove(connection_id) {
             self.fact_refresh.cancel(&account_id).await;
         }
+        self.linked_repository_cache.clear().await;
         Ok(())
     }
 
@@ -960,6 +981,7 @@ impl ProviderService {
                 return Err(error);
             }
             install_connection(&mut state, Arc::clone(&connection));
+            self.linked_repository_cache.clear().await;
         }
         let provider_account_id = self.register_connection(&connection).await?;
         Ok(ProviderAccountView::new(account, provider_account_id).with_compatibility(compatibility))
@@ -1043,6 +1065,7 @@ impl ProviderService {
                 }
             };
             install_connection(&mut state, Arc::clone(&connection));
+            self.linked_repository_cache.clear().await;
             publication
         };
         let provider_account_id = self.register_connection(&connection).await?;
@@ -1086,6 +1109,7 @@ impl ProviderService {
         .map_err(|_| invalid("Provider disconnect task failed; retry to inspect saved state"))?;
         state.connections.remove(id);
         state.account_ids.remove(id);
+        self.linked_repository_cache.clear().await;
         if let Some(account_id) = &provider_account_id {
             self.fact_refresh.cancel(account_id).await;
         }

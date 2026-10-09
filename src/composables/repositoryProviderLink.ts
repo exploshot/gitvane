@@ -16,7 +16,9 @@ export type RepositoryProviderLink =
 
 async function connectedLink(linked: LinkedProviderRepository, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
   await bootstrapProviderAccounts()
-  const match = useProvidersStore().accounts.find(account => account.providerAccountId === linked.providerAccountId)
+  const providers = useProvidersStore()
+  if (!providers.accountsLoaded && providers.error !== null) return { kind: 'error', message: providers.accountLoadDetails ?? providers.error }
+  const match = providers.accounts.find(account => account.providerAccountId === linked.providerAccountId)
   if (match === undefined) return { kind: 'notLinked', reason: 'unconnectedAccount' }
   return linkedRemoteId === undefined
     ? { kind: 'connected', repository: linked, connectionId: match.connectionId }

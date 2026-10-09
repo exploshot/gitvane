@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -344,6 +345,56 @@ pub struct LinkedRepositoryRequest {
     pub linked_remote_id: Option<String>,
 }
 
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct LinkedRepositoryCacheKey {
+    connection_id: String,
+    provider_account_id: String,
+    full_path: String,
+    remote_id: Option<String>,
+}
+
+const LINKED_REPOSITORY_CACHE_CAPACITY: usize = 64;
+
+#[derive(Default)]
+pub struct LinkedRepositoryCache {
+    state: tokio::sync::Mutex<LinkedRepositoryCacheState>,
+}
+
+#[derive(Default)]
+struct LinkedRepositoryCacheState {
+    generation: u64,
+    entries: HashMap<LinkedRepositoryCacheKey, MappedProviderRepository>,
+}
+
+impl LinkedRepositoryCache {
+    pub async fn clear(&self) {
+        let mut state = self.state.lock().await;
+        state.generation = state.generation.wrapping_add(1);
+        state.entries.clear();
+    }
+
+    async fn get(&self, key: &LinkedRepositoryCacheKey) -> (u64, Option<MappedProviderRepository>) {
+        let state = self.state.lock().await;
+        (state.generation, state.entries.get(key).cloned())
+    }
+
+    async fn insert(
+        &self,
+        generation: u64,
+        key: LinkedRepositoryCacheKey,
+        mapped: MappedProviderRepository,
+    ) {
+        let mut state = self.state.lock().await;
+        if state.generation != generation {
+            return;
+        }
+        if state.entries.len() >= LINKED_REPOSITORY_CACHE_CAPACITY {
+            state.entries.clear();
+        }
+        state.entries.insert(key, mapped);
+    }
+}
+
 pub struct IdentifiedRepository {
     pub summary: domain::RepositorySummary,
     pub stale_remote_url: Option<StaleRemoteUrl>,
@@ -496,6 +547,36 @@ pub async fn map_linked_provider_repository_impl(
     )
     .await?;
     persist_repository_rename(sql, &account_id, &mapped).await?;
+    Ok(mapped)
+}
+
+pub async fn map_linked_provider_repository_cached_impl(
+    source: &impl ProviderCommandSource,
+    sql: &store::SqlStore,
+    cache: &LinkedRepositoryCache,
+    request: LinkedRepositoryRequest,
+) -> Result<MappedProviderRepository, Error> {
+    let account_id = store::RecordId::parse(&request.provider_account_id)?;
+    source.require_registered_account(&request.connection_id, &account_id).await?;
+    let remote_id = linked_cached_remote_id(
+        sql,
+        &account_id,
+        request.linked_remote_id.clone(),
+        request.full_path.clone(),
+    )
+    .await?;
+    let key = LinkedRepositoryCacheKey {
+        connection_id: request.connection_id.clone(),
+        provider_account_id: request.provider_account_id.clone(),
+        full_path: request.full_path.clone(),
+        remote_id,
+    };
+    let (generation, cached) = cache.get(&key).await;
+    if let Some(mapped) = cached {
+        return Ok(mapped);
+    }
+    let mapped = map_linked_provider_repository_impl(source, sql, request).await?;
+    cache.insert(generation, key, mapped.clone()).await;
     Ok(mapped)
 }
 

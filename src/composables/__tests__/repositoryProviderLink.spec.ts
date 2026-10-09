@@ -59,6 +59,17 @@ describe('useRepositoryProviderAccount', () => {
     expect(failure.value).toBeNull()
   })
 
+  it('reuses loaded accounts when resolving another checkout', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    const first = setup()
+    await flushPromises()
+    const second = setup('/other')
+    await flushPromises()
+    expect(first.accountId.value).toBe(linked.providerAccountId)
+    expect(second.accountId.value).toBe(linked.providerAccountId)
+    expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves the account empty when the linked account is not connected', async () => {
     bindings.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [] }))
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
@@ -66,6 +77,15 @@ describe('useRepositoryProviderAccount', () => {
     await flushPromises()
     expect(accountId.value).toBeNull()
     expect(failure.value).toBeNull()
+  })
+
+  it('reports account restoration failure instead of an unconnected account', async () => {
+    bindings.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'account store unavailable' } })
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    const { accountId, failure } = setup()
+    await flushPromises()
+    expect(accountId.value).toBeNull()
+    expect(failure.value).toBe('account store unavailable')
   })
 
   it('keeps account lookup idle when the repository session is unavailable', async () => {

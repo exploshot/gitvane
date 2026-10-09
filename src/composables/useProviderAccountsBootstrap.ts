@@ -11,6 +11,7 @@ export function resetProviderAccountsBootstrap(): void {
 export function bootstrapProviderAccounts(): Promise<void> {
   if (inFlight !== null) return inFlight
   const providers = useProvidersStore()
+  if (providers.accountsLoaded) return Promise.resolve()
   const request = providers.loadAccounts().finally(() => {
     if (inFlight === request) inFlight = null
   })

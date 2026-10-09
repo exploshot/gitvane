@@ -14,6 +14,7 @@ import type {
 interface ProviderState {
   accounts: ProviderAccountView[]
   accountsLoading: boolean
+  accountsLoaded: boolean
   accountLoadGeneration: number
   accountMutationGeneration: number
   unavailable: ProviderAccountUnavailable[]
@@ -48,7 +49,7 @@ function pause(milliseconds: number): Promise<void> {
 
 export const useProvidersStore = defineStore('providers', {
   state: (): ProviderState => ({
-    accounts: [], accountsLoading: false, accountLoadGeneration: 0, accountMutationGeneration: 0,
+    accounts: [], accountsLoading: false, accountsLoaded: false, accountLoadGeneration: 0, accountMutationGeneration: 0,
     unavailable: [], error: null, accountLoadDetails: null,
     busy: false, connecting: false,
     availability: null, signIn: null, signInGeneration: 0, signInStarting: null, signInCancelling: false,
@@ -73,6 +74,7 @@ export const useProvidersStore = defineStore('providers', {
         const result = await commands.listProviderAccounts()
         if (request !== this.accountLoadGeneration) return
         if (result.status === 'error') {
+          this.accountsLoaded = false
           const message = PROVIDER_COPY.operationFailed
           this.accountLoadDetails = result.error.message
           this.error = message
@@ -80,12 +82,14 @@ export const useProvidersStore = defineStore('providers', {
           return
         }
         this.accounts = result.data.accounts
+        this.accountsLoaded = true
         this.unavailable = result.data.unavailable
         this.accountLoadDetails = null
         this.error = null
         toasts.remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
       } catch (reason: unknown) {
         if (request === this.accountLoadGeneration) {
+          this.accountsLoaded = false
           const message = PROVIDER_COPY.operationFailed
           this.accountLoadDetails = errorMessage(reason, message)
           this.error = message

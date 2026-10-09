@@ -98,6 +98,8 @@ async fn anchor_reconciliation_without_relocations_does_not_read_the_clock() {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     })
     .await
     .expect("pull request stored");

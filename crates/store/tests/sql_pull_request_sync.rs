@@ -824,6 +824,8 @@ fn observation_item(
         provider_updated_at: None,
         reviewers: None,
         facts: Default::default(),
+
+        display: Default::default(),
     }
 }
 
@@ -1340,6 +1342,8 @@ fn all_or_nothing_rollback_on_induced_sql_failure_and_validation() {
                 provider_updated_at: None,
                 reviewers: None,
                 facts: Default::default(),
+
+                display: Default::default(),
             },
         ],
         next_cursor: None,
@@ -2937,6 +2941,8 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         provider_updated_at: None,
         reviewers: None,
         facts: Default::default(),
+
+        display: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2954,6 +2960,8 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         provider_updated_at: None,
         reviewers: None,
         facts: Default::default(),
+
+        display: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2970,6 +2978,8 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         provider_updated_at: None,
         reviewers: None,
         facts: Default::default(),
+
+        display: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2986,6 +2996,8 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         provider_updated_at: None,
         reviewers: None,
         facts: Default::default(),
+
+        display: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -3002,6 +3014,8 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         provider_updated_at: None,
         reviewers: None,
         facts: Default::default(),
+
+        display: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -3022,6 +3036,8 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         provider_updated_at: None,
         reviewers: None,
         facts: Default::default(),
+
+        display: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -3038,6 +3054,8 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         provider_updated_at: None,
         reviewers: None,
         facts: Default::default(),
+
+        display: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -3054,6 +3072,8 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         provider_updated_at: Some(-1),
         reviewers: None,
         facts: Default::default(),
+
+        display: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 

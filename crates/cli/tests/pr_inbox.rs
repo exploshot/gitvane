@@ -641,6 +641,8 @@ impl ScriptedInboxSource {
                 facts: Default::default(),
                 updated_at: providers::contract::time::Timestamp::from_epoch_seconds(1_700_000_000)
                     .expect("update time"),
+
+                display: Default::default(),
             },
             is_draft: false,
         };

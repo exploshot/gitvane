@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use shared_types::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrQueryState, PrReviewDecision,
     PrStaleReason, PrSyncStatus, PrSyncSummary, PrTeamMembershipStatus,
-    PrTeamMembershipUnavailableReason,
+    PrTeamMembershipUnavailableReason, PullRequestDisplay, PullRequestLabelDisplay,
+    PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
 };
 
 fn sample_normalized_pr(number: i32) -> NormalizedPullRequest {
@@ -21,6 +22,8 @@ fn sample_normalized_pr(number: i32) -> NormalizedPullRequest {
         labels: Some(vec!["label-core".to_string()]),
         review_decision: Some(PrReviewDecision::Approved),
         provider_updated_at: Some(1_700_000_100),
+
+        display: Default::default(),
     }
 }
 
@@ -184,6 +187,75 @@ fn a_page_response_round_trips_through_json() {
         serde_json::from_str(&serialized).expect("deserialize page response");
     assert_eq!(deserialized, response);
     assert_eq!(deserialized.items.len(), EXPECTED_ITEM_COUNT);
+}
+
+#[test]
+fn provider_display_fields_and_unavailable_values_round_trip_through_ipc() {
+    let mut populated = sample_normalized_pr(1);
+    populated.display = PullRequestDisplay {
+        draft: Some(true),
+        head_branch: Some("feature/cache".to_owned()),
+        base_branch: Some("main".to_owned()),
+        ci_rollup: Some("success".to_owned()),
+        ci_success_count: Some(3),
+        ci_failure_count: Some(0),
+        ci_pending_count: Some(1),
+        reviewers: Some(vec![PullRequestReviewerDisplay {
+            kind: Some(PullRequestReviewerDisplayKind::User),
+            login: "reviewer".to_owned(),
+            avatar_url: Some("https://example.com/reviewer.png".to_owned()),
+        }]),
+        comment_count: Some(4),
+        additions: Some(12),
+        deletions: Some(3),
+        changed_file_count: Some(2),
+        labels: Some(vec![PullRequestLabelDisplay {
+            name: "ready".to_owned(),
+            color: Some("#abcdef".to_owned()),
+        }]),
+        description: Some("Review this change".to_owned()),
+        stack_position: Some(2),
+    };
+    let unavailable = sample_normalized_pr(2);
+    let population = [populated.clone(), unavailable.clone()];
+    assert_eq!(population.len(), 2);
+    let raw = serde_json::to_string(&population).expect("serialize provider display");
+    let decoded: Vec<NormalizedPullRequest> =
+        serde_json::from_str(&raw).expect("deserialize provider display");
+    assert_eq!(decoded.len(), population.len());
+    assert_eq!(decoded[0], populated);
+    assert_eq!(decoded[1], unavailable);
+    assert_eq!(decoded[1].display, PullRequestDisplay::default());
+}
+
+#[test]
+fn reviewer_display_kind_round_trips_and_old_cached_identity_is_unavailable() {
+    let reviewers = [
+        PullRequestReviewerDisplay {
+            kind: Some(PullRequestReviewerDisplayKind::User),
+            login: "platform".to_owned(),
+            avatar_url: None,
+        },
+        PullRequestReviewerDisplay {
+            kind: Some(PullRequestReviewerDisplayKind::Team),
+            login: "platform".to_owned(),
+            avatar_url: None,
+        },
+    ];
+    let encoded = serde_json::to_value(&reviewers).expect("reviewer display wire value");
+    let decoded: Vec<PullRequestReviewerDisplay> =
+        serde_json::from_value(encoded).expect("reviewer display wire decode");
+    let population = decoded.len();
+    assert!(population >= 2);
+    assert_eq!(population, reviewers.len());
+    assert_eq!(decoded[0].kind, Some(PullRequestReviewerDisplayKind::User));
+    assert_eq!(decoded[1].kind, Some(PullRequestReviewerDisplayKind::Team));
+    assert_eq!(decoded.as_slice(), reviewers.as_slice());
+
+    let old: PullRequestReviewerDisplay =
+        serde_json::from_str(r#"{"login":"platform","avatarUrl":null}"#)
+            .expect("old reviewer display decode");
+    assert_eq!(old.kind, None);
 }
 
 #[test]

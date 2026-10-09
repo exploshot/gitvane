@@ -34,6 +34,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
+use shared_types::PullRequestReviewerDisplayKind;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -371,10 +372,156 @@ async fn github_null_stack_entry_does_not_claim_unstacked_membership() {
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    assert!(page.items.len() >= 1);
     assert_eq!(page.items.len(), 1);
     assert!(page.items[0].facts.presence.is_stacked);
     assert_eq!(page.items[0].facts.is_stacked, None);
     assert_eq!(page.items[0].facts.base_ref_name.as_deref(), Some("feature-parent"));
+    assert_eq!(page.items[0].display.stack_position, None);
+    assert_eq!(page.items[0].display.draft, None);
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_sync_populates_cached_display_fields() {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut node = make_pr_node(901, 9, "Display", "OPEN", Some("author"), None, &["ready"]);
+    node["isDraft"] = json!(true);
+    node["body"] = json!("Review this change");
+    node["headRefName"] = json!("feature/cache");
+    node["baseRefName"] = json!("main");
+    node["changedFiles"] = json!(2);
+    node["totalCommentsCount"] = json!(4);
+    node["additions"] = json!(12);
+    node["deletions"] = json!(3);
+    node["labels"]["nodes"][0]["color"] = json!("abcdef");
+    node["stackEntry"] = json!({ "position": 2 });
+    node["statusCheckRollup"] = json!({
+        "state": "PENDING",
+        "contexts": {
+            "checkRunCountsByState": [
+                { "state": "SUCCESS", "count": 2 },
+                { "state": "FAILURE", "count": 1 }
+            ],
+            "statusContextCountsByState": [{ "state": "PENDING", "count": 1 }]
+        }
+    });
+    node["reviewRequests"]["nodes"] = json!([{
+        "requestedReviewer": {
+            "__typename": "User", "login": "reviewer",
+            "avatarUrl": "https://example.com/reviewer.png"
+        }
+    }]);
+    let transport = ScriptedTransport::new(vec![
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(github_single_node_payload(node), &[]),
+    ]);
+    let adapter = test_adapter(scope, transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    assert!(page.items.len() >= 1);
+    let display = &page.items[0].display;
+    assert_eq!(display.draft, Some(true));
+    assert_eq!(display.head_branch.as_deref(), Some("feature/cache"));
+    assert_eq!(display.base_branch.as_deref(), Some("main"));
+    assert_eq!(display.ci_rollup.as_deref(), Some("pending"));
+    assert_eq!(
+        (display.ci_success_count, display.ci_failure_count, display.ci_pending_count),
+        (Some(2), Some(1), Some(1))
+    );
+    let reviewers = display.reviewers.as_ref().expect("reviewers");
+    assert!(reviewers.len() >= 1);
+    assert_eq!(reviewers[0].login, "reviewer");
+    assert_eq!(reviewers[0].avatar_url.as_deref(), Some("https://example.com/reviewer.png"));
+    assert_eq!(display.comment_count, Some(4));
+    assert_eq!(display.additions, Some(12));
+    assert_eq!(display.deletions, Some(3));
+    assert_eq!(display.changed_file_count, Some(2));
+    let labels = display.labels.as_ref().expect("labels");
+    assert!(labels.len() >= 1);
+    assert_eq!(labels[0].color.as_deref(), Some("#abcdef"));
+    assert_eq!(display.description.as_deref(), Some("Review this change"));
+    assert_eq!(display.stack_position, Some(2));
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().expect("requests");
+    assert!(requests.len() >= 2);
+    let query = requests[1].body().and_then(reqwest::Body::as_bytes).expect("graphql body");
+    let query = String::from_utf8_lossy(query);
+    assert!(query.contains("isDraft"));
+    assert!(query.contains("changedFiles"));
+    assert!(query.contains("totalCommentsCount"));
+    assert!(query.contains("checkRunCountsByState"));
+    assert!(query.contains("statusContextCountsByState"));
+    assert!(query.contains("avatarUrl"));
+    assert!(query.contains("color"));
+    assert!(query.contains("position"));
+}
+
+#[tokio::test]
+async fn github_sync_rejects_ci_count_overflow() {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut node = make_pr_node(902, 10, "Overflow", "OPEN", Some("author"), None, &[]);
+    node["statusCheckRollup"] = json!({
+        "state": "SUCCESS",
+        "contexts": {
+            "checkRunCountsByState": [
+                { "state": "SUCCESS", "count": i64::MAX },
+                { "state": "SUCCESS", "count": 1 }
+            ],
+            "statusContextCountsByState": []
+        }
+    });
+    let transport = ScriptedTransport::new(vec![
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(github_single_node_payload(node), &[]),
+    ]);
+    let adapter = test_adapter(scope, transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let error = adapter.sync_pull_requests(&repo, cursor).await.expect_err("overflowing CI count");
+    assert!(matches!(&error, Error::Validation { .. }));
+    assert!(error.to_string().contains("count"), "{error}");
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_sync_preserves_user_and_team_with_the_same_reviewer_name() {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let user = requested_user("User", "platform");
+    let team = requested_team("platform");
+    let node = with_reviewer_connections(
+        make_pr_node(903, 11, "Reviewers", "OPEN", Some("author"), None, &[]),
+        vec![user, team],
+        Vec::new(),
+    );
+    let transport = ScriptedTransport::new(vec![
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(github_single_node_payload(node), &[]),
+    ]);
+    let adapter = test_adapter(scope, transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    assert!(page.items.len() >= 1);
+    assert_eq!(page.items.len(), 1);
+    let item = &page.items[0];
+    let reviewers = item.reviewers.as_ref().expect("reviewer facts");
+    let reviewer_population = reviewers.len();
+    assert!(reviewer_population >= 2);
+    assert_eq!(reviewer_population, 2);
+    assert_eq!(reviewers[0].kind, PullRequestReviewerKind::User);
+    assert_eq!(reviewers[1].kind, PullRequestReviewerKind::Team);
+    let display = item.display.reviewers.as_ref().expect("reviewer display");
+    let display_population = display.len();
+    assert!(display_population >= 2);
+    assert_eq!(display_population, 2);
+    assert_eq!(display[0].login, "platform");
+    assert_eq!(display[0].kind, Some(PullRequestReviewerDisplayKind::User));
+    assert_eq!(display[0].avatar_url, None);
+    assert_eq!(display[1].login, "platform");
+    assert_eq!(display[1].kind, Some(PullRequestReviewerDisplayKind::Team));
+    assert_eq!(display[1].avatar_url, None);
     transport.assert_exhausted(2);
 }
 
@@ -1470,6 +1617,77 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     assert!(page.items[1].facts.changes_count_capped);
     assert!(page.next.is_none());
     transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn gitlab_sync_populates_cached_display_and_preserves_unavailable_counts() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut mr = make_gitlab_mr_node(902, 10, 42, "Display", "opened", Some("author"), &[]);
+    mr["draft"] = json!(false);
+    mr["description"] = json!("Review this change");
+    mr["source_branch"] = json!("feature/cache");
+    mr["target_branch"] = json!("main");
+    mr["user_notes_count"] = json!(4);
+    mr["changes_count"] = json!(2);
+    mr["head_pipeline"] = json!({ "status": "success" });
+    mr["labels"] = json!([{ "name": "ready", "color": "#abcdef" }]);
+    mr["reviewers"] =
+        json!([{ "username": "reviewer", "avatar_url": "https://example.com/reviewer.png" }]);
+    let reviewer_states = json!({
+        "project": {
+            "fullPath": "octocat/hello-world",
+            "mergeRequests": {
+                "nodes": [{
+                    "iid": "10",
+                    "reviewers": {
+                        "nodes": [{ "username": "reviewer", "mergeRequestInteraction": { "reviewState": "UNREVIEWED" } }],
+                        "pageInfo": { "hasNextPage": false }
+                    }
+                }],
+                "pageInfo": { "hasNextPage": false }
+            }
+        }
+    });
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(json!([mr]), None, &[]),
+        graphql_ok_response(reviewer_states, &[]),
+    ]);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    assert!(page.items.len() >= 1);
+    let display = &page.items[0].display;
+    assert_eq!(display.draft, Some(false));
+    assert_eq!(display.head_branch.as_deref(), Some("feature/cache"));
+    assert_eq!(display.base_branch.as_deref(), Some("main"));
+    assert_eq!(display.ci_rollup.as_deref(), Some("success"));
+    assert_eq!(
+        (display.ci_success_count, display.ci_failure_count, display.ci_pending_count),
+        (None, None, None)
+    );
+    let reviewers = display.reviewers.as_ref().expect("reviewers");
+    assert!(reviewers.len() >= 1);
+    assert_eq!(reviewers[0].kind, Some(PullRequestReviewerDisplayKind::User));
+    assert_eq!(reviewers[0].login, "reviewer");
+    assert_eq!(reviewers[0].avatar_url.as_deref(), Some("https://example.com/reviewer.png"));
+    assert_eq!(display.comment_count, Some(4));
+    assert_eq!(display.changed_file_count, Some(2));
+    let labels = display.labels.as_ref().expect("labels");
+    assert!(labels.len() >= 1);
+    assert_eq!(labels[0].color.as_deref(), Some("#abcdef"));
+    assert_eq!(display.description.as_deref(), Some("Review this change"));
+    assert_eq!(display.stack_position, None);
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().expect("requests");
+    assert!(requests.len() >= 1);
+    let labels_flag = requests[0]
+        .url()
+        .query_pairs()
+        .filter(|(key, value)| key == "with_labels_details" && value == "true")
+        .count();
+    assert_eq!(labels_flag, 1);
 }
 
 #[tokio::test]

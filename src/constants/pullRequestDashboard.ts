@@ -1,4 +1,4 @@
-import type { PrReviewDecision, PrStaleReason, PrSyncStatus } from '@/types/generated/bindings'
+import type { PrReviewDecision, PrStaleReason, PrSyncStatus, PullRequestDisplay } from '@/types/generated/bindings'
 import type { StatusTone } from '@/constants/shell'
 
 // see NGG-228
@@ -14,7 +14,13 @@ export const PR_UNKNOWN_AUTHOR_LABEL = 'Unknown author'
 
 export type PrFilterPillId = 'open' | 'closed' | 'merged'
 
-// see NGG-228: no backend draft state; draft pull requests are not filterable.
+// see NGG-228: unavailable provider facts remain explicit.
+export const PR_DISPLAY_UNAVAILABLE: PullRequestDisplay = {
+  draft: null, headBranch: null, baseBranch: null, ciRollup: null,
+  ciSuccessCount: null, ciFailureCount: null, ciPendingCount: null,
+  reviewers: null, commentCount: null, additions: null, deletions: null,
+  changedFileCount: null, labels: null, description: null, stackPosition: null,
+}
 export const PR_FILTER_PILLS: readonly { id: PrFilterPillId; label: string }[] = [
   { id: 'open', label: 'Open' },
   { id: 'closed', label: 'Closed' },
@@ -103,4 +109,6 @@ export const PR_DASHBOARD_COPY = {
   staleUnknown: (reason: string) => `Stale: ${reason}`,
   truncated: 'Only the most recently cached pull requests are shown.',
   loadMore: 'Load more',
+  draft: 'Draft',
+  comments: (count: number) => count === 1 ? '1 comment' : `${count} comments`,
 } as const

@@ -57,6 +57,8 @@ const GITLAB_MERGE_WEB_SEGMENT: &str = "merge_requests";
 const GITLAB_ORDER_BY_KEY: &str = "order_by";
 const GITLAB_ORDER_BY_CREATED_AT: &str = "created_at";
 const GITLAB_SORT_KEY: &str = "sort";
+const GITLAB_LABEL_DETAILS_KEY: &str = "with_labels_details";
+const GITLAB_LABEL_DETAILS_ENABLED: &str = "true";
 const GITLAB_SORT_ASCENDING: &str = "asc";
 
 const GITLAB_WRITE_SCOPE: &str = "api";
@@ -1453,5 +1455,6 @@ pub(crate) fn gitlab_merge_requests_query(state: &'static str) -> Vec<(&'static 
     ));
     query.push((GITLAB_ORDER_BY_KEY, GITLAB_ORDER_BY_CREATED_AT.to_owned()));
     query.push((GITLAB_SORT_KEY, GITLAB_SORT_ASCENDING.to_owned()));
+    query.push((GITLAB_LABEL_DETAILS_KEY, GITLAB_LABEL_DETAILS_ENABLED.to_owned()));
     query
 }

@@ -135,15 +135,18 @@ function onKeydown(event: KeyboardEvent): void {
             <span class="w-gc-56 shrink-0 font-mono text-gc-11_5 text-tx3">#{{ pr.number }}</span>
             <GcUserAvatar :initials="authorInitials(pr.author)" :label="authorLabel(pr.author)" size="row" />
             <span class="min-w-0 flex-1 truncate text-gc-12" :title="pr.title">{{ pr.title }}</span>
-            <!-- see NGG-228: the wire has no branch names; headOid/baseOid only -->
+            <!-- see NGG-228: OIDs remain the branch fallback -->
             <span class="flex shrink-0 items-center gap-gc-5">
-              <GcBranchChip :name="shortOid(pr.headOid)" />
-              <template v-if="pr.baseOid">
+              <GcBranchChip :name="pr.display.headBranch ?? shortOid(pr.headOid)" />
+              <template v-if="pr.display.baseBranch !== null || pr.baseOid !== null">
                 <span class="text-tx3">&rarr;</span>
-                <GcBranchChip :name="shortOid(pr.baseOid)" />
+                <GcBranchChip v-if="pr.display.baseBranch !== null" :name="pr.display.baseBranch" />
+                <GcBranchChip v-else-if="pr.baseOid !== null" :name="shortOid(pr.baseOid)" />
               </template>
             </span>
-            <!-- see NGG-228: the wire carries no comment count for a row -->
+            <!-- see NGG-228: missing comment counts stay unavailable -->
+            <GcStatusPill v-if="pr.display.draft === true" tone="draft" :label="PR_DASHBOARD_COPY.draft" />
+            <span v-if="pr.display.commentCount !== null" class="shrink-0 text-gc-10_5 text-tx3">{{ PR_DASHBOARD_COPY.comments(pr.display.commentCount) }}</span>
             <GcStatusPill
               v-if="pr.reviewDecision !== null"
               class="shrink-0"

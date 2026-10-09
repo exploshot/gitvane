@@ -28,6 +28,7 @@ const PROCESS_IDENTITY_MIGRATION_VERSION: &str = "00000000000091";
 const RETENTION_SWEEP_STATUS_MIGRATION_VERSION: &str = "00000000000092";
 const BUS_MAILBOX_REVISION_MIGRATION_VERSION: &str = "00000000000093";
 const REVIEW_DRAFT_SUBMISSION_STARTED_MIGRATION_VERSION: &str = "00000000000094";
+const PULL_REQUEST_DISPLAY_MIGRATION_VERSION: &str = "00000000000105";
 const AGENT_RUN_ORIGIN_MIGRATION_VERSION: &str = "00000000000106";
 
 pub fn expected_migration_versions() -> Vec<String> {
@@ -37,6 +38,7 @@ pub fn expected_migration_versions() -> Vec<String> {
     versions.push(RETENTION_SWEEP_STATUS_MIGRATION_VERSION.to_owned());
     versions.push(BUS_MAILBOX_REVISION_MIGRATION_VERSION.to_owned());
     versions.push(REVIEW_DRAFT_SUBMISSION_STARTED_MIGRATION_VERSION.to_owned());
+    versions.push(PULL_REQUEST_DISPLAY_MIGRATION_VERSION.to_owned());
     versions.push(AGENT_RUN_ORIGIN_MIGRATION_VERSION.to_owned());
     versions
 }
@@ -286,6 +288,8 @@ pub fn pull_request(head: &CommitOid) -> PullRequestRecord {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     }
 }
 

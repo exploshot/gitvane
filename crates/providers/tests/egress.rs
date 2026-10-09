@@ -1,13 +1,16 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::net::{IpAddr, SocketAddr};
+use std::io::{Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener};
+use std::sync::mpsc as sync_mpsc;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use providers::egress::{
-    AllowedHost, Connector, CredentialAttachment, EgressDecision, EgressMethod, EgressPolicy,
-    EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture, HttpResponse,
-    HttpTransport, MAX_EGRESS_EVENTS, NoCredentials, PinnedDestination, PinnedHttpsTransport,
-    ProfileCredentials, Resolver,
+    AllowedHost, Connector, CredentialAttachment, EgressBody, EgressDecision, EgressMethod,
+    EgressPolicy, EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture,
+    HttpResponse, HttpTransport, MAX_EGRESS_EVENTS, NoCredentials, PinnedDestination,
+    PinnedHttpsTransport, ProfileCredentials, Resolver, receive_upstream_response,
 };
 use providers::model_lanes::{ModelKeychain, ModelSecret};
 use reqwest::{
@@ -598,7 +601,75 @@ impl CredentialAttachment for FakeCredentials {
 }
 
 fn reply(status: u16, location: Option<&str>) -> HttpResponse {
-    HttpResponse { status, location: location.map(str::to_owned), body: b"ok".to_vec() }
+    HttpResponse {
+        status,
+        location: location.map(str::to_owned),
+        body: EgressBody::Complete(b"ok".to_vec()),
+    }
+}
+
+#[tokio::test]
+async fn upstream_sse_chunk_arrives_before_upstream_finishes() {
+    const FIRST_EVENT: &[u8] = b"data: one\n\n";
+    const SECOND_EVENT: &[u8] = b"data: two\n\n";
+    const TEST_TIMEOUT: Duration = Duration::from_secs(2);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let address = listener.local_addr().expect("address");
+    let (finish, released) = sync_mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("connection");
+        socket.set_read_timeout(Some(TEST_TIMEOUT)).expect("read timeout");
+        let mut request = [0_u8; 1024];
+        assert!(socket.read(&mut request).expect("request") > 0);
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: Text/Event-Stream; charset=utf-8\r\nTransfer-Encoding: chunked\r\n\r\nB\r\ndata: one\n\n\r\n",
+            )
+            .expect("first event");
+        released.recv_timeout(TEST_TIMEOUT).expect("release");
+        socket.write_all(b"B\r\ndata: two\n\n\r\n0\r\n\r\n").expect("second event");
+    });
+    let client = reqwest::Client::builder().no_proxy().build().expect("client");
+    let response = client.get(format!("http://{address}/events")).send().await.expect("response");
+    let response = tokio::time::timeout(TEST_TIMEOUT, receive_upstream_response(response))
+        .await
+        .expect("receive deadline")
+        .expect("upstream response");
+    let EgressBody::Streaming(mut stream) = response.body else {
+        panic!("SSE body must stream");
+    };
+    let mut first = Vec::new();
+    while first.len() < FIRST_EVENT.len() {
+        let chunk = tokio::time::timeout(TEST_TIMEOUT, stream.recv())
+            .await
+            .expect("first event deadline")
+            .expect("first event result")
+            .expect("first event chunk")
+            .expect("first event body");
+        first.extend_from_slice(&chunk);
+    }
+    assert_eq!(first.as_slice(), FIRST_EVENT);
+    finish.send(()).expect("release upstream");
+    let mut second = Vec::new();
+    while second.len() < SECOND_EVENT.len() {
+        let chunk = tokio::time::timeout(TEST_TIMEOUT, stream.recv())
+            .await
+            .expect("second event deadline")
+            .expect("second event result")
+            .expect("second event chunk")
+            .expect("second event body");
+        second.extend_from_slice(&chunk);
+    }
+    assert_eq!(second.as_slice(), SECOND_EVENT);
+    assert!(
+        tokio::time::timeout(TEST_TIMEOUT, stream.recv())
+            .await
+            .expect("completion deadline")
+            .expect("stream completion")
+            .expect("completion")
+            .is_none()
+    );
+    server.join().expect("server");
 }
 
 #[tokio::test]

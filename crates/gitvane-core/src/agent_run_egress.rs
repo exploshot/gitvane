@@ -1,11 +1,12 @@
 use agents::microvm::session::{
-    GatewayEgressDecision, GatewayEgressMethod, GatewayEgressOutcome, GatewayEgressRequest,
-    GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture, SessionGateway,
+    GatewayEgressBody, GatewayEgressDecision, GatewayEgressMethod, GatewayEgressOutcome,
+    GatewayEgressRequest, GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture,
+    SessionGateway,
 };
 use providers::egress::{
-    CredentialAttachment, EgressDecision, EgressMethod, EgressPolicy, EgressRefusal, EgressRequest,
-    EgressService, Gateway, GatewayCapability, HttpTransport, NoCredentials, PinnedHttpsTransport,
-    ProfileCredentials, Resolver, SystemResolver,
+    CredentialAttachment, EgressBody, EgressDecision, EgressMethod, EgressPolicy, EgressRefusal,
+    EgressRequest, EgressService, Gateway, GatewayCapability, HttpTransport, NoCredentials,
+    PinnedHttpsTransport, ProfileCredentials, Resolver, SystemResolver,
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::account_registry::AccountId;
@@ -205,7 +206,10 @@ impl SessionGateway for ProviderSessionGateway {
                 decisions,
                 response: exchange.response.map(|response| GatewayEgressResponse {
                     status: response.status,
-                    body: response.body,
+                    body: match response.body {
+                        EgressBody::Complete(bytes) => GatewayEgressBody::Complete(bytes),
+                        EgressBody::Streaming(receiver) => GatewayEgressBody::Streaming(receiver),
+                    },
                 }),
             })
         })

@@ -10,7 +10,7 @@ use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, mpsc};
 
 use agents::guest_mcp::{
     GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
@@ -24,9 +24,9 @@ use agents::microvm::protocol::{
     StdioChannel,
 };
 use agents::microvm::session::{
-    GatewayEgressDecision, GatewayEgressOutcome, GatewayEgressRequest, GatewayEgressResponse,
-    GatewayEgressVerdict, GatewayFuture, GuestTransport, MicroVmRunner, MicroVmSession,
-    MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits, SelectedCliProfile,
+    GatewayEgressBody, GatewayEgressDecision, GatewayEgressOutcome, GatewayEgressRequest,
+    GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture, GuestTransport, MicroVmRunner,
+    MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits, SelectedCliProfile,
     SessionArtifacts, SessionBackend, SessionCapacity, SessionClock, SessionFuture, SessionGateway,
     SessionRecords, SessionServices, SessionSpec, forward_worker_events,
     validate_preview_snapshot_mount, validate_worker_mount,
@@ -1877,11 +1877,11 @@ impl SessionGateway for FakeGateway {
             let response = if allowed {
                 Ok(GatewayEgressResponse {
                     status: 200,
-                    body: if request.url == LARGE_EGRESS_URL {
+                    body: GatewayEgressBody::Complete(if request.url == LARGE_EGRESS_URL {
                         vec![b'X'; LARGE_EGRESS_BYTES]
                     } else {
                         b"ok".to_vec()
-                    },
+                    }),
                 })
             } else {
                 Err(Error::MicroVmRefused {
@@ -1895,6 +1895,48 @@ impl SessionGateway for FakeGateway {
                     verdict,
                 }],
                 response,
+            })
+        })
+    }
+}
+
+struct StreamingGateway {
+    stream: Mutex<Option<mpsc::Receiver<Result<Option<Vec<u8>>>>>>,
+}
+
+impl SessionGateway for StreamingGateway {
+    fn issue(
+        &self,
+        _session: &MicroVmSessionId,
+        _nonce: &[u8],
+        _revision: u64,
+        _account_id: Option<&shared_types::account_registry::AccountId>,
+    ) -> Result<Vec<u8>> {
+        Ok(b"stream capability".to_vec())
+    }
+
+    fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
+        Ok(())
+    }
+
+    fn request(
+        &self,
+        _session: MicroVmSessionId,
+        _nonce: [u8; HOST_NONCE_BYTES],
+        _revision: u64,
+        _request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        Box::pin(async move {
+            let stream = self.stream.lock().expect("stream lock").take().expect("stream receiver");
+            Ok(GatewayEgressOutcome {
+                decisions: vec![GatewayEgressDecision {
+                    host: EgressHost::try_from("allowed.example.test".to_owned())?,
+                    verdict: GatewayEgressVerdict::Allowed,
+                }],
+                response: Ok(GatewayEgressResponse {
+                    status: 200,
+                    body: GatewayEgressBody::Streaming(stream),
+                }),
             })
         })
     }
@@ -3878,6 +3920,111 @@ async fn host_egress_response_is_chunked_into_ordered_guest_frames() {
     assert_eq!(body.len(), LARGE_EGRESS_BYTES);
     assert!(body.iter().all(|byte| *byte == b'X'));
     session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn host_egress_sends_first_stream_frame_before_completion() {
+    const FIRST_EVENT: &[u8] = b"data: one\n\n";
+    const STREAM_LENGTH: u32 = u32::MAX;
+    const STREAM_DATA: u8 = 1;
+    const STREAM_END: u8 = 0;
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"stream capability",
+        "account_id": "101",
+        "url": LARGE_EGRESS_URL,
+        "method": "POST",
+        "body": [],
+    }))
+    .expect("request");
+    let mut fixture =
+        Fixture::new_with_egress_payloads(None, 0, OUTPUT_BYTES, Vec::new(), vec![payload]);
+    let (sender, receiver) = mpsc::channel(1);
+    fixture.gateway_service = Arc::new(StreamingGateway { stream: Mutex::new(Some(receiver)) });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    sender.send(Ok(Some(FIRST_EVENT.to_vec()))).await.expect("first event");
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("event deadline")
+        .expect("event");
+    assert!(matches!(event, SessionEvent::EgressAllowed { .. }));
+    let first_frames = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let frames = replies.lock().expect("replies").clone();
+            if frames.len() >= 2 {
+                break frames;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("first stream frame deadline");
+    assert_eq!(first_frames.len(), 2);
+    assert_eq!(first_frames[0].1[..2], 200_u16.to_be_bytes());
+    assert_eq!(first_frames[0].1[2..], STREAM_LENGTH.to_be_bytes());
+    assert_eq!(first_frames[1].1[0], STREAM_DATA);
+    assert_eq!(&first_frames[1].1[1..], FIRST_EVENT);
+    sender.send(Ok(None)).await.expect("completion");
+    let frames = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let frames = replies.lock().expect("replies").clone();
+            if frames.len() >= 3 {
+                break frames;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("completion frame deadline");
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames[2].1, vec![STREAM_END]);
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn host_egress_drops_open_stream_when_session_stops() {
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"stream capability",
+        "account_id": "101",
+        "url": LARGE_EGRESS_URL,
+        "method": "POST",
+        "body": [],
+    }))
+    .expect("request");
+    let mut fixture =
+        Fixture::new_with_egress_payloads(None, 0, OUTPUT_BYTES, Vec::new(), vec![payload]);
+    let (sender, receiver) = mpsc::channel(1);
+    fixture.gateway_service = Arc::new(StreamingGateway { stream: Mutex::new(Some(receiver)) });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("event deadline")
+        .expect("event");
+    assert!(matches!(event, SessionEvent::EgressAllowed { .. }));
+    session.stop(STOP_GRACE).await.expect("stop");
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !sender.is_closed() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("stream released after stop");
 }
 
 #[tokio::test]

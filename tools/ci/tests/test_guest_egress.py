@@ -1,3 +1,4 @@
+import ast
 import importlib.util
 import http.client
 import io
@@ -112,6 +113,77 @@ class GuestEgressTests(unittest.TestCase):
             self.assertEqual(replies[0][module.STATUS_BYTES + module.LENGTH_BYTES:] +
                              b''.join(replies[1:]), body)
 
+    def test_stream_frame_reaches_client_before_host_finishes(self):
+        host, remote = socket.socketpair()
+        client, client_peer = socket.socketpair()
+        release = threading.Event()
+        first = b'data: one\n\n'
+
+        def answer():
+            request = module.read_message(remote)
+            header = request[:module.HEADER_BYTES - 8]
+            module.write_message(remote, header + struct.pack('>QHI', 1, HTTP_OK,
+                                                                module.STREAM_LENGTH))
+            module.write_message(remote, header + struct.pack('>Q', 2) +
+                                 bytes((module.STREAM_DATA,)) + first)
+            if release.wait(1):
+                module.write_message(remote, header + struct.pack('>Q', 3) +
+                                     bytes((module.STREAM_END,)))
+
+        with host, remote, client, client_peer:
+            remote.settimeout(1)
+            client_peer.settimeout(1)
+            worker = threading.Thread(target=answer)
+            server = threading.Thread(target=lambda: module.serve_client(
+                client, host, IDENTITY, CAPABILITY, 0))
+            worker.start()
+            module.write_message(client_peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            server.start()
+            self.assertEqual(module.read_message(client_peer),
+                             struct.pack('>HI', HTTP_OK, module.STREAM_LENGTH))
+            self.assertEqual(module.read_message(client_peer),
+                             bytes((module.STREAM_DATA,)) + first)
+            release.set()
+            self.assertEqual(module.read_message(client_peer), bytes((module.STREAM_END,)))
+            server.join(1)
+            worker.join(1)
+            self.assertFalse(server.is_alive())
+            self.assertFalse(worker.is_alive())
+
+    def test_disconnected_stream_client_does_not_end_vsock_service(self):
+        host, remote = socket.socketpair()
+        client, client_peer = socket.socketpair()
+
+        def answer():
+            request = module.read_message(remote)
+            header = request[:module.HEADER_BYTES - 8]
+            module.write_message(remote, header + struct.pack('>QHI', 1, HTTP_OK,
+                                                                module.STREAM_LENGTH))
+            module.write_message(remote, header + struct.pack('>Q', 2) +
+                                 bytes((module.STREAM_DATA,)) + b'data: one\n\n')
+            module.write_message(remote, header + struct.pack('>Q', 3) +
+                                 bytes((module.STREAM_END,)))
+
+        with host, remote, client, client_peer:
+            remote.settimeout(1)
+            worker = threading.Thread(target=answer)
+            worker.start()
+            module.write_message(client_peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            client_peer.close()
+            self.assertEqual(module.serve_client(client, host, IDENTITY, CAPABILITY, 0), 1)
+            worker.join(1)
+            self.assertFalse(worker.is_alive())
+
     def test_request_streams_all_chunks_before_closing_local_channel(self):
         body = bytes(index % 251 for index in range(LARGE_REPLY_BYTES))
         output = io.BytesIO()
@@ -216,6 +288,96 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertEqual(bytes(forwarded[0]['body']), body)
                 self.assertIn(['x-api-key', 'guest-token'], forwarded[0]['headers'])
 
+    def test_model_http_bridge_delivers_sse_before_host_finishes(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        first = b'data: one\n\n'
+        second = b'data: two\n\n'
+        release = threading.Event()
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        module.read_message(connection)
+                        module.write_message(connection,
+                                             struct.pack('>HI', HTTP_OK, module.STREAM_LENGTH))
+                        module.write_message(connection, bytes((module.STREAM_DATA,)) + first)
+                        if release.wait(1):
+                            module.write_message(connection, bytes((module.STREAM_DATA,)) + second)
+                            module.write_message(connection, bytes((module.STREAM_END,)))
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request('POST', f'/anthropic/{account}/v1/messages', b'{}')
+                        response = client.getresponse()
+                        self.assertEqual(response.status, HTTP_OK)
+                        self.assertIsNone(response.getheader('content-length'))
+                        self.assertEqual(response.getheader('transfer-encoding'), 'chunked')
+                        self.assertEqual(response.getheader('content-type'), 'text/event-stream')
+                        self.assertEqual(response.read(len(first)), first)
+                        release.set()
+                        self.assertEqual(response.read(), second)
+                        client.close()
+                finally:
+                    release.set()
+                    server.shutdown()
+                    worker.join(1)
+                    host.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+
+    def test_model_http_bridge_reports_midstream_failure(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        first = b'data: one\n\n'
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        module.read_message(connection)
+                        module.write_message(connection,
+                                             struct.pack('>HI', HTTP_OK, module.STREAM_LENGTH))
+                        module.write_message(connection, bytes((module.STREAM_DATA,)) + first)
+                        module.write_message(connection, bytes((module.STREAM_FAILED,)))
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request('POST', f'/anthropic/{account}/v1/messages', b'{}')
+                        response = client.getresponse()
+                        self.assertEqual(response.status, HTTP_OK)
+                        with self.assertRaises(http.client.IncompleteRead) as caught:
+                            response.read()
+                        self.assertEqual(caught.exception.partial, first)
+                        client.close()
+                finally:
+                    server.shutdown()
+                    worker.join(1)
+                    host.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+
     def test_model_http_bridge_reports_unavailable_host_channel(self):
         account = '11111111-1111-1111-1111-111111111111'
         with tempfile.TemporaryDirectory() as directory, \
@@ -301,3 +463,14 @@ class GuestEgressTests(unittest.TestCase):
         self.assertFalse(module.is_stream_request(b'{"stream":false}'))
         self.assertFalse(module.is_stream_request(b'{"message":"\\"stream\\":true"}'))
         self.assertFalse(module.is_stream_request(b'not json'))
+
+    def test_http_error_statuses_use_named_constants(self):
+        methods = ast.walk(ast.parse(MODULE_PATH.read_text()))
+        calls = [node for node in methods if isinstance(node, ast.Call) and
+                 isinstance(node.func, ast.Attribute) and node.func.attr == 'send_error']
+        self.assertGreaterEqual(len(calls), 3)
+        names = {'HTTP_BAD_REQUEST', 'HTTP_REQUEST_TOO_LARGE', 'HTTP_SERVICE_UNAVAILABLE'}
+        self.assertEqual({call.args[0].id for call in calls
+                          if len(call.args) == 1 and isinstance(call.args[0], ast.Name)}, names)
+        self.assertTrue(all(len(call.args) == 1 and isinstance(call.args[0], ast.Name)
+                            for call in calls))

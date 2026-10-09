@@ -20,6 +20,7 @@ use shared_types::account_registry::{
 };
 use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
 use shared_types::provider::{ProviderProfile, ProviderTokenKind};
+use tokio::sync::mpsc;
 
 use crate::contract::auth::{
     ApiCredentialStore, AuthScheme, BoundCredential, GITLAB_PRIVATE_TOKEN_HEADER,
@@ -59,6 +60,9 @@ const PACKAGE_HOSTS: &[&str] = &[
     "files.pythonhosted.org",
 ];
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+const STREAM_CHANNEL_CAPACITY: usize = 1;
+const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+const EVENT_STREAM_CONTENT_TYPE: &str = "text/event-stream";
 const REDIRECT_STATUSES: &[u16] = &[301, 302, 303, 307, 308];
 const INVALID_EVENT_HOST: &str = "<invalid>";
 const MAX_DNS_LABEL_BYTES: usize = 63;
@@ -187,13 +191,18 @@ pub struct EgressRequest {
 
 pub struct EgressResponse {
     pub status: u16,
-    pub body: Vec<u8>,
+    pub body: EgressBody,
 }
 
 pub struct HttpResponse {
     pub status: u16,
     pub location: Option<String>,
-    pub body: Vec<u8>,
+    pub body: EgressBody,
+}
+
+pub enum EgressBody {
+    Complete(Vec<u8>),
+    Streaming(mpsc::Receiver<Result<Option<Vec<u8>>>>),
 }
 
 pub type HttpFuture<'a> = Pin<Box<dyn Future<Output = Result<HttpResponse>> + Send + 'a>>;
@@ -223,7 +232,7 @@ impl HttpTransport for PinnedHttpsTransport {
                 .https_only(true)
                 .no_proxy()
                 .redirect(Policy::none())
-                .timeout(REQUEST_TIMEOUT)
+                .connect_timeout(REQUEST_TIMEOUT)
                 .resolve(destination.tls_host(), destination.address())
                 .build()
                 .map_err(|_| refused())?;
@@ -257,27 +266,84 @@ impl HttpTransport for PinnedHttpsTransport {
                 let value = HeaderValue::try_from(value.as_str()).map_err(|_| refused())?;
                 builder = builder.header(name, value);
             }
-            let mut response = builder.send().await.map_err(|_| refused())?;
-            let status = response.status().as_u16();
-            let location = response
-                .headers()
-                .get(LOCATION)
-                .map(|value| value.to_str().map(str::to_owned).map_err(|_| refused()))
-                .transpose()?;
-            if REDIRECT_STATUSES.contains(&status) && location.is_some() {
-                return Ok(HttpResponse { status, location, body: Vec::new() });
-            }
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(|_| refused())? {
-                let length = bytes.len().checked_add(chunk.len()).ok_or_else(refused)?;
-                if length > MAX_RESPONSE_BYTES {
-                    return Err(refused());
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            Ok(HttpResponse { status, location, body: bytes })
+            let response = tokio::time::timeout(REQUEST_TIMEOUT, builder.send())
+                .await
+                .map_err(|_| refused())?
+                .map_err(|_| refused())?;
+            receive_upstream_response(response).await
         })
     }
+}
+
+pub async fn receive_upstream_response(mut response: reqwest::Response) -> Result<HttpResponse> {
+    let status = response.status().as_u16();
+    let location = response
+        .headers()
+        .get(LOCATION)
+        .map(|value| value.to_str().map(str::to_owned).map_err(|_| refused()))
+        .transpose()?;
+    if REDIRECT_STATUSES.contains(&status) && location.is_some() {
+        return Ok(HttpResponse { status, location, body: EgressBody::Complete(Vec::new()) });
+    }
+    let streaming = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .map(|value| {
+            value
+                .to_str()
+                .map(|text| {
+                    text.split(';').next().is_some_and(|kind| {
+                        kind.trim().eq_ignore_ascii_case(EVENT_STREAM_CONTENT_TYPE)
+                    })
+                })
+                .map_err(|_| refused())
+        })
+        .transpose()?
+        == Some(true);
+    if streaming {
+        let (sender, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+        tokio::spawn(async move {
+            let mut total = 0_usize;
+            loop {
+                let chunk = tokio::time::timeout(REQUEST_TIMEOUT, response.chunk()).await;
+                let chunk = match chunk {
+                    Ok(Ok(Some(chunk))) => chunk,
+                    Ok(Ok(None)) => break,
+                    Ok(Err(_)) | Err(_) => {
+                        let _ = sender.send(Err(refused())).await;
+                        return;
+                    }
+                };
+                total = match total.checked_add(chunk.len()) {
+                    Some(length) if length <= MAX_RESPONSE_BYTES => length,
+                    _ => {
+                        let _ = sender.send(Err(refused())).await;
+                        return;
+                    }
+                };
+                for part in chunk.chunks(STREAM_CHUNK_BYTES) {
+                    if sender.send(Ok(Some(part.to_vec()))).await.is_err() {
+                        return;
+                    }
+                }
+            }
+            let _ = sender.send(Ok(None)).await;
+        });
+        return Ok(HttpResponse { status, location, body: EgressBody::Streaming(receiver) });
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = tokio::time::timeout(REQUEST_TIMEOUT, response.chunk())
+        .await
+        .map_err(|_| refused())?
+        .map_err(|_| refused())?
+    {
+        let length = bytes.len().checked_add(chunk.len()).ok_or_else(refused)?;
+        if length > MAX_RESPONSE_BYTES {
+            return Err(refused());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(HttpResponse { status, location, body: EgressBody::Complete(bytes) })
 }
 
 pub struct EgressExchange {

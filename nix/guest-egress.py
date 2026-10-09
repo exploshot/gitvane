@@ -30,10 +30,22 @@ CONTROL_CHANNEL = 4
 PROTOCOL_VERSION = 1
 STATUS_BYTES = 2
 LENGTH_BYTES = 4
+BITS_PER_BYTE = 8
 MAX_BODY = 512 * 1024
 MAX_RESPONSE_BODY = 64 * 1024 * 1024
 CLIENT_TIMEOUT_SECONDS = 2
 HOST_TIMEOUT_SECONDS = 185
+HTTP_BAD_REQUEST = 400
+HTTP_REQUEST_TOO_LARGE = 413
+HTTP_SERVICE_UNAVAILABLE = 503
+STREAM_LENGTH = (1 << (LENGTH_BYTES * BITS_PER_BYTE)) - 1
+STREAM_DATA = 1
+STREAM_END = 0
+STREAM_FAILED = 2
+HTTP_PROTOCOL = "HTTP/1.1"
+HTTP_CHUNKED = "chunked"
+HTTP_CHUNK_END = b"0\r\n\r\n"
+HTTP_CRLF = b"\r\n"
 
 
 def exact(stream, length, deadline=None):
@@ -90,8 +102,10 @@ def serve_client(client, host, identity, capability, sequence):
     frame += struct.pack(">Q", sequence) + encoded
     write_message(host, frame)
     remaining = None
+    streaming = False
+    streamed = 0
     last_sequence = 0
-    while remaining is None or remaining > 0:
+    while remaining is None or streaming or remaining > 0:
         reply = read_message(host)
         if len(reply) < HEADER_BYTES:
             raise ValueError("invalid egress response")
@@ -106,9 +120,29 @@ def serve_client(client, host, identity, capability, sequence):
             if len(chunk) < STATUS_BYTES + LENGTH_BYTES:
                 raise ValueError("invalid egress response")
             remaining = struct.unpack(">I", chunk[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
-            if remaining > MAX_RESPONSE_BODY:
+            streaming = remaining == STREAM_LENGTH
+            if not streaming and remaining > MAX_RESPONSE_BODY:
                 raise ValueError("egress response too large")
             content = chunk[STATUS_BYTES + LENGTH_BYTES:]
+            if streaming and content:
+                raise ValueError("invalid egress stream header")
+        elif streaming:
+            if chunk == bytes((STREAM_END,)) or chunk == bytes((STREAM_FAILED,)):
+                try:
+                    write_message(client, chunk)
+                except OSError:
+                    pass
+                return sequence
+            if len(chunk) < 2 or chunk[0] != STREAM_DATA:
+                raise ValueError("invalid egress stream chunk")
+            streamed += len(chunk) - 1
+            if streamed > MAX_RESPONSE_BODY:
+                raise ValueError("egress response too large")
+            try:
+                write_message(client, chunk)
+            except OSError:
+                pass
+            continue
         else:
             content = chunk
         if len(content) > remaining:
@@ -122,6 +156,8 @@ def serve_client(client, host, identity, capability, sequence):
 
 
 class ModelHttpHandler(BaseHTTPRequestHandler):
+    protocol_version = HTTP_PROTOCOL
+
     def do_GET(self):
         self.handle_model("GET")
 
@@ -136,29 +172,29 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             if self.response_started:
                 self.close_connection = True
             else:
-                self.send_error(503)
+                self.send_error(HTTP_SERVICE_UNAVAILABLE)
 
     def forward(self, method):
         target = urlsplit(self.path)
         parts = target.path.split("/", 3)
         if len(parts) != 4 or parts[0] or parts[1] not in MODEL_ORIGINS \
                 or ACCOUNT_PATTERN.fullmatch(parts[2]) is None or not parts[3]:
-            self.send_error(400)
+            self.send_error(HTTP_BAD_REQUEST)
             return
         if parts[1] == "chatgpt" and not parts[3].startswith("backend-api/codex/"):
-            self.send_error(400)
+            self.send_error(HTTP_BAD_REQUEST)
             return
         length = self.headers.get("content-length")
         if method == "POST" and (length is None or not length.isascii() or not length.isdecimal()):
-            self.send_error(400)
+            self.send_error(HTTP_BAD_REQUEST)
             return
         size = int(length) if length is not None else 0
         if size > MAX_BODY or self.headers.get("transfer-encoding") is not None:
-            self.send_error(413)
+            self.send_error(HTTP_REQUEST_TOO_LARGE)
             return
         body = self.rfile.read(size)
         if len(body) != size:
-            self.send_error(400)
+            self.send_error(HTTP_BAD_REQUEST)
             return
         headers = [(name.lower(), value) for name, value in self.headers.items()
                    if name.lower() in FORWARDED_HEADERS]
@@ -173,7 +209,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             "headers": headers,
         }, separators=(",", ":")).encode()
         if len(payload) > MAX_PAYLOAD:
-            self.send_error(413)
+            self.send_error(HTTP_REQUEST_TOO_LARGE)
             return
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
             channel.settimeout(HOST_TIMEOUT_SECONDS)
@@ -185,15 +221,39 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             status = struct.unpack(">H", reply[:STATUS_BYTES])[0]
             remaining = struct.unpack(">I", reply[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
             content = reply[STATUS_BYTES + LENGTH_BYTES:]
-            if remaining > MAX_RESPONSE_BODY or len(content) > remaining:
+            streaming = remaining == STREAM_LENGTH
+            if (not streaming and (remaining > MAX_RESPONSE_BODY or len(content) > remaining)) \
+                    or (streaming and content):
                 raise ValueError("invalid egress response length")
             self.send_response(status)
-            self.send_header("Content-Length", str(remaining))
-            self.send_header("Content-Type", "text/event-stream" if is_stream_request(body)
-                             else "application/json")
+            if streaming:
+                self.send_header("Transfer-Encoding", HTTP_CHUNKED)
+            else:
+                self.send_header("Content-Length", str(remaining))
+            content_type = "text/event-stream" if streaming or is_stream_request(body) \
+                else "application/json"
+            self.send_header("Content-Type", content_type)
             self.send_header("Connection", "close")
             self.end_headers()
             self.response_started = True
+            if streaming:
+                streamed = 0
+                while True:
+                    chunk = read_message(channel)
+                    if chunk == bytes((STREAM_END,)):
+                        self.wfile.write(HTTP_CHUNK_END)
+                        self.wfile.flush()
+                        return
+                    if chunk == bytes((STREAM_FAILED,)):
+                        raise ValueError("egress stream failed")
+                    if len(chunk) < 2 or chunk[0] != STREAM_DATA:
+                        raise ValueError("invalid egress stream chunk")
+                    streamed += len(chunk) - 1
+                    if streamed > MAX_RESPONSE_BODY:
+                        raise ValueError("egress response too large")
+                    size = f"{len(chunk) - 1:X}".encode()
+                    self.wfile.write(size + HTTP_CRLF + chunk[1:] + HTTP_CRLF)
+                    self.wfile.flush()
             self.wfile.write(content)
             remaining -= len(content)
             while remaining > 0:
@@ -266,11 +326,26 @@ def request():
             return 1
         status = struct.unpack(">H", reply[:STATUS_BYTES])[0]
         remaining = struct.unpack(">I", reply[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
-        if remaining > MAX_RESPONSE_BODY:
+        streaming = remaining == STREAM_LENGTH
+        if not streaming and remaining > MAX_RESPONSE_BODY:
             return 1
         content = reply[STATUS_BYTES + LENGTH_BYTES:]
-        if len(content) > remaining:
+        if (streaming and content) or (not streaming and len(content) > remaining):
             return 1
+        if streaming:
+            streamed = 0
+            while True:
+                chunk = read_message(channel)
+                if chunk == bytes((STREAM_END,)):
+                    return 0 if 200 <= status < 300 else 1
+                if chunk == bytes((STREAM_FAILED,)):
+                    return 1
+                if len(chunk) < 2 or chunk[0] != STREAM_DATA:
+                    return 1
+                streamed += len(chunk) - 1
+                if streamed > MAX_RESPONSE_BODY:
+                    return 1
+                sys.stdout.buffer.write(chunk[1:])
         sys.stdout.buffer.write(content)
         remaining -= len(content)
         while remaining > 0:

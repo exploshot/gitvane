@@ -57,6 +57,24 @@ fn preview_export_creates_only_a_new_checked_in_path() {
 }
 
 #[test]
+fn preview_export_rejects_an_existing_yml_configuration() {
+    let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
+    let configuration_directory = directory.path().join(".gitvane");
+    std::fs::create_dir(&configuration_directory).expect("configuration directory");
+    let existing = configuration_directory.join("preview.yml");
+    std::fs::write(&existing, "existing\n").expect("existing configuration");
+    let result = export_preview_configuration_file(
+        directory.path().to_str().expect("path"),
+        &export_proposal("."),
+        "replacement\n",
+    )
+    .expect("export result");
+    assert_eq!(result, PreviewExportOutcome::Rejected(PreviewRejection::ExportExists));
+    assert_eq!(std::fs::read_to_string(existing).expect("existing content"), "existing\n");
+    assert!(!configuration_directory.join("preview.yaml").exists());
+}
+
+#[test]
 fn preview_export_rejects_a_symlinked_configuration_directory() {
     let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
     let outside = tempfile::tempdir().expect("outside");

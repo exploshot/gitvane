@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::Write;
 use std::os::fd::{AsFd, OwnedFd};
 
-use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat, mkdirat, open, openat, unlinkat};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat, mkdirat, open, openat, statat, unlinkat};
 use rustix::io::Errno;
 use shared_errors::{Error, Result};
 use shared_types::preview::{
@@ -14,6 +14,7 @@ use crate::repository::open_repository;
 
 const CONFIG_DIRECTORY: &str = ".gitvane";
 const CONFIG_FILE: &str = "preview.yaml";
+const ALTERNATE_CONFIG_FILE: &str = "preview.yml";
 const EXPORT_ERROR: &str = "preview configuration export is unavailable";
 const PATH_ARGUMENT_SUFFIXES: &[&str] =
     &[".py", ".sh", ".js", ".mjs", ".cjs", ".ts", ".json", ".toml", ".yaml", ".yml"];
@@ -155,6 +156,11 @@ pub fn export_preview_configuration_file(
         }
         Err(_) => return Ok(PreviewExportOutcome::Unavailable(PreviewUnavailable::Workspace)),
     };
+    match statat(&directory, ALTERNATE_CONFIG_FILE, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(_) => return Ok(PreviewExportOutcome::Rejected(PreviewRejection::ExportExists)),
+        Err(Errno::NOENT) => {}
+        Err(_) => return Ok(PreviewExportOutcome::Unavailable(PreviewUnavailable::Workspace)),
+    }
     let output = match openat(
         &directory,
         CONFIG_FILE,

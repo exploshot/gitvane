@@ -37,6 +37,7 @@ const ROOT_HELP: &str = "Directory containing the immutable preview revision";
 const PATH_HELP: &str = "Changed file relative to the preview revision";
 const READY_TEXT: &str = "preview source manifest ready";
 const UNAVAILABLE_TEXT: &str = "preview source manifest unavailable";
+const ABSENT_TEXT: &str = "absent\n";
 const CONFIG_SHOW: &str = "preview.config.show";
 const CONFIG_PROPOSE: &str = "preview.config.propose";
 const CONFIG_AUTHORIZE: &str = "preview.config.authorize";
@@ -383,6 +384,12 @@ pub async fn run_foreground_start(
         };
         let current = match outcome {
             PreviewSessionOutcome::Session(current) => current,
+            PreviewSessionOutcome::Absent => {
+                let output = session_output(START, PreviewSessionOutcome::Absent, false)?;
+                let code = output.exit_code();
+                emit(output)?;
+                return Ok(code);
+            }
             PreviewSessionOutcome::Unavailable(reason) => {
                 let output =
                     unavailable(START, &PreviewSessionOutcome::Unavailable(reason), reason)?;
@@ -742,6 +749,10 @@ fn session_output(
         PreviewSessionOutcome::Unavailable(reason) => {
             unavailable(command, &PreviewSessionOutcome::Unavailable(reason), reason)
         }
+        PreviewSessionOutcome::Absent => {
+            Ok(Output::new(command, &PreviewSessionOutcome::Absent, ABSENT_TEXT.to_owned())?
+                .with_exit_class(ErrorClass::Unavailable))
+        }
     }
 }
 
@@ -1003,6 +1014,9 @@ async fn run_session_command(
                 }
             }
             PreviewSessionOutcome::Session(_) => unavailable_for(name, PreviewUnavailable::Guest),
+            PreviewSessionOutcome::Absent => {
+                session_output(name, PreviewSessionOutcome::Absent, false)
+            }
             PreviewSessionOutcome::Unavailable(reason) => unavailable_for(name, reason),
         }
     } else {
@@ -1339,6 +1353,15 @@ pub async fn run_foreground_compare_with_capacity(
                         live.service.stop_by_session_id(session_id)
                     })?;
                     let output = unavailable_for(COMPARE, reason)?;
+                    let code = output.exit_code();
+                    emit(output)?;
+                    return Ok(code);
+                }
+                PreviewSessionOutcome::Absent => {
+                    stop_owned_comparison_sessions(&live.sessions, |session_id| {
+                        live.service.stop_by_session_id(session_id)
+                    })?;
+                    let output = unavailable_for(COMPARE, PreviewUnavailable::Session)?;
                     let code = output.exit_code();
                     emit(output)?;
                     return Ok(code);

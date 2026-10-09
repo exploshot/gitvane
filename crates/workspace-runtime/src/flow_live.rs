@@ -491,7 +491,14 @@ impl LiveFlowRunner {
                 .await;
             let reviewed = match reviewed {
                 Ok(reviewed) => Ok(reviewed),
-                Err(error) if error == cancelled() => return Err(error),
+                Err(error)
+                    if matches!(
+                        &error,
+                        Error::Flow { reason: FlowRejection::ExecutionChanged }
+                    ) =>
+                {
+                    return Err(error);
+                }
                 Err(error) => Err(error),
             };
             match self

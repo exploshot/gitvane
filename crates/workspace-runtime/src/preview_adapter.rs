@@ -9,7 +9,7 @@ use shared_types::preview::{
     MAX_PREVIEW_ID_BYTES, PREVIEW_ADAPTER_HOST_CAPABILITIES, PREVIEW_ADAPTER_PROTOCOL_VERSION,
     PreviewAdapterBuildMode, PreviewAdapterCapability, PreviewAdapterEnvelope,
     PreviewAdapterMessage, PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewRenderedInstance,
-    PreviewRouteCandidate, PreviewSourceLocation,
+    PreviewRouteCandidate, PreviewSourceLocation, validate_preview_path,
 };
 
 const INVALID_ADAPTER_MESSAGE: &str = "invalid preview adapter message";

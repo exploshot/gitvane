@@ -1648,6 +1648,7 @@ impl PreviewService {
                                     PreviewPhase::Running | PreviewPhase::Stopping
                                 ) || cleanup_pending(&current))
                         }
+                        Ok(PreviewSessionOutcome::Absent) => false,
                         Ok(PreviewSessionOutcome::Unavailable(_)) | Err(_) => monitor
                             .live
                             .lock()

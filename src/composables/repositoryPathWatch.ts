@@ -164,6 +164,7 @@ async function start(entry: Entry): Promise<void> {
     entry.subscription = value.subscription
     entry.sequence = WATCH_SEQUENCE_START
     entry.retryDelay = REPOSITORY_REFRESH.watchRetryInitialMs
+    if (entry.retryingUnavailable) emit(entry, { kind: 'listening' })
     entry.retryingUnavailable = false
   } catch {
     if (entry.active) {

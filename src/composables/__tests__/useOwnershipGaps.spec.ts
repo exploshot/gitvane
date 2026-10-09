@@ -225,6 +225,31 @@ describe('linked review repository ownership without a repository tab', () => {
     expect(wrapper.text()).toContain('src/updated.ts')
   })
 
+  it('stops recovery polling after a local tab watcher reconnects', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = useRepositoryStore()
+    store.registerTab('local-recovery')
+    store.$patch({ repoPath: REPO, loadState: 'ready' })
+    const { wrapper } = render()
+    await flushPromises()
+    send('repository-invalidated', {
+      subscription: 1, repoPath: REPO, generation: 0, sequence: 1, error: null, unavailableReason: 'missing',
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    expect(mocks.watch).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    const readsAfterRecovery = vi.mocked(getOwnershipGaps).mock.calls.length
+    expect(readsAfterRecovery).toBeGreaterThan(1)
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(readsAfterRecovery)
+  })
+
   it('shares the path watcher and releases it after the last consumer leaves', async () => {
     const first = render()
     const second = render()
@@ -435,12 +460,18 @@ describe('linked review repository ownership without a repository tab', () => {
     expect(mocks.listen).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps recovered remote coverage available while listener retries continue', async () => {
+  it('polls changed remote coverage until its failed listener reconnects', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const store = useRepositoryStore()
     store.registerTab(REMOTE_TAB)
     store.$patch({ repoPath: REMOTE_REPO, loadState: 'ready' })
-    mocks.listen.mockRejectedValue(new Error('listener unavailable'))
+    let listenerReady = false
+    let file = 'src/original.ts'
+    const subscribe = mocks.listen.getMockImplementation()
+    if (subscribe === undefined) throw new Error('listener mock missing')
+    mocks.listen.mockImplementation((name: string, listener: (event: { payload: unknown }) => void) => listenerReady
+      ? subscribe(name, listener) : Promise.reject(new Error('listener unavailable')))
+    vi.mocked(getOwnershipGaps).mockImplementation(async () => available(file))
     const { wrapper } = render(ref<string | null>(REMOTE_REPO))
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('unavailable')
@@ -453,11 +484,23 @@ describe('linked review repository ownership without a repository tab', () => {
     const attemptsAfterRecovery = mocks.listen.mock.calls.length
     expect(attemptsAfterRecovery).toBeGreaterThan(1)
 
+    file = 'src/updated.ts'
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryMaxMs)
     await flushPromises()
     expect(mocks.listen.mock.calls.length).toBeGreaterThan(attemptsAfterRecovery)
     expect(wrapper.attributes('data-state')).toBe('available')
-    expect(wrapper.text()).toContain('src/original.ts')
+    expect(wrapper.text()).toContain('src/updated.ts')
+    expect(wrapper.text()).not.toContain('src/original.ts')
+
+    listenerReady = true
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryMaxMs)
+    await flushPromises()
+    expect(eventListeners.get(REMOTE_EVENT_NAME)?.size).toBe(1)
+    expect(wrapper.attributes('data-state')).toBe('available')
+    const readsAfterListening = vi.mocked(getOwnershipGaps).mock.calls.length
+    expect(readsAfterListening).toBeGreaterThan(1)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(readsAfterListening)
   })
 
   it('keeps readable coverage visible as not live when the watcher budget is exceeded', async () => {

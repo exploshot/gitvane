@@ -79,20 +79,12 @@ fn section_header(line: &str) -> Option<(String, bool)> {
     if name.is_empty() {
         return None;
     }
-    let defaults = rest.split_whitespace().any(gitlab_owner_token);
+    let defaults = rest.split_whitespace().any(owner_token);
     Some((name.to_ascii_lowercase(), defaults))
 }
 
-fn github_owner_token(value: &str) -> bool {
+fn owner_token(value: &str) -> bool {
     value.starts_with('@') || value.contains('@')
-}
-
-fn gitlab_owner_token(value: &str) -> bool {
-    github_owner_token(value)
-        || !value.is_empty()
-            && value.chars().all(|character| {
-                character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
-            })
 }
 
 fn pattern_variants(normalized: &str) -> Result<Vec<Pattern>> {
@@ -181,9 +173,9 @@ impl Codeowners {
             let match_directories = directory || !last.contains('*') && !last.contains('?');
             let explicit_owner = match syntax {
                 CodeownersSyntax::GitHub => {
-                    fields.take_while(|field| !field.starts_with('#')).any(github_owner_token)
+                    fields.take_while(|field| !field.starts_with('#')).any(owner_token)
                 }
-                CodeownersSyntax::GitLab => fields.any(gitlab_owner_token),
+                CodeownersSyntax::GitLab => fields.any(owner_token),
             };
             let covered =
                 !excluded && (explicit_owner || syntax == CodeownersSyntax::GitLab && defaults);

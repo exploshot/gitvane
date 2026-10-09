@@ -299,11 +299,46 @@ fn gitlab_later_ownerless_rule_overrides_earlier_owner() {
 }
 
 #[test]
-fn gitlab_bare_username_is_an_owner_rule() {
-    let rules = Codeowners::parse("/config/ maintainer\n", CodeownersSyntax::GitLab)
-        .expect("GitLab rules parse");
-    assert!(rules.covers("config/settings.yml"));
-    assert!(!rules.covers("src/main.rs"));
+fn gitlab_bare_username_leaves_hotspot_uncovered() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    git2::Repository::init(directory.path()).expect("repository initialized");
+    std::fs::write(
+        directory.path().join("CODEOWNERS"),
+        "/config/ maintainer\n/src/ @user\n/docs/ @group\n/mail/ maintainer@example.com\n",
+    )
+    .expect("CODEOWNERS written");
+    let database = store::open_in_memory().expect("cache opened");
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        Some(ProviderKind::GitLab),
+        FileHotspots::Available {
+            since: SINCE,
+            files: vec![
+                hotspot("config/settings.yml"),
+                hotspot("src/main.rs"),
+                hotspot("docs/readme.md"),
+                hotspot("mail/message.txt"),
+            ],
+        },
+    )
+    .expect("gaps computed");
+    let OwnershipGaps::Available { files, .. } = result else {
+        panic!("gaps unavailable");
+    };
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "config/settings.yml");
+}
+
+#[test]
+fn gitlab_bare_section_default_does_not_cover_hotspot() {
+    let rules = Codeowners::parse(
+        "[Unowned] maintainer\n/config/\n[Owned] @group\n/src/\n",
+        CodeownersSyntax::GitLab,
+    )
+    .expect("GitLab rules parse");
+    assert!(!rules.covers("config/settings.yml"));
+    assert!(rules.covers("src/main.rs"));
 }
 
 #[test]

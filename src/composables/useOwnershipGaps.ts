@@ -17,6 +17,7 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
   const watchRevision = ref(0)
   const pathAvailability = ref<'available' | 'unavailable' | 'sessionUnavailable'>('available')
   const pathFreshness = ref<OwnershipFreshness>({ kind: 'live' })
+  const listenerUnavailable = ref(false)
   let request = 0
 
   function watchedRepository(path: string): RepositoryTabSlice | null {
@@ -35,19 +36,23 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
   }, ([path, hasTab], _previous, onCleanup) => {
     pathAvailability.value = 'available'
     pathFreshness.value = { kind: 'live' }
+    listenerUnavailable.value = false
     if (path === null || path === undefined || (hasTab && !isRemoteRepository(path))) return
     const stop = watchRepositoryPath(path, change => {
       if (change.kind === 'unavailable' || change.kind === 'sessionUnavailable') {
         pathAvailability.value = change.kind
         pathFreshness.value = { kind: 'degraded', reason: 'unavailable' }
+        listenerUnavailable.value = change.kind === 'unavailable'
       } else if (change.kind === 'degraded') {
         pathFreshness.value = change
         watchRevision.value += 1
       } else if (change.kind === 'listening') {
         pathFreshness.value = { kind: 'live' }
+        listenerUnavailable.value = false
       } else {
         pathAvailability.value = 'available'
         pathFreshness.value = { kind: 'live' }
+        listenerUnavailable.value = false
         watchRevision.value += 1
       }
     })
@@ -63,8 +68,9 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
         && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(watched.state.refreshError.code))
     return [path, watched?.state.loadState, watched?.handles.loadGeneration,
       watched?.state.loadChangeToken, watched?.state.refreshRevision,
-      unavailable, watched === null, pathAvailability.value, watchRevision.value] as const
-  }, async ([path, loadState, , , , tabUnavailable, standalone, pathUnavailable], _previous, onCleanup) => {
+      unavailable, watched === null, pathAvailability.value, listenerUnavailable.value,
+      watchRevision.value] as const
+  }, async ([path, loadState, , , , tabUnavailable, standalone, pathUnavailable, listenerFailed], _previous, onCleanup) => {
     const currentRequest = ++request
     let timer: ReturnType<typeof setTimeout> | null = null
     onCleanup(() => {
@@ -88,12 +94,15 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
         }
         result.value = response
         const delay = response.state === 'indexBuilding' || response.state === 'snapshotReplaced'
-          ? REVIEW_HOTSPOT_INDEX_POLL_MS : standalone || recoveringPath ? REPOSITORY_REFRESH.intervalMs : null
+          ? REVIEW_HOTSPOT_INDEX_POLL_MS
+          : standalone || recoveringPath || listenerFailed ? REPOSITORY_REFRESH.intervalMs : null
         if (delay !== null) timer = setTimeout(() => { timer = null; void read() }, delay)
       } catch {
         if (currentRequest === request) {
           result.value = { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
-          if (standalone || recoveringPath) timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
+          if (standalone || recoveringPath || listenerFailed) {
+            timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
+          }
         }
       }
     }

@@ -24,6 +24,21 @@ const DNS_MARKERS: [&str; 4] = ["dns", "name resolution", "failed to lookup", "n
 const TIMEOUT_MARKERS: [&str; 2] = ["timed out", "timeout"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialSource {
+    Stored,
+    Supplied,
+}
+
+impl CredentialSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stored => "stored",
+            Self::Supplied => "supplied",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionFailure {
     Dns,
     Timeout,
@@ -32,6 +47,8 @@ pub enum ConnectionFailure {
     ProxyAuthentication,
     Routing,
     Redirect,
+    Moved,
+    NotFound,
     Authentication,
     Authorization,
     RateLimited,
@@ -42,6 +59,25 @@ pub enum ConnectionFailure {
 }
 
 impl ConnectionFailure {
+    pub fn detail_for(self, source: CredentialSource, resource: Option<&str>) -> String {
+        match (self, resource) {
+            (Self::Authentication, _) => {
+                format!("the {} credential was rejected by the provider", source.label())
+            }
+            (Self::Authorization, _) => {
+                format!("the {} credential lacks the required scope", source.label())
+            }
+            (Self::NotFound, Some(resource)) => {
+                format!("the requested {resource} was not found")
+            }
+            (Self::Moved, Some(resource)) => format!(
+                "the {resource} has moved permanently; the redirect was not followed, \
+                 refresh the repository link"
+            ),
+            (other, _) => other.detail().to_owned(),
+        }
+    }
+
     pub fn detail(self) -> &'static str {
         match self {
             Self::Dns => "the provider host name could not be resolved",
@@ -51,6 +87,8 @@ impl ConnectionFailure {
             Self::ProxyAuthentication => "the configured proxy rejected its authentication",
             Self::Routing => "the provider host could not be reached",
             Self::Redirect => "the provider redirected the request to another location",
+            Self::Moved => "the resource has moved permanently; the redirect was not followed",
+            Self::NotFound => "the requested resource was not found",
             Self::Authentication => "the stored credential was rejected by the provider",
             Self::Authorization => "the stored credential lacks the required scope",
             Self::RateLimited => "the provider rate limit is exhausted",
@@ -187,6 +225,8 @@ pub fn classify_transport(signature: &ErrorSignature) -> ConnectionFailure {
 }
 
 const NOT_MODIFIED: u16 = 304;
+const MOVED_PERMANENTLY: u16 = 301;
+const PERMANENT_REDIRECT: u16 = 308;
 const UNAUTHORIZED: u16 = 401;
 const FORBIDDEN: u16 = 403;
 const NOT_FOUND: u16 = 404;
@@ -219,6 +259,7 @@ pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<Connec
         && read_first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)
             == HeaderReading::Value(EXHAUSTED_BUDGET);
     match code {
+        MOVED_PERMANENTLY | PERMANENT_REDIRECT => Some(ConnectionFailure::Moved),
         _ if status.is_redirection() => Some(ConnectionFailure::Redirect),
         TOO_MANY_REQUESTS => Some(ConnectionFailure::RateLimited),
         FORBIDDEN if exhausted || is_secondary_rate_limit(status, headers) => {
@@ -227,7 +268,8 @@ pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<Connec
         UNAUTHORIZED => Some(ConnectionFailure::Authentication),
         PROXY_AUTHENTICATION => Some(ConnectionFailure::ProxyAuthentication),
         FORBIDDEN => Some(ConnectionFailure::Authorization),
-        NOT_FOUND | CONFLICT | UNPROCESSABLE => Some(ConnectionFailure::Protocol),
+        NOT_FOUND => Some(ConnectionFailure::NotFound),
+        CONFLICT | UNPROCESSABLE => Some(ConnectionFailure::Protocol),
         _ if status.is_server_error() => Some(ConnectionFailure::ServerUnavailable),
         _ => Some(ConnectionFailure::Protocol),
     }

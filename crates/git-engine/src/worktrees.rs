@@ -3277,6 +3277,7 @@ fn unavailable_status() -> shared_types::RepositoryStatus {
         head: None,
         head_sha: None,
         detached: false,
+        merge_state: None,
         entries: Vec::new(),
     }
 }

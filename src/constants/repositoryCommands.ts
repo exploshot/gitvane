@@ -1,3 +1,5 @@
+import { FETCH_SHORTCUT, PULL_SHORTCUT, PUSH_SHORTCUT } from '@/constants/keyboardShortcuts'
+import type { KeyboardShortcut } from '@/constants/keyboardShortcuts'
 import type { PullRefusalReason, PullStatus } from '@/types/generated/bindings'
 import { pluralize } from '@/utils/pluralize'
 
@@ -9,6 +11,12 @@ export const REPOSITORY_COMMAND_GROUPS = [
 ] as const
 export const REPOSITORY_COMMAND_KINDS = REPOSITORY_COMMAND_GROUPS.flatMap(group => group.commands)
 export type RepositoryCommandKind = typeof REPOSITORY_COMMAND_GROUPS[number]['commands'][number]
+
+export const REPOSITORY_COMMAND_SHORTCUTS: readonly { readonly shortcut: KeyboardShortcut, readonly kind: RepositoryCommandKind }[] = [
+  { shortcut: FETCH_SHORTCUT, kind: 'fetch' },
+  { shortcut: PULL_SHORTCUT, kind: 'pull' },
+  { shortcut: PUSH_SHORTCUT, kind: 'push' },
+]
 export const REPOSITORY_COMMAND_PANEL ={ width: 480, viewportMargin: 16, gap: 6, minimumHeight: 180 } as const
 export const REPOSITORY_COMMAND_COPY = {
   commit: 'Commit', branch: 'Branch', fetch: 'Fetch', pull: 'Pull', push: 'Push', close: 'Close',

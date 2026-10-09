@@ -90,6 +90,86 @@ pub struct ProviderAccount {
     pub server_version: Option<String>,
 }
 
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderCapability {
+    RepositoryDiscovery,
+    ChangeRequestList,
+    ChangeRequestSync,
+    ChangeRequestDetail,
+    ChangeRequestDiff,
+    ForkRelationship,
+    DraftChangeRequest,
+    ReviewThreads,
+    ReviewSummaries,
+    ReviewSubmission,
+    InlineComment,
+    Approvals,
+    CheckRuns,
+    CommitStatuses,
+    Pipelines,
+    ServerVersionReport,
+    JobLogs,
+    TeamMembership,
+    NativeStacks,
+}
+
+impl ProviderCapability {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RepositoryDiscovery => "repository discovery",
+            Self::ChangeRequestList => "pull or merge request listing",
+            Self::ChangeRequestSync => "pull or merge request cloud sync page",
+            Self::ChangeRequestDetail => "pull or merge request detail",
+            Self::ChangeRequestDiff => "pull or merge request diff",
+            Self::ForkRelationship => "fork relationship",
+            Self::DraftChangeRequest => "draft pull or merge request",
+            Self::ReviewThreads => "inline review threads",
+            Self::ReviewSummaries => "review summaries",
+            Self::ReviewSubmission => "review submission",
+            Self::InlineComment => "inline comment",
+            Self::Approvals => "approval rules",
+            Self::CheckRuns => "check runs",
+            Self::CommitStatuses => "commit statuses",
+            Self::Pipelines => "pipelines",
+            Self::ServerVersionReport => "server version report",
+            Self::JobLogs => "job logs",
+            Self::TeamMembership => "viewer team membership",
+            // see NGG-377: GitHub native Stacks REST API (public preview).
+            Self::NativeStacks => "native stacked pull request API",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderCompatibilityVerdict {
+    Compatible,
+    BelowMinimum,
+    Unverified,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderCompatibility {
+    pub verdict: ProviderCompatibilityVerdict,
+    pub minimum_version: String,
+    pub server_version: Option<String>,
+    pub unavailable_capabilities: Vec<ProviderCapability>,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderAccountView {
@@ -102,6 +182,9 @@ pub struct ProviderAccountView {
     pub web_origin: String,
     pub server_version: Option<String>,
     pub provider_account_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub compatibility: Option<ProviderCompatibility>,
 }
 
 impl ProviderAccountView {
@@ -126,7 +209,12 @@ impl ProviderAccountView {
             web_origin,
             server_version,
             provider_account_id,
+            compatibility: None,
         }
+    }
+
+    pub fn with_compatibility(self, compatibility: Option<ProviderCompatibility>) -> Self {
+        Self { compatibility, ..self }
     }
 }
 

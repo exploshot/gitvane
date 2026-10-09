@@ -10,9 +10,20 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 327
-BASELINE_COMMAND_COUNT = 316
+COMMAND_COUNT = 330
+BASELINE_COMMAND_COUNT = 319
+PRIOR_COMMAND_COUNT = 315
 NEW_COMMANDS = (
+    "pickCloneDestination",
+    "mapLinkedProviderRepository",
+    "reconcileReviewDraftSubmission",
+    "getRebaseAvailability",
+)
+EXISTING_POOL_HISTORY_COMMANDS = (
+    "getPoolHistoryRetention",
+    "setPoolHistoryRetention",
+)
+IN_FLIGHT_COMMANDS = (
     "savePreviewProposal",
     "authorizePreviewConfiguration",
     "getPreviewConfiguration",
@@ -52,6 +63,7 @@ class IpcBindingsContractTests(unittest.TestCase):
             (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()
         )
         self.assertEqual(contract["commandCount"], BASELINE_COMMAND_COUNT)
+        self.assertEqual(len(contract["commands"]), BASELINE_COMMAND_COUNT)
         self.assertIn("list_provider_issues", contract["commands"])
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"
@@ -72,11 +84,16 @@ class IpcBindingsContractTests(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
-        self.assertEqual(len(NEW_COMMANDS), COMMAND_COUNT - BASELINE_COMMAND_COUNT)
-        for name in NEW_COMMANDS:
+        self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)
+        self.assertEqual(COMMAND_COUNT, BASELINE_COMMAND_COUNT + len(IN_FLIGHT_COMMANDS))
+        for name in NEW_COMMANDS + EXISTING_POOL_HISTORY_COMMANDS:
+            self.assertEqual(names.count(name), 1)
+        for name in IN_FLIGHT_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
-        self.assertEqual([name for name in names if name not in NEW_COMMANDS], expected)
+        self.assertEqual(
+            [name for name in names if name not in IN_FLIGHT_COMMANDS], expected
+        )
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

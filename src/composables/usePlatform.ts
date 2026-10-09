@@ -27,3 +27,8 @@ export function reservesMacOsChromeInset(): boolean {
   if (build !== undefined) return isMacOsToken(build)
   return UNKNOWN_HOST_RESERVES_CHROME_INSET
 }
+
+export function isMacOsPlatform(): boolean {
+  const platform = runtimePlatform() ?? buildPlatform()
+  return platform !== undefined && isMacOsToken(platform)
+}

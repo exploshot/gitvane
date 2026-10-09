@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
+import { DEFAULT_UI_FONT_SIZE_PX, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toasts'
 
@@ -23,6 +23,18 @@ beforeEach(() => {
 })
 
 describe('settings store', () => {
+  it('uses the Rust default when a persisted font size is omitted', async () => {
+    commands.getAppSettings.mockResolvedValueOnce({
+      status: 'ok',
+      data: { ...compactSettings, appearance: { ...compactSettings.appearance, fontSizePx: undefined } },
+    })
+    const settings = useSettingsStore()
+
+    expect(await settings.load()).toBe(true)
+    expect(settings.fontSizePx).toBe(DEFAULT_UI_FONT_SIZE_PX)
+    expect(document.documentElement.style.getPropertyValue('--gc-ui-font-size')).toBe(`${DEFAULT_UI_FONT_SIZE_PX}px`)
+  })
+
   it('loads persisted settings and applies the density to the document', async () => {
     const settings = useSettingsStore()
     expect(await settings.load()).toBe(true)
@@ -59,7 +71,7 @@ describe('settings store', () => {
     expect(document.documentElement.dataset.gcContentWidth).toBe('readable')
     expect(document.documentElement.style.getPropertyValue('--gc-ui-font-size')).toBe('18px')
 
-    commands.getAppSettings.mockResolvedValueOnce({ status: 'ok', data: structuredClone(settings.settings) })
+    commands.getAppSettings.mockResolvedValueOnce({ status: 'ok', data: JSON.parse(JSON.stringify(settings.settings)) })
     const fresh = useSettingsStore(createPinia())
     expect(await fresh.load()).toBe(true)
     expect(fresh.accent).toBe('teal')

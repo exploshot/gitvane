@@ -16,6 +16,7 @@ const FIND_OPERATION: &str = "provider_repository_find";
 const FIND_BY_FULL_PATH_OPERATION: &str = "provider_repository_find_by_full_path";
 const FIND_BY_ACCOUNTS_AND_FULL_PATH_OPERATION: &str =
     "provider_repository_find_by_accounts_and_full_path";
+const RENAME_TARGET_NOT_FOUND: &str = "provider repository to rename is not recorded";
 const KEY_OWNED_ELSEWHERE: &str =
     "provider repository natural key is already recorded against another record";
 const FULL_PATH_OWNED_ELSEWHERE: &str =
@@ -88,6 +89,30 @@ impl ProviderRepositoryRepository {
                 })?;
         }
         Ok(())
+    }
+
+    pub(crate) fn rename(
+        conn: &mut SqliteConnection,
+        provider_account_id: &RecordId,
+        remote_repository_id: &str,
+        full_path: &str,
+    ) -> Result<ProviderRepositoryRecord> {
+        let recorded = Self::find_by_account_and_remote_repository_id(
+            conn,
+            provider_account_id,
+            remote_repository_id,
+        )?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: PROVIDER_REPOSITORY_TABLE,
+            detail: format!("{RENAME_TARGET_NOT_FOUND}: {}", bounded_value(remote_repository_id)),
+        })?;
+        let renamed = ProviderRepositoryRecord {
+            display_name: full_path.to_owned(),
+            full_path: full_path.to_owned(),
+            ..recorded
+        };
+        Self::upsert(conn, &renamed)?;
+        Ok(renamed)
     }
 
     pub(crate) fn list_for_account(

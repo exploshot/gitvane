@@ -256,10 +256,9 @@ pub async fn map_linked_provider_repository(
     full_path: String,
     linked_remote_id: Option<String>,
 ) -> Result<MappedProviderRepository, IpcError> {
-    core::map_linked_provider_repository_cached_impl(
+    core::map_linked_provider_repository_impl(
         &**state,
         &sql,
-        state.linked_repository_cache(),
         core::LinkedRepositoryRequest {
             connection_id,
             provider_account_id,

@@ -152,16 +152,27 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(rows[0]?.text()).toContain('Ship the panel')
   })
 
-  it('renders an error state when provider repository mapping rejects', async () => {
+  it('renders an unavailable state when provider repository mapping rejects', async () => {
     const message = 'Provider repository mapping failed'
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
     bindings.mapLinkedProviderRepository.mockRejectedValue(new Error(message))
 
     const { wrapper } = mountPanel('/repos/group/project')
 
-    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('error'))
-    expect(wrapper.text()).toContain(COPY.errorHeading)
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('unavailable'))
+    expect(wrapper.text()).toContain(COPY.unavailableHeading)
     expect(wrapper.text()).toContain(message)
+  })
+
+  it('renders an unavailable state when a mapped provider repository disappears', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.mapLinkedProviderRepository.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'repository unavailable' } })
+
+    const { wrapper } = mountPanel('/repos/group/project')
+
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('unavailable'))
+    expect(wrapper.text()).toContain(COPY.unavailableHeading)
+    expect(wrapper.text()).toContain('repository unavailable')
   })
 
   it('renders an error state when repository link resolution rejects', async () => {

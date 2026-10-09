@@ -27,6 +27,7 @@ IN_FLIGHT_COMMANDS = ()
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
+MIN_LINK_COMMAND_BODY_TOKENS = 20
 
 
 def contract_module():
@@ -46,6 +47,29 @@ def default_names(count=COMMAND_COUNT):
 
 
 class IpcBindingsContractTests(unittest.TestCase):
+    def test_linked_repository_ipc_routes_to_current_provider_mapping(self):
+        specification = importlib.util.spec_from_file_location(
+            "repin", ROOT / "tools/ci/repin.py"
+        )
+        module = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(module)
+        source = (ROOT / "src-tauri/src/provider_commands.rs").read_text()
+        items = module.tokens(source)
+        signature = ["pub", "async", "fn", "map_linked_provider_repository", "("]
+        positions = [
+            index
+            for index in range(len(items) - len(signature) + 1)
+            if items[index : index + len(signature)] == signature
+        ]
+        self.assertEqual(len(positions), 1)
+        opening = items.index("{", positions[0])
+        body, _ = module.balanced(items, opening, "{", "}")
+        self.assertGreater(len(body), MIN_LINK_COMMAND_BODY_TOKENS)
+        calls = [body[index : index + 5] for index in range(len(body) - 4)]
+        self.assertIn(
+            ["core", ":", ":", "map_linked_provider_repository_impl", "("], calls
+        )
+
     def test_recorded_commands_match_registered_signature_fixture(self):
         contract = json.loads(
             (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()

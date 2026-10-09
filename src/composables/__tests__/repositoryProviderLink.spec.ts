@@ -17,6 +17,7 @@ const bindings = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands: bindings }))
 
 const REPO_PATH = '/home/dev/next-git-gui'
+const OTHER_REPO_PATH = '/other'
 const linked: LinkedProviderRepository = { providerAccountId: 'provider_account:1', host: 'github.com', fullPath: 'exploshot/next-git-gui' }
 const account: ProviderAccountView = {
   connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: 'account-1',
@@ -59,15 +60,61 @@ describe('useRepositoryProviderAccount', () => {
     expect(failure.value).toBeNull()
   })
 
-  it('reuses loaded accounts when resolving another checkout', async () => {
+  it('refreshes accounts when switching checkouts and drops an externally disconnected account', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
     const first = setup()
     await flushPromises()
-    const second = setup('/other')
+    bindings.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [] }))
+    const second = setup(OTHER_REPO_PATH)
+    await flushPromises()
+    expect(first.accountId.value).toBe(linked.providerAccountId)
+    expect(second.accountId.value).toBeNull()
+    expect(second.failure.value).toBeNull()
+    expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(2)
+  })
+
+  it('reuses a successful account load within the same checkout', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    const first = setup()
+    await flushPromises()
+    const second = setup(REPO_PATH)
     await flushPromises()
     expect(first.accountId.value).toBe(linked.providerAccountId)
     expect(second.accountId.value).toBe(linked.providerAccountId)
     expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshes accounts after visiting a checkout without a provider link', async () => {
+    bindings.resolveRepositoryProviderLink
+      .mockResolvedValueOnce(ok(outcome({ kind: 'resolved', repository: linked })))
+      .mockResolvedValueOnce(ok(outcome({ kind: 'noRemote' })))
+      .mockResolvedValueOnce(ok(outcome({ kind: 'resolved', repository: linked })))
+    const { repoPath, accountId } = setup()
+    await flushPromises()
+    expect(accountId.value).toBe(linked.providerAccountId)
+
+    repoPath.value = OTHER_REPO_PATH
+    await flushPromises()
+    bindings.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [] }))
+    repoPath.value = REPO_PATH
+    await flushPromises()
+
+    expect(accountId.value).toBeNull()
+    expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports a restore failure after switching checkouts instead of using stale accounts', async () => {
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    const first = setup()
+    await flushPromises()
+    bindings.listProviderAccounts.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'credential unavailable' } })
+    const second = setup(OTHER_REPO_PATH)
+    await flushPromises()
+
+    expect(first.accountId.value).toBe(linked.providerAccountId)
+    expect(second.accountId.value).toBeNull()
+    expect(second.failure.value).toBe('credential unavailable')
+    expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(2)
   })
 
   it('leaves the account empty when the linked account is not connected', async () => {
@@ -104,7 +151,7 @@ describe('useRepositoryProviderAccount', () => {
     expect(accountId.value).toBeNull()
     expect(failure.value).toBe('link lookup failed')
     bindings.resolveRepositoryProviderLink.mockRejectedValue(new Error('ipc closed'))
-    const rejected = setup('/other')
+    const rejected = setup(OTHER_REPO_PATH)
     await flushPromises()
     expect(rejected.failure.value).not.toBeNull()
     expect(rejected.failure.value).not.toBe(SAVED_PR_VIEW_COPY.noAccount)
@@ -116,7 +163,7 @@ describe('useRepositoryProviderAccount', () => {
       .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
       .mockResolvedValueOnce(ok(outcome({ kind: 'noRemote' })))
     const { repoPath, accountId } = setup()
-    repoPath.value = '/other'
+    repoPath.value = OTHER_REPO_PATH
     await flushPromises()
     resolveFirst(ok(outcome({ kind: 'resolved', repository: linked })))
     await flushPromises()

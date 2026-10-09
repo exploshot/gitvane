@@ -26,6 +26,7 @@ export const REPOSITORY_PULL_REQUESTS_PANEL_COPY = {
   ambiguousHeading: 'Multiple provider repositories match this checkout',
   ambiguousRepositoriesDetail: 'Candidate repositories: ',
   ambiguousListSeparator: ', ',
+  unavailableHeading: 'Provider repository unavailable',
   errorHeading: 'Pull requests could not be loaded',
   staleRemoteUrl: (remote: string, current: string) =>
     `This repository moved on the provider from ${remote} to ${current}. Pull requests still load; update the git remote of this checkout to the new URL.`,

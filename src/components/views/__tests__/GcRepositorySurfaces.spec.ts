@@ -7,6 +7,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcRebasePreview from '@/components/molecules/GcRebasePreview.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
+import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
@@ -47,6 +48,20 @@ function mountView() {
 }
 
 describe('repository tools', () => {
+  it('opens Insights as a repository tab and reveals a selected commit in History', async () => {
+    const { wrapper, repository, shell } = mountView()
+    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
+    shell.navigate({ view: 'repository', surface: 'insights' })
+    await flushPromises()
+    const insights = wrapper.getComponent(GcRepositoryInsights)
+    expect(insights.isVisible()).toBe(true)
+    const sha = 'a'.repeat(40)
+    insights.vm.$emit('openCommit', sha)
+    await flushPromises()
+    expect(shell.repositorySurface).toBe('graph')
+    expect(repository.selectedSha).toBe(sha)
+  })
+
   it('reaches interactive rebase and renders the delivered organism', async () => {
     const { wrapper, repository, shell } = mountView()
     repository.$patch({ repoPath: '/repo', loadState: 'ready' })

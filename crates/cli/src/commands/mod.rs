@@ -14,6 +14,7 @@ pub mod feedback;
 pub mod git;
 pub mod graph;
 pub mod history;
+pub mod insights;
 pub mod integrate;
 pub mod issue;
 pub mod job;
@@ -124,6 +125,7 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
+const INSIGHTS_ABOUT: &str = "Inspect repository activity";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
@@ -136,6 +138,11 @@ pub enum Command {
     Dependency {
         #[command(subcommand)]
         command: dependency::DependencyCommand,
+    },
+    #[command(about = INSIGHTS_ABOUT)]
+    Insights {
+        #[command(subcommand)]
+        command: insights::InsightsCommand,
     },
     #[command(about = AGENT_ABOUT)]
     Agent {
@@ -630,6 +637,7 @@ async fn dispatch(
             graph::run(target, limit, cursor, solo_ref, hidden_ref, pinned).await
         }
         Command::History { command } => history::run(command, target).await,
+        Command::Insights { command } => insights::run(command, target).await,
         Command::Diff { staged, commit, range, hunks: true, paths, literal_first_path, .. } => {
             diff::hunks(target, staged, commit, range, paths, literal_first_path).await
         }

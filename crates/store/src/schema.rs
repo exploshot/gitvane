@@ -205,6 +205,13 @@ pub const COMMIT_INDEX_PIN_LAYOUT: TableDefinition<(&[u8], &[u8]), &[u8]> =
 pub const COMMIT_INDEX_PIN_COVERAGE: TableDefinition<(&[u8], &[u8]), u64> =
     TableDefinition::new("commit_index_pin_coverage_v1");
 
+pub const REPOSITORY_ACTIVITY_META: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("repository_activity_meta_v1");
+pub const REPOSITORY_ACTIVITY_DAYS: TableDefinition<(&[u8], u64), &[u8]> =
+    TableDefinition::new("repository_activity_days_v1");
+pub const REPOSITORY_ACTIVITY_COMMITS: TableDefinition<(&[u8], &[u8]), &[u8]> =
+    TableDefinition::new("repository_activity_commits_v1");
+
 pub const TRACKER_CONNECTIONS_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("tracker_connections_v1");
 pub const TRACKER_BINDINGS_TABLE: TableDefinition<&str, &[u8]> =

@@ -29,6 +29,27 @@ const INDEX_FAILURE: &str = "index progress callback failed";
 const MERGE_GRAPH_COMMIT_COUNT: usize = 5;
 const SOLO_GRAPH_COMMIT_COUNT: usize = 3;
 
+#[test]
+fn insights_activity_json_matches_the_indexed_repository_projection() {
+    let fixture = common::repository();
+    let parsed =
+        Cli::try_parse_from(["gv", "insights", "activity", "--group-by", "month", "--json"])
+            .expect("insights command");
+    assert!(matches!(parsed.command, Command::Insights { .. }));
+    assert!(parsed.global.json);
+    let (exit, reply) = json_in(&fixture.path, ["insights", "activity", "--group-by", "month"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["command"], "insights.activity");
+    let result = &reply["result"];
+    assert_eq!(result["state"], "available");
+    let calendar = result["calendar"].as_array().expect("calendar");
+    assert!(calendar.len() >= 1);
+    assert_eq!(result["punchCard"].as_array().expect("punch card").len(), 7 * 24);
+    assert!(result["volume"].as_array().expect("volume").len() >= 1);
+    assert!(result["largest"].as_array().expect("largest").len() >= 1);
+    assert!(!result.to_string().contains("author"));
+}
+
 fn merge_graph_repository() -> (common::Fixture, git2::Oid, git2::Oid, git2::Oid) {
     let fixture = common::repository();
     let root = fixture.repo.find_commit(fixture.head).unwrap();

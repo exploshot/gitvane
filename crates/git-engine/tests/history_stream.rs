@@ -27,6 +27,86 @@ fn fixture() -> (tempfile::TempDir, Repository, Oid) {
 }
 
 #[test]
+fn commit_churn_uses_first_parent_diff_and_root_empty_tree() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let signature = Signature::new("Author", "author@example.test", &Time::new(100, 0)).unwrap();
+    let first_blob = repo.blob(b"one\n").unwrap();
+    let mut builder = repo.treebuilder(None).unwrap();
+    builder.insert("file.txt", first_blob, 0o100644).unwrap();
+    let first_tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let first =
+        repo.commit(Some("HEAD"), &signature, &signature, "first", &first_tree, &[]).unwrap();
+    let first_commit = repo.find_commit(first).unwrap();
+    let second_blob = repo.blob(b"two\n").unwrap();
+    let mut builder = repo.treebuilder(Some(&first_tree)).unwrap();
+    builder.insert("file.txt", second_blob, 0o100644).unwrap();
+    let second_tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let second = repo
+        .commit(Some("HEAD"), &signature, &signature, "second", &second_tree, &[&first_commit])
+        .unwrap();
+    let side_blob = repo.blob(b"side\n").unwrap();
+    let mut builder = repo.treebuilder(Some(&first_tree)).unwrap();
+    builder.insert("file.txt", side_blob, 0o100644).unwrap();
+    let side_tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let side = repo
+        .commit(
+            Some("refs/heads/side"),
+            &signature,
+            &signature,
+            "side",
+            &side_tree,
+            &[&first_commit],
+        )
+        .unwrap();
+    let second_commit = repo.find_commit(second).unwrap();
+    let side_commit = repo.find_commit(side).unwrap();
+    let merge = repo
+        .commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "merge",
+            &second_tree,
+            &[&second_commit, &side_commit],
+        )
+        .unwrap();
+    let snapshot =
+        capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || Ok(()))
+            .unwrap();
+    let mut nodes = Vec::new();
+    let count = stream_commit_history(
+        &snapshot,
+        2,
+        || Ok(()),
+        |_, batch| {
+            nodes.extend_from_slice(batch);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(count, 4);
+    assert_eq!(nodes.len(), 4);
+    let checkpoints = Cell::new(0);
+    let churn = git_engine::commit_churn(&snapshot, &nodes, || {
+        checkpoints.set(checkpoints.get() + 1);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(churn.len(), nodes.len());
+    assert!(checkpoints.get() >= nodes.len());
+    let by_sha = nodes
+        .iter()
+        .zip(churn)
+        .map(|(node, churn)| (node.sha.as_str(), churn))
+        .collect::<HashMap<_, _>>();
+    assert_eq!(by_sha.len(), 4);
+    assert_eq!(by_sha.get(first.to_string().as_str()), Some(&(1, 0)));
+    assert_eq!(by_sha.get(second.to_string().as_str()), Some(&(1, 1)));
+    assert_eq!(by_sha.get(merge.to_string().as_str()), Some(&(0, 0)));
+}
+
+#[test]
 fn merge_chunks_are_contiguous_and_match_existing_global_topological_order() {
     let (directory, _, _) = fixture();
     let snapshot =

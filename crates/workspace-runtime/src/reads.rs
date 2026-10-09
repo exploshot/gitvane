@@ -1,6 +1,7 @@
 use shared_types::StashListing;
 use shared_types::SubtreeListing;
 use shared_types::history_purge::PurgeManifest;
+use shared_types::repository_insights::{ActivityQuery, RepositoryActivity};
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
 use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
 use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
@@ -57,6 +58,10 @@ pub enum ReadOperation {
     CommitPosition {
         snapshot: String,
         sha: String,
+    },
+    RepositoryActivity {
+        snapshot: String,
+        query: ActivityQuery,
     },
     Remotes {},
     ResolveRepositoryProviderLink {},
@@ -205,6 +210,7 @@ pub enum ReadResult {
     CommitIndexProgress(HistoryIndexStatus),
     CommitRange(CommitRange),
     CommitPosition(Option<u64>),
+    RepositoryActivity(RepositoryActivity),
     Remotes(Vec<RemoteEntry>),
     ResolveRepositoryProviderLink(Vec<RemoteEntry>),
     RemoteShow(git_engine::RemoteShowOutcome),
@@ -271,6 +277,7 @@ impl ReadOperation {
             Self::CommitIndexProgress { .. } => "get_commit_index_progress",
             Self::CommitRange { .. } => "get_commit_range",
             Self::CommitPosition { .. } => "get_commit_position",
+            Self::RepositoryActivity { .. } => "get_repository_activity",
             Self::Remotes { .. } => "list_remotes",
             Self::ResolveRepositoryProviderLink { .. } => "resolve_repository_provider_link",
             Self::RemoteShow { .. } => "show_remote",
@@ -326,9 +333,9 @@ impl ReadOperation {
     fn kind(&self) -> GitOperationKind {
         match self {
             Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
-            Self::CommitIndexProgress { .. } | Self::CommitRange { .. } => {
-                GitOperationKind::IndexedRead
-            }
+            Self::CommitIndexProgress { .. }
+            | Self::CommitRange { .. }
+            | Self::RepositoryActivity { .. } => GitOperationKind::IndexedRead,
             Self::Remotes { .. } | Self::ResolveRepositoryProviderLink { .. } => {
                 GitOperationKind::Read
             }
@@ -390,6 +397,7 @@ impl ReadResult {
         into_commit_index_progress => CommitIndexProgress: HistoryIndexStatus,
         into_commit_range => CommitRange: CommitRange,
         into_commit_position => CommitPosition: Option<u64>,
+        into_repository_activity => RepositoryActivity: RepositoryActivity,
         into_list_remotes => Remotes: Vec<RemoteEntry>,
         into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
@@ -443,6 +451,7 @@ impl ReadResult {
                 | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
                 | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
+                | (Self::RepositoryActivity(_), ReadOperation::RepositoryActivity { .. })
                 | (Self::Remotes(_), ReadOperation::Remotes {})
                 | (
                     Self::ResolveRepositoryProviderLink(_),
@@ -751,6 +760,18 @@ fn dispatch_read(
                 checkpoint,
             )?;
             validated(ReadResult::CommitPosition(position), &request)
+        }
+        ReadOperation::RepositoryActivity { snapshot, query } => {
+            let request = ReadOperation::RepositoryActivity {
+                snapshot: snapshot.clone(),
+                query: query.clone(),
+            };
+            let activity = history_index(services)?.activity(
+                &authority.history_admission()?,
+                &snapshot,
+                &query,
+            )?;
+            validated(ReadResult::RepositoryActivity(activity), &request)
         }
         ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
         ReadOperation::ResolveRepositoryProviderLink {} => {

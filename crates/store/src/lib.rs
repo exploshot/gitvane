@@ -31,6 +31,12 @@ mod provider_refresh_lock;
 mod pull_request_inbox_lock;
 mod recovery;
 mod redb_sqlite_migration;
+mod repository_activity;
+pub use repository_activity::{
+    ActivityCachedDay, append_repository_activity, begin_repository_activity,
+    finish_repository_activity, get_repository_activity_commits, get_repository_activity_days,
+    missing_repository_activity,
+};
 #[cfg(test)]
 #[path = "../tests/unit/redb_sqlite_migration.rs"]
 mod redb_sqlite_migration_tests;

@@ -1,5 +1,6 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use shared_types::repository_insights::RepositoryActivity;
 use shared_types::{
     AnchorResolution, ConsequenceBlocker, DestructiveOperation, ForwardRepositoryLinkResolution,
     HistoryEdit, LinkedProviderRepository, RebaseAvailability,
@@ -13,6 +14,20 @@ use syn::{Attribute, Expr, ItemEnum, Lit, Meta, Token};
 fn round_trip<T: DeserializeOwned + Serialize>(value: Value) {
     let decoded: T = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(serde_json::to_value(decoded).unwrap(), value);
+}
+
+#[test]
+fn repository_activity_available_uses_camel_case_fields_and_repository_scope() {
+    let wire = json!({
+        "state": "available", "snapshot": "snapshot", "indexedCount": 1,
+        "isComplete": true, "calendar": [], "punchCard": [], "volume": [],
+        "largest": [], "matches": null
+    });
+    round_trip::<RepositoryActivity>(wire.clone());
+    let fields = wire.as_object().unwrap();
+    assert!(fields.len() >= 8);
+    assert!(!fields.contains_key("contributors"));
+    assert!(!fields.contains_key("indexed_count"));
 }
 
 #[test]

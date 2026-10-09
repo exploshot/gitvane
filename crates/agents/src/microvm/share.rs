@@ -30,7 +30,6 @@ pub struct ShareChallenge {
     directory: File,
     name: String,
     expected: String,
-    removed: bool,
 }
 
 impl ShareChallenge {
@@ -38,19 +37,10 @@ impl ShareChallenge {
         &self.expected
     }
 
-    pub fn remove(mut self) -> Result<()> {
+    pub fn remove(&mut self) -> Result<()> {
         unlinkat(&self.directory, self.name.as_str(), AtFlags::empty())
             .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
-        self.removed = true;
         Ok(())
-    }
-}
-
-impl Drop for ShareChallenge {
-    fn drop(&mut self) {
-        if !self.removed {
-            let _ = unlinkat(&self.directory, self.name.as_str(), AtFlags::empty());
-        }
     }
 }
 pub const MAX_ANCHORED_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -183,11 +173,16 @@ impl WorktreeShare {
             Mode::from_raw_mode(0o600),
         )
         .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
-        let challenge =
-            ShareChallenge { directory, name, expected: hex_bytes(&contents), removed: false };
+        let mut challenge = ShareChallenge { directory, name, expected: hex_bytes(&contents) };
         let mut file = File::from(file);
-        file.write_all(&contents).map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
-        file.sync_all().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        let written = file
+            .write_all(&contents)
+            .and_then(|()| file.sync_all())
+            .map_err(|_| unsafe_worktree(MicroVmStage::Mount));
+        if let Err(error) = written {
+            challenge.remove()?;
+            return Err(error);
+        }
         Ok(challenge)
     }
 

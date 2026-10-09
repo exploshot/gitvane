@@ -1202,6 +1202,7 @@ struct StartupGuard {
     services: SessionServices,
     runtime: tokio::runtime::Handle,
     share: Option<WorktreeShare>,
+    challenge: Option<super::share::ShareChallenge>,
     scratch: Option<ScratchLayer>,
     backend: Option<Arc<BackendHandle>>,
     profile_cli: Option<String>,
@@ -1223,6 +1224,7 @@ impl StartupGuard {
             services,
             runtime,
             share: Some(share),
+            challenge: None,
             scratch: Some(scratch),
             backend: None,
             profile_cli: None,
@@ -1265,6 +1267,9 @@ impl StartupGuard {
     }
 
     fn finish(mut self) -> Result<(WorktreeShare, ScratchLayer, Arc<BackendHandle>)> {
+        if self.challenge.is_some() {
+            return Err(failed(MicroVmStage::Mount, &self.id));
+        }
         let share = self.share.take().ok_or_else(|| failed(MicroVmStage::Boot, &self.id))?;
         let scratch = self.scratch.take().ok_or_else(|| failed(MicroVmStage::Boot, &self.id))?;
         let backend = self.backend.take().ok_or_else(|| failed(MicroVmStage::Boot, &self.id))?;
@@ -1295,6 +1300,8 @@ impl StartupGuard {
             },
             None => None,
         };
+        let challenge_error =
+            self.challenge.take().and_then(|mut challenge| challenge.remove().err());
         let scratch =
             self.scratch.take().ok_or_else(|| failed(MicroVmStage::Reconcile, &self.id))?;
         let backend = self.backend.take();
@@ -1302,7 +1309,11 @@ impl StartupGuard {
         let records = match self.services.records.unsettled().await {
             Ok(records) => records,
             Err(error) => {
-                stop_unrecorded(&self.id, backend, scratch).await?;
+                let stopped = stop_unrecorded(&self.id, backend, scratch).await;
+                if let Some(cleanup_error) = challenge_error {
+                    return Err(cleanup_error);
+                }
+                stopped?;
                 return Err(error);
             }
         };
@@ -1313,6 +1324,9 @@ impl StartupGuard {
         let settled = match state {
             Some(state) => {
                 let mut residue = Vec::new();
+                if challenge_error.is_some() {
+                    residue.push(residue_step(ResidueKind::Mount, &self.id, "share-challenge"));
+                }
                 let profile_exchange_failed =
                     if let (Some(cli), Some(nonce)) = (&self.profile_cli, self.profile_nonce) {
                         revoke_profile(
@@ -1343,6 +1357,9 @@ impl StartupGuard {
             }
             None => stop_unrecorded(&self.id, backend, scratch).await,
         };
+        if let Some(error) = challenge_error {
+            return Err(error);
+        }
         settled?;
         match pending_error {
             Some(error) => Err(error),
@@ -1361,6 +1378,7 @@ impl Drop for StartupGuard {
             services: self.services.clone(),
             runtime: self.runtime.clone(),
             share: self.share.take(),
+            challenge: self.challenge.take(),
             scratch: self.scratch.take(),
             backend: self.backend.take(),
             profile_cli: self.profile_cli.take(),
@@ -1494,7 +1512,7 @@ impl MicroVmSession {
             return guard.abort(error).await;
         }
         let binding = backend.share_binding();
-        let challenge = if binding == ShareBinding::GuestAttestation {
+        guard.challenge = if binding == ShareBinding::GuestAttestation {
             match guard
                 .share
                 .as_ref()
@@ -1520,16 +1538,18 @@ impl MicroVmSession {
                 spec.description.guest_manifest_sha256(),
             )?;
             if binding == ShareBinding::GuestAttestation {
-                let expected = challenge.as_ref().ok_or_else(|| {
+                let expected = guard.challenge.as_ref().ok_or_else(|| {
                     refused(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch)
                 })?;
                 handshake.verify_mount_root(expected.expected())?;
             }
-            if let Some(challenge) = challenge {
-                challenge.remove()?;
-            }
             Ok(())
         });
+        if let Some(mut challenge) = guard.challenge.take() {
+            if let Err(error) = challenge.remove() {
+                return guard.abort(error).await;
+            }
+        }
         if let Err(error) = handshake {
             return guard.abort(error).await;
         }

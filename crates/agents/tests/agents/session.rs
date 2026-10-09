@@ -1604,6 +1604,9 @@ enum Failure {
     MountSwapped,
     MountMatching,
     MountMissing,
+    MountCleanupRefusal,
+    MountCleanupTimeout,
+    MountCleanupCancellation,
     MalformedGuestTiming,
     HostIoMismatch,
     GuestIoProtocol,
@@ -1679,10 +1682,19 @@ impl SessionBackend for FakeBackend {
                 challenge: String::new(),
             });
             fs::rename(&self.worktree_path, &attached).expect("retain attached share");
+            fs::write(attached.join("attached-marker"), b"attached").expect("attached marker");
             fs::rename(&moved, &self.worktree_path).expect("restore held worktree");
             *self.mounted_path.lock().expect("mounted path") = Some(attached);
         }
-        if self.failure == Some(Failure::MountMatching) {
+        if matches!(
+            self.failure,
+            Some(
+                Failure::MountMatching
+                    | Failure::MountCleanupRefusal
+                    | Failure::MountCleanupTimeout
+                    | Failure::MountCleanupCancellation
+            )
+        ) {
             share.mount_identity()?;
             *self.mounted_root.lock().expect("mounted root") = Some(MountReport {
                 mount_point: SHARE_MOUNT_POINT.to_owned(),
@@ -2170,7 +2182,37 @@ impl GuestTransport for FakeTransport {
                 if let Ok(bytes) = fs::read(path.join(name)) {
                     report.challenge = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
                 }
+                if matches!(
+                    self.failure,
+                    Some(
+                        Failure::MountCleanupRefusal
+                            | Failure::MountCleanupTimeout
+                            | Failure::MountCleanupCancellation
+                    )
+                ) {
+                    let challenge = path.join(format!(
+                        ".gitvane-share-{}",
+                        nonce.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+                    ));
+                    fs::remove_file(&challenge).expect("replace challenge file");
+                    fs::create_dir(&challenge).expect("replace challenge with directory");
+                    self.log.lock().expect("log").push("challenge_replaced");
+                }
             }
+        }
+        if self.failure == Some(Failure::MountCleanupCancellation) {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        if self.failure == Some(Failure::MountCleanupTimeout) {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Handshake,
+                reason: MicroVmRefusal::InvalidGuestProtocol,
+            });
+        }
+        if self.failure == Some(Failure::MountCleanupRefusal)
+            && let Some(report) = mount_root.as_mut()
+        {
+            report.challenge.clear();
         }
         let mut accepted = GuestHandshake {
             version: PROTOCOL_VERSION,
@@ -2870,8 +2912,90 @@ async fn matching_attached_share_is_accepted_and_challenge_removed() {
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
+#[tokio::test]
+async fn challenge_cleanup_failure_on_mount_refusal_is_typed() {
+    let fixture = Fixture::new(Some(Failure::MountCleanupRefusal));
+    let worktree = fixture.worktree.canonical_path.clone();
+    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    ));
+    assert!(!fixture.log.lock().expect("log").contains(&"issue"));
+    remove_replaced_challenge(&worktree);
+}
+
+#[tokio::test]
+async fn challenge_cleanup_failure_on_handshake_timeout_is_typed() {
+    let fixture = Fixture::new(Some(Failure::MountCleanupTimeout));
+    let worktree = fixture.worktree.canonical_path.clone();
+    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    ));
+    assert!(!fixture.log.lock().expect("log").contains(&"issue"));
+    remove_replaced_challenge(&worktree);
+}
+
+#[tokio::test]
+async fn challenge_cleanup_failure_on_start_cancellation_records_mount_residue() {
+    let fixture = Fixture::new(Some(Failure::MountCleanupCancellation));
+    let worktree = fixture.worktree.canonical_path.clone();
+    let log = Arc::clone(&fixture.log);
+    let records = Arc::clone(&fixture.records);
+    let task = tokio::spawn(MicroVmSession::start(fixture.spec, fixture.services));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if log.lock().expect("log").contains(&"challenge_replaced") {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("challenge replaced");
+    task.abort();
+    let _ = task.await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if records.lock().expect("records").iter().any(|row| {
+                row.session.state == MicroVmState::Failed
+                    && row.residue.iter().any(|item| item.kind == ResidueKind::Mount)
+            }) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("mount cleanup residue");
+    assert!(!log.lock().expect("log").contains(&"issue"));
+    remove_replaced_challenge(&worktree);
+}
+
+fn remove_replaced_challenge(path: &Path) {
+    let entries: Vec<_> = fs::read_dir(path).expect("share directory").collect();
+    assert!(!entries.is_empty());
+    let challenge: Vec<_> = entries
+        .into_iter()
+        .map(|entry| entry.expect("share entry"))
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".gitvane-share-"))
+        .collect();
+    assert_eq!(challenge.len(), 1);
+    assert!(challenge[0].file_type().expect("challenge type").is_dir());
+    fs::remove_dir(challenge[0].path()).expect("remove replaced challenge");
+}
+
 fn assert_no_share_challenge(path: &Path) {
     let entries: Vec<_> = fs::read_dir(path).expect("share directory").collect();
+    assert!(!entries.is_empty());
     assert!(entries.iter().all(|entry| {
         !entry
             .as_ref()

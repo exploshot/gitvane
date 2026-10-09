@@ -38,13 +38,17 @@ fn valid_id(value: &str) -> bool {
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
 }
 
+fn source_unavailable(path: &Path, reason: PreviewSourceUnavailableReason) -> Error {
+    Error::PreviewSourceUnavailable { path: path.to_path_buf(), reason }
+}
+
 fn source_io_error(path: &Path, error: std::io::Error) -> Error {
     let reason = match error.kind() {
         ErrorKind::NotFound => PreviewSourceUnavailableReason::NotFound,
         ErrorKind::PermissionDenied => PreviewSourceUnavailableReason::PermissionDenied,
         _ => PreviewSourceUnavailableReason::Other,
     };
-    Error::PreviewSourceUnavailable { path: path.to_path_buf(), reason }
+    source_unavailable(path, reason)
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -70,7 +74,7 @@ fn source_identity(root: &Path, source: &PreviewSourceLocation) -> Result<Source
     }
     let metadata = source_path.metadata().map_err(|error| source_io_error(&source_path, error))?;
     if !metadata.is_file() {
-        return Err(invalid());
+        return Err(source_unavailable(&source_path, PreviewSourceUnavailableReason::Other));
     }
     Ok(SourceIdentity {
         path: source_path,

@@ -299,6 +299,30 @@ fn preview_adapter_source_parent_that_is_a_file_reports_unavailable() {
 }
 
 #[test]
+fn preview_adapter_directory_source_before_first_mount_reports_unavailable() {
+    let root = adapter_root();
+    let source = root.path().join("src/App.vue");
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    state
+        .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
+        .expect("handshake");
+    std::fs::remove_file(&source).expect("remove source file");
+    std::fs::create_dir(&source).expect("replace source with directory");
+    let resolved_source = source.canonicalize().expect("resolved source directory");
+    let mounted = adapter_wire(serde_json::json!({
+        "kind":"mounted", "value":adapter_instance("first", "src/App.vue")
+    }));
+    assert!(matches!(
+        state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION),
+        Err(Error::PreviewSourceUnavailable {
+            path,
+            reason: PreviewSourceUnavailableReason::Other
+        }) if path == resolved_source
+    ));
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
+}
+
+#[test]
 fn preview_adapter_inaccessible_nested_source_directory_reports_permission_denied() {
     let root = adapter_root();
     let inaccessible = root.path().join("src/inaccessible");
@@ -514,6 +538,37 @@ fn preview_adapter_replaced_source_becomes_unavailable_on_read_and_focus() {
     assert!(matches!(
         state.can_focus("first"),
         Err(shared_errors::Error::RepositoryPathUnavailable { .. })
+    ));
+}
+
+#[test]
+fn preview_adapter_mounted_source_replaced_by_directory_reports_unavailable() {
+    let root = adapter_root();
+    let source = root.path().join("src/App.vue");
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    state
+        .accept_raw(
+            &adapter_handshake(&["sourceMapping", "focus"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("handshake");
+    let mounted = adapter_wire(serde_json::json!({
+        "kind":"mounted", "value":adapter_instance("first", "src/App.vue")
+    }));
+    state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("mount");
+    assert_eq!(state.snapshot().instances.len(), 1);
+    std::fs::remove_file(&source).expect("remove source file");
+    std::fs::create_dir(&source).expect("replace source with directory");
+    let resolved_source = source.canonicalize().expect("resolved source directory");
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
+    assert!(state.snapshot().instances.is_empty());
+    assert!(matches!(
+        state.can_focus("first"),
+        Err(Error::PreviewSourceUnavailable {
+            path,
+            reason: PreviewSourceUnavailableReason::Other
+        }) if path == resolved_source
     ));
 }
 

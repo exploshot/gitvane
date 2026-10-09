@@ -5,7 +5,7 @@ const NIX_IMAGE = 'nixos/nix:2.31.2@sha256:29fc5fe207f159ceb0143c25c19c774062fee
 const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**']
 const NIX_CONFIG = 'experimental-features = nix-command flakes\nsandbox = false\naccept-flake-config = true'
 const CLOSURE_TOP_COUNT = 20
-const EXPECTED_GUEST_PACKAGES = 11
+const EXPECTED_GUEST_PACKAGES = 12
 
 export async function guestImage(source: Directory, requestedArch: string): Promise<Directory> {
   const arch = selectGuestArchitecture(requestedArch, await dag.defaultPlatform())

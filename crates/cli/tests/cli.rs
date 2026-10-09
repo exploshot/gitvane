@@ -170,6 +170,18 @@ fn coupling_remote_repository_loss_is_typed_unavailable() {
 }
 
 #[test]
+fn coupling_remote_session_loss_is_typed_unavailable() {
+    let lost = shared_errors::Error::RemoteTransport { reason: "remote connection closed" };
+
+    let output = insights::present_coupling(Err(lost.into()), "src/a.ts")
+        .expect("typed session loss must be unavailable");
+
+    assert_eq!(output.result["status"], "unavailable");
+    assert_eq!(output.result["reason"], "repository");
+    assert_eq!(output.exit_code(), 0);
+}
+
+#[test]
 fn coupling_malformed_read_fails() {
     let malformed = workspace_runtime::reads::ReadResult::FileHotspots(
         workspace_runtime::file_hotspots::FileHotspots::IndexBuilding,

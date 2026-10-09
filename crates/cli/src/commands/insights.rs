@@ -21,6 +21,7 @@ const UNAVAILABLE_PREFIX: &str = "Unavailable: ";
 const INDEX_BUILDING_TEXT: &str = "Repository history is indexing. Retry shortly.\n";
 const SNAPSHOT_REPLACED_TEXT: &str = "Repository history changed. Retry shortly.\n";
 const INVALID_COUPLING_COUNTS: &str = "coupling relation has invalid counts";
+const REMOTE_CONNECTION_CLOSED: &str = "remote connection closed";
 
 pub fn unavailable(reason: String) -> Result<Output, Failure> {
     present(FileHotspots::Unavailable { reason })
@@ -160,6 +161,9 @@ fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {
     match error {
         Failure::Local(Error::RepositoryPathUnavailable { .. })
         | Failure::Remote { code: "repository_path_unavailable", .. } => coupling_unavailable(),
+        Failure::Local(Error::RemoteTransport { reason: REMOTE_CONNECTION_CLOSED }) => {
+            coupling_unavailable()
+        }
         error => Err(error),
     }
 }

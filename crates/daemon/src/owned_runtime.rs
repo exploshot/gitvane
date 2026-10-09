@@ -24,6 +24,7 @@ const PRIVATE_CHILD_REASON: &str = "directory below a writable ancestor is not p
 const WRITABLE_REASON: &str = "writable ancestor is not root owned and sticky";
 const PARENT_WRITABLE_REASON: &str = "private parent is group or world writable";
 const PARENT_MODE_REASON: &str = "private parent mode is not 0700";
+pub const CONNECTION_FAILED: &str = "GitVane daemon connection failed";
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -283,7 +284,10 @@ pub async fn abort_and_join_connections(
     while let Some(joined) = connections.join_next().await {
         let joined = match joined {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(Error::ConnectionTaskFailed { reason: error.to_string() }),
+            Ok(Err(error)) => {
+                eprintln!("{CONNECTION_FAILED}: {error}");
+                Ok(())
+            }
             Err(error) if error.is_cancelled() => Ok(()),
             Err(error) => Err(Error::ConnectionTaskFailed { reason: error.to_string() }),
         };

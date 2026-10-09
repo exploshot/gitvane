@@ -119,7 +119,7 @@ fn uncertain_drain_retains_runtime_lock_until_executor_workers_exit() {
 }
 
 #[tokio::test]
-async fn shutdown_propagates_connection_failures_and_tolerates_abort_cancellation() {
+async fn shutdown_ignores_completed_client_errors_but_reports_panics() {
     let mut failed = tokio::task::JoinSet::new();
     let failed_task = failed.spawn(async {
         Err(shared_errors::Error::Validation { reason: "connection failed".to_owned() })
@@ -127,11 +127,7 @@ async fn shutdown_propagates_connection_failures_and_tolerates_abort_cancellatio
     while !failed_task.is_finished() {
         tokio::task::yield_now().await;
     }
-    let failure = owned_runtime::abort_and_join_connections(&mut failed).await;
-    assert!(matches!(
-        failure,
-        Err(shared_errors::DaemonBootstrapError::ConnectionTaskFailed { .. })
-    ));
+    assert!(owned_runtime::abort_and_join_connections(&mut failed).await.is_ok());
 
     let mut panicked = tokio::task::JoinSet::new();
     let panicked_task = panicked.spawn(async { panic!("connection task panicked") });

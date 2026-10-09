@@ -592,7 +592,7 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
     expect(wrapper.get('[data-ui="agent-workspace.map.console.lines"]').text()).toBe(log)
     await wrapper.get('[data-ui="agent-workspace.map.log-filter"]').setValue('execution')
-    expect(wrapper.get('[data-ui="agent-workspace.map.console.lines"]').text()).toBe(log)
+    expect(wrapper.get('[data-ui="agent-workspace.map.console.lines"]').text()).toBe('execution result')
   })
 
   it('clears the recorded log filter when selecting another run', async () => {

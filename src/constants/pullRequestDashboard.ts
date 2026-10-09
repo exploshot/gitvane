@@ -1,9 +1,9 @@
-import type { PrQueryState, PrReviewDecision, PrStaleReason, PrSyncStatus } from '@/types/generated/bindings'
+import type { PrQueryState, PrReviewDecision, PrStaleReason, PrSyncStatus, SurfaceDensity } from '@/types/generated/bindings'
 import type { StatusTone } from '@/constants/shell'
 
 // see NGG-228
 export const PR_ROW_HEIGHT_PX = 40
-export const PR_DASHBOARD_ROW_HEIGHT_PX = { comfortable: 112, compact: 88 } as const
+export const PR_DASHBOARD_ROW_HEIGHT_PX = { comfortable: 112, compact: 88, spacious: 136 } as const satisfies Record<SurfaceDensity, number>
 export const PR_LIST_OVERSCAN_ROWS = 6
 export const PR_PAGE_SIZE = 50
 export const PR_LIST_WINDOW_LIMIT = 2000 // see NGG-227

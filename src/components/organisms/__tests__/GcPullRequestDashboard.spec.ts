@@ -60,11 +60,13 @@ function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
   return { items: [], page: 0, limit: 50, returned: 0, truncated: false, freshness: { kind: 'fresh', fetchedAt: Math.floor(Date.now() / PR_AUTO_SYNC.millisecondsPerSecond) }, providerAccountId: 'account-1', needsFactRefresh: false, ...overrides }
 }
 
-function mountDashboard(repoPath: string | null = null) {
+function mountDashboard(repoPath: string | null = null, staticCache = false) {
   const pinia = createPinia()
   setActivePinia(pinia)
+  const store = usePullRequestDashboardStore(pinia)
+  if (staticCache) vi.spyOn(store, 'nextAutomaticSyncAt').mockReturnValue(null)
   const wrapper = mount(GcPullRequestDashboard, { props: { repository, repoPath }, global: { plugins: [pinia] } })
-  return { wrapper, store: usePullRequestDashboardStore(pinia) }
+  return { wrapper, store }
 }
 
 beforeEach(() => { vi.resetAllMocks() })
@@ -223,7 +225,7 @@ describe('GcPullRequestDashboard', () => {
   it('keeps fresh, stale and offline details in the Sync tooltip without a standalone line', async () => {
     const oneHourAgo = Math.floor(Date.now() / 1000) - 3_600
     api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'fresh', fetchedAt: oneHourAgo } }))
-    const { wrapper, store } = mountDashboard()
+    const { wrapper, store } = mountDashboard(null, true)
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
     await wrapper.vm.$nextTick()
     const sync = wrapper.get('[data-ui="pull-request.sync"]')
@@ -249,7 +251,7 @@ describe('GcPullRequestDashboard', () => {
   it('marks offline cached pull requests as unavailable while retaining their rows', async () => {
     const items = [pr({ number: 1 })]
     api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length, freshness: { kind: 'offline' } }))
-    const { wrapper, store } = mountDashboard()
+    const { wrapper, store } = mountDashboard(null, true)
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
     await wrapper.vm.$nextTick()
 

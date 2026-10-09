@@ -217,7 +217,7 @@ describe('GcPullRequestList', () => {
     expect(wrapper.get('[data-pr-id]').text()).not.toContain('a'.repeat(40))
     const tooltips = wrapper.findAllComponents(GcTooltip)
     expect(tooltips.length).toBe(1)
-    await tooltips[0]?.trigger('mouseenter')
+    await tooltips[0]?.get('span').trigger('mouseenter')
     await flushPromises()
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('a'.repeat(40))
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('b'.repeat(40))
@@ -258,6 +258,9 @@ describe('GcPullRequestList', () => {
     useSettingsStore().settings.appearance.density = 'compact'
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-pr-id]').attributes('style')).toContain(`${PR_DASHBOARD_ROW_HEIGHT_PX.compact}px`)
+    useSettingsStore().settings.appearance.density = 'spacious'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-pr-id]').attributes('style')).toContain(`${PR_DASHBOARD_ROW_HEIGHT_PX.spacious}px`)
   })
 
   it('names the empty filter and offers all cached states', async () => {

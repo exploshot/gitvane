@@ -50,7 +50,16 @@ async fn run() -> Result<ExitCode, Error> {
     cli.global.interactive_credentials =
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     let json = cli.global.json;
-    if matches!(&cli.command, commands::Command::Log { limit: None, cursor: None, .. }) {
+    if matches!(
+        &cli.command,
+        commands::Command::Log {
+            limit: None,
+            cursor: None,
+            pickaxe_string: None,
+            pickaxe_regex: None,
+            ..
+        }
+    ) {
         let result = if json {
             commands::stream_log_json(cli.command, &cli.global, |output| {
                 let line = json_line(&Reply::from_output(output))?;

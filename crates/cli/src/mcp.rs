@@ -1612,7 +1612,9 @@ async fn run_tool(
             if nested_stdin_input(&nested.command) {
                 return Err(validation(MCP_STDIN_UNAVAILABLE));
             }
-            if let Command::Log { limit, .. } = &mut nested.command {
+            if let Command::Log { limit, pickaxe_string: None, pickaxe_regex: None, .. } =
+                &mut nested.command
+            {
                 *limit =
                     Some(limit.map_or(MCP_LOG_PAGE_LIMIT, |value| value.min(MCP_LOG_PAGE_LIMIT)));
             }
@@ -1625,12 +1627,29 @@ async fn run_tool(
             let closed = target.close().await;
             Failure::settle(output, closed)
         }
-        Command::Log { limit, cursor, graph, author, since, until, oneline, refs } => {
+        Command::Log {
+            limit,
+            cursor,
+            graph,
+            author,
+            since,
+            until,
+            oneline,
+            refs,
+            pickaxe_string,
+            pickaxe_regex,
+            path,
+        } => {
+            let search = pickaxe_string.is_some() || pickaxe_regex.is_some();
             run_contained(
                 Command::Log {
-                    limit: Some(
-                        limit.map_or(MCP_LOG_PAGE_LIMIT, |value| value.min(MCP_LOG_PAGE_LIMIT)),
-                    ),
+                    limit: if search {
+                        limit
+                    } else {
+                        Some(
+                            limit.map_or(MCP_LOG_PAGE_LIMIT, |value| value.min(MCP_LOG_PAGE_LIMIT)),
+                        )
+                    },
                     cursor,
                     graph,
                     author,
@@ -1638,6 +1657,9 @@ async fn run_tool(
                     until,
                     oneline,
                     refs,
+                    pickaxe_string,
+                    pickaxe_regex,
+                    path,
                 },
                 &cli.global,
                 None,

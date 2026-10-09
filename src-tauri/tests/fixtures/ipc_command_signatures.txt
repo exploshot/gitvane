@@ -156,6 +156,7 @@ async getCommitIndexProgress(repoPath: string, snapshot: string) : Promise<Resul
 async getCommitRange(repoPath: string, request: CommitRangeReadRequest) : Promise<Result<CommitRange, IpcError>> {
 async getCommitPosition(repoPath: string, snapshot: string, sha: string) : Promise<Result<number | null, IpcError>> {
 async getCommitGraphPage(repoPath: string, request: GraphPageRequest, job: JobId) : Promise<Result<GraphPage, IpcError>> {
+async searchHistory(repoPath: string, request: HistorySearchRequest, job: JobId) : Promise<Result<HistorySearchOutcome, IpcError>> {
 async issueJobSequence() : Promise<Result<number, IpcError>> {
 async getJobProgress(job: JobId) : Promise<Result<JobProgress, IpcError>> {
 async cancelJob(request: JobCancelRequest) : Promise<Result<JobProgress, IpcError>> {

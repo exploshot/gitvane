@@ -51,6 +51,22 @@ class IpcBindingsContractTests(unittest.TestCase):
         self.assertEqual(contract["commandCount"], BASELINE_COMMAND_COUNT)
         self.assertEqual(len(contract["commands"]), BASELINE_COMMAND_COUNT)
         self.assertIn("list_provider_issues", contract["commands"])
+        source = (ROOT / "src-tauri/src/lib.rs").read_text()
+        registration = re.search(
+            r"tauri_specta::collect_commands!\[\n(.*?)\n        \]\)",
+            source,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(registration)
+        registered = []
+        for line in registration.group(1).splitlines():
+            match = re.fullmatch(r"\s*[a-z_][a-z0-9_:]*::([a-z_][a-z0-9_]*),", line)
+            self.assertIsNotNone(match, line)
+            registered.append(match.group(1))
+        self.assertGreaterEqual(len(registered), 200)
+        self.assertEqual(len(registered), len(set(registered)))
+        self.assertEqual(len(registered), COMMAND_COUNT)
+        self.assertEqual(contract["commands"], registered)
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"
         ).read_text().splitlines()
@@ -65,11 +81,9 @@ class IpcBindingsContractTests(unittest.TestCase):
             names.append(match.group(1))
         expected = [
             parts[0] + "".join(part.title() for part in parts[1:])
-            for command in contract["commands"]
+            for command in registered
             for parts in [command.split("_")]
         ]
-        expected.insert(expected.index("authorizePreviewConfiguration") + 1, "revokePreviewAuthorization")
-        expected.insert(expected.index("listStacksForRepository") + 1, "adoptStackCandidate")
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
         self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)

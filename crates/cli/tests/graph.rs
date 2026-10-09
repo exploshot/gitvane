@@ -176,15 +176,50 @@ async fn insights_activity_preserves_shutdown_failure_after_read_failure() {
         detail: "read failed".to_owned(),
     });
     let shutdown_error = shared_errors::Error::Ipc { detail: "shutdown failed".to_owned() };
-    let failure = settle_activity(Err(read_error), Err(shutdown_error))
+    let failure = settle_activity(Err(read_error), Err(shutdown_error), false)
         .expect_err("read and shutdown failures must remain visible");
     assert!(matches!(&failure, gitvane_cli::Failure::Settlement { .. }));
     assert!(failure.message().contains("read failed"));
     assert!(failure.message().contains("shutdown failed"));
-    let reply = crate::ci_insights::interrupted_remote_command(&["insights", "activity"]).await;
+    let reply = crate::ci_insights::interrupted_remote_command(
+        &["insights", "activity"],
+        crate::ci_insights::InterruptedRead::First,
+    )
+    .await;
     assert_eq!(reply["command"], "insights.activity");
     assert_eq!(reply["result"]["state"], "unavailable");
     assert_eq!(reply["result"]["reason"], "repository");
+    let progress = crate::ci_insights::interrupted_remote_command(
+        &["insights", "activity"],
+        crate::ci_insights::InterruptedRead::Progress,
+    )
+    .await;
+    assert_eq!(progress["result"]["state"], "unavailable");
+    assert_eq!(progress["result"]["reason"], "repository");
+    let activity = crate::ci_insights::interrupted_remote_command(
+        &["insights", "activity"],
+        crate::ci_insights::InterruptedRead::Activity,
+    )
+    .await;
+    assert_eq!(activity["result"]["state"], "unavailable");
+    assert_eq!(activity["result"]["reason"], "repository");
+    let activity =
+        RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Repository };
+    let output = gitvane_cli::Output::new("insights.activity", &activity, String::new())
+        .expect("activity output");
+    let result = settle_activity(Ok(output), Err(shared_errors::Error::RemotePeerClosed), true)
+        .expect("recovered activity");
+    assert_eq!(result.result["state"], "unavailable");
+    assert_eq!(result.result["reason"], "repository");
+    let output = gitvane_cli::Output::new("insights.activity", &activity, String::new())
+        .expect("activity output");
+    let failure = settle_activity(
+        Ok(output),
+        Err(shared_errors::Error::Ipc { detail: "shutdown failed".to_owned() }),
+        true,
+    )
+    .expect_err("unrelated shutdown failure");
+    assert_eq!(failure.code(), "ipc");
 }
 
 #[tokio::test]

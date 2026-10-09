@@ -12,7 +12,6 @@ use providers::transport::{ApiClient, HttpTransport, ResponseFuture};
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use reqwest::Request;
 use shared_errors::{Error, Result};
-use shared_types::RemoteEntry;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
@@ -21,6 +20,7 @@ use shared_types::remote_protocol::{
     JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
     RemoteSessionId, RpcRequest, ServerWelcome,
 };
+use shared_types::{HistoryIndexStatus, RemoteEntry};
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command as Process;
 use std::sync::Arc;
@@ -42,6 +42,15 @@ const REMOTE_RUNTIME_MODE: u32 = 0o700;
 const REMOTE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const INVALID_REMOTE_TOKEN: &[u8] = b"invalid token";
 const INVALID_REMOTE_GRANT: &str = "missing-grant";
+const INDEX_SNAPSHOT: &str = "insights-index-snapshot";
+const INDEXED_COUNT: u64 = 1;
+
+#[derive(Clone, Copy)]
+pub(super) enum InterruptedRead {
+    First,
+    Progress,
+    Activity,
+}
 
 fn assert_invalid_app_data_directory(command: &[&str]) {
     let fixture = crate::common::repository();
@@ -62,7 +71,7 @@ fn assert_invalid_app_data_directory(command: &[&str]) {
 
 struct RemoteInsightsHost {
     reads: Arc<AtomicUsize>,
-    interrupt: Option<Arc<Notify>>,
+    interrupt: Option<(Arc<Notify>, InterruptedRead)>,
 }
 
 impl ReadHandler for RemoteInsightsHost {
@@ -107,9 +116,26 @@ impl ReadHandler for RemoteInsightsHost {
         request: RpcRequest<Self::Operation>,
         _: Cancellation,
     ) -> Result<Self::Output> {
-        if let Some(interrupt) = &self.interrupt {
-            interrupt.notify_one();
-            return std::future::pending().await;
+        if let Some((interrupt, stage)) = &self.interrupt {
+            let selected = matches!(
+                (stage, &request.params),
+                (
+                    InterruptedRead::First,
+                    RepositoryOperation::Read(
+                        ReadOperation::Remotes {} | ReadOperation::CommitIndexStatus { .. }
+                    )
+                ) | (
+                    InterruptedRead::Progress,
+                    RepositoryOperation::Read(ReadOperation::CommitIndexProgress { .. })
+                ) | (
+                    InterruptedRead::Activity,
+                    RepositoryOperation::Read(ReadOperation::RepositoryActivity { .. })
+                )
+            );
+            if selected {
+                interrupt.notify_one();
+                return std::future::pending().await;
+            }
         }
         match request.params {
             RepositoryOperation::Read(ReadOperation::Remotes {}) => {
@@ -118,6 +144,17 @@ impl ReadHandler for RemoteInsightsHost {
                     name: "origin".to_owned(),
                     sanitized_url: REMOTE_URL.to_owned(),
                 }])))
+            }
+            RepositoryOperation::Read(ReadOperation::CommitIndexStatus { .. }) => {
+                Ok(RepositoryResult::Read(ReadResult::CommitIndexStatus(HistoryIndexStatus {
+                    snapshot: INDEX_SNAPSHOT.to_owned(),
+                    indexed_count: INDEXED_COUNT,
+                    is_complete: !matches!(
+                        self.interrupt.as_ref(),
+                        Some((_, InterruptedRead::Progress))
+                    ),
+                    total_count: Some(INDEXED_COUNT),
+                })))
             }
             _ => Err(Error::Validation { reason: "unexpected operation".to_owned() }),
         }
@@ -335,13 +372,18 @@ async fn remote_ci_command_dispatch_reads_session_before_provider_unavailable() 
     assert_eq!(reply["result"]["kind"], "unavailable");
     assert_eq!(reply["result"]["data"]["reason"], "providerUnavailable");
     assert_eq!(reads.load(Ordering::SeqCst), 1);
-    let interrupted = interrupted_remote_command(&["insights", "ci", "--number", "17"]).await;
+    let interrupted =
+        interrupted_remote_command(&["insights", "ci", "--number", "17"], InterruptedRead::First)
+            .await;
     assert_eq!(interrupted["command"], "insights.ci");
     assert_eq!(interrupted["result"]["kind"], "unavailable");
     assert_eq!(interrupted["result"]["data"]["reason"], "repositoryUnavailable");
 }
 
-pub(super) async fn interrupted_remote_command(command: &[&str]) -> serde_json::Value {
+pub(super) async fn interrupted_remote_command(
+    command: &[&str],
+    stage: InterruptedRead,
+) -> serde_json::Value {
     let directory = tempfile::tempdir().expect("directory");
     let runtime = directory.path().join("runtime");
     std::fs::create_dir(&runtime).expect("runtime directory");
@@ -353,7 +395,7 @@ pub(super) async fn interrupted_remote_command(command: &[&str]) -> serde_json::
     let server = RemoteServer::new(
         RemoteInsightsHost {
             reads: Arc::new(AtomicUsize::new(0)),
-            interrupt: Some(Arc::clone(&interrupt)),
+            interrupt: Some((Arc::clone(&interrupt), stage)),
         },
         AuthSecret::from_bytes(REMOTE_TOKEN),
         RemoteIncarnationId::try_from("ci-insights-instance".to_owned()).expect("incarnation"),

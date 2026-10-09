@@ -93,10 +93,13 @@ pub async fn activity(
     target: &Target,
 ) -> Result<Output, Failure> {
     let query = activity_query(from_day, through_day, group_by)?;
-    activity_for_query(query, target).await
+    activity_for_query(query, target).await.map(|(output, _)| output)
 }
 
-async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Output, Failure> {
+async fn activity_for_query(
+    query: ActivityQuery,
+    target: &Target,
+) -> Result<(Output, bool), Failure> {
     let indexed = match target
         .indexed_read(
             ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
@@ -105,7 +108,7 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
         .await
     {
         Ok(indexed) => indexed,
-        Err(error) => return activity_read_failure(error),
+        Err(error) => return recovered_activity(error),
     };
     let ReadResult::CommitIndexStatus(mut status) = indexed else {
         return Err(result_mismatch(COMMAND));
@@ -117,7 +120,7 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
         {
             Ok(progress) => progress,
             Err(error) => {
-                return activity_read_failure(error);
+                return recovered_activity(error);
             }
         };
         let ReadResult::CommitIndexProgress(next) = progress else {
@@ -142,7 +145,7 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
     .await
     {
         Ok(activity) => activity,
-        Err(error) => return activity_read_failure(error),
+        Err(error) => return recovered_activity(error),
     };
     let text = match &activity {
         RepositoryActivity::Ready { calendar, indexed_count, .. } => {
@@ -151,7 +154,31 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
         RepositoryActivity::Building => return Err(result_mismatch(COMMAND)),
         RepositoryActivity::Unavailable { .. } => UNAVAILABLE.to_owned(),
     };
-    Output::new(COMMAND, &activity, text)
+    Ok((Output::new(COMMAND, &activity, text)?, false))
+}
+
+fn recovered_activity(error: Failure) -> Result<(Output, bool), Failure> {
+    let lost_session = is_lost_session(error.code());
+    activity_read_failure(error).map(|output| (output, lost_session))
+}
+
+fn is_lost_session(code: &str) -> bool {
+    matches!(code, "remote_peer_closed" | "remote_transport")
+}
+
+fn settle_insight(
+    output: Result<Output, Failure>,
+    closed: Result<(), Error>,
+    recovered_session: bool,
+) -> Result<Output, Failure> {
+    match (output, closed) {
+        (Ok(output), Err(Error::RemotePeerClosed | Error::RemoteTransport { .. }))
+            if recovered_session =>
+        {
+            Ok(output)
+        }
+        (output, closed) => Failure::settle(output, closed),
+    }
 }
 
 fn activity_query(
@@ -195,14 +222,19 @@ pub async fn activity_global(
         }
     };
     let output = activity_for_query(query, &target).await;
-    settle_activity(output, target.close().await)
+    let closed = target.close().await;
+    match output {
+        Ok((output, recovered_session)) => settle_activity(Ok(output), closed, recovered_session),
+        Err(error) => settle_activity(Err(error), closed, false),
+    }
 }
 
 pub fn settle_activity(
     output: Result<Output, Failure>,
     closed: Result<(), Error>,
+    recovered_session: bool,
 ) -> Result<Output, Failure> {
-    Failure::settle(output, closed)
+    settle_insight(output, closed, recovered_session)
 }
 
 pub fn activity_read_failure(failure: Failure) -> Result<Output, Failure> {
@@ -294,11 +326,13 @@ pub async fn run(number: Option<u64>, global: &GlobalArgs) -> Result<Output, Fai
         Err(error) => return ci_open_failure(error),
     };
     let report = collect(number, &target).await;
+    let recovered_session =
+        report.as_ref().err().is_some_and(|error| is_lost_session(error.code()));
     let output = match report {
         Ok(report) => output(&report),
         Err(error) => ci_collect_failure(error),
     };
-    Failure::settle(output, target.close().await)
+    settle_insight(output, target.close().await, recovered_session)
 }
 
 fn ci_collect_failure(error: Failure) -> Result<Output, Failure> {

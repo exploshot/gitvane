@@ -306,7 +306,9 @@ impl<H: ReadHandler> RemoteServer<H> {
         )
         .await
         .map_err(|_| transport("HTTP handshake timed out"))?
-        .map_err(|_| transport("HTTP authentication or upgrade failed"))?;
+        .map_err(|error| {
+            connection::socket_failure(error, "HTTP authentication or upgrade failed")
+        })?;
         let hello = decode_hello(&connection::text(&mut socket).await?)?;
         let session_text = AuthSecret::generate()?.identifier();
         let welcome = ServerWelcome {

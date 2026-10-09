@@ -20,7 +20,6 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(15);
 const PROBE_INTERVAL: Duration = Duration::from_millis(150);
 const ACCEPT_INTERVAL: Duration = Duration::from_millis(20);
 const RESPONSE_READ_TIMEOUT: Duration = Duration::from_millis(100);
-const HALF_CLOSED_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_HEAD_BYTES: usize = 32 * 1024;
 const MAX_CHUNK_LINE_BYTES: usize = 1024;
 const MAX_STATUS_LINE_BYTES: u64 = 128;
@@ -157,8 +156,7 @@ impl PreviewForwarder {
                                         let _ = forward(
                                             client,
                                             &connection_backend,
-                                            guest_port,
-                                            address,
+                                            ForwardTarget { guest_port, address },
                                             &connection_capability,
                                             &connection_stop,
                                             &active,
@@ -316,9 +314,7 @@ fn admit_authenticated_connection(
 ) -> Result<()> {
     let mut connections = connections.lock().map_err(|_| failure())?;
     let state = client_socket_state(client)?;
-    if state == ClientState::Closed
-        || (connections.len() > MAX_CONNECTIONS && state != ClientState::Open)
-    {
+    if state == ClientState::Closed {
         return Err(failure());
     }
     if connections.len() > MAX_CONNECTIONS {
@@ -346,8 +342,14 @@ fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Option<Duration>) -> R
             return Err(failure());
         };
     let value = libc::timeval {
-        tv_sec: timeout.map_or(0, |duration| duration.as_secs() as libc::time_t),
-        tv_usec: timeout.map_or(0, |duration| duration.subsec_micros().max(1) as libc::suseconds_t),
+        tv_sec: timeout
+            .map_or(0, |duration| duration.as_secs())
+            .try_into()
+            .map_err(|_| failure())?,
+        tv_usec: timeout
+            .map_or(0, |duration| u64::from(duration.subsec_micros().max(1)))
+            .try_into()
+            .map_err(|_| failure())?,
     };
     let result = unsafe {
         libc::setsockopt(
@@ -706,7 +708,6 @@ fn transfer_response(
     id: usize,
 ) -> Result<()> {
     let mut bytes = [0; TRANSFER_BUFFER_BYTES];
-    let mut last_response_activity = Instant::now();
     loop {
         if stopping.load(Ordering::Acquire) {
             shutdown_guest_stream(source)?;
@@ -723,18 +724,13 @@ fn transfer_response(
                     return Err(failure());
                 }
                 record_activity(connections, id, false)?;
-                last_response_activity = Instant::now();
             }
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 if stopping.load(Ordering::Acquire) {
                     shutdown_guest_stream(source)?;
                     return Ok(());
                 }
-                let state = client_socket_state(client)?;
-                if state == ClientState::Closed
-                    || (state == ClientState::HalfClosed
-                        && last_response_activity.elapsed() >= HALF_CLOSED_IDLE_TIMEOUT)
-                {
+                if client_socket_state(client)? == ClientState::Closed {
                     shutdown_guest_stream(source)?;
                     return Ok(());
                 }
@@ -748,11 +744,16 @@ fn transfer_response(
     }
 }
 
+#[derive(Clone, Copy)]
+struct ForwardTarget {
+    guest_port: u16,
+    address: SocketAddrV4,
+}
+
 fn forward(
     mut client: TcpStream,
     backend: &BackendHandle,
-    guest_port: u16,
-    address: SocketAddrV4,
+    target: ForwardTarget,
     capability: &Capability,
     stopping: &AtomicBool,
     connections: &Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
@@ -794,7 +795,7 @@ fn forward(
             return Err(error);
         }
     };
-    if guest.write_all(&guest_port.to_be_bytes()).is_err()
+    if guest.write_all(&target.guest_port.to_be_bytes()).is_err()
         || guest.write_all(request_head.as_bytes()).is_err()
     {
         client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
@@ -835,8 +836,8 @@ fn forward(
                 .map_err(|_| failure())?,
         );
     }
-    let origin = format!("http://{address}");
-    let websocket_origin = format!("ws://{address}");
+    let origin = format!("http://{}", target.address);
+    let websocket_origin = format!("ws://{}", target.address);
     let csp = format!(
         "default-src 'self' {origin} data: blob:; connect-src 'self' {origin} {websocket_origin} data: blob:; img-src 'self' {origin} data: blob:; script-src 'self' {origin} 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'self' {origin} 'unsafe-inline' data: blob:; font-src 'self' {origin} data: blob:; media-src 'self' {origin} data: blob:; frame-src 'self' {origin} data: blob:; worker-src 'self' {origin} data: blob:; form-action 'self'"
     );
@@ -852,7 +853,7 @@ fn forward(
                     return Err(failure());
                 }
             };
-            let (status_line, _) = parse_head(&response_head, true)?;
+            let (status_line, headers) = parse_head(&response_head, true)?;
             let code = status_line
                 .split(' ')
                 .nth(1)
@@ -872,16 +873,22 @@ fn forward(
                     return Err(failure());
                 }
             }
-            if !informational {
-                if let Err(error) = admit_authenticated_connection(connections, id, &client) {
-                    client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
-                    return Err(error);
+            if !informational
+                && let Err(error) = admit_authenticated_connection(connections, id, &client)
+            {
+                client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())?;
+                return Err(error);
+            }
+            let mut response = format!("{status_line}\r\n");
+            for (name, value) in headers {
+                if !name.eq_ignore_ascii_case("content-security-policy") {
+                    response.push_str(name);
+                    response.push_str(": ");
+                    response.push_str(value);
+                    response.push_str("\r\n");
                 }
             }
-            let response = format!(
-                "{}Content-Security-Policy: {csp}\r\n\r\n",
-                &response_head[..response_head.len() - 2]
-            );
+            response.push_str(&format!("Content-Security-Policy: {csp}\r\n\r\n"));
             client.write_all(response.as_bytes()).map_err(|_| failure())?;
             if !informational {
                 record_activity(connections, id, true)?;

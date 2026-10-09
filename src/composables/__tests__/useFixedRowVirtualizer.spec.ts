@@ -5,14 +5,16 @@ import { describe, expect, it } from 'vitest'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 
 const ROW_HEIGHT_PX = 20
+const TALL_ROW_HEIGHT_PX = 40
 const OVERSCAN_ROWS = 2
+const SCROLLED_TOP_PX = 200
 
-function mountHarness(populationSize: number, clampScroll = true) {
+function mountHarness(populationSize: number, clampScroll = true, rowHeightPx = ref(ROW_HEIGHT_PX)) {
   const items = ref(Array.from({ length: populationSize }, (_unused, index) => index))
   const component = defineComponent({
     setup() {
       const source = computed(() => items.value)
-      const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedRowVirtualizer(source, ROW_HEIGHT_PX, OVERSCAN_ROWS, { clampScroll })
+      const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedRowVirtualizer(source, rowHeightPx, OVERSCAN_ROWS, { clampScroll })
       return () => h('div', { ref: containerRef, onScroll }, [
         h('div', { style: { height: `${totalHeightPx.value}px` } },
           visibleItems.value.map(item => h('div', { key: item, 'data-row': item }))),
@@ -20,10 +22,35 @@ function mountHarness(populationSize: number, clampScroll = true) {
       ])
     },
   })
-  return { wrapper: mount(component), items }
+  return { wrapper: mount(component), items, rowHeightPx }
 }
 
 describe('useFixedRowVirtualizer', () => {
+  it('recomputes the scrolled row window and total height when row height changes', async () => {
+    const POPULATION = 100
+    const { wrapper, items, rowHeightPx } = mountHarness(POPULATION)
+    const container = wrapper.element as HTMLElement
+    expect(items.value.length).toBeGreaterThan(0)
+    Object.defineProperty(container, 'scrollTop', { value: SCROLLED_TOP_PX, writable: true })
+    await wrapper.trigger('scroll')
+
+    const initialFirst = Math.floor(SCROLLED_TOP_PX / ROW_HEIGHT_PX) - OVERSCAN_ROWS
+    expect(Number(wrapper.get('[data-first]').attributes('data-first'))).toBe(initialFirst)
+    expect(wrapper.get('[data-row]').attributes('data-row')).toBe(String(items.value[initialFirst]))
+    expect((wrapper.get('[data-first]').element.previousElementSibling as HTMLElement).style.height).toBe(`${items.value.length * ROW_HEIGHT_PX}px`)
+
+    rowHeightPx.value = TALL_ROW_HEIGHT_PX
+    await nextTick()
+
+    const tallFirst = Math.floor(SCROLLED_TOP_PX / TALL_ROW_HEIGHT_PX) - OVERSCAN_ROWS
+    const visibleRows = wrapper.findAll('[data-row]')
+    expect(visibleRows.length).toBeGreaterThan(0)
+    expect(Number(wrapper.get('[data-first]').attributes('data-first'))).toBe(tallFirst)
+    expect(visibleRows[0]?.attributes('data-row')).toBe(String(items.value[tallFirst]))
+    expect((wrapper.get('[data-first]').element.previousElementSibling as HTMLElement).style.height).toBe(`${items.value.length * TALL_ROW_HEIGHT_PX}px`)
+    wrapper.unmount()
+  })
+
   it('recomputes the visible range from a replacement container scroll offset', async () => {
     const POPULATION = 100
     const items = ref(Array.from({ length: POPULATION }, (_unused, index) => index))

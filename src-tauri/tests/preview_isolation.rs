@@ -9,8 +9,9 @@ use std::{
 use ngg::error::IpcErrorCode;
 use ngg::preview_commands::{
     PREVIEW_WEBVIEW_LABEL_PREFIX, PreviewBounds, PreviewOpenRegistry, PreviewSessionKey,
-    await_preview_installation, clamp_preview_bounds, preview_installation_is_current,
-    preview_navigation_allowed, preview_session_is_live, preview_session_key,
+    PreviewWebviewOwner, await_preview_installation, clamp_preview_bounds,
+    preview_installation_is_current, preview_navigation_allowed, preview_session_is_live,
+    preview_session_key,
 };
 use shared_types::preview::{PreviewConnection, PreviewIdentity, PreviewPhase, PreviewSession};
 
@@ -302,4 +303,43 @@ fn preview_session_key_refuses_stale_generation_and_missing_endpoint() {
     let mut unavailable = session;
     unavailable.endpoint = None;
     assert!(!preview_session_is_live(&key, &unavailable));
+}
+
+#[test]
+fn reopened_panel_owns_webview_after_stale_attach_finishes() {
+    const STALE_PANEL: u64 = 1;
+    const REOPENED_PANEL: u64 = 2;
+    let mut owner = PreviewWebviewOwner::new(STALE_PANEL);
+    assert!(owner.claim(REOPENED_PANEL));
+    assert!(!owner.owns(STALE_PANEL));
+    assert!(!owner.claim(STALE_PANEL));
+    assert!(owner.owns(REOPENED_PANEL));
+}
+
+#[test]
+fn stale_registration_cleanup_preserves_reopened_panel_owner() {
+    const SESSION_GENERATION: u64 = 2;
+    const STALE_PANEL: u64 = 1;
+    const REOPENED_PANEL: u64 = 2;
+    const REVISION_LENGTH: usize = 40;
+    let key = PreviewSessionKey {
+        identity: PreviewIdentity {
+            repository_identity: "directory:1:2".into(),
+            provider_repository_id: "provider:1".into(),
+            pull_request_id: "pull:1".into(),
+            revision: "a".repeat(REVISION_LENGTH),
+        },
+        generation: SESSION_GENERATION,
+    };
+    let mut registry = PreviewOpenRegistry::default();
+    registry.register(key.clone(), "first".into(), PreviewWebviewOwner::new(STALE_PANEL));
+    assert_eq!(registry.keys().count(), REGISTERED_CHILD_COUNT);
+    let (_, mut owner) = registry.take_current(&key, Some("first")).expect("first owner");
+    assert!(owner.claim(REOPENED_PANEL));
+    registry.register(key.clone(), "second".into(), owner);
+    assert_eq!(registry.keys().count(), REGISTERED_CHILD_COUNT);
+    assert!(registry.take_current(&key, Some("first")).is_none());
+    let (_, current) = registry.take_current(&key, Some("second")).expect("reopened owner");
+    assert!(current.owns(REOPENED_PANEL));
+    assert!(!current.owns(STALE_PANEL));
 }

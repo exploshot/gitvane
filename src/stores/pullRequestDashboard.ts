@@ -87,7 +87,7 @@ export interface PullRequestDashboardState {
   syncSchedules: Record<string, RepositorySyncSchedule>
 }
 
-const FILTER_TO_STATE: Record<PrFilterPillId, PrQueryState> = {
+const FILTER_TO_STATE: Record<Exclude<PrFilterPillId, 'all'>, PrQueryState> = {
   open: 'open',
   closed: 'closed',
   merged: 'merged',
@@ -279,7 +279,8 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
           return
         }
         if (repository === null) return
-        const response = await listCachedPullRequests(repository, FILTER_TO_STATE[this.filter], page, PR_PAGE_SIZE)
+        const stateFilter = this.filter === 'all' ? null : FILTER_TO_STATE[this.filter]
+        const response = await listCachedPullRequests(repository, stateFilter, page, PR_PAGE_SIZE)
         if (generation !== this.generation) return
         const wasRateLimited = this.freshness?.kind === 'stale' && this.freshness.reason === 'rateLimited'
         this.items = page === 0 ? response.items : [...this.items, ...response.items]
@@ -449,8 +450,8 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
           schedule.backoffUntil = Date.now() + Math.max(this.pollIntervalMs(repository.connectionId), PR_AUTO_SYNC.failureBackoffMs)
           schedule.nextDueAt = schedule.backoffUntil
           if (this.repository === null || repositoryKey(this.repository) !== key) return
+          this.syncError = mappedSyncFailure(reason)
           if (!automatic) {
-            this.syncError = mappedSyncFailure(reason)
             useToastStore().show({ key: PR_SYNC_ERROR_TOAST_KEY, kind: 'error', message: this.syncError })
           }
           if (!automatic) await this.reload()

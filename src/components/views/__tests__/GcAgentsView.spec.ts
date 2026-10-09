@@ -486,8 +486,9 @@ describe('GcAgentsView', () => {
     expect(wrapper.find('[data-ui="agent-history.ready"]').exists()).toBe(false)
     expect(mocks.getAgentRunDetail).not.toHaveBeenCalledWith(foreign.runId, null, null)
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(agentRun().runId)
-    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).not.toContain(foreign.runId)
+    expect(wrapper.findAll('[data-ui="agent-workspace.map.nodes"] .agents-map-node').length).toBeGreaterThan(0)
+    expect(wrapper.find(`[data-node-id="run:${agentRun().runId}"]`).exists()).toBe(true)
+    expect(wrapper.find(`[data-node-id="run:${foreign.runId}"]`).exists()).toBe(false)
     expect(wrapper.get('.agents-map-inspector').text()).toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
     expect(wrapper.get('.agents-stats').text()).toContain('1')
@@ -586,6 +587,12 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('execution result')
     await wrapper.get('[data-ui="agent-workspace.log-filter"]').setValue('missing')
     expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('No matching lines.')
+    await wrapper.get('[data-ui="agent-workspace.console.commands"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(AGENT_WORKBENCH_COPY.commandsUnavailable)
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    expect(wrapper.get('[data-ui="agent-workspace.map.console.lines"]').text()).toBe(log)
+    await wrapper.get('[data-ui="agent-workspace.map.log-filter"]').setValue('execution')
+    expect(wrapper.get('[data-ui="agent-workspace.map.console.lines"]').text()).toBe('execution result')
   })
 
   it('clears the recorded log filter when selecting another run', async () => {
@@ -788,20 +795,31 @@ describe('GcAgentsView', () => {
     expect(panel.find('.agents-metrics-columns').exists()).toBe(true)
   })
 
-  it('zooms and pans the orchestration map', async () => {
+  it('shows the accessible run list until the shared canvas is mounted', async () => {
     const { wrapper } = mountView()
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
-    await wrapper.get('[aria-label="Zoom in"]').trigger('click')
-    expect(wrapper.get('.agents-map-tools').text()).toContain('110%')
-    const canvas = wrapper.get('[data-ui="agent-workspace.map.nodes"]')
-    canvas.element.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10, clientY: 10 }))
-    canvas.element.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 30, clientY: 40 }))
+    const nodes = wrapper.findAll('[data-ui="agent-workspace.map.nodes"] .agents-map-node')
+    expect(nodes.length).toBeGreaterThan(0)
+    expect(nodes).toHaveLength(2)
+    expect(nodes[0]?.text()).toContain('Internal orchestrator')
+    expect(nodes[1]?.text()).toContain('Local task')
+  })
+
+  it('updates a Map run node when a lifecycle event arrives', async () => {
+    const run = agentRun({ state: 'queued' })
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [run], nextCursor: null })
+    const { wrapper } = mountView()
     await flushPromises()
-    expect(wrapper.get('.agents-map-plane').attributes('style')).toContain('translate(20px, 30px)')
-    canvas.element.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
-    await wrapper.get('[aria-label="Reset map"]').trigger('click')
-    expect(wrapper.get('.agents-map-tools').text()).toContain('100%')
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    const node = wrapper.get(`[data-node-id="run:${run.runId}"]`)
+    expect(node.attributes('data-state')).toBe('queued')
+    const subscriptions = mocks.subscribeAgentRuns.mock.calls
+    expect(subscriptions.length).toBeGreaterThan(0)
+    const receive = subscriptions[0]?.[2] as (event: ReturnType<typeof agentEvent>) => void
+    receive(agentEvent({ runId: run.runId, state: 'running', revision: run.revision + 1, sequence: 1 }))
+    await flushPromises()
+    expect(wrapper.get(`[data-node-id="run:${run.runId}"]`).attributes('data-state')).toBe('running')
   })
 
   it('keeps Map selected while inspecting another run until Open in Workbench', async () => {
@@ -815,7 +833,7 @@ describe('GcAgentsView', () => {
     const { wrapper } = mountView()
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
-    await wrapper.findAll('button.agents-map-node.run')[1]?.trigger('click')
+    await wrapper.get(`[data-node-id="run:${second.runId}"]`).trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-workspace.map"]').isVisible()).toBe(true)
     expect(wrapper.get('.agents-map-inspector').text()).toContain(second.runId)
@@ -856,11 +874,12 @@ describe('GcAgentsView', () => {
     const { wrapper } = mountView()
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
-    await wrapper.findAll('button.agents-map-node.run')[1]?.trigger('click')
+    await wrapper.get(`[data-node-id="run:${second.runId}"]`).trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(first.runId)
-    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(second.runId)
-    expect(wrapper.get('.agents-map-inspector').text()).toContain(AGENT_WORKSPACE_COPY.loading)
+    expect(wrapper.findAll('[data-ui="agent-workspace.map.nodes"] .agents-map-node').length).toBeGreaterThan(0)
+    expect(wrapper.find(`[data-node-id="run:${first.runId}"]`).exists()).toBe(true)
+    expect(wrapper.find(`[data-node-id="run:${second.runId}"]`).exists()).toBe(true)
+    expect(wrapper.get('.agents-map-inspector').text()).not.toContain(AGENT_WORKSPACE_COPY.loading)
     await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
     expect(wrapper.get('.agents-stats').text()).toContain('2')
     expect(wrapper.get('[data-ui="agent-workspace.metrics.inspector"]').text()).toContain(AGENT_WORKSPACE_COPY.loading)
@@ -873,7 +892,8 @@ describe('GcAgentsView', () => {
     rejectSecond?.({ ipcError: { code: 'agent_run_not_found' } })
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(first.runId)
+    expect(wrapper.findAll('[data-ui="agent-workspace.map.nodes"] .agents-map-node').length).toBeGreaterThan(0)
+    expect(wrapper.find(`[data-node-id="run:${first.runId}"]`).exists()).toBe(true)
     expect(wrapper.get('.agents-map-inspector').text()).toContain(AGENT_WORKSPACE_COPY.unavailable)
     await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
     expect(wrapper.get('.agents-stats').text()).toContain('2')
@@ -1248,8 +1268,10 @@ describe('GcAgentsView', () => {
     expect(wrapper.get(`[data-ui="agent-runs.owner.${owned.runId}"]`).text()).toBe(owned.runId)
 
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain('/work/agent')
-    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).not.toContain('admission')
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).toContain(owned.runId.slice(0, 8))
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).not.toContain('/work/agent')
+    expect(wrapper.get('.agents-map-inspector').text()).toContain('/work/agent')
+    expect(wrapper.get('.agents-map-inspector').text()).toContain('execution')
 
     await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
     const metrics = wrapper.get('[data-ui="agent-workspace.metrics.values"]').text()
@@ -1466,6 +1488,9 @@ describe('GcAgentsView', () => {
 
   it('escapes bidi controls in a mapped repository worktree path', async () => {
     const worktreePath = '/work/\u202eagent'
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ worktreePath })], nextCursor: null })
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun({ worktreePath }), worktreeAvailability: 'available',
+      steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
     mocks.listAgentWorktreeOwners.mockResolvedValueOnce({ state: 'available', value: { rows: [{
       worktree: { path: worktreePath, branchName: null, headOid: null, locked: false, lockReason: null, prunable: false },
       owner: null, availability: 'available',
@@ -1473,9 +1498,13 @@ describe('GcAgentsView', () => {
     const { wrapper } = mountView()
     await flushPromises()
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
-    const mapped = wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()
-    expect(mapped).toContain('/work/\\u202Eagent')
-    expect(mapped).not.toContain(worktreePath)
+    await wrapper.get(`[data-node-id="run:${agentRun().runId}"]`).trigger('click')
+    await flushPromises()
+    const inspector = wrapper.get('.agents-map-inspector').text()
+    expect(inspector.length).toBeGreaterThan(0)
+    expect(inspector).toContain('\\u202Eagent')
+    expect(inspector).not.toContain(worktreePath)
+    expect(wrapper.get('[data-ui="agent-workspace.map.nodes"]').text()).not.toContain(worktreePath)
   })
 
   it('marks a newly targeted unlisted run unavailable while the Agents view stays mounted', async () => {

@@ -25,6 +25,7 @@ mod error;
 #[cfg(test)]
 #[path = "../tests/unit/error.rs"]
 mod error_tests;
+mod gitlab_review_lock;
 mod job_sequence_ledger;
 mod provider_profiles;
 mod provider_refresh_lock;
@@ -107,6 +108,7 @@ pub use durable::{
     get_scheduled_advisory_corpus_snapshot, get_workspace_session, put_app_settings,
     put_scheduled_advisory_corpus_snapshot, put_workspace_session, store_identity,
 };
+pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
 pub use provider_refresh_lock::ProviderRefreshLock;
 pub use pull_request_inbox_lock::{PullRequestInboxLock, PullRequestInboxLockGuard};
 pub use recovery::{

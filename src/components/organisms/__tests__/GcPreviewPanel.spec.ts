@@ -5,10 +5,12 @@ import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, P
 
 const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn() }))
 const browser = vi.hoisted(() => ({
-  openPreviewWebview: vi.fn().mockResolvedValue(undefined),
-  setPreviewViewport: vi.fn().mockResolvedValue(undefined),
-  navigatePreview: vi.fn().mockResolvedValue(undefined),
-  closePreviewWebview: vi.fn().mockResolvedValue(undefined),
+    owner: 0,
+    nextPreviewWebviewOwner: vi.fn(),
+    openPreviewWebview: vi.fn().mockResolvedValue(undefined),
+    setPreviewViewport: vi.fn().mockResolvedValue(undefined),
+    navigatePreview: vi.fn().mockResolvedValue(undefined),
+    closePreviewWebview: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('@/stores/preview', () => ({ usePreviewStore: () => preview }))
 vi.mock('@/api/preview', () => browser)
@@ -16,11 +18,17 @@ vi.mock('@/api/preview', () => browser)
 const OID_LENGTH = 40
 const REVISION = 'a'.repeat(OID_LENGTH)
 const props = { tabId: 'review', repositoryPath: '/repo', pullRequestId: 'pull:1', revision: REVISION, width: PREVIEW_PANEL_DEFAULT_WIDTH_PX }
-enableAutoUnmount(afterEach)
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
+enableAutoUnmount(afterEach)
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  vi.resetAllMocks()
+  browser.owner = 0
+  browser.nextPreviewWebviewOwner.mockImplementation(() => ++browser.owner)
+  browser.openPreviewWebview.mockResolvedValue(undefined)
+  browser.setPreviewViewport.mockResolvedValue(undefined)
+  browser.navigatePreview.mockResolvedValue(undefined)
+  browser.closePreviewWebview.mockResolvedValue(undefined)
   preview.records = {}
 })
 
@@ -111,7 +119,7 @@ describe('GcPreviewPanel', () => {
     const wrapper = mount(GcPreviewPanel, { props })
     await flushPromises()
     expect(browser.setPreviewViewport).toHaveBeenCalledWith(expect.any(String),
-      { x: 50, y: 100, width: 500, height: 300 })
+      { x: 50, y: 100, width: 500, height: 300 }, expect.any(Number))
     expect(browser.openPreviewWebview).toHaveBeenCalledTimes(1)
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.back}"]`).trigger('click')
     await wrapper.get(`button[aria-label="${PREVIEW_COPY.forward}"]`).trigger('click')
@@ -139,6 +147,33 @@ describe('GcPreviewPanel', () => {
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
 
+  it('keeps the reopened panel owned when an unmounted attach finishes late', async () => {
+    runningSession()
+    measuredSurface()
+    let finishFirstOpen: (() => void) | undefined
+    browser.openPreviewWebview.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      finishFirstOpen = resolve
+    }))
+    const first = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(1)
+    const [sessionId, staleOwner] = browser.openPreviewWebview.mock.calls[0] as [string, number]
+    first.unmount()
+    const reopened = mount(GcPreviewPanel, { props })
+    await flushPromises()
+    expect(browser.openPreviewWebview).toHaveBeenCalledTimes(2)
+    const [reopenedSessionId, currentOwner] = browser.openPreviewWebview.mock.calls[1] as [string, number]
+    expect(reopenedSessionId).toBe(sessionId)
+    expect(currentOwner).toBeGreaterThan(staleOwner)
+    expect(browser.setPreviewViewport).toHaveBeenLastCalledWith(sessionId,
+      { x: 50, y: 100, width: 500, height: 300 }, currentOwner)
+    expect(finishFirstOpen).toBeDefined()
+    finishFirstOpen?.()
+    await flushPromises()
+    expect(browser.closePreviewWebview).toHaveBeenLastCalledWith(sessionId, staleOwner)
+    expect(reopened.get('[data-ui="preview.surface"]').text()).not.toContain(PREVIEW_COPY.browserUnavailable)
+  })
+
   it('closes the child when the review revision changes', async () => {
     runningSession()
     measuredSurface()
@@ -147,7 +182,7 @@ describe('GcPreviewPanel', () => {
     const opened = browser.openPreviewWebview.mock.calls[0]?.[0]
     await wrapper.setProps({ revision: 'b'.repeat(OID_LENGTH) })
     await flushPromises()
-    expect(browser.closePreviewWebview).toHaveBeenCalledWith(opened)
+    expect(browser.closePreviewWebview).toHaveBeenCalledWith(opened, expect.any(Number))
     expect(wrapper.get(`button[aria-label="${PREVIEW_COPY.reload}"]`).attributes('disabled')).toBeDefined()
   })
 
@@ -159,7 +194,7 @@ describe('GcPreviewPanel', () => {
     await wrapper.get('select').setValue('mobile')
     await new Promise(resolve => setTimeout(resolve, PREVIEW_VIEWPORT_THROTTLE_MS + 1))
     expect(browser.setPreviewViewport).toHaveBeenLastCalledWith(expect.any(String),
-      { x: 105, y: 100, width: 390, height: 300 })
+      { x: 105, y: 100, width: 390, height: 300 }, expect.any(Number))
   })
 
   it('opens the child after the panel gains measurable bounds', async () => {

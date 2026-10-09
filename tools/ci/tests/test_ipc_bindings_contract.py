@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 332
+COMMAND_COUNT = 333
 BASELINE_COMMAND_COUNT = 330
 PRIOR_COMMAND_COUNT = 319
 NEW_COMMANDS = (
@@ -30,7 +30,7 @@ EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
     "setPoolHistoryRetention",
 )
-IN_FLIGHT_COMMANDS = ("getRepositoryPrInsights", "getRepositoryActivity")
+IN_FLIGHT_COMMANDS = ("getRepositoryPrInsights", "getRepositoryActivity", "getCiInsights")
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"

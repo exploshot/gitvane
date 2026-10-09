@@ -1,0 +1,252 @@
+use clap::{CommandFactory, Parser};
+use gitvane_cli::commands::{Command, insights::InsightsCommand};
+use gitvane_cli::{Cli, GlobalArgs};
+use gitvane_core::provider_adapter::Adapter;
+use gitvane_core::provider_service::{Connection, ProviderService};
+use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
+use providers::contract::identity::{AccountId, AccountScope, Deployment, ProviderInstance};
+use providers::github::GithubAdapter;
+use providers::transport::origin::InstanceOrigin;
+use providers::transport::{ApiClient, HttpTransport, ResponseFuture};
+use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
+use reqwest::Request;
+use shared_errors::{Error, Result};
+use shared_types::RemoteEntry;
+use shared_types::provider::{
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+};
+use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+use shared_types::remote_protocol::{
+    JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
+    RemoteSessionId, RpcRequest, ServerWelcome,
+};
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command as Process;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::net::UnixListener;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+
+const REMOTE_URL: &str = "git@github.com:owner/repository.git";
+const FULL_PATH: &str = "owner/repository";
+const CONNECTION_ID: &str = "github|https://api.github.com:443|fixture";
+const REMOTE_GRANT: &str = "ci-insights-grant";
+const REMOTE_HOST_GRANT: &str = "ci-insights-host-grant";
+const REMOTE_LABEL: &str = "CI fixture";
+const REMOTE_PATH: &str = "/srv/ci-repository";
+const REMOTE_TOKEN: [u8; 32] = [73; 32];
+const REMOTE_RUNTIME_MODE: u32 = 0o700;
+
+struct RemoteInsightsHost {
+    reads: Arc<AtomicUsize>,
+}
+
+impl ReadHandler for RemoteInsightsHost {
+    type Operation = RepositoryOperation;
+    type Output = RepositoryResult;
+
+    fn session_opened(&self, _: &ServerWelcome) -> Result<()> {
+        Ok(())
+    }
+
+    fn repository_grants(&self, welcome: &ServerWelcome) -> Result<Option<RepositoryGrants>> {
+        Ok(Some(RepositoryGrants {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            method: CatalogMethod::RepositoryGrants,
+            session_id: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            host_grant_id: RemoteGrantId::try_from(REMOTE_HOST_GRANT.to_owned())?,
+            repositories: vec![GrantedRepository {
+                grant_id: RemoteGrantId::try_from(REMOTE_GRANT.to_owned())?,
+                label: ProtocolText::try_from(REMOTE_LABEL.to_owned())?,
+                repository_path: REMOTE_PATH.to_owned(),
+            }],
+        }))
+    }
+
+    fn session_closed(&self, _: &RemoteSessionId) {}
+
+    fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> Result<RemoteGrantId> {
+        if request.grant_id.as_str() != REMOTE_GRANT {
+            return Err(Error::Validation { reason: "unexpected grant".to_owned() });
+        }
+        Ok(request.grant_id.clone())
+    }
+
+    fn matches_result(&self, operation: &Self::Operation, result: &Self::Output) -> bool {
+        result.matches(operation)
+    }
+
+    async fn execute(
+        &self,
+        request: RpcRequest<Self::Operation>,
+        _: Cancellation,
+    ) -> Result<Self::Output> {
+        match request.params {
+            RepositoryOperation::Read(ReadOperation::Remotes {}) => {
+                self.reads.fetch_add(1, Ordering::SeqCst);
+                Ok(RepositoryResult::Read(ReadResult::Remotes(vec![RemoteEntry {
+                    name: "origin".to_owned(),
+                    sanitized_url: REMOTE_URL.to_owned(),
+                }])))
+            }
+            _ => Err(Error::Validation { reason: "unexpected operation".to_owned() }),
+        }
+    }
+}
+
+struct NoHttp;
+
+impl HttpTransport for NoHttp {
+    fn send(&self, _request: Request) -> ResponseFuture<'_> {
+        Box::pin(async { panic!("remote link resolution must not use the provider network") })
+    }
+}
+
+#[test]
+fn ci_insights_json_command_parses() {
+    let cli = Cli::try_parse_from(["gv", "insights", "ci", "--json"]).expect("parse");
+    assert!(cli.global.json);
+    assert_eq!(cli.command, Command::Insights { command: InsightsCommand::Ci { number: None } });
+    let root = Cli::command();
+    let insights = root.find_subcommand("insights").expect("insights");
+    let ci = insights.find_subcommand("ci").expect("CI command");
+    assert_eq!(ci.get_name(), "ci");
+    assert!(ci.get_about().is_some());
+}
+
+#[tokio::test]
+async fn absent_repository_returns_typed_unavailable_result() {
+    let directory = tempfile::tempdir().expect("directory");
+    let missing = directory.path().join("absent");
+    let global = GlobalArgs { repo: Some(missing), json: true, ..GlobalArgs::default() };
+    let output = gitvane_cli::commands::run(
+        Command::Insights { command: InsightsCommand::Ci { number: None } },
+        &global,
+    )
+    .await
+    .expect("unavailable output");
+    assert_eq!(output.command, "insights.ci");
+    assert_eq!(output.result["kind"], "unavailable");
+    assert_eq!(output.result["data"]["reason"], "repositoryUnavailable");
+}
+
+#[tokio::test]
+async fn remote_session_remotes_resolve_connected_ci_repository() {
+    let directory = tempfile::tempdir().expect("directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
+    let account_id = store::RecordId::generate().expect("account id");
+    let account = store::ProviderAccountRecord {
+        id: account_id.clone(),
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse("github.com").expect("host"),
+        origin: "https://github.com:443".to_owned(),
+        remote_account_id: "fixture".to_owned(),
+        credential_reference: store::CredentialReference::parse("keychain:fixture")
+            .expect("credential reference"),
+        login: Some("fixture".to_owned()),
+    };
+    sql.upsert_provider_account(account.clone()).await.expect("account stored");
+    let cached = store::ProviderRepositoryRecord {
+        id: store::RecordId::generate().expect("repository id"),
+        provider_account_id: account_id.clone(),
+        remote_repository_id: "42".to_owned(),
+        display_name: "repository".to_owned(),
+        full_path: FULL_PATH.to_owned(),
+    };
+    sql.upsert_provider_repository(cached.clone()).await.expect("repository stored");
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: CONNECTION_ID.to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "fixture".to_owned(),
+            login: "fixture".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    };
+    store::put_provider_profile(&sql, &profile).expect("profile stored");
+    let api = InstanceOrigin::parse(&profile.account.api_origin).expect("API origin");
+    let web = InstanceOrigin::parse(&profile.account.web_origin).expect("web origin");
+    let instance = ProviderInstance::new(ProviderKind::GitHub, Deployment::Cloud, api.clone(), web);
+    let scope = AccountScope::new(instance, AccountId::new("fixture").expect("account name"));
+    let credential = BoundCredential::new(
+        scope,
+        api,
+        AuthScheme::default_for(ProviderKind::GitHub),
+        ApiToken::new("fixture-token").expect("token"),
+    )
+    .expect("credential");
+    let adapter = Adapter::GitHub(
+        GithubAdapter::new(ApiClient::new(credential, Arc::new(NoHttp)).expect("API client"))
+            .expect("adapter"),
+    );
+    let service = ProviderService::new(Arc::clone(&sql), Arc::clone(&sql)).expect("service");
+    service
+        .install_test_connection(
+            Arc::new(Connection::new(profile.account.clone(), adapter, true)),
+            account_id,
+        )
+        .await;
+    let remotes =
+        vec![RemoteEntry { name: "origin".to_owned(), sanitized_url: REMOTE_URL.to_owned() }];
+    assert_eq!(remotes.len(), 1);
+    let linked = gitvane_cli::commands::insights::linked_remote_account(&sql, &service, &remotes)
+        .await
+        .expect("remote account")
+        .expect("connected account");
+    assert_eq!(linked.profile.account.connection_id, CONNECTION_ID);
+    assert_eq!(linked.cached_repository(&sql).await.expect("cached repository"), cached);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_ci_command_dispatch_reads_session_before_provider_unavailable() {
+    let directory = tempfile::tempdir().expect("directory");
+    let runtime = directory.path().join("runtime");
+    std::fs::create_dir(&runtime).expect("runtime directory");
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(REMOTE_RUNTIME_MODE))
+        .expect("private runtime");
+    std::fs::write(runtime.join("token"), REMOTE_TOKEN).expect("runtime token");
+    let listener = UnixListener::bind(runtime.join("gitvane.sock")).expect("runtime socket");
+    let reads = Arc::new(AtomicUsize::new(0));
+    let server = RemoteServer::new(
+        RemoteInsightsHost { reads: Arc::clone(&reads) },
+        AuthSecret::from_bytes(REMOTE_TOKEN),
+        RemoteIncarnationId::try_from("ci-insights-instance".to_owned()).expect("incarnation"),
+        ProtocolText::try_from("fixture-version".to_owned()).expect("version"),
+        TransportLimits::default(),
+    )
+    .expect("server");
+    let serving = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("client connection");
+        server.serve_private_stream(stream).await.expect("remote session");
+    });
+    let data_directory = directory.path().join("app-data");
+    let output = tokio::task::spawn_blocking(move || {
+        Process::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime)
+            .args(["--grant", REMOTE_LABEL, "--json", "insights", "ci", "--number", "17"])
+            .env("GITVANE_DATA_DIR", data_directory)
+            .output()
+            .expect("gv output")
+    })
+    .await
+    .expect("gv task");
+    serving.await.expect("server task");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("gv reply");
+    assert_eq!(reply["command"], "insights.ci");
+    assert_eq!(reply["result"]["kind"], "unavailable");
+    assert_eq!(reply["result"]["data"]["reason"], "providerUnavailable");
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+}

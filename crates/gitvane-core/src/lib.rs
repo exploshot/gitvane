@@ -4,6 +4,7 @@ pub mod agent_run_setup;
 pub mod agent_tooling;
 pub mod branch_integration;
 pub mod cli_provider;
+pub mod ci_insights;
 pub mod conflict_agent;
 pub mod conflict_host;
 pub mod dependency_corpus;

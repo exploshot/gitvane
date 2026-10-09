@@ -71,6 +71,7 @@ async listProviderIssues(repository: ProviderRepository, cursor: string | null, 
 async getProviderIssue(repository: ProviderRepository, number: number) : Promise<Result<ProviderIssue, IpcError>> {
 async openProviderIssueInBrowser(repository: ProviderRepository, number: number) : Promise<Result<null, IpcError>> {
 async getProviderReview(repository: ProviderRepository, number: number) : Promise<Result<ProviderReviewDetail, IpcError>> {
+async getCiInsights(repository: ProviderRepository, number: number) : Promise<Result<CiInsights, IpcError>> {
 async loadProviderReviewPage(repository: ProviderRepository, number: number, expectedHead: string, section: ProviderReviewSection, cursor: string) : Promise<Result<ProviderReviewPage, IpcError>> {
 async submitProviderReview(request: ProviderReviewSubmit) : Promise<Result<ProviderReviewReceipt, IpcError>> {
 async getProviderJobLog(request: ProviderJobLogRequest) : Promise<Result<ProviderJobLog, IpcError>> {

@@ -1,5 +1,7 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use gitvane_core::ci_insights::head_attempts;
 use gitvane_core::provider_adapter::Adapter;
 use gitvane_core::provider_service::{Connection, ProviderService};
 use gitvane_core::review_analysis::{
@@ -9,14 +11,23 @@ use gitvane_core::review_analysis::{
 };
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
-    identity::{AccountId, AccountScope, Deployment, ProviderInstance},
+    dto::{BranchAnchor, ChangeRequest, ChangeRequestState},
+    identity::{
+        AccountId, AccountScope, Deployment, ProviderInstance, RemoteRepositoryId,
+        RepositoryIdentity, RepositoryLocator,
+    },
+    time::Timestamp,
 };
 use providers::github::GithubAdapter;
-use providers::transport::{ApiClient, HttpTransport, ResponseFuture, origin::InstanceOrigin};
-use reqwest::Request;
+use providers::gitlab::GitlabAdapter;
+use providers::transport::{
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, origin::InstanceOrigin,
+};
+use reqwest::{Request, StatusCode};
+use serde_json::json;
 use shared_errors::Error;
 use shared_types::{
-    ReviewAnalysisScope, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
+    CiInsights, ReviewAnalysisScope, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
     ReviewLineUnavailableReason, ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority,
     WorkspaceReview, provider::ProviderKind,
 };
@@ -39,6 +50,95 @@ const FULL_PATH: &str = "fixture/repository";
 const CREDENTIAL_REFERENCE: &str = "keychain:fixture";
 
 struct NoHttp;
+
+struct StatusOnlyHttp(AtomicUsize);
+
+impl HttpTransport for StatusOnlyHttp {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            let body = if request.url().path().ends_with("/pipelines") {
+                json!([])
+            } else {
+                assert!(request.url().path().ends_with("/statuses"));
+                json!([{
+                    "id": 7,
+                    "name": "legacy-status",
+                    "sha": HEAD_OID,
+                    "status": "success",
+                    "started_at": "2026-10-08T10:00:00Z",
+                    "finished_at": "2026-10-08T10:01:00Z"
+                }])
+            };
+            Ok(HttpResponse {
+                status: StatusCode::OK,
+                headers: reqwest::header::HeaderMap::new(),
+                body: serde_json::to_vec(&body).expect("status response"),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn status_only_ci_history_produces_a_ready_insight() {
+    let api = InstanceOrigin::parse("https://gitlab.com/api/v4").expect("API origin");
+    let web = InstanceOrigin::parse("https://gitlab.com").expect("web origin");
+    let kind = providers::contract::identity::ProviderKind::GitLab;
+    let instance = ProviderInstance::new(kind, Deployment::Cloud, api.clone(), web);
+    let scope = AccountScope::new(instance, AccountId::new("fixture").expect("account name"));
+    let repository = RepositoryIdentity::new(
+        scope.clone(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("group/project").expect("repository path"),
+    );
+    let credential = BoundCredential::new(
+        scope,
+        api,
+        AuthScheme::default_for(kind),
+        ApiToken::new("fixture-token").expect("token"),
+    )
+    .expect("credential");
+    let transport = Arc::new(StatusOnlyHttp(AtomicUsize::new(0)));
+    let adapter = Adapter::GitLab(
+        GitlabAdapter::new(ApiClient::new(credential, transport.clone()).expect("client"))
+            .expect("adapter"),
+    );
+    let timestamp = Timestamp::from_epoch_seconds(1).expect("timestamp");
+    let anchor = BranchAnchor {
+        repository_id: Some(RemoteRepositoryId::from_number(42)),
+        full_path: Some("group/project".to_owned()),
+        ref_name: "feature".to_owned(),
+        commit_oid: Some(HEAD_OID.to_owned()),
+    };
+    let request = ChangeRequest {
+        id: "7".to_owned(),
+        number: 7,
+        title: "Status only".to_owned(),
+        body: String::new(),
+        state: ChangeRequestState::Open,
+        draft: false,
+        author: "fixture".to_owned(),
+        source: anchor.clone(),
+        target: anchor,
+        from_fork: false,
+        head_oid: HEAD_OID.to_owned(),
+        base_oid: Some(BASE_OID.to_owned()),
+        changed_files: Some(1),
+        web_url: "https://gitlab.com/group/project/-/merge_requests/7".to_owned(),
+        created_at: timestamp.clone(),
+        updated_at: timestamp,
+        native_stack: None,
+    };
+    let attempts = head_attempts(&adapter, &repository, &request).await.expect("statuses");
+    assert_eq!(transport.0.load(Ordering::SeqCst), 2);
+    assert_eq!(attempts.len(), 1);
+    let report = workspace_runtime::ci_insights::analyze("repository", "feature", &attempts)
+        .expect("insight");
+    let CiInsights::Ready(report) = report else { panic!("status history must be ready") };
+    assert_eq!(report.observed_attempts, 1);
+    assert_eq!(report.checks.len(), 1);
+    assert_eq!(report.checks[0].name, "legacy-status");
+}
 
 impl HttpTransport for NoHttp {
     fn send(&self, _request: Request) -> ResponseFuture<'_> {

@@ -4,13 +4,14 @@ use shared_errors::Error;
 
 use crate::error::store_err;
 use crate::schema::{
-    CACHE_ENTRY_BYTES_TABLE, CACHE_TOTAL_BYTES_TABLE, COMMIT_GRAPH_CACHE_TABLE,
-    COMMIT_NODE_CACHE_TABLE,
+    CACHE_ENTRY_BYTES_TABLE, CACHE_TOTAL_BYTES_TABLE, CI_INSIGHTS_CACHE_TABLE,
+    COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE,
 };
 use crate::{GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES};
 
 pub(crate) const GRAPH_CACHE_KIND: u8 = 0;
 pub(crate) const NODE_CACHE_KIND: u8 = 1;
+pub(crate) const CI_INSIGHTS_CACHE_KIND: u8 = 2;
 const REPOSITORY_DIGEST_BYTES: usize = 32;
 const INDEX_HEADER_BYTES: usize = REPOSITORY_DIGEST_BYTES + 1;
 const CACHE_RETENTION_SUBJECT: &str = "cache_retention";
@@ -29,7 +30,7 @@ pub(crate) fn initialize(transaction: &WriteTransaction) -> Result<(), Error> {
         .is_some();
     let index_empty = index.len().map_err(store_err("index_len", CACHE_RETENTION_SUBJECT))? == 0;
     if index_empty {
-        for table in [COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE] {
+        for table in [COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, CI_INSIGHTS_CACHE_TABLE] {
             let values = transaction
                 .open_table(table)
                 .map_err(store_err("open_values", CACHE_RETENTION_SUBJECT))?;
@@ -140,6 +141,32 @@ pub(crate) fn put(
     Ok(())
 }
 
+pub(crate) fn clear_kind(transaction: &WriteTransaction, kind: u8) -> Result<(), Error> {
+    let mut index = transaction
+        .open_table(CACHE_ENTRY_BYTES_TABLE)
+        .map_err(store_err("open_index", CACHE_RETENTION_SUBJECT))?;
+    let mut totals = transaction
+        .open_table(CACHE_TOTAL_BYTES_TABLE)
+        .map_err(store_err("open_totals", CACHE_RETENTION_SUBJECT))?;
+    let mut victims = Vec::new();
+    for entry in index.iter().map_err(store_err("index_iter", CACHE_RETENTION_SUBJECT))? {
+        let (key, value) = entry.map_err(store_err("index_entry", CACHE_RETENTION_SUBJECT))?;
+        let key = key.value();
+        if key.len() < INDEX_HEADER_BYTES {
+            return Err(store_err("retention_index_invalid", CACHE_RETENTION_SUBJECT)(
+                "truncated cache index key",
+            ));
+        }
+        if key[REPOSITORY_DIGEST_BYTES] == kind {
+            victims.push((key.to_vec(), value.value()));
+        }
+    }
+    for victim in victims {
+        evict(transaction, &mut index, &mut totals, victim)?;
+    }
+    Ok(())
+}
+
 fn evict(
     transaction: &WriteTransaction,
     index: &mut redb::Table<&[u8], u64>,
@@ -209,6 +236,7 @@ fn value_table(kind: u8) -> Result<TableDefinition<'static, &'static [u8], &'sta
     match kind {
         GRAPH_CACHE_KIND => Ok(COMMIT_GRAPH_CACHE_TABLE),
         NODE_CACHE_KIND => Ok(COMMIT_NODE_CACHE_TABLE),
+        CI_INSIGHTS_CACHE_KIND => Ok(CI_INSIGHTS_CACHE_TABLE),
         _ => {
             Err(store_err("retention_index_invalid", CACHE_RETENTION_SUBJECT)("unknown cache kind"))
         }

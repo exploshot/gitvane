@@ -197,6 +197,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             provider_commands::get_provider_issue,
             provider_commands::open_provider_issue_in_browser,
             provider_commands::get_provider_review,
+            provider_commands::get_ci_insights,
             provider_commands::load_provider_review_page,
             provider_commands::submit_provider_review,
             provider_commands::get_provider_job_log,

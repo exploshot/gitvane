@@ -1,0 +1,52 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcCiInsights from '@/components/organisms/GcCiInsights.vue'
+
+const commands = vi.hoisted(() => ({ getCiInsights: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const repository = { connectionId: 'account-1', remoteId: 'repo-1', fullPath: 'team/project', webUrl: '', canWrite: false }
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  setActivePinia(createPinia())
+})
+
+describe('GcCiInsights', () => {
+  it('renders flake rate, duration trend and slowest jobs from IPC', async () => {
+    commands.getCiInsights.mockResolvedValue({ status: 'ok', data: { kind: 'ready', data: {
+      repositoryId: 'account-1:repo-1', branch: 'main', observedAttempts: 3,
+      checks: [{ name: 'build', observedHeads: 2, flakyHeads: 1, flakeRatePercent: 50,
+        durationTrend: [{ headOid: 'a'.repeat(40), completedAtSeconds: 1_700_000_000, durationSeconds: 30 }] }],
+      slowestJobs: [{ name: 'build', headOid: 'a'.repeat(40), durationSeconds: 30 }],
+    } } })
+    const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
+    await flushPromises()
+    expect(commands.getCiInsights).toHaveBeenCalledWith(repository, 7)
+    expect(wrapper.find('[data-ui="ci-insights.sample"]').text()).toContain('3 observed attempts')
+    expect(wrapper.text()).toContain('50%')
+    expect(wrapper.text()).toContain('30s')
+    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(false)
+  })
+
+  it('shows typed unavailable data and ignores a late response for another repository', async () => {
+    let resolveOld: (value: unknown) => void = () => {}
+    commands.getCiInsights.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
+    commands.getCiInsights.mockResolvedValueOnce({ status: 'ok', data: {
+      kind: 'unavailable', data: { reason: 'providerUnavailable' },
+    } })
+    const wrapper = mount(GcCiInsights, { props: { repository, number: 7, repoPath: '/repo' } })
+    await wrapper.setProps({ repository: { ...repository, remoteId: 'repo-2' } })
+    await flushPromises()
+    resolveOld({ status: 'ok', data: { kind: 'ready', data: {
+      repositoryId: 'account-1:repo-1', branch: 'main', observedAttempts: 1,
+      checks: [], slowestJobs: [],
+    } } })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="ci-insights.unavailable"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('The provider is unavailable')
+    expect(wrapper.find('[data-ui="ci-insights.sample"]').exists()).toBe(false)
+  })
+})

@@ -8,14 +8,14 @@ test('guest architecture inventory has exactly two Linux architectures', () => {
   assert.deepEqual(architectures.sort(), ['aarch64-linux', 'x86_64-linux'])
 })
 
-test('guest architecture defaults to the engine machine', () => {
-  assert.equal(selectGuestArchitecture('', 'x86_64'), 'x86_64-linux')
-  assert.equal(selectGuestArchitecture('', 'aarch64'), 'aarch64-linux')
+test('guest architecture defaults to the engine platform', () => {
+  assert.equal(selectGuestArchitecture('', 'linux/amd64'), 'x86_64-linux')
+  assert.equal(selectGuestArchitecture('', 'linux/arm64'), 'aarch64-linux')
 })
 
 test('guest architecture mismatch is a typed refusal', () => {
-  assert.throws(() => selectGuestArchitecture('aarch64-linux', 'x86_64'), GuestArchitectureRefusal)
-  assert.throws(() => selectGuestArchitecture('x86_64-linux', 'aarch64'), GuestArchitectureRefusal)
-  assert.throws(() => selectGuestArchitecture('x86_64-darwin', 'x86_64'), GuestArchitectureRefusal)
-  assert.throws(() => selectGuestArchitecture('', 'unknown'), GuestArchitectureRefusal)
+  assert.throws(() => selectGuestArchitecture('aarch64-linux', 'linux/amd64'), GuestArchitectureRefusal)
+  assert.throws(() => selectGuestArchitecture('x86_64-linux', 'linux/arm64'), GuestArchitectureRefusal)
+  assert.throws(() => selectGuestArchitecture('x86_64-darwin', 'linux/amd64'), GuestArchitectureRefusal)
+  assert.throws(() => selectGuestArchitecture('', 'linux/riscv64'), GuestArchitectureRefusal)
 })

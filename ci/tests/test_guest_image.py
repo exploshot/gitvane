@@ -216,8 +216,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
 
     def test_dagger_build_uses_native_engine_architecture(self):
         source = DAGGER.read_text()
-        self.assertIn("withExec(['uname', '-m'])", source)
-        self.assertIn('selectGuestArchitecture(requestedArch, engineMachine)', source)
+        self.assertNotIn("withExec(['uname', '-m'])", source)
+        self.assertIn('selectGuestArchitecture(requestedArch, await dag.defaultPlatform())', source)
         self.assertIn('nix build --no-link --print-out-paths', source)
         self.assertIn('nix build --rebuild --no-link', source)
         self.assertIn('guest-image-report-python = pkgs.python3;', FLAKE.read_text())

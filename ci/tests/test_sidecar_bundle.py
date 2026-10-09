@@ -40,7 +40,7 @@ class SidecarBundleTests(unittest.TestCase):
         fields = set(re.findall(r'"(schemaVersion|arch|name|version|byteLength|sha256)"', source))
         self.assertEqual(len(fields), 6)
         self.assertEqual(fields, {'schemaVersion', 'arch', 'name', 'version', 'byteLength', 'sha256'})
-        self.assertIn('selectGuestArchitecture(requestedArch, engineMachine)', source)
+        self.assertIn('selectGuestArchitecture(requestedArch, await dag.defaultPlatform())', source)
         self.assertIn('nix build --rebuild --no-link', source)
         self.assertIn('async sidecarBundle(', ENTRYPOINT.read_text())
         self.assertNotIn('passt', source)

@@ -16,6 +16,7 @@ import {
   AGENT_AUTHOR_TASK_PREFIX, AGENT_CONSOLE_TABS, AGENT_DATE_KEY_LENGTH, AGENT_DETAIL_TABS, AGENT_RAIL_GROUPS, AGENT_RUN_COPY,
   AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_HISTORY_MAX_ARTIFACT_BYTES, AGENT_LOG_ARTIFACT_KIND,
   AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX,
+  AGENT_RUN_SHORT_ID_LENGTH,
   AGENT_WORKSPACE_COPY, AGENT_WORKSPACE_SURFACES,
   AGENT_WORKBENCH_COPY, AGENT_MAP_NODE_GAP, AGENT_MAP_ZOOM_MAX, agentRunGroup,
   AGENT_MAP_ZOOM_MIN, AGENT_MAP_ZOOM_STEP, AGENT_METRICS_DAY_LIMIT,
@@ -99,7 +100,8 @@ const runList = computed(() => agentRuns.phase === 'ready'
 const matchingRuns = computed(() => {
   const query = runQuery.value.trim().toLocaleLowerCase()
   return query.length === 0 ? runList.value : runList.value.filter(run =>
-    [run.runId, run.kind, run.state, run.worktreePath].some(value => value?.toLocaleLowerCase().includes(query)))
+    [runTitle(run), run.runId, run.kind, run.state, run.worktreePath, run.provider, run.ticketRef]
+      .some(value => value?.toLocaleLowerCase().includes(query)))
 })
 const runningCount = computed(() => agentRuns.groupedRuns.running.length)
 const queuedCount = computed(() => agentRuns.groupedRuns.queued.length)
@@ -282,7 +284,8 @@ function moveMap(event: PointerEvent): void {
 function stopMapDrag(): void { mapDrag = null }
 
 function runTitle(run: AgentRun): string {
-  return run.displayName ?? AGENT_WORKBENCH_COPY.unknown
+  return run.displayName ?? AGENT_WORKBENCH_COPY.runTitle(
+    AGENT_WORKBENCH_COPY.runKinds[run.kind], run.runId.slice(0, AGENT_RUN_SHORT_ID_LENGTH))
 }
 
 function runGroup(run: AgentRun): string {

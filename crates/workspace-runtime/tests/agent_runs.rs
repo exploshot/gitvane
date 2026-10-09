@@ -5517,6 +5517,58 @@ async fn retry_with_same_admission_id_returns_existing_run() {
 }
 
 #[tokio::test]
+async fn retry_with_same_admission_id_rejects_conflicting_origin() {
+    const DISPLAY_NAME: &str = "Ada Reviewer";
+    const PROVIDER: &str = "OpenAI";
+    const TICKET_REF: &str = "NGG-1729";
+    const OTHER_DISPLAY_NAME: &str = "Bea Reviewer";
+    const OTHER_PROVIDER: &str = "Other Provider";
+    const OTHER_TICKET_REF: &str = "NGG-1730";
+    let fixture = fixture().await;
+    let request = request(&fixture.path)
+        .with_origin(
+            Some(DISPLAY_NAME.to_owned()),
+            Some(PROVIDER.to_owned()),
+            Some(TICKET_REF.to_owned()),
+        )
+        .expect("run origin");
+    let admitted =
+        fixture.services.admit_queued_for_test(request.clone()).await.expect("first admission");
+    let retry =
+        fixture.services.admit_queued_for_test(request.clone()).await.expect("matching retry");
+    assert_eq!(retry, admitted);
+
+    let mut renamed = request.clone();
+    renamed.display_name = Some(OTHER_DISPLAY_NAME.to_owned());
+    assert!(matches!(
+        fixture.services.admit_queued_for_test(renamed).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    let mut reprovided = request.clone();
+    reprovided.provider = Some(OTHER_PROVIDER.to_owned());
+    assert!(matches!(
+        fixture.services.admit_queued_for_test(reprovided).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    let mut reticketed = request;
+    reticketed.ticket_ref = Some(OTHER_TICKET_REF.to_owned());
+    assert!(matches!(
+        fixture.services.admit_queued_for_test(reticketed).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+
+    let stored = fixture.services.get(admitted.run_id).await.expect("stored run");
+    assert_eq!(stored, admitted);
+    let rows = fixture
+        .services
+        .list(fixture.path.to_str().expect("UTF-8 path").to_owned(), None, PAGE_LIMIT)
+        .await
+        .expect("runs");
+    assert_eq!(rows.rows().len(), 1);
+    assert_eq!(rows.rows()[0], admitted);
+}
+
+#[tokio::test]
 async fn mailbox_mode_write_refuses_grant_revoked_after_admission() {
     #[derive(QueryableByName)]
     struct StoredMode {

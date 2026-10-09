@@ -5,7 +5,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AgentBusApiError } from '@/api/agentBus'
 import { AGENT_BUS_COPY, AGENT_BUS_MAILBOX_POLL_MS } from '@/constants/agentBus'
-import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_RUN_COPY, AGENT_RUN_PAGE_LIMIT, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
+import { AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_RUN_COPY, AGENT_RUN_PAGE_LIMIT, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -23,6 +23,7 @@ const PROVIDER_REVIEW_NUMBER = 1
 const ORIGIN_DISPLAY_NAME = 'Ada Reviewer'
 const ORIGIN_PROVIDER = 'OpenAI'
 const ORIGIN_TICKET_REF = 'NGG-1729'
+const SECOND_RUN_ID = '12345678000000000000000000000002'
 
 const mocks = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunReplay: vi.fn(),
@@ -97,6 +98,49 @@ function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: str
 }
 
 describe('GcAgentsView', () => {
+  it('uses kind and short ID for unnamed runs in Workbench, Map and Flows', async () => {
+    const local = agentRun()
+    const author = agentRun({ runId: SECOND_RUN_ID, kind: 'author', createdAtMs: 0 })
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [local, author], nextCursor: null })
+    const localTitle = `${AGENT_WORKBENCH_COPY.runKinds.localTask} · ${local.runId.slice(0, AGENT_RUN_SHORT_ID_LENGTH)}`
+    const authorTitle = `${AGENT_WORKBENCH_COPY.runKinds.author} · ${author.runId.slice(0, AGENT_RUN_SHORT_ID_LENGTH)}`
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.get(`[data-ui="agent-workspace.run.${local.runId}"] strong`).text()).toBe(localTitle)
+    expect(wrapper.get(`[data-ui="agent-workspace.run.${author.runId}"] strong`).text()).toBe(authorTitle)
+    expect(wrapper.get('.agents-detail-name h3').text()).toBe(localTitle)
+    await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
+    const mapTitles = wrapper.findAll('button.agents-map-node.run strong')
+    expect(mapTitles).toHaveLength(2)
+    expect(mapTitles.map(node => node.text())).toEqual([localTitle, authorTitle])
+    await wrapper.get('[data-ui="agent-workspace.tab.flows"]').trigger('click')
+    const flowRuns = wrapper.findAll('.agents-flow-list button')
+    expect(flowRuns).toHaveLength(2)
+    expect(flowRuns[0]?.text()).toContain(localTitle)
+    expect(flowRuns[1]?.text()).toContain(authorTitle)
+  })
+
+  it('finds runs by visible name, provider and ticket', async () => {
+    const named = agentRun({ displayName: ORIGIN_DISPLAY_NAME, provider: ORIGIN_PROVIDER, ticketRef: ORIGIN_TICKET_REF })
+    const other = agentRun({ runId: SECOND_RUN_ID, kind: 'author', createdAtMs: 0 })
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [named, other], nextCursor: null })
+    const { wrapper } = mountView()
+    await flushPromises()
+    const search = wrapper.get('[data-ui="agent-workspace.search"]')
+    await search.setValue(ORIGIN_DISPLAY_NAME)
+    expect(wrapper.find(`[data-ui="agent-workspace.run.${named.runId}"]`).exists()).toBe(true)
+    expect(wrapper.find(`[data-ui="agent-workspace.run.${other.runId}"]`).exists()).toBe(false)
+    await search.setValue(ORIGIN_PROVIDER)
+    expect(wrapper.find(`[data-ui="agent-workspace.run.${named.runId}"]`).exists()).toBe(true)
+    expect(wrapper.find(`[data-ui="agent-workspace.run.${other.runId}"]`).exists()).toBe(false)
+    await search.setValue(ORIGIN_TICKET_REF)
+    expect(wrapper.find(`[data-ui="agent-workspace.run.${named.runId}"]`).exists()).toBe(true)
+    expect(wrapper.find(`[data-ui="agent-workspace.run.${other.runId}"]`).exists()).toBe(false)
+    await search.setValue(AGENT_WORKBENCH_COPY.runKinds.author)
+    expect(wrapper.find(`[data-ui="agent-workspace.run.${other.runId}"]`).exists()).toBe(true)
+    expect(wrapper.find(`[data-ui="agent-workspace.run.${named.runId}"]`).exists()).toBe(false)
+  })
+
   it('shows run origin metadata in Map, inspector and Workbench', async () => {
     const run = agentRun({ displayName: ORIGIN_DISPLAY_NAME, provider: ORIGIN_PROVIDER, ticketRef: ORIGIN_TICKET_REF })
     mocks.listAgentRuns.mockResolvedValueOnce({ rows: [run], nextCursor: null })

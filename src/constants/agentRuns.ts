@@ -41,19 +41,21 @@ export const AGENT_MAP_NODE_GAP = { top: 48, repoX: 32, runX: 620, worktreeX: 33
 export const AGENT_MAP_ZOOM_MIN = 0.5
 export const AGENT_MAP_ZOOM_MAX = 1.5
 export const AGENT_MAP_ZOOM_STEP = 0.1
+export const AGENT_RUN_SHORT_ID_LENGTH = 8
 export const AGENT_METRICS_DAY_LIMIT = 7
 export const AGENT_DATE_KEY_LENGTH = 10
 
 export const AGENT_WORKBENCH_COPY = {
   newTask: 'New agent task',
   workspaceAgents: 'Workspace agents',
-  searchRuns: 'Search runs, kinds or worktrees',
+  searchRuns: 'Search runs, names, providers, tickets or worktrees',
   noMatches: 'No matching agent runs.',
   selectRun: 'Select a run to inspect its activity.',
   runningCount: 'running',
   queuedCount: 'queued',
   attention: 'Attention required',
   runKinds: { localTask: 'Local task', author: 'Agent as author', reviewer: 'Review', conflict: 'Conflict resolution' },
+  runTitle: (kind: string, shortId: string) => `${kind} · ${shortId}`,
   detailTabs: { overview: 'Overview', timeline: 'Timeline', events: 'All events', messages: 'Messages', tools: 'Tools & audit' },
   consoleTabs: { output: 'Output', comments: 'Comments', raw: 'Raw log' },
   provider: 'Provider',

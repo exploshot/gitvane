@@ -119,7 +119,7 @@ impl AdvisoryPublication {
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::RUSR | Mode::WUSR,
         )
-        .map_err(fault)?;
+        .map_err(|error| directory_error(error, &self.worktree_path))?;
         let mut file = File::from(descriptor);
         let mut published = false;
         let outcome = (|| -> WorkerResult<()> {

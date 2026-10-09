@@ -42,7 +42,7 @@ use watch_binding::DaemonWatchHub;
 use workspace_runtime::remote_watch::RemoteWatchOwner;
 use workspace_runtime::repository_watch::MAX_SUBSCRIPTIONS;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -191,16 +191,37 @@ struct Session {
     clone_progress_receiver: Mutex<Option<CloneProgressReceiver>>,
     worker_output: WorkerFrameSink,
     worker_output_receiver: Mutex<Option<WorkerFrameReceiver>>,
-    workers: Mutex<BTreeMap<RequestId, WorkerEntry>>,
+    workers: Mutex<WorkerSlots>,
     cleanup_failed: Arc<AtomicBool>,
 }
 
 // see NGG-243
 struct WorkerEntry {
     grant: RemoteGrantId,
-    process: Arc<WorkerExecution>,
-    activation: Option<oneshot::Sender<()>>,
+    abort: Arc<LaunchAbort>,
     teardown: Arc<WorkerTeardown>,
+}
+
+#[derive(Default)]
+struct WorkerSlots {
+    active: BTreeMap<RequestId, WorkerEntry>,
+    pending: BTreeSet<RequestId>,
+}
+
+struct WorkerReservation {
+    session: Arc<Session>,
+    key: RequestId,
+}
+
+impl Drop for WorkerReservation {
+    fn drop(&mut self) {
+        match cleanup_lock(&self.session.workers) {
+            Ok(mut workers) => {
+                workers.pending.remove(&self.key);
+            }
+            Err(_) => self.session.cleanup_failed.store(true, Ordering::Release),
+        }
+    }
 }
 
 struct WorkerTeardown {
@@ -235,6 +256,10 @@ pub struct WorkerHost {
     ttl: Duration,
     heartbeat: Duration,
     backend: Option<Arc<dyn ContainedWorkerBackend>>,
+    #[cfg(feature = "test-support")]
+    before_start: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(feature = "test-support")]
+    after_launch: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 impl WorkerHost {
     pub fn new(
@@ -255,11 +280,33 @@ impl WorkerHost {
         #[cfg(not(feature = "test-support"))]
         let backend = Some(Arc::new(MicroVmWorkerBackend::unavailable(missing_worker_vm()))
             as Arc<dyn ContainedWorkerBackend>);
-        Ok(Self { profiles, processes, limits, ttl, heartbeat, backend })
+        Ok(Self {
+            profiles,
+            processes,
+            limits,
+            ttl,
+            heartbeat,
+            backend,
+            #[cfg(feature = "test-support")]
+            before_start: None,
+            #[cfg(feature = "test-support")]
+            after_launch: None,
+        })
     }
 
     pub fn with_contained_backend(mut self, backend: Arc<dyn ContainedWorkerBackend>) -> Self {
         self.backend = Some(backend);
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_launch_observers(
+        mut self,
+        before_start: Option<Arc<dyn Fn() + Send + Sync>>,
+        after_launch: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Self {
+        self.before_start = before_start;
+        self.after_launch = after_launch;
         self
     }
 
@@ -303,6 +350,7 @@ struct LaunchAbort {
 struct LaunchAbortState {
     cancelled: bool,
     process: Option<Arc<WorkerExecution>>,
+    activation: Option<oneshot::Sender<()>>,
 }
 
 impl LaunchAbort {
@@ -313,18 +361,36 @@ impl LaunchAbort {
         stop.checkpoint()
     }
 
-    fn register(&self, process: Arc<WorkerExecution>) -> Result<()> {
+    fn register(
+        &self,
+        process: Arc<WorkerExecution>,
+        activation: Option<oneshot::Sender<()>>,
+    ) -> Result<()> {
         let mut state = lock(&self.state)?;
         if state.cancelled {
             process.cancel();
+        } else {
+            state.activation = activation;
         }
         state.process = Some(process);
+        Ok(())
+    }
+
+    fn activate(&self, delivered: bool) -> Result<()> {
+        let mut state = lock(&self.state)?;
+        if let Some(activate) = state.activation.take()
+            && (!delivered || activate.send(()).is_err())
+            && let Some(process) = &state.process
+        {
+            process.cancel();
+        }
         Ok(())
     }
 
     fn cancel(&self) -> Result<()> {
         let mut state = lock(&self.state)?;
         state.cancelled = true;
+        state.activation = None;
         if let Some(process) = &state.process {
             process.cancel();
         }
@@ -939,7 +1005,7 @@ impl DaemonReadBinding {
             .cloned()
             .ok_or_else(|| refusal(SESSION_REFUSED))?;
         let workers = lock(&session.workers)?;
-        Ok(workers.len())
+        Ok(workers.active.len())
     }
 
     pub async fn grant_repository(
@@ -1383,16 +1449,37 @@ impl DaemonReadBinding {
         if self.lifecycle.closed.load(Ordering::Acquire) {
             return Err(refusal(SESSION_REFUSED));
         }
-        if workers.len() >= MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION {
+        if workers.active.len() + workers.pending.len() >= MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION {
             return Err(refusal(WORKER_CAPACITY));
         }
-        if workers.contains_key(&key) {
+        if workers.active.contains_key(&key) || workers.pending.contains(&key) {
             return Err(refusal(DUPLICATE_JOB));
         }
         abort.checkpoint(&stop)?;
+        workers.pending.insert(key);
+        drop(workers);
+        let _reservation = WorkerReservation { session: Arc::clone(&bound.session), key };
         let repository_lease = self.worker_repository_lease(bound.admission(), &owner, task_id)?;
         let timing = WorkerTiming { ttl: host.ttl, heartbeat_interval: host.heartbeat };
-        abort.checkpoint(&stop)?;
+        let admission = (|| {
+            bound.checkpoint()?;
+            if self.lifecycle.closed.load(Ordering::Acquire) {
+                return Err(refusal(SESSION_REFUSED));
+            }
+            abort.checkpoint(&stop)
+        })();
+        if let Err(error) = admission {
+            remove_worker_repository_lease(
+                &self.worker_repository_leases,
+                bound.grant.admission.common(),
+                &repository_lease,
+            )?;
+            return Err(error);
+        }
+        #[cfg(feature = "test-support")]
+        if let Some(observer) = &host.before_start {
+            observer();
+        }
         let started = match (backend, task) {
             (Some(backend), Some(task)) => start_owned_contained_worker(
                 Arc::clone(&self.leases),
@@ -1429,7 +1516,6 @@ impl DaemonReadBinding {
         };
         let lease = RemoteLeaseId::try_from(process.id().to_hex());
         let process = Arc::new(process);
-        abort.register(Arc::clone(&process))?;
         let teardown =
             Arc::new(WorkerTeardown { result: Mutex::new(None), notified: Notify::new() });
         let (activate, activation) = oneshot::channel();
@@ -1446,12 +1532,24 @@ impl DaemonReadBinding {
                 None
             }
         };
-        workers.insert(
+        if let Err(error) = abort.register(Arc::clone(&process), stream.as_ref().map(|_| activate))
+        {
+            process.cancel();
+            return Err(error);
+        }
+        let mut workers = match lock(&bound.session.workers) {
+            Ok(workers) => workers,
+            Err(error) => {
+                abort.cancel()?;
+                return Err(error);
+            }
+        };
+        workers.pending.remove(&key);
+        workers.active.insert(
             key,
             WorkerEntry {
                 grant: grant_id.clone(),
-                process: Arc::clone(&process),
-                activation: stream.as_ref().map(|_| activate),
+                abort: Arc::clone(&abort),
                 teardown: Arc::clone(&teardown),
             },
         );
@@ -1476,19 +1574,11 @@ impl DaemonReadBinding {
         drop(workers);
         let lease = lease?;
         if let Err(error) = readiness.wait_started(CONTAINED_LAUNCH_ACK_WAIT) {
-            readiness.cancel();
-            let mut workers = lock(&bound.session.workers)?;
-            if let Some(entry) = workers.get_mut(&key) {
-                entry.activation = None;
-            }
+            abort.cancel()?;
             return Err(worker_error(error));
         }
         if let Err(error) = abort.checkpoint(&stop) {
-            readiness.cancel();
-            let mut workers = lock(&bound.session.workers)?;
-            if let Some(entry) = workers.get_mut(&key) {
-                entry.activation = None;
-            }
+            abort.cancel()?;
             return Err(error);
         }
         Ok(lease)
@@ -1837,7 +1927,7 @@ fn slot_release(session: Arc<Session>, key: RequestId, grant: RemoteGrantId) -> 
     TerminalReceipt::new(move |written| {
         match cleanup_lock(&session.workers) {
             Ok(mut workers) => {
-                workers.remove(&key);
+                workers.active.remove(&key);
             }
             Err(_) => session.cleanup_failed.store(true, Ordering::Release),
         }
@@ -1856,14 +1946,13 @@ fn slot_release(session: Arc<Session>, key: RequestId, grant: RemoteGrantId) -> 
 
 fn cancel_workers(session: &Session, grant: Option<&RemoteGrantId>) -> Result<()> {
     let mut workers = cleanup_lock(&session.workers)?;
-    for entry in workers.values_mut() {
+    for entry in workers.active.values_mut() {
         let owned = match grant {
             Some(grant) => &entry.grant == grant,
             None => true,
         };
         if owned {
-            entry.activation = None;
-            entry.process.cancel();
+            entry.abort.cancel()?;
         }
     }
     Ok(())
@@ -1875,9 +1964,8 @@ fn cancel_grant_workers(
 ) -> Result<Vec<Arc<WorkerTeardown>>> {
     let mut workers = cleanup_lock(&session.workers)?;
     let mut teardown = Vec::new();
-    for entry in workers.values_mut().filter(|entry| &entry.grant == grant) {
-        entry.activation = None;
-        entry.process.cancel();
+    for entry in workers.active.values_mut().filter(|entry| &entry.grant == grant) {
+        entry.abort.cancel()?;
         teardown.push(Arc::clone(&entry.teardown));
     }
     Ok(teardown)
@@ -2056,7 +2144,7 @@ impl ReadHandler for DaemonReadBinding {
             clone_progress_receiver: Mutex::new(Some(clone_progress_receiver)),
             worker_output,
             worker_output_receiver: Mutex::new(Some(worker_output_receiver)),
-            workers: Mutex::new(BTreeMap::new()),
+            workers: Mutex::new(WorkerSlots::default()),
             cleanup_failed: Arc::clone(&self.lifecycle.cleanup_failed),
         });
         if let Err(error) = self.start_watches(&welcome.session_id, &session) {
@@ -2156,12 +2244,8 @@ impl ReadHandler for DaemonReadBinding {
             .cloned()
             .ok_or_else(|| refusal(SESSION_REFUSED))?;
         let mut workers = lock(&session.workers)?;
-        let Some(entry) = workers.get_mut(&id) else { return Ok(()) };
-        let Some(activate) = entry.activation.take() else { return Ok(()) };
-        if !delivered || activate.send(()).is_err() {
-            entry.process.cancel();
-        }
-        Ok(())
+        let Some(entry) = workers.active.get_mut(&id) else { return Ok(()) };
+        entry.abort.activate(delivered)
     }
 
     fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> Result<RemoteGrantId> {
@@ -2269,7 +2353,15 @@ impl ReadHandler for DaemonReadBinding {
                 let binding = self.clone();
                 let result = tokio::task::spawn_blocking(move || {
                     let _operation_guard = operation_guard;
-                    binding.worker_control(authority, operation)
+                    let result = binding.worker_control(authority, operation);
+                    #[cfg(feature = "test-support")]
+                    if result.is_ok()
+                        && let Some(observer) =
+                            binding.workers.as_ref().and_then(|host| host.after_launch.as_ref())
+                    {
+                        observer();
+                    }
+                    result
                 })
                 .await
                 .map_err(|_| refusal(CONTROL_JOIN_FAILED))?

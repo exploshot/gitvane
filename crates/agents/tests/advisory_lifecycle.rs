@@ -144,6 +144,56 @@ async fn list_cannot_pass_launch_lock_before_first_advisory() {
     assert!(advisory_written);
 }
 
+#[test]
+fn removed_directory_after_owner_lock_maps_temporary_open_to_path_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().canonicalize().unwrap();
+    let common = worktree.join(".git");
+    let advisory = common.join("worktrees").join("agent");
+    std::fs::create_dir_all(&advisory).unwrap();
+    let (entered_sender, entered_receiver) = mpsc::channel();
+    let (clock_release, clock_released) = mpsc::channel();
+    let clock = FirstAdvisoryClock {
+        calls: AtomicUsize::new(0),
+        entered: entered_sender,
+        release: Mutex::new(clock_released),
+    };
+    let service = Arc::new(LeaseService::new(1, Arc::new(clock)).unwrap());
+    let handle = service
+        .register_worktree(Arc::new(Authority::new(worktree.clone(), common, advisory.clone())))
+        .unwrap();
+    let (launch_sender, launch_receiver) = mpsc::channel();
+    let launch = std::thread::spawn(move || {
+        let result = start_owned_worker(
+            service,
+            handle,
+            OWNER,
+            TASK,
+            WorkerTiming { ttl: RELEASE_TTL, heartbeat_interval: RELEASE_HEARTBEAT },
+            |_| Ok(()),
+        );
+        launch_sender.send(result).unwrap();
+    });
+    entered_receiver.recv_timeout(OBSERVATION_DEADLINE).unwrap();
+    let owner = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(advisory.join(OWNER_LOCK_FILE))
+        .unwrap();
+    assert!(matches!(
+        rustix::fs::flock(&owner, rustix::fs::FlockOperation::NonBlockingLockExclusive),
+        Err(rustix::io::Errno::WOULDBLOCK)
+    ));
+    std::fs::remove_dir_all(&advisory).unwrap();
+    clock_release.send(()).unwrap();
+    let result = launch_receiver.recv_timeout(OBSERVATION_DEADLINE).unwrap();
+    assert!(matches!(
+        result,
+        Err(WorkerError::Operation(Error::RepositoryPathUnavailable { path })) if path == worktree
+    ));
+    launch.join().unwrap();
+}
+
 #[tokio::test]
 async fn owned_worker_publishes_renews_and_cleans_its_advisory_after_join() {
     let root = tempfile::tempdir().unwrap();

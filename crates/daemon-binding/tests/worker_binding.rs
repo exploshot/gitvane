@@ -324,12 +324,23 @@ fn binding_with_clock_and_backend(
     clock: Arc<dyn LeaseClock>,
     backend: Option<Arc<dyn ContainedWorkerBackend>>,
 ) -> TestResult<(DaemonReadBinding, Arc<LeaseService>)> {
+    binding_with_observers(repository, markers, clock, backend, None, None)
+}
+
+fn binding_with_observers(
+    repository: &Repository,
+    markers: &Path,
+    clock: Arc<dyn LeaseClock>,
+    backend: Option<Arc<dyn ContainedWorkerBackend>>,
+    before_start: Option<Arc<dyn Fn() + Send + Sync>>,
+    after_launch: Option<Arc<dyn Fn() + Send + Sync>>,
+) -> TestResult<(DaemonReadBinding, Arc<LeaseService>)> {
     let leases = Arc::new(LeaseService::new(LEASE_CAPACITY, clock)?);
     let mut repositories = vec![(text(MAIN)?, Arc::new(repository.scope.admit(&repository.main)?))];
     for (index, path) in repository.agents.iter().enumerate() {
         repositories.push((text(&agent_label(index))?, Arc::new(repository.scope.admit(path)?)));
     }
-    let worker_host = host(markers)?;
+    let worker_host = host(markers)?.with_launch_observers(before_start, after_launch);
     let worker_host = match backend {
         Some(backend) => worker_host.with_contained_backend(backend),
         None => worker_host,
@@ -377,13 +388,23 @@ async fn daemon() -> TestResult<Daemon> {
 async fn daemon_with_backend(
     backend: Option<Arc<dyn ContainedWorkerBackend>>,
 ) -> TestResult<Daemon> {
+    daemon_with_observers(backend, None, None).await
+}
+
+async fn daemon_with_observers(
+    backend: Option<Arc<dyn ContainedWorkerBackend>>,
+    before_start: Option<Arc<dyn Fn() + Send + Sync>>,
+    after_launch: Option<Arc<dyn Fn() + Send + Sync>>,
+) -> TestResult<Daemon> {
     let repository = repository()?;
     let markers = tempfile::tempdir()?;
-    let (binding, leases) = binding_with_clock_and_backend(
+    let (binding, leases) = binding_with_observers(
         &repository,
         markers.path(),
         Arc::new(SystemLeaseClock::default()),
         backend,
+        before_start,
+        after_launch,
     )?;
     let server = RemoteServer::new(
         binding.clone(),
@@ -607,7 +628,14 @@ async fn launch_waits_for_advisory_owner_lock_then_publishes_worker() -> TestRes
 
 #[tokio::test(flavor = "current_thread")]
 async fn cancelled_launch_waiting_for_advisory_owner_never_starts_worker() -> TestResult {
-    let daemon = daemon().await?;
+    let started = Arc::new(AtomicBool::new(false));
+    let observed = Arc::clone(&started);
+    let daemon = daemon_with_observers(
+        None,
+        Some(Arc::new(move || observed.store(true, Ordering::Release))),
+        None,
+    )
+    .await?;
     let attempted = observe_owner_lock_attempt(&daemon.leases)?;
     let agent = daemon.agent(0)?;
     let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
@@ -644,7 +672,53 @@ async fn cancelled_launch_waiting_for_advisory_owner_never_starts_worker() -> Te
         }
     })
     .await??;
+    assert!(!started.load(Ordering::Acquire));
     assert!(markers(daemon.markers.path())?.is_empty());
+    daemon.disconnect_and_drain().await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn aborted_request_after_launch_completion_releases_pending_activation() -> TestResult {
+    let entered = Arc::new(Notify::new());
+    let signal = Arc::clone(&entered);
+    let (release, released) = std::sync::mpsc::channel();
+    let released = Arc::new(Mutex::new(released));
+    let daemon = daemon_with_observers(
+        None,
+        None,
+        Some(Arc::new(move || {
+            signal.notify_one();
+            released.lock().unwrap().recv().unwrap();
+        })),
+    )
+    .await?;
+    let agent = daemon.agent(0)?;
+    let launching = request(
+        daemon.client.welcome(),
+        agent,
+        1,
+        launch(SLEEPER, "task-aborted-after-launch", "completion-race")?,
+    )?;
+    let binding = daemon.binding.clone();
+    let task =
+        tokio::spawn(async move { binding.execute(launching, Cancellation::default()).await });
+    timeout(WAIT, entered.notified()).await?;
+    assert_eq!(daemon.binding.active_workers(&daemon.session())?, 1);
+    assert_eq!(daemon.leases.snapshot()?.len(), 1);
+    task.abort();
+    release.send(())?;
+    assert!(timeout(WAIT, task).await?.is_err_and(|error| error.is_cancelled()));
+    timeout(WAIT, async {
+        loop {
+            if daemon.binding.active_workers(&daemon.session())? == 0
+                && daemon.leases.snapshot()?.is_empty()
+            {
+                return Ok::<(), Box<dyn std::error::Error>>(());
+            }
+            tokio::time::sleep(PUBLICATION_LOCK_RETRY).await;
+        }
+    })
+    .await??;
     daemon.disconnect_and_drain().await
 }
 

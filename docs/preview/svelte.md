@@ -23,9 +23,10 @@ region and draws a temporary overlay without remounting the application, so
 context, stores and router state stay in place.
 
 The review panel shows only source paths in the complete changed-file set for
-the selected PR revision. A changed Svelte path without a mounted client
-region is labeled unsupported. This includes server-only output and hydration
-gaps. If the current page reports only instances from other files, the panel says so.
+the selected PR revision. A changed Svelte path without a reported client
+region is labeled as unreported on the current page. The file may render on
+another route. If the current page reports only instances from other files,
+the panel says so.
 Missing metadata reports an unsupported adapter state; manual browser
 navigation remains available. Route hints are not emitted because DOM source
 locations do not establish route reachability.

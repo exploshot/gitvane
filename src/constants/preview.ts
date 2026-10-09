@@ -63,7 +63,7 @@ export const PREVIEW_COPY = {
   adapterEmpty: 'No rendered instances are reported.',
   adapterNoChangedInstances: 'The current page reports rendered instances, but none matches a changed Svelte file.',
   adapterChangedFilesUnavailable: 'Changed files are unavailable. Manual navigation is available.',
-  adapterSourceUnsupported: (path: string) => `${path}: mounted source metadata is unavailable. Manual navigation is available.`,
+  adapterSourceNotReported: (path: string) => `${path}: no rendered instance is reported on the current page. Manual navigation is available.`,
   adapterRoutes: 'Route hints',
   adapterRoutesHint: 'Routes are hints; reachability is not guaranteed.',
   adapterFocus: 'Focus instance',

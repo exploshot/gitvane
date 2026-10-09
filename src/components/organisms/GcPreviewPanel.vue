@@ -100,7 +100,7 @@ const mappedInstances = computed(() => {
   const paths = new Set(svelteChangedPaths.value)
   return snapshot.instances.filter(instance => paths.has(`${prefix}${instance.source.path}`))
 })
-const unmappedSveltePaths = computed(() => {
+const unreportedSveltePaths = computed(() => {
   const paths = svelteChangedPaths.value
   if (paths === null) return []
   const root = state.value?.settings?.proposal.projectRoot
@@ -368,7 +368,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
               @click="focusInstance(instance.instanceId)">{{ copy.adapterFocus }}</GcButton>
           </li>
         </ul>
-        <p v-for="path in unmappedSveltePaths" :key="path">{{ copy.adapterSourceUnsupported(path) }}</p>
+        <p v-for="path in unreportedSveltePaths" :key="path">{{ copy.adapterSourceNotReported(path) }}</p>
         <div v-if="visibleAdapter.routeCandidates.length > 0">
           <h4>{{ copy.adapterRoutes }}</h4>
           <p>{{ copy.adapterRoutesHint }}</p>

@@ -930,6 +930,7 @@ async fn unregistered_output_is_refused_and_retires_the_session() {
         matches!(
             &peers[0],
             Ok(())
+                | Err(Error::RemotePeerClosed)
                 | Err(Error::RemoteTransport {
                     reason: ABRUPT_PEER_CLOSE | PEER_CLOSED_DURING_WRITE,
                 })

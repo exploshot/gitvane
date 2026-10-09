@@ -1,39 +1,51 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, nextTick } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useClock } from '@/composables/useClock'
+import { relativeShort } from '@/composables/useRelativeTime'
 import {
   PR_DASHBOARD_COPY,
+  PR_DASHBOARD_ROW_HEIGHT_PX,
+  PR_FILTER_LABEL,
   PR_LIST_OVERSCAN_ROWS,
   PR_REVIEW_DECISION_COPY,
   PR_REVIEW_DECISION_TONE,
-  PR_ROW_HEIGHT_PX,
-  PR_SHORT_OID_LENGTH,
+  PR_STATE_COPY,
+  PR_STATE_TONE,
   PR_UNKNOWN_AUTHOR_INITIALS,
   PR_UNKNOWN_AUTHOR_LABEL,
 } from '@/constants/pullRequestDashboard'
 import { INITIALS_LENGTH } from '@/constants/repositoryView'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { NormalizedPullRequest } from '@/types/generated/bindings'
 
 const store = usePullRequestDashboardStore()
-const { displayItems, selectedIndex, emptyState, repository, viewRows, truncated, hasMore, syncState } = storeToRefs(store)
+const { displayItems, selectedIndex, emptyState, repository, viewRows, truncated, hasMore, syncState, filter } = storeToRefs(store)
+const settings = useSettingsStore()
+const now = useClock()
+const previewId = ref<string | null>(null)
+watch(() => [repository.value?.connectionId, repository.value?.remoteId], () => { previewId.value = null })
 useBackgroundStatusTask({ kind: 'component-progress', active: () => store.loadState === 'loading',
   subject: () => PR_DASHBOARD_COPY.loading, identityKey: () => repository.value?.remoteId ?? null,
   failure: () => store.listError })
 
 const items = computed(() => displayItems.value)
+const rowHeightPx = computed(() => PR_DASHBOARD_ROW_HEIGHT_PX[settings.density])
+const selectedPreview = computed(() => items.value.find(item => item.id === previewId.value) ?? null)
+const filterLabel = computed(() => PR_FILTER_LABEL[filter.value])
 const { containerRef, visibleItems, range, totalHeightPx, onScroll, scrollTo } = useFixedRowVirtualizer(
-  items, PR_ROW_HEIGHT_PX, PR_LIST_OVERSCAN_ROWS,
+  items, rowHeightPx, PR_LIST_OVERSCAN_ROWS,
 )
 
 function authorInitials(author: string | null): string {
@@ -50,14 +62,20 @@ function authorLabel(author: string | null): string {
   return author ?? PR_UNKNOWN_AUTHOR_LABEL
 }
 
-function shortOid(oid: string): string {
-  return oid.slice(0, PR_SHORT_OID_LENGTH)
+function activityLabel(updatedAt: number | null): string {
+  return updatedAt === null ? PR_DASHBOARD_COPY.activityUnavailable : PR_DASHBOARD_COPY.updated(relativeShort(updatedAt, now.value))
+}
+
+function selectPreview(index: number): void {
+  store.selectIndex(index)
+  previewId.value = store.selectedItem?.id ?? null
 }
 
 function openReview(pr: NormalizedPullRequest): void {
   const repo = repository.value
   if (repo === null) return
   const viewRow = viewRows.value.find(row => row.pullRequest.id === pr.id)
+  if (store.activeView !== null && viewRow === undefined) return
   const remoteId = viewRow?.repositoryRemoteId ?? repo.remoteId
   const fullPath = viewRow?.repositoryFullPath ?? repo.fullPath
   useWorkspaceStore().openReviewTab({ connectionId: repo.connectionId, remoteId, fullPath, number: pr.number }, `#${pr.number} ${pr.title}`)
@@ -68,9 +86,9 @@ async function focusSelected(index: number): Promise<void> {
   const container = containerRef.value
   const item = items.value[index]
   if (container === null || item === undefined) return
-  const top = index * PR_ROW_HEIGHT_PX
+  const top = index * rowHeightPx.value
   if (top < container.scrollTop) scrollTo(top)
-  else if (top + PR_ROW_HEIGHT_PX > container.scrollTop + container.clientHeight) scrollTo(top + PR_ROW_HEIGHT_PX - container.clientHeight)
+  else if (top + rowHeightPx.value > container.scrollTop + container.clientHeight) scrollTo(top + rowHeightPx.value - container.clientHeight)
   await nextTick()
   container.querySelector<HTMLButtonElement>(`[data-pr-id="${CSS.escape(item.id)}"]`)?.focus()
 }
@@ -79,10 +97,12 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     store.selectNext()
+    previewId.value = store.selectedItem?.id ?? null
     void focusSelected(store.selectedIndex)
   } else if (event.key === 'ArrowUp') {
     event.preventDefault()
     store.selectPrevious()
+    previewId.value = store.selectedItem?.id ?? null
     void focusSelected(store.selectedIndex)
   } else if (event.key === 'Enter') {
     const item = store.selectedItem
@@ -103,15 +123,18 @@ function onKeydown(event: KeyboardEvent): void {
     </GcEmptyState>
     <GcEmptyState v-else-if="emptyState === 'listError'" icon="failed" :line="PR_DASHBOARD_COPY.listError" :detail="PR_DASHBOARD_COPY.listErrorDetail" />
     <div v-else-if="emptyState === 'loading'" />
-    <GcEmptyState v-else-if="emptyState === 'noOpenPrs'" icon="pullRequests" :line="PR_DASHBOARD_COPY.noOpenPrs" :detail="PR_DASHBOARD_COPY.noOpenPrsDetail" />
+    <GcEmptyState v-else-if="emptyState === 'noOpenPrs'" icon="pullRequests" :line="PR_DASHBOARD_COPY.noOpenPrs" :detail="PR_DASHBOARD_COPY.noOpenPrsDetail(filterLabel)">
+      <GcButton v-if="filter !== 'all'" class="mt-gc-8" data-ui="pull-request-list.show-all" @click="store.setFilter('all')">{{ PR_DASHBOARD_COPY.showAllStates }}</GcButton>
+    </GcEmptyState>
     <GcEmptyState v-else-if="emptyState === 'filteredOut'" icon="search" :line="PR_DASHBOARD_COPY.filteredOut" :detail="PR_DASHBOARD_COPY.filteredOutDetail" />
     <template v-else>
       <p v-if="truncated" role="status" class="border-b border-bd px-gc-14 py-gc-8 text-gc-10_5 text-tx3">{{ PR_DASHBOARD_COPY.truncated }}</p>
+      <div class="flex min-h-0 min-w-0 flex-1 max-md:flex-col">
       <div
         ref="containerRef"
         data-ui="pull-request-scroll"
         role="listbox"
-        class="relative flex-1 overflow-y-auto focus-visible:outline focus-visible:outline-ac"
+        class="relative min-w-0 flex-1 overflow-y-auto focus-visible:outline focus-visible:outline-ac"
         tabindex="-1"
         @scroll="onScroll"
         @keydown="onKeydown"
@@ -123,35 +146,53 @@ function onKeydown(event: KeyboardEvent): void {
             type="button"
             role="option"
             :data-pr-id="pr.id"
-            :aria-selected="range.first + index === selectedIndex"
+            :aria-selected="pr.id === previewId"
             :aria-setsize="displayItems.length"
             :aria-posinset="range.first + index + 1"
             :tabindex="range.first + index === selectedIndex ? 0 : -1"
-            class="absolute inset-x-0 flex items-center gap-gc-10 border-b border-bd px-gc-14 text-left focus-visible:outline focus-visible:outline-ac hover:bg-elev"
-            :class="range.first + index === selectedIndex ? 'bg-acbg' : ''"
-            :style="{ top: `${(range.first + index) * PR_ROW_HEIGHT_PX}px`, height: `${PR_ROW_HEIGHT_PX}px` }"
-            @click="store.selectIndex(range.first + index); openReview(pr)"
+            class="absolute inset-x-0 flex flex-col justify-center gap-gc-5 overflow-hidden border-b border-bd px-gc-14 text-left focus-visible:outline focus-visible:outline-ac hover:bg-elev"
+            :class="pr.id === previewId ? 'bg-acbg' : ''"
+            :style="{ top: `${(range.first + index) * rowHeightPx}px`, height: `${rowHeightPx}px` }"
+            @click="selectPreview(range.first + index)"
           >
-            <span class="w-gc-56 shrink-0 font-mono text-gc-11_5 text-tx3">#{{ pr.number }}</span>
-            <GcUserAvatar :initials="authorInitials(pr.author)" :label="authorLabel(pr.author)" size="row" />
-            <span class="min-w-0 flex-1 truncate text-gc-12" :title="pr.title">{{ pr.title }}</span>
-            <!-- see NGG-228: the wire has no branch names; headOid/baseOid only -->
-            <span class="flex shrink-0 items-center gap-gc-5">
-              <GcBranchChip :name="shortOid(pr.headOid)" />
-              <template v-if="pr.baseOid">
-                <span class="text-tx3">&rarr;</span>
-                <GcBranchChip :name="shortOid(pr.baseOid)" />
-              </template>
+            <span class="flex min-w-0 items-center gap-gc-8">
+              <span class="shrink-0 font-mono text-gc-11_5 text-tx3">#{{ pr.number }}</span>
+              <span class="min-w-0 flex-1 truncate text-gc-12 font-semibold" :title="pr.title">{{ pr.title }}</span>
+              <GcStatusPill :tone="PR_STATE_TONE[pr.state]" :label="PR_STATE_COPY[pr.state]" />
             </span>
-            <!-- see NGG-228: the wire carries no comment count for a row -->
-            <GcStatusPill
-              v-if="pr.reviewDecision !== null"
-              class="shrink-0"
-              :tone="PR_REVIEW_DECISION_TONE[pr.reviewDecision]"
-              :label="PR_REVIEW_DECISION_COPY[pr.reviewDecision]"
-            />
+            <span class="flex min-w-0 items-center gap-gc-7 text-gc-11 text-tx3">
+              <GcUserAvatar :initials="authorInitials(pr.author)" :label="authorLabel(pr.author)" size="row" />
+              <span class="max-w-gc-96 truncate text-tx2">{{ authorLabel(pr.author) }}</span>
+              <span class="shrink-0">{{ activityLabel(pr.providerUpdatedAt) }}</span>
+              <GcStatusPill v-if="pr.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[pr.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[pr.reviewDecision]" />
+              <span v-else class="truncate">{{ PR_DASHBOARD_COPY.reviewUnavailable }}</span>
+              <span class="truncate">{{ PR_DASHBOARD_COPY.checksUnavailable }}</span>
+            </span>
+            <span class="flex min-w-0 items-center gap-gc-8 text-gc-10_5 text-tx3">
+              <GcTooltip v-slot="{ describedBy }" :text="PR_DASHBOARD_COPY.commitOids(pr.headOid, pr.baseOid)">
+                <span class="truncate" :aria-describedby="describedBy">{{ PR_DASHBOARD_COPY.branchUnavailable }}</span>
+              </GcTooltip>
+              <span v-for="label in pr.labels ?? []" :key="label" class="max-w-gc-96 truncate rounded-gc-20 bg-elev2 px-gc-7 py-gc-2 text-tx2">{{ label }}</span>
+              <span class="min-w-0 truncate">{{ PR_DASHBOARD_COPY.detailsUnavailable }}</span>
+            </span>
           </button>
         </div>
+      </div>
+      <aside v-if="selectedPreview !== null" class="w-2/5 min-w-gc-280 max-w-md overflow-y-auto border-l border-bd bg-panel max-md:max-h-gc-260 max-md:w-full max-md:min-w-0 max-md:border-l-0 max-md:border-t" :aria-label="PR_DASHBOARD_COPY.preview" data-ui="pull-request-preview">
+        <header class="flex items-start justify-between gap-gc-8 border-b border-bd p-gc-14">
+          <div class="min-w-0"><p class="font-mono text-gc-11 text-tx3">#{{ selectedPreview.number }}</p><h2 class="break-words text-gc-13 font-semibold">{{ selectedPreview.title }}</h2></div>
+          <button type="button" class="text-gc-11 text-tx3 hover:text-tx" @click="previewId = null">{{ PR_DASHBOARD_COPY.closePreview }}</button>
+        </header>
+        <div class="flex flex-col gap-gc-14 p-gc-14 text-gc-11_5">
+          <div class="flex flex-wrap items-center gap-gc-6"><GcStatusPill :tone="PR_STATE_TONE[selectedPreview.state]" :label="PR_STATE_COPY[selectedPreview.state]" /><span>{{ activityLabel(selectedPreview.providerUpdatedAt) }}</span></div>
+          <p>{{ authorLabel(selectedPreview.author) }}</p>
+          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.description }}</h3><p class="text-tx3">{{ PR_DASHBOARD_COPY.descriptionUnavailable }}</p></section>
+          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.checks }}</h3><p class="text-tx3">{{ PR_DASHBOARD_COPY.checksUnavailable }}</p></section>
+          <section><h3 class="mb-gc-4 font-semibold">{{ PR_DASHBOARD_COPY.reviewers }}</h3><p class="text-tx3">{{ PR_DASHBOARD_COPY.reviewerUnavailable }}</p><GcStatusPill v-if="selectedPreview.reviewDecision !== null" class="mt-gc-6" :tone="PR_REVIEW_DECISION_TONE[selectedPreview.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[selectedPreview.reviewDecision]" /></section>
+          <p class="text-tx3">{{ PR_DASHBOARD_COPY.detailsUnavailable }}</p>
+          <GcButton data-ui="pull-request-preview.open-review" @click="openReview(selectedPreview)">{{ PR_DASHBOARD_COPY.openReview }}</GcButton>
+        </div>
+      </aside>
       </div>
       <button v-if="hasMore" type="button" class="border-t border-bd px-gc-14 py-gc-10 text-gc-12 text-ac2" @click="store.loadMore()">{{ PR_DASHBOARD_COPY.loadMore }}</button>
     </template>

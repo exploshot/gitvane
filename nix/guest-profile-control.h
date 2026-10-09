@@ -1,0 +1,23 @@
+#define PROFILE_FRAME_VERSION 1
+#define PROFILE_FRAME_CHANNEL 4
+#define PROFILE_FRAME_METADATA_BYTES 74
+#define PROFILE_FRAME_MAX_PAYLOAD_BYTES 65536
+#define PROFILE_SESSION_BYTES 32
+#define PROFILE_NONCE_BYTES 32
+#define PROFILE_SEQUENCE_OFFSET 66
+#define PROFILE_PAYLOAD_OFFSET 74
+#define PROFILE_SEQUENCE_BYTES 8
+#define PROFILE_MAX_CLI_BYTES 64
+#define PROFILE_DIRECTORY_MODE 0700
+#define PROFILE_FILE_MODE 0600
+#define PROFILE_INSTALL "oauth-install:"
+#define PROFILE_INSTALLED "oauth-installed:"
+#define PROFILE_REVOKE "oauth-revoke:"
+#define PROFILE_REVOKED "oauth-revoked:"
+#define PROFILE_CODEX "codex"
+#define PROFILE_CLAUDE "claude"
+#define PROFILE_CODEX_FILE "auth.json"
+#define PROFILE_CLAUDE_FILE ".credentials.json"
+#ifndef PROFILE_ROOT
+#define PROFILE_ROOT "/run/gitvane"
+#endif

@@ -91,6 +91,10 @@ const CODEX_PROGRAM: &str = "/bin/codex";
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_CLI: &str = "codex";
 const CLAUDE_CLI: &str = "claude";
+const CODEX_HOME_KEY: &str = "CODEX_HOME";
+const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
+const CODEX_GUEST_PROFILE: &str = "/run/gitvane/codex";
+const CLAUDE_GUEST_PROFILE: &str = "/run/gitvane/claude";
 const MAX_CLI_ID_BYTES: usize = 64;
 const PROFILE_SEQUENCE: u64 = OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP;
 const PROFILE_RESIDUE: &str = "oauth-profile";
@@ -2818,6 +2822,20 @@ fn profile_control_payload(prefix: &[u8], cli: &str) -> Vec<u8> {
     payload
 }
 
+fn guest_subscription_command(command: &GuestCommandSpec, cli: &str) -> Result<GuestCommandSpec> {
+    let (key, path) = match cli {
+        CODEX_CLI => (CODEX_HOME_KEY, CODEX_GUEST_PROFILE),
+        CLAUDE_CLI => (CLAUDE_CONFIG_DIR_KEY, CLAUDE_GUEST_PROFILE),
+        _ => return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol)),
+    };
+    if command.environment.len() != 1 || command.environment[0].0 != key {
+        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol));
+    }
+    let mut guest = command.clone();
+    guest.environment[0].1 = path.to_owned();
+    Ok(guest)
+}
+
 fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
     Error::MicroVmRefused { stage, reason }
 }
@@ -3354,6 +3372,7 @@ impl AgentRunner for MicroVmRunner {
                 SessionCapacity::new(scratch_root, limits),
                 revision,
             )?;
+            let mut guest_command = None;
             if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
                 let lease = context.account_lease.as_ref().ok_or_else(|| Error::AgentTooling {
                     reason: AgentToolingRejection::ModelUnavailable,
@@ -3378,6 +3397,7 @@ impl AgentRunner for MicroVmRunner {
                         MicroVmRefusal::InvalidGuestProtocol,
                     ));
                 }
+                guest_command = Some(guest_subscription_command(command, &profile.cli)?);
                 spec = spec.with_selected_cli_profile(profile);
             }
             let attempt = context.attempt;
@@ -3412,7 +3432,7 @@ impl AgentRunner for MicroVmRunner {
             } else {
                 None
             };
-            if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
+            if let Some(command) = guest_command.as_ref() {
                 if let Err(error) = session.launch_cli(command).await {
                     session.stop(DEFAULT_STOP_GRACE).await?;
                     return Err(error);

@@ -3274,7 +3274,7 @@ async fn blocking_launch_and_native_io_leave_executor_responsive() {
 }
 
 #[tokio::test]
-async fn subscription_runner_installs_selected_profile_before_cli() {
+async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     let fixture = Fixture::new(None);
     let credential = b"selected-run-credential";
     let selected_account =
@@ -3298,7 +3298,7 @@ async fn subscription_runner_installs_selected_profile_before_cli() {
     .expect("task input");
     let session_id =
         CliSessionId::new("550e8400-e29b-41d4-a716-446655440000".to_owned()).expect("CLI session");
-    let command = GuestCommandSpec {
+    let guest_command = GuestCommandSpec {
         program: "/bin/codex",
         arguments: vec!["exec".to_owned(), "-".to_owned()],
         environment: vec![("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned())],
@@ -3307,11 +3307,13 @@ async fn subscription_runner_installs_selected_profile_before_cli() {
         resume_session: Some(session_id),
     };
     let expected = agents::microvm::task_protocol::encode_cli_request(
-        &command,
+        &guest_command,
         RUNTIME,
         agents::MAX_WORKER_OUTPUT_UPDATES,
     )
     .expect("resume request");
+    let mut command = guest_command;
+    command.environment[0].1 = fixture._root.path().join("host-profile").display().to_string();
     let context = RunContext {
         run_id: fixture.spec.description().run_id,
         attempt: RunAttempt::new(1),
@@ -4690,7 +4692,7 @@ async fn measured_cycle_rejects_public_session_residue() {
 
 #[tokio::test]
 #[ignore]
-async fn live_microvm_measurement() {
+async fn live_microvm_subscription_reaches_ready() {
     use measurement_harness::{
         ArtifactDigests, MeasurementClock, MeasurementResult, MeasurementSpec, MicroVmCycle,
         MonotonicClock, NativeHostProbe, NativeResourceProbe, SessionCycle, measure_microvm,
@@ -4721,6 +4723,8 @@ async fn live_microvm_measurement() {
     let kernel_digest = digest("NGG_MICROVM_BENCH_KERNEL_SHA256");
     let rootfs_digest = digest("NGG_MICROVM_BENCH_ROOTFS_SHA256");
     let manifest_digest = required("NGG_MICROVM_BENCH_MANIFEST_SHA256");
+    let credential =
+        fs::read(required("NGG_MICROVM_BENCH_PROFILE")).expect("live selected profile credential");
     let sidecar = if cfg!(target_os = "linux") {
         Some((
             PathBuf::from(required("NGG_MICROVM_BENCH_SIDECAR_DIR")),
@@ -4774,7 +4778,11 @@ async fn live_microvm_measurement() {
             artifacts,
             SessionCapacity::new(fixture.scratch_root, limits),
             REVISION,
-        )?;
+        )?
+        .with_selected_cli_profile(SelectedCliProfile::new(
+            "codex".to_owned(),
+            credential.clone(),
+        )?);
         let sql = Arc::new(store::open_app_sql_store(root.path())?);
         resource_roots.lock().expect("resource roots").push(root.path().to_path_buf());
         roots.lock().expect("fixture roots").push(root);

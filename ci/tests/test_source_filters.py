@@ -14,7 +14,7 @@ HOOKS_DIRECTORY = ROOT / '.claude/hooks'
 HOOK_MODULE_IMPORT = re.compile(r'^\s*from (\w+) import', re.M)
 REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
                   '.claude/hooks/session-start.sh'}
-PUBLIC_SOURCE_FUNCTIONS = 62
+PUBLIC_SOURCE_FUNCTIONS = 63
 
 
 class SourceFilters(unittest.TestCase):
@@ -63,6 +63,7 @@ class SourceFilters(unittest.TestCase):
         self.assertNotIn('.claude/hooks/git/pre-push', includes)
         self.assertIn('tools/e2e/**', includes)
         self.assertIn('nix/guest-inbox.h', includes)
+        self.assertIn('nix/guest-profile-control.h', includes)
         self.assertIn('nix/guest-mcp-relay.c', includes)
 
     def test_claude_worktree_directory_and_descendants_are_excluded(self):

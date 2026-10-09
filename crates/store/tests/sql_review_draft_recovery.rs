@@ -56,6 +56,54 @@ async fn a_draft_found_submitting_at_store_open_is_swept_to_unconfirmed() {
 }
 
 #[tokio::test]
+async fn gui_startup_waits_for_peer_submission_receipt() {
+    let directory = tempfile::TempDir::new().expect("temporary directory");
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let head = seeded_oid(HEAD_SEED);
+    let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
+    seed_chain_async(&owner, &head).await;
+    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    owner.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
+    owner.close().await.expect("owner closed");
+
+    let peer = store::open_peer_sql_store(&app_data_dir).expect("peer store opened");
+    peer.begin_review_draft_submission(
+        draft.id.clone(),
+        draft.pull_request_id.clone(),
+        SUBMITTING_AT,
+        None,
+    )
+    .await
+    .expect("peer submission started");
+
+    let reopened = store::open_app_sql_store(&app_data_dir).expect("owner store reopened");
+    let submitting = reopened
+        .find_review_draft(draft.id.clone())
+        .await
+        .expect("submitting draft lookup")
+        .expect("submitting draft present");
+    assert_eq!(submitting.state, ReviewDraftState::Submitting);
+
+    peer.transition_review_draft_state(
+        draft.id.clone(),
+        ReviewDraftState::Submitting,
+        ReviewDraftState::Submitted,
+        SUBMITTING_AT + 1,
+    )
+    .await
+    .expect("peer recorded provider receipt");
+    let submitted = reopened
+        .find_review_draft(draft.id)
+        .await
+        .expect("submitted draft lookup")
+        .expect("submitted draft present");
+    assert_eq!(submitted.state, ReviewDraftState::Submitted);
+
+    peer.close().await.expect("peer closed");
+    reopened.close().await.expect("owner closed");
+}
+
+#[tokio::test]
 async fn peer_recovery_targets_one_interrupted_draft_only_when_the_gui_owner_is_gone() {
     let directory = tempfile::TempDir::new().expect("temporary directory");
     let app_data_dir = directory.path().join(APP_DATA_CHILD);

@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(feature = "test-support")]
 use diesel::connection::InstrumentationEvent;
 use diesel::prelude::*;
-use shared_errors::{Error, Result};
+use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrQuery,
@@ -342,7 +342,13 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
             UNREPRESENTABLE_SWEEP_TIMESTAMP.to_string(),
         )
     })?;
-    store::recover_interrupted_review_draft_submissions(&mut connection, swept_at)?;
+    match acquire_review_submission_lock(&path, true) {
+        Ok(_submission_lock) => {
+            store::recover_interrupted_review_draft_submissions(&mut connection, swept_at)?;
+        }
+        Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => {}
+        Err(error) => return Err(error),
+    }
     start_store(connection, path, SchemaPolicy::Migrate, Some(gui_owner_lock))
 }
 

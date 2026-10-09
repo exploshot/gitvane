@@ -21,6 +21,7 @@ pub mod local_merge_commands;
 pub mod local_pull_request_commands;
 pub mod local_review_thread_commands;
 pub mod oauth_commands;
+pub mod preview_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
 pub mod pull_request_inbox_commands;
@@ -254,6 +255,17 @@ pub fn specta_builder() -> StableSpectaBuilder {
             local_review_thread_commands::list_local_review_threads,
             local_check_commands::run_local_checks,
             local_check_commands::get_latest_local_check_run,
+            preview_commands::save_preview_proposal,
+            preview_commands::authorize_preview_configuration,
+            preview_commands::get_preview_configuration,
+            preview_commands::resolve_preview_identity,
+            preview_commands::start_preview,
+            preview_commands::get_preview_session,
+            preview_commands::stop_preview,
+            preview_commands::open_preview_webview,
+            preview_commands::set_preview_viewport,
+            preview_commands::navigate_preview,
+            preview_commands::close_preview_webview,
             local_agent_review_commands::start_local_agent_review,
             local_agent_review_commands::get_local_agent_review_capability,
             local_agent_review_commands::list_local_agent_reviews,

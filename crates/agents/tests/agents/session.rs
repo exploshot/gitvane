@@ -28,8 +28,10 @@ use agents::microvm::session::{
     GatewayEgressVerdict, GatewayFuture, GuestTransport, MicroVmRunner, MicroVmSession,
     MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits, SelectedCliProfile,
     SessionArtifacts, SessionBackend, SessionCapacity, SessionClock, SessionFuture, SessionGateway,
-    SessionRecords, SessionServices, SessionSpec, forward_worker_events, validate_worker_mount,
+    SessionRecords, SessionServices, SessionSpec, forward_worker_events,
+    validate_preview_snapshot_mount, validate_worker_mount,
 };
+
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
     AgentRunner, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, GuestCommandSpec,
@@ -62,6 +64,39 @@ use shared_types::repository_configuration::{
 use store::{MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
 
+#[test]
+fn detached_preview_snapshot_mount_refuses_symlink() {
+    let directory = tempfile::tempdir().expect("directory");
+    let snapshot = directory.path().join("snapshot");
+    std::fs::create_dir(&snapshot).expect("snapshot");
+    let held = std::fs::File::open(&snapshot).expect("held snapshot");
+    std::fs::rename(&snapshot, directory.path().join("original")).expect("rename");
+    std::os::unix::fs::symlink(directory.path().join("original"), &snapshot).expect("symlink");
+    assert!(matches!(
+        validate_preview_snapshot_mount(&held, &snapshot),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree
+        })
+    ));
+}
+
+#[test]
+fn detached_preview_snapshot_mount_refuses_replaced_directory() {
+    let directory = tempfile::tempdir().expect("directory");
+    let snapshot = directory.path().join("snapshot");
+    std::fs::create_dir(&snapshot).expect("snapshot");
+    let held = std::fs::File::open(&snapshot).expect("held snapshot");
+    std::fs::rename(&snapshot, directory.path().join("original")).expect("rename");
+    std::fs::create_dir(&snapshot).expect("replacement");
+    assert!(matches!(
+        validate_preview_snapshot_mount(&held, &snapshot),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree
+        })
+    ));
+}
 const RUN_BYTES: [u8; 16] = [31; 16];
 const WORKTREE_BYTES: [u8; 16] = [41; 16];
 const FENCE: u64 = 17;

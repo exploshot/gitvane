@@ -1,4 +1,4 @@
-const EXPECTED_COMMAND_COUNT: usize = 324;
+const EXPECTED_COMMAND_COUNT: usize = 335;
 const EXPECTED_LIST_BUS_INBOX_SIGNATURE_COUNT: usize = 1;
 const LIST_BUS_INBOX_SIGNATURE: &str = "async listBusInbox(request: BusPageRequest) : Promise<Result<BusConversationPage, IpcError>> {";
 const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 3;

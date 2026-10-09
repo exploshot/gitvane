@@ -44,6 +44,7 @@ mod overlap;
 mod patch;
 mod path_identity;
 mod pre_push_hook;
+mod preview_snapshot;
 mod pull;
 mod rebase;
 mod ref_prefixes;
@@ -149,6 +150,7 @@ pub use incremental_graph_layout::IncrementalGraphLayout;
 pub use local_check_git_cache::stage_local_check_git_revision;
 pub use local_check_worktree::{
     LOCAL_CHECK_WORKTREE_ROOT_PREFIX, LocalCheckWorktree, create_local_check_worktree,
+    preview_source_context, recover_local_check_worktree,
 };
 pub use local_pull_request::{
     AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest,
@@ -198,6 +200,10 @@ pub use overlap::{
 };
 pub use patch::{MAX_PATCH_BYTES, apply_patch, create_patch_from_commit};
 pub use path_identity::{is_raw_path_identity, literal_path_identity};
+pub use preview_snapshot::{
+    PREVIEW_SNAPSHOT_ROOT, PreviewSnapshot, materialize_preview_revision,
+    materialize_preview_revision_with_record, recover_preview_snapshot,
+};
 pub use pull::{
     configured_pull_policy, pull_branch, pull_branch_aborting_conflicts, pull_remote_name,
 };

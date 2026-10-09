@@ -443,8 +443,9 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 34] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 35] = [
     "start_agent_run",
+    "start_preview",
     "analyze_dependencies",
     "compare_dependencies",
     "get_dependency_insight",
@@ -566,7 +567,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 140] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 145] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -579,6 +580,11 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 140] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "prepare_review_sandbox"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "initialize_git_network"),
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
+    ("../crates/workspace-runtime/src/preview.rs", "PreviewService::recover"),
+    ("../crates/workspace-runtime/src/preview.rs", "PreviewService::check_source"),
+    ("../crates/workspace-runtime/src/preview.rs", "PreviewService::discard_preparation"),
+    ("../crates/workspace-runtime/src/preview.rs", "PreviewService::fail_preparation"),
+    ("../crates/workspace-runtime/src/preview.rs", "prepare_preview_workspace_recorded"),
     ("../crates/workspace-runtime/src/overlap.rs", "OverlapIndex::assess_overlaps_with_checkpoint"),
     ("../crates/workspace-runtime/src/overlap.rs", "load_changed_ranges"),
     ("../crates/workspace-runtime/src/workdir_files.rs", "use"),

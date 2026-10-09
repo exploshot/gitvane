@@ -9,6 +9,7 @@ use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent};
+use shared_types::preview::PreviewCommand;
 
 use crate::{
     GuestCommandSpec, GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME,
@@ -21,8 +22,10 @@ const CLI_REQUEST_MAGIC: &[u8; 4] = b"GVT2";
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_PROGRAM: &str = "/bin/codex";
 const ACKNOWLEDGEMENT: &[u8; 4] = b"ACK1";
-const HEADER_BYTES: usize = 17;
+const HEADER_BYTES: usize = 20;
 const CLI_HEADER_BYTES: usize = HEADER_BYTES + 2;
+pub const MAX_PROCESS_CAP: u16 = 4096;
+pub const DEFAULT_PROCESS_CAP: u16 = 128;
 const RESUME_ARGUMENTS: usize = 2;
 const PREFIX_BYTES: usize = 4;
 const MAX_REQUEST_BYTES: usize = 512 * 1024;
@@ -36,7 +39,7 @@ const EXIT_KIND: u8 = 3;
 const TRUNCATED_KIND: u8 = 4;
 const TIMEOUT_KIND: u8 = 5;
 const TRUNCATED_BYTES: usize = 9;
-const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const RESERVED_OUTPUT_UPDATES: usize = 2;
 const COMMAND_SET: &str = include_str!("../../../../nix/guest-commands.json");
 const DOORBELL_RUNTIME: Duration = Duration::from_secs(2);
@@ -239,12 +242,32 @@ pub fn supported_executable(executable: &std::path::Path) -> Result<u8> {
     selected.ok_or_else(unsupported)
 }
 
+pub fn supported_preview_command(command: &PreviewCommand) -> Result<&'static str> {
+    let executable = match command.executable.as_str() {
+        "node" => "/bin/node",
+        "npm" => "/bin/npm",
+        "npx" => "/bin/npx",
+        "python3" => "/bin/python3",
+        "cargo" => "/bin/cargo",
+        _ => return Err(unsupported()),
+    };
+    supported_executable(std::path::Path::new(executable))?;
+    Ok(executable)
+}
+
 pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
     let input = match task.input() {
         Some(value) => value.as_str().as_bytes(),
         None => &[],
     };
-    encode_fields(task.profile(), input, &task.limits(), None)
+    encode_fields(
+        task.profile(),
+        input,
+        &task.limits(),
+        task.max_processes(),
+        task.is_preview(),
+        None,
+    )
 }
 
 pub fn encode_cli_request(
@@ -275,15 +298,32 @@ pub fn encode_cli_request(
         drain_deadline: DOORBELL_RUNTIME,
         output_updates,
     };
-    encode_fields(&profile, &command.stdin, &limits, Some(command.resume_session.as_ref()))
+    encode_fields(
+        &profile,
+        &command.stdin,
+        &limits,
+        DEFAULT_PROCESS_CAP,
+        false,
+        Some(command.resume_session.as_ref()),
+    )
+}
+
+pub fn validate_process_cap(max_processes: u16) -> Result<()> {
+    if !(1..=MAX_PROCESS_CAP).contains(&max_processes) {
+        return Err(invalid(MicroVmStage::Preflight));
+    }
+    Ok(())
 }
 
 fn encode_fields(
     profile: &WorkerProcessProfile,
     input: &[u8],
     limits: &WorkerProcessLimits,
+    max_processes: u16,
+    preview: bool,
     resume: Option<Option<&CliSessionId>>,
 ) -> Result<Vec<u8>> {
+    validate_process_cap(max_processes)?;
     let command = supported_executable(profile.executable())?;
     if profile.arguments().len() > MAX_WORKER_PROFILE_ARGUMENTS
         || profile.environment().len() > MAX_WORKER_PROFILE_ENVIRONMENT
@@ -320,6 +360,8 @@ fn encode_fields(
             .map_err(|_| invalid(MicroVmStage::Preflight))?
             .to_be_bytes(),
     );
+    body.extend_from_slice(&max_processes.to_be_bytes());
+    body.push(u8::from(preview));
     if let Some(session) = resume {
         let length = session.map_or(0, |value| value.as_str().len());
         body.extend_from_slice(

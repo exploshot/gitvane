@@ -48,6 +48,8 @@ mod ngg_109_contract;
 mod phase_two_contract;
 #[path = "../pr_query.rs"]
 mod pr_query;
+#[path = "../preview.rs"]
+mod preview;
 #[path = "../provider_dtos.rs"]
 mod provider_dtos;
 #[path = "../pull_contract.rs"]

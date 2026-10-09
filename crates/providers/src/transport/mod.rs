@@ -352,6 +352,13 @@ const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: St
         stackEntry { __typename }
         reviewDecision
         updatedAt
+        createdAt
+        closedAt
+        mergedAt
+        reviews(first: 1, states: [APPROVED, COMMENTED, CHANGES_REQUESTED, DISMISSED]) {
+          totalCount
+          nodes { submittedAt }
+        }
         labels(first: $labelSize) {
           nodes { name }
           pageInfo { hasNextPage }

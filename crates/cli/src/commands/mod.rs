@@ -14,6 +14,7 @@ pub mod feedback;
 pub mod git;
 pub mod graph;
 pub mod history;
+pub mod insights;
 pub mod integrate;
 pub mod issue;
 pub mod job;
@@ -124,9 +125,15 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
+const INSIGHTS_ABOUT: &str = "Inspect repository insights from stored data";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = INSIGHTS_ABOUT)]
+    Insights {
+        #[command(subcommand)]
+        command: insights::InsightsCommand,
+    },
     #[command(about = ACCOUNT_ABOUT)]
     Account {
         #[command(subcommand)]
@@ -505,6 +512,7 @@ pub(crate) async fn run_with_placement(
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
+        Command::Insights { command } => return insights::run(command, global).await,
         Command::Pr { command } if command.detached() => {
             return pr::run_global(command, global, mcp).await;
         }
@@ -582,6 +590,10 @@ async fn dispatch(
         Command::Dependency { command } => {
             dependency::run(command, target, host_network_allowed).await
         }
+        Command::Insights { .. } => Err(shared_errors::Error::Validation {
+            reason: "insights require the stored repository context".to_owned(),
+        }
+        .into()),
         Command::Account { command } => account::run(command).await,
         Command::Issue { command } => issue::run(command, global).await,
         Command::Feedback { command } => feedback::run(command).await,

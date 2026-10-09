@@ -679,6 +679,13 @@ pub(crate) fn parse_gitlab_item_for_project(
     let has_conflict = gitlab_has_conflict(value)?;
     let source_branch = wire::optional_text(value, "source_branch")?;
     let facts = PullRequestSyncFacts {
+        created_at: Timestamp::optional_from_field(value, "created_at")?
+            .map(|time| time.epoch_seconds()),
+        closed_at: Timestamp::optional_from_field(value, "merged_at")?
+            .or(Timestamp::optional_from_field(value, "closed_at")?)
+            .map(|time| time.epoch_seconds()),
+        first_review_at: None,
+        review_rounds: None,
         presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
             assignees: value.get("assignees").is_some(),
             ci_status: value.get("head_pipeline").is_some(),

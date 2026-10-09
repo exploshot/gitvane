@@ -106,6 +106,11 @@ fn mcp_advertises_integration_paged_git_and_local_provider_tools_together() {
         assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
     }
     assert!(!tools.iter().any(|tool| tool["name"] == "agent.model.add"));
+    let matches: Vec<_> = tools.iter().filter(|tool| tool["name"] == "insights.prs").collect();
+    assert_eq!(matches.len(), 1);
+    let reply = call_tool(&mut server, 1699, "insights.prs", json!({}));
+    assert_eq!(reply["result"]["isError"], false);
+    assert_eq!(reply["result"]["structuredContent"]["result"]["kind"], "unavailable");
 }
 
 #[test]

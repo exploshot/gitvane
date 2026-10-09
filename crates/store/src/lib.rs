@@ -26,7 +26,9 @@ mod error;
 #[path = "../tests/unit/error.rs"]
 mod error_tests;
 mod job_sequence_ledger;
+mod pr_flow_insights_cache;
 mod provider_profiles;
+pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};
 mod provider_refresh_lock;
 mod pull_request_inbox_lock;
 mod recovery;
@@ -119,10 +121,10 @@ pub use redb_sqlite_migration::{
 pub use schema::{
     APP_SETTINGS_CURRENT_KEY, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE,
     CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE, CACHE_TOTAL_BYTES_TABLE,
-    COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE, SCHEMA_VERSION,
-    SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT, WORKSPACE_SESSION_TABLE,
-    WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key, durable_table_registry,
-    worktree_view_state_key,
+    COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE, PR_FLOW_INSIGHTS_CACHE_TABLE,
+    SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT,
+    WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key,
+    durable_table_registry, worktree_view_state_key,
 };
 pub use view_state::{
     WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateLoad,

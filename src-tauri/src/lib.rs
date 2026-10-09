@@ -27,6 +27,7 @@ pub mod pull_request_inbox_commands;
 pub mod recent_repository_commands;
 pub mod remote_connections;
 pub mod remote_consent;
+pub mod repository_insights_commands;
 pub mod repository_provider_link_commands;
 pub mod repository_watch;
 pub mod review_analysis_commands;
@@ -201,6 +202,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             pull_request_commands::sync_pull_requests,
             pull_request_commands::get_review_precompute_progress,
             pull_request_commands::list_cached_pull_requests,
+            repository_insights_commands::get_repository_pr_insights,
             pull_request_inbox_commands::sweep_pull_request_inbox,
             pull_request_inbox_commands::poll_pull_request_inbox,
             pull_request_inbox_commands::list_pull_request_inbox,

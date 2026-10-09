@@ -98,6 +98,9 @@ fn complete_provider_inventory_survives_an_unavailable_linked_repository() {
             .expect("complete provider inventory"),
         ReviewInventorySelection::Provider
     );
+    crate::pr_flow_insights::assert_merged_closed_and_open_prs_have_distinct_duration_and_size_samples();
+    crate::pr_flow_insights::assert_missing_review_and_size_facts_do_not_become_zero_measurements();
+    crate::pr_flow_insights::assert_oversized_diff_is_counted_as_large_without_line_totals();
 }
 
 #[test]

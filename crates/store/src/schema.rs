@@ -21,6 +21,9 @@ pub const COMMIT_GRAPH_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
 pub const COMMIT_NODE_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("commit_node_cache_v1");
 
+pub const PR_FLOW_INSIGHTS_CACHE_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("pr_flow_insights_v1");
+
 pub const CACHE_ENTRY_BYTES_TABLE: TableDefinition<&[u8], u64> =
     TableDefinition::new("cache_entry_bytes_v1");
 

@@ -841,6 +841,10 @@ impl SessionSpec {
     pub fn description(&self) -> &SessionDescription {
         &self.description
     }
+
+    pub fn worktree_path(&self) -> &Path {
+        &self.worktree.canonical_path
+    }
 }
 
 pub trait SessionBackend: Send + Sync {
@@ -1135,6 +1139,12 @@ struct SessionInner {
 
 pub struct MicroVmSession {
     inner: Arc<SessionInner>,
+}
+
+pub struct GuestTaskResult {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub exit_code: i32,
 }
 
 struct StartupGuard {
@@ -1601,6 +1611,63 @@ impl MicroVmSession {
 
     pub fn description(&self) -> &SessionDescription {
         &self.inner.description
+    }
+
+    pub async fn run_guest_task(&self, task: &GuestTask) -> Result<GuestTaskResult> {
+        let request = task_protocol::encode_request(task)?;
+        let _traffic = self.inner.traffic_lock.lock().await;
+        if self.inner.stopping.load(Ordering::Acquire)
+            || lock(&self.inner.report, &self.inner.description.session_id)?.is_some()
+        {
+            return Err(failed(MicroVmStage::Stream, &self.inner.description.session_id));
+        }
+        lock(&self.inner.share, &self.inner.description.session_id)?
+            .as_ref()
+            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?
+            .revalidate()?;
+        let backend = Arc::clone(&self.inner.backend);
+        let id = self.inner.description.session_id.clone();
+        let deadline = task.limits().max_runtime.saturating_add(task_protocol::FRAME_DRAIN);
+        tokio::time::timeout(
+            deadline,
+            tokio::task::spawn_blocking(move || {
+                let mut stream = backend.connect_vsock(RELAY_PORT)?;
+                stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
+                let mut protocol = GuestTaskProtocol::new();
+                let end = Instant::now() + deadline;
+                protocol.acknowledge_until(&mut stream, end)?;
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                loop {
+                    let (event, residue) = protocol.next(&mut stream, end)?;
+                    match event {
+                        SessionEvent::Stdout { bytes, .. } => {
+                            stdout.extend_from_slice(bytes.as_slice())
+                        }
+                        SessionEvent::Stderr { bytes, .. } => {
+                            stderr.extend_from_slice(bytes.as_slice())
+                        }
+                        SessionEvent::Exited { outcome: GuestExit::Code { code }, .. }
+                            if !residue =>
+                        {
+                            return Ok(GuestTaskResult { stdout, stderr, exit_code: code });
+                        }
+                        SessionEvent::Exited { .. }
+                        | SessionEvent::OutputTruncated { .. }
+                        | SessionEvent::OutputFrameLimitExceeded { .. } => {
+                            return Err(refused(
+                                MicroVmStage::Stream,
+                                MicroVmRefusal::InvalidGuestProtocol,
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            }),
+        )
+        .await
+        .map_err(|_| refused(MicroVmStage::Stream, MicroVmRefusal::GuestTaskTimedOut))?
+        .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?
     }
 
     pub fn record_egress_denial(&self, host: EgressHost, reason: EgressDenyReason) -> Result<()> {

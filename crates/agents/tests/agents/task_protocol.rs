@@ -19,7 +19,7 @@ use shared_types::microvm::{GuestExit, SessionEvent};
 use shared_types::preview::PreviewCommand;
 
 const DECLARED_COMMANDS: &str = include_str!("../../../../nix/guest-commands.json");
-const DECLARED_COMMAND_COUNT: usize = 13;
+const DECLARED_COMMAND_COUNT: usize = 14;
 const DOORBELL_REVISION: u64 = 17;
 const TEST_RUNTIME: Duration = Duration::from_millis(2345);
 const TEST_WINDOW: Duration = Duration::from_secs(2);
@@ -178,6 +178,7 @@ fn declared_guest_commands_accept_and_other_programs_refuse() {
     let declared: Vec<serde_json::Value> =
         serde_json::from_str(DECLARED_COMMANDS).expect("commands");
     assert_eq!(declared.len(), DECLARED_COMMAND_COUNT);
+    assert!(declared.iter().any(|entry| entry["path"] == "/bin/true"));
     let accepted = declared
         .iter()
         .map(|entry| {

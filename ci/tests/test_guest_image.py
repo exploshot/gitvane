@@ -164,7 +164,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('root/sbin/init', source)
         self.assertIn('ln -s /init root/sbin/init', source)
         self.assertIn('root/etc/inittab', source)
-        self.assertIn('root/bin/true', source)
+        self.assertIn('"path":"/bin/true","package":"busybox"', (ROOT / 'nix/guest-commands.json').read_text())
         self.assertIn('rootfs.img', source)
         self.assertIn('gzip -n -9 -c rootfs.img > rootfs.img.gz', source)
         self.assertNotIn('stagedBytes', source)

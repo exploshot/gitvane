@@ -3153,6 +3153,22 @@ struct RunnerVmHandle {
 }
 
 impl MicroVmBackendHandle for RunnerVmHandle {
+    fn probe_liveness(&self) -> AgentRunFuture<bool> {
+        let inner = Arc::clone(&self.session.inner);
+        Box::pin(async move {
+            if inner.stopping.load(Ordering::Acquire)
+                || lock(&inner.report, &inner.description.session_id)?.is_some()
+            {
+                return Ok(false);
+            }
+            let probe_inner = Arc::clone(&inner);
+            let live = tokio::task::spawn_blocking(move || probe_inner.backend.probe_liveness())
+                .await
+                .map_err(|_| failed(MicroVmStage::Boot, &inner.description.session_id))??;
+            Ok(live && !inner.stopping.load(Ordering::Acquire))
+        })
+    }
+
     fn send_inbox_doorbell(
         &self,
         run_id: AgentRunId,

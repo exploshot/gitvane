@@ -343,6 +343,7 @@ pub trait MicroVmBackendHandle: Send + Sync {
     fn session_id(&self) -> MicroVmSessionId;
     fn isolation(&self) -> IsolationClass;
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness>;
+    fn probe_liveness(&self) -> AgentRunFuture<bool>;
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>>;
     fn cancel(&self);
     fn stop(&self) -> AgentRunFuture<TeardownReport>;
@@ -392,6 +393,11 @@ impl Drop for RunHandle {
 }
 
 impl RunHandle {
+    #[cfg(feature = "test-support")]
+    pub fn cached_liveness_for_test(&self) -> RunnerLiveness {
+        *self.status.borrow()
+    }
+
     #[cfg(feature = "test-support")]
     pub fn fence_publication_after_stop_for_test(&mut self) {
         let (publication_sender, publication) = watch::channel(PublicationState::Active);
@@ -505,17 +511,29 @@ impl RunHandle {
     }
 
     pub fn inspect_micro_vm(&self) -> AgentRunFuture<RunnerLiveness> {
-        let result = match self.runner.as_ref() {
-            RunHandleKind::MicroVmSession(_) => {
-                Ok(observed_liveness(self.isolation(), *self.status.borrow()))
+        match self.runner.as_ref() {
+            RunHandleKind::MicroVmSession(backend) => {
+                let status = self.status.clone();
+                let probe = backend.probe_liveness();
+                Box::pin(async move {
+                    let observed = observed_liveness(IsolationClass::MicroVm, *status.borrow());
+                    if observed != RunnerLiveness::Alive {
+                        return Ok(observed);
+                    }
+                    let live = probe.await?;
+                    let observed = observed_liveness(IsolationClass::MicroVm, *status.borrow());
+                    if observed != RunnerLiveness::Alive {
+                        return Ok(observed);
+                    }
+                    if live { Ok(RunnerLiveness::Alive) } else { Ok(RunnerLiveness::Unknown) }
+                })
             }
-            RunHandleKind::DirectProcess(_) => {
+            RunHandleKind::DirectProcess(_) => Box::pin(async {
                 Err(run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{:?}", IsolationClass::MicroVm),
                 }))
-            }
-        };
-        Box::pin(async move { result })
+            }),
+        }
     }
 
     pub fn stop_micro_vm(&self) -> AgentRunFuture<RunnerStopReport> {

@@ -2,6 +2,7 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
     os::fd::AsRawFd,
+    os::unix::fs::MetadataExt,
     os::unix::net::UnixStream,
     path::Path,
     sync::mpsc,
@@ -40,6 +41,7 @@ const VSOCK_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const CONSOLE_READER_NAME: &str = "gitvane-vm-console";
 const KERNEL_NAME: &str = "kernel";
 const BASE_DISK_NAME: &str = "base-disk";
+const SCRATCH_DISK_NAME: &str = "scratch-disk";
 
 pub struct VzActor {
     queue: DispatchRetained<DispatchQueue>,
@@ -115,6 +117,11 @@ impl VzActor {
             }
             return Err(failure(MicroVmStage::Boot, &session_id));
         }
+        let staged = actor
+            .staged_artifacts
+            .as_ref()
+            .ok_or_else(|| failure(MicroVmStage::Mount, &session_id))?;
+        release_staged_scratch(staged, &session_id)?;
         Ok(BackendHandle::from_driver(Box::new(actor)))
     }
 
@@ -189,6 +196,10 @@ impl BackendDriver for VzActor {
                 }
             }
         })
+    }
+
+    fn probe_liveness(&self) -> Result<bool> {
+        Ok(matches!(self.state()?, VZVirtualMachineState::Running | VZVirtualMachineState::Paused))
     }
 
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
@@ -276,25 +287,60 @@ impl Drop for VzActor {
     }
 }
 
-fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, Vec<Device>)> {
+pub(crate) fn stage_artifacts(plan: &DevicePlan) -> Result<(TempDir, Vec<Device>)> {
     let stage = MicroVmStage::Artifact;
     let session_id = plan.session_id();
     let directory = tempfile::tempdir().map_err(|_| failure(stage, session_id))?;
-    let (kernel, base, _) = plan.artifact_files();
+    let (kernel, base, scratch) = plan.artifact_files();
     let (kernel_digest, base_digest) = plan.artifact_digests();
     let kernel_path = directory.path().join(KERNEL_NAME);
     let base_path = directory.path().join(BASE_DISK_NAME);
+    let scratch_path = directory.path().join(SCRATCH_DISK_NAME);
     stage_file(kernel, &kernel_path, kernel_digest, session_id)?;
     stage_file(base, &base_path, base_digest, session_id)?;
+    let original_scratch_path = plan
+        .devices()
+        .iter()
+        .find_map(|device| match device {
+            Device::ScratchDisk { path, .. } => Some(path.as_path()),
+            _ => None,
+        })
+        .ok_or_else(|| failure(MicroVmStage::Mount, session_id))?;
+    stage_scratch_file(scratch, original_scratch_path, &scratch_path, session_id)?;
     let mut devices = plan.devices().to_vec();
     for device in &mut devices {
         match device {
             Device::Kernel { path } => *path = kernel_path.clone(),
             Device::BaseDisk { path, .. } => *path = base_path.clone(),
+            Device::ScratchDisk { path, .. } => *path = scratch_path.clone(),
             _ => {}
         }
     }
     Ok((directory, devices))
+}
+
+fn stage_scratch_file(
+    original: &File,
+    source_path: &Path,
+    target: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    let stage = MicroVmStage::Mount;
+    std::fs::hard_link(source_path, target).map_err(|_| failure(stage, session_id))?;
+    let source = original.metadata().map_err(|_| failure(stage, session_id))?;
+    let staged = std::fs::symlink_metadata(target).map_err(|_| failure(stage, session_id))?;
+    if !staged.is_file() || source.dev() != staged.dev() || source.ino() != staged.ino() {
+        return Err(failure(stage, session_id));
+    }
+    Ok(())
+}
+
+pub(crate) fn release_staged_scratch(
+    directory: &TempDir,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    std::fs::remove_file(directory.path().join(SCRATCH_DISK_NAME))
+        .map_err(|_| failure(MicroVmStage::Mount, session_id))
 }
 
 fn stage_file(

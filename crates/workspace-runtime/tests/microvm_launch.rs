@@ -95,16 +95,22 @@ fn install_model_account(store: Arc<store::SqlStore>) -> (AccountId, String) {
 struct FakeVmRunner {
     starts: AtomicUsize,
     stops: Arc<AtomicUsize>,
-    unavailable: AtomicBool,
+    vm_exited: Arc<AtomicBool>,
 }
 
 struct FakeVmHandle {
     session_id: MicroVmSessionId,
     status: watch::Sender<RunnerLiveness>,
     stops: Arc<AtomicUsize>,
+    vm_exited: Arc<AtomicBool>,
 }
 
 impl MicroVmBackendHandle for FakeVmHandle {
+    fn probe_liveness(&self) -> AgentRunFuture<bool> {
+        let live = !self.vm_exited.load(Ordering::SeqCst);
+        Box::pin(async move { Ok(live) })
+    }
+
     fn session_id(&self) -> MicroVmSessionId {
         self.session_id.clone()
     }
@@ -161,23 +167,20 @@ impl AgentRunner for FakeVmRunner {
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         self.starts.fetch_add(1, Ordering::SeqCst);
         let stops = Arc::clone(&self.stops);
+        let vm_exited = Arc::clone(&self.vm_exited);
         Box::pin(async move {
             let session_id = MicroVmSessionId::try_from(context.run_id.to_hex())?;
             let (status, _) = watch::channel(RunnerLiveness::Alive);
             RunHandle::micro_vm(
                 context.run_id,
                 context.attempt,
-                Box::new(FakeVmHandle { session_id, status, stops }),
+                Box::new(FakeVmHandle { session_id, status, stops, vm_exited }),
             )
         })
     }
 
     fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
-        if self.unavailable.load(Ordering::SeqCst) {
-            Box::pin(async { Ok(RunnerLiveness::Fenced) })
-        } else {
-            handle.inspect_micro_vm()
-        }
+        handle.inspect_micro_vm()
     }
 
     fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
@@ -468,13 +471,13 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         services.get_session_description(started.run_id).await.expect("live ready session").state,
         shared_types::microvm::MicroVmState::Ready
     );
-    runner.unavailable.store(true, Ordering::SeqCst);
+    runner.vm_exited.store(true, Ordering::SeqCst);
     assert!(layer.scratch_path().is_file());
     assert!(matches!(
         services.get_session_description(started.run_id).await,
         Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })
     ));
-    runner.unavailable.store(false, Ordering::SeqCst);
+    runner.vm_exited.store(false, Ordering::SeqCst);
     let serialized = serde_json::to_string(&returned).expect("serialized session");
     assert!(!serialized.contains(HOST_SECRET));
     assert!(!serialized.contains(scratch.path().to_str().expect("host path")));

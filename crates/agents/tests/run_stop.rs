@@ -372,6 +372,10 @@ struct FakeMicroVmBackend {
 }
 
 impl MicroVmBackendHandle for FakeMicroVmBackend {
+    fn probe_liveness(&self) -> AgentRunFuture<bool> {
+        Box::pin(async { Ok(true) })
+    }
+
     fn session_id(&self) -> MicroVmSessionId {
         MicroVmSessionId::try_from(run_id().to_hex()).expect("session ID")
     }

@@ -5,7 +5,7 @@ use std::{
     os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
     sync::Mutex,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use agents::microvm::{
@@ -26,6 +26,9 @@ const BASE: &[u8] = b"base image fixture";
 const SCRATCH: &[u8] = b"scratch image fixture";
 const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
+const PROBE_EXIT_DEADLINE: Duration = Duration::from_secs(2);
+const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const SIGNAL_SUCCESS: i32 = 0;
 const HELD_SHARE_DIR: &str = "held-share";
 const SHARE_ARG: &str = ".";
 const FAKE_PROCESS: &str = r##"#!/bin/sh
@@ -280,6 +283,29 @@ fn missing_tampered_and_symlinked_sidecars_are_refused() {
     }
     assert!(executed > 0);
     assert_eq!(executed, 3);
+}
+
+#[test]
+fn linux_liveness_probe_observes_exited_vm_before_wait() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = LinuxSidecars::resolve(&fixture.sidecars, arch()).expect("sidecars");
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("start");
+    assert!(handle.probe_liveness().expect("running probe"));
+    let vm = pid(fixture.root.path(), "cloud-hypervisor");
+    assert_eq!(unsafe { libc::kill(vm, libc::SIGKILL) }, SIGNAL_SUCCESS);
+    let deadline = Instant::now() + PROBE_EXIT_DEADLINE;
+    loop {
+        if !handle.probe_liveness().expect("exit probe") {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(PROBE_POLL_INTERVAL);
+    }
+    assert!(!handle.probe_liveness().expect("settled exit probe"));
+    handle.stop(PROBE_EXIT_DEADLINE).expect("cleanup");
 }
 
 #[test]

@@ -80,6 +80,10 @@ struct CompletedGuest {
 }
 
 impl MicroVmBackendHandle for CompletedGuest {
+    fn probe_liveness(&self) -> AgentRunFuture<bool> {
+        Box::pin(async { Ok(true) })
+    }
+
     fn session_id(&self) -> MicroVmSessionId {
         self.session_id.clone()
     }

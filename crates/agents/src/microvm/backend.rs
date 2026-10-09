@@ -355,6 +355,7 @@ pub type GuestExitFuture<'a> = Pin<Box<dyn Future<Output = Result<GuestExit>> + 
 pub trait BackendDriver: Send + Sync {
     fn stop(&self, grace: Duration) -> Result<GuestExit>;
     fn wait(&self) -> GuestExitFuture<'_>;
+    fn probe_liveness(&self) -> Result<bool>;
     fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>>;
     fn share_binding(&self) -> ShareBinding {
         ShareBinding::GuestAttestation
@@ -381,6 +382,9 @@ impl BackendHandle {
     pub async fn wait(&self) -> Result<GuestExit> {
         self.inner.wait().await
     }
+    pub fn probe_liveness(&self) -> Result<bool> {
+        self.inner.probe_liveness()
+    }
     pub fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
         if port != RELAY_PORT && port != EGRESS_PORT && port != PREVIEW_PORT {
             return Err(refusal(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
@@ -401,6 +405,21 @@ impl BackendHandle {
 #[cfg(target_os = "macos")]
 pub fn start_macos(plan: &DevicePlan) -> Result<BackendHandle> {
     super::macos::VzActor::start(plan)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn stage_macos_artifacts_for_test(
+    plan: &DevicePlan,
+) -> Result<(tempfile::TempDir, Vec<Device>)> {
+    super::macos::stage_artifacts(plan)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn release_macos_staged_scratch_for_test(
+    directory: &tempfile::TempDir,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    super::macos::release_staged_scratch(directory, session_id)
 }
 
 #[cfg(target_os = "linux")]

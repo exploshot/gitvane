@@ -1646,6 +1646,10 @@ struct FakeDriver {
 }
 
 impl BackendDriver for FakeDriver {
+    fn probe_liveness(&self) -> Result<bool> {
+        Ok(!self.early_exit.load(Ordering::Acquire))
+    }
+
     fn share_binding(&self) -> ShareBinding {
         self.binding
     }
@@ -3832,6 +3836,21 @@ async fn host_mcp_write_completes_while_guest_read_is_pending() {
         BLOCKING_MCP_RESPONSE
     );
     session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn micro_vm_inspection_probes_exit_before_monitor_changes_cached_status() {
+    let fixture = Fixture::new(None);
+    let early_exit = Arc::clone(&fixture.early_exit);
+    let (session, events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let handle = session.into_run_handle(events, RunAttempt::new(1)).expect("run handle");
+    assert_eq!(handle.inspect_micro_vm().await.expect("live probe"), RunnerLiveness::Alive);
+    early_exit.store(true, Ordering::Release);
+    assert_eq!(handle.cached_liveness_for_test(), RunnerLiveness::Alive);
+    assert_eq!(handle.inspect_micro_vm().await.expect("exit probe"), RunnerLiveness::Unknown);
+    assert_eq!(handle.cached_liveness_for_test(), RunnerLiveness::Alive);
+    handle.stop_micro_vm().await.expect("stop");
 }
 
 #[tokio::test]

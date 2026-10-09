@@ -332,6 +332,10 @@ struct MeasuredDriver {
 }
 
 impl BackendDriver for MeasuredDriver {
+    fn probe_liveness(&self) -> Result<bool> {
+        self.inner.probe_liveness()
+    }
+
     fn share_binding(&self) -> ShareBinding {
         self.inner.share_binding()
     }

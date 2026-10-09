@@ -18,6 +18,7 @@ const APP_EVENT_NAMES = [PR_INBOX_CHANGED_EVENT, ADVISORY_CORPUS_STATUS_EVENT, A
 
 vi.mock('@/types/generated/bindings', () => ({
   commands: {
+    getGuiBusPrincipal: vi.fn().mockResolvedValue({ status: 'ok', data: 'gui-human' }),
     getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' } } }),
     getScheduledAdvisoryCorpusStatus: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
   },

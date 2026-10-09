@@ -11,6 +11,8 @@ function installReactPreviewAdapter(window, config) {
   const OVERLAY_COLOR = '#5b8cff'
   const OVERLAY_WIDTH = '2px'
   const OVERLAY_ORDER = '2147483647'
+  const GUEST_SOURCE_PREFIX = '/scratch/'
+  const NEXT_APP_SOURCE_PREFIX = 'webpack-internal:///(app-pages-browser)/./'
   const roots = new Set()
   const renderers = new Map()
   const fiberIds = new WeakMap()
@@ -51,10 +53,14 @@ function installReactPreviewAdapter(window, config) {
     const clean = fileName.replaceAll('\\', '/').split('?')[0]
     if (clean.split('/').some(segment => segment === '..' || /%2e|%2f|%5c/i.test(segment))) return null
     const project = config.projectRoot === '.' ? '' : `${config.projectRoot}/`
+    const prefixes = [GUEST_SOURCE_PREFIX, `${config.origin}/`, NEXT_APP_SOURCE_PREFIX]
+    const relative = prefixes.find(prefix => clean.startsWith(prefix))
+    if (!relative) return null
+    const source = clean.slice(relative.length)
     const matches = config.sourcePaths.filter(path => {
-      const insideProject = project && path.startsWith(project) ? path.slice(project.length) : path
-      return clean === path || clean.endsWith(`/${path}`)
-        || clean === insideProject || clean.endsWith(`/${insideProject}`)
+      if (project && !path.startsWith(project)) return false
+      const insideProject = project ? path.slice(project.length) : path
+      return source === insideProject
     })
     return matches.length === 1 ? matches[0] : null
   }

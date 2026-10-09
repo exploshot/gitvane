@@ -9,7 +9,7 @@ const VITE_19_COUNTER = new URL('./fixtures/preview/react-vite-19/src/Counter.js
 const NEXT_COUNTER = new URL('./fixtures/preview/react-next/src/Counter.jsx', import.meta.url)
 const NEXT_18_COUNTER = new URL('./fixtures/preview/react-next-18/src/Counter.jsx', import.meta.url)
 
-function fixture(paths: string[], version: string, next = false, bundleType = 1) {
+function fixture(paths: string[], version: string, next = false, bundleType = 1, projectRoot = '.') {
   const listeners = new Map<string, (event: { detail: unknown }) => void>()
   const navigations: string[] = []
   const appended: unknown[] = []
@@ -25,7 +25,7 @@ function fixture(paths: string[], version: string, next = false, bundleType = 1)
     protocolVersion: 1, hostCapabilities: ['sourceMapping', 'focus', 'multipleRoots'],
     epochEvent: 'epoch', ackEvent: 'ack', focusEvent: 'focus', global: 'gitvanePreviewAdapter',
     scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
-    messageLimit: 8192, pendingLimit: 256, sourcePaths: paths, projectRoot: '.',
+    messageLimit: 8192, pendingLimit: 256, sourcePaths: paths, projectRoot,
   })
   listeners.get('epoch')?.({ detail: 1 })
   const hook = Reflect.get(page, '__REACT_DEVTOOLS_GLOBAL_HOOK__') as {
@@ -55,8 +55,8 @@ describe('React preview adapter', () => {
   it('maps changed Vite JSX to multiple mounted regions and keeps instance identity on rerender', () => {
     expect(readFileSync(VITE_COUNTER, 'utf8')).toContain('useState')
     const app = fixture(['src/Counter.jsx'], '18.3.1')
-    const first = hostFiber('/guest/src/Counter.jsx')
-    const second = hostFiber('/guest/src/Counter.jsx')
+    const first = hostFiber('/scratch/src/Counter.jsx')
+    const second = hostFiber('/scratch/src/Counter.jsx')
     first.sibling = second
     const root = { current: { child: first } }
     app.hook.onCommitFiberRoot(app.rendererId, root)
@@ -67,7 +67,7 @@ describe('React preview adapter', () => {
     expect(new Set(mounted.map(item => item.message.value?.instanceId)).size).toBe(2)
     expect(mounted.map(item => item.message.value?.source?.path)).toEqual(['src/Counter.jsx', 'src/Counter.jsx'])
     expect(firstMessages.every(item => item.revision === 'a'.repeat(40))).toBe(true)
-    const rerendered = hostFiber('/guest/src/Counter.jsx', first)
+    const rerendered = hostFiber('/scratch/src/Counter.jsx', first)
     root.current.child = rerendered
     app.hook.onCommitFiberRoot(app.rendererId, root)
     const all = app.messages()
@@ -82,8 +82,8 @@ describe('React preview adapter', () => {
   it('maps React 19 stack metadata through fragments and portals across roots', () => {
     expect(readFileSync(NEXT_COUNTER, 'utf8')).toContain("'use client'")
     const app = fixture(['src/Counter.jsx'], '19.1.1', true)
-    const first = hostFiber('/guest/src/Counter.jsx')
-    const second = hostFiber('/guest/src/Counter.jsx')
+    const first = hostFiber('/scratch/src/Counter.jsx')
+    const second = hostFiber('/scratch/src/Counter.jsx')
     for (const fiber of [first, second]) {
       Reflect.deleteProperty(fiber, '_debugSource')
       Reflect.set(fiber, '_debugStack', { stack: 'Error\n at jsxDEV (react/jsx-dev-runtime.js:1:1)\n at Counter (webpack-internal:///(app-pages-browser)/./src/Counter.jsx:5:10)' })
@@ -103,7 +103,7 @@ describe('React preview adapter', () => {
   it('maps a Vite React 19 development stack to its changed source file', () => {
     expect(readFileSync(VITE_19_COUNTER, 'utf8')).toContain('useState')
     const app = fixture(['src/Counter.jsx'], '19.1.1')
-    const fiber = hostFiber('/guest/src/Counter.jsx')
+    const fiber = hostFiber('/scratch/src/Counter.jsx')
     Reflect.deleteProperty(fiber, '_debugSource')
     Reflect.set(fiber, '_debugStack', { stack: 'Error\n at jsxDEV (react/jsx-dev-runtime.js:1:1)\n at Counter (http://127.0.0.1:45678/src/Counter.jsx:5:10)' })
     app.hook.onCommitFiberRoot(app.rendererId, { current: { child: fiber } })
@@ -117,7 +117,7 @@ describe('React preview adapter', () => {
   it('maps a Next 14 React 18 client component after hydration', () => {
     expect(readFileSync(NEXT_18_COUNTER, 'utf8')).toContain("'use client'")
     const app = fixture(['src/Counter.jsx'], '18.3.1', true)
-    const fiber = hostFiber('/guest/src/Counter.jsx')
+    const fiber = hostFiber('/scratch/src/Counter.jsx')
     app.hook.onCommitFiberRoot(app.rendererId, { current: { child: fiber } })
     const messages = app.messages()
     const mounted = messages.filter(item => item.message.kind === 'mounted')
@@ -128,7 +128,7 @@ describe('React preview adapter', () => {
 
   it('reports missing metadata and production builds as unsupported while leaving the app intact', () => {
     const app = fixture(['src/Counter.jsx'], '19.1.1')
-    const fiber = hostFiber('/guest/src/Counter.jsx')
+    const fiber = hostFiber('/scratch/src/Counter.jsx')
     Reflect.deleteProperty(fiber, '_debugSource')
     app.hook.onCommitFiberRoot(app.rendererId, { current: { child: fiber } })
     const messages = app.messages()
@@ -138,13 +138,13 @@ describe('React preview adapter', () => {
     expect(messages.filter(item => item.message.kind === 'mounted')).toHaveLength(0)
     expect(fiber.stateNode.isConnected).toBe(true)
     const production = fixture(['src/Counter.jsx'], '19.1.1', false, 0)
-    production.hook.onCommitFiberRoot(production.rendererId, { current: { child: hostFiber('/guest/src/Counter.jsx') } })
+    production.hook.onCommitFiberRoot(production.rendererId, { current: { child: hostFiber('/scratch/src/Counter.jsx') } })
     const productionMessages = production.messages()
     expect(productionMessages.length).toBeGreaterThan(0)
     expect(productionMessages[0]?.message.value?.buildMode).toBe('productionNoMetadata')
     expect(productionMessages.filter(item => item.message.kind === 'mounted')).toHaveLength(0)
     const older = fixture(['src/Counter.jsx'], '17.0.2')
-    older.hook.onCommitFiberRoot(older.rendererId, { current: { child: hostFiber('/guest/src/Counter.jsx') } })
+    older.hook.onCommitFiberRoot(older.rendererId, { current: { child: hostFiber('/scratch/src/Counter.jsx') } })
     const olderMessages = older.messages()
     expect(olderMessages.length).toBeGreaterThan(0)
     expect(olderMessages[0]?.message.value?.buildMode).toBe('developmentClient')
@@ -153,11 +153,53 @@ describe('React preview adapter', () => {
 
   it('rejects traversal metadata before a source can be mapped', () => {
     const app = fixture(['src/Counter.jsx'], '18.3.1')
-    app.hook.onCommitFiberRoot(app.rendererId, { current: { child: hostFiber('/guest/../src/Counter.jsx') } })
+    app.hook.onCommitFiberRoot(app.rendererId, { current: { child: hostFiber('/scratch/../src/Counter.jsx') } })
     const messages = app.messages()
     expect(messages.length).toBeGreaterThan(0)
     expect(messages[0]?.message.value?.capabilities).toEqual([])
     expect(messages.filter(item => item.message.kind === 'mounted')).toHaveLength(0)
+  })
+
+  it('rejects matching filenames outside the guest launch source', () => {
+    const foreignPaths = [
+      '/other-project/src/Counter.jsx',
+      '/scratch/other-project/src/Counter.jsx',
+      'http://127.0.0.1:45678/other-project/src/Counter.jsx',
+      'http://127.0.0.1:45679/src/Counter.jsx',
+      'webpack-internal:///(app-pages-browser)/./other-project/src/Counter.jsx',
+    ]
+    let rejected = 0
+    for (const path of foreignPaths) {
+      const app = fixture(['src/Counter.jsx'], '18.3.1')
+      app.hook.onCommitFiberRoot(app.rendererId, { current: { child: hostFiber(path) } })
+      const messages = app.messages()
+      if (messages.filter(item => item.message.kind === 'mounted').length === 0) rejected++
+      expect(messages.find(item => item.message.kind === 'handshake')?.message.value?.capabilities).toEqual([])
+    }
+    expect(rejected).toBe(foreignPaths.length)
+    expect(rejected).toBeGreaterThan(0)
+  })
+
+  it('rejects foreign React stack frames with a matching filename', () => {
+    const app = fixture(['src/Counter.jsx'], '19.1.1', true)
+    const fiber = hostFiber('/scratch/src/Counter.jsx')
+    Reflect.deleteProperty(fiber, '_debugSource')
+    Reflect.set(fiber, '_debugStack', { stack: 'Error\n at Counter (webpack-internal:///(app-pages-browser)/./other-project/src/Counter.jsx:5:10)' })
+    app.hook.onCommitFiberRoot(app.rendererId, { current: { child: fiber } })
+    const messages = app.messages()
+    expect(messages.length).toBeGreaterThan(0)
+    expect(messages.find(item => item.message.kind === 'handshake')?.message.value?.capabilities).toEqual([])
+    expect(messages.filter(item => item.message.kind === 'mounted')).toHaveLength(0)
+  })
+
+  it('matches nested project sources relative to the guest launch root', () => {
+    const app = fixture(['app/src/Counter.jsx'], '18.3.1', false, 1, 'app')
+    app.hook.onCommitFiberRoot(app.rendererId, {
+      current: { child: hostFiber('/scratch/src/Counter.jsx') },
+    })
+    const mounted = app.messages().filter(item => item.message.kind === 'mounted')
+    expect(mounted.length).toBeGreaterThan(0)
+    expect(mounted[0]?.message.value?.source?.path).toBe('app/src/Counter.jsx')
   })
 
   it('does not install a React hook in a foreign origin', () => {

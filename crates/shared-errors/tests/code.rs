@@ -3,10 +3,10 @@ use std::path::PathBuf;
 
 use shared_errors::{
     AgentRunError, BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
-    PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
+    HistoryIndexRetry, PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 279;
+const EXPECTED_ERROR_CODE_COUNT: usize = 280;
 const EXPECTED_CLASS_COUNT: usize = 9;
 const PROVIDER_RESPONSE_CODE: &str = "provider_response";
 const HELPER_MISSING: &str = "missing";
@@ -17,6 +17,19 @@ fn error_codes_are_unique_and_cover_every_variant() {
     assert_eq!(ERROR_CODES.len(), EXPECTED_ERROR_CODE_COUNT);
     let unique: HashSet<&str> = ERROR_CODES.iter().copied().collect();
     assert_eq!(unique.len(), ERROR_CODES.len());
+}
+
+#[test]
+fn history_index_retry_reasons_share_a_busy_error_code() {
+    fn assert_busy(reason: HistoryIndexRetry) {
+        let error = Error::HistoryIndexRetry { reason };
+        assert_eq!(error.code(), "history_index_retry");
+        assert_eq!(error.class(), ErrorClass::Busy);
+        assert!(error.to_string().contains("retry shortly"));
+    }
+    assert_busy(HistoryIndexRetry::PreviousStopping);
+    assert_busy(HistoryIndexRetry::WorkersBusy);
+    assert_busy(HistoryIndexRetry::CapacityFull);
 }
 
 #[test]

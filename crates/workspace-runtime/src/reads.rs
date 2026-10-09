@@ -41,6 +41,9 @@ const RESULT_MISMATCH: &str = "repository read response does not match its opera
     deny_unknown_fields
 )]
 pub enum ReadOperation {
+    CurrentFileHotspots {
+        since: i64,
+    },
     FileHotspots {
         snapshot: String,
         since: i64,
@@ -272,7 +275,7 @@ impl shared_types::remote_protocol::RpcOperation for ReadOperation {
 impl ReadOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
-            Self::FileHotspots { .. } => "get_file_hotspots",
+            Self::CurrentFileHotspots { .. } | Self::FileHotspots { .. } => "get_file_hotspots",
             Self::CommitIndexStatus { .. } => "get_commit_index_status",
             Self::CommitIndexProgress { .. } => "get_commit_index_progress",
             Self::CommitRange { .. } => "get_commit_range",
@@ -331,7 +334,9 @@ impl ReadOperation {
 
     fn kind(&self) -> GitOperationKind {
         match self {
-            Self::FileHotspots { .. } => GitOperationKind::HeavyRead,
+            Self::CurrentFileHotspots { .. } | Self::FileHotspots { .. } => {
+                GitOperationKind::HeavyRead
+            }
             Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
             Self::CommitIndexProgress { .. } | Self::CommitRange { .. } => {
                 GitOperationKind::IndexedRead
@@ -447,7 +452,8 @@ impl ReadResult {
     pub fn matches(&self, operation: &ReadOperation) -> bool {
         matches!(
             (self, operation),
-            (Self::FileHotspots(_), ReadOperation::FileHotspots { .. })
+            (Self::FileHotspots(_), ReadOperation::CurrentFileHotspots { .. })
+                | (Self::FileHotspots(_), ReadOperation::FileHotspots { .. })
                 | (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
                 | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
@@ -717,6 +723,15 @@ fn dispatch_read(
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
     match operation {
+        ReadOperation::CurrentFileHotspots { since } => {
+            let result = history_index(services)?.current_file_hotspots(
+                path,
+                &authority.history_admission()?,
+                since,
+                checkpoint,
+            )?;
+            Ok(ReadResult::FileHotspots(result))
+        }
         ReadOperation::FileHotspots { snapshot, since } => {
             let result = history_index(services)?.file_hotspots(
                 &authority.history_admission()?,

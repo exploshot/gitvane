@@ -74,29 +74,12 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
                     })?
                 }
             };
-            let result = match target
-                .indexed_read(
-                    ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
-                    None,
-                )
-                .await
-            {
-                Ok(result) => result,
-                Err(error) => return unavailable(error.message()),
-            };
-            let ReadResult::CommitIndexStatus(status) = result else {
-                return Err(result_mismatch(HOTSPOTS_COMMAND));
-            };
-            let result = match target
-                .indexed_read(
-                    ReadOperation::FileHotspots { snapshot: status.snapshot, since },
-                    None,
-                )
-                .await
-            {
-                Ok(result) => result,
-                Err(error) => return unavailable(error.message()),
-            };
+            let result =
+                match target.indexed_read(ReadOperation::CurrentFileHotspots { since }, None).await
+                {
+                    Ok(result) => result,
+                    Err(error) => return unavailable(error.message()),
+                };
             let ReadResult::FileHotspots(hotspots) = result else {
                 return Err(result_mismatch(HOTSPOTS_COMMAND));
             };

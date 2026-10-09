@@ -241,6 +241,7 @@ define_error_codes! {
     Error::Transport { cause: TransportCause::Protocol, .. } => "transport_protocol", Transport,
     Error::Transport { cause: TransportCause::Other, .. } => "transport", Transport,
     Error::Validation { .. } => "validation", InvalidInput,
+    Error::HistoryIndexRetry { .. } => "history_index_retry", Busy,
     Error::ProviderResponseField { .. } => "provider_response_field", Transport,
     Error::RevisionNotFound { .. } => "revision_not_found", NotFound,
     Error::RevisionInvalid { .. } => "revision_invalid", InvalidInput,

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, HistoryIndexRetry, Result};
 use shared_types::{CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndexStatus};
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
@@ -549,18 +549,21 @@ fn evict_for_capacity(
             *key != live && entry.worker.as_ref().is_some_and(|worker| !worker.is_finished())
         })
         .count();
-    if active >= MAX_INDEXERS {
-        return Err(invalid("history index workers are busy; retry shortly"));
-    }
-    if entries.len() >= MAX_ENTRIES && !entries.contains_key(live) {
-        let victim = entries
-            .iter()
-            .find(|(_, entry)| entry.worker.as_ref().is_none_or(JoinHandle::is_finished))
-            .map(|(key, _)| key.clone())
-            .ok_or_else(|| invalid("history index capacity is full; retry shortly"))?;
-        Ok(Some(victim))
+    let victim = if entries.len() >= MAX_ENTRIES && !entries.contains_key(live) {
+        Some(
+            entries
+                .iter()
+                .find(|(_, entry)| entry.worker.as_ref().is_none_or(JoinHandle::is_finished))
+                .map(|(key, _)| key.clone())
+                .ok_or(Error::HistoryIndexRetry { reason: HistoryIndexRetry::CapacityFull })?,
+        )
     } else {
-        Ok(None)
+        None
+    };
+    if active >= MAX_INDEXERS {
+        Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy })
+    } else {
+        Ok(victim)
     }
 }
 
@@ -879,6 +882,27 @@ impl HistoryIndexService {
             return Ok(FileHotspots::SnapshotReplaced);
         }
         Ok(result)
+    }
+
+    pub fn current_file_hotspots(
+        &self,
+        repo: &str,
+        admission: &HistoryAdmission,
+        since: i64,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<crate::file_hotspots::FileHotspots> {
+        use crate::file_hotspots::FileHotspots;
+
+        match self.start_admitted_history(repo.to_owned(), None, admission.clone(), false) {
+            Ok(status) => self.file_hotspots(admission, &status.snapshot, since, checkpoint),
+            Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::PreviousStopping }) => {
+                Ok(FileHotspots::SnapshotReplaced)
+            }
+            Err(Error::HistoryIndexRetry {
+                reason: HistoryIndexRetry::WorkersBusy | HistoryIndexRetry::CapacityFull,
+            }) => Ok(FileHotspots::IndexBuilding),
+            Err(error) => Err(error),
+        }
     }
     fn reserve_retiring_pin_workers<'a>(
         &self,
@@ -1250,7 +1274,9 @@ impl HistoryIndexService {
             }
             entry.cancel.store(true, Ordering::Release);
             if !finished {
-                return Err(invalid("previous history index is stopping; retry shortly"));
+                return Err(Error::HistoryIndexRetry {
+                    reason: HistoryIndexRetry::PreviousStopping,
+                });
             }
         }
         Ok(None)

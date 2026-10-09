@@ -35,6 +35,7 @@ fn valid_seed_ref(name: &str) -> bool {
 impl ReadOperation {
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
+            Self::CurrentFileHotspots { .. } => true,
             Self::FileHotspots { snapshot: value, .. } => snapshot(value),
             Self::CommitIndexStatus { seed_filter, .. } => {
                 seed_filter.as_ref().is_none_or(|filter| {
@@ -122,7 +123,8 @@ impl ReadResult {
         let valid = match (self, request) {
             (
                 Self::FileHotspots(crate::file_hotspots::FileHotspots::Available { since, files }),
-                ReadOperation::FileHotspots { since: requested, .. },
+                ReadOperation::CurrentFileHotspots { since: requested }
+                | ReadOperation::FileHotspots { since: requested, .. },
             ) => {
                 *since == *requested
                     && files.len() <= crate::file_hotspots::MAX_HOTSPOT_FILES
@@ -153,11 +155,11 @@ impl ReadResult {
                     crate::file_hotspots::FileHotspots::IndexBuilding
                     | crate::file_hotspots::FileHotspots::SnapshotReplaced,
                 ),
-                ReadOperation::FileHotspots { .. },
+                ReadOperation::CurrentFileHotspots { .. } | ReadOperation::FileHotspots { .. },
             ) => true,
             (
                 Self::FileHotspots(crate::file_hotspots::FileHotspots::Unavailable { reason }),
-                ReadOperation::FileHotspots { .. },
+                ReadOperation::CurrentFileHotspots { .. } | ReadOperation::FileHotspots { .. },
             ) => {
                 !reason.is_empty()
                     && reason.len() <= crate::file_hotspots::MAX_HOTSPOT_PATH_BYTES

@@ -7,7 +7,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use shared_errors::{Error, Result};
+use shared_errors::{Error, HistoryIndexRetry, Result};
 use shared_types::HistoryIndexStatus;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::history_index::{HistoryIndexService, HistoryOwner};
@@ -27,7 +27,6 @@ const OWNER_A: &str = "session-aaaaaaaaaaaa:incarnation-aaaaaaaa:grant-aaaaaaaaa
 const OWNER_A_PREFIX: &str = "session-aaaaaaaaaaaa:incarnation-aaaaaaaa:grant-aaaaaaaaaaaaaa";
 const OWNER_B: &str = "session-bbbbbbbbbbbb:incarnation-bbbbbbbb:grant-bbbbbbbbbbbbb";
 const SCOPE_A: &str = "session-aaaaaaaaaaaa:";
-const INDEXERS_BUSY: &str = "history index workers are busy; retry shortly";
 const LARGE_MESSAGE_BYTES: usize = 900 * 1024;
 const LARGE_HISTORY_NODES: usize = 150;
 const OLD_LAYOUT_CAP_BYTES: usize = 128 * 1024 * 1024;
@@ -250,6 +249,89 @@ async fn indexed_hotspots_report_building_until_history_completes() {
         .into_file_hotspots()
         .expect("hotspot state");
     assert!(matches!(ready, FileHotspots::Available { .. }));
+}
+
+async fn pause_index_worker(fixture: &Fixture, owner: &str) {
+    for index in COMMITS..PAUSED_HISTORY_COMMITS {
+        git(&fixture.path, &["commit", "--allow-empty", "-m", &format!("commit {index}")]);
+    }
+    fixture.pause_requested.store(true, Ordering::Release);
+    fixture
+        .owned_read(
+            owner,
+            ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+        )
+        .await
+        .expect("start paused index");
+    let deadline = Instant::now() + SETTLE;
+    while !fixture.paused.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "index did not pause");
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+async fn current_hotspots_ready(fixture: &Fixture, owner: &str) -> FileHotspots {
+    let deadline = Instant::now() + SETTLE;
+    loop {
+        let result = fixture
+            .owned_read(owner, ReadOperation::CurrentFileHotspots { since: 0 })
+            .await
+            .expect("current hotspot read")
+            .into_file_hotspots()
+            .expect("hotspot state");
+        if matches!(&result, FileHotspots::Available { .. }) {
+            return result;
+        }
+        assert!(
+            matches!(&result, FileHotspots::IndexBuilding | FileHotspots::SnapshotReplaced),
+            "current hotspot read became unavailable"
+        );
+        assert!(Instant::now() < deadline, "current hotspot read never completed");
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn current_hotspots_report_replaced_snapshot_while_previous_worker_stops() {
+    let fixture = Fixture::build();
+    let release = ResumeOnDrop(Arc::clone(&fixture.resume));
+    pause_index_worker(&fixture, OWNER_A).await;
+    git(&fixture.path, &["commit", "--allow-empty", "-m", "replacement"]);
+
+    let transient = fixture
+        .owned_read(OWNER_A, ReadOperation::CurrentFileHotspots { since: 0 })
+        .await
+        .expect("replacement is a typed read")
+        .into_file_hotspots()
+        .expect("hotspot state");
+    assert_eq!(transient, FileHotspots::SnapshotReplaced);
+
+    drop(release);
+    assert!(matches!(
+        current_hotspots_ready(&fixture, OWNER_A).await,
+        FileHotspots::Available { .. }
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn current_hotspots_report_building_while_another_owner_uses_the_index_worker() {
+    let fixture = Fixture::build();
+    let release = ResumeOnDrop(Arc::clone(&fixture.resume));
+    pause_index_worker(&fixture, OWNER_A).await;
+
+    let transient = fixture
+        .owned_read(OWNER_B, ReadOperation::CurrentFileHotspots { since: 0 })
+        .await
+        .expect("busy worker is a typed read")
+        .into_file_hotspots()
+        .expect("hotspot state");
+    assert_eq!(transient, FileHotspots::IndexBuilding);
+
+    drop(release);
+    assert!(matches!(
+        current_hotspots_ready(&fixture, OWNER_B).await,
+        FileHotspots::Available { .. }
+    ));
 }
 
 #[tokio::test]
@@ -1051,7 +1133,7 @@ async fn stopping_a_grant_does_not_stop_an_owner_with_a_prefix_collision() {
             .await
         {
             Ok(result) => break result.into_commit_index_status().unwrap(),
-            Err(Error::Validation { reason }) if reason == INDEXERS_BUSY => {
+            Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy }) => {
                 assert!(
                     Instant::now() < deadline,
                     "the first index worker never released capacity"

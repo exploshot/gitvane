@@ -31,9 +31,9 @@ CONSOLIDATED_TESTS = {
     'store': ('store_integration', 863),
     'ngg': ('ngg_integration', 520),
     'providers': ('providers_integration', 832),
-    'shared-errors': ('shared_errors_integration', 24),
+    'shared-errors': ('shared_errors_integration', 25),
     'shared-types': ('shared_types_integration', 398),
-    'workspace-runtime': ('workspace_runtime_integration', 755),
+    'workspace-runtime': ('workspace_runtime_integration', 758),
     'gitvane-cli': ('gitvane_cli_integration', 1049),
 }
 ADDITIONAL_TESTS = (
@@ -68,7 +68,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 774)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 777)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '4986aa4154a5862df112f3be6cd4f35c0a54c656bc71716789e5cea694ac718c',
     'git-engine': '0664de5cc549ea40c6ef4bb9cdeebf8901c2ec856280afb54466d95962d5c10e',
@@ -86,10 +86,10 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-daemon/owned_process': '485cf936df71bdffb8741307dcc0e57dafafc119d6ef31bb9f07b0914e6ec393',
     'store': 'ddb8b632d3d9998a1dee027f8af51d9844f2ce0516dd1bf039145ae2d0f3bdf3',
     'providers': '99a422d0ec0d2b78da81d84a45ba3655f584839fb20b30781cf0d28edd1dda34',
-    'shared-errors': '482d6e298b8f6618d803caa744f6c4ce999ed1c12e0b0e1b6c03d2587e5bc2c9',
+    'shared-errors': '666f08b1284cc535f1382621b977610ca9cc57c186f985542b73493f27612065',
     'shared-types': '58a8c274296948b57d872c971f365089f87c14636242f8a79374d72343c1b8ab',
-    'workspace-runtime': '0c52b9dbd5498af286c3a624751af197ca11ae984e07d85342e284111c934fbd',
-    'workspace-runtime+lease-test-support': '563ff4efcfd17d1441b12a732b2986b653c314d93e272b82158b17589b8a5936',
+    'workspace-runtime': '1da05c3d1d5833ca2614557d68059e58166d37871b80dec7e9ea3f9aa301da9a',
+    'workspace-runtime+lease-test-support': 'f8ef71aaababd34f8d3ba36dc344bb6255c6ca1a9143987d13c78720aa6ba8f2',
     'gitvane-cli': '336e597c5de42544fb8f54abd8a767cc4c85ef442a9ef4bee3d6fc3a9c221541',
     'gitvane-core/review_analysis': '50c125e6b43e78ef251fd15041f185d7163c67faacc1d8d217d193f18b42ec72',
     'review-analysis/ordering': '45e5e941765b495485759f0c9eed369b4c4be07d38bb67a87a33dd01a65d4ae4',

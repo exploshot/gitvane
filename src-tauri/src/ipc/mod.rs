@@ -2262,35 +2262,21 @@ pub async fn get_file_hotspots(
 ) -> Result<FileHotspots, IpcError> {
     if remote_routing::is_remote(&repo_path)? {
         let target = route(&window, &remote, &windows);
-        let status = remote_routing::read(
-            target,
-            &repo_path,
-            ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
-        )
-        .await?
-        .into_commit_index_status()
-        .map_err(IpcError::from)?;
         return remote_routing::read(
             target,
             &repo_path,
-            ReadOperation::FileHotspots { snapshot: status.snapshot, since },
+            ReadOperation::CurrentFileHotspots { since },
         )
         .await?
         .into_file_hotspots()
         .map_err(IpcError::from);
     }
-    let admission = dispatch::admit_history(repo_path.clone()).await?;
-    let service = Arc::clone(history.inner());
     let query_path = repo_path.clone();
-    let started = dispatch::run_admitted_history_status(admission, move |admission| {
-        service.start(repo_path, None, admission, false)
-    })
-    .await?;
     let service = Arc::clone(history.inner());
     dispatch::run_history_query(query_path, GitOperationKind::HeavyRead, move |admission| {
-        service.runtime_service().file_hotspots(
+        service.runtime_service().current_file_hotspots(
+            &repo_path,
             &admission.runtime_admission()?,
-            &started.snapshot,
             since,
             &|| admission.checkpoint(),
         )

@@ -1809,6 +1809,7 @@ impl SessionRecords for FakeRecords {
 struct FakeGateway {
     log: Log,
     request_failure: bool,
+    expected_account: Option<shared_types::account_registry::AccountId>,
 }
 
 struct PendingGateway {
@@ -1851,8 +1852,9 @@ impl SessionGateway for FakeGateway {
         _session: &MicroVmSessionId,
         _nonce: &[u8],
         _revision: u64,
-        _account_id: Option<&shared_types::account_registry::AccountId>,
+        account_id: Option<&shared_types::account_registry::AccountId>,
     ) -> Result<Vec<u8>> {
+        assert_eq!(account_id, self.expected_account.as_ref());
         self.log.lock().expect("log").push("issue");
         Ok(b"fake capability".to_vec())
     }
@@ -2560,8 +2562,11 @@ impl Fixture {
             worktree_path: worktree.canonical_path.clone(),
             resume_record: Arc::clone(&resume_record),
         });
-        let gateway_service: Arc<dyn SessionGateway> =
-            Arc::new(FakeGateway { log: Arc::clone(&log), request_failure: false });
+        let gateway_service: Arc<dyn SessionGateway> = Arc::new(FakeGateway {
+            log: Arc::clone(&log),
+            request_failure: false,
+            expected_account: None,
+        });
         let transport_service: Arc<dyn GuestTransport> = Arc::new(FakeTransport {
             log: Arc::clone(&log),
             failure,
@@ -2680,6 +2685,32 @@ async fn preflight_order_and_refusal_population() {
         &["artifact", "host", "sandbox", "preparing", "booting", "launch", "handshake", "issue"]
     );
     assert_eq!(log[8], "ready");
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn selected_account_reaches_session_gateway_issue() {
+    const ACCOUNT_ID: &str = "11111111-1111-1111-1111-111111111111";
+
+    let fixture = Fixture::new(None);
+    let account = shared_types::account_registry::AccountId::try_from(ACCOUNT_ID.to_owned())
+        .expect("account id");
+    let gateway = Arc::new(FakeGateway {
+        log: Arc::clone(&fixture.log),
+        request_failure: false,
+        expected_account: Some(account.clone()),
+    });
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        gateway,
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec.with_egress_account_id(Some(account)), services)
+            .await
+            .expect("selected session");
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
@@ -3985,7 +4016,11 @@ async fn long_non_sse_gateway_response_completes_without_stopping_session() {
     );
     let started = Arc::new(Notify::new());
     fixture.gateway_service = Arc::new(SlowCompleteGateway {
-        inner: FakeGateway { log: Arc::clone(&fixture.log), request_failure: false },
+        inner: FakeGateway {
+            log: Arc::clone(&fixture.log),
+            request_failure: false,
+            expected_account: None,
+        },
         started: Arc::clone(&started),
     });
     fixture.services = SessionServices::new(
@@ -4036,8 +4071,11 @@ async fn unavailable_gateway_replies_without_stopping_session() {
         Vec::new(),
         vec![egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS)],
     );
-    fixture.gateway_service =
-        Arc::new(FakeGateway { log: Arc::clone(&fixture.log), request_failure: true });
+    fixture.gateway_service = Arc::new(FakeGateway {
+        log: Arc::clone(&fixture.log),
+        request_failure: true,
+        expected_account: None,
+    });
     fixture.services = SessionServices::new(
         Arc::clone(&fixture.backend_service),
         Arc::clone(&fixture.record_service),
@@ -5257,10 +5295,10 @@ async fn live_guest_egress_selected_model_package_and_denials_reach_run_stream()
     const MODEL_HOST: &str = "api.anthropic.com";
     const PACKAGE_HOST: &str = "registry.npmjs.org";
     const EXTERNAL_HOST: &str = "unlisted.example.org";
-    const LAN_HOST: &str = "192.168.1.1";
+    const LAN_HOST: &str = LIVE_PRIVATE_EGRESS_HOST;
     const MODEL_ACCOUNT: &str = "11111111-1111-1111-1111-111111111111";
     const GUEST_PROBE: &str = r#"import json, socket, subprocess
-targets = [("model", "11111111-1111-1111-1111-111111111111", "https://api.anthropic.com/v1/messages"), ("package", "", "https://registry.npmjs.org/gitvane"), ("external", "", "https://unlisted.example.org/"), ("lan", "", "https://192.168.1.1/")]
+targets = [("model", "11111111-1111-1111-1111-111111111111", "https://api.anthropic.com/v1/messages"), ("package", "", "https://registry.npmjs.org/gitvane"), ("external", "", "https://unlisted.example.org/"), ("lan", "", "https://pypi.org/")]
 results = {}
 for label, account, url in targets:
     result = subprocess.run(["/bin/gitvane-egress", account, "GET", url], capture_output=True, timeout=30)
@@ -5311,8 +5349,11 @@ print(json.dumps(results, sort_keys=True), flush=True)
     )
     .expect("spec")
     .with_egress_account_id(Some(account.clone()));
-    let registry = shared_types::account_registry::AccountRegistry::new(
-        vec![shared_types::account_registry::AccountProfile {
+    let sql = Arc::new(store::open_app_sql_store(fixture._root.path()).expect("sql store"));
+    let (_, revision) = sql.load_configured_account_registry_revision().expect("registry");
+    sql.mutate_configured_account_registry(
+        revision,
+        store::AccountRegistryMutation::Add(shared_types::account_registry::AccountProfile {
             id: account.clone(),
             tool: shared_types::account_registry::AccountToolKind::ClaudeCode,
             label: "selected model".to_owned(),
@@ -5322,29 +5363,24 @@ print(json.dumps(results, sort_keys=True), flush=True)
             concurrency_cap: 1,
             created_at_unix_seconds: 1,
             updated_at_unix_seconds: 1,
-        }],
-        Vec::new(),
-        Vec::new(),
+        }),
     )
-    .expect("registry");
-    assert_eq!(registry.accounts().len(), 1);
-    let (policy, credentials) =
-        providers::egress::ProfileCredentials::from_configuration(&[], &registry, Some(&account))
-            .expect("selected policy");
-    assert!(policy.hosts().len() >= 2);
-    assert!(policy.hosts().iter().any(|host| host.host() == MODEL_HOST));
-    assert!(policy.hosts().iter().any(|host| host.host() == PACKAGE_HOST));
+    .expect("stored account");
+    assert_eq!(
+        sql.load_configured_account_registry().expect("loaded registry").accounts().len(),
+        1
+    );
     let transport = Arc::new(LiveEgressProbeTransport::new());
-    let sql = Arc::new(store::open_app_sql_store(fixture._root.path()).expect("sql store"));
     let services = SessionServices::new(
         Arc::new(NativeSessionBackend),
-        Arc::new(agents::microvm::session::SqlSessionRecords::new(sql)),
-        Arc::new(gitvane_core::agent_run_egress::ProviderSessionGateway::with_components(
-            policy,
-            Arc::new(credentials),
-            Arc::new(LiveEgressResolver),
-            Arc::new(LiveEgressHttpTransport),
-        )),
+        Arc::new(agents::microvm::session::SqlSessionRecords::new(Arc::clone(&sql))),
+        Arc::new(
+            gitvane_core::agent_run_egress::ProviderSessionGateway::configured_with_components(
+                sql,
+                Arc::new(LiveEgressResolver),
+                Arc::new(LiveEgressHttpTransport),
+            ),
+        ),
         transport.clone(),
         Arc::new(agents::microvm::session::SystemSessionClock),
     );
@@ -5413,7 +5449,7 @@ print(json.dumps(results, sort_keys=True), flush=True)
     assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressAllowed { host, .. } if host.as_str() == MODEL_HOST)));
     assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressAllowed { host, .. } if host.as_str() == PACKAGE_HOST)));
     assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressDenied { host, reason: EgressDenyReason::HostNotAllowed, .. } if host.as_str() == EXTERNAL_HOST)));
-    assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressDenied { host, .. } if host.as_str() == LAN_HOST)));
+    assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressDenied { host, reason: EgressDenyReason::AddressForbidden, .. } if host.as_str() == LAN_HOST)));
 }
 
 fn live_egress_artifacts(root: &Path) -> SessionArtifacts {
@@ -5453,9 +5489,18 @@ fn live_egress_artifacts(root: &Path) -> SessionArtifacts {
 
 struct LiveEgressResolver;
 
+const LIVE_PRIVATE_EGRESS_HOST: &str = "pypi.org";
+const LIVE_PRIVATE_EGRESS_ADDRESS: &str = "192.168.1.1";
+const LIVE_PUBLIC_EGRESS_ADDRESS: &str = "8.8.8.8";
+
 impl providers::egress::Resolver for LiveEgressResolver {
-    fn resolve(&self, _host: &str) -> Result<Vec<std::net::IpAddr>> {
-        Ok(vec!["8.8.8.8".parse().expect("public address")])
+    fn resolve(&self, host: &str) -> Result<Vec<std::net::IpAddr>> {
+        let address = if host == LIVE_PRIVATE_EGRESS_HOST {
+            LIVE_PRIVATE_EGRESS_ADDRESS
+        } else {
+            LIVE_PUBLIC_EGRESS_ADDRESS
+        };
+        Ok(vec![address.parse().expect("probe address")])
     }
 }
 

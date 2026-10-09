@@ -48,6 +48,9 @@ pub enum ReadOperation {
         snapshot: String,
         since: i64,
     },
+    Coupling {
+        paths: Vec<String>,
+    },
     CommitIndexStatus {
         seed_filter: Option<GraphSeedFilter>,
         retry_failed: bool,
@@ -209,6 +212,7 @@ pub enum ReadOperation {
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
     FileHotspots(crate::file_hotspots::FileHotspots),
+    Coupling(crate::repository_insights::CouplingSample),
     CommitIndexStatus(HistoryIndexStatus),
     CommitIndexProgress(HistoryIndexStatus),
     CommitRange(CommitRange),
@@ -276,6 +280,7 @@ impl ReadOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
             Self::CurrentFileHotspots { .. } | Self::FileHotspots { .. } => "get_file_hotspots",
+            Self::Coupling { .. } => "get_repository_coupling",
             Self::CommitIndexStatus { .. } => "get_commit_index_status",
             Self::CommitIndexProgress { .. } => "get_commit_index_progress",
             Self::CommitRange { .. } => "get_commit_range",
@@ -337,6 +342,7 @@ impl ReadOperation {
             Self::CurrentFileHotspots { .. } | Self::FileHotspots { .. } => {
                 GitOperationKind::HeavyRead
             }
+            Self::Coupling { .. } => GitOperationKind::HeavyRead,
             Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
             Self::CommitIndexProgress { .. } | Self::CommitRange { .. } => {
                 GitOperationKind::IndexedRead
@@ -449,12 +455,24 @@ impl ReadResult {
         into_graph_page => GraphPage: GraphPage,
     );
 
+    pub fn into_coupling(
+        self,
+        paths: &[String],
+    ) -> Result<shared_types::repository_insights::CouplingReport, Error> {
+        self.validate_indexed_history(&ReadOperation::Coupling { paths: paths.to_vec() })?;
+        match self {
+            Self::Coupling(sample) => Ok(sample.report(paths)),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() }),
+        }
+    }
+
     pub fn matches(&self, operation: &ReadOperation) -> bool {
         matches!(
             (self, operation),
             (Self::FileHotspots(_), ReadOperation::CurrentFileHotspots { .. })
                 | (Self::FileHotspots(_), ReadOperation::FileHotspots { .. })
                 | (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
+                | (Self::Coupling(_), ReadOperation::Coupling { .. })
                 | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
                 | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
@@ -740,6 +758,14 @@ fn dispatch_read(
                 checkpoint,
             )?;
             Ok(ReadResult::FileHotspots(result))
+        }
+        ReadOperation::Coupling { paths } => {
+            let cache = services.graph_cache.as_ref().map(|service| service.database());
+            let request = ReadOperation::Coupling { paths };
+            validated(
+                ReadResult::Coupling(crate::repository_insights::coupling_sample(path, cache)),
+                &request,
+            )
         }
         ReadOperation::CommitIndexStatus { seed_filter, retry_failed } => {
             let request =

@@ -2,6 +2,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
 use shared_errors::Error;
+use shared_types::repository_insights::{CouplingReport, CouplingUnavailableReason};
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -9,6 +10,11 @@ use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 
 const HOTSPOTS_COMMAND: &str = "insights.hotspots";
+const COUPLING_COMMAND: &str = "insights.coupling";
+const COUPLING_ABOUT: &str = "Show files that usually change with a repository path";
+const COUPLING_READY: &str = "Coupling based on recent commits";
+const COUPLING_UNAVAILABLE: &str = "Coupling unavailable";
+const PERCENT_SCALE: f64 = 100.0;
 const DEFAULT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
 const SECONDS_OUT_OF_RANGE: &str = "current time is outside the hotspot window range";
 const UNAVAILABLE_PREFIX: &str = "Unavailable: ";
@@ -17,6 +23,13 @@ const SNAPSHOT_REPLACED_TEXT: &str = "Repository history changed. Retry shortly.
 
 pub fn unavailable(reason: String) -> Result<Output, Failure> {
     present(FileHotspots::Unavailable { reason })
+}
+
+pub fn unavailable_for(command: &InsightsCommand, reason: String) -> Result<Output, Failure> {
+    match command {
+        InsightsCommand::Hotspots { .. } => unavailable(reason),
+        InsightsCommand::Coupling { .. } => coupling_unavailable(),
+    }
 }
 
 pub fn present(hotspots: FileHotspots) -> Result<Output, Failure> {
@@ -43,6 +56,7 @@ pub fn settle(
 ) -> Result<Output, Failure> {
     match (outcome, released) {
         (Ok(output), Ok(())) => Ok(output),
+        (Ok(output), Err(_)) if output.command == COUPLING_COMMAND => coupling_unavailable(),
         (Ok(_), Err(error)) => unavailable(error.to_string()),
         (Err(error), released) => Failure::settle(Err(error), released),
     }
@@ -54,6 +68,11 @@ pub enum InsightsCommand {
     Hotspots {
         #[arg(long, help = "Include commits since this Unix timestamp in seconds")]
         since: Option<i64>,
+    },
+    #[command(about = COUPLING_ABOUT)]
+    Coupling {
+        #[arg(value_name = "PATH", value_parser = crate::parse_text)]
+        path: String,
     },
 }
 
@@ -85,5 +104,49 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
             };
             present(hotspots)
         }
+        InsightsCommand::Coupling { path } => coupling(path, target).await,
     }
+}
+
+async fn coupling(path: String, target: &Target) -> Result<Output, Failure> {
+    let path = target.path_argument(&path)?;
+    let result = match target.read(ReadOperation::Coupling { paths: vec![path.clone()] }).await {
+        Ok(result) => result,
+        Err(_) => return coupling_unavailable(),
+    };
+    let report = match result.into_coupling(&[path.clone()]) {
+        Ok(report) => report,
+        Err(_) => return coupling_unavailable(),
+    };
+    let text = match &report {
+        CouplingReport::Unavailable { .. } => COUPLING_UNAVAILABLE.to_owned(),
+        CouplingReport::Ready { unobserved_paths, .. } if unobserved_paths.contains(&path) => {
+            COUPLING_UNAVAILABLE.to_owned()
+        }
+        CouplingReport::Ready { relations, .. } => {
+            let mut lines = vec![COUPLING_READY.to_owned()];
+            for relation in relations {
+                let Some(score) = workspace_runtime::repository_insights::relation_score(
+                    relation.support,
+                    relation.path_commits,
+                ) else {
+                    return coupling_unavailable();
+                };
+                lines.push(format!(
+                    "{}: {:.0}% ({} shared / {} path commits)",
+                    relation.companion,
+                    score * PERCENT_SCALE,
+                    relation.support,
+                    relation.path_commits,
+                ));
+            }
+            lines.join("\n")
+        }
+    };
+    Output::new(COUPLING_COMMAND, &report, format!("{text}\n"))
+}
+
+fn coupling_unavailable() -> Result<Output, Failure> {
+    let report = CouplingReport::Unavailable { reason: CouplingUnavailableReason::Repository };
+    Output::new(COUPLING_COMMAND, &report, format!("{COUPLING_UNAVAILABLE}\n"))
 }

@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 319
+COMMAND_COUNT = 320
 BASELINE_COMMAND_COUNT = 319
 PRIOR_COMMAND_COUNT = 315
 NEW_COMMANDS = (
@@ -23,7 +23,8 @@ EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
     "setPoolHistoryRetention",
 )
-IN_FLIGHT_COMMANDS = ()
+IN_FLIGHT_COMMANDS = ("getRepositoryCoupling",)
+IN_FLIGHT_AFTER = "classifyBranchHygiene"
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
@@ -70,7 +71,7 @@ class IpcBindingsContractTests(unittest.TestCase):
             for command in contract["commands"]
             for parts in [command.split("_")]
         ]
-        expected.extend(IN_FLIGHT_COMMANDS)
+        expected[expected.index(IN_FLIGHT_AFTER) + 1:expected.index(IN_FLIGHT_AFTER) + 1] = IN_FLIGHT_COMMANDS
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
         self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)

@@ -204,6 +204,8 @@ mod remotes;
 mod repository_binding;
 #[path = "../repository_discovery.rs"]
 mod repository_discovery;
+#[path = "../repository_insights.rs"]
+mod repository_insights;
 #[path = "../reset.rs"]
 mod reset;
 #[path = "../revert.rs"]

@@ -94,6 +94,8 @@ mod remote_transport_contract;
 mod remote_watch;
 #[path = "../repository_admission_worktrees.rs"]
 mod repository_admission_worktrees;
+#[path = "../repository_insights.rs"]
+mod repository_insights;
 #[path = "../repository_lease_admin.rs"]
 mod repository_lease_admin;
 #[path = "../repository_leases.rs"]

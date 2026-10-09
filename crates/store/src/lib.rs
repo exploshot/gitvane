@@ -31,6 +31,8 @@ mod provider_profiles;
 mod provider_refresh_lock;
 mod pull_request_inbox_lock;
 mod recovery;
+mod repository_insights;
+pub use repository_insights::{get_coupling_snapshot, put_coupling_snapshot};
 mod redb_sqlite_migration;
 #[cfg(test)]
 #[path = "../tests/unit/redb_sqlite_migration.rs"]

@@ -1,0 +1,111 @@
+use std::collections::BTreeSet;
+
+use git2::{ErrorCode, Oid, Sort};
+use shared_errors::Error;
+use shared_types::repository_insights::CouplingCommit;
+
+use crate::repository::{git_err, open_repository};
+
+const PATH_ENCODING: &str = "commit contains a path that is not UTF-8";
+const HEAD_OPERATION: &str = "coupling_head";
+const WALK_OPERATION: &str = "coupling_walk";
+const COMMIT_OPERATION: &str = "coupling_commit";
+const TREE_OPERATION: &str = "coupling_tree";
+const DIFF_OPERATION: &str = "coupling_diff";
+pub const COUPLING_WINDOW: usize = 500;
+pub const COUPLING_FILE_CAP: usize = 64;
+
+pub struct CouplingWalk {
+    pub head: String,
+    pub incremental: bool,
+    pub commits: Vec<CouplingCommit>,
+}
+
+pub fn coupling_head(repo_path: &str) -> Result<Option<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    if repo.is_empty().map_err(|error| git_err(HEAD_OPERATION, error))? {
+        return Ok(None);
+    }
+    let head = repo
+        .head()
+        .map_err(|error| git_err(HEAD_OPERATION, error))?
+        .peel_to_commit()
+        .map_err(|error| git_err(HEAD_OPERATION, error))?;
+    Ok(Some(head.id().to_string()))
+}
+
+pub fn coupling_commits(
+    repo_path: &str,
+    head: Option<&str>,
+    since: Option<&str>,
+) -> Result<CouplingWalk, Error> {
+    let repo = open_repository(repo_path)?;
+    let Some(head) = head else {
+        return Ok(CouplingWalk { head: String::new(), incremental: false, commits: Vec::new() });
+    };
+    let head_oid = Oid::from_str(head).map_err(|error| git_err(HEAD_OPERATION, error))?;
+    let head_commit = repo.find_commit(head_oid).map_err(|error| git_err(HEAD_OPERATION, error))?;
+    let head_oid = head_commit.id();
+    let previous = since
+        .map(|value| Oid::from_str(value).map_err(|error| git_err(WALK_OPERATION, error)))
+        .transpose()?;
+    let incremental = match previous {
+        Some(previous) if previous == head_oid => true,
+        Some(previous) => match repo.graph_descendant_of(head_oid, previous) {
+            Ok(reachable) => reachable,
+            Err(error) if error.code() == ErrorCode::NotFound => false,
+            Err(error) => return Err(git_err(WALK_OPERATION, error)),
+        },
+        None => false,
+    };
+    if previous == Some(head_oid) {
+        return Ok(CouplingWalk { head: head_oid.to_string(), incremental, commits: Vec::new() });
+    }
+    let mut walk = repo.revwalk().map_err(|error| git_err(WALK_OPERATION, error))?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
+        .map_err(|error| git_err(WALK_OPERATION, error))?;
+    walk.push(head_oid).map_err(|error| git_err(WALK_OPERATION, error))?;
+    if incremental {
+        if let Some(previous) = previous {
+            walk.hide(previous).map_err(|error| git_err(WALK_OPERATION, error))?;
+        }
+    }
+    let mut commits = Vec::new();
+    for oid in walk.take(COUPLING_WINDOW + 1) {
+        let oid = oid.map_err(|error| git_err(WALK_OPERATION, error))?;
+        let commit = repo.find_commit(oid).map_err(|error| git_err(COMMIT_OPERATION, error))?;
+        if commit.parent_count() > 1 {
+            commits.push(CouplingCommit { oid: oid.to_string(), files: Vec::new() });
+            continue;
+        }
+        let tree = commit.tree().map_err(|error| git_err(TREE_OPERATION, error))?;
+        let parent_tree = if commit.parent_count() == 0 {
+            None
+        } else {
+            Some(
+                commit
+                    .parent(0)
+                    .map_err(|error| git_err(COMMIT_OPERATION, error))?
+                    .tree()
+                    .map_err(|error| git_err(TREE_OPERATION, error))?,
+            )
+        };
+        let diff = repo
+            .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
+            .map_err(|error| git_err(DIFF_OPERATION, error))?;
+        let mut files = BTreeSet::new();
+        for delta in diff.deltas() {
+            for path in [delta.old_file().path(), delta.new_file().path()].into_iter().flatten() {
+                let path = path
+                    .to_str()
+                    .ok_or_else(|| Error::Validation { reason: PATH_ENCODING.to_owned() })?;
+                files.insert(path.to_owned());
+            }
+            if files.len() > COUPLING_FILE_CAP {
+                break;
+            }
+        }
+        commits.push(CouplingCommit { oid: oid.to_string(), files: files.into_iter().collect() });
+    }
+    Ok(CouplingWalk { head: head_oid.to_string(), incremental, commits })
+}

@@ -37,6 +37,12 @@ impl ReadOperation {
         let valid = match self {
             Self::CurrentFileHotspots { .. } => true,
             Self::FileHotspots { snapshot: value, .. } => snapshot(value),
+            Self::Coupling { paths } => {
+                paths.len() <= crate::repository_insights::COUPLING_SELECTION_LIMIT
+                    && paths
+                        .iter()
+                        .all(|path| crate::repository_insights::valid_selection_path(path))
+            }
             Self::CommitIndexStatus { seed_filter, .. } => {
                 seed_filter.as_ref().is_none_or(|filter| {
                     filter.hidden_refs.len() <= FILTER_REFS
@@ -165,6 +171,19 @@ impl ReadResult {
                     && reason.len() <= crate::file_hotspots::MAX_HOTSPOT_PATH_BYTES
                     && !reason.chars().any(char::is_control)
             }
+            (Self::Coupling(sample), ReadOperation::Coupling { .. }) => match sample {
+                crate::repository_insights::CouplingSample::Unavailable { .. } => true,
+                crate::repository_insights::CouplingSample::Ready { window_commits, commits } => {
+                    *window_commits <= git_engine::COUPLING_WINDOW as u32
+                        && commits.len() <= *window_commits as usize
+                        && commits.iter().all(|commit| {
+                            commit.len() <= git_engine::COUPLING_FILE_CAP
+                                && commit.iter().all(|path| {
+                                    crate::repository_insights::valid_selection_path(path)
+                                })
+                        })
+                }
+            },
             (Self::CommitIndexStatus(value), ReadOperation::CommitIndexStatus { .. }) => {
                 status(value)
             }
@@ -260,5 +279,10 @@ impl ReadResult {
             _ => false,
         };
         if valid { Ok(()) } else { Err(invalid(INVALID_RESPONSE)) }
+    }
+
+    pub fn reconciled_indexed_history(self, request: &ReadOperation) -> Result<Self> {
+        self.validate_indexed_history(request)?;
+        Ok(self)
     }
 }

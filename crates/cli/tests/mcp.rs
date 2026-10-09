@@ -92,6 +92,10 @@ fn mcp_advertises_integration_paged_git_and_local_provider_tools_together() {
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1542, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty());
+    let coupling: Vec<_> =
+        tools.iter().filter(|tool| tool["name"] == "insights.coupling").collect();
+    assert_eq!(coupling.len(), 1);
+    assert!(coupling[0]["inputSchema"]["required"].as_array().unwrap().contains(&json!("path")));
     let integration = tools.iter().find(|tool| tool["name"] == "branch.integrate.run").unwrap();
     assert!(
         integration["inputSchema"]["required"]

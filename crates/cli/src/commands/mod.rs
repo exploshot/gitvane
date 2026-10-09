@@ -63,7 +63,6 @@ const SUBTREE_ABOUT: &str = "Inspect and manage subtrees";
 const LOG_ABOUT: &str = "Show commit history";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const HISTORY_ABOUT: &str = "Purge paths and secrets from repository history";
-const INSIGHTS_ABOUT: &str = "Inspect repository file insights";
 const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
 const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
 const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page; enables cursor paging";
@@ -127,6 +126,7 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
+const INSIGHTS_ABOUT: &str = "Inspect repository insights";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
@@ -611,7 +611,10 @@ where
             return Err(agent::host_unavailable());
         }
         Err(error) if insights_command => {
-            return insights::unavailable(error.message());
+            let Command::Insights { command } = &command else {
+                return Err(error);
+            };
+            return insights::unavailable_for(command, error.message());
         }
         Err(error) => return Err(error),
     };

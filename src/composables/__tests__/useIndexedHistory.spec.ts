@@ -366,7 +366,7 @@ it('rejects a completed population mismatch and resets the prior total on contex
   const scope = effectScope()
   const context = ref('first')
   const history = scope.run(() => useIndexedHistory(ref('/repo'), context, ref<GraphSeedFilter | null>(null)))!
-  await nextTick()
+  await vi.advanceTimersByTimeAsync(INDEX_LAYOUT_POLL_MS)
   expect(history.totalCount.value).toBe(10000)
   context.value = 'second'
   await nextTick(); await nextTick()

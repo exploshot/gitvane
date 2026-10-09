@@ -1,4 +1,4 @@
-import type { PrQueryState, PrReviewDecision, PrStaleReason, PrSyncStatus, SurfaceDensity } from '@/types/generated/bindings'
+import type { PrQueryState, PrReviewDecision, PrStaleReason, PrSyncStatus, PullRequestDisplay, SurfaceDensity } from '@/types/generated/bindings'
 import type { StatusTone } from '@/constants/shell'
 
 // see NGG-228
@@ -9,6 +9,7 @@ export const PR_PAGE_SIZE = 50
 export const PR_LIST_WINDOW_LIMIT = 2000 // see NGG-227
 export const PR_SEARCH_DEBOUNCE_MS = 200
 export const PR_SEARCH_MAX_PAGES = 8
+export const PR_BRANCH_OID_LENGTH = 7
 export const PR_UNKNOWN_AUTHOR_INITIALS = '?'
 export const PR_UNKNOWN_AUTHOR_LABEL = 'Unknown author'
 
@@ -18,7 +19,13 @@ export const PR_FILTER_LABEL: Record<PrFilterPillId, string> = {
   open: 'Open', closed: 'Closed', merged: 'Merged', all: 'All states',
 }
 
-// see NGG-228: no backend draft state; draft pull requests are not filterable.
+// see NGG-228: unavailable provider facts remain explicit.
+export const PR_DISPLAY_UNAVAILABLE: PullRequestDisplay = {
+  draft: null, headBranch: null, baseBranch: null, ciRollup: null,
+  ciSuccessCount: null, ciFailureCount: null, ciPendingCount: null,
+  reviewers: null, commentCount: null, additions: null, deletions: null,
+  changedFileCount: null, labels: null, description: null, stackPosition: null,
+}
 export const PR_FILTER_PILLS: readonly { id: PrFilterPillId; label: string }[] = [
   { id: 'open', label: PR_FILTER_LABEL.open },
   { id: 'closed', label: PR_FILTER_LABEL.closed },
@@ -113,11 +120,11 @@ export const PR_DASHBOARD_COPY = {
   syncUnsupported: 'Pull request sync is not supported for this account.',
   syncUnsupportedDetail: 'The provider cannot sync change requests. Cached pull requests may be stale.',
   operationFailed: 'Pull request operation failed.',
-  branchUnavailable: 'Branch names unavailable',
-  commitOids: (head: string, base: string | null) => base === null ? `Head ${head}` : `Head ${head} → base ${base}`,
   checksUnavailable: 'Checks unavailable',
+  checksSummary: (success: number, failure: number, pending: number) => `${success} passed, ${failure} failed, ${pending} pending`,
   reviewUnavailable: 'Review decision unavailable',
   reviewerUnavailable: 'Reviewers unavailable',
+  noReviewers: 'No reviewers',
   descriptionUnavailable: 'Description unavailable',
   activityUnavailable: 'Update time unavailable',
   detailsUnavailable: 'Comments, diff statistics, files, and stack position unavailable',
@@ -133,4 +140,6 @@ export const PR_DASHBOARD_COPY = {
   staleUnknown: (reason: string) => `Stale: ${reason}`,
   truncated: 'Only the most recently cached pull requests are shown.',
   loadMore: 'Load more',
+  draft: 'Draft',
+  comments: (count: number) => count === 1 ? '1 comment' : `${count} comments`,
 } as const

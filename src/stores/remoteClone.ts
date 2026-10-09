@@ -4,7 +4,7 @@ import { applyCloneUpdate, buildCloneRequest, TERMINAL_STATUSES } from '@/stores
 import { toIpcError } from '@/utils/ipcError'
 import { CLONE_REMOTE_CONNECT_RETURN_INTENT } from '@/constants/clone'
 import { REMOTE_CLONE_COPY } from '@/constants/remoteClone'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { CloneFailure, CloneProgressFrame, CloneStage, IpcError } from '@/types/generated/bindings'
 
 export type CloneJobStatus = 'starting' | 'running' | 'cancelling' | 'succeeded' | 'cancelled' | 'failed'

@@ -10,7 +10,7 @@ import {
   FEEDBACK_LIMITS as limits,
 } from '@/constants/feedback'
 import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { FeedbackKind, FeedbackReporter } from '@/types/generated/bindings'
 
 const open = ref(false)

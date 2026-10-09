@@ -1,5 +1,5 @@
 import { Channel } from '@tauri-apps/api/core'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import {
   hasAgentAuthorArtifactControl, AGENT_AUTHOR_ARTIFACT_OID_PATTERN,

@@ -7,6 +7,7 @@ import GcRemoteHostChip from '@/components/atoms/GcRemoteHostChip.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { remoteConnectionLabel, remoteConnectionTone } from '@/composables/remoteConnectionPresentation'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
+import { workspaceTabDisplayLabel } from '@/composables/workspaceTabPresentation'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { matchesKeyboardShortcut, MOVE_TAB_LEFT_SHORTCUT, MOVE_TAB_RIGHT_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { REMOTE_CONNECTION_PRESENTATION_COPY, WORKSPACE_TAB_REMOTE_FALLBACK_HOST } from '@/constants/remoteConnect'
@@ -48,7 +49,7 @@ const showStatus = computed(() => props.tab.kind === REPOSITORY_TAB_KIND)
 const repositoryPath = computed<string | null>(() => props.tab.kind === REPOSITORY_TAB_KIND ? props.tab.repoPath : null)
 const remote = computed(() => isRemoteRepository(repositoryPath.value))
 const record = computed(() => connections.recordFor(repositoryPath.value))
-const displayLabel = computed(() => remote.value ? record.value?.label ?? props.tab.label : props.tab.label)
+const displayLabel = computed(() => workspaceTabDisplayLabel(props.tab, record.value))
 const hostLabel = computed(() => record.value?.host ?? WORKSPACE_TAB_REMOTE_FALLBACK_HOST)
 const healthLabel = computed(() => record.value === null ? REMOTE_CONNECTION_PRESENTATION_COPY.disconnected : remoteConnectionLabel(record.value.health))
 const healthTone = computed<StatusTone>(() => record.value === null ? 'failed' : remoteConnectionTone(record.value.health))

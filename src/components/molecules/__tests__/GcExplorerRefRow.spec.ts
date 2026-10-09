@@ -955,9 +955,17 @@ describe('Remote branch actions', () => {
   })
 
   it('does not delete the confirmed branch after switching tabs during reinspection', async () => {
+    primeStore()
+    const repository = useRepositoryStore()
+    repository.registerTab('tab-a')
     const wrapper = await chooseFromMenu(localBranch, labels.deleteRef(localBranch.name))
+    repository.registerTab('tab-b')
+    const secondTab = repository.tabStates['tab-b']
+    if (secondTab === undefined) throw new Error('Missing second repository tab')
+    secondTab.repoPath = '/other'
+    secondTab.loadState = 'ready'
     commands.inspectContextTarget.mockImplementationOnce(async () => {
-      useRepositoryStore().activeTabId = 'different-tab'
+      repository.activateTab('tab-b')
       return { status: 'ok', data: {
         rewriteReachable: false, interactiveRebaseRange: false, replayBlocked: false,
         hasParent: true, hasOlderNeighbor: true, branchMerged: true, branchCheckedOut: false,
@@ -965,6 +973,7 @@ describe('Remote branch actions', () => {
     })
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
+    expect(repository.activeTabId).toBe('tab-b')
     expect(commands.deleteBranch).not.toHaveBeenCalled()
   })
 

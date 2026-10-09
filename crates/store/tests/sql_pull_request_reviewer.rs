@@ -103,6 +103,8 @@ fn observation(
         provider_updated_at: None,
         reviewers,
         facts: Default::default(),
+
+        display: Default::default(),
     }
 }
 

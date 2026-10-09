@@ -1,6 +1,6 @@
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
-import { commands } from '@/types/generated/bindings'
+import { commands } from '@/api/ipcCommands'
 import type { BranchRef, CommitGraph, DiffFile, DiffFileSummary, DiffTarget, IpcError, JobId, JobProgress, RepositoryStatus, Result, SubmoduleInspection, SubmoduleListing, SubtreeListing } from '@/types/generated/bindings'
 import { isRepositoryChangeToken, READ_LANE } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'

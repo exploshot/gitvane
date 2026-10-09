@@ -1240,6 +1240,8 @@ fn gv_reconciles_reopens_and_confirms_a_persisted_review_draft() {
             review_decision: None,
             provider_updated_at: None,
             facts: Default::default(),
+
+            display: Default::default(),
         })
         .await
         .unwrap();

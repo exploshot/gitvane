@@ -147,6 +147,7 @@ pub fn classify(error: &Error) -> ProviderSignInFailure {
         Error::ProviderAccountInUse { .. } => ProviderSignInErrorCode::AccountInUse,
         Error::Transport { .. } => ProviderSignInErrorCode::Network,
         Error::Provider { .. }
+        | Error::ProviderAccountMismatch { .. }
         | Error::ProviderResponse { .. }
         | Error::ProviderRefused { .. }
         | Error::ProviderVersionBelowMinimum { .. }

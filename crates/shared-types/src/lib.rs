@@ -140,7 +140,8 @@ pub use pull_request_inbox::{
 pub use pull_request_ipc::{
     MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE, NormalizedPullRequest,
     PULL_REQUEST_LIST_LIMIT, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
-    PrSyncStatus, PrSyncSummary,
+    PrSyncStatus, PrSyncSummary, PullRequestDisplay, PullRequestLabelDisplay,
+    PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
 };
 pub use review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
@@ -1435,7 +1436,9 @@ pub use youtrack::IssuePreviewDto;
 
 mod issue_source;
 mod issue_tracker;
-pub use issue_source::{ConnectedIssue, IssueSource};
+pub use issue_source::{
+    ConnectedIssue, IssueComment, IssueCustomField, IssueDetails, IssueRelation, IssueSource,
+};
 pub use issue_tracker::{
     MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome,
     TrackerAsset, TrackerAssignee, TrackerColor, TrackerConnection, TrackerField,

@@ -37,8 +37,10 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
     pathFreshness.value = { kind: 'live' }
     if (path === null || path === undefined || (hasTab && !isRemoteRepository(path))) return
     const stop = watchRepositoryPath(path, change => {
-      if (change.kind === 'unavailable') pathAvailability.value = 'unavailable'
-      else if (change.kind === 'degraded') {
+      if (change.kind === 'unavailable') {
+        pathAvailability.value = 'unavailable'
+        pathFreshness.value = { kind: 'degraded', reason: 'unavailable' }
+      } else if (change.kind === 'degraded') {
         pathFreshness.value = change
         watchRevision.value += 1
       } else {
@@ -71,12 +73,17 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
     result.value = path === null || path === undefined || unavailable
       ? { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
       : null
-    if (unavailable || (loadState !== undefined && loadState !== 'ready') || path === null || path === undefined) return
+    if (path === null || path === undefined || tabUnavailable || (loadState !== undefined && loadState !== 'ready')) return
+    const recoveringPath = standalone && !isRemoteRepository(path) && pathUnavailable === 'unavailable'
+    if (unavailable && !recoveringPath) return
     const since = Math.floor(Date.now() / REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND) - REVIEW_HOTSPOT_WINDOW_SECONDS
     async function read(): Promise<void> {
       try {
         const response = await getOwnershipGaps(path, since)
         if (currentRequest !== request) return
+        if (recoveringPath && response.state !== 'unavailable') {
+          pathAvailability.value = 'available'
+        }
         result.value = response
         const delay = response.state === 'indexBuilding' || response.state === 'snapshotReplaced'
           ? REVIEW_HOTSPOT_INDEX_POLL_MS : standalone ? REPOSITORY_REFRESH.intervalMs : null
@@ -88,7 +95,9 @@ export function useOwnershipGaps(repositoryPath: () => string | null | undefined
         }
       }
     }
-    await read()
+    if (recoveringPath) {
+      timer = setTimeout(() => { timer = null; void read() }, REPOSITORY_REFRESH.intervalMs)
+    } else await read()
   }, { immediate: true })
   const freshness = computed<OwnershipFreshness>(() => {
     const path = repositoryPath()

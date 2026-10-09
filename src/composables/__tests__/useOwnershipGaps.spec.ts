@@ -158,6 +158,37 @@ describe('linked review repository ownership without a repository tab', () => {
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
   })
 
+  it('recovers linked coverage when a missing repository returns at the same path without a watch event', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let present = false
+    mocks.watch.mockResolvedValueOnce({ status: 'error', error: { code: 'repository_not_found', message: 'Gone' } })
+    vi.mocked(getOwnershipGaps).mockImplementation(async () => present
+      ? available('src/returned.ts')
+      : { state: 'unavailable', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable })
+    const { wrapper, path } = render()
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expect(mocks.watch).toHaveBeenCalledTimes(1)
+    const readsBeforeRecovery = vi.mocked(getOwnershipGaps).mock.calls.length
+    expect(readsBeforeRecovery).toBeGreaterThan(0)
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+    const readsWhileMissing = vi.mocked(getOwnershipGaps).mock.calls.length
+    expect(readsWhileMissing).toBeGreaterThan(readsBeforeRecovery)
+
+    present = true
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    await flushPromises()
+    expect(path.value).toBe(REPO)
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(wrapper.text()).toContain('src/returned.ts')
+    expect(wrapper.get('.review-analysis-owners-not-live').text())
+      .toBe(REVIEW_ANALYSIS_COPY.ownersNotLive(REVIEW_ANALYSIS_COPY.ownersWatchReason.unavailable))
+    expect(vi.mocked(getOwnershipGaps).mock.calls.length).toBeGreaterThan(readsWhileMissing)
+  })
+
   it('shares the path watcher and releases it after the last consumer leaves', async () => {
     const first = render()
     const second = render()
@@ -216,6 +247,13 @@ describe('linked review repository ownership without a repository tab', () => {
     expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
     send('remote-repository-event', {
       schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
+      event: { type: 'invalidated', epoch: '1', sequence: '1', generation: '1', kind: 'changed' },
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    send('remote-repository-event', {
+      schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
       event: { type: 'reconnected', catalog: {
         schemaVersion: 1, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
         daemonVersion: 'daemon-1', repositories: [{
@@ -259,6 +297,42 @@ describe('linked review repository ownership without a repository tab', () => {
     await flushPromises()
     expect(wrapper.attributes('data-state')).toBe('available')
     expect(wrapper.text()).toContain('src/original.ts')
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps linked remote coverage unavailable through a late invalidation until reconnection', async () => {
+    const { wrapper } = render(ref<string | null>(REMOTE_REPO))
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+
+    send('remote-repository-event', {
+      schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
+      event: { type: 'reconnecting' },
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+
+    send('remote-repository-event', {
+      schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
+      event: { type: 'invalidated', epoch: '1', sequence: '1', generation: '1', kind: 'changed' },
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('unavailable')
+    expect(wrapper.text()).toBe(REVIEW_ANALYSIS_COPY.ownersUnavailable)
+    expect(getOwnershipGaps).toHaveBeenCalledTimes(1)
+
+    send('remote-repository-event', {
+      schemaVersion: 1, endpoint: REMOTE_REPO, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
+      event: { type: 'reconnected', catalog: {
+        schemaVersion: 1, sessionId: REMOTE_SESSION, incarnation: REMOTE_INCARNATION,
+        daemonVersion: 'daemon-1', repositories: [{
+          endpoint: REMOTE_REPO, grantId: REMOTE_GRANT, label: 'linked review', repositoryPath: '/repository',
+        }],
+      } },
+    })
+    await flushPromises()
+    expect(wrapper.attributes('data-state')).toBe('available')
     expect(getOwnershipGaps).toHaveBeenCalledTimes(2)
   })
 

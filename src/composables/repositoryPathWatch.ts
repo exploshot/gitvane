@@ -1,6 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { isRemoteRepository, isRemoteRepositoryEvent, REMOTE_EVENT_NAME } from '@/composables/remoteRepositoryEvents'
+import { isRemoteRepository, isRemoteRepositoryEvent, remoteInvalidationAllowed, REMOTE_EVENT_NAME } from '@/composables/remoteRepositoryEvents'
+import type { RemoteAvailabilityStatus } from '@/composables/remoteRepositoryEvents'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import type { OwnershipWatchReason } from '@/constants/reviewAnalysis'
 import { commands } from '@/types/generated/bindings'
@@ -18,6 +19,7 @@ interface Entry {
   stopInvalidations: (() => void) | null
   stopIndexProgress: (() => void) | null
   stopRemote: (() => void) | null
+  remoteStatus: RemoteAvailabilityStatus
 }
 
 const entries = new Map<string, Entry>()
@@ -54,8 +56,16 @@ async function start(entry: Entry): Promise<void> {
     if (isRemoteRepository(entry.path)) {
       const stopRemote = await listen<unknown>(REMOTE_EVENT_NAME, event => {
         if (!entry.active || !isRemoteRepositoryEvent(event.payload) || event.payload.endpoint !== entry.path) return
-        emit(entry, event.payload.event.type === 'disconnected' || event.payload.event.type === 'reconnecting'
-          ? { kind: 'unavailable' } : { kind: 'changed' })
+        if (event.payload.event.type === 'disconnected' || event.payload.event.type === 'reconnecting') {
+          entry.remoteStatus = event.payload.event.type
+          emit(entry, { kind: 'unavailable' })
+        } else if (event.payload.event.type === 'reconnected') {
+          entry.remoteStatus = 'connected'
+          emit(entry, { kind: 'changed' })
+        } else if (remoteInvalidationAllowed(entry.remoteStatus)) {
+          entry.remoteStatus = 'invalidated'
+          emit(entry, { kind: 'changed' })
+        }
       })
       if (!entry.active) { stopRemote(); return }
       entry.stopRemote = stopRemote
@@ -121,7 +131,7 @@ export function watchRepositoryPath(path: string, listener: Listener): () => voi
     entry = {
       path, owner: `${OWNER_PREFIX}${nextOwner}`, listeners: new Set(), subscription: null,
       sequence: 0, active: true, lastChange: null,
-      stopInvalidations: null, stopIndexProgress: null, stopRemote: null,
+      stopInvalidations: null, stopIndexProgress: null, stopRemote: null, remoteStatus: 'connected',
     }
     entries.set(path, entry)
     void start(entry)

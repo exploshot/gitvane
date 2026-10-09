@@ -1,4 +1,5 @@
 use shared_errors::{AgentBusRejection, Error};
+use std::time::Duration;
 use store::{CommitOid, ReviewDraftState};
 
 use crate::sql_support::{
@@ -9,6 +10,9 @@ use crate::sql_support::{
 const APP_DATA_CHILD: &str = "gitvane";
 const HEAD_SEED: &str = "aa";
 const SUBMITTING_AT: i64 = BASE_TIMESTAMP + 1;
+const OTHER_DRAFT_SEED: &str = "f7";
+const RECOVERY_WAIT: Duration = Duration::from_secs(2);
+const RECOVERY_POLL: Duration = Duration::from_millis(10);
 
 async fn seed_chain_async(sql_store: &store::SqlStore, head: &CommitOid) {
     sql_store.upsert_repository(repository()).await.expect("repository written");
@@ -67,14 +71,15 @@ async fn gui_startup_waits_for_peer_submission_receipt() {
     owner.close().await.expect("owner closed");
 
     let peer = store::open_peer_sql_store(&app_data_dir).expect("peer store opened");
-    peer.begin_review_draft_submission(
-        draft.id.clone(),
-        draft.pull_request_id.clone(),
-        SUBMITTING_AT,
-        None,
-    )
-    .await
-    .expect("peer submission started");
+    let (_, _, submission_guard) = peer
+        .begin_review_draft_submission(
+            draft.id.clone(),
+            draft.pull_request_id.clone(),
+            SUBMITTING_AT,
+            None,
+        )
+        .await
+        .expect("peer submission started");
 
     let reopened = store::open_app_sql_store(&app_data_dir).expect("owner store reopened");
     let submitting = reopened
@@ -92,6 +97,7 @@ async fn gui_startup_waits_for_peer_submission_receipt() {
     )
     .await
     .expect("peer recorded provider receipt");
+    drop(submission_guard);
     let submitted = reopened
         .find_review_draft(draft.id)
         .await
@@ -218,14 +224,15 @@ async fn gui_recovery_waits_for_peer_submission_receipt() {
     owner.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     let peer = store::open_peer_sql_store(&app_data_dir).expect("peer store opened");
 
-    peer.begin_review_draft_submission(
-        draft.id.clone(),
-        draft.pull_request_id.clone(),
-        SUBMITTING_AT,
-        None,
-    )
-    .await
-    .expect("peer submission started");
+    let (_, _, submission_guard) = peer
+        .begin_review_draft_submission(
+            draft.id.clone(),
+            draft.pull_request_id.clone(),
+            SUBMITTING_AT,
+            None,
+        )
+        .await
+        .expect("peer submission started");
     let recovery = owner
         .recover_interrupted_review_draft_submission(draft.id.clone(), SUBMITTING_AT + 1)
         .await;
@@ -239,6 +246,7 @@ async fn gui_recovery_waits_for_peer_submission_receipt() {
     )
     .await
     .expect("peer recorded provider receipt");
+    drop(submission_guard);
     let recorded = owner
         .find_review_draft(draft.id)
         .await
@@ -247,4 +255,120 @@ async fn gui_recovery_waits_for_peer_submission_receipt() {
     assert_eq!(recorded.state, ReviewDraftState::Submitted);
     peer.close().await.expect("peer closed");
     owner.close().await.expect("owner closed");
+}
+
+#[tokio::test]
+async fn cancelled_submission_releases_its_lock_for_recovery() {
+    let directory = tempfile::TempDir::new().expect("temporary directory");
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let head = seeded_oid(HEAD_SEED);
+    let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
+    seed_chain_async(&owner, &head).await;
+    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    owner.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
+    let (_, _, submission_guard) = owner
+        .begin_review_draft_submission(
+            draft.id.clone(),
+            draft.pull_request_id.clone(),
+            SUBMITTING_AT,
+            None,
+        )
+        .await
+        .expect("submission started");
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let submission = tokio::spawn(async move {
+        let _submission_guard = submission_guard;
+        started.send(()).expect("submission task signaled");
+        std::future::pending::<()>().await;
+    });
+    ready.await.expect("submission task started");
+    let busy = owner
+        .recover_interrupted_review_draft_submission(draft.id.clone(), SUBMITTING_AT + 1)
+        .await;
+    assert!(matches!(busy, Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })));
+
+    submission.abort();
+    assert!(submission.await.expect_err("submission cancelled").is_cancelled());
+    owner
+        .recover_interrupted_review_draft_submission(draft.id.clone(), SUBMITTING_AT + 2)
+        .await
+        .expect("cancelled submission recovered");
+    let recovered =
+        owner.find_review_draft(draft.id).await.expect("draft lookup").expect("draft present");
+    assert_eq!(recovered.state, ReviewDraftState::Unconfirmed);
+    owner.close().await.expect("owner closed");
+}
+
+#[tokio::test]
+async fn gui_startup_recovers_abandoned_draft_after_unrelated_peer_submission_finishes() {
+    let directory = tempfile::TempDir::new().expect("temporary directory");
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let head = seeded_oid(HEAD_SEED);
+    let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
+    seed_chain_async(&owner, &head).await;
+    let abandoned = review_draft(&head, ReviewDraftState::Drafting);
+    let mut active = review_draft(&head, ReviewDraftState::Drafting);
+    active.id = seeded_id(OTHER_DRAFT_SEED);
+    owner.save_review_draft(abandoned.clone(), Vec::new()).await.expect("abandoned draft written");
+    owner.save_review_draft(active.clone(), Vec::new()).await.expect("active draft written");
+    owner
+        .transition_review_draft_state(
+            abandoned.id.clone(),
+            ReviewDraftState::Drafting,
+            ReviewDraftState::Submitting,
+            SUBMITTING_AT,
+        )
+        .await
+        .expect("abandoned draft entered submitting");
+    owner.close().await.expect("owner closed");
+
+    let peer = store::open_peer_sql_store(&app_data_dir).expect("peer store opened");
+    let (_, _, submission_guard) = peer
+        .begin_review_draft_submission(
+            active.id.clone(),
+            active.pull_request_id.clone(),
+            SUBMITTING_AT,
+            None,
+        )
+        .await
+        .expect("peer submission started");
+    let reopened = store::open_app_sql_store(&app_data_dir).expect("owner store reopened");
+    let before = reopened
+        .find_review_draft(abandoned.id.clone())
+        .await
+        .expect("abandoned draft lookup")
+        .expect("abandoned draft present");
+    assert_eq!(before.state, ReviewDraftState::Submitting);
+    peer.transition_review_draft_state(
+        active.id.clone(),
+        ReviewDraftState::Submitting,
+        ReviewDraftState::Submitted,
+        SUBMITTING_AT + 1,
+    )
+    .await
+    .expect("peer recorded provider receipt");
+    drop(submission_guard);
+    tokio::time::timeout(RECOVERY_WAIT, async {
+        loop {
+            let draft = reopened
+                .find_review_draft(abandoned.id.clone())
+                .await
+                .expect("abandoned draft lookup")
+                .expect("abandoned draft present");
+            if draft.state == ReviewDraftState::Unconfirmed {
+                break;
+            }
+            tokio::time::sleep(RECOVERY_POLL).await;
+        }
+    })
+    .await
+    .expect("deferred recovery completed");
+    let submitted = reopened
+        .find_review_draft(active.id)
+        .await
+        .expect("active draft lookup")
+        .expect("active draft present");
+    assert_eq!(submitted.state, ReviewDraftState::Submitted);
+    peer.close().await.expect("peer closed");
+    reopened.close().await.expect("owner closed");
 }

@@ -4,9 +4,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 #[cfg(feature = "test-support")]
 use std::sync::atomic::AtomicU64;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(feature = "test-support")]
 use diesel::connection::InstrumentationEvent;
@@ -103,6 +103,7 @@ pub const CONNECTION_CLOSED: &str = "sql store was closed and serves no further 
 const RESTORE_OPERATION: &str = "sql_store_restore";
 const RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION: &str =
     "sql_store_recover_interrupted_review_draft_submissions";
+const RECOVERY_WATCHER_THREAD_NAME: &str = "ngg-review-draft-recovery";
 const UNREPRESENTABLE_SWEEP_TIMESTAMP: &str =
     "sweep timestamp is unrepresentable as i64 unix seconds";
 const JOB_PANICKED: &str = "sql store job panicked and was contained";
@@ -114,6 +115,7 @@ const PEER_MIGRATION_OPERATION: &str = "sql_peer_initial_migration";
 const PEER_MIGRATION_STAGE_SUFFIX: &str = "-peer-migration-";
 const PEER_MIGRATION_RANDOM_BYTES: usize = 16;
 const REVIEW_ANALYSIS_DECODE_OPERATION: &str = "review_analysis_decode";
+const RECOVERY_RETRY_INTERVAL: Duration = Duration::from_millis(25);
 const _: () = assert!(SQL_WORKER_QUEUE_CAPACITY > 0);
 
 type Job = Box<dyn FnOnce(&mut WorkerState) + Send>;
@@ -121,7 +123,7 @@ type Job = Box<dyn FnOnce(&mut WorkerState) + Send>;
 struct WorkerState {
     connection: Option<SqliteConnection>,
     gui_owner_lock: Option<GuiOwnerLock>,
-    review_submission_locks: Vec<(RecordId, ReviewSubmissionLock)>,
+    recovery_error: Option<String>,
     path: PathBuf,
     closed: bool,
     schema_policy: SchemaPolicy,
@@ -142,6 +144,13 @@ impl WorkerState {
                 CONNECTION_CLOSED.to_string(),
             ));
         }
+        if let Some(reason) = &self.recovery_error {
+            return Err(sql_failure(
+                RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                reason.clone(),
+            ));
+        }
         match self.connection.as_mut() {
             Some(connection) => Ok(connection),
             None => Err(sql_failure(
@@ -160,7 +169,6 @@ impl WorkerState {
         self.connection = None;
         self.closed = true;
         self.gui_owner_lock = None;
-        self.review_submission_locks.clear();
         flushed
     }
 
@@ -185,6 +193,7 @@ pub struct SqlStore {
     path: PathBuf,
     sender: Option<mpsc::Sender<Job>>,
     worker: Option<std::thread::JoinHandle<()>>,
+    recovery_watcher: Option<RecoveryWatcher>,
     bus_enabled: bool,
     queued: Arc<AtomicU32>,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
@@ -193,6 +202,21 @@ pub struct SqlStore {
     dispatched_round_trips: AtomicU64,
     #[cfg(feature = "test-support")]
     review_analysis_loads: AtomicU64,
+}
+
+pub struct ReviewSubmissionGuard {
+    _lock: ReviewSubmissionLock,
+}
+
+struct RecoveryWatcher {
+    stopped: Arc<AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl RecoveryWatcher {
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+    }
 }
 
 pub struct ProviderRepositoryGuard {
@@ -332,24 +356,87 @@ fn restore_database_locked(state: &mut WorkerState, source: &Path) -> Result<()>
 
 pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     let (mut connection, path, gui_owner_lock) = open_app_connection(app_data_dir)?;
+    let deferred_recovery = match acquire_review_submission_lock(&path, true) {
+        Ok(_submission_lock) => {
+            store::recover_interrupted_review_draft_submissions(
+                &mut connection,
+                recovery_timestamp()?,
+            )?;
+            false
+        }
+        Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => true,
+        Err(error) => return Err(error),
+    };
+    let mut sql_store = start_store(connection, path, SchemaPolicy::Migrate, Some(gui_owner_lock))?;
+    if deferred_recovery {
+        sql_store.recovery_watcher = Some(start_recovery_watcher(&sql_store)?);
+    }
+    Ok(sql_store)
+}
+
+fn recovery_timestamp() -> Result<i64> {
     let swept_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(sql_err(RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION, SQL_DATABASE_SUBJECT))?;
-    let swept_at = i64::try_from(swept_at.as_secs()).map_err(|_| {
+    i64::try_from(swept_at.as_secs()).map_err(|_| {
         sql_failure(
             RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION,
             SQL_DATABASE_SUBJECT,
             UNREPRESENTABLE_SWEEP_TIMESTAMP.to_string(),
         )
-    })?;
-    match acquire_review_submission_lock(&path, true) {
-        Ok(_submission_lock) => {
-            store::recover_interrupted_review_draft_submissions(&mut connection, swept_at)?;
-        }
-        Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => {}
-        Err(error) => return Err(error),
-    }
-    start_store(connection, path, SchemaPolicy::Migrate, Some(gui_owner_lock))
+    })
+}
+
+fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
+    let sender = sql_store
+        .sender
+        .as_ref()
+        .ok_or_else(|| {
+            sql_failure(DISPATCH_OPERATION, SQL_DATABASE_SUBJECT, WORKER_STOPPED.to_string())
+        })?
+        .clone();
+    let path = sql_store.path.clone();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let watcher_stopped = Arc::clone(&stopped);
+    let worker = std::thread::Builder::new()
+        .name(RECOVERY_WATCHER_THREAD_NAME.to_string())
+        .spawn(move || {
+            while !watcher_stopped.load(Ordering::SeqCst) {
+                match acquire_review_submission_lock(&path, true) {
+                    Ok(lock) => {
+                        let job_stopped = Arc::clone(&watcher_stopped);
+                        let job: Job = Box::new(move |state| {
+                            if !job_stopped.load(Ordering::SeqCst) && !state.closed {
+                                let result = recovery_timestamp().and_then(|swept_at| {
+                                    store::recover_interrupted_review_draft_submissions(
+                                        state.connection()?,
+                                        swept_at,
+                                    )
+                                });
+                                if let Err(error) = result {
+                                    state.recovery_error = Some(error.to_string());
+                                }
+                            }
+                            drop(lock);
+                        });
+                        drop(sender.blocking_send(job));
+                        return;
+                    }
+                    Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => {
+                        std::thread::sleep(RECOVERY_RETRY_INTERVAL);
+                    }
+                    Err(error) => {
+                        let job: Job = Box::new(move |state| {
+                            state.recovery_error = Some(error.to_string());
+                        });
+                        drop(sender.blocking_send(job));
+                        return;
+                    }
+                }
+            }
+        })
+        .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))?;
+    Ok(RecoveryWatcher { stopped, worker: Some(worker) })
 }
 
 // see NGG-471: peers must not sweep the GUI's in-flight drafts.
@@ -425,7 +512,7 @@ fn start_store(
         WorkerState {
             connection: Some(connection),
             gui_owner_lock,
-            review_submission_locks: Vec::new(),
+            recovery_error: None,
             path: path.clone(),
             closed: false,
             schema_policy,
@@ -435,6 +522,7 @@ fn start_store(
         path,
         sender: Some(sender),
         worker: Some(worker),
+        recovery_watcher: None,
         bus_enabled: matches!(schema_policy, SchemaPolicy::Migrate),
         queued: Arc::new(AtomicU32::new(0)),
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
@@ -463,6 +551,15 @@ fn spawn_worker(
 
 impl Drop for SqlStore {
     fn drop(&mut self) {
+        if let Some(watcher) = &mut self.recovery_watcher {
+            watcher.stop();
+            if let Some(worker) = watcher.worker.take()
+                && self.worker.as_ref().map(|worker| worker.thread().id())
+                    != Some(std::thread::current().id())
+            {
+                drop(worker.join());
+            }
+        }
         self.sender = None;
         if let Some(worker) = self.worker.take()
             && worker.thread().id() != std::thread::current().id()
@@ -1845,9 +1942,6 @@ impl SqlStore {
                 next,
                 updated_at,
             )?;
-            if expected == ReviewDraftState::Submitting && next != ReviewDraftState::Submitting {
-                state.review_submission_locks.retain(|(locked_id, _)| locked_id != &id);
-            }
             Ok(())
         })
         .await
@@ -1882,7 +1976,7 @@ impl SqlStore {
         expected_pull_request_id: RecordId,
         updated_at: i64,
         server_started_at: Option<i64>,
-    ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
+    ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>, ReviewSubmissionGuard)> {
         self.with_state(move |state| {
             let lock = acquire_review_submission_lock(&state.path, false)?;
             let result = store::begin_review_draft_submission(
@@ -1892,8 +1986,7 @@ impl SqlStore {
                 updated_at,
                 server_started_at,
             )?;
-            state.review_submission_locks.push((id, lock));
-            Ok(result)
+            Ok((result.0, result.1, ReviewSubmissionGuard { _lock: lock }))
         })
         .await
     }
@@ -1910,7 +2003,6 @@ impl SqlStore {
     ) -> Result<()> {
         self.with_state(move |state| {
             store::confirm_review_draft_submission(state.connection()?, &id, confirmed_at)?;
-            state.review_submission_locks.retain(|(locked_id, _)| locked_id != &id);
             Ok(())
         })
         .await
@@ -2269,6 +2361,9 @@ impl SqlStore {
     }
 
     pub async fn close(&self) -> Result<()> {
+        if let Some(watcher) = &self.recovery_watcher {
+            watcher.stop();
+        }
         self.with_state(WorkerState::close).await
     }
 

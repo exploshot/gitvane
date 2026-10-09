@@ -22,7 +22,7 @@ fn hotspot_read_rejects_mismatched_window_and_duplicate_paths() {
         hotspot: true,
     };
     let files = vec![file.clone()];
-    assert!(files.len() >= 1);
+    assert!(!files.is_empty());
     let valid = ReadResult::FileHotspots(FileHotspots::Available { since: 1, files });
     assert!(valid.validate_indexed_history(&request).is_ok());
     let mismatch =

@@ -73,7 +73,7 @@ fn newer_window_excludes_fixture_commits() {
     commit(path, "a.txt", "one\n");
     let repo = path.to_str().expect("UTF-8 path");
     let commits = git_engine::get_commit_graph(repo).expect("indexed fixture commits");
-    assert!(commits.len() >= 1);
+    assert!(!commits.is_empty());
     let result =
         from_indexed_commits(repo, &commits, SINCE + 200, &|| Ok(())).expect("hotspots computed");
     let FileHotspots::Available { files, .. } = result else { panic!("hotspots unavailable") };
@@ -90,7 +90,7 @@ fn missing_repository_returns_typed_unavailable_hotspots() {
     commit(path, "a.txt", "one\n");
     let repo = path.to_str().expect("UTF-8 path");
     let commits = git_engine::get_commit_graph(repo).expect("fixture commits");
-    assert!(commits.len() >= 1);
+    assert!(!commits.is_empty());
     let missing = path.join("missing");
     let result =
         from_indexed_commits(missing.to_str().expect("UTF-8 path"), &commits, SINCE, &|| Ok(()))
@@ -150,7 +150,7 @@ fn oversized_indexed_commit_returns_typed_unavailable_hotspots() {
     commit(path, "a.txt", "one\n");
     let repo = path.to_str().expect("UTF-8 path");
     let mut commits = git_engine::get_commit_graph(repo).expect("fixture commits");
-    assert!(commits.len() >= 1);
+    assert!(!commits.is_empty());
     commits[0].body = Some("x".repeat(MAX_HOTSPOT_SOURCE_BYTES + 1));
     let result = from_indexed_commits(repo, &commits, SINCE, &|| Ok(())).expect("typed outcome");
     assert!(matches!(result, FileHotspots::Unavailable { .. }));

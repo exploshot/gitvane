@@ -54,6 +54,43 @@ fn commit_rejects_missing_message_flag() {
 }
 
 #[test]
+fn insights_messages_json_reports_repository_sample() {
+    let fixture = repository();
+    let (exit, reply) = json_in(&fixture.path, ["insights", "messages"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["command"], "insights.messages");
+    assert_eq!(reply["result"]["sampledCommits"], 1);
+    assert_eq!(reply["result"]["conventionalPercent"], 0);
+    assert_eq!(reply["result"]["availability"], "available");
+}
+
+#[test]
+fn commit_lint_is_advisory_and_preserves_commit_outcome() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    let signature = fixture.repo.signature().unwrap();
+    for (path, subject) in [
+        ("first.txt", "feat(editor): add composer"),
+        ("second.txt", "fix(editor): keep draft"),
+        ("third.txt", "feat(editor): show hints"),
+    ] {
+        stage_new_file(&fixture.path, &fixture.repo, path, "content\n");
+        let mut index = fixture.repo.index().unwrap();
+        let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+        fixture
+            .repo
+            .commit(Some("HEAD"), &signature, &signature, subject, &tree, &[&parent])
+            .unwrap();
+    }
+    stage_new_file(&fixture.path, &fixture.repo, NEW_FILE, "content\n");
+    let (exit, reply) = json_in(&fixture.path, ["commit", "--lint", "-m", MESSAGE]);
+    assert_eq!(exit, 0);
+    common::assert_success(&reply, "commit", "createCommit");
+    assert!(reply["warning"].as_str().unwrap().contains("conventional subjects"));
+}
+
+#[test]
 fn commit_rejects_empty_message_at_clap_layer() {
     let fixture = repository();
     let (exit, reply) = json_in(&fixture.path, ["commit", "-m", ""]);

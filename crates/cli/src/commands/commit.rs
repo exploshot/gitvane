@@ -1,3 +1,4 @@
+use crate::commands::insights;
 use crate::parse_text;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
@@ -5,7 +6,7 @@ use crate::views;
 use clap::Args;
 use git_engine::current_author_signature;
 use shared_errors::Error;
-use shared_types::CommitRequest;
+use shared_types::{CommitRequest, MessageAvailability, MessageWarning};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -13,6 +14,7 @@ const COMMAND: &str = "commit";
 const MESSAGE_HELP: &str = "Commit message";
 const AMEND_HELP: &str = "Amend HEAD instead of creating a new commit";
 const NO_VERIFY_HELP: &str = "Skip pre-commit and commit-msg hooks";
+const LINT_HELP: &str = "Show advisory commit-message warnings";
 const AUTHOR_DATE_HELP: &str = "Override the author date";
 const COMMITTER_DATE_HELP: &str = "Override the committer date";
 const NO_IDENTITY: &str = "no commit identity is configured for this repository";
@@ -22,11 +24,18 @@ const INVALID_DATE_ENV: &str = "commit date environment value is not UTF-8";
 const INVALID_IDENTITY_ENV: &str = "commit identity environment value is not UTF-8";
 const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
 const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
+const LINT_UNAVAILABLE: &str = "Commit-message guidance unavailable";
+const SUBJECT_TOO_LONG: &str = "subject exceeds the repository length guideline";
+const EXPECTED_CONVENTIONAL: &str = "repository usually uses conventional subjects";
+const EXPECTED_TICKET_PREFIX: &str = "repository usually starts subjects with a ticket key";
+const EXPECTED_TICKET_SUFFIX: &str = "repository usually ends subjects with a ticket key";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct CommitArgs {
     #[arg(short = 'm', long, value_name = "MESSAGE", help = MESSAGE_HELP, value_parser = parse_text)]
     pub message: String,
+    #[arg(long, help = LINT_HELP)]
+    pub lint: bool,
     #[arg(long, help = AMEND_HELP)]
     pub amend: bool,
     #[arg(long, help = NO_VERIFY_HELP)]
@@ -38,6 +47,17 @@ pub struct CommitArgs {
 }
 
 pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
+    let (lint, lint_failure) = if args.lint {
+        match insights::read(target, Some(args.message.clone())).await {
+            Ok(report) if report.availability == MessageAvailability::Available => {
+                (Some(report), None)
+            }
+            Ok(_) => (None, Some(LINT_UNAVAILABLE.to_owned())),
+            Err(error) => (None, Some(format!("{LINT_UNAVAILABLE}: {}", error.message()))),
+        }
+    } else {
+        (None, None)
+    };
     let identity_result = target.read(ReadOperation::CommitIdentity {}).await?;
     let ReadResult::CommitIdentity(identity) = &identity_result else {
         return Err(result_mismatch(COMMAND));
@@ -80,10 +100,33 @@ pub async fn run(args: CommitArgs, target: &Target) -> Result<Output, Failure> {
     }
     text.push_str(&views::commit(amend, outcome));
     let mut output = Output::new(COMMAND, &result, text)?;
+    if let Some(report) = lint {
+        if !report.warnings.is_empty() {
+            let warning = format!(
+                "Commit message: {}",
+                report.warnings.iter().map(warning_text).collect::<Vec<_>>().join("; ")
+            );
+            output = output.with_warning(Some(warning.clone()));
+            output.text.push_str(&format!("{warning}\n"));
+        }
+    }
+    if let Some(warning) = lint_failure {
+        output = output.with_warning(Some(warning.clone()));
+        output.text.push_str(&format!("{warning}\n"));
+    }
     if let Some(stderr) = &outcome.stderr {
         output = output.with_stderr(stderr.clone());
     }
     Ok(output)
+}
+
+fn warning_text(warning: &MessageWarning) -> &'static str {
+    match warning {
+        MessageWarning::SubjectTooLong => SUBJECT_TOO_LONG,
+        MessageWarning::ExpectedConventional => EXPECTED_CONVENTIONAL,
+        MessageWarning::ExpectedTicketPrefix => EXPECTED_TICKET_PREFIX,
+        MessageWarning::ExpectedTicketSuffix => EXPECTED_TICKET_SUFFIX,
+    }
 }
 
 fn date_override(name: &str) -> Result<Option<String>, Failure> {

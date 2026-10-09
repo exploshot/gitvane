@@ -86,6 +86,8 @@ mod repository_configuration;
 mod repository_endpoint;
 #[path = "../repository_identity.rs"]
 mod repository_identity;
+#[path = "../repository_insights.rs"]
+mod repository_insights;
 #[path = "../repository_provider_link.rs"]
 mod repository_provider_link;
 #[path = "../review_analysis.rs"]

@@ -1,6 +1,6 @@
 use super::{ReadOperation, ReadResult};
 use shared_errors::{Error, Result};
-use shared_types::HistoryIndexStatus;
+use shared_types::{HistoryIndexStatus, MessageAvailability};
 
 const SNAPSHOT_BYTES: usize = 1024;
 const RANGE_COUNT: u32 = 5000;
@@ -35,6 +35,9 @@ fn valid_seed_ref(name: &str) -> bool {
 impl ReadOperation {
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
+            Self::MessageInsights { message } => message
+                .as_ref()
+                .is_none_or(|value| value.len() <= crate::message_insights::MESSAGE_MAX_BYTES),
             Self::CommitIndexStatus { seed_filter, .. } => {
                 seed_filter.as_ref().is_none_or(|filter| {
                     filter.hidden_refs.len() <= FILTER_REFS
@@ -119,6 +122,51 @@ impl ReadResult {
             return Err(invalid(INVALID_RESPONSE));
         }
         let valid = match (self, request) {
+            (Self::MessageInsights(value), ReadOperation::MessageInsights { .. }) => {
+                value.sampled_commits <= crate::message_insights::SAMPLE_LIMIT as usize
+                    && value.subject_lengths.len() == value.sampled_commits
+                    && value.conventional_percent <= 100
+                    && value.subject_lengths.windows(2).all(|pair| pair[0] <= pair[1])
+                    && match &value.availability {
+                        MessageAvailability::Available => {
+                            value.sampled_commits > 0
+                                && value.subject_limit.is_some()
+                                && value.unavailable_reason.is_none()
+                        }
+                        MessageAvailability::Indexing => {
+                            value.sampled_commits == 0
+                                && !value.history_complete
+                                && value.subject_limit.is_none()
+                                && value.suggested_type.is_none()
+                                && value.suggested_scope.is_none()
+                                && value.warnings.is_empty()
+                                && value.unavailable_reason.is_none()
+                        }
+                        MessageAvailability::NoHistory => {
+                            value.sampled_commits == 0
+                                && value.history_complete
+                                && value.subject_limit.is_none()
+                                && value.suggested_type.is_none()
+                                && value.suggested_scope.is_none()
+                                && value.warnings.is_empty()
+                                && value.unavailable_reason.is_none()
+                        }
+                        MessageAvailability::Unavailable => {
+                            value.sampled_commits == 0
+                                && !value.history_complete
+                                && value.conventional_percent == 0
+                                && !value.conventional
+                                && value.unavailable_reason.is_some()
+                                && value.scopes.is_empty()
+                                && value.ticket_keys.is_empty()
+                                && value.ticket_position.is_none()
+                                && value.subject_limit.is_none()
+                                && value.warnings.is_empty()
+                                && value.suggested_type.is_none()
+                                && value.suggested_scope.is_none()
+                        }
+                    }
+            }
             (Self::CommitIndexStatus(value), ReadOperation::CommitIndexStatus { .. }) => {
                 status(value)
             }

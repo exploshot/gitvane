@@ -24,6 +24,7 @@ use crate::graph_cache::GraphCacheService;
 use crate::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
 use crate::jobs::{GitOperationKind, GitScheduler, JobLane};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use shared_types::MessageInsights;
 
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const GRAPH_CACHE_UNAVAILABLE: &str = "graph cache service is unavailable for this read";
@@ -41,6 +42,9 @@ const RESULT_MISMATCH: &str = "repository read response does not match its opera
     deny_unknown_fields
 )]
 pub enum ReadOperation {
+    MessageInsights {
+        message: Option<String>,
+    },
     CommitIndexStatus {
         seed_filter: Option<GraphSeedFilter>,
         retry_failed: bool,
@@ -201,6 +205,7 @@ pub enum ReadOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
+    MessageInsights(MessageInsights),
     CommitIndexStatus(HistoryIndexStatus),
     CommitIndexProgress(HistoryIndexStatus),
     CommitRange(CommitRange),
@@ -267,6 +272,7 @@ impl shared_types::remote_protocol::RpcOperation for ReadOperation {
 impl ReadOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
+            Self::MessageInsights { .. } => "get_message_insights",
             Self::CommitIndexStatus { .. } => "get_commit_index_status",
             Self::CommitIndexProgress { .. } => "get_commit_index_progress",
             Self::CommitRange { .. } => "get_commit_range",
@@ -325,6 +331,7 @@ impl ReadOperation {
 
     fn kind(&self) -> GitOperationKind {
         match self {
+            Self::MessageInsights { .. } => GitOperationKind::IndexedRead,
             Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
             Self::CommitIndexProgress { .. } | Self::CommitRange { .. } => {
                 GitOperationKind::IndexedRead
@@ -386,6 +393,7 @@ impl ReadOperation {
 
 impl ReadResult {
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+        into_message_insights => MessageInsights: MessageInsights,
         into_commit_index_status => CommitIndexStatus: HistoryIndexStatus,
         into_commit_index_progress => CommitIndexProgress: HistoryIndexStatus,
         into_commit_range => CommitRange: CommitRange,
@@ -439,7 +447,8 @@ impl ReadResult {
     pub fn matches(&self, operation: &ReadOperation) -> bool {
         matches!(
             (self, operation),
-            (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
+            (Self::MessageInsights(_), ReadOperation::MessageInsights { .. })
+                | (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
                 | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
                 | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
@@ -708,6 +717,20 @@ fn dispatch_read(
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
     match operation {
+        ReadOperation::MessageInsights { message } => {
+            let admission = authority.history_admission()?;
+            let history = history_index(services)?;
+            let index =
+                history.start_admitted_history(path.to_owned(), None, admission.clone(), false)?;
+            let status = git_engine::get_repository_status(path)?;
+            let report = history.message_insights(
+                &admission,
+                &index.snapshot,
+                &status,
+                message.as_deref(),
+            )?;
+            Ok(ReadResult::MessageInsights(report))
+        }
         ReadOperation::CommitIndexStatus { seed_filter, retry_failed } => {
             let request =
                 ReadOperation::CommitIndexStatus { seed_filter: seed_filter.clone(), retry_failed };

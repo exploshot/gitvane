@@ -12,7 +12,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { CommitIdentity, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ getCommitIdentity: vi.fn(), createCommit: vi.fn(), amendCommit: vi.fn(), listRemotes: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIdentity: vi.fn(), getMessageInsights: vi.fn(), createCommit: vi.fn(), amendCommit: vi.fn(), listRemotes: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 const MINIMUM_REMOTE_SHORTCUTS = 3
@@ -72,12 +72,56 @@ beforeEach(() => {
   localStorage.clear()
   vi.resetAllMocks()
   commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: configured })
+  commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
+    availability: 'noHistory', unavailableReason: null, historyComplete: true, sampledCommits: 0, conventionalPercent: 0,
+    conventional: false, scopes: [], ticketKeys: [], ticketPosition: null, subjectLengths: [],
+    subjectLimit: null, suggestedType: null, suggestedScope: null, warnings: [],
+  } })
   commands.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
   commands.amendCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 describe('GcCommitComposer', () => {
+  it('suggests a prefix and keeps message warnings advisory', async () => {
+    commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
+      availability: 'available', unavailableReason: null, historyComplete: true, sampledCommits: 4, conventionalPercent: 100,
+      conventional: true, scopes: ['editor'], ticketKeys: [], ticketPosition: null,
+      subjectLengths: [20, 25, 30, 35], subjectLimit: 50,
+      suggestedType: 'feat', suggestedScope: 'editor', warnings: ['expectedConventional'],
+    } })
+    const { wrapper } = composer()
+    await vi.waitFor(() => expect(wrapper.find(field('suggestion')).exists()).toBe(true))
+    await wrapper.get(field('summary')).setValue('Plain subject')
+    await vi.waitFor(() => expect(wrapper.find(field('messageWarning')).exists()).toBe(true))
+    expect(wrapper.get(field('messageWarning')).text()).toBe(copy.messageExpectedConventional)
+    expect(wrapper.get(field('submit')).attributes('disabled')).toBeUndefined()
+    await wrapper.get(field('suggestion')).find('button').trigger('click')
+    expect(value(wrapper, 'summary')).toBe('feat(editor): Plain subject')
+  })
+
+  it('shows unavailable guidance without preventing a commit', async () => {
+    commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
+      availability: 'unavailable', unavailableReason: 'repository', historyComplete: false,
+      sampledCommits: 0, conventionalPercent: 0, conventional: false, scopes: [], ticketKeys: [],
+      ticketPosition: null, subjectLengths: [], subjectLimit: null, suggestedType: null,
+      suggestedScope: null, warnings: [],
+    } })
+    const { wrapper } = composer()
+    await vi.waitFor(() => expect(wrapper.find(field('insightsUnavailable')).exists()).toBe(true))
+    await wrapper.get(field('summary')).setValue('Commit anyway')
+    expect(wrapper.get(field('submit')).attributes('disabled')).toBeUndefined()
+    expect(wrapper.find(field('messageWarning')).exists()).toBe(false)
+  })
+
+  it('renders unavailable guidance when the repository path is missing', () => {
+    const context = setup()
+    context.repository.$patch({ repoPath: null, loadState: 'error', status: null })
+    const wrapper = mountComposer(context.pinia)
+    expect(wrapper.get(field('insightsUnavailable')).text()).toBe(copy.messageInsightsUnavailable)
+    expect(commands.getMessageInsights).not.toHaveBeenCalled()
+  })
+
   it('shows warnings from a successful commit hook', async () => {
     commands.createCommit.mockResolvedValue({ status: 'ok', data: {
       commitOid: sha, stdout: 'stdout warning\n', stderr: 'stderr warning\n',

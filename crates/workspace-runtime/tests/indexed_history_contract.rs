@@ -3,10 +3,23 @@ use shared_types::remote_protocol::{
     ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
     RequestId, RpcMethod, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
-use shared_types::{CommitNode, CommitRange, HistoryIndexStatus, Signature};
+use shared_types::{
+    CommitNode, CommitRange, HistoryIndexStatus, MessageInsights, MessageUnavailableReason,
+    Signature,
+};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::remote_codec::ProtocolBinding;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+
+#[test]
+fn message_insights_contract_rejects_unavailable_with_a_sample() {
+    let request = ReadOperation::MessageInsights { message: None };
+    let report = MessageInsights::unavailable(MessageUnavailableReason::Repository);
+    assert!(ReadResult::MessageInsights(report.clone()).validate_indexed_history(&request).is_ok());
+    let mut invalid = report;
+    invalid.sampled_commits = 1;
+    assert!(ReadResult::MessageInsights(invalid).validate_indexed_history(&request).is_err());
+}
 
 fn welcome() -> (ClientHello, ServerWelcome) {
     let nonce = HandshakeNonce::try_from("history-nonce-fixture".to_owned()).unwrap();

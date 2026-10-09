@@ -161,19 +161,20 @@ export const usePreviewStore = defineStore('preview', () => {
       if (!current(tabId, state) || state.identity !== identity || state.session !== observed) return
       if (outcome.kind === 'session' && (!identityMatches(outcome.value.identity, identity)
         || (generation !== null && outcome.value.generation < generation))) return
+      if (state.settings === null && state.unavailable !== null) return
       if (outcome.kind === 'session') {
         state.session = outcome.value
         state.unavailable = null
       } else {
         state.session = null
-        if (outcome.kind === 'unavailable' && outcome.value === 'session' && observed === null) {
-          state.unavailable = null
-        } else {
-          state.unavailable = outcome.kind === 'unavailable' ? outcome.value : 'session'
-        }
+        if (outcome.kind === 'unavailable' && outcome.value === 'session' && observed === null) return
+        state.unavailable = outcome.kind === 'unavailable' ? outcome.value : 'session'
       }
     } catch {
-      if (current(tabId, state) && state.session === observed) { state.session = null; state.unavailable = 'session' }
+      if (current(tabId, state) && state.session === observed) {
+        state.session = null
+        if (state.unavailable === null) state.unavailable = 'session'
+      }
     }
   }
 

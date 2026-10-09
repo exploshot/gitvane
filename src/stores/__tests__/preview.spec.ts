@@ -87,6 +87,39 @@ describe('preview store', () => {
     expect(api.getPreviewConfiguration).not.toHaveBeenCalled()
   })
 
+  it('keeps a missing project root unavailable through an empty poll and loads after retry', async () => {
+    api.readPreviewConfigurationSource.mockResolvedValueOnce({ kind: 'unavailable', value: 'projectRoot' })
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    expect(store.records[TAB]?.identity).toEqual(identity)
+    expect(store.records[TAB]?.unavailable).toBe('projectRoot')
+
+    await store.refresh(TAB)
+    expect(api.getPreviewSession).toHaveBeenCalledWith(identity)
+    expect(store.records[TAB]?.unavailable).toBe('projectRoot')
+    expect(store.records[TAB]?.settings).toBeNull()
+
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION, true)
+    expect(api.readPreviewConfigurationSource).toHaveBeenCalledTimes(2)
+    expect(store.records[TAB]?.source).toBe('detected')
+    expect(store.records[TAB]?.settings?.identity).toEqual(identity)
+    expect(store.records[TAB]?.unavailable).toBeNull()
+  })
+
+  it('keeps a missing project root unavailable when session polling fails or finds a session', async () => {
+    api.readPreviewConfigurationSource.mockResolvedValueOnce({ kind: 'unavailable', value: 'projectRoot' })
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    api.getPreviewSession.mockRejectedValueOnce(new Error('session unavailable'))
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.unavailable).toBe('projectRoot')
+
+    api.getPreviewSession.mockResolvedValueOnce({ kind: 'session', value: session(1) })
+    await store.refresh(TAB)
+    expect(store.records[TAB]?.unavailable).toBe('projectRoot')
+    expect(store.records[TAB]?.session).toBeNull()
+  })
+
   it('rejects an empty detection result without saving a proposal', async () => {
     api.readPreviewConfigurationSource.mockResolvedValueOnce({ kind: 'rejected', value: 'noProjectDetected' })
     const store = usePreviewStore()

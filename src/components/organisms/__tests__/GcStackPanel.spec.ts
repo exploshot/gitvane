@@ -939,6 +939,33 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('.sp-title h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
   })
 
+  it('NGG-1721 hides cached stack facts when the repository disappears during reconciliation', async () => {
+    const stack = linearStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store, toasts } = panel(liveTips([stack]))
+    await flushPromises()
+
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(true)
+    mockCommands.reconcileStack.mockResolvedValueOnce({
+      status: 'error', error: { code: 'repository_path_unavailable', message: 'path vanished' },
+    })
+    await store.reconcile(repoPath, stack)
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).reconciliationErrors[stack.id]?.code).toBe('repository_path_unavailable')
+    expect(wrapper.get('[data-stack-unavailable]').text()).toBe(STACK_VIEW_COPY.repositoryUnavailable)
+    expect(wrapper.find('.sp-stack-card').exists()).toBe(false)
+    expect(wrapper.find('.sp-title').exists()).toBe(false)
+    expect(wrapper.find('.sp-lanes').exists()).toBe(false)
+    expect(wrapper.find('.sp-inspector').exists()).toBe(false)
+    expect(toasts.items).toHaveLength(0)
+
+    await store.reload(repoPath)
+    await flushPromises()
+    expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
+    expect(wrapper.get('.sp-title h2').text()).toBe(STACK_VIEW_COPY.unnamedStack)
+  })
+
   it('NGG-1721 keeps restore operations on one row with relative time and expandable branch names', async () => {
     const stack = diamondStackFixture()
     const names = Array.from({ length: RESTORE_TEST_BRANCH_COUNT }, (_, index) => `feature/${index}`)

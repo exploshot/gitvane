@@ -1,4 +1,9 @@
-use diesel::{RunQueryDsl, sql_query};
+use std::cell::RefCell;
+use std::path::PathBuf;
+
+use diesel::connection::SimpleConnection;
+use diesel::sql_types::Text;
+use diesel::{Connection, RunQueryDsl, SqliteConnection, sql_query};
 use shared_errors::{Error, FlowRejection};
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowLimits, FlowNode, FlowNodeSettings, FlowNodeType, FlowPosition,
@@ -6,10 +11,38 @@ use shared_types::flow::{
 };
 use store::{
     create_flow, get_flow, record_flow_simulation, save_flow_draft, save_flow_version,
-    set_flow_archived,
+    set_flow_archived, sql_database_path,
 };
 
 use crate::sql_support::{open_in, scratch};
+
+const REPLACE_DRAFT_SQL: &str = "UPDATE flow_definitions SET draft_json = ? WHERE id = ?";
+
+thread_local! {
+    static DRAFT_REPLACEMENT: RefCell<Option<(PathBuf, String, bool)>> = const { RefCell::new(None) };
+}
+
+fn validate_while_attempting_draft_replacement(
+    draft: &FlowDefinition,
+) -> shared_errors::Result<()> {
+    if draft.nodes[1].settings.role.is_none() {
+        return Err(Error::Flow { reason: FlowRejection::Settings });
+    }
+    DRAFT_REPLACEMENT.with(|attempt| {
+        let mut attempt = attempt.borrow_mut();
+        let (path, replacement, succeeded) = attempt.as_mut().expect("replacement configured");
+        let database_path = path.to_str().expect("database path");
+        let mut competitor =
+            SqliteConnection::establish(database_path).expect("competing connection");
+        competitor.batch_execute("PRAGMA busy_timeout = 0").expect("nonblocking write");
+        *succeeded = sql_query(REPLACE_DRAFT_SQL)
+            .bind::<Text, _>(&*replacement)
+            .bind::<Text, _>(&draft.id)
+            .execute(&mut competitor)
+            .is_ok();
+    });
+    Ok(())
+}
 
 fn definition() -> FlowDefinition {
     FlowDefinition {
@@ -123,7 +156,7 @@ fn archive_restore_preserves_versions_and_simulations() {
 }
 
 #[test]
-fn version_save_validates_the_draft_inside_its_transaction() {
+fn version_save_prevents_draft_replacement_between_validation_and_write() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let flow = definition();
@@ -132,18 +165,25 @@ fn version_save_validates_the_draft_inside_its_transaction() {
 
     let mut invalid = flow.clone();
     invalid.nodes[1].settings.role = None;
-    save_flow_draft(&mut connection, &invalid).expect("save invalid draft");
-
-    let result = save_flow_version(&mut connection, &flow.id, |draft| {
-        if draft.nodes[1].settings.role.is_none() {
-            Err(Error::Flow { reason: FlowRejection::Settings })
-        } else {
-            Ok(())
-        }
+    DRAFT_REPLACEMENT.with(|attempt| {
+        *attempt.borrow_mut() = Some((
+            sql_database_path(directory.path()),
+            serde_json::to_string(&invalid).expect("replacement JSON"),
+            false,
+        ));
     });
-    assert!(result.is_err());
+    let saved =
+        save_flow_version(&mut connection, &flow.id, validate_while_attempting_draft_replacement)
+            .expect("save version");
+    let replaced =
+        DRAFT_REPLACEMENT.with(|attempt| attempt.borrow_mut().take().expect("attempt recorded").2);
+    assert!(!replaced);
+    assert_eq!(saved.number, 2);
+    assert_eq!(saved.definition, flow);
 
     let record = get_flow(&mut connection, &flow.id).expect("read flow");
-    assert_eq!(record.versions.len(), 1);
+    assert_eq!(record.versions.len(), 2);
     assert_eq!(record.versions[0].definition, flow);
+    assert_eq!(record.versions[1].definition, flow);
+    assert_eq!(record.draft, flow);
 }

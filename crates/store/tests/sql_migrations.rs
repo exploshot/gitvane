@@ -5,7 +5,10 @@ use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
 use store::{MIGRATIONS, SQL_TABLE_NAMES, open_migrated, sql_database_path};
 
-use crate::sql_support::{applied_migration_versions, catalog, open_in, scratch, user_table_names};
+use crate::sql_support::{
+    EMBEDDED_MIGRATION_COUNT, LATEST_MIGRATION_VERSION, RESERVED_MIGRATION_VERSION,
+    applied_migration_versions, catalog, migration_number, open_in, scratch, user_table_names,
+};
 
 const MIGRATIONS_DIRECTORY: &str = "migrations";
 const UP_FILE: &str = "up.sql";
@@ -62,6 +65,19 @@ fn migration_versions_are_unique() {
     versions.sort();
     versions.dedup();
     assert_eq!(versions.len(), observed);
+}
+
+#[test]
+fn migration_inventory_has_only_the_reserved_version_90_gap() {
+    let directories = migration_directories();
+    assert_eq!(directories.len(), EMBEDDED_MIGRATION_COUNT);
+    let versions: Vec<usize> =
+        directories.iter().map(|path| migration_number(&directory_version(path))).collect();
+    assert!(!versions.is_empty());
+    assert_eq!(versions.iter().copied().max(), Some(LATEST_MIGRATION_VERSION));
+    let missing: Vec<usize> =
+        (1..=LATEST_MIGRATION_VERSION).filter(|version| !versions.contains(version)).collect();
+    assert_eq!(missing, [RESERVED_MIGRATION_VERSION]);
 }
 
 #[test]

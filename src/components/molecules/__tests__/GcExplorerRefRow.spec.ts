@@ -363,7 +363,7 @@ function itemFor(items: DOMWrapper<Element>[], label: string): DOMWrapper<Elemen
 async function chooseFromMenu(branch: BranchRef, label: string) {
   const { wrapper, items } = await openMenu(branch)
   const entry = itemFor(items, label)
-  expect(entry.attributes('disabled')).toBeUndefined()
+  expect(entry.attributes('aria-disabled')).toBeUndefined()
   await entry.trigger('click')
   await flushPromises()
   return wrapper
@@ -381,7 +381,7 @@ describe('GcExplorerRefRow', () => {
     seedGraphPin('/other', headBranch.fullName)
     const { wrapper, items } = await openMenu(localBranch)
     const pin = itemFor(items, labels.pinToLeft)
-    expect(pin.attributes('disabled')).toBeUndefined()
+    expect(pin.attributes('aria-disabled')).toBeUndefined()
     await pin.trigger('click')
     await nextTick()
     expect(graphPinFor(REPO_PATH)).toBe(localBranch.fullName)
@@ -404,7 +404,7 @@ describe('GcExplorerRefRow', () => {
     const load = vi.spyOn(store, 'loadDiff').mockResolvedValue(undefined)
     const compare = itemFor(items, labels.compareWithWorkingDirectory)
     expect(items.length).toBeGreaterThan(0)
-    expect(compare.attributes('disabled')).toBeUndefined()
+    expect(compare.attributes('aria-disabled')).toBeUndefined()
     await compare.trigger('click')
     await flushPromises()
     expect(select).toHaveBeenCalledTimes(1)
@@ -418,7 +418,7 @@ describe('GcExplorerRefRow', () => {
   it('checks out a remote-tracking ref by its full name', async () => {
     const { wrapper, items } = await openMenu(remoteBranch)
     const checkout = itemFor(items, labels.checkout(remoteBranch.fullName))
-    expect(checkout.attributes('disabled')).toBeUndefined()
+    expect(checkout.attributes('aria-disabled')).toBeUndefined()
     await checkout.trigger('click')
     expect(wrapper.emitted('checkoutBranch')).toEqual([[remoteBranch.fullName]])
   })
@@ -438,7 +438,7 @@ describe('GcExplorerRefRow', () => {
   ])('opens the integration choice for $label from the keyboard menu', async ({ label, source, target, operation }) => {
     const { items } = await openMenu(localBranch)
     const action = itemFor(items, label)
-    expect(action.attributes('disabled')).toBeUndefined()
+    expect(action.attributes('aria-disabled')).toBeUndefined()
     await action.trigger('click')
     await flushPromises()
     const integration = (await import('@/stores/branchIntegration')).useBranchIntegrationStore()
@@ -451,7 +451,7 @@ describe('GcExplorerRefRow', () => {
   it('refuses to check out a remote HEAD pointer', async () => {
     const { wrapper, items } = await openMenu(remoteHead)
     const checkout = itemFor(items, labels.checkout(remoteHead.fullName))
-    expect(checkout.attributes('disabled')).toBeDefined()
+    expect(checkout.attributes('aria-disabled')).toBe('true')
     await checkout.trigger('click')
     expect(wrapper.emitted('checkoutBranch')).toBeUndefined()
   })
@@ -467,7 +467,7 @@ describe('GcExplorerRefRow', () => {
     expect(commands.resolveRemoteBranchReview).toHaveBeenCalledWith({
       repoPath: REPO_PATH, remoteRefName: remoteBranch.fullName, expectedOid: remoteBranch.targetSha,
     })
-    expect(itemFor(items, labels.viewPullRequestOnGitHub).attributes('disabled')).toBeDefined()
+    expect(itemFor(items, labels.viewPullRequestOnGitHub).attributes('aria-disabled')).toBe('true')
     resolve({
       status: 'ok', data: {
         kind: 'resolved', review: { connectionId: providerAccount.connectionId, remoteId: '42', fullPath: 'group/repo', number: 7 },
@@ -475,8 +475,8 @@ describe('GcExplorerRefRow', () => {
     })
     await flushPromises()
     const view = itemFor(wrapper.findAll('[role="menuitem"]'), labels.viewPullRequestOnGitHub)
-    expect(view.attributes('disabled')).toBeUndefined()
-    expect(itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName)).attributes('disabled')).toBeDefined()
+    expect(view.attributes('aria-disabled')).toBeUndefined()
+    expect(itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName)).attributes('aria-disabled')).toBe('true')
     await view.trigger('click')
     expect(openReviewTab).toHaveBeenCalledWith({
       connectionId: providerAccount.connectionId, remoteId: '42', fullPath: 'group/repo', number: 7,
@@ -499,8 +499,8 @@ describe('GcExplorerRefRow', () => {
 
   it('enables every backed mutation and leaves the unbacked entries disabled', async () => {
     const { items } = await openMenu(localBranch)
-    const enabled = items.filter((item) => item.attributes('disabled') === undefined).map((item) => item.text())
-    const disabled = items.filter((item) => item.attributes('disabled') !== undefined).map((item) => item.text())
+    const enabled = items.filter((item) => item.attributes('aria-disabled') === undefined).map((item) => item.text())
+    const disabled = items.filter((item) => item.attributes('aria-disabled') !== undefined).map((item) => item.text())
     expect(items.length).toBe(enabled.length + disabled.length)
     expect(enabled.length).toBeGreaterThan(0)
     expect(disabled.length).toBeGreaterThan(0)
@@ -607,7 +607,7 @@ describe('GcExplorerRefRow', () => {
   it('refuses to revert a root commit and says why', async () => {
     const { wrapper, items } = await openMenu(rootBranch)
     const revert = itemFor(items, labels.revertCommit)
-    expect(revert.attributes('disabled')).toBeDefined()
+    expect(revert.attributes('aria-disabled')).toBe('true')
     const reasons = wrapper.findAllComponents(GcTooltip).map((tooltip) => tooltip.props('text'))
     expect(reasons.length).toBeGreaterThan(0)
     expect(reasons).toContain(CONTEXT_MENU_COPY.unavailable.revertRootCommit)
@@ -710,7 +710,7 @@ describe('GcExplorerRefRow', () => {
     const wrapper = await chooseFromMenu(localBranch, labels.dropCommit)
     const items = await reopenMenu(wrapper)
     expect(items.length).toBeGreaterThan(12)
-    for (const label of MUTATION_ENTRY_LABELS) expect(itemFor(items, label).attributes('disabled')).toBeDefined()
+    for (const label of MUTATION_ENTRY_LABELS) expect(itemFor(items, label).attributes('aria-disabled')).toBe('true')
     const reasons = wrapper.findAllComponents(GcTooltip).map((tooltip) => tooltip.props('text'))
     expect(reasons.filter((reason) => reason === BRANCH_ACTION_COPY.unavailable.busy)).toHaveLength(12)
   })
@@ -816,7 +816,7 @@ describe('Remote branch actions', () => {
     const { wrapper } = await openMenu(remoteBranch)
     await flushPromises()
     const action = itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName))
-    expect(action.attributes('disabled')).toBeUndefined()
+    expect(action.attributes('aria-disabled')).toBeUndefined()
     expect(commands.checkStartPullRequest).toHaveBeenCalledTimes(1)
     expect(commands.checkStartPullRequest).toHaveBeenCalledWith(START_REQUEST)
     await action.trigger('click')
@@ -837,7 +837,7 @@ describe('Remote branch actions', () => {
     const { wrapper } = await openMenu(remoteBranch, remoteUrl)
     await flushPromises()
     const action = itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName))
-    expect(action.attributes('disabled')).toBeDefined()
+    expect(action.attributes('aria-disabled')).toBe('true')
     expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text'))).toContain(reason)
     expect(commands.startPullRequestInBrowser).not.toHaveBeenCalled()
   })
@@ -861,7 +861,7 @@ describe('Remote branch actions', () => {
     const { wrapper } = await openMenu(remoteBranch)
     await flushPromises()
     const action = itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName))
-    expect(action.attributes('disabled')).toBeDefined()
+    expect(action.attributes('aria-disabled')).toBe('true')
     expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text')))
       .toContain(CONTEXT_MENU_COPY.unavailable.connectProviderAccount)
     expect(commands.checkStartPullRequest).not.toHaveBeenCalled()
@@ -977,8 +977,8 @@ describe('Remote branch actions', () => {
     await flushPromises()
     const items = wrapper.findAll('[role="menuitem"]')
     expect(items.length).toBeGreaterThan(12)
-    expect(itemFor(items, labels.viewPullRequestChanges).attributes('disabled')).toBeDefined()
-    expect(itemFor(items, labels.openPullRequestInBrowser).attributes('disabled')).toBeDefined()
+    expect(itemFor(items, labels.viewPullRequestChanges).attributes('aria-disabled')).toBe('true')
+    expect(itemFor(items, labels.openPullRequestInBrowser).attributes('aria-disabled')).toBe('true')
     const reasons = wrapper.findAllComponents(GcTooltip).map(tooltip => tooltip.props('text'))
     expect(reasons.length).toBeGreaterThan(2)
     expect(reasons.filter(reason => reason === 'No open pull request matches this remote branch.')).toHaveLength(3)
@@ -987,7 +987,7 @@ describe('Remote branch actions', () => {
 
   it('disables remote deletion without a selected remote oid', async () => {
     const { wrapper, items } = await openMenu({ ...remoteBranch, targetSha: '' })
-    expect(itemFor(items, labels.deleteRef(remoteBranch.fullName)).attributes('disabled')).toBeDefined()
+    expect(itemFor(items, labels.deleteRef(remoteBranch.fullName)).attributes('aria-disabled')).toBe('true')
     const reasons = wrapper.findAllComponents(GcTooltip).map(tooltip => tooltip.props('text'))
     expect(reasons.length).toBeGreaterThan(0)
     expect(reasons).toContain(CONTEXT_MENU_COPY.unavailable.remoteDelete)
@@ -1009,6 +1009,6 @@ describe('Remote branch actions', () => {
     const wrapper = await chooseFromMenu(remoteBranch, labels.dropCommit)
     const items = await reopenMenu(wrapper)
     expect(items.length).toBeGreaterThan(12)
-    expect(itemFor(items, labels.deleteRef(remoteBranch.fullName)).attributes('disabled')).toBeDefined()
+    expect(itemFor(items, labels.deleteRef(remoteBranch.fullName)).attributes('aria-disabled')).toBe('true')
   })
 })

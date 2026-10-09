@@ -16,6 +16,7 @@ export const CONTEXT_MENU_KEYS = {
 
 export const CONTEXT_MENU_COPY = {
   label: 'Context actions',
+  labelFor: (target: string) => `Actions for ${target}`,
   copyPathFailed: 'Could not copy the file path.',
   unavailable: {
     remoteDelete: 'Deleting a remote branch requires an open repository and a remote branch commit.',
@@ -44,6 +45,13 @@ export const CONTEXT_MENU_COPY = {
     worktreeBusy: 'Wait for the current worktree operation to finish.',
     worktreeRemoval: 'This worktree cannot be removed while it is current or locked.',
     pinRequiresRef: 'Pin to Left needs a branch or tag on this commit.',
+    rebaseChecking: 'Checking whether this range can be rebased.',
+    rebaseCheckFailed: 'Could not check whether this range can be rebased.',
+    rebaseAvailabilityUnknown: 'Could not determine whether this range can be rebased.',
+    rebaseRequiresRepository: 'Open a repository to rebase interactively.',
+    rebaseRequiresHead: 'Interactive rebase needs a checked-out branch with a commit.',
+    rebaseRangeContainsMerge: (mergeSha: string) =>
+      `Interactive rebase cannot replay merge commit ${mergeSha}. Choose a commit above the merge.`,
     revertRootCommit: 'A root commit has no parent line of development to revert onto.',
     deleteFile: (path: string) => `Deleting ${path} is not available from this menu yet.`,
   },

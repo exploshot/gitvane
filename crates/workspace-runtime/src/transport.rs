@@ -81,17 +81,21 @@ impl TransportResult {
         )
     }
 }
-#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
+pub struct TransportRequest {
+    pub path: PathBuf,
+    pub operation: TransportOperation,
+    pub job: Option<JobId>,
+    pub environment: git_engine::GitEnvironmentPolicy,
+}
+
 pub async fn execute_guarded_transport(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
-    path: PathBuf,
-    operation: TransportOperation,
     credentials: Arc<dyn git_engine::CredentialSource>,
-    job: Option<JobId>,
     gate: Arc<dyn MutationAdmission>,
-    environment: git_engine::GitEnvironmentPolicy,
+    request: TransportRequest,
 ) -> Result<TransportResult, Error> {
+    let TransportRequest { path, operation, job, environment } = request;
     let admission = Arc::new(scope.admit(&path)?);
     let admission_scope = Arc::clone(&scope);
     let admitted = Arc::clone(&admission);

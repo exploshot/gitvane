@@ -67,6 +67,21 @@ describe('GcStatusBar', () => {
     expect(wrapper.text()).not.toContain(SHELL_COPY.detached)
   })
 
+  it('hides cached branch data when refresh reports an unavailable repository', async () => {
+    const pinia = createPinia()
+    const repository = useRepositoryStore(pinia)
+    useShellStore(pinia).activeView = 'repository'
+    repository.$patch({
+      loadState: 'ready',
+      status: { head: 'main', headSha: null, detached: false, entries: [] },
+      refreshError: { code: 'repository_path_unavailable', message: 'Repository missing' },
+    })
+    const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
+
+    expect(wrapper.text()).toContain(WORKBENCH_COPY.repositoryUnavailable)
+    expect(wrapper.findComponent(GcBranchChip).exists()).toBe(false)
+  })
+
   it('opens the keyboard shortcuts modal from the footer button', async () => {
     const pinia = createPinia()
     const shell = useShellStore(pinia)

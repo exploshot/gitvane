@@ -76,6 +76,11 @@ fn repository_path_resolution_runs_inside_blocking_ipc() {
         "canonicalize_repository_path",
         "canonicalize_repository_path",
     );
+    assert_method_runs_in_blocking_ipc(
+        source,
+        "clone_destination_from_selection",
+        "canonicalize_picked_directory",
+    );
 }
 
 #[test]

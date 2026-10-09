@@ -11,7 +11,7 @@ import type { DecorationSpan, DependencyDecorations } from '@/constants/dependen
 import type { AdvisoryFreshness } from '@/types/generated/bindings'
 import { DIFF_COPY, DIFF_ORIGINS } from '@/constants/diff'
 import type { DiffContextGap } from '@/constants/diffContext'
-import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
+import { DIFF_CONTEXT_COPY, contextControlLabel } from '@/constants/diffContext'
 import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import type { DiffHunk } from '@/types/generated/bindings'
@@ -457,6 +457,18 @@ describe('GcVirtualDiff', () => {
       ['deletion', null],
     ])
     expect(rows[0]!.text()).toContain(addition.content.trim())
+  })
+
+  it('NGG-1675 gives each context control a name unique to its file and hidden range', () => {
+    const first: DiffContextGap = { id: 0, oldStart: 1, newStart: 1, count: 7, head: [mixedHunk.lines[0]!], tail: [], loading: false, error: null, allowUp: true, allowDown: true }
+    const second: DiffContextGap = { ...first, id: 1, oldStart: 40, newStart: 44, count: 12 }
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], filePath: 'src/a.ts', gaps: [first, second] } })
+    const controls = wrapper.findAll('[data-context-up], [data-context-down], [data-context-less]')
+    expect(controls).toHaveLength(6)
+    const names = controls.map(control => control.attributes('aria-label'))
+    expect(new Set(names).size).toBe(controls.length)
+    for (const name of names) expect(name).toContain('src/a.ts')
+    expect(names).toContain(contextControlLabel(DIFF_CONTEXT_COPY.above, 'src/a.ts', second))
   })
 
   it('requests real context above and below while keeping changed lines and original staging selection visible', async () => {

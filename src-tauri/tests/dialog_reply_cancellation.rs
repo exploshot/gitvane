@@ -1,4 +1,8 @@
+use ngg::ipc::clone_destination_from_selection;
 use syn::{ExprMacro, ExprMethodCall, Item, StmtMacro, parse_file, visit::Visit};
+
+const CLONE_DIALOG_PERMISSION: &str = "dialog:allow-open";
+const EXPECTED_CLONE_DIALOG_PERMISSION_COUNT: usize = 1;
 
 #[derive(Default)]
 struct ReplyHandling {
@@ -64,4 +68,44 @@ fn repository_picker_reply_failure_is_logged() {
     assert_eq!(handling.sends, 1);
     assert_eq!(handling.checked_errors, 1);
     assert_eq!(handling.logs, 1);
+}
+
+#[tokio::test]
+async fn cancelled_clone_destination_dialog_returns_typed_cancel() {
+    let selected: Result<Option<String>, ngg::error::IpcError> =
+        clone_destination_from_selection(None).await;
+    assert_eq!(selected.expect("cancel is a successful IPC result"), None);
+}
+
+#[tokio::test]
+async fn clone_destination_picker_admits_a_plain_directory_without_opening_a_repository() {
+    let directory = tempfile::tempdir().expect("plain destination parent");
+    let expected = directory.path().canonicalize().expect("canonical directory");
+    let selected = clone_destination_from_selection(Some(directory.path().to_path_buf()))
+        .await
+        .expect("plain directory is an admitted clone parent");
+    assert_eq!(selected.as_deref(), expected.to_str());
+}
+
+#[tokio::test]
+async fn clone_destination_picker_reports_a_disappeared_directory_as_typed_error() {
+    let directory = tempfile::tempdir().expect("temporary destination parent");
+    let path = directory.path().to_path_buf();
+    drop(directory);
+    let failure = clone_destination_from_selection(Some(path))
+        .await
+        .expect_err("disappeared selection is unavailable");
+    assert_eq!(failure.code, ngg::error::IpcErrorCode::Repo);
+}
+
+#[test]
+fn clone_destination_dialog_permission_is_enabled() {
+    let capability: serde_json::Value =
+        serde_json::from_str(include_str!("../capabilities/default.json"))
+            .expect("default capability JSON");
+    let permissions = capability["permissions"].as_array().expect("permission list");
+    assert!(permissions.len() >= EXPECTED_CLONE_DIALOG_PERMISSION_COUNT);
+    let matches =
+        permissions.iter().filter(|entry| entry.as_str() == Some(CLONE_DIALOG_PERMISSION));
+    assert_eq!(matches.count(), EXPECTED_CLONE_DIALOG_PERMISSION_COUNT);
 }

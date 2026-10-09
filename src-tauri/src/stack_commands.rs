@@ -407,7 +407,6 @@ pub async fn restore_stack_backup_impl(
     operation_id: String,
     job: JobId,
 ) -> Result<StackBackupRestore, IpcError> {
-    let target = repo_path.clone();
     let job_marker = job.clone();
     dispatch::run_repository_stack_mutation(
         route,
@@ -415,12 +414,9 @@ pub async fn restore_stack_backup_impl(
         Some(job),
         move |canonical, job_context| {
             gitvane_core::stack_commands::restore_stack_backup_impl(
-                &STACK_SERVICES,
-                store,
-                target,
+                StackExecutionScope { services: &STACK_SERVICES, store, canonical },
                 operation_id,
                 job_marker,
-                canonical,
                 &job_context,
                 None,
             )
@@ -695,11 +691,13 @@ pub async fn reparent_stack_onto_merged_upstream_impl(
             gitvane_core::stack_commands::reparent_stack_onto_merged_upstream_impl(
                 StackExecutionScope { services: &STACK_SERVICES, store, canonical },
                 target,
-                stack_id,
-                edge,
-                upstream_branch,
-                recorded_parent_tip_oid,
-                detection,
+                gitvane_core::stack_commands::ReparentStackPlan {
+                    stack_id,
+                    edge,
+                    upstream_branch,
+                    recorded_parent_tip_oid,
+                    detection,
+                },
                 None,
             )
         },

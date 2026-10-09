@@ -899,3 +899,60 @@ fn rebase_run_onto_ancestor_upstream_reports_zero_applied_steps() {
     assert_eq!(reply["result"]["data"]["appliedStepCount"], 0);
     assert_eq!(topic_tip(&fixture.repo), original_tip);
 }
+
+const MERGE_REFUSAL_CODE: &str = "rebase_range_contains_merge";
+const INVALID_INPUT_EXIT_CODE: i32 = 2;
+const INVALID_INPUT_CLASS: &str = "invalid_input";
+const MERGE_MESSAGE: &str = "merge upstream into topic";
+const MERGE_BLOCK_TEXT: &str = "Interactive rebase is unavailable";
+
+fn merge_upstream_into_topic(fixture: &RebaseFixture) -> git2::Oid {
+    let topic2 = fixture.repo.find_commit(fixture.topic2).unwrap();
+    let upstream = fixture.repo.find_commit(fixture.upstream1).unwrap();
+    let tree = topic2.tree().unwrap();
+    let signature = signature();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, MERGE_MESSAGE, &tree, &[&topic2, &upstream])
+        .unwrap()
+}
+
+#[test]
+fn rebase_plan_and_availability_reject_a_range_containing_a_merge_with_the_same_typed_error() {
+    let fixture = build(false);
+    let merge = merge_upstream_into_topic(&fixture);
+    let original_tip = topic_tip(&fixture.repo);
+    assert_eq!(original_tip, merge);
+
+    let base = fixture.repo.find_commit(fixture.topic1).unwrap().parent_id(0).unwrap();
+    let (plan_exit, plan_reply) = json_in(&fixture.path, ["rebase", "plan", &base.to_string()]);
+    assert_eq!(plan_exit, INVALID_INPUT_EXIT_CODE);
+    common::assert_failure(&plan_reply, MERGE_REFUSAL_CODE, INVALID_INPUT_CLASS);
+    assert!(plan_reply["message"].as_str().unwrap().contains(&merge.to_string()));
+
+    let (availability_exit, availability_reply) =
+        json_in(&fixture.path, ["rebase", "availability", &base.to_string()]);
+    assert_eq!(availability_exit, 0);
+    common::assert_success(&availability_reply, "rebase.availability", "rebaseAvailability");
+    let data = &availability_reply["result"]["data"];
+    assert_eq!(data["kind"], "blockedByMergeCommit");
+    assert_eq!(data["mergeOid"], merge.to_string());
+    let plain = gv_in(&fixture.path, ["rebase", "availability", &base.to_string()]);
+    assert!(plain.status.success());
+    let output = String::from_utf8(plain.stdout).unwrap();
+    assert!(output.contains(MERGE_BLOCK_TEXT));
+    assert!(output.contains(&merge.to_string()));
+    assert_eq!(topic_tip(&fixture.repo), original_tip);
+}
+
+#[test]
+fn rebase_availability_reports_a_linear_range_as_available() {
+    let fixture = build(false);
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "availability", UPSTREAM_BRANCH]);
+    assert_eq!(exit, 0);
+    common::assert_success(&reply, "rebase.availability", "rebaseAvailability");
+    assert_eq!(reply["result"]["data"]["kind"], "available");
+    let (plan_exit, plan_reply) = json_in(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH]);
+    assert_eq!(plan_exit, 0);
+    assert_eq!(plan_reply["result"]["data"]["steps"].as_array().unwrap().len(), 2);
+}

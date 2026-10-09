@@ -37,7 +37,7 @@ it('keeps the previous rows displayable until a restarted index delivers fresh o
   commands.getCommitIndexStatus
     .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'first', indexedCount: 1, totalCount: 1, isComplete: true } })
     .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'second', indexedCount: 1, totalCount: 1, isComplete: true } })
-  commands.getCommitRange.mockImplementation((_path: string, snapshot: string, start: number) => snapshot === 'first'
+  commands.getCommitRange.mockImplementation((_path: string, { snapshot, start }: { snapshot: string; start: number }) => snapshot === 'first'
     ? Promise.resolve(range(snapshot, start, [node(OLD_SHA, 'old')]))
     : new Promise(resolve => { deliverFresh = () => resolve(range(snapshot, start, [node(NEW_SHA, 'new')])) }))
   const context = ref('before')
@@ -65,7 +65,7 @@ it('keeps the previous rows displayable until a restarted index delivers fresh o
 
 it('drops retained rows when the repository itself changes', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'first', indexedCount: 1, totalCount: 1, isComplete: true } })
-  commands.getCommitRange.mockImplementation((_path: string, snapshot: string, start: number) => Promise.resolve(range(snapshot, start, [node(OLD_SHA, 'old')])))
+  commands.getCommitRange.mockImplementation((_path: string, { snapshot, start }: { snapshot: string; start: number }) => Promise.resolve(range(snapshot, start, [node(OLD_SHA, 'old')])))
   const path = ref('/repo')
   const scope = effectScope()
   const history = scope.run(() => useIndexedHistory(path, ref('tab'), ref<GraphSeedFilter | null>(null)))!

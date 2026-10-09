@@ -7,7 +7,7 @@ use gitvane_core::provider_commands::{
     load_provider_review_page_impl, submit_provider_review_impl,
 };
 use serde::{Deserialize, Serialize};
-use shared_errors::Error;
+use shared_errors::{Error, ErrorClass};
 use shared_types::provider::{
     ProviderJobLogRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewPage,
     ProviderReviewSection, ProviderReviewSubmit,
@@ -171,11 +171,13 @@ async fn require_current_submission(
 fn submission_output(
     receipt: shared_types::provider::ProviderReviewReceipt,
 ) -> Result<Output, Failure> {
-    Output::new(
+    let confirmed = receipt.confirmed;
+    let output = Output::new(
         "review.provider.submit",
         &receipt,
         format!("{}\n", views::sanitize(&receipt.detail)),
-    )
+    )?;
+    if confirmed { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
 }
 
 pub async fn submit_confirmed<S: ProviderCommandSource + 'static>(

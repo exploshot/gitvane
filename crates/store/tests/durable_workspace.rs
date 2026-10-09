@@ -32,7 +32,13 @@ fn settings_and_mixed_workspace_session_survive_sql_reopen() {
     let root = tempfile::tempdir().unwrap();
     let settings = AppSettings {
         general: shared_types::GeneralSettings { restore_session_on_launch: true },
-        appearance: shared_types::AppearanceSettings { density: SurfaceDensity::Compact },
+        appearance: shared_types::AppearanceSettings {
+            density: SurfaceDensity::Compact,
+            theme: shared_types::AppearanceTheme::System,
+            accent: shared_types::AppearanceAccent::Teal,
+            font_size_px: 18,
+            content_width: shared_types::ContentWidth::Readable,
+        },
         review_order: shared_types::ReviewOrderRules::default(),
         dependency_insights: shared_types::DependencyInsightSettings::default(),
         branch_integration: shared_types::BranchIntegrationSettings::default(),
@@ -86,7 +92,11 @@ fn app_settings_round_trips_populated_review_order_rules_and_overrides() {
     let root = tempfile::tempdir().unwrap();
     let settings = AppSettings {
         general: shared_types::GeneralSettings { restore_session_on_launch: false },
-        appearance: shared_types::AppearanceSettings { density: SurfaceDensity::Comfortable },
+        appearance: shared_types::AppearanceSettings {
+            density: SurfaceDensity::Comfortable,
+            theme: shared_types::AppearanceTheme::System,
+            ..shared_types::AppearanceSettings::default()
+        },
         review_order: populated_review_order_rules(),
         dependency_insights: shared_types::DependencyInsightSettings::default(),
         branch_integration: shared_types::BranchIntegrationSettings::default(),

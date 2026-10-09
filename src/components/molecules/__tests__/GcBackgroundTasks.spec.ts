@@ -5,6 +5,7 @@ import { nextTick } from 'vue'
 
 import GcBackgroundTasks from '@/components/molecules/GcBackgroundTasks.vue'
 import { BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import { MIN_HIT_TARGET_CLASSES } from '@/constants/shell'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const TRIGGER = '[data-ui="background-tasks.trigger"]'
@@ -228,6 +229,33 @@ describe('GcBackgroundTasks', () => {
     expect(tasks.failures).toHaveLength(0)
     expect(panel()?.querySelectorAll('[data-ui="background-tasks.failure"]')).toHaveLength(0)
     expect(document.activeElement).toBe(panel())
+  })
+
+  it('NGG-1671 attributes failure actions and announcement to their repository', async () => {
+    const { tasks, wrapper } = setup()
+    tasks.fail(tasks.begin({ kind: 'fetch', repoPath: '/work/fxc', subject: 'origin' }), 'Could not resolve host', retryAlways(vi.fn()))
+    await nextTick()
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    const attributed = BACKGROUND_TASK_COPY.inRepository(BACKGROUND_TASK_COPY.failed('fetch', 'origin'), 'fxc')
+    const retryButtons = panel()?.querySelectorAll('[data-ui="background-tasks.retry"]') ?? []
+    const dismissButtons = panel()?.querySelectorAll('[data-ui="background-tasks.dismiss"]') ?? []
+    expect(retryButtons).toHaveLength(1)
+    expect(retryButtons[0]?.getAttribute('aria-label')).toBe(BACKGROUND_TASK_COPY.retryTask(attributed))
+    expect(dismissButtons).toHaveLength(1)
+    expect(dismissButtons[0]?.getAttribute('aria-label')).toBe(BACKGROUND_TASK_COPY.dismissTask(attributed))
+  })
+
+  it('NGG-1676 gives the failure dismiss button a 24 px hit target', async () => {
+    const { tasks, wrapper } = setup()
+    tasks.recordFailure({ kind: 'refresh', repoPath: '/repo' }, 'Automatic refresh failed.', retryAlways(vi.fn()))
+    await nextTick()
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    const dismissButtons = Array.from(panel()?.querySelectorAll<HTMLButtonElement>('[data-ui="background-tasks.dismiss"]') ?? [])
+    expect(dismissButtons).toHaveLength(tasks.failures.length)
+    expect(dismissButtons.length).toBeGreaterThan(0)
+    for (const button of dismissButtons) expect(Array.from(button.classList)).toEqual(expect.arrayContaining(MIN_HIT_TARGET_CLASSES.split(' ')))
   })
 
   it('dismisses a failure without retrying it', async () => {

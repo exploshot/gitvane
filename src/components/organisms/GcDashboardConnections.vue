@@ -124,10 +124,10 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
                   <span class="dashboard-pr-title min-w-0 flex-1 text-gc-13 font-semibold text-tx">{{ row.pullRequest.title }}</span>
                   <GcIcon name="chevronRight" size="branch" class="mt-gc-4 text-tx2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
                 </span>
-                <span class="mt-gc-4 flex min-w-0 items-center gap-gc-8 text-gc-12 text-tx2">
-                  <span class="min-w-0 truncate" :title="row.repositoryFullPath">{{ row.repositoryFullPath }}</span>
+                <span class="dashboard-pr-meta mt-gc-4 flex min-w-0 flex-wrap items-center gap-x-gc-8 gap-y-gc-2 text-gc-12 text-tx2">
+                  <span class="min-w-0 break-words" :title="row.repositoryFullPath">{{ row.repositoryFullPath }}</span>
                   <span class="shrink-0 font-semibold">#{{ row.pullRequest.number }}</span>
-                  <span :class="accounts.length > 1 ? 'min-w-0 truncate' : 'sr-only'" :title="copy.account(accountLabel(row.connectionId))">{{ copy.account(accountLabel(row.connectionId)) }}</span>
+                  <span :class="accounts.length > 1 ? 'min-w-0 break-words' : 'sr-only'" :title="copy.account(accountLabel(row.connectionId))">{{ copy.account(accountLabel(row.connectionId)) }}</span>
                   <span v-if="updatedLabel(row.pullRequest.providerUpdatedAt) !== null" class="ml-auto shrink-0">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
                 </span>
                 <span v-if="row.isDraft || row.pullRequest.reviewDecision !== null" class="mt-gc-4 flex flex-wrap items-center gap-x-gc-8 gap-y-gc-4 text-gc-12 text-tx2">

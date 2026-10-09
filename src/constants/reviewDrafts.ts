@@ -17,6 +17,7 @@ export const REVIEW_DRAFT_COPY = {
   cancel: 'Cancel',
   addComment: 'Add comment',
   addCommentAt: (side: 'old' | 'new', line: number) => `Add comment on ${side} line ${line}`,
+  addCommentInFile: (side: 'old' | 'new', line: number, path: string) => `Add comment on ${side} line ${line} in ${path}`,
   escapeKey: 'Esc',
   escapeHint: 'to discard',
   saveDraft: 'Save draft',
@@ -74,10 +75,18 @@ export const REVIEW_DRAFT_COPY = {
   reanchorFailed: 'Draft comments could not be checked against the new head.',
   orphanedAnchors: (count: number) => `${pluralize(count, 'draft comment')} could not be re-anchored. Review their locations before submitting.`,
   unconfirmedTitle: 'Submission not confirmed',
+  localAnalysisTitle: 'Comments are unavailable while a local analysis anchor is selected.',
+  resolvingTitle: 'Preparing the review draft. Comments unlock when it is ready.',
   unconfirmedBody: 'The provider did not confirm this review was submitted. Confirm it went '
     + 'through, or reopen the draft to edit and retry.',
   confirmSubmitted: 'It went through',
   reopenSubmission: 'Reopen draft',
+  reconcileSubmission: 'Check with provider',
+  reconcilePartial: (posted: number, expected: number) => `The provider holds only ${posted} of ${expected} parts of this review. Resolve it there or discard the draft.`,
+  reconcileStaged: 'GitLab still holds unpublished draft notes from this review. Delete them on GitLab without publishing them, then check again.',
+  reconcileUndetermined:
+    'The provider cannot confirm what it holds, for example because the submission predates start-time tracking, the review head moved after submitting, or the provider clock or approvals were unreadable. Check the change request, then confirm or discard the draft.',
+  submitPartial: 'The provider accepted only part of this review. Check with the provider before retrying.',
   commentInsertMissing: 'The draft comment was not readable immediately after insertion.',
 } as const
 

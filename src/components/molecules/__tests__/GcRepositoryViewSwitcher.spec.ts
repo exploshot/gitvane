@@ -24,6 +24,16 @@ describe('repository view switcher', () => {
     expect(tabs.map(tab => tab.attributes('data-repository-surface'))).toEqual(REPOSITORY_VIEW_TABS.map(tab => tab.id))
   })
 
+  it('shows one icon per tab and none are shared', () => {
+    const wrapper = mountSwitcher({ surface: 'graph', conflicts: true, compare: true })
+    const tabs = wrapper.findAll('[role="tab"]')
+    expect(tabs).toHaveLength(REPOSITORY_VIEW_TABS.length + 2)
+    const icons = tabs.map(tab => tab.findAll('[data-ui="repo.view-switcher.icon"]'))
+    for (const found of icons) expect(found).toHaveLength(1)
+    const classes = icons.map(found => found[0]!.attributes('class'))
+    expect(new Set(classes).size).toBe(classes.length)
+  })
+
   it('moves focus only with arrow, Home and End keys and activates on click', async () => {
     const wrapper = mountSwitcher({ surface: 'graph' })
     const tabs = wrapper.findAll<HTMLButtonElement>('[role="tab"]')

@@ -28,7 +28,7 @@ import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
 import { flushWorktreeViewPatchesOnClose } from '@/composables/useWorktreeViewPersistence'
-import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
+import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_SHORTCUT, VIEW_SHORTCUTS } from '@/constants/keyboardShortcuts'
 import { useAgentBusStore } from '@/stores/agentBus'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
@@ -48,6 +48,7 @@ dependencyInsights.startCorpusEvents()
 const factRefreshReady = usePullRequestFactRefresh()
 const shell = useShellStore()
 const settings = useSettingsStore()
+settings.initializeAppearance()
 const recentRepositories = useRecentRepositories()
 const { activeView, shortcutsModalOpen } = storeToRefs(shell)
 const busPrincipalId = ref<BusPrincipalId | null>(null)
@@ -71,7 +72,13 @@ function onKeydown(event: KeyboardEvent): void {
   if (matchesKeyboardShortcut(event, OPEN_SHORTCUTS_MODAL_SHORTCUT)) {
     event.preventDefault()
     shortcutsModalOpen.value = true
+    return
   }
+  const target = VIEW_SHORTCUTS.find(entry => matchesKeyboardShortcut(event, entry.shortcut))
+  if (target === undefined) return
+  event.preventDefault()
+  if (target.view === 'repository' && !shell.repositoryOpen) return
+  shell.navigate({ view: target.view, surface: shell.repositorySurface })
 }
 
 function closeShortcutsModal(): void {

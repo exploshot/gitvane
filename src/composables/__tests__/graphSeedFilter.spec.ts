@@ -31,8 +31,8 @@ it('does not return an unfiltered refresh result after a filter changes while it
   finish({ status: 'error', error: { code: 'git', message: 'stale unfiltered error' } })
   expect(await request).toEqual(filtered)
   expect(getCommitGraph).toHaveBeenCalledTimes(2)
-  expect(getCommitGraph).toHaveBeenNthCalledWith(1, '/repo', null, null, READ_LANE.background)
-  expect(getCommitGraph).toHaveBeenNthCalledWith(2, '/repo', filter, null, READ_LANE.background)
+  expect(getCommitGraph).toHaveBeenNthCalledWith(1, '/repo', { seedFilter: null, pinnedSha: null, lane: READ_LANE.background })
+  expect(getCommitGraph).toHaveBeenNthCalledWith(2, '/repo', { seedFilter: filter, pinnedSha: null, lane: READ_LANE.background })
 })
 
 it('returns a typed error when the seed filter changes during every graph request', async () => {
@@ -54,7 +54,7 @@ it('passes the selected pin to the graph request', async () => {
   const pinnedSha = 'a'.repeat(40)
   getCommitGraph.mockResolvedValue({ status: 'ok', data: { nodes: [], layout: [] } })
   await fetchCommitGraph('/repo', pinnedSha)
-  expect(getCommitGraph).toHaveBeenCalledWith('/repo', null, pinnedSha, READ_LANE.interactive)
+  expect(getCommitGraph).toHaveBeenCalledWith('/repo', { seedFilter: null, pinnedSha: pinnedSha, lane: READ_LANE.interactive })
 })
 
 it('propagates a rejected change token request', async () => {

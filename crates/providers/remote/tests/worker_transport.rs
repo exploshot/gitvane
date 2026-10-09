@@ -225,14 +225,7 @@ async fn assert_fails_closed(harness: Harness, reason: &str) -> TestResult {
         matches!(&result, Err(Error::Validation { reason: actual }) if actual == reason),
         "expected {reason}, got {result:?}"
     );
-    let served = timeout(WAIT, serving).await??;
-    assert!(
-        matches!(
-            served,
-            Err(Error::RemoteTransport { reason: "unsupported or failed WebSocket frame" })
-        ),
-        "the rejecting client drops the invalid session; expected peer EOF failure, got {served:?}"
-    );
+    timeout(WAIT, serving).await???;
     Ok(())
 }
 
@@ -302,14 +295,7 @@ async fn replayed_terminal_fails_closed() -> TestResult {
         matches!(&result, Err(Error::Validation { reason }) if reason == unregistered),
         "got {result:?}"
     );
-    let served = timeout(WAIT, serving).await??;
-    assert!(
-        matches!(
-            served,
-            Err(Error::RemoteTransport { reason: "unsupported or failed WebSocket frame" })
-        ),
-        "the rejecting client drops the invalid session; expected peer EOF failure, got {served:?}"
-    );
+    timeout(WAIT, serving).await???;
     Ok(())
 }
 

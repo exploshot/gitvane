@@ -1062,20 +1062,14 @@ pub fn stack_restore_validation_refusal(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "restore requires separate backup and checkout authority"
-)]
 pub fn restore_stack_backup_impl(
-    services: &StackServices,
-    store: Arc<store::SqlStore>,
-    _repo_path: String,
+    scope: StackExecutionScope<'_>,
     operation_id: String,
     job: JobId,
-    canonical: PathBuf,
     job_context: &dyn StackJobContext,
     expected_revision: Option<i64>,
 ) -> shared_errors::Result<StackBackupRestore> {
+    let StackExecutionScope { services, store, canonical } = scope;
     check_not_cancelled(job_context, &job)?;
     let workspace = restack_workspace(&canonical)?;
     let operation = load_stack_operation(
@@ -1555,21 +1549,23 @@ fn require_recovery_revision(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "reparent planning requires stack and upstream snapshots"
-)]
+pub struct ReparentStackPlan {
+    pub stack_id: String,
+    pub edge: StackEdge,
+    pub upstream_branch: String,
+    pub recorded_parent_tip_oid: String,
+    pub detection: StackMergeDetection,
+}
+
 fn planned_reparent_stack(
     services: &StackServices,
     store: &store::SqlStore,
     repository_identity: &str,
     repo_path: &str,
-    stack_id: &str,
-    edge: &StackEdge,
-    upstream_branch: &str,
-    recorded_parent_tip_oid: &str,
-    detection: &StackMergeDetection,
+    plan: &ReparentStackPlan,
 ) -> shared_errors::Result<(Stack, i64)> {
+    let ReparentStackPlan { stack_id, edge, upstream_branch, recorded_parent_tip_oid, detection } =
+        plan;
     let existing = block_on(
         store.load_stack_with_import(stack_id.to_owned(), repository_identity.to_owned()),
     )?
@@ -1613,55 +1609,24 @@ fn planned_reparent_stack(
 pub fn preview_reparent_stack_onto_merged_upstream_impl(
     scope: StackExecutionScope<'_>,
     repo_path: String,
-    stack_id: String,
-    edge: StackEdge,
-    upstream_branch: String,
-    recorded_parent_tip_oid: String,
-    detection: StackMergeDetection,
+    plan: ReparentStackPlan,
 ) -> shared_errors::Result<()> {
     let StackExecutionScope { services, store, canonical } = scope;
     let repository_identity = restack_workspace(&canonical)?.repository_identity;
-    planned_reparent_stack(
-        services,
-        &store,
-        &repository_identity,
-        &repo_path,
-        &stack_id,
-        &edge,
-        &upstream_branch,
-        &recorded_parent_tip_oid,
-        &detection,
-    )?;
+    planned_reparent_stack(services, &store, &repository_identity, &repo_path, &plan)?;
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "reparent execution requires separate stack and repository inputs"
-)]
 pub fn reparent_stack_onto_merged_upstream_impl(
     scope: StackExecutionScope<'_>,
     repo_path: String,
-    stack_id: String,
-    edge: StackEdge,
-    upstream_branch: String,
-    recorded_parent_tip_oid: String,
-    detection: StackMergeDetection,
+    plan: ReparentStackPlan,
     expected_revision: Option<i64>,
 ) -> shared_errors::Result<Stack> {
     let StackExecutionScope { services, store, canonical } = scope;
     let repository_identity = restack_workspace(&canonical)?.repository_identity;
-    let (stack, created_at) = planned_reparent_stack(
-        services,
-        &store,
-        &repository_identity,
-        &repo_path,
-        &stack_id,
-        &edge,
-        &upstream_branch,
-        &recorded_parent_tip_oid,
-        &detection,
-    )?;
+    let (stack, created_at) =
+        planned_reparent_stack(services, &store, &repository_identity, &repo_path, &plan)?;
     let record = stack_to_stored(services, &stack, created_at, now_unix_ms()?)?;
     let import = stack_import_record_for(services, &stack);
     match expected_revision {

@@ -1,16 +1,13 @@
 import { defineStore } from 'pinia'
 
-import { emitRepositoryPalette, openRepositorySurface, RepositorySurfaceFailure } from '@/composables/repositoryPaletteEvents'
+import { emitRepositoryPalette, openRepositorySurface, repositoryActionUnavailability, RepositorySurfaceFailure } from '@/composables/repositoryPaletteEvents'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
-import { REBASE_MODE_SURFACE } from '@/constants/repositoryHeader'
 import type { RepositorySurface } from '@/constants/repositoryView'
 import { NAVIGATION_HISTORY_LIMIT } from '@/constants/shell'
 import { DEFAULT_SETTINGS_SECTION } from '@/constants/settings'
 import type { SettingsSectionId } from '@/constants/settings'
 import type { ShellView } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
-import { useStashStore } from '@/stores/stash'
 import type { TabId } from '@/stores/workspace'
 import type { AgentRunId } from '@/types/generated/bindings'
 
@@ -81,33 +78,24 @@ export const useShellStore = defineStore('shell', {
   },
   actions: {
     async openStashSave(): Promise<boolean> {
-      const repository = useRepositoryStore()
-      const path = repository.repoPath
-      if (path === null || repository.loadState !== 'ready' || this.repositorySurface === REBASE_MODE_SURFACE
-        || repository.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code)
-        || repository.refreshState === 'error' && repository.refreshError !== null
-          && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code)
-        || useStashStore().stateFor(path).savePending) return false
+      if (repositoryActionUnavailability(this, 'stash') !== null) return false
       try { await openRepositorySurface(this, 'stash', DEFAULT_REPOSITORY_SURFACE) }
       catch (reason) {
         if (reason instanceof RepositorySurfaceFailure) return false
         throw reason
       }
+      if (repositoryActionUnavailability(this, 'stash') !== null) return false
       emitRepositoryPalette(this, 'stash')
       return true
     },
     async requestRepositoryAction(kind: RepositoryPaletteAction): Promise<boolean> {
-      const repository = useRepositoryStore()
-      const path = repository.repoPath
-      if (path === null || repository.loadState !== 'ready' || this.repositorySurface === REBASE_MODE_SURFACE
-        || repository.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code)
-        || repository.refreshState === 'error' && repository.refreshError !== null
-          && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code)) return false
+      if (repositoryActionUnavailability(this, kind) !== null) return false
       try { await openRepositorySurface(this, kind, this.repositorySurface) }
       catch (reason) {
         if (reason instanceof RepositorySurfaceFailure) return false
         throw reason
       }
+      if (repositoryActionUnavailability(this, kind) !== null) return false
       emitRepositoryPalette(this, kind)
       return true
     },

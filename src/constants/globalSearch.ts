@@ -8,14 +8,21 @@ import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 import { REPOSITORY_HEADER_COPY } from '@/constants/repositoryHeader'
 import { STASH_COPY } from '@/constants/stash'
 
+const GLOBAL_SEARCH_UNAVAILABILITY_COPY = {
+  unavailable: 'Repository unavailable',
+  busy: 'Repository command in progress',
+  stashSavePending: 'A stash save is in progress',
+} as const
+
 export const GLOBAL_SEARCH_COPY = {
   title: 'Search',
   commandTitle: 'Commands',
   commandPlaceholder: 'Search commands…',
   commandHint: 'Type > or press',
   noMatches: 'No matches',
-  unavailableRepository: 'Repository unavailable',
-  stashSavePending: 'A stash save is in progress',
+  unavailableRepository: GLOBAL_SEARCH_UNAVAILABILITY_COPY.unavailable,
+  unavailability: GLOBAL_SEARCH_UNAVAILABILITY_COPY,
+  stashSavePending: GLOBAL_SEARCH_UNAVAILABILITY_COPY.stashSavePending,
   unavailableSettings: 'Settings unavailable',
   commandActions: {
     settings: 'Open Settings',

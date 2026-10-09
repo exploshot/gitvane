@@ -1,8 +1,9 @@
 import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 
-import { openRepositorySurface, registerRepositorySurface, RepositorySurfaceFailure, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
+import { openRepositorySurface, registerRepositoryCommandAvailability, registerRepositorySurface, RepositorySurfaceFailure, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 const { loadRecentRepositories, replaceRecentRepositories } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
@@ -122,6 +123,23 @@ describe('useShellStore', () => {
     expect(requests).toBe(0)
     stop()
     stopSurface()
+  })
+
+  it('refuses a command that becomes busy before its mounted controls receive it', async () => {
+    useRepositoryStore().$patch({ repoPath: TEST_REPOSITORY_PATH, loadState: 'ready' })
+    const shell = useShellStore()
+    const busy = ref(false)
+    const stopAvailability = registerRepositoryCommandAvailability(shell, () => busy.value ? 'busy' : null)
+    const stopSurface = registerRepositorySurface(shell, () => true)
+    let requests = 0
+    const stop = subscribeRepositoryPalette((owner, kind) => { if (owner === shell && kind === 'fetch') requests += 1 })
+    const pending = shell.requestRepositoryAction('fetch')
+    busy.value = true
+    expect(await pending).toBe(false)
+    expect(requests).toBe(0)
+    stop()
+    stopSurface()
+    stopAvailability()
   })
 
   it('drops a repository action when access is lost before controls mount', async () => {

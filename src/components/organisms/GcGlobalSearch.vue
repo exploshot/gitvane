@@ -24,6 +24,13 @@ function indexOf(id: string): number { return flatResults.value.findIndex((entry
 function show(): void { query.value = ''; open.value = true }
 function showCommands(): void { query.value = GLOBAL_SEARCH_COMMAND_PREFIX; open.value = true }
 function close(): void { open.value = false }
+function finishActivation(result: boolean | Promise<boolean>): void {
+  if (typeof result === 'boolean') {
+    if (result) close()
+    return
+  }
+  void result.then(accepted => { if (accepted) close() })
+}
 
 function onGlobalKeydown(event: KeyboardEvent): void {
   if (matchesKeyboardShortcut(event, OPEN_COMMAND_PALETTE_SHORTCUT, true)) {
@@ -41,14 +48,14 @@ function onListKeydown(event: KeyboardEvent): void {
   if (event.key === 'ArrowUp') { event.preventDefault(); moveActive(-1); return }
   if (event.key !== 'Enter') return
   event.preventDefault()
-  if (activateCurrent()) close()
+  finishActivation(activateCurrent())
 }
 
 function activate(id: string): void {
   const target = flatResults.value.find((result) => result.id === id)
   if (target === undefined || target.disabled) return
-  target.activate()
-  close()
+  const activated = target.activate()
+  finishActivation(activated instanceof Promise ? activated : activated !== false)
 }
 
 watch(open, (value) => { if (!value) reset() })

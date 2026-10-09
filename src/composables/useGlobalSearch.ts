@@ -3,6 +3,7 @@ import { storeToRefs } from 'pinia'
 
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { repositoryActionUnavailability } from '@/composables/repositoryPaletteEvents'
 import {
   GLOBAL_SEARCH_COMMAND_PREFIX, GLOBAL_SEARCH_COMMANDS, GLOBAL_SEARCH_COPY,
   GLOBAL_SEARCH_FIRST_INDEX, GLOBAL_SEARCH_RESULT_LIMIT,
@@ -10,8 +11,6 @@ import {
 import type { GlobalSearchCommandId, GlobalSearchSectionId } from '@/constants/globalSearch'
 import type { KeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { DENSITY_OPTIONS } from '@/constants/settings'
-import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
-import { REBASE_MODE_SURFACE } from '@/constants/repositoryHeader'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -20,7 +19,6 @@ import type { TabId } from '@/stores/workspace'
 import type { BranchRef } from '@/types/generated/bindings'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useSettingsStore } from '@/stores/settings'
-import { useStashStore } from '@/stores/stash'
 
 export interface GlobalSearchResult {
   id: string
@@ -28,7 +26,7 @@ export interface GlobalSearchResult {
   detail: string
   disabled?: boolean
   shortcut?: KeyboardShortcut
-  activate: () => void
+  activate: () => void | boolean | Promise<boolean>
 }
 
 export interface GlobalSearchSection {
@@ -52,7 +50,6 @@ export function useGlobalSearch() {
   const historyPurge = useHistoryPurgeStore()
   const shell = useShellStore()
   const settings = useSettingsStore()
-  const stash = useStashStore()
   const query = ref('')
   const activeIndex = ref(GLOBAL_SEARCH_FIRST_INDEX)
   const commandMode = computed(() => query.value.startsWith(GLOBAL_SEARCH_COMMAND_PREFIX))
@@ -62,26 +59,17 @@ export function useGlobalSearch() {
     if (id === 'density') return settings.loaded && !settings.busy ? null : GLOBAL_SEARCH_COPY.unavailableSettings
     if (id === 'settings' || id === 'shortcuts' || id === 'home' || id === 'pullRequests' || id === 'agents') return null
     if (id === 'repository') return repoPath.value === null ? GLOBAL_SEARCH_COPY.unavailableRepository : null
-    if (repoPath.value === null || repository.loadState !== 'ready' || shell.repositorySurface === REBASE_MODE_SURFACE
-      || repository.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code)
-      || repository.refreshState === 'error' && repository.refreshError !== null
-        && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code)
-      || repository.branchCheckoutPending || repository.worktreeMutationPending
-      || Object.values(repository.stagingPending).some(Boolean)) return GLOBAL_SEARCH_COPY.unavailableRepository
-    if (id === 'stash' && stash.stateFor(repoPath.value).savePending) return GLOBAL_SEARCH_COPY.stashSavePending
-    if ((id === 'pull' || id === 'push') && (repository.branchLoadError !== null || repository.currentBranch === undefined)) {
-      return GLOBAL_SEARCH_COPY.unavailableRepository
-    }
-    return null
+    const reason = repositoryActionUnavailability(shell, id)
+    return reason === null ? null : GLOBAL_SEARCH_COPY.unavailability[reason]
   }
 
-  function activateCommand(id: GlobalSearchCommandId): void {
-    if (commandUnavailable(id) !== null) return
-    if (id === 'settings') { shell.openSettings(); return }
-    if (id === 'shortcuts') { shell.shortcutsModalOpen = true; return }
+  function activateCommand(id: GlobalSearchCommandId): boolean | Promise<boolean> {
+    if (commandUnavailable(id) !== null) return false
+    if (id === 'settings') { shell.openSettings(); return true }
+    if (id === 'shortcuts') { shell.shortcutsModalOpen = true; return true }
     if (id === 'home' || id === 'pullRequests' || id === 'agents' || id === 'repository') {
       shell.navigate({ view: id, surface: shell.repositorySurface })
-      return
+      return true
     }
     if (id === 'density') {
       const index = DENSITY_OPTIONS.findIndex(option => option.value === settings.density)
@@ -89,15 +77,14 @@ export function useGlobalSearch() {
         const next = DENSITY_OPTIONS[(index + 1) % DENSITY_OPTIONS.length]
         if (next !== undefined) void settings.setDensity(next.value)
       }
-      return
+      return true
     }
     if (id === 'historyPurge') {
       const path = repoPath.value
       if (path !== null) historyPurge.open(path)
-      return
+      return true
     }
-    if (id === 'stash') { void shell.openStashSave(); return }
-    void shell.requestRepositoryAction(id)
+    return id === 'stash' ? shell.openStashSave() : shell.requestRepositoryAction(id)
   }
 
   function selectRef(branch: BranchRef, owner: TabId | null, path: string): void {
@@ -202,11 +189,11 @@ export function useGlobalSearch() {
     activeIndex.value = (bounded + step + count) % count
   }
 
-  function activateCurrent(): boolean {
+  function activateCurrent(): boolean | Promise<boolean> {
     const result = activeResult.value
     if (result === null || result.disabled) return false
-    result.activate()
-    return true
+    const activated = result.activate()
+    return activated instanceof Promise ? activated : activated !== false
   }
 
   return {

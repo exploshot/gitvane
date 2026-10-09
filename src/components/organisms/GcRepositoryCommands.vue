@@ -7,7 +7,7 @@ import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
-import { subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
+import { registerRepositoryCommandAvailability, repositoryActionUnavailability, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { REPOSITORY_HEADER_COPY as headerCopy } from '@/constants/repositoryHeader'
@@ -131,7 +131,7 @@ async function openBranchSection(section: 'create' | 'delete'): Promise<void> {
   if (section === 'delete' && active.value === 'branch') panel.value?.querySelector<HTMLElement>('.delete-branch select:not(:disabled)')?.focus()
 }
 function commandDisabled(kind: RepositoryCommandKind): boolean {
-  return props.locked || busy.value && !(pending.value && pendingAction.value === kind)
+  return repositoryActionUnavailability(shell, kind) !== null
 }
 async function toggle(kind: RepositoryCommandKind, anchor: HTMLButtonElement | null): Promise<void> {
   if (pending.value) {
@@ -194,7 +194,13 @@ watch(() => shell.activeView, view => {
   if (view !== 'repository') close(false)
 }, { flush: 'sync' })
 let stopPalette: (() => void) | null = null
+let stopAvailability: (() => void) | null = null
 onMounted(() => {
+  stopAvailability = registerRepositoryCommandAvailability(shell, kind => {
+    if (props.locked) return 'unavailable'
+    if (busy.value && !(pending.value && pendingAction.value === kind)) return 'busy'
+    return null
+  })
   stopPalette = subscribeRepositoryPalette((owner, kind) => {
     if (owner !== shell || kind === 'stash' || shell.activeView !== 'repository'
       || repository.repoPath === null || repository.loadState !== 'ready' || commandDisabled(kind)) return
@@ -202,6 +208,8 @@ onMounted(() => {
   })
 })
 onBeforeUnmount(() => {
+  stopAvailability?.()
+  stopAvailability = null
   stopPalette?.()
   stopPalette = null
 })

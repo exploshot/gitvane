@@ -32,12 +32,10 @@ fn repository_activity_ready_uses_camel_case_fields_and_repository_scope() {
 
 #[test]
 fn repository_activity_building_is_distinct_from_unavailable_and_ready() {
-    for state in ["building", "unavailable"] {
-        let wire = if state == "building" {
-            json!({ "state": state })
-        } else {
-            json!({ "state": state, "reason": "cache" })
-        };
+    let wires =
+        [json!({ "state": "building" }), json!({ "state": "unavailable", "reason": "cache" })];
+    assert_eq!(wires.len(), 2);
+    for wire in wires {
         round_trip::<RepositoryActivity>(wire);
     }
 }

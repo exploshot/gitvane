@@ -4817,3 +4817,299 @@ async fn live_microvm_subscription_reaches_ready() {
     let json = serde_json::to_vec_pretty(&record).expect("serialize record");
     fs::write(destination, json).expect("record measurement");
 }
+
+const LIVE_GUEST_SCRIPT: &str = include_str!("../../../../tools/benchmarks/microvm/guest_io.py");
+const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
+const LIVE_MEMORY_STEP_BYTES: u64 = 16 * 1024 * 1024;
+const LIVE_MEMORY_OVERHEAD_ALLOWANCE_BYTES: u64 = 64 * 1024 * 1024;
+const LIVE_MEMORY_MIN_RESERVE_BYTES: u64 = 128 * 1024 * 1024;
+const LIVE_MEMORY_RESERVE_DIVISOR: u64 = 4;
+const LIVE_STDOUT_BYTES: usize = 512 * 1024;
+const LIVE_STDOUT_SEED: u8 = b'Z';
+const LIVE_READER_DELAY: Duration = Duration::from_millis(400);
+const LIVE_TASK_RUNTIME: Duration = Duration::from_secs(30);
+const LIVE_PYTHON_COMMAND_OPTION: &str = "-c";
+const LIVE_MEMORY_LIMIT_MODE: &str = "--memory-limit";
+const LIVE_MEMORY_MODE: &str = "--memory";
+const LIVE_STDOUT_MODE: &str = "--stdout";
+const LIVE_TRUE_PROGRAM: &str = "/bin/true";
+
+struct DelayedNativeBackend {
+    armed: Arc<AtomicBool>,
+    delayed: Arc<AtomicBool>,
+}
+
+impl SessionBackend for DelayedNativeBackend {
+    fn verify_artifacts(&self, spec: &SessionSpec) -> Result<()> {
+        NativeSessionBackend.verify_artifacts(spec)
+    }
+
+    fn verify_host(&self, spec: &SessionSpec) -> Result<()> {
+        NativeSessionBackend.verify_host(spec)
+    }
+
+    fn verify_sandbox(&self, spec: &SessionSpec) -> Result<()> {
+        NativeSessionBackend.verify_sandbox(spec)
+    }
+
+    fn launch(
+        &self,
+        spec: &SessionSpec,
+        share: &agents::microvm::share::WorktreeShare,
+        scratch: &ScratchLayer,
+    ) -> Result<BackendHandle> {
+        let native = NativeSessionBackend.launch(spec, share, scratch)?;
+        Ok(BackendHandle::from_driver(Box::new(DelayedNativeDriver {
+            native,
+            armed: Arc::clone(&self.armed),
+            delayed: Arc::clone(&self.delayed),
+        })))
+    }
+
+    fn recover(&self, record: &MicroVmRecord, attempt: RunAttempt) -> Result<TeardownReport> {
+        NativeSessionBackend.recover(record, attempt)
+    }
+}
+
+struct DelayedNativeDriver {
+    native: BackendHandle,
+    armed: Arc<AtomicBool>,
+    delayed: Arc<AtomicBool>,
+}
+
+impl BackendDriver for DelayedNativeDriver {
+    fn stop(&self, grace: Duration) -> Result<GuestExit> {
+        self.native.stop(grace)
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(self.native.wait())
+    }
+
+    fn connect_vsock(&self, port: u32) -> Result<Box<dyn VmStream>> {
+        let stream = self.native.connect_vsock(port)?;
+        if port == agents::microvm::backend::RELAY_PORT && self.armed.swap(false, Ordering::AcqRel)
+        {
+            Ok(Box::new(DelayedNativeStream {
+                inner: stream,
+                first_read: true,
+                delayed: Arc::clone(&self.delayed),
+            }))
+        } else {
+            Ok(stream)
+        }
+    }
+
+    fn share_binding(&self) -> ShareBinding {
+        self.native.share_binding()
+    }
+
+    fn recovery_identity(&self) -> Result<Option<String>> {
+        self.native.recovery_identity()
+    }
+
+    fn in_process_vm_active(&self) -> Result<bool> {
+        self.native.in_process_vm_active()
+    }
+}
+
+struct DelayedNativeStream {
+    inner: Box<dyn VmStream>,
+    first_read: bool,
+    delayed: Arc<AtomicBool>,
+}
+
+impl Read for DelayedNativeStream {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        if self.first_read {
+            self.first_read = false;
+            std::thread::sleep(LIVE_READER_DELAY);
+            self.delayed.store(true, Ordering::Release);
+        }
+        self.inner.read(bytes)
+    }
+}
+
+impl Write for DelayedNativeStream {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.inner.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl VmStream for DelayedNativeStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        self.inner.try_clone_stream()
+    }
+}
+
+fn live_required(name: &str) -> String {
+    std::env::var(name).expect("required native microVM artifact")
+}
+
+fn live_digest(name: &str) -> [u8; DIGEST_BYTES] {
+    let value = live_required(name);
+    assert_eq!(value.len(), DIGEST_BYTES * 2);
+    std::array::from_fn(|index| {
+        u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).expect("artifact digest byte")
+    })
+}
+
+async fn start_live_acceptance_session() -> (
+    TempDir,
+    MicroVmSession,
+    tokio::sync::mpsc::Receiver<SessionEvent>,
+    Arc<AtomicBool>,
+    Arc<AtomicBool>,
+) {
+    let Fixture { _root: root, worktree, scratch_root, gateway_service, .. } = Fixture::new(None);
+    let runtime = root.path().join("runtime");
+    fs::create_dir(&runtime).expect("runtime directory");
+    let sidecar = if cfg!(target_os = "linux") {
+        Some((
+            PathBuf::from(live_required("NGG_MICROVM_BENCH_SIDECAR_DIR")),
+            live_required("NGG_MICROVM_BENCH_SIDECAR_SHA256"),
+        ))
+    } else {
+        None
+    };
+    let artifacts = SessionArtifacts::new(
+        PathBuf::from(live_required("NGG_MICROVM_BENCH_MANIFEST")),
+        PathBuf::from(live_required("NGG_MICROVM_BENCH_KERNEL")),
+        live_digest("NGG_MICROVM_BENCH_KERNEL_SHA256"),
+        PathBuf::from(live_required("NGG_MICROVM_BENCH_ROOTFS")),
+        live_digest("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
+        sidecar,
+        runtime,
+    )
+    .expect("live artifacts");
+    let architecture = if cfg!(target_arch = "aarch64") {
+        GuestArchitecture::Aarch64
+    } else {
+        GuestArchitecture::X86_64
+    };
+    let description = SessionDescription::new(
+        AgentRunId::generate().expect("run id"),
+        IsolationClass::MicroVm,
+        architecture,
+        live_required("NGG_MICROVM_BENCH_MANIFEST_SHA256"),
+    )
+    .expect("live description");
+    let limits = ResourceLimits::new(
+        VCPUS,
+        MEMORY_BYTES,
+        LIVE_SCRATCH_BYTES,
+        agents::microvm::task_protocol::MAX_OUTPUT_BYTES as u64,
+        RUNTIME,
+    )
+    .expect("live limits");
+    let spec = SessionSpec::new(
+        description,
+        RepositoryLeaseFence::new(FENCE).expect("fence"),
+        worktree,
+        root.path().join("checkout"),
+        artifacts,
+        SessionCapacity::new(scratch_root, limits),
+        REVISION,
+    )
+    .expect("live spec");
+    let sql = Arc::new(store::open_app_sql_store(root.path()).expect("live store"));
+    let armed = Arc::new(AtomicBool::new(false));
+    let delayed = Arc::new(AtomicBool::new(false));
+    let services = SessionServices::new(
+        Arc::new(DelayedNativeBackend { armed: Arc::clone(&armed), delayed: Arc::clone(&delayed) }),
+        Arc::new(agents::microvm::session::SqlSessionRecords::new(sql)),
+        gateway_service,
+        Arc::new(agents::microvm::session::NativeGuestTransport::new()),
+        Arc::new(agents::microvm::session::SystemSessionClock),
+    );
+    let (session, events) = MicroVmSession::start(spec, services).await.expect("live session");
+    (root, session, events, armed, delayed)
+}
+
+fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
+    let profile = WorkerProcessProfile::new(
+        PathBuf::from(program),
+        arguments.iter().map(|value| (*value).into()).collect(),
+        Vec::new(),
+    )
+    .expect("live task profile");
+    GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: LIVE_TASK_RUNTIME,
+            termination_grace: STOP_GRACE,
+            drain_deadline: LIVE_TASK_RUNTIME,
+            output_updates: agents::MAX_WORKER_OUTPUT_UPDATES,
+        },
+    })
+    .expect("live task")
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() {
+    let (_root, session, _events, _armed, _delayed) = start_live_acceptance_session().await;
+    let limit_task = live_acceptance_task(
+        MEASURED_IO_PROGRAM,
+        &[LIVE_PYTHON_COMMAND_OPTION, LIVE_GUEST_SCRIPT, LIVE_MEMORY_LIMIT_MODE],
+    );
+    let observed_limit = session.run_guest_task(&limit_task).await;
+    let ceiling = MEMORY_BYTES.to_string();
+    let step = LIVE_MEMORY_STEP_BYTES.to_string();
+    let memory_task = live_acceptance_task(
+        MEASURED_IO_PROGRAM,
+        &[LIVE_PYTHON_COMMAND_OPTION, LIVE_GUEST_SCRIPT, LIVE_MEMORY_MODE, &ceiling, &step],
+    );
+    let result = session.run_guest_task(&memory_task).await;
+    let recovery = session.run_guest_task(&live_acceptance_task(LIVE_TRUE_PROGRAM, &[])).await;
+    let report = session.stop(STOP_GRACE).await.expect("live teardown");
+    assert!(report.guest_stopped);
+    let observed_limit = observed_limit.expect("task memory limit");
+    assert_eq!(observed_limit.exit_code, 0);
+    let limit: u64 = String::from_utf8(observed_limit.stdout)
+        .expect("memory limit text")
+        .trim()
+        .parse()
+        .expect("finite memory limit");
+    assert!(limit > LIVE_MEMORY_STEP_BYTES);
+    assert!(limit <= MEMORY_BYTES - MEMORY_BYTES / LIVE_MEMORY_RESERVE_DIVISOR);
+    let minimum_guest_memory = MEMORY_BYTES - LIVE_MEMORY_OVERHEAD_ALLOWANCE_BYTES;
+    let minimum_reserve =
+        (minimum_guest_memory / LIVE_MEMORY_RESERVE_DIVISOR).max(LIVE_MEMORY_MIN_RESERVE_BYTES);
+    assert!(limit >= minimum_guest_memory - minimum_reserve);
+    let result = result.expect("guest memory limit exit");
+    assert_ne!(result.exit_code, 0);
+    assert_eq!(recovery.expect("guest survived memory pressure").exit_code, 0);
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_guest_large_stdout_survives_delayed_reader_in_order() {
+    let (_root, session, _events, armed, delayed) = start_live_acceptance_session().await;
+    armed.store(true, Ordering::Release);
+    let size = LIVE_STDOUT_BYTES.to_string();
+    let seed = LIVE_STDOUT_SEED.to_string();
+    let task = live_acceptance_task(
+        MEASURED_IO_PROGRAM,
+        &[LIVE_PYTHON_COMMAND_OPTION, LIVE_GUEST_SCRIPT, LIVE_STDOUT_MODE, &size, &seed],
+    );
+    let result = session.run_guest_task(&task).await;
+    let report = session.stop(STOP_GRACE).await.expect("live teardown");
+    assert!(report.guest_stopped);
+    assert!(delayed.load(Ordering::Acquire));
+    let result = result.expect("large stdout result");
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.stdout.len(), LIVE_STDOUT_BYTES);
+    let expected: Vec<u8> =
+        (0..LIVE_STDOUT_BYTES).map(|index| LIVE_STDOUT_SEED.wrapping_add(index as u8)).collect();
+    assert_eq!(result.stdout, expected);
+}

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/resource.h>
+#include <sys/sysinfo.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -87,6 +88,9 @@ struct profile_state {
     int handshaken;
     int capability_received;
 };
+
+#define TASK_MEMORY_MIN_RESERVE_BYTES (128ULL * 1024ULL * 1024ULL)
+#define TASK_MEMORY_RESERVE_DIVISOR 4ULL
 
 struct task {
     const char *program;
@@ -777,6 +781,19 @@ static int prepare_preview_workspace(void)
     return close(marker);
 }
 
+static int task_memory_ceiling(uint64_t totalram, uint64_t unit, uint64_t *ceiling)
+{
+    if (unit == 0 || totalram > UINT64_MAX / unit) { return -1; }
+    uint64_t total = totalram * unit;
+    uint64_t reserve = total / TASK_MEMORY_RESERVE_DIVISOR;
+    if (reserve < TASK_MEMORY_MIN_RESERVE_BYTES) {
+        reserve = TASK_MEMORY_MIN_RESERVE_BYTES;
+    }
+    if (total <= reserve) { return -1; }
+    *ceiling = total - reserve;
+    return 0;
+}
+
 static int execute(int channel, const struct task *task, int input_channel)
 {
     char cgroup[TASK_CGROUP_PATH_BYTES];
@@ -795,6 +812,22 @@ static int execute(int channel, const struct task *task, int input_channel)
         && write(cap, cap_value, (size_t)cap_length) == cap_length;
     close(cap);
     if (!capped) { return -1; }
+    struct sysinfo memory;
+    uint64_t ceiling;
+    if (sysinfo(&memory) != 0
+        || task_memory_ceiling(memory.totalram, memory.mem_unit, &ceiling) != 0) { return -1; }
+    char memory_max[TASK_CGROUP_PATH_BYTES];
+    int memory_length = snprintf(memory_max, sizeof(memory_max), "%s/memory.max", cgroup);
+    if (memory_length < 0 || (size_t)memory_length >= sizeof(memory_max)) { return -1; }
+    int memory_cap = open(memory_max, O_WRONLY | O_CLOEXEC);
+    if (memory_cap < 0) { return -1; }
+    char memory_value[32];
+    int value_length = snprintf(memory_value, sizeof(memory_value), "%llu",
+        (unsigned long long)ceiling);
+    int memory_capped = value_length > 0 && (size_t)value_length < sizeof(memory_value)
+        && write(memory_cap, memory_value, (size_t)value_length) == value_length;
+    close(memory_cap);
+    if (!memory_capped) { return -1; }
     int input[2], standard[2], error[2];
     if (pipe(input) != 0) {
         return -1;

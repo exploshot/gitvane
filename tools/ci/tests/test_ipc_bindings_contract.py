@@ -30,8 +30,13 @@ EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
     "setPoolHistoryRetention",
 )
-IN_FLIGHT_COMMANDS = ("getRepositoryCoupling",)
-IN_FLIGHT_AFTER = "classifyBranchHygiene"
+IN_FLIGHT_COMMANDS = (
+    ("classifyBranchHygiene", "getRepositoryCoupling"),
+    ("getCommitIndexStatus", "getFileHotspots"),
+    ("getCommitPosition", "getGraphDateMap"),
+    ("getGraphDateMap", "getGraphDateSelection"),
+    ("getGraphDateSelection", "getGraphHeatRange"),
+)
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
@@ -78,7 +83,8 @@ class IpcBindingsContractTests(unittest.TestCase):
             for command in contract["commands"]
             for parts in [command.split("_")]
         ]
-        expected[expected.index(IN_FLIGHT_AFTER) + 1:expected.index(IN_FLIGHT_AFTER) + 1] = IN_FLIGHT_COMMANDS
+        for preceding, command in IN_FLIGHT_COMMANDS:
+            expected.insert(expected.index(preceding) + 1, command)
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
         self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)

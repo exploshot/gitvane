@@ -64,12 +64,14 @@ fn history_size(outcome: &HistorySizeOutcome) -> bool {
     }
     let mut paths = std::collections::BTreeSet::new();
     let mut oids = std::collections::BTreeSet::new();
+    let head_oids: std::collections::BTreeSet<_> =
+        report.blobs.iter().filter(|blob| blob.at_head).map(|blob| &blob.oid).collect();
     let mut estimated = 0u64;
     for blob in &report.blobs {
         if !history_blob(blob) || !paths.insert((&blob.path, &blob.oid)) {
             return false;
         }
-        if oids.insert(&blob.oid) {
+        if !head_oids.contains(&blob.oid) && oids.insert(&blob.oid) {
             estimated = estimated.saturating_add(blob.size_bytes);
         }
     }

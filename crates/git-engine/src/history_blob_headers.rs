@@ -4,7 +4,6 @@ use shared_errors::{Error, Result};
 use shared_types::history_purge::RefScope;
 use shared_types::repository_insights::SIZE_INSIGHT_PATH_BYTES;
 use std::collections::HashSet;
-use std::path::Path;
 
 use crate::history_purge::{commit_target, selected_refs};
 use crate::repository::{git_err, open_repository};

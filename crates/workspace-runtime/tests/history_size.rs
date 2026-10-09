@@ -72,7 +72,34 @@ fn known_blob_sizes_rank_with_first_last_and_head_membership() {
     assert_eq!(report.blobs[1].last_commit, last.to_string());
     assert!(report.blobs[1].at_head);
     assert!(!report.blobs[2].at_head);
-    assert_eq!(report.estimated_reclaimable_bytes, 29);
+    assert_eq!(report.estimated_reclaimable_bytes, 6);
+}
+
+#[test]
+fn head_retained_history_blobs_pass_indexed_history_response_validation() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(directory.path()).unwrap();
+    add(&repo, "head.bin", b"retained");
+    commit(&repo, "head retained blob");
+    add(&repo, "old.bin", b"reclaim");
+    commit(&repo, "old blob");
+    remove(&repo, "old.bin");
+    commit(&repo, "remove old blob");
+
+    let outcome =
+        audit(directory.path().to_str().unwrap(), &RefScope::All, None, &|| Ok(())).unwrap();
+    let report = ready(outcome);
+    assert!(report.blobs.len() >= 2);
+    assert_eq!(report.estimated_reclaimable_bytes, 7);
+    let result =
+        workspace_runtime::reads::ReadResult::HistorySize(HistorySizeOutcome::Ready(report));
+    assert!(
+        result
+            .validate_indexed_history(&workspace_runtime::reads::ReadOperation::HistorySize {
+                scope: RefScope::All,
+            })
+            .is_ok()
+    );
 }
 
 #[test]

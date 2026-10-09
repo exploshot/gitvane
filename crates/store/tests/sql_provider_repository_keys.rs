@@ -95,6 +95,74 @@ fn upsert_refuses_a_full_path_owned_by_another_record() {
 }
 
 #[test]
+fn superseding_a_repository_path_rolls_back_when_the_replacement_is_invalid() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account_id = seeded_account(&mut connection);
+    let cached = provider_repository();
+    store::upsert_provider_repository(&mut connection, &cached)
+        .expect("cached provider repository written");
+    let existing = store::find_provider_repository_by_full_path(
+        &mut connection,
+        &account_id,
+        &cached.full_path,
+    )
+    .expect("path lookup")
+    .expect("cached path owner");
+    assert_eq!(existing.id, cached.id);
+
+    let refused =
+        store::supersede_provider_repository_path(&mut connection, &cached, "", &cached.full_path);
+    assert!(refused.is_err(), "invalid replacement must be refused: {refused:?}");
+    let after = store::find_provider_repository_by_full_path(
+        &mut connection,
+        &account_id,
+        &cached.full_path,
+    )
+    .expect("path lookup after refusal")
+    .expect("original owner retained");
+    assert_eq!(after, cached);
+    assert_eq!(stored_full_paths(&mut connection, &account_id).len(), SINGLE_ROW);
+}
+
+#[test]
+fn superseding_a_repository_path_refuses_a_changed_cached_row() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account_id = seeded_account(&mut connection);
+    let cached = provider_repository();
+    store::upsert_provider_repository(&mut connection, &cached)
+        .expect("cached provider repository written");
+    let stale =
+        ProviderRepositoryRecord { display_name: OTHER_FULL_PATH.to_owned(), ..cached.clone() };
+    let recorded = store::find_provider_repository_by_full_path(
+        &mut connection,
+        &account_id,
+        &cached.full_path,
+    )
+    .expect("path lookup")
+    .expect("cached path owner");
+    assert_eq!(recorded, cached);
+
+    let refused = store::supersede_provider_repository_path(
+        &mut connection,
+        &stale,
+        OTHER_REMOTE_REPOSITORY_ID,
+        &cached.full_path,
+    );
+    assert!(matches!(refused, Err(shared_errors::Error::ProviderRepositoryIdentityChanged { .. })));
+    let after = store::find_provider_repository_by_full_path(
+        &mut connection,
+        &account_id,
+        &cached.full_path,
+    )
+    .expect("path lookup after refusal")
+    .expect("original owner retained");
+    assert_eq!(after, cached);
+    assert_eq!(stored_full_paths(&mut connection, &account_id).len(), SINGLE_ROW);
+}
+
+#[test]
 fn upsert_still_refuses_a_remote_repository_id_owned_by_another_record() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

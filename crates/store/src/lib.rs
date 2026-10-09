@@ -312,11 +312,11 @@ pub use sql::{
     save_review_analysis, save_review_draft, seed_default_presets, seed_default_presets_once,
     set_pr_inbox_last_used_filter, set_review_density, set_review_node_expanded,
     set_review_nodes_expanded, sidecar_path, snapshot_review_publication, sql_database_path,
-    transition_review_draft_state, unsupported_predicate, unsupported_predicate_error,
-    upsert_conditional_validator, upsert_local_pull_request_projection,
-    upsert_local_pull_request_projection_if_unchanged, upsert_provider_account,
-    upsert_pull_request, upsert_saved_pr_inbox_filter, upsert_saved_pr_view,
-    upsert_saved_pr_view_for_account, upsert_worktree, validate_body_field,
+    supersede_provider_repository_path, transition_review_draft_state, unsupported_predicate,
+    unsupported_predicate_error, upsert_conditional_validator,
+    upsert_local_pull_request_projection, upsert_local_pull_request_projection_if_unchanged,
+    upsert_provider_account, upsert_pull_request, upsert_saved_pr_inbox_filter,
+    upsert_saved_pr_view, upsert_saved_pr_view_for_account, upsert_worktree, validate_body_field,
     validate_local_check_definition, validate_supported, validate_text_field,
 };
 pub use sql::{

@@ -228,7 +228,7 @@ pub use store::{
     replace_configured_review_teammates, replace_current_review_comparison, review_density,
     save_review_analysis, save_review_draft, seed_default_presets, seed_default_presets_once,
     set_review_density, set_review_node_expanded, set_review_nodes_expanded,
-    snapshot_review_publication, transition_review_draft_state,
+    snapshot_review_publication, supersede_provider_repository_path, transition_review_draft_state,
     upsert_local_pull_request_projection, upsert_local_pull_request_projection_if_unchanged,
     upsert_provider_account, upsert_pull_request, upsert_saved_pr_view,
     upsert_saved_pr_view_for_account, upsert_worktree,

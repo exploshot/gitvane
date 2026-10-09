@@ -13,7 +13,10 @@ use shared_errors::Result;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
-use store::{CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord, RecordId};
+use store::{
+    CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord,
+    PullRequestCacheRegistration, RecordId,
+};
 
 const CONNECTION_ID: &str = "gitlab|https://gitlab.com:443/api/v4|4242";
 const TOKEN: &str = "gitlab-token-scope-map-secret";
@@ -349,12 +352,34 @@ async fn mapping_with_unavailable_cached_project(status: StatusCode) {
     assert_eq!(mapped.repository.full_path, OLD_PATH);
     assert_eq!(mapped.stale_remote_url, None);
     let retained = database
-        .find_provider_repository_by_remote_id(account.id, REMOTE_ID.to_owned())
+        .find_provider_repository_by_remote_id(account.id.clone(), REMOTE_ID.to_owned())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(retained.id, cached.id);
-    assert_eq!(retained.full_path, OLD_PATH);
+    assert_ne!(retained.full_path, OLD_PATH);
+    let current = database
+        .find_provider_repository_by_full_path(account.id.clone(), OLD_PATH.to_owned())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.remote_repository_id, REASSIGNED_REMOTE_ID);
+    let registered = database
+        .register_pull_request_cache(PullRequestCacheRegistration {
+            provider_kind: account.provider_kind,
+            deployment: account.deployment,
+            host: account.host,
+            origin: account.origin,
+            remote_account_id: account.remote_account_id,
+            credential_reference: account.credential_reference,
+            login: account.login,
+            remote_repository_id: REASSIGNED_REMOTE_ID.to_owned(),
+            display_name: OLD_PATH.to_owned(),
+            full_path: OLD_PATH.to_owned(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(registered.repository.id, current.id);
 }
 
 #[tokio::test]

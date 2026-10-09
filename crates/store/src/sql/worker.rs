@@ -1569,6 +1569,23 @@ impl SqlStore {
         .await
     }
 
+    pub async fn supersede_provider_repository_path(
+        &self,
+        cached: ProviderRepositoryRecord,
+        remote_repository_id: String,
+        full_path: String,
+    ) -> Result<ProviderRepositoryRecord> {
+        self.call(move |connection| {
+            store::supersede_provider_repository_path(
+                connection,
+                &cached,
+                &remote_repository_id,
+                &full_path,
+            )
+        })
+        .await
+    }
+
     pub async fn find_provider_repository(
         &self,
         id: RecordId,

@@ -604,6 +604,13 @@ impl Session {
                         if [PROVIDER_NOT_FOUND_STATUS, PROVIDER_PROJECT_ACCESS_DENIED_STATUS]
                             .contains(&status_code) =>
                     {
+                        self.store
+                            .supersede_provider_repository_path(
+                                cached.clone(),
+                                mapped.repository.remote_id.clone(),
+                                mapped.repository.full_path.clone(),
+                            )
+                            .await?;
                         return Ok(mapped);
                     }
                     Err(error) => return Err(error),

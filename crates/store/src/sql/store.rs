@@ -60,6 +60,8 @@ const UPSERT_PROVIDER_ACCOUNT_OPERATION: &str = "store_upsert_provider_account";
 #[cfg(feature = "test-fixtures")]
 const UPSERT_PROVIDER_REPOSITORY_OPERATION: &str = "store_upsert_provider_repository";
 const RENAME_PROVIDER_REPOSITORY_OPERATION: &str = "store_rename_provider_repository";
+const SUPERSEDE_PROVIDER_REPOSITORY_OPERATION: &str = "store_supersede_provider_repository";
+const SUPERSEDED_REPOSITORY_PATH_PREFIX: &str = "#superseded/";
 const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_repository_provider_link";
 const REMOVE_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_remove_repository_provider_link";
 const RELINK_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_relink_repository_provider_link";
@@ -550,6 +552,47 @@ pub fn rename_provider_repository(
                     remote_repository_id,
                     full_path,
                 )?)
+            },
+        ),
+    )
+}
+
+pub fn supersede_provider_repository_path(
+    connection: &mut SqliteConnection,
+    cached: &ProviderRepositoryRecord,
+    remote_repository_id: &str,
+    full_path: &str,
+) -> Result<ProviderRepositoryRecord> {
+    unwrap_transaction(
+        SUPERSEDE_PROVIDER_REPOSITORY_OPERATION,
+        PROVIDER_REPOSITORY_TABLE,
+        connection.immediate_transaction::<ProviderRepositoryRecord, SqlTransactionError, _>(
+            |connection| {
+                let current = ProviderRepositoryRepository::find(connection, &cached.id)?;
+                if current.as_ref() != Some(cached)
+                    || cached.remote_repository_id == remote_repository_id
+                    || !cached.full_path.eq_ignore_ascii_case(full_path)
+                {
+                    return Err(Error::ProviderRepositoryIdentityChanged {
+                        full_path: full_path.to_owned(),
+                    }
+                    .into());
+                }
+                let superseded_path =
+                    format!("{SUPERSEDED_REPOSITORY_PATH_PREFIX}{}", cached.id.as_str());
+                ProviderRepositoryRepository::rename(
+                    connection,
+                    &cached.provider_account_id,
+                    &cached.remote_repository_id,
+                    &superseded_path,
+                )?;
+                crate::sql::pull_request_cache::register_account_repository(
+                    connection,
+                    &cached.provider_account_id,
+                    remote_repository_id,
+                    full_path,
+                    full_path,
+                )
             },
         ),
     )

@@ -3,7 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
-import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TIME_UNIT_MS, PROVIDER_LINK_RECORD_MISSING_CODE, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
+import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TIME_UNIT_MS, PROVIDER_LINK_RECORD_MISSING_CODE, PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
@@ -193,6 +193,34 @@ it('shows unavailable without a toast when a linked GitLab project was deleted',
   expect(wrapper.text()).toContain(copy.unavailable)
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   expect(ipc.mapLinkedProviderRepository.mock.calls.length).toBeGreaterThan(0)
+  expect(useToastStore().items).toHaveLength(0)
+})
+
+it('shows unavailable without a toast when a linked GitLab path is reassigned', async () => {
+  const path = '/repos/reassigned-gitlab'
+  const gitlabAccount = { ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
+    apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com',
+    providerAccountId: 'provider_account:2' }
+  const gitlabLinked = { providerAccountId: gitlabAccount.providerAccountId, host: 'gitlab.com', fullPath: 'group/reassigned' }
+  ipc.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [gitlabAccount], unavailable: [] } })
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'unverified', repository: gitlabLinked, linkedRemoteId: '42' },
+    unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  ipc.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'error', error: {
+    code: PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE, message: 'project path reassigned',
+  } })
+  useToastStore().show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed })
+  expect(useToastStore().items).toHaveLength(1)
+
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: path } })
+  await flushPromises()
+
+  expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.providerAccountId, gitlabLinked.fullPath, '42')
+  expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+  expect(wrapper.text()).toContain(copy.unavailable)
+  expect(ipc.listProviderIssues).not.toHaveBeenCalled()
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
   expect(useToastStore().items).toHaveLength(0)
 })
 
@@ -1182,6 +1210,42 @@ it('shows an unavailable state and clears old rows when automatic provider sync 
     expect(wrapper.get('[data-ui="issues.synced"]').text()).toBe(copy.notSynced)
     expect(useToastStore().items).toEqual([])
     expect(vi.getTimerCount()).toBe(0)
+  } finally { wrapper.unmount(); vi.useRealTimers() }
+})
+
+it('shows unavailable without a failed job, toast or retry when a mapped GitLab project disappears during issue listing', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const gitlabAccount = { ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
+    apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com',
+    providerAccountId: 'provider_account:2' }
+  const gitlabLinked = { providerAccountId: gitlabAccount.providerAccountId, host: 'gitlab.com', fullPath: 'group/project' }
+  const gitlabRepository = { ...repository, connectionId: gitlabAccount.connectionId, fullPath: gitlabLinked.fullPath,
+    webUrl: 'https://gitlab.com/group/project' }
+  ipc.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [gitlabAccount], unavailable: [] } })
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'resolved', repository: gitlabLinked }, unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  ipc.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'ok', data: { repository: gitlabRepository } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/gitlab-project' } })
+  try {
+    await flushPromises()
+    expect(ipc.mapLinkedProviderRepository).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('.issue-row')).toHaveLength(1)
+    ipc.listProviderIssues.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'provider_not_found', message: '404 Project Not Found',
+    } })
+    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_INTERVAL_MS)
+    await flushPromises()
+
+    expect(ipc.listProviderIssues).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-issues-state]').attributes('data-issues-state')).toBe('notLinked')
+    expect(wrapper.text()).toContain(copy.unavailable)
+    expect(wrapper.findAll('.issue-row')).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(ISSUE_SYNC_FAILURE_BACKOFF_MS)
+    expect(ipc.listProviderIssues).toHaveBeenCalledTimes(2)
   } finally { wrapper.unmount(); vi.useRealTimers() }
 })
 

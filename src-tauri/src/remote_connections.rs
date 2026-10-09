@@ -999,7 +999,9 @@ fn transport_reply(
             Ok(TransportReply::OutcomeUnknown)
         }
         Ok(response) => Ok(TransportReply::Settled(Box::new(response))),
-        Err(Error::RemoteTransport { .. }) => Ok(TransportReply::OutcomeUnknown),
+        Err(Error::RemoteTransport { .. } | Error::RemotePeerClosed) => {
+            Ok(TransportReply::OutcomeUnknown)
+        }
         Err(error) => Err(error),
     }
 }

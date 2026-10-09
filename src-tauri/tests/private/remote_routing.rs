@@ -2244,6 +2244,14 @@ fn lost_transport_replies_settle_as_unknown_outcomes() {
 }
 
 #[test]
+fn peer_close_during_transport_reports_unknown_outcome() {
+    let operation = RepositoryOperation::Transport(pull(PullPolicy::Rebase));
+    let reply = transport_reply(Err(Error::RemotePeerClosed), &operation);
+    assert!(matches!(reply, Ok(TransportReply::OutcomeUnknown)));
+    assert!(matches!(transport_settlement(&reply), TransportSettlement::OutcomeUnknown));
+}
+
+#[test]
 fn transport_jobs_never_overlap_and_settle_or_abandon_truthfully() {
     let mut jobs = ReadJobs::default();
     let owner = Arc::new(());

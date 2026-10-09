@@ -611,7 +611,8 @@ where
             return Err(agent::host_unavailable());
         }
         Err(error) if insights_command => {
-            return insights::unavailable(error.message());
+            let Command::Insights { command } = &command else { return Err(error) };
+            return insights::unavailable_command(command, error.message());
         }
         Err(error) => return Err(error),
     };

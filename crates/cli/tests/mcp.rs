@@ -35,6 +35,20 @@ const HOST_FAILURE_CODE: &str = "runtime_host_unavailable";
 const COLLIDING_PATH: &str = "git-raw-path:747261636b65642e747874";
 
 #[test]
+fn mcp_advertises_and_runs_repository_owner_coverage() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1703, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("MCP tools");
+    assert!(!tools.is_empty());
+    let owners = tools.iter().filter(|tool| tool["name"] == "insights.owners").collect::<Vec<_>>();
+    assert_eq!(owners.len(), 1);
+    let result = call_tool(&mut server, 1704, "insights.owners", json!({"since": 0}));
+    assert_eq!(result["result"]["structuredContent"]["result"]["state"], "available");
+    assert_eq!(result["result"]["structuredContent"]["command"], "insights.owners");
+}
+
+#[test]
 fn mcp_advertises_revert_abort_on_conflict() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

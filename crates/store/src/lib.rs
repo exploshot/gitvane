@@ -26,6 +26,7 @@ mod error;
 #[path = "../tests/unit/error.rs"]
 mod error_tests;
 mod job_sequence_ledger;
+mod ownership_gaps;
 mod provider_profiles;
 mod provider_refresh_lock;
 mod pull_request_inbox_lock;
@@ -100,6 +101,7 @@ pub use commit_graph::{
 pub use commit_nodes::{
     get_cached_commit_nodes, get_repository_cached_commit_nodes, put_cached_commit_nodes,
 };
+pub use ownership_gaps::{get_ownership_gaps, put_ownership_gaps};
 pub use db::{StoreHandle, open_for_durable_migration, open_in_memory, open_or_create};
 pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
@@ -120,6 +122,7 @@ pub use schema::{
     APP_SETTINGS_CURRENT_KEY, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE,
     CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE, CACHE_TOTAL_BYTES_TABLE,
     COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE, SCHEMA_VERSION,
+    OWNERSHIP_GAPS_CACHE_TABLE,
     SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT, WORKSPACE_SESSION_TABLE,
     WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key, durable_table_registry,
     worktree_view_state_key,

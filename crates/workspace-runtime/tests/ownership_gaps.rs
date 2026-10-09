@@ -1,0 +1,210 @@
+use shared_types::repository_insights::OwnershipGaps;
+use workspace_runtime::file_hotspots::{FileHotspot, FileHotspots};
+use workspace_runtime::ownership_gaps::{Codeowners, CodeownersSyntax, from_hotspots};
+
+const SINCE: i64 = 1_700_000_000;
+
+fn hotspot(path: &str) -> FileHotspot {
+    FileHotspot {
+        path: path.to_owned(),
+        insertions: 12,
+        deletions: 0,
+        commit_count: 2,
+        last_touch: SINCE,
+        hotspot: true,
+    }
+}
+
+#[test]
+fn github_last_matching_rule_can_remove_coverage() {
+    let rules = Codeowners::parse(
+        "* @default\n/src/ @team\n/src/generated/\n/src/generated/safe.rs @team\n",
+        CodeownersSyntax::GitHub,
+    )
+    .expect("GitHub rules parse");
+    assert!(rules.covers("src/lib.rs"));
+    assert!(!rules.covers("src/generated/output.rs"));
+    assert!(rules.covers("src/generated/safe.rs"));
+    assert!(rules.covers("docs/readme.md"));
+}
+
+#[test]
+fn github_wildcard_with_slash_stays_at_repository_root() {
+    let rules = Codeowners::parse(
+        "docs/* @docs\n*.rs @rust\n!/secret @invalid\n",
+        CodeownersSyntax::GitHub,
+    )
+    .expect("GitHub rules parse");
+    assert!(rules.covers("docs/intro.md"));
+    assert!(!rules.covers("other/docs/intro.md"));
+    assert!(!rules.covers("docs/nested/intro.md"));
+    assert!(rules.covers("nested/lib.rs"));
+}
+
+#[test]
+fn github_inline_comment_does_not_supply_an_owner() {
+    let rules = Codeowners::parse(
+        "/generated/ @team\n/generated/private/ # @only-a-comment\n",
+        CodeownersSyntax::GitHub,
+    )
+    .expect("GitHub rules parse");
+    assert!(rules.covers("generated/public/output.rs"));
+    assert!(!rules.covers("generated/private/output.rs"));
+}
+
+#[test]
+fn github_rejects_escaped_comment_patterns() {
+    let rules = Codeowners::parse("\\#secret @invalid\n", CodeownersSyntax::GitHub)
+        .expect("GitHub rules parse");
+    assert!(!rules.covers("#secret"));
+}
+
+#[test]
+fn gitlab_sections_defaults_exclusions_and_last_rule_are_applied() {
+    let rules = Codeowners::parse(
+        "[Docs] @docs\nREADME.md\n*.md @writers\nREADME.md\n![a]/invalid\n!internal/README.md\n[Security]\n/internal/README.md @security\n",
+        CodeownersSyntax::GitLab,
+    ).expect("GitLab rules parse");
+    assert!(rules.covers("README.md"));
+    assert!(rules.covers("nested/README.md"));
+    assert!(rules.covers("internal/README.md"));
+    assert!(rules.covers("guide.md"));
+    assert!(!rules.covers("source.rs"));
+}
+
+#[test]
+fn gitlab_later_ownerless_rule_overrides_earlier_owner() {
+    let rules =
+        Codeowners::parse("[Backend]\n*.rs @backend\n/private.rs\n", CodeownersSyntax::GitLab)
+            .expect("GitLab rules parse");
+    assert!(rules.covers("src/lib.rs"));
+    assert!(!rules.covers("private.rs"));
+}
+
+#[test]
+fn gitlab_bare_username_is_an_owner_rule() {
+    let rules = Codeowners::parse("/config/ maintainer\n", CodeownersSyntax::GitLab)
+        .expect("GitLab rules parse");
+    assert!(rules.covers("config/settings.yml"));
+    assert!(!rules.covers("src/main.rs"));
+}
+
+#[test]
+fn gitlab_exclusion_cannot_be_reversed_in_the_same_section() {
+    let rules =
+        Codeowners::parse("* @team\n!secret.rs\n/secret.rs @later\n", CodeownersSyntax::GitLab)
+            .expect("GitLab rules parse");
+    assert!(rules.covers("public.rs"));
+    assert!(!rules.covers("secret.rs"));
+}
+
+#[test]
+fn gitlab_globstar_matches_zero_and_nested_directories() {
+    let rules =
+        Codeowners::parse("/docs/**/index.md @docs\n**/logs/ @logs\n", CodeownersSyntax::GitLab)
+            .expect("GitLab globstar rules parse");
+    assert!(rules.covers("docs/index.md"));
+    assert!(rules.covers("docs/api/index.md"));
+    assert!(rules.covers("logs/output.txt"));
+    assert!(rules.covers("deep/logs/output.txt"));
+    assert!(!rules.covers("docs/guide.md"));
+}
+
+#[test]
+fn uncovered_hotspots_group_into_directories_and_cache_tracks_codeowners_edits() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    git2::Repository::init(directory.path()).expect("repository initialized");
+    let repository = directory.path().to_str().expect("UTF-8 repository path");
+    let database = store::open_in_memory().expect("cache opened");
+    let hotspots = FileHotspots::Available {
+        since: SINCE,
+        files: vec![hotspot("src/core/one.rs"), hotspot("src/ui/two.rs")],
+    };
+    std::fs::write(directory.path().join("CODEOWNERS"), "/src/core/ @core\n")
+        .expect("CODEOWNERS written");
+    let first = from_hotspots(&database, repository, hotspots.clone()).expect("gaps computed");
+    let OwnershipGaps::Available { files, directories, .. } = first else {
+        panic!("gaps unavailable");
+    };
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "src/ui/two.rs");
+    assert_eq!(directories.len(), 2);
+    assert_eq!(directories[0].path, "src/");
+    assert_eq!(directories[1].path, "src/ui/");
+    std::fs::write(directory.path().join("CODEOWNERS"), "/src/ @team\n")
+        .expect("CODEOWNERS changed");
+    let second = from_hotspots(&database, repository, hotspots).expect("gaps recomputed");
+    let OwnershipGaps::Available { files, directories, .. } = second else {
+        panic!("gaps unavailable");
+    };
+    assert_eq!(files.len(), 0);
+    assert_eq!(directories.len(), 0);
+}
+
+#[test]
+fn missing_repository_is_typed_unavailable_even_with_cached_hotspots() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let database = store::open_in_memory().expect("cache opened");
+    let result = from_hotspots(
+        &database,
+        directory.path().join("missing").to_str().expect("UTF-8 path"),
+        FileHotspots::Available { since: SINCE, files: vec![hotspot("src/lib.rs")] },
+    )
+    .expect("typed result");
+    assert!(matches!(result, OwnershipGaps::Unavailable { .. }));
+}
+
+#[test]
+fn gitlab_codeowners_in_repository_directory_is_used_for_coverage() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    git2::Repository::init(directory.path()).expect("repository initialized");
+    std::fs::create_dir(directory.path().join(".gitlab")).expect("GitLab directory");
+    std::fs::write(directory.path().join(".gitlab/CODEOWNERS"), "[Source] @team\n/src/\n")
+        .expect("CODEOWNERS written");
+    let database = store::open_in_memory().expect("cache opened");
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        FileHotspots::Available {
+            since: SINCE,
+            files: vec![hotspot("src/covered.rs"), hotspot("open.rs")],
+        },
+    )
+    .expect("gaps computed");
+    let OwnershipGaps::Available { codeowners_path, files, .. } = result else {
+        panic!("gaps unavailable");
+    };
+    assert_eq!(codeowners_path.as_deref(), Some(".gitlab/CODEOWNERS"));
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "open.rs");
+}
+
+#[test]
+fn unreadable_codeowners_is_typed_unavailable() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    git2::Repository::init(directory.path()).expect("repository initialized");
+    std::fs::write(directory.path().join("CODEOWNERS"), [0_u8, 1_u8])
+        .expect("binary CODEOWNERS written");
+    let database = store::open_in_memory().expect("cache opened");
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        FileHotspots::Available { since: SINCE, files: vec![hotspot("src/lib.rs")] },
+    )
+    .expect("typed result");
+    assert!(matches!(result, OwnershipGaps::Unavailable { .. }));
+}
+
+#[test]
+fn traversal_shaped_hotspot_path_is_typed_unavailable() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    git2::Repository::init(directory.path()).expect("repository initialized");
+    let database = store::open_in_memory().expect("cache opened");
+    let result = from_hotspots(
+        &database,
+        directory.path().to_str().expect("UTF-8 repository path"),
+        FileHotspots::Available { since: SINCE, files: vec![hotspot("../outside.rs")] },
+    )
+    .expect("typed result");
+    assert!(matches!(result, OwnershipGaps::Unavailable { .. }));
+}

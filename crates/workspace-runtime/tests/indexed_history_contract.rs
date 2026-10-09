@@ -3,12 +3,53 @@ use shared_types::remote_protocol::{
     ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
     RequestId, RpcMethod, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
+use shared_types::repository_insights::{OwnershipGapDirectory, OwnershipGapFile, OwnershipGaps};
 use shared_types::{CommitNode, CommitRange, HistoryIndexStatus, Signature};
 use workspace_runtime::file_hotspots::{FileHotspot, FileHotspots};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const CURRENT_HOTSPOT_SINCE: i64 = 42;
 const MISMATCHED_HOTSPOT_SINCE: i64 = CURRENT_HOTSPOT_SINCE + 1;
+
+#[test]
+fn owner_gap_read_rejects_misleading_directories_and_duplicate_files() {
+    let request = ReadOperation::CurrentOwnershipGaps { since: CURRENT_HOTSPOT_SINCE };
+    let file = OwnershipGapFile {
+        path: "src/hotspot.rs".to_owned(),
+        commit_count: 2,
+        insertions: 10,
+        deletions: 0,
+    };
+    let directory = OwnershipGapDirectory { path: "src/".to_owned(), uncovered_hotspot_files: 1 };
+    let valid = ReadResult::OwnershipGaps(OwnershipGaps::Available {
+        since: CURRENT_HOTSPOT_SINCE,
+        codeowners_path: Some("CODEOWNERS".to_owned()),
+        files: vec![file.clone()],
+        directories: vec![directory.clone()],
+    });
+    let ReadResult::OwnershipGaps(OwnershipGaps::Available { files, .. }) = &valid else {
+        panic!("owner gaps fixture unavailable");
+    };
+    assert!(!files.is_empty());
+    assert!(valid.validate_indexed_history(&request).is_ok());
+    let misleading = ReadResult::OwnershipGaps(OwnershipGaps::Available {
+        since: CURRENT_HOTSPOT_SINCE,
+        codeowners_path: Some("CODEOWNERS".to_owned()),
+        files: vec![file.clone()],
+        directories: vec![OwnershipGapDirectory { path: "other/".to_owned(), ..directory }],
+    });
+    assert!(misleading.validate_indexed_history(&request).is_err());
+    let duplicate = ReadResult::OwnershipGaps(OwnershipGaps::Available {
+        since: CURRENT_HOTSPOT_SINCE,
+        codeowners_path: None,
+        files: vec![file.clone(), file],
+        directories: vec![OwnershipGapDirectory {
+            path: "src/".to_owned(),
+            uncovered_hotspot_files: 2,
+        }],
+    });
+    assert!(duplicate.validate_indexed_history(&request).is_err());
+}
 
 #[test]
 fn hotspot_read_rejects_mismatched_window_and_duplicate_paths() {

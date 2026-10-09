@@ -34,6 +34,8 @@ mod conflict_agent;
 mod credential_settlement;
 #[path = "../file_hotspots.rs"]
 mod file_hotspots;
+#[path = "../ownership_gaps.rs"]
+mod ownership_gaps;
 #[path = "../dependency_boundary.rs"]
 mod dependency_boundary;
 #[path = "../graph_cache.rs"]

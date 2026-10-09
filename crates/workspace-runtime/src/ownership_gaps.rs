@@ -1,0 +1,385 @@
+use std::collections::BTreeMap;
+
+use glob::{MatchOptions, Pattern};
+use sha2::{Digest, Sha256};
+use shared_errors::{Error, Result};
+use shared_types::WorkingFileRead;
+use shared_types::repository_insights::{OwnershipGapDirectory, OwnershipGapFile, OwnershipGaps};
+
+use crate::file_hotspots::{FileHotspot, FileHotspots};
+
+pub const CODEOWNERS_PATHS: [&str; 4] =
+    [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", ".gitlab/CODEOWNERS"];
+const GITLAB_CODEOWNERS: &str = ".gitlab/CODEOWNERS";
+const MAX_CODEOWNERS_BYTES: usize = 3 * 1024 * 1024;
+const MAX_CODEOWNERS_RULES: usize = 10_000;
+const MAX_GLOBSTAR_VARIANTS: usize = 16;
+const CACHE_KEY_VERSION: u8 = 1;
+const DIRECTORY_SEPARATOR: char = '/';
+const ROOT_GLOBSTAR: &str = "**/";
+const INNER_GLOBSTAR: &str = "/**/";
+pub(crate) const UNAVAILABLE_REPOSITORY: &str = "repository is unavailable";
+const UNAVAILABLE_CODEOWNERS: &str = "CODEOWNERS cannot be read";
+const CODEOWNERS_TOO_LARGE: &str = "CODEOWNERS exceeds the analysis limit";
+const CODEOWNERS_RULE_LIMIT: &str = "CODEOWNERS has too many rules";
+const CODEOWNERS_PATTERN_LIMIT: &str = "CODEOWNERS pattern has too many globstars";
+const OWNER_GAP_COUNT_OVERFLOW: &str = "ownership gap directory count overflowed";
+const OWNER_GAP_CACHE_KEY_INVALID: &str = "ownership gap cache key cannot be encoded";
+const INVALID_HOTSPOT_PATH: &str = "hotspot file path is invalid";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeownersSyntax {
+    GitHub,
+    GitLab,
+}
+
+struct Rule {
+    patterns: Vec<Pattern>,
+    anchored: bool,
+    match_directories: bool,
+    section: String,
+    covered: bool,
+    excluded: bool,
+}
+
+pub struct Codeowners {
+    syntax: CodeownersSyntax,
+    rules: Vec<Rule>,
+}
+
+struct Source {
+    path: String,
+    content: String,
+    syntax: CodeownersSyntax,
+}
+
+enum SourceRead {
+    Found(Source),
+    Missing,
+    Unavailable(&'static str),
+}
+
+fn invalid(reason: &'static str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
+}
+
+fn section_header(line: &str) -> Option<(String, bool)> {
+    let header = line.strip_prefix('^').map_or(line, |value| value);
+    let remaining = header.strip_prefix('[')?;
+    let (name, rest) = remaining.split_once(']')?;
+    if name.is_empty() {
+        return None;
+    }
+    let defaults = rest.split_whitespace().any(gitlab_owner_token);
+    Some((name.to_ascii_lowercase(), defaults))
+}
+
+fn github_owner_token(value: &str) -> bool {
+    value.starts_with('@') || value.contains('@')
+}
+
+fn gitlab_owner_token(value: &str) -> bool {
+    github_owner_token(value)
+        || !value.is_empty()
+            && value.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
+            })
+}
+
+fn pattern_variants(normalized: &str) -> Result<Vec<Pattern>> {
+    let mut variants = vec![normalized.to_owned()];
+    let mut index = 0;
+    while index < variants.len() {
+        let current = variants[index].clone();
+        let mut candidates = Vec::new();
+        if let Some(suffix) = current.strip_prefix(ROOT_GLOBSTAR) {
+            candidates.push(suffix.to_owned());
+        }
+        for (position, _) in current.match_indices(INNER_GLOBSTAR) {
+            candidates.push(format!(
+                "{}/{}",
+                &current[..position],
+                &current[position + INNER_GLOBSTAR.len()..]
+            ));
+        }
+        for candidate in candidates {
+            if !variants.contains(&candidate) {
+                variants.push(candidate);
+                if variants.len() > MAX_GLOBSTAR_VARIANTS {
+                    return Err(invalid(CODEOWNERS_PATTERN_LIMIT));
+                }
+            }
+        }
+        index += 1;
+    }
+    variants
+        .into_iter()
+        .map(|pattern| {
+            Pattern::new(&pattern).map_err(|error| Error::Validation {
+                reason: format!("invalid CODEOWNERS pattern: {error}"),
+            })
+        })
+        .collect()
+}
+
+impl Codeowners {
+    pub fn parse(content: &str, syntax: CodeownersSyntax) -> Result<Self> {
+        if content.len() > MAX_CODEOWNERS_BYTES {
+            return Err(invalid(CODEOWNERS_TOO_LARGE));
+        }
+        let mut rules = Vec::new();
+        let mut section = String::new();
+        let mut defaults = false;
+        for line in content.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if syntax == CodeownersSyntax::GitLab
+                && let Some((name, section_defaults)) = section_header(line)
+            {
+                section = name;
+                defaults = section_defaults;
+                continue;
+            }
+            let mut fields = line.split_whitespace();
+            let raw_pattern = fields.next().ok_or_else(|| invalid(UNAVAILABLE_CODEOWNERS))?;
+            if syntax == CodeownersSyntax::GitHub
+                && (raw_pattern.starts_with('!')
+                    || raw_pattern.starts_with("\\#")
+                    || raw_pattern.contains('[')
+                    || raw_pattern.contains(']'))
+            {
+                continue;
+            }
+            let excluded = syntax == CodeownersSyntax::GitLab && raw_pattern.starts_with('!');
+            let raw_pattern = if excluded {
+                raw_pattern.strip_prefix('!').ok_or_else(|| invalid(UNAVAILABLE_CODEOWNERS))?
+            } else {
+                raw_pattern
+            };
+            let directory = raw_pattern.ends_with('/');
+            let normalized = raw_pattern.trim_start_matches('/').trim_end_matches('/');
+            let anchored = raw_pattern.starts_with('/')
+                || syntax == CodeownersSyntax::GitHub
+                    && normalized.contains('/')
+                    && !normalized.starts_with("**/");
+            if normalized.is_empty() || normalized.split('/').any(|part| part == "..") {
+                continue;
+            }
+            let patterns = pattern_variants(normalized)?;
+            let last =
+                normalized.rsplit('/').next().ok_or_else(|| invalid(UNAVAILABLE_CODEOWNERS))?;
+            let match_directories = directory || !last.contains('*') && !last.contains('?');
+            let explicit_owner = match syntax {
+                CodeownersSyntax::GitHub => {
+                    fields.take_while(|field| !field.starts_with('#')).any(github_owner_token)
+                }
+                CodeownersSyntax::GitLab => fields.any(gitlab_owner_token),
+            };
+            let covered =
+                !excluded && (explicit_owner || syntax == CodeownersSyntax::GitLab && defaults);
+            rules.push(Rule {
+                patterns,
+                anchored,
+                match_directories,
+                section: section.clone(),
+                covered,
+                excluded,
+            });
+            if rules.len() > MAX_CODEOWNERS_RULES {
+                return Err(invalid(CODEOWNERS_RULE_LIMIT));
+            }
+        }
+        Ok(Self { syntax, rules })
+    }
+
+    pub fn covers(&self, path: &str) -> bool {
+        match self.syntax {
+            CodeownersSyntax::GitHub => {
+                let mut covered = false;
+                for rule in &self.rules {
+                    if rule.matches(path) {
+                        covered = rule.covered;
+                    }
+                }
+                covered
+            }
+            CodeownersSyntax::GitLab => {
+                let mut sections = BTreeMap::<&str, (bool, bool)>::new();
+                for rule in &self.rules {
+                    let state = sections.entry(&rule.section).or_default();
+                    if !state.1 && rule.matches(path) {
+                        if rule.excluded {
+                            *state = (false, true);
+                        } else {
+                            state.0 = rule.covered;
+                        }
+                    }
+                }
+                sections.values().any(|(covered, _)| *covered)
+            }
+        }
+    }
+}
+
+impl Rule {
+    fn matches(&self, path: &str) -> bool {
+        let options = MatchOptions {
+            case_sensitive: true,
+            require_literal_separator: true,
+            require_literal_leading_dot: false,
+        };
+        let mut suffix = path;
+        loop {
+            if self.patterns.iter().any(|pattern| pattern.matches_with(suffix, options))
+                || self.match_directories
+                    && suffix.match_indices(DIRECTORY_SEPARATOR).any(|(index, _)| {
+                        self.patterns
+                            .iter()
+                            .any(|pattern| pattern.matches_with(&suffix[..index], options))
+                    })
+            {
+                return true;
+            }
+            if self.anchored {
+                return false;
+            }
+            let Some((_, remainder)) = suffix.split_once(DIRECTORY_SEPARATOR) else {
+                return false;
+            };
+            suffix = remainder;
+        }
+    }
+}
+
+fn read_source(repository_path: &str) -> Result<SourceRead> {
+    for path in CODEOWNERS_PATHS {
+        match git_engine::read_working_file(repository_path, path) {
+            Ok(WorkingFileRead::Editable { content, .. }) => {
+                let syntax = if path == GITLAB_CODEOWNERS
+                    || content.lines().any(|line| {
+                        let line = line.trim();
+                        section_header(line).is_some() || line.starts_with('!')
+                    }) {
+                    CodeownersSyntax::GitLab
+                } else {
+                    CodeownersSyntax::GitHub
+                };
+                return Ok(SourceRead::Found(Source { path: path.to_owned(), content, syntax }));
+            }
+            Ok(WorkingFileRead::Unavailable {
+                reason: shared_types::WorkingFileUnavailable::Missing,
+                ..
+            }) => {}
+            Ok(WorkingFileRead::Unavailable { .. }) => {
+                return Ok(SourceRead::Unavailable(UNAVAILABLE_CODEOWNERS));
+            }
+            Err(
+                Error::RepositoryNotFound { .. }
+                | Error::RepositoryPathUnavailable { .. }
+                | Error::Repo { .. }
+                | Error::Validation { .. },
+            ) => return Ok(SourceRead::Unavailable(UNAVAILABLE_REPOSITORY)),
+            Err(Error::WorkingFile { .. } | Error::WorkingFileUnsupported { .. }) => {
+                return Ok(SourceRead::Unavailable(UNAVAILABLE_CODEOWNERS));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(SourceRead::Missing)
+}
+
+fn cache_key(
+    repository_path: &str,
+    since: i64,
+    source: Option<&Source>,
+    files: &[FileHotspot],
+) -> Result<Vec<u8>> {
+    let mut digest = Sha256::new();
+    digest.update(repository_path.as_bytes());
+    digest.update(since.to_be_bytes());
+    if let Some(source) = source {
+        digest.update(source.path.as_bytes());
+        digest.update(source.content.as_bytes());
+    }
+    digest.update(serde_json::to_vec(files).map_err(|_| invalid(OWNER_GAP_CACHE_KEY_INVALID))?);
+    let mut key = vec![CACHE_KEY_VERSION];
+    key.extend_from_slice(&digest.finalize());
+    Ok(key)
+}
+
+fn compute(since: i64, source: Option<&Source>, files: &[FileHotspot]) -> Result<OwnershipGaps> {
+    let codeowners = match source {
+        Some(source) => Some(Codeowners::parse(&source.content, source.syntax)?),
+        None => None,
+    };
+    let mut directories = BTreeMap::<String, u32>::new();
+    let mut uncovered = Vec::new();
+    for file in files.iter().filter(|file| file.hotspot) {
+        if file
+            .path
+            .split(DIRECTORY_SEPARATOR)
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        {
+            return Err(invalid(INVALID_HOTSPOT_PATH));
+        }
+        if codeowners.as_ref().is_some_and(|rules| rules.covers(&file.path)) {
+            continue;
+        }
+        for (index, _) in file.path.match_indices(DIRECTORY_SEPARATOR) {
+            let directory = file.path[..=index].to_owned();
+            let count = directories.entry(directory).or_default();
+            *count = count.checked_add(1).ok_or_else(|| invalid(OWNER_GAP_COUNT_OVERFLOW))?;
+        }
+        uncovered.push(OwnershipGapFile {
+            path: file.path.clone(),
+            commit_count: file.commit_count,
+            insertions: file.insertions,
+            deletions: file.deletions,
+        });
+    }
+    let directories = directories
+        .into_iter()
+        .map(|(path, uncovered_hotspot_files)| OwnershipGapDirectory {
+            path,
+            uncovered_hotspot_files,
+        })
+        .collect();
+    Ok(OwnershipGaps::Available {
+        since,
+        codeowners_path: source.map(|source| source.path.clone()),
+        files: uncovered,
+        directories,
+    })
+}
+
+pub fn from_hotspots(
+    database: &store::StoreHandle,
+    repository_path: &str,
+    hotspots: FileHotspots,
+) -> Result<OwnershipGaps> {
+    let (since, files) = match hotspots {
+        FileHotspots::Available { since, files } => (since, files),
+        FileHotspots::IndexBuilding => return Ok(OwnershipGaps::IndexBuilding),
+        FileHotspots::SnapshotReplaced => return Ok(OwnershipGaps::SnapshotReplaced),
+        FileHotspots::Unavailable { reason } => return Ok(OwnershipGaps::Unavailable { reason }),
+    };
+    let source = match read_source(repository_path)? {
+        SourceRead::Found(source) => Some(source),
+        SourceRead::Missing => None,
+        SourceRead::Unavailable(reason) => {
+            return Ok(OwnershipGaps::Unavailable { reason: reason.to_owned() });
+        }
+    };
+    let key = cache_key(repository_path, since, source.as_ref(), &files)?;
+    if let Some(cached) = store::get_ownership_gaps(database, &key)? {
+        return Ok(cached);
+    }
+    let result = match compute(since, source.as_ref(), &files) {
+        Ok(result) => result,
+        Err(Error::Validation { reason }) => return Ok(OwnershipGaps::Unavailable { reason }),
+        Err(error) => return Err(error),
+    };
+    store::put_ownership_gaps(database, repository_path, &key, &result)?;
+    Ok(result)
+}

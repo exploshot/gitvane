@@ -34,6 +34,11 @@ export const REVIEW_ANALYSIS_COPY = {
   files: 'Files to inspect',
   hotspotsRepositoryUnavailable: 'The local repository is unavailable for file hotspots.',
   hotspotsUnavailable: 'File hotspots are unavailable.',
+  ownersTitle: 'CODEOWNERS coverage gaps',
+  ownersNoGaps: 'Every hotspot file has a matching owner rule.',
+  ownersUnavailable: 'CODEOWNERS coverage is unavailable.',
+  ownersDirectoryFiles: (count: number) => `${pluralize(count, 'uncovered hotspot file')}`,
+  ownersFileDetail: (commitCount: number) => `${pluralize(commitCount, 'commit')}`,
   hotspotBadge: (file: FileHotspot) => `Hotspot · ${file.commitCount} commits`,
   hotspotDetail: (file: FileHotspot) =>
     `${file.commitCount} commits · +${file.insertions} −${file.deletions} · last touched ${new Date(file.lastTouch * REVIEW_HOTSPOT_MILLISECONDS_PER_SECOND).toLocaleDateString()}`,

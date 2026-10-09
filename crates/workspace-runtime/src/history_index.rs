@@ -904,6 +904,30 @@ impl HistoryIndexService {
             Err(error) => Err(error),
         }
     }
+
+    pub fn current_ownership_gaps(
+        &self,
+        repo: &str,
+        admission: &HistoryAdmission,
+        since: i64,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<shared_types::repository_insights::OwnershipGaps> {
+        let hotspots = match self.current_file_hotspots(repo, admission, since, checkpoint) {
+            Ok(hotspots) => hotspots,
+            Err(
+                Error::RepositoryNotFound { .. }
+                | Error::RepositoryPathUnavailable { .. }
+                | Error::Repo { .. },
+            ) => {
+                return Ok(shared_types::repository_insights::OwnershipGaps::Unavailable {
+                    reason: crate::ownership_gaps::UNAVAILABLE_REPOSITORY.to_owned(),
+                });
+            }
+            Err(error) => return Err(error),
+        };
+        checkpoint()?;
+        crate::ownership_gaps::from_hotspots(&self.db, repo, hotspots)
+    }
     fn reserve_retiring_pin_workers<'a>(
         &self,
         entries: impl IntoIterator<Item = &'a Entry>,

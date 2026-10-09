@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { commands } from '@/types/generated/bindings'
 import { unwrapIpc } from '@/api/ipcResult'
+import { useOwnershipGaps } from '@/composables/useOwnershipGaps'
+import GcOwnershipGaps from '@/components/molecules/GcOwnershipGaps.vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -112,6 +114,7 @@ const view = useReviewDensity(
   () => props.expandedNodeKeysByStackId,
 )
 const hotspotResult = ref<FileHotspots | null>(null)
+const ownershipResult = useOwnershipGaps(() => props.repositoryPath)
 let hotspotRequest = 0
 watch(() => [props.repositoryPath, props.analysis?.scope.headOid] as const, async ([path], _previous, onCleanup) => {
   const request = ++hotspotRequest
@@ -355,6 +358,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     </div>
     <template v-if="analysis !== null">
       <p v-if="hotspotResult?.state === 'unavailable'" class="review-analysis-unavailable" role="status">{{ copy.hotspotsUnavailable }}</p>
+      <GcOwnershipGaps :result="ownershipResult" />
       <section class="review-analysis-intent">
         <p class="review-analysis-label">{{ copy.intent }}</p>
         <p>{{ analysis.summary }}</p>

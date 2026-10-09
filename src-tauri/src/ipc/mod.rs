@@ -11,6 +11,7 @@ use dispatch::{
     GitOperationKind, run_git_operation, run_repository_mutation, run_repository_operation,
     run_repository_read, run_repository_read_in_lane, run_repository_transport,
 };
+use shared_types::repository_insights::OwnershipGaps;
 use shared_types::{
     AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,
     BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest,
@@ -65,6 +66,7 @@ pub fn record_repository_scope(
 }
 
 const BLOCKING_IPC_TASK_FAILED: &str = "blocking IPC task failed";
+const OWNERSHIP_GAPS_UNAVAILABLE_PREFIX: &str = "ownership insights unavailable: ";
 
 pub async fn blocking_ipc<T: Send + 'static>(
     work: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
@@ -2282,6 +2284,56 @@ pub async fn get_file_hotspots(
         )
     })
     .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_ownership_gaps(
+    repo_path: String,
+    since: i64,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<OwnershipGaps, IpcError> {
+    let unavailable = |reason: &str| OwnershipGaps::Unavailable {
+        reason: format!("{OWNERSHIP_GAPS_UNAVAILABLE_PREFIX}{reason}"),
+    };
+    let is_remote = match remote_routing::is_remote(&repo_path) {
+        Ok(is_remote) => is_remote,
+        Err(error) => return Ok(unavailable(&error.to_string())),
+    };
+    if is_remote {
+        let target = route(&window, &remote, &windows);
+        return match remote_routing::read(
+            target,
+            &repo_path,
+            ReadOperation::CurrentOwnershipGaps { since },
+        )
+        .await
+        {
+            Ok(result) => match result.into_ownership_gaps() {
+                Ok(gaps) => Ok(gaps),
+                Err(error) => Ok(unavailable(&error.to_string())),
+            },
+            Err(error) => Ok(unavailable(&error.message)),
+        };
+    }
+    let query_path = repo_path.clone();
+    let service = Arc::clone(history.inner());
+    match dispatch::run_history_query(query_path, GitOperationKind::HeavyRead, move |admission| {
+        service.runtime_service().current_ownership_gaps(
+            &repo_path,
+            &admission.runtime_admission()?,
+            since,
+            &|| admission.checkpoint(),
+        )
+    })
+    .await
+    {
+        Ok(gaps) => Ok(gaps),
+        Err(error) => Ok(unavailable(&error.message)),
+    }
 }
 
 #[tauri::command]

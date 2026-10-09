@@ -1,10 +1,11 @@
 import { graphData } from '@/tests/support/graphData'
-import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
+import { getOwnershipGaps } from '@/api/ownershipGaps'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { workingTreeRowKey } from '@/composables/useWorkingTreeRows'
@@ -34,6 +35,7 @@ vi.mock('@/composables/useRepository', () => ({
   fetchSubmoduleInspection,
   cancelSubmoduleJob,
 }))
+vi.mock('@/api/ownershipGaps', () => ({ getOwnershipGaps: vi.fn() }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
 
@@ -60,6 +62,7 @@ const SCROLL_HOST_WIDTH_PX = 400
 const SCROLLBAR_WIDTH_PX = 15
 
 beforeEach(() => {
+  vi.mocked(getOwnershipGaps).mockReset().mockResolvedValue({ state: 'unavailable', reason: 'unavailable' })
   fetchCommitGraph.mockReset().mockResolvedValue({ status: 'ok', data: graphData([]) })
   fetchBranches.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   fetchRepositoryStatus.mockReset().mockResolvedValue({ status: 'ok', data: emptyStatus })
@@ -83,6 +86,32 @@ function mountPanel() {
 }
 
 describe('GcRepositoryStatusPanel', () => {
+  it('shows owner coverage gaps for the active repository and clears them when it disappears', async () => {
+    vi.mocked(getOwnershipGaps).mockResolvedValueOnce({
+      state: 'available', since: 0, codeownersPath: 'CODEOWNERS',
+      files: [{ path: 'src/hotspot.rs', commitCount: 2, insertions: 12, deletions: 0 }],
+      directories: [{ path: 'src/', uncoveredHotspotFiles: 1 }],
+    })
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, status: emptyStatus, loadState: 'ready' })
+    await flushPromises()
+    expect(getOwnershipGaps).toHaveBeenCalledWith(REPO_PATH, expect.any(Number))
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-owners').text()).toContain('src/hotspot.rs')
+    store.$patch({ repoPath: null, status: null, loadState: 'error' })
+    await nextTick()
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
+  })
+
+  it('keeps transient ownership indexing out of inline repository notes', async () => {
+    vi.mocked(getOwnershipGaps).mockResolvedValueOnce({ state: 'indexBuilding' })
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, status: emptyStatus, loadState: 'ready' })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-owners-unavailable').exists()).toBe(false)
+  })
+
   it.each([
     { query: 'new.ts', selector: '[data-stage-all]', verb: 'stage', path: 'new.ts', label: STAGING_COPY.stageFiltered },
     { query: 'renamed.ts', selector: '[data-unstage-all]', verb: 'unstage', path: 'renamed.ts', label: STAGING_COPY.unstageFiltered },

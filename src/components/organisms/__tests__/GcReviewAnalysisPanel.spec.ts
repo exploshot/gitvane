@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive } from 'vue'
 
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
+import { getOwnershipGaps } from '@/api/ownershipGaps'
 import { commands } from '@/types/generated/bindings'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
@@ -18,6 +19,9 @@ import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewA
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewDensity, ReviewNodeId, SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
+vi.mock('@/api/ownershipGaps', () => ({
+  getOwnershipGaps: vi.fn(async () => ({ state: 'unavailable', reason: 'unavailable' })),
+}))
 const headOid = '2'.repeat(40)
 const digest = 'a'.repeat(64)
 const densityCases = [
@@ -97,6 +101,25 @@ beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('GcReviewAnalysisPanel', () => {
+  it('shows repository owner coverage gaps and clears them when the repository disappears', async () => {
+    vi.mocked(getOwnershipGaps).mockResolvedValueOnce({
+      state: 'available', since: 0, codeownersPath: 'CODEOWNERS',
+      files: [{ path: 'src/request.ts', commitCount: 3, insertions: 19, deletions: 7 }],
+      directories: [{ path: 'src/', uncoveredHotspotFiles: 1 }],
+    })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '10x', repositoryPath: '/repository',
+    } })
+    await flushPromises()
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(true)
+    expect(wrapper.find('.review-analysis-owners').text()).toContain('src/request.ts')
+    expect(wrapper.find('.review-analysis-owners').text()).toContain('src/')
+    await wrapper.setProps({ repositoryPath: null })
+    await nextTick()
+    expect(wrapper.find('.review-analysis-owners').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-owners-unavailable[role="status"]').exists()).toBe(true)
+  })
+
   it('badges a changed hotspot with commit and line counts', async () => {
     const hotspot = { path: 'src/request.ts', insertions: 19, deletions: 7,
       commitCount: 3, lastTouch: 1_700_000_100, hotspot: true }

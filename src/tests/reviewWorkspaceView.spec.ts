@@ -10,6 +10,7 @@ import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { REVIEW_DIFF_COPY, REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
+import { PREVIEW_COPY } from '@/constants/preview'
 import { useProvidersStore } from '@/stores/providers'
 import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
@@ -18,6 +19,7 @@ import { useStackReviewStore } from '@/stores/stackReview'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { usePreviewStore } from '@/stores/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
@@ -230,6 +232,38 @@ describe('GcReviewWorkspaceView', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="preview.panel"]').exists()).toBe(false)
     expect(document.activeElement).toBe(trigger.element)
+  })
+
+  it('keeps comparison retry available when switching review tabs cannot stop a guest', async () => {
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    await wrapper.get('[data-ui="preview.action"]').trigger('click')
+    await flushPromises()
+
+    const preview = usePreviewStore()
+    const headId = `${id}:preview:after:${HEAD}`
+    const head = preview.records[headId]
+    if (head === undefined) throw new Error('Preview fixture did not open')
+    head.starting = true
+    const stop = vi.spyOn(preview, 'stop').mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const comparison = wrapper.get('[data-ui="preview.comparison"]')
+
+    useWorkspaceStore().openReviewTab(
+      { connectionId: account.connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath, number: 8 },
+      '#8 Review 8',
+    )
+    await flushPromises()
+
+    expect(stop).toHaveBeenCalledWith(headId)
+    expect(wrapper.get('[data-ui="preview.comparison"]').element).toBe(comparison.element)
+    expect(wrapper.get('[data-ui="preview.stop-required"]').text()).toBe(PREVIEW_COPY.stopRequired)
+
+    await wrapper.get('[data-ui="preview.retry-stop"]').trigger('click')
+    await flushPromises()
+
+    expect(stop).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-ui="preview.comparison"]').exists()).toBe(false)
   })
 
   it('reconciles pending drafts when the provider head moves and shows orphaned locations', async () => {

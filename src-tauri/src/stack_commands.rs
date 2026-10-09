@@ -114,8 +114,8 @@ pub async fn list_stacks_for_repository_impl(
         move |identity_path| -> shared_errors::Result<PathBuf> { Ok(identity_path) },
     )
     .await;
-    let identity = match identity {
-        Ok(identity) => identity,
+    let (identity, discovery_available) = match identity {
+        Ok(identity) => (identity, true),
         Err(error) if error.code == crate::error::IpcErrorCode::RepositoryPathUnavailable => {
             let path = match shared_types::endpoint::parse_repository_endpoint(&repo_path)
                 .map_err(IpcError::from)?
@@ -127,15 +127,29 @@ pub async fn list_stacks_for_repository_impl(
                 .granted_common_for_path(&path)
                 .map_err(IpcError::from)?
             {
-                Some(identity) => identity,
+                Some(identity) => (identity, false),
                 None => return Err(error),
             }
         }
         Err(error) => return Err(error),
     };
-    gitvane_core::stack_commands::list_stacks_for_repository_impl(&STACK_SERVICES, store, identity)
+    if discovery_available {
+        gitvane_core::stack_commands::list_stacks_for_repository_impl(
+            &STACK_SERVICES,
+            store,
+            identity,
+        )
         .await
         .map_err(stack_read_error)
+    } else {
+        gitvane_core::stack_commands::list_stacks_for_unavailable_repository_impl(
+            &STACK_SERVICES,
+            store,
+            identity,
+        )
+        .await
+        .map_err(stack_read_error)
+    }
 }
 
 pub async fn adopt_stack_candidate_impl(

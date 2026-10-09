@@ -1702,6 +1702,23 @@ pub async fn list_stacks_for_repository_impl(
     store: &store::SqlStore,
     identity_path: PathBuf,
 ) -> shared_errors::Result<StackListing> {
+    list_stacks_with_discovery_impl(services, store, identity_path, true).await
+}
+
+pub async fn list_stacks_for_unavailable_repository_impl(
+    services: &StackServices,
+    store: &store::SqlStore,
+    identity_path: PathBuf,
+) -> shared_errors::Result<StackListing> {
+    list_stacks_with_discovery_impl(services, store, identity_path, false).await
+}
+
+async fn list_stacks_with_discovery_impl(
+    services: &StackServices,
+    store: &store::SqlStore,
+    identity_path: PathBuf,
+    discovery_available: bool,
+) -> shared_errors::Result<StackListing> {
     let repository_identity = path_to_utf8_owned(&identity_path)?;
     let records = store.list_stacks_for_repository(repository_identity.clone()).await?;
     let mut stacks = Vec::with_capacity(records.len());
@@ -1719,6 +1736,14 @@ pub async fn list_stacks_for_repository_impl(
             store::StackWithImport { stack: record, import: None }
         };
         stacks.push(stack_with_import_to_dto(services, with_import)?);
+    }
+    if !discovery_available {
+        return Ok(StackListing {
+            stacks,
+            candidates: Vec::new(),
+            rejected: Vec::new(),
+            discovery_state: StackDiscoveryState::RepositoryUnavailable,
+        });
     }
     let discovery_identity = repository_identity.clone();
     let discovery = tokio::task::spawn_blocking(move || {

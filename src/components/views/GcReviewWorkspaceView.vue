@@ -70,6 +70,13 @@ const providerReview = ref<InstanceType<typeof GcProviderReview> | null>(null)
 const detailPane = ref<InstanceType<typeof GcReviewDetailPane> | null>(null)
 const previewPane = ref<InstanceType<typeof GcPreviewComparisonPanel> | null>(null)
 const previewOpen = ref(false)
+const previewContext = ref<{
+  tabId: string
+  repositoryPath: string | null
+  pullRequestId: string | null
+  baseRevision: string | null
+  headRevision: string
+} | null>(null)
 const previewWidth = PREVIEW_COMPARISON_WIDTH_PX
 const previewReturnFocus = ref<HTMLElement | null>(null)
 const showAnalysis = computed(() => analysis.active.analysis !== null)
@@ -139,11 +146,20 @@ const expansionKeysByStackId = computed(() => {
 function back(): void { shell.navigate({ view: 'pullRequests', surface: shell.repositorySurface }) }
 function togglePreview(): void {
   if (previewOpen.value) { closePreview(); return }
+  if (providerTab.value === null || record.value?.detail === null || record.value?.detail === undefined) return
+  previewContext.value = {
+    tabId: providerTab.value.id,
+    repositoryPath: drafts.records[providerTab.value.id]?.repoPath ?? null,
+    pullRequestId: drafts.records[providerTab.value.id]?.pullRequestId ?? null,
+    baseRevision: record.value.detail.request.baseOid,
+    headRevision: record.value.detail.request.headOid,
+  }
   previewReturnFocus.value = document.activeElement instanceof HTMLElement ? document.activeElement : null
   previewOpen.value = true
   void nextTick(() => previewPane.value?.focus())
 }
 async function closePreview(): Promise<void> {
+  await nextTick()
   if (previewPane.value !== null) {
     await previewPane.value.closeComparison()
     return
@@ -152,6 +168,7 @@ async function closePreview(): Promise<void> {
 }
 function onPreviewClosed(): void {
   previewOpen.value = false
+  previewContext.value = null
   void nextTick(() => previewReturnFocus.value?.isConnected && previewReturnFocus.value.focus({ preventScroll: true }))
 }
 function load(): void {
@@ -423,7 +440,9 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
 watch(() => localTab.value?.id, () => {
   if (localTab.value && localReview.value?.record === null && !localReview.value.loading) load()
 }, { immediate: true })
-watch(() => tab.value?.id, () => { previewOpen.value = false })
+watch(() => tab.value?.id, (id) => {
+  if (previewContext.value !== null && previewContext.value.tabId !== id) void closePreview()
+})
 watch(() => providerTab.value?.id, (id) => {
   if (id !== undefined && drafts.records[id]?.syncState === 'unavailable') void drafts.refreshRepository(id)
 }, { immediate: true })
@@ -703,17 +722,6 @@ watch(mode, (next) => {
             @request-ordinal="requestStack"
             @select-stack="selectStack"
           />
-          <GcPreviewComparisonPanel
-            v-if="previewOpen"
-            ref="previewPane"
-            :key="providerTab.id"
-            :tab-id="providerTab.id"
-            :repository-path="drafts.records[providerTab.id]?.repoPath ?? null"
-            :pull-request-id="drafts.records[providerTab.id]?.pullRequestId ?? null"
-            :base-revision="record.detail.request.baseOid"
-            :head-revision="record.detail.request.headOid"
-            @close="onPreviewClosed"
-          />
         </div>
       </template>
       </template>
@@ -723,6 +731,17 @@ watch(mode, (next) => {
         {{ PROVIDER_COPY.back }}
       </GcButton>
     </GcCard>
+    <GcPreviewComparisonPanel
+      v-if="previewOpen && previewContext"
+      ref="previewPane"
+      :key="previewContext.tabId"
+      :tab-id="previewContext.tabId"
+      :repository-path="previewContext.repositoryPath"
+      :pull-request-id="previewContext.pullRequestId"
+      :base-revision="previewContext.baseRevision"
+      :head-revision="previewContext.headRevision"
+      @close="onPreviewClosed"
+    />
     <GcReviewShortcutSheet
       :open="shortcutSheetOpen"
       @close="shortcutSheetOpen = false"

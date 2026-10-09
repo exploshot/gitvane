@@ -531,6 +531,38 @@ async fn ipc_list_keeps_saved_stack_when_repository_is_unavailable() {
     assert_eq!(listing.discovery_state, shared_types::StackDiscoveryState::RepositoryUnavailable);
 }
 
+#[tokio::test]
+async fn ipc_list_marks_removed_linked_worktree_discovery_unavailable() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository_path = directory.path().join("repository");
+    std::fs::create_dir(&repository_path).unwrap();
+    let saved = build_linear_two_node_stack(&repository_path);
+    enroll(&repository_path);
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    let root_path = repository_path.to_str().unwrap().to_string();
+    stack_test_ops::create_stack_impl(store.clone(), root_path, saved.clone()).await.unwrap();
+
+    let worktree_path = directory.path().join("linked");
+    let worktree_arg = worktree_path.to_str().unwrap();
+    git(&repository_path, &["worktree", "add", "-b", "linked", worktree_arg]);
+    enroll(&worktree_path);
+    let linked_path = worktree_arg.to_string();
+    let before = ngg::stack_commands::list_stacks_for_repository_impl(&store, linked_path.clone())
+        .await
+        .unwrap();
+    assert_eq!(before.stacks.len(), 1);
+    assert_eq!(before.discovery_state, shared_types::StackDiscoveryState::Available);
+
+    git(&repository_path, &["worktree", "remove", worktree_arg]);
+    let after =
+        ngg::stack_commands::list_stacks_for_repository_impl(&store, linked_path).await.unwrap();
+
+    assert_eq!(after.stacks.len(), 1);
+    assert_eq!(after.stacks[0].id, saved.id);
+    assert_eq!(after.discovery_state, shared_types::StackDiscoveryState::RepositoryUnavailable);
+}
+
 fn build_conflicting_two_node_stack(path: &Path) -> Stack {
     init_repo_with_trunk_file(path);
     git(path, &["checkout", "-b", BRANCH_A]);

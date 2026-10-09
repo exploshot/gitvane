@@ -70,6 +70,24 @@
 #define TASK_CGROUP_PREFIX "/sys/fs/cgroup/gitvane-task-"
 #define TASK_CGROUP_PATH_BYTES 128
 #define PROCESS_CAP_EXIT_CODE 125
+#define SESSION_ID_BYTES 32
+#define SESSION_NONCE_BYTES 32
+#define SESSION_IDENTITY_BYTES (SESSION_ID_BYTES + SESSION_NONCE_BYTES)
+#define SESSION_SEQUENCE_BYTES 8
+#define SESSION_SEQUENCE_OFFSET (2 + SESSION_IDENTITY_BYTES)
+#define SESSION_FRAME_HEADER_BYTES (SESSION_SEQUENCE_OFFSET + SESSION_SEQUENCE_BYTES)
+#define SESSION_MAX_PAYLOAD_BYTES 65536
+#define SESSION_CONTROL_CHANNEL 4
+#define SESSION_STDOUT_CHANNEL 1
+#define SESSION_VERSION 1
+#define SESSION_DIGEST_BYTES 64
+#define SESSION_HELLO "hello:"
+#define SESSION_HELLO_BYTES (sizeof(SESSION_HELLO) - 1 + SESSION_DIGEST_BYTES)
+#define SESSION_OUTPUT_REGISTRATION "output"
+#define SESSION_READY_MESSAGE "gitvane-service: session ready\n"
+#define SESSION_RESPONSE_BYTES 512
+#define SESSION_REQUEST_TIMEOUT_MS 2000
+#define SESSION_ROOT "/worktree"
 
 struct task {
     const char *program;
@@ -116,6 +134,21 @@ static void put32(uint8_t *bytes, uint32_t value)
     bytes[1] = (uint8_t)(value >> 16);
     bytes[2] = (uint8_t)(value >> 8);
     bytes[3] = (uint8_t)value;
+}
+
+static uint64_t number64(const uint8_t *bytes)
+{
+    uint64_t value = 0;
+    for (size_t index = 0; index < 8; index++) { value = (value << 8) | bytes[index]; }
+    return value;
+}
+
+static void put64(uint8_t *bytes, uint64_t value)
+{
+    for (size_t index = 8; index > 0; index--) {
+        bytes[index - 1] = (uint8_t)value;
+        value >>= 8;
+    }
 }
 
 static int monotonic_ms(uint64_t *millis);
@@ -191,6 +224,125 @@ static int send_frame(int fd, const void *payload, uint32_t length,
         return -1;
     }
     return 0;
+}
+
+static int session_identity_valid(const uint8_t *bytes)
+{
+    for (size_t index = 0; index < SESSION_ID_BYTES; index++) {
+        if (!((bytes[index] >= '0' && bytes[index] <= '9')
+            || (bytes[index] >= 'a' && bytes[index] <= 'f'))) { return 0; }
+    }
+    return 1;
+}
+
+static int session_frame_valid(const uint8_t *bytes, uint32_t length,
+    const uint8_t *identity, uint64_t previous)
+{
+    return length >= SESSION_FRAME_HEADER_BYTES
+        && length <= SESSION_FRAME_HEADER_BYTES + SESSION_MAX_PAYLOAD_BYTES
+        && bytes[0] == SESSION_VERSION && bytes[1] == SESSION_CONTROL_CHANNEL
+        && session_identity_valid(bytes + 2)
+        && (identity == NULL || memcmp(bytes + 2, identity, SESSION_IDENTITY_BYTES) == 0)
+        && number64(bytes + SESSION_SEQUENCE_OFFSET) > previous;
+}
+
+static int send_session_frame(int channel, uint8_t kind, const uint8_t *identity,
+    uint64_t sequence, const uint8_t *payload, size_t length)
+{
+    if (length > SESSION_MAX_PAYLOAD_BYTES
+        || length + SESSION_FRAME_HEADER_BYTES > OUTPUT_CHUNK_BYTES + 1) { return -1; }
+    uint8_t frame[OUTPUT_CHUNK_BYTES + 1];
+    frame[0] = SESSION_VERSION;
+    frame[1] = kind;
+    memcpy(frame + 2, identity, SESSION_IDENTITY_BYTES);
+    put64(frame + SESSION_SEQUENCE_OFFSET, sequence);
+    memcpy(frame + SESSION_FRAME_HEADER_BYTES, payload, length);
+    uint64_t now_ms;
+    if (monotonic_ms(&now_ms) != 0) { return -1; }
+    return send_frame(channel, frame, (uint32_t)(length + SESSION_FRAME_HEADER_BYTES),
+        now_ms + SESSION_REQUEST_TIMEOUT_MS);
+}
+
+static int send_session_handshake(int channel, const uint8_t *identity,
+    const uint8_t *digest, const char *root)
+{
+    struct stat mount;
+    if (stat(root, &mount) != 0 || !S_ISDIR(mount.st_mode)) { return -1; }
+    char response[SESSION_RESPONSE_BYTES];
+    int length = snprintf(response, sizeof(response),
+        "{\"version\":1,\"session_id\":\"%.*s\",\"nonce\":[",
+        SESSION_ID_BYTES, (const char *)(identity));
+    if (length < 0 || (size_t)length >= sizeof(response)) { return -1; }
+    for (size_t index = 0; index < SESSION_NONCE_BYTES; index++) {
+        int written = snprintf(response + length, sizeof(response) - (size_t)length,
+            index == 0 ? "%u" : ",%u", identity[SESSION_ID_BYTES + index]);
+        if (written < 0 || (size_t)written >= sizeof(response) - (size_t)length) { return -1; }
+        length += written;
+    }
+    int written = snprintf(response + length, sizeof(response) - (size_t)length,
+        "],\"manifest_digest\":\"%.*s\",\"mount_root\":{\"device\":%llu,\"inode\":%llu}}",
+        SESSION_DIGEST_BYTES, (const char *)digest,
+        (unsigned long long)mount.st_dev, (unsigned long long)mount.st_ino);
+    if (written < 0 || (size_t)written >= sizeof(response) - (size_t)length) { return -1; }
+    return send_session_frame(channel, SESSION_CONTROL_CHANNEL, identity, 2,
+        (const uint8_t *)response,
+        (size_t)length + (size_t)written);
+}
+
+static int serve_session(int listener, int channel, const uint8_t *identity,
+    const uint8_t *digest, const char *root)
+{
+    close(listener);
+    report_step("session hello received");
+    if (send_session_handshake(channel, identity, digest, root) != 0) {
+        report_step("session handshake failed");
+        close(channel);
+        return 1;
+    }
+    report_step("session handshake sent");
+    uint64_t previous = 1;
+    for (;;) {
+        struct pollfd incoming = { .fd = channel, .events = POLLIN };
+        int ready = poll(&incoming, 1, -1);
+        if (ready < 0 && errno == EINTR) { continue; }
+        if (ready <= 0 || incoming.revents & (POLLERR | POLLHUP | POLLNVAL)) { break; }
+        uint64_t now_ms;
+        if (monotonic_ms(&now_ms) != 0) { break; }
+        uint64_t deadline_ms = now_ms + SESSION_REQUEST_TIMEOUT_MS;
+        uint8_t prefix[FRAME_PREFIX_BYTES];
+        if (read_all_until(channel, prefix, sizeof(prefix), deadline_ms) != 0) { break; }
+        uint32_t length = number32(prefix);
+        if (length < SESSION_FRAME_HEADER_BYTES
+            || length > SESSION_FRAME_HEADER_BYTES + SESSION_MAX_PAYLOAD_BYTES) { break; }
+        uint8_t *bytes = malloc(length);
+        if (bytes == NULL) { break; }
+        int valid = read_all_until(channel, bytes, length, deadline_ms) == 0
+            && session_frame_valid(bytes, length, identity, previous);
+        if (!valid) { free(bytes); break; }
+        previous = number64(bytes + SESSION_SEQUENCE_OFFSET);
+        const uint8_t *payload = bytes + SESSION_FRAME_HEADER_BYTES;
+        size_t payload_length = length - SESSION_FRAME_HEADER_BYTES;
+        if (payload_length == sizeof("exit") - 1
+            && memcmp(payload, "exit", payload_length) == 0) {
+            report_step("session exit");
+            free(bytes);
+            close(channel);
+            return 0;
+        }
+        if ((payload_length == sizeof("stdin-closed") - 1
+                && memcmp(payload, "stdin-closed", payload_length) == 0)
+            || (payload_length >= sizeof("capability:") - 1
+                && memcmp(payload, "capability:", sizeof("capability:") - 1) == 0)) {
+            report_step("session control received");
+            free(bytes);
+            continue;
+        }
+        free(bytes);
+        report_step("session control rejected");
+        break;
+    }
+    close(channel);
+    return 1;
 }
 
 static int send_timeout_frame(int channel, uint64_t deadline_ms)
@@ -803,11 +955,22 @@ int main(int argc, char **argv)
     }
     report_step("listening");
     pid_t active = 0;
+    pid_t session = 0;
+    int output_channel = -1;
+    uint8_t session_identity[SESSION_IDENTITY_BYTES];
     for (;;) {
         if (active != 0) {
             pid_t reaped = waitpid(active, NULL, WNOHANG);
             if (reaped == active) { active = 0; }
             else if (reaped < 0 && errno != EINTR) { close(listener); return 1; }
+        }
+        if (session != 0) {
+            pid_t reaped = waitpid(session, NULL, WNOHANG);
+            if (reaped == session) {
+                session = 0;
+                if (output_channel >= 0) { close(output_channel); output_channel = -1; }
+                report_step("session stopped");
+            } else if (reaped < 0 && errno != EINTR) { close(listener); return 1; }
         }
         struct pollfd incoming = { .fd = listener, .events = POLLIN };
         int ready = poll(&incoming, 1, POLL_INTERVAL_MS);
@@ -837,10 +1000,57 @@ int main(int argc, char **argv)
         if (bytes == NULL) { close(channel); continue; }
         struct task task = { 0 };
         int result = read_all_until(channel, bytes, length, read_deadline_ms);
+        int keep_channel = 0;
         if (result == 0) {
             report_step("request received");
-            result = parse_task(bytes, length, &task);
-            report_step(result == 0 ? "request decoded" : "request rejected");
+            if (session_frame_valid(bytes, length, NULL, 0)) {
+                const uint8_t *payload = bytes + SESSION_FRAME_HEADER_BYTES;
+                size_t payload_length = length - SESSION_FRAME_HEADER_BYTES;
+                if (session == 0 && number64(bytes + SESSION_SEQUENCE_OFFSET) == 1
+                    && payload_length == SESSION_HELLO_BYTES
+                    && memcmp(payload, SESSION_HELLO, sizeof(SESSION_HELLO) - 1) == 0) {
+                    int digest_valid = 1;
+                    for (size_t index = sizeof(SESSION_HELLO) - 1;
+                        index < payload_length; index++) {
+                        if (!((payload[index] >= '0' && payload[index] <= '9')
+                            || (payload[index] >= 'a' && payload[index] <= 'f'))) {
+                            digest_valid = 0;
+                        }
+                    }
+                    if (digest_valid) {
+                        memcpy(session_identity, bytes + 2, sizeof(session_identity));
+                        pid_t child = fork();
+                        if (child == 0) {
+                            _exit(serve_session(listener, channel, bytes + 2,
+                                payload + sizeof(SESSION_HELLO) - 1, SESSION_ROOT));
+                        }
+                        if (child > 0) { session = child; result = 1; }
+                        else { result = -1; }
+                    } else { result = -1; }
+                } else if (session != 0 && output_channel < 0
+                    && number64(bytes + SESSION_SEQUENCE_OFFSET) == 1
+                    && memcmp(bytes + 2, session_identity,
+                        sizeof(session_identity)) == 0
+                    && payload_length == sizeof(SESSION_OUTPUT_REGISTRATION) - 1
+                    && memcmp(payload, SESSION_OUTPUT_REGISTRATION, payload_length) == 0) {
+                    result = send_session_frame(channel, SESSION_STDOUT_CHANNEL,
+                        session_identity, 1,
+                        (const uint8_t *)SESSION_READY_MESSAGE,
+                        sizeof(SESSION_READY_MESSAGE) - 1);
+                    if (result == 0) {
+                        output_channel = channel;
+                        keep_channel = 1;
+                        result = 1;
+                        report_step("session output registered");
+                    } else { report_step("session output failed"); }
+                } else {
+                    report_step("session request rejected");
+                    result = -1;
+                }
+            } else {
+                result = parse_task(bytes, length, &task);
+                report_step(result == 0 ? "request decoded" : "request rejected");
+            }
         } else {
             report_step("request body failed");
         }
@@ -848,13 +1058,16 @@ int main(int argc, char **argv)
             result = serve_inbox_doorbell(channel, &task);
         } else if (result == 0 && active == 0) {
             pid_t child = fork();
-            if (child == 0) { _exit(serve_task(listener, channel, bytes, &task)); }
+            if (child == 0) {
+                if (output_channel >= 0) { close(output_channel); }
+                _exit(serve_task(listener, channel, bytes, &task));
+            }
             if (child > 0) { active = child; }
             else { result = -1; }
         }
         free_task(&task);
         free(bytes);
-        close(channel);
+        if (!keep_channel) { close(channel); }
         if (result < 0) { continue; }
     }
 }

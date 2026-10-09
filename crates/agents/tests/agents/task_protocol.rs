@@ -145,6 +145,25 @@ fn cli_launch_frame_round_trips_selected_program_arguments_and_resume_session() 
 }
 
 #[test]
+fn guest_task_start_matches_c_service_golden_bytes() {
+    let profile = WorkerProcessProfile::new(PathBuf::from("/bin/true"), Vec::new(), Vec::new())
+        .expect("profile");
+    let task = GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: Duration::from_millis(2000),
+            termination_grace: TEST_WINDOW,
+            drain_deadline: TEST_WINDOW,
+            output_updates: 3,
+        },
+    })
+    .expect("task");
+    let bytes = include_bytes!("../../../../ci/tests/fixtures/guest_task_start.bin");
+    assert_eq!(encode_request(&task).expect("request"), bytes);
+}
+
+#[test]
 fn cli_launch_frame_refuses_oversized_arguments_and_invalid_session_id() {
     let mut command = cli_command();
     command.arguments = vec!["arg".to_owned(); MAX_WORKER_PROFILE_ARGUMENTS + 1];

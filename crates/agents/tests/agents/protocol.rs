@@ -91,6 +91,25 @@ fn every_channel_round_trips_with_exact_payload() {
 }
 
 #[test]
+fn guest_session_hello_matches_c_service_golden_bytes() {
+    let original = frame(
+        GuestChannel::Control,
+        b"hello:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    );
+    let bytes = include_bytes!("../../../../ci/tests/fixtures/guest_session_hello.bin");
+    assert_eq!(original.encode(FrameLimits::default()).expect("encode"), bytes);
+    assert_eq!(GuestFrame::decode(bytes, FrameLimits::default()).expect("decode"), original);
+}
+
+#[test]
+fn guest_session_output_registration_matches_c_service_golden_bytes() {
+    let original = frame(GuestChannel::Control, b"output");
+    let bytes = include_bytes!("../../../../ci/tests/fixtures/guest_session_output.bin");
+    assert_eq!(original.encode(FrameLimits::default()).expect("encode"), bytes);
+    assert_eq!(GuestFrame::decode(bytes, FrameLimits::default()).expect("decode"), original);
+}
+
+#[test]
 fn malformed_length_prefix_and_body_are_refused() {
     assert_stream_refusal(GuestFrame::decode(&[], FrameLimits::default()));
     assert_stream_refusal(GuestFrame::decode(&[0], FrameLimits::default()));

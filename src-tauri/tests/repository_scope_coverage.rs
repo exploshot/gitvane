@@ -4872,6 +4872,7 @@ fn history_index_keeps_original_admission_through_background_dispatch() {
         "get_commit_index_progress",
         "get_commit_range",
         "get_commit_position",
+        "get_file_hotspots",
     ] {
         let (signature, block) = universe.commands.get(name).expect("registered history command");
         assert!(takes_repository_path(signature));

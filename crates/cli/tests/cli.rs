@@ -2,9 +2,149 @@ use crate::common;
 
 use clap::{Parser, error::ErrorKind};
 use common::{assert_failure, gv};
+use gitvane_cli::commands;
+use gitvane_cli::commands::insights::{self, InsightsCommand};
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, GlobalArgs};
 use std::ffi::OsString;
+
+const BROKEN_REF_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+#[test]
+fn hotspots_accept_since_and_json_in_both_global_positions() {
+    let forms = [
+        ["gv", "insights", "hotspots", "--since", "1700000000", "--json"],
+        ["gv", "--json", "insights", "hotspots", "--since", "1700000000"],
+    ];
+    assert_eq!(forms.len(), 2);
+    for arguments in forms {
+        let parsed = Cli::try_parse_from(arguments).expect("hotspot command parses");
+        assert!(parsed.global.json);
+        assert_eq!(
+            parsed.command,
+            Command::Insights { command: InsightsCommand::Hotspots { since: Some(1_700_000_000) } }
+        );
+    }
+}
+
+#[test]
+fn hotspots_json_exposes_repository_scoped_file_churn() {
+    let fixture = common::repository();
+    let (exit, reply) = common::json_in(&fixture.path, ["insights", "hotspots", "--since", "0"]);
+    assert_eq!(exit, 0);
+    let files = reply["result"]["files"].as_array().expect("hotspot file array");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["path"], common::TRACKED);
+    assert_eq!(files[0]["insertions"], 1);
+    assert_eq!(files[0]["commitCount"], 1);
+    assert_eq!(reply["result"]["state"], "available");
+}
+
+#[test]
+fn hotspots_json_reports_unavailable_when_repository_path_is_missing() {
+    let directory = tempfile::tempdir().expect("directory");
+    let missing = directory.path().join("missing");
+    let (exit, reply) = common::json_in(&missing, ["insights", "hotspots", "--since", "0"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"]["state"], "unavailable");
+    assert!(reply["result"]["reason"].as_str().expect("reason").contains("not accessible"));
+}
+
+#[test]
+fn hotspots_json_reports_unavailable_when_history_status_fails() {
+    let fixture = common::repository();
+    let reference = fixture.path.join(".git/refs/heads/broken");
+    std::fs::write(reference, format!("{BROKEN_REF_OID}\n")).expect("broken history ref");
+    assert!(git_engine::get_commit_graph(fixture.path.to_str().expect("repository path")).is_err());
+    let (exit, reply) = common::json_in(&fixture.path, ["insights", "hotspots", "--since", "0"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["result"]["state"], "unavailable");
+    assert!(!reply["result"]["reason"].as_str().expect("reason").is_empty());
+}
+
+#[test]
+fn hotspots_cli_preserves_transient_read_states() {
+    let cases = [
+        (workspace_runtime::file_hotspots::FileHotspots::IndexBuilding, "indexing"),
+        (workspace_runtime::file_hotspots::FileHotspots::SnapshotReplaced, "changed"),
+    ];
+    assert!(cases.len() > 0);
+    for (state, text) in cases {
+        let output = insights::present(state).expect("typed hotspot output");
+        assert_eq!(output.command, "insights.hotspots");
+        assert!(output.text.contains(text));
+        assert!(!output.text.contains("Unavailable:"));
+        assert_ne!(output.result["state"], "unavailable");
+        assert_eq!(output.exit_code(), 0);
+    }
+}
+
+#[test]
+fn hotspots_remote_loss_during_shutdown_stays_unavailable() {
+    let initial = insights::unavailable("remote session lost during read".to_owned())
+        .expect("typed unavailable output");
+    let shutdown = shared_errors::Error::Repo {
+        operation: "remote_shutdown",
+        path: None,
+        detail: "connection reset".to_owned(),
+    };
+
+    let output = insights::settle(Ok(initial), Err(shutdown)).expect("typed unavailable output");
+
+    assert_eq!(output.command, "insights.hotspots");
+    assert_eq!(output.result["state"], "unavailable");
+    assert!(output.result["reason"].as_str().expect("reason").contains("connection reset"));
+    assert_eq!(output.exit_code(), 0);
+}
+
+#[test]
+fn hotspots_shutdown_failure_does_not_report_available_files() {
+    let available = gitvane_cli::Output::new(
+        "insights.hotspots",
+        &serde_json::json!({ "state": "available", "since": 0, "files": [{ "path": "src/request.ts" }] }),
+        "src/request.ts\n".to_owned(),
+    )
+    .expect("available output");
+    let shutdown = shared_errors::Error::Repo {
+        operation: "remote_shutdown",
+        path: None,
+        detail: "connection reset".to_owned(),
+    };
+
+    let output = insights::settle(Ok(available), Err(shutdown)).expect("typed unavailable output");
+
+    assert_eq!(output.result["state"], "unavailable");
+    assert!(!output.text.contains("src/request.ts"));
+}
+
+#[tokio::test]
+async fn hotspots_dispatch_keeps_shutdown_failure_typed_unavailable() {
+    let fixture = common::repository();
+    let global = GlobalArgs { repo: Some(fixture.path.clone()), ..GlobalArgs::default() };
+    let shutdown = shared_errors::Error::Repo {
+        operation: "remote_shutdown",
+        path: None,
+        detail: "connection reset".to_owned(),
+    };
+
+    let output = commands::run_with_close(
+        Command::Insights { command: InsightsCommand::Hotspots { since: Some(0) } },
+        &global,
+        |target| async move {
+            target.close().await.expect("fixture shutdown");
+            Err(shutdown)
+        },
+    )
+    .await
+    .expect("typed unavailable output");
+
+    assert_eq!(output.command, "insights.hotspots");
+    assert_eq!(output.result["state"], "unavailable");
+    assert!(output.result["reason"].as_str().expect("reason").contains("connection reset"));
+    assert!(!output.text.contains(common::TRACKED));
+    assert_eq!(output.exit_code(), 0);
+}
 
 #[test]
 fn non_pipe_stdout_and_closed_stderr_write_errors_remain_typed() {

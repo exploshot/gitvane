@@ -16,6 +16,7 @@ import {
   reviewLineCoverageLabel,
 } from '@/constants/reviewAnalysis'
 import type {
+  FileHotspot,
   ReviewAnalysisScope,
   ReviewAnchor,
   ReviewBranch,
@@ -33,6 +34,7 @@ interface OrderedSection {
 const marks = useReviewMarksStore()
 const props = withDefaults(defineProps<{
   file: ReviewFile
+  hotspot?: FileHotspot
   scope: ReviewAnalysisScope
   sections: readonly ReviewSection[]
   foldGroups?: readonly ReviewFoldGroup[]
@@ -116,6 +118,7 @@ function toggle(nodeId: ReviewNodeId): void {
       </div>
       <button type="button" :disabled="marks.pending || marks.scope === null" :aria-label="fileMarkLabel" :title="fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel" @click="marks.toggle(fileNode)">{{ fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel }}</button>
       <div class="review-analysis-file-badges">
+        <span v-if="hotspot" class="review-analysis-hotspot" :title="copy.hotspotDetail(hotspot)">{{ copy.hotspotBadge(hotspot) }}</span>
         <GcReviewKindBadge :kind="file.changeKind" />
         <GcReviewPriorityBadge :priority="file.reviewPriority" />
       </div>

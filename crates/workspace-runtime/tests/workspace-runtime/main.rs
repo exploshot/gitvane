@@ -32,6 +32,8 @@ mod clone_operation_poison;
 mod conflict_agent;
 #[path = "../credential_settlement.rs"]
 mod credential_settlement;
+#[path = "../file_hotspots.rs"]
+mod file_hotspots;
 #[path = "../dependency_boundary.rs"]
 mod dependency_boundary;
 #[path = "../graph_cache.rs"]

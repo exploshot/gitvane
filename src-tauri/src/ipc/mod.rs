@@ -30,6 +30,7 @@ use shared_types::{
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
+use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
 use crate::error::IpcError;
@@ -2248,6 +2249,40 @@ pub fn revoke_repository_scope(
 #[cfg(test)]
 #[path = "../../tests/unit/worktree_view_state.rs"]
 mod worktree_view_state_tests;
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_file_hotspots(
+    repo_path: String,
+    since: i64,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<FileHotspots, IpcError> {
+    if remote_routing::is_remote(&repo_path)? {
+        let target = route(&window, &remote, &windows);
+        return remote_routing::read(
+            target,
+            &repo_path,
+            ReadOperation::CurrentFileHotspots { since },
+        )
+        .await?
+        .into_file_hotspots()
+        .map_err(IpcError::from);
+    }
+    let query_path = repo_path.clone();
+    let service = Arc::clone(history.inner());
+    dispatch::run_history_query(query_path, GitOperationKind::HeavyRead, move |admission| {
+        service.runtime_service().current_file_hotspots(
+            &repo_path,
+            &admission.runtime_admission()?,
+            since,
+            &|| admission.checkpoint(),
+        )
+    })
+    .await
+}
 
 #[tauri::command]
 #[specta::specta]

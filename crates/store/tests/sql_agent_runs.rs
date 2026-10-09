@@ -20,7 +20,8 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000095";
+const LATEST_VERSION: &str = "00000000000096";
+const USAGE_VERSION: &str = "00000000000095";
 const USAGE_PREVIOUS_VERSION: &str = "00000000000094";
 const USAGE_TABLE: &str = "agent_run_usage";
 const SESSION_INBOX_PREVIOUS_VERSION: &str = "00000000000087";
@@ -61,13 +62,47 @@ fn agent_run_usage_migration_is_additive_and_reversible() {
     assert!(!before.is_empty());
     assert!(!before.iter().any(|table| table == USAGE_TABLE));
     let applied = connection.run_next_migration(MIGRATIONS).expect("apply usage migration");
-    assert_eq!(applied.to_string(), LATEST_VERSION);
+    assert_eq!(applied.to_string(), USAGE_VERSION);
     let after = user_table_names(&mut connection);
     assert!(after.len() > before.len());
     assert!(after.iter().any(|table| table == USAGE_TABLE));
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert usage migration");
-    assert_eq!(reverted.to_string(), LATEST_VERSION);
+    assert_eq!(reverted.to_string(), USAGE_VERSION);
     assert_eq!(user_table_names(&mut connection), before);
+}
+
+#[test]
+fn agent_run_usage_nullable_migration_preserves_existing_rows() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, USAGE_VERSION);
+    let first = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &first).expect("existing run");
+    diesel::sql_query("INSERT INTO agent_run_usage (run_id, input_tokens, output_tokens, cached_input_tokens, cache_creation_input_tokens, cost_micros_usd) VALUES (?, 12, 4, 3, 2, 77)")
+        .bind::<Text, _>(first.run.run_id.to_hex())
+        .execute(&mut connection)
+        .expect("existing usage");
+    let applied = connection.run_next_migration(MIGRATIONS).expect("nullable usage migration");
+    assert_eq!(applied.to_string(), LATEST_VERSION);
+    let retained: i64 =
+        diesel::sql_query("SELECT input_tokens AS count FROM agent_run_usage WHERE run_id = ?")
+            .bind::<Text, _>(first.run.run_id.to_hex())
+            .get_result::<RowCount>(&mut connection)
+            .expect("retained usage")
+            .count;
+    assert_eq!(retained, 12);
+    let second = record(SECOND_MIGRATION_RUN_SEED, REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
+    AgentRunRepository::insert(&mut connection, &second).expect("new run");
+    diesel::sql_query("INSERT INTO agent_run_usage (run_id, input_tokens) VALUES (?, 5)")
+        .bind::<Text, _>(second.run.run_id.to_hex())
+        .execute(&mut connection)
+        .expect("partial usage");
+    let missing: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_run_usage WHERE run_id = ? AND output_tokens IS NULL AND cached_input_tokens IS NULL AND cache_creation_input_tokens IS NULL")
+        .bind::<Text, _>(second.run.run_id.to_hex())
+        .get_result::<RowCount>(&mut connection)
+        .expect("unreported token fields")
+        .count;
+    assert_eq!(missing, 1);
 }
 
 #[tokio::test]
@@ -80,10 +115,10 @@ async fn agent_run_usage_accumulates_and_stays_in_repository() {
     store.insert_agent_run(first.clone()).await.expect("first run");
     store.insert_agent_run(second.clone()).await.expect("second run");
     let usage = AgentRunUsage {
-        input_tokens: 12,
-        output_tokens: 4,
-        cached_input_tokens: 3,
-        cache_creation_input_tokens: 2,
+        input_tokens: Some(12),
+        output_tokens: Some(4),
+        cached_input_tokens: Some(3),
+        cache_creation_input_tokens: Some(2),
         cost_micros_usd: Some(77),
     };
     store.record_agent_run_usage(first.run.run_id, usage).await.expect("record usage");
@@ -92,8 +127,8 @@ async fn agent_run_usage_accumulates_and_stays_in_repository() {
     assert!(rows.len() >= 1);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].0, first.run.run_id);
-    assert_eq!(rows[0].1.input_tokens, 24);
-    assert_eq!(rows[0].1.output_tokens, 8);
+    assert_eq!(rows[0].1.input_tokens, Some(24));
+    assert_eq!(rows[0].1.output_tokens, Some(8));
     assert_eq!(rows[0].1.cost_micros_usd, Some(154));
     let foreign_runs = store
         .list_agent_runs(OTHER_REPOSITORY.to_owned(), None, store::AGENT_RUN_PAGE_LIMIT)
@@ -103,6 +138,48 @@ async fn agent_run_usage_accumulates_and_stays_in_repository() {
     let foreign =
         store.list_agent_run_usage(OTHER_REPOSITORY.to_owned()).await.expect("foreign usage");
     assert!(foreign.is_empty());
+}
+
+#[tokio::test]
+async fn agent_run_usage_keeps_omitted_fields_null_across_accumulation() {
+    let directory = scratch();
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    store.insert_agent_run(run.clone()).await.expect("run");
+    store
+        .record_agent_run_usage(
+            run.run.run_id,
+            AgentRunUsage {
+                input_tokens: Some(5),
+                output_tokens: None,
+                cached_input_tokens: None,
+                cache_creation_input_tokens: None,
+                cost_micros_usd: None,
+            },
+        )
+        .await
+        .expect("first partial report");
+    store
+        .record_agent_run_usage(
+            run.run.run_id,
+            AgentRunUsage {
+                input_tokens: None,
+                output_tokens: Some(0),
+                cached_input_tokens: None,
+                cache_creation_input_tokens: None,
+                cost_micros_usd: None,
+            },
+        )
+        .await
+        .expect("second partial report");
+    let rows = store.list_agent_run_usage(REPOSITORY.to_owned()).await.expect("reported usage");
+    assert!(rows.len() >= 1);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, run.run.run_id);
+    assert_eq!(rows[0].1.input_tokens, Some(5));
+    assert_eq!(rows[0].1.output_tokens, Some(0));
+    assert_eq!(rows[0].1.cached_input_tokens, None);
+    assert_eq!(rows[0].1.cache_creation_input_tokens, None);
 }
 const REQUEUE_ORDER_SEEDS: [u8; 3] = [40, 41, 42];
 const FIRST_MIGRATION_CREATED_AT_MS: i64 = 10;

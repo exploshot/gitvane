@@ -1145,6 +1145,47 @@ fn agent_stats_with_missing_repository_returns_typed_repository_unavailable() {
 }
 
 #[tokio::test]
+async fn agent_stats_text_keeps_omitted_token_fields_unreported() {
+    let fixture = run_fixture().await;
+    let request = request_for(&fixture, AgentRunId::from_bytes([RECORDED_RUN_SEED; 16]));
+    let started = run_command(
+        &fixture,
+        RunCommand::Start { request: serde_json::to_string(&request).unwrap() },
+    )
+    .await;
+    let run: AgentRun = serde_json::from_value(started.result).unwrap();
+    fixture
+        .store
+        .record_agent_run_usage(
+            run.run_id,
+            AgentRunUsage {
+                input_tokens: Some(0),
+                output_tokens: None,
+                cached_input_tokens: None,
+                cache_creation_input_tokens: None,
+                cost_micros_usd: None,
+            },
+        )
+        .await
+        .unwrap();
+    let output = run_command(&fixture, RunCommand::Stats).await;
+    assert!(output.text.contains("0 input tokens"));
+    assert!(output.text.contains("not reported output tokens"));
+    assert!(output.text.contains("not reported cached input tokens"));
+    assert!(output.text.contains("not reported cache creation tokens"));
+    let outcome: RepositoryAgentRunStatsOutcome = serde_json::from_value(output.result).unwrap();
+    let RepositoryAgentRunStatsOutcome::Ready(stats) = outcome else {
+        panic!("expected repository statistics");
+    };
+    let population = stats.by_agent_type.len();
+    assert!(population >= 1);
+    assert_eq!(stats.by_agent_type[0].input_tokens, Some(0));
+    assert_eq!(stats.by_agent_type[0].output_tokens, None);
+    assert_eq!(stats.by_agent_type[0].cached_input_tokens, None);
+    assert_eq!(stats.by_agent_type[0].cache_creation_input_tokens, None);
+}
+
+#[tokio::test]
 async fn injected_runner_round_trips_run_history_artifact_and_controls() {
     let fixture = run_fixture().await;
     let request = request_for(&fixture, AgentRunId::from_bytes([1; 16]));
@@ -1189,10 +1230,10 @@ async fn injected_runner_round_trips_run_history_artifact_and_controls() {
         .record_agent_run_usage(
             run.run_id,
             AgentRunUsage {
-                input_tokens: 12,
-                output_tokens: 4,
-                cached_input_tokens: 3,
-                cache_creation_input_tokens: 2,
+                input_tokens: Some(12),
+                output_tokens: Some(4),
+                cached_input_tokens: Some(3),
+                cache_creation_input_tokens: Some(2),
                 cost_micros_usd: Some(125_000),
             },
         )

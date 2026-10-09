@@ -8245,10 +8245,10 @@ async fn repository_agent_stats_aggregate_reported_usage_and_amount() {
         .record_agent_run_usage(
             first.run_id,
             AgentRunUsage {
-                input_tokens: 10,
-                output_tokens: 4,
-                cached_input_tokens: 2,
-                cache_creation_input_tokens: 1,
+                input_tokens: Some(10),
+                output_tokens: Some(4),
+                cached_input_tokens: Some(2),
+                cache_creation_input_tokens: Some(1),
                 cost_micros_usd: Some(125),
             },
         )
@@ -8259,10 +8259,10 @@ async fn repository_agent_stats_aggregate_reported_usage_and_amount() {
         .record_agent_run_usage(
             second.run_id,
             AgentRunUsage {
-                input_tokens: 5,
-                output_tokens: 3,
-                cached_input_tokens: 0,
-                cache_creation_input_tokens: 0,
+                input_tokens: Some(5),
+                output_tokens: Some(3),
+                cached_input_tokens: Some(0),
+                cache_creation_input_tokens: Some(0),
                 cost_micros_usd: None,
             },
         )
@@ -8292,6 +8292,50 @@ async fn repository_agent_stats_aggregate_reported_usage_and_amount() {
 }
 
 #[tokio::test]
+async fn repository_agent_stats_keep_omitted_usage_fields_unreported() {
+    let fixture = fixture().await;
+    let first =
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("first run");
+    let second =
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("second run");
+    for run_id in [first.run_id, second.run_id] {
+        fixture
+            .store
+            .record_agent_run_usage(
+                run_id,
+                AgentRunUsage {
+                    input_tokens: Some(3),
+                    output_tokens: None,
+                    cached_input_tokens: None,
+                    cache_creation_input_tokens: None,
+                    cost_micros_usd: None,
+                },
+            )
+            .await
+            .expect("partial usage");
+    }
+    let outcome = repository_agent_run_stats(
+        &fixture.services,
+        fixture.path.to_str().expect("path").to_owned(),
+    )
+    .await
+    .expect("statistics");
+    let RepositoryAgentRunStatsOutcome::Ready(stats) = outcome else {
+        panic!("repository statistics unavailable");
+    };
+    let population = stats.by_agent_type.len();
+    assert!(population >= 1);
+    let local =
+        stats.by_agent_type.iter().find(|row| row.kind == RunKind::LocalTask).expect("local tasks");
+    assert_eq!(local.run_count, 2);
+    assert_eq!(local.input_tokens, Some(6));
+    assert_eq!(local.output_tokens, None);
+    assert_eq!(local.cached_input_tokens, None);
+    assert_eq!(local.cache_creation_input_tokens, None);
+    assert_eq!(local.measured_usage_count, 2);
+}
+
+#[tokio::test]
 async fn repository_agent_stats_distinguish_unreported_from_reported_zero() {
     let fixture = fixture().await;
     let unreported = fixture
@@ -8306,10 +8350,10 @@ async fn repository_agent_stats_distinguish_unreported_from_reported_zero() {
         .record_agent_run_usage(
             reported.run_id,
             AgentRunUsage {
-                input_tokens: 0,
-                output_tokens: 0,
-                cached_input_tokens: 0,
-                cache_creation_input_tokens: 0,
+                input_tokens: Some(0),
+                output_tokens: Some(0),
+                cached_input_tokens: Some(0),
+                cache_creation_input_tokens: Some(0),
                 cost_micros_usd: None,
             },
         )

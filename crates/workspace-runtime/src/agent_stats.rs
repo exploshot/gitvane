@@ -34,9 +34,15 @@ fn add(value: &mut u64, increment: u64) -> Result<()> {
     Ok(())
 }
 
-fn add_reported(value: &mut Option<u64>, increment: u64) -> Result<()> {
-    let total = value.get_or_insert(0);
-    add(total, increment)
+fn add_reported(value: &mut Option<u64>, increment: Option<u64>) -> Result<()> {
+    *value = match (*value, increment) {
+        (Some(total), Some(increment)) => {
+            Some(total.checked_add(increment).ok_or_else(invalid_stats)?)
+        }
+        (None, Some(increment)) => Some(increment),
+        (previous, None) => previous,
+    };
+    Ok(())
 }
 
 struct StatsAccumulator {
@@ -89,8 +95,7 @@ impl StatsAccumulator {
                 )?;
                 add(&mut stats.measured_usage_count, 1)?;
                 if let Some(cost) = usage.cost_micros_usd {
-                    let total = stats.cost_micros_usd.get_or_insert(0);
-                    add(total, cost)?;
+                    add_reported(&mut stats.cost_micros_usd, Some(cost))?;
                     add(&mut stats.measured_cost_count, 1)?;
                 }
             }

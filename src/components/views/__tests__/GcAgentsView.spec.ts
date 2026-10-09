@@ -879,6 +879,27 @@ describe('GcAgentsView', () => {
     expect(section.text()).not.toContain(AGENT_WORKBENCH_COPY.tokensUnavailable)
   })
 
+  it('shows omitted token fields as unreported when other usage is measured', async () => {
+    mocks.getAgentRunStats.mockResolvedValueOnce({ state: 'ready', value: {
+      repositoryId: AGENT_TEST_REPOSITORY,
+      byAgentType: [{
+        kind: 'reviewer', runCount: 1, completedCount: 1, failedCount: 0, cancelledCount: 0,
+        activeCount: 0, totalDurationMs: 100, measuredDurationCount: 1,
+        inputTokens: 0, outputTokens: null, cachedInputTokens: null, cacheCreationInputTokens: null,
+        measuredUsageCount: 1, costMicrosUsd: null, measuredCostCount: 0,
+      }],
+    } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.tab.metrics"]').trigger('click')
+    await flushPromises()
+    const section = wrapper.get('[data-ui="agent-workspace.metrics.types"]')
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.inputTokens}: 0`)
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.outputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.cachedInputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+    expect(section.text()).toContain(`${AGENT_WORKBENCH_COPY.cacheCreationInputTokens}: ${AGENT_WORKBENCH_COPY.tokensUnavailable}`)
+  })
+
   it('renders the metrics panel content without an inert template element', async () => {
     const { wrapper } = mountView()
     await flushPromises()

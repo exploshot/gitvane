@@ -63,16 +63,21 @@ fn event_value(bytes: &[u8]) -> Result<Value> {
     serde_json::from_slice(bytes).map_err(|_| stream_rejected())
 }
 
-fn usage_tokens(value: &Value, name: &str, required: bool) -> Result<u64> {
-    let tokens = match value.get(name) {
-        Some(tokens) => tokens.as_u64().ok_or_else(stream_rejected)?,
-        None if !required => 0,
-        None => return Err(stream_rejected()),
-    };
-    if tokens > MAX_AGENT_RUN_TOKENS {
+fn usage_tokens(value: &Value, name: &str) -> Result<Option<u64>> {
+    let tokens =
+        value.get(name).map(|value| value.as_u64().ok_or_else(stream_rejected)).transpose()?;
+    if tokens.is_some_and(|count| count > MAX_AGENT_RUN_TOKENS) {
         return Err(stream_rejected());
     }
     Ok(tokens)
+}
+
+fn add_usage_tokens(left: Option<u64>, right: Option<u64>) -> Result<Option<u64>> {
+    match (left, right) {
+        (Some(left), Some(right)) => Ok(Some(left.checked_add(right).ok_or_else(stream_rejected)?)),
+        (Some(tokens), None) | (None, Some(tokens)) => Ok(Some(tokens)),
+        (None, None) => Ok(None),
+    }
 }
 
 fn usage_cost(value: &Value) -> Result<Option<u64>> {
@@ -131,34 +136,24 @@ pub fn reported_usage_from_cli_output(
             shared_types::account_registry::AccountToolKind::Codex => "cached_input_tokens",
         };
         let next = AgentRunUsage {
-            input_tokens: usage_tokens(tokens, "input_tokens", true)?,
-            output_tokens: usage_tokens(tokens, "output_tokens", true)?,
-            cached_input_tokens: usage_tokens(tokens, cache_name, false)?,
-            cache_creation_input_tokens: usage_tokens(
-                tokens,
-                "cache_creation_input_tokens",
-                false,
-            )?,
+            input_tokens: usage_tokens(tokens, "input_tokens")?,
+            output_tokens: usage_tokens(tokens, "output_tokens")?,
+            cached_input_tokens: usage_tokens(tokens, cache_name)?,
+            cache_creation_input_tokens: usage_tokens(tokens, "cache_creation_input_tokens")?,
             cost_micros_usd: usage_cost(&value)?,
         };
         let combined = match usage {
             Some(previous) => AgentRunUsage {
-                input_tokens: previous
-                    .input_tokens
-                    .checked_add(next.input_tokens)
-                    .ok_or_else(stream_rejected)?,
-                output_tokens: previous
-                    .output_tokens
-                    .checked_add(next.output_tokens)
-                    .ok_or_else(stream_rejected)?,
-                cached_input_tokens: previous
-                    .cached_input_tokens
-                    .checked_add(next.cached_input_tokens)
-                    .ok_or_else(stream_rejected)?,
-                cache_creation_input_tokens: previous
-                    .cache_creation_input_tokens
-                    .checked_add(next.cache_creation_input_tokens)
-                    .ok_or_else(stream_rejected)?,
+                input_tokens: add_usage_tokens(previous.input_tokens, next.input_tokens)?,
+                output_tokens: add_usage_tokens(previous.output_tokens, next.output_tokens)?,
+                cached_input_tokens: add_usage_tokens(
+                    previous.cached_input_tokens,
+                    next.cached_input_tokens,
+                )?,
+                cache_creation_input_tokens: add_usage_tokens(
+                    previous.cache_creation_input_tokens,
+                    next.cache_creation_input_tokens,
+                )?,
                 cost_micros_usd: match (previous.cost_micros_usd, next.cost_micros_usd) {
                     (Some(left), Some(right)) => {
                         Some(left.checked_add(right).ok_or_else(stream_rejected)?)

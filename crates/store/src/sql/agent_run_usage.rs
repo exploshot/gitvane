@@ -19,14 +19,14 @@ const UPSERT: &str = "INSERT INTO agent_run_usage (run_id, input_tokens, output_
 struct UsageRow {
     #[diesel(sql_type = Text)]
     run_id: String,
-    #[diesel(sql_type = BigInt)]
-    input_tokens: i64,
-    #[diesel(sql_type = BigInt)]
-    output_tokens: i64,
-    #[diesel(sql_type = BigInt)]
-    cached_input_tokens: i64,
-    #[diesel(sql_type = BigInt)]
-    cache_creation_input_tokens: i64,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    input_tokens: Option<i64>,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    output_tokens: Option<i64>,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    cached_input_tokens: Option<i64>,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    cache_creation_input_tokens: Option<i64>,
     #[diesel(sql_type = Nullable<BigInt>)]
     cost_micros_usd: Option<i64>,
 }
@@ -38,11 +38,25 @@ fn invalid(operation: &'static str) -> Error {
 fn from_row(row: UsageRow, operation: &'static str) -> Result<(AgentRunId, AgentRunUsage)> {
     let run_id = AgentRunId::try_from(row.run_id).map_err(|_| invalid(operation))?;
     let usage = AgentRunUsage {
-        input_tokens: u64::try_from(row.input_tokens).map_err(|_| invalid(operation))?,
-        output_tokens: u64::try_from(row.output_tokens).map_err(|_| invalid(operation))?,
-        cached_input_tokens: u64::try_from(row.cached_input_tokens)
+        input_tokens: row
+            .input_tokens
+            .map(u64::try_from)
+            .transpose()
             .map_err(|_| invalid(operation))?,
-        cache_creation_input_tokens: u64::try_from(row.cache_creation_input_tokens)
+        output_tokens: row
+            .output_tokens
+            .map(u64::try_from)
+            .transpose()
+            .map_err(|_| invalid(operation))?,
+        cached_input_tokens: row
+            .cached_input_tokens
+            .map(u64::try_from)
+            .transpose()
+            .map_err(|_| invalid(operation))?,
+        cache_creation_input_tokens: row
+            .cache_creation_input_tokens
+            .map(u64::try_from)
+            .transpose()
             .map_err(|_| invalid(operation))?,
         cost_micros_usd: row
             .cost_micros_usd
@@ -56,24 +70,25 @@ fn from_row(row: UsageRow, operation: &'static str) -> Result<(AgentRunId, Agent
     Ok((run_id, usage))
 }
 
+fn add_tokens(left: Option<u64>, right: Option<u64>) -> Result<Option<u64>> {
+    match (left, right) {
+        (Some(left), Some(right)) => {
+            Ok(Some(left.checked_add(right).ok_or_else(|| invalid(RECORD))?))
+        }
+        (Some(tokens), None) | (None, Some(tokens)) => Ok(Some(tokens)),
+        (None, None) => Ok(None),
+    }
+}
+
 fn add(left: AgentRunUsage, right: AgentRunUsage) -> Result<AgentRunUsage> {
     let usage = AgentRunUsage {
-        input_tokens: left
-            .input_tokens
-            .checked_add(right.input_tokens)
-            .ok_or_else(|| invalid(RECORD))?,
-        output_tokens: left
-            .output_tokens
-            .checked_add(right.output_tokens)
-            .ok_or_else(|| invalid(RECORD))?,
-        cached_input_tokens: left
-            .cached_input_tokens
-            .checked_add(right.cached_input_tokens)
-            .ok_or_else(|| invalid(RECORD))?,
-        cache_creation_input_tokens: left
-            .cache_creation_input_tokens
-            .checked_add(right.cache_creation_input_tokens)
-            .ok_or_else(|| invalid(RECORD))?,
+        input_tokens: add_tokens(left.input_tokens, right.input_tokens)?,
+        output_tokens: add_tokens(left.output_tokens, right.output_tokens)?,
+        cached_input_tokens: add_tokens(left.cached_input_tokens, right.cached_input_tokens)?,
+        cache_creation_input_tokens: add_tokens(
+            left.cache_creation_input_tokens,
+            right.cache_creation_input_tokens,
+        )?,
         cost_micros_usd: match (left.cost_micros_usd, right.cost_micros_usd) {
             (Some(left), Some(right)) => {
                 Some(left.checked_add(right).ok_or_else(|| invalid(RECORD))?)
@@ -111,17 +126,32 @@ impl SqlStore {
                 };
                 diesel::sql_query(UPSERT)
                     .bind::<Text, _>(key)
-                    .bind::<BigInt, _>(
-                        i64::try_from(combined.input_tokens).map_err(|_| invalid(RECORD))?,
+                    .bind::<Nullable<BigInt>, _>(
+                        combined
+                            .input_tokens
+                            .map(i64::try_from)
+                            .transpose()
+                            .map_err(|_| invalid(RECORD))?,
                     )
-                    .bind::<BigInt, _>(
-                        i64::try_from(combined.output_tokens).map_err(|_| invalid(RECORD))?,
+                    .bind::<Nullable<BigInt>, _>(
+                        combined
+                            .output_tokens
+                            .map(i64::try_from)
+                            .transpose()
+                            .map_err(|_| invalid(RECORD))?,
                     )
-                    .bind::<BigInt, _>(
-                        i64::try_from(combined.cached_input_tokens).map_err(|_| invalid(RECORD))?,
+                    .bind::<Nullable<BigInt>, _>(
+                        combined
+                            .cached_input_tokens
+                            .map(i64::try_from)
+                            .transpose()
+                            .map_err(|_| invalid(RECORD))?,
                     )
-                    .bind::<BigInt, _>(
-                        i64::try_from(combined.cache_creation_input_tokens)
+                    .bind::<Nullable<BigInt>, _>(
+                        combined
+                            .cache_creation_input_tokens
+                            .map(i64::try_from)
+                            .transpose()
                             .map_err(|_| invalid(RECORD))?,
                     )
                     .bind::<Nullable<BigInt>, _>(

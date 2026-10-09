@@ -7,10 +7,10 @@ pub const MAX_AGENT_RUN_COST_MICROS_USD: u64 = 1_000_000_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentRunUsage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cached_input_tokens: u64,
-    pub cache_creation_input_tokens: u64,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub cached_input_tokens: Option<u64>,
+    pub cache_creation_input_tokens: Option<u64>,
     pub cost_micros_usd: Option<u64>,
 }
 
@@ -23,7 +23,7 @@ impl AgentRunUsage {
             self.cache_creation_input_tokens,
         ]
         .into_iter()
-        .all(|tokens| tokens <= MAX_AGENT_RUN_TOKENS)
+        .all(|tokens| tokens.is_none_or(|count| count <= MAX_AGENT_RUN_TOKENS))
             && self.cost_micros_usd.is_none_or(|cost| cost <= MAX_AGENT_RUN_COST_MICROS_USD)
     }
 }

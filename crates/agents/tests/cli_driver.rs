@@ -71,21 +71,45 @@ fn cli_usage_accepts_reported_tokens_and_amount() {
     let claude = br#"{"type":"result","usage":{"input_tokens":120,"output_tokens":30,"cache_read_input_tokens":40,"cache_creation_input_tokens":5},"total_cost_usd":0.012345}"#;
     let usage =
         reported_usage_from_cli_output(AccountToolKind::ClaudeCode, claude).unwrap().unwrap();
-    assert_eq!(usage.input_tokens, 120);
-    assert_eq!(usage.output_tokens, 30);
-    assert_eq!(usage.cached_input_tokens, 40);
-    assert_eq!(usage.cache_creation_input_tokens, 5);
+    assert_eq!(usage.input_tokens, Some(120));
+    assert_eq!(usage.output_tokens, Some(30));
+    assert_eq!(usage.cached_input_tokens, Some(40));
+    assert_eq!(usage.cache_creation_input_tokens, Some(5));
     assert_eq!(usage.cost_micros_usd, Some(12_345));
     let codex = br#"{"type":"turn.completed","usage":{"input_tokens":11,"cached_input_tokens":3,"output_tokens":7}}"#;
     let usage = reported_usage_from_cli_output(AccountToolKind::Codex, codex).unwrap().unwrap();
-    assert_eq!(usage.input_tokens, 11);
-    assert_eq!(usage.output_tokens, 7);
-    assert_eq!(usage.cached_input_tokens, 3);
+    assert_eq!(usage.input_tokens, Some(11));
+    assert_eq!(usage.output_tokens, Some(7));
+    assert_eq!(usage.cached_input_tokens, Some(3));
+    assert_eq!(usage.cache_creation_input_tokens, None);
     assert_eq!(usage.cost_micros_usd, None);
     let failed = br#"{"type":"turn.failed","usage":{"input_tokens":2,"output_tokens":1}}"#;
     let usage = reported_usage_from_cli_output(AccountToolKind::Codex, failed).unwrap().unwrap();
-    assert_eq!(usage.input_tokens, 2);
-    assert_eq!(usage.output_tokens, 1);
+    assert_eq!(usage.input_tokens, Some(2));
+    assert_eq!(usage.output_tokens, Some(1));
+}
+
+#[test]
+fn claude_usage_omitted_fields_remain_unreported() {
+    let report = br#"{"type":"result","usage":{"output_tokens":4}}"#;
+    let usage =
+        reported_usage_from_cli_output(AccountToolKind::ClaudeCode, report).unwrap().unwrap();
+    assert_eq!(usage.input_tokens, None);
+    assert_eq!(usage.output_tokens, Some(4));
+    assert_eq!(usage.cached_input_tokens, None);
+    assert_eq!(usage.cache_creation_input_tokens, None);
+    assert_eq!(usage.cost_micros_usd, None);
+}
+
+#[test]
+fn codex_usage_omitted_fields_remain_unreported_across_turns() {
+    let report = b"{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":3}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":2,\"output_tokens\":0}}";
+    let usage = reported_usage_from_cli_output(AccountToolKind::Codex, report).unwrap().unwrap();
+    assert_eq!(usage.input_tokens, Some(5));
+    assert_eq!(usage.output_tokens, Some(0));
+    assert_eq!(usage.cached_input_tokens, None);
+    assert_eq!(usage.cache_creation_input_tokens, None);
+    assert_eq!(usage.cost_micros_usd, None);
 }
 
 #[test]

@@ -195,10 +195,10 @@ diesel::table! {
 diesel::table! {
     agent_run_usage (run_id) {
         run_id -> Text,
-        input_tokens -> BigInt,
-        output_tokens -> BigInt,
-        cached_input_tokens -> BigInt,
-        cache_creation_input_tokens -> BigInt,
+        input_tokens -> Nullable<BigInt>,
+        output_tokens -> Nullable<BigInt>,
+        cached_input_tokens -> Nullable<BigInt>,
+        cache_creation_input_tokens -> Nullable<BigInt>,
         cost_micros_usd -> Nullable<BigInt>,
     }
 }

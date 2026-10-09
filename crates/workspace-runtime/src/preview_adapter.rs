@@ -87,21 +87,24 @@ fn source_identity(root: &Path, source: &PreviewSourceLocation) -> Result<Source
     })
 }
 
-fn validate_instance(
-    root: &Path,
+fn validate_instance_shape(
     capabilities: &[PreviewAdapterCapability],
     allowed_sources: Option<&BTreeSet<String>>,
     instance: &PreviewRenderedInstance,
-) -> Result<SourceIdentity> {
+) -> Result<()> {
     if !valid_id(&instance.instance_id)
         || allowed_sources.is_some_and(|paths| !paths.contains(&instance.source.path))
         || instance.root_id.as_deref().is_some_and(|id| {
             !capabilities.contains(&PreviewAdapterCapability::MultipleRoots) || !valid_id(id)
         })
+        || validate_preview_path(&instance.source.path).is_err()
+        || instance.source.path == "."
+        || instance.source.line == 0
+        || instance.source.column == 0
     {
         return Err(invalid());
     }
-    source_identity(root, &instance.source)
+    Ok(())
 }
 
 fn validate_routes(
@@ -141,6 +144,7 @@ struct SnapshotRoot {
 pub struct PreviewAdapterState {
     root: PathBuf,
     expected_root: Option<SnapshotRoot>,
+    revision_sources: Option<BTreeSet<String>>,
     snapshot: PreviewAdapterSnapshot,
     instances: BTreeMap<String, (PreviewRenderedInstance, SourceIdentity)>,
     route_sources: Vec<(PreviewSourceLocation, SourceIdentity)>,
@@ -238,6 +242,7 @@ impl PreviewAdapterState {
         Self {
             root: PathBuf::new(),
             expected_root: None,
+            revision_sources: None,
             snapshot: empty_snapshot(PreviewAdapterStatus::Unavailable),
             instances: BTreeMap::new(),
             route_sources: Vec::new(),
@@ -250,6 +255,14 @@ impl PreviewAdapterState {
     }
 
     pub fn new(root: PathBuf) -> Self {
+        Self::with_revision_sources(root, None)
+    }
+
+    pub fn for_revision(root: PathBuf, sources: Vec<String>) -> Self {
+        Self::with_revision_sources(root, Some(sources.into_iter().collect()))
+    }
+
+    fn with_revision_sources(root: PathBuf, revision_sources: Option<BTreeSet<String>>) -> Self {
         let expected_root = root.canonicalize().ok().and_then(|path| {
             let metadata = path.metadata().ok()?;
             metadata.is_dir().then_some(SnapshotRoot {
@@ -266,6 +279,7 @@ impl PreviewAdapterState {
         Self {
             root,
             expected_root,
+            revision_sources,
             snapshot: empty_snapshot(status),
             instances: BTreeMap::new(),
             route_sources: Vec::new(),
@@ -399,12 +413,23 @@ impl PreviewAdapterState {
             return Err(invalid());
         }
         let root = self.expected_root.as_ref().ok_or_else(invalid)?;
-        let identity = validate_instance(
-            &root.path,
-            &self.snapshot.capabilities,
-            self.allowed_sources.as_ref(),
-            &instance,
-        )?;
+        let allowed_sources = if self.snapshot.adapter_name.as_deref() == Some("vue") {
+            None
+        } else {
+            self.allowed_sources.as_ref()
+        };
+        validate_instance_shape(&self.snapshot.capabilities, allowed_sources, &instance)?;
+        if self
+            .revision_sources
+            .as_ref()
+            .is_some_and(|sources| !sources.contains(&instance.source.path))
+        {
+            self.instances.remove(&instance.instance_id);
+            self.snapshot.instances =
+                self.instances.values().map(|(instance, _)| instance.clone()).collect();
+            return Ok(());
+        }
+        let identity = source_identity(&root.path, &instance.source)?;
         let mounted = self.instances.contains_key(&instance.instance_id);
         if mounted != reuse || !mounted && self.instances.len() >= MAX_PREVIEW_ADAPTER_INSTANCES {
             return Err(invalid());
@@ -499,9 +524,7 @@ impl PreviewAdapterState {
                 {
                     return Err(invalid());
                 }
-                if self.instances.remove(&instance_id).is_none() {
-                    return Err(invalid());
-                }
+                self.instances.remove(&instance_id);
                 self.snapshot.instances =
                     self.instances.values().map(|(instance, _)| instance.clone()).collect();
             }

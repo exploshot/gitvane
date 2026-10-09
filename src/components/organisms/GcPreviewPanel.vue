@@ -22,7 +22,8 @@ const props = defineProps<{
   startAllowed?: boolean
   comparisonViewport?: 'desktop' | 'tablet' | 'mobile'
   browserVisible?: boolean
-  changedPaths?: string[]
+  changedPaths?: string[] | null
+  changedPathsComplete?: boolean
   selectedPath?: string | null
 }>()
 const emit = defineEmits<{ close: []; resize: [width: number]; viewportChange: [viewport: 'desktop' | 'tablet' | 'mobile'] }>()
@@ -94,10 +95,27 @@ let panelClosing = false
 let dragX: number | null = null
 let dragWidth = 0
 const visibleAdapter = computed(() => browserReady.value && attachedSessionId === sessionId.value ? adapter.value : null)
-const visibleInstances = computed(() => visibleAdapter.value?.instances.filter(instance =>
-  props.selectedPath === null || props.selectedPath === undefined || instance.source.path === props.selectedPath) ?? [])
-const selectedSourceStatus = computed<'mounted' | 'unsupported'>(() =>
-  visibleInstances.value.length > 0 ? 'mounted' : 'unsupported')
+const changedFilesUnavailable = computed(() => visibleAdapter.value?.adapterName === 'vue'
+  && (props.changedPaths === null || props.changedPaths === undefined || props.changedPathsComplete === false))
+const mappedInstances = computed(() => {
+  if (visibleAdapter.value?.status !== 'available' || props.changedPaths === null || changedFilesUnavailable.value) return []
+  const changed = props.changedPaths === undefined ? null : new Set(props.changedPaths)
+  return visibleAdapter.value.instances.filter(instance =>
+    (changed === null || changed.has(instance.source.path))
+    && (visibleAdapter.value?.adapterName === 'vue' || props.selectedPath === null
+      || props.selectedPath === undefined || instance.source.path === props.selectedPath))
+})
+const unmappedPaths = computed(() => {
+  if (changedFilesUnavailable.value || props.changedPaths === null || props.changedPaths === undefined || visibleAdapter.value?.status !== 'available'
+    || visibleAdapter.value.adapterName !== 'vue') return []
+  const mapped = new Set(visibleAdapter.value.instances.map(instance => instance.source.path))
+  return [...new Set(props.changedPaths.filter(path => path.endsWith('.vue') && !mapped.has(path)))]
+})
+const changedMappingStatus = computed<'available' | 'unsupported' | 'unavailable'>(() => {
+  if (visibleAdapter.value?.status === 'unsupported') return 'unsupported'
+  if (visibleAdapter.value?.status !== 'available' || props.changedPaths === null || changedFilesUnavailable.value) return 'unavailable'
+  return mappedInstances.value.length > 0 ? 'available' : 'unsupported'
+})
 const adapterMessage = computed(() => {
   if (visibleAdapter.value === null) return copy.adapterUnavailable
   switch (visibleAdapter.value.status) {
@@ -459,7 +477,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="status && !browserReady">{{ status }}</p>
       <p v-if="active && endpoint !== null && browserUnavailable">{{ copy.browserUnavailable }}</p>
     </div>
-    <section class="preview-adapter" :aria-label="copy.adapter" data-ui="preview.adapter">
+    <section class="preview-adapter" :aria-label="copy.adapter" :data-mapping-status="changedMappingStatus" data-ui="preview.adapter">
       <h3>{{ copy.adapter }}</h3>
       <p>{{ copy.adapterProtocol(PREVIEW_ADAPTER_PROTOCOL_VERSION) }}</p>
       <p>{{ adapterMessage }}</p>
@@ -468,15 +486,17 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
       <p v-if="visibleAdapter?.buildMode === 'productionNoMetadata'">{{ copy.adapterProduction }}</p>
       <template v-if="visibleAdapter?.status === 'available'">
         <p v-if="!visibleAdapter.capabilities.includes('focus')">{{ copy.adapterNoFocus }}</p>
-        <p v-if="selectedSourceStatus === 'unsupported'" data-state="unsupported">{{ props.selectedPath ? copy.adapterSourceUnsupported : copy.adapterEmpty }}</p>
+        <p v-if="changedFilesUnavailable || changedPaths === null">{{ copy.adapterChangedFilesUnavailable }}</p>
+        <p v-else-if="mappedInstances.length === 0" data-state="unsupported">{{ visibleAdapter.adapterName === 'vue' && changedPaths !== undefined ? copy.adapterNoChangedInstances : props.selectedPath ? copy.adapterSourceUnsupported : copy.adapterEmpty }}</p>
         <ul v-else>
-          <li v-for="instance in visibleInstances" :key="instance.instanceId">
-            <code>{{ copy.adapterSource(instance.source.path, instance.source.line, instance.source.column) }}</code>
+          <li v-for="instance in mappedInstances" :key="instance.instanceId">
+            <code>{{ visibleAdapter.adapterName === 'vue' && instance.source.evidence === 'runtimeComponent' ? instance.source.path : copy.adapterSource(instance.source.path, instance.source.line, instance.source.column) }}</code>
             <span>{{ instance.instanceId }}</span>
             <GcButton v-if="visibleAdapter.capabilities.includes('focus')" :aria-label="`${copy.adapterFocus}: ${instance.instanceId}`"
               @click="focusInstance(instance.instanceId)">{{ copy.adapterFocus }}</GcButton>
           </li>
         </ul>
+        <p v-if="unmappedPaths.length > 0">{{ copy.adapterUnmappedChanged(unmappedPaths.length) }}</p>
         <div v-if="visibleAdapter.routeCandidates.length > 0">
           <h4>{{ copy.adapterRoutes }}</h4>
           <p>{{ copy.adapterRoutesHint }}</p>

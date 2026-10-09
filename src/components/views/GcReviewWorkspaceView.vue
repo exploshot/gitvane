@@ -711,6 +711,7 @@ watch(mode, (next) => {
             :base-changed-paths="record.detail.files.items
               .filter(file => file.kind !== 'added')
               .map(file => file.previousPath ?? file.path)"
+            :changed-paths-complete="record.detail.files.nextCursor === null && !record.filesTruncated"
             :selected-path="record.selectedPath"
             :base-selected-path="record.detail.files.items
               .find(file => file.path === record.selectedPath)?.previousPath ?? record.selectedPath"

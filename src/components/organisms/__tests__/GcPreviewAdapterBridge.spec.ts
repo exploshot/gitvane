@@ -1,8 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
+import { PREVIEW_ADAPTER_PROTOCOL_VERSION } from '@/constants/preview'
 
 const source = readFileSync(new URL('../../../../src-tauri/src/preview_adapter_bridge.js', import.meta.url), 'utf8')
-const install = new Function('window', 'config', `${source}\ninstallPreviewAdapterBridge(window, config)`)
+const install = new Function('window', 'config', `${source}\nreturn installPreviewAdapterBridge(window, config)`)
+const vueSource = readFileSync(new URL('../../../../crates/workspace-runtime/src/vue_preview_adapter.js', import.meta.url), 'utf8')
+const installVue = new Function('window', 'config', `${vueSource}\ninstallVuePreviewAdapter(window, config)`)
+const BRIDGE_INSTANCE_LIMIT = 256
+const BRIDGE_MESSAGE_LIMIT = 8192
+const BRIDGE_DOCUMENT_EPOCH = 1
 
 describe('preview adapter bridge', () => {
   it('delivers a queued handshake and several mounts after each host acknowledgement', () => {
@@ -38,6 +44,183 @@ describe('preview adapter bridge', () => {
     expect(available).toBe(true)
     expect(mounted.size).toBeGreaterThan(0)
     expect([...mounted]).toEqual(['first', 'second', 'third'])
+    expect(navigations).toHaveLength(4)
+  })
+
+  it('delivers the handshake and every valid mount when the epoch arrives after 256 instances', () => {
+    const listeners = new Map<string, (event: { detail: number }) => void>()
+    const navigations: string[] = []
+    const page = {
+      location: { origin: 'http://127.0.0.1:45678', assign: (url: string) => { navigations.push(url) } },
+      addEventListener: (name: string, listener: (event: { detail: number }) => void) => { listeners.set(name, listener) },
+    }
+    install(page, {
+      sessionId: 'session', revision: 'revision', origin: page.location.origin,
+      protocolVersion: 1, hostCapabilities: ['sourceMapping'],
+      epochEvent: 'epoch', ackEvent: 'ack', global: 'gitvanePreviewAdapter',
+      scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
+      messageLimit: 8192, pendingLimit: BRIDGE_INSTANCE_LIMIT,
+    })
+    const bridge = Reflect.get(page, 'gitvanePreviewAdapter') as { send: (message: unknown) => void }
+    bridge.send({ kind: 'handshake', value: { capabilities: ['sourceMapping'] } })
+    for (let uid = 0; uid < BRIDGE_INSTANCE_LIMIT; uid++) {
+      bridge.send({ kind: 'mounted', value: { instanceId: `vue-1:${uid}` } })
+    }
+    expect(navigations).toHaveLength(0)
+    listeners.get('epoch')?.({ detail: 1 })
+    const received: Array<{ kind: string; value?: { instanceId: string } }> = []
+    for (let index = 0; index <= BRIDGE_INSTANCE_LIMIT; index++) {
+      expect(navigations).toHaveLength(index + 1)
+      const payload = JSON.parse(new URL(navigations[index] ?? '').searchParams.get('payload') ?? '')
+      expect(payload.documentEpoch).toBe(1)
+      received.push(payload.message)
+      listeners.get('ack')?.({ detail: 1 })
+    }
+    expect(received).toHaveLength(BRIDGE_INSTANCE_LIMIT + 1)
+    expect(received[0]?.kind).toBe('handshake')
+    const mounted = received.filter((message) => message.kind === 'mounted')
+    expect(mounted).toHaveLength(BRIDGE_INSTANCE_LIMIT)
+    expect(new Set(mounted.map((message) => message.value?.instanceId)).size).toBe(BRIDGE_INSTANCE_LIMIT)
+    expect(received.some((message) => message.kind === 'error')).toBe(false)
+    expect(navigations).toHaveLength(BRIDGE_INSTANCE_LIMIT + 1)
+  })
+
+  it('delivers every Vue mount when metadata times out before initialization and the epoch arrives later', () => {
+    const listeners = new Map<string, (event: { detail: number }) => void>()
+    const navigations: string[] = []
+    const metadataTimers: Array<() => void> = []
+    const page = {
+      location: { origin: 'http://127.0.0.1:45678', assign: (url: string) => { navigations.push(url) } },
+      addEventListener: (name: string, listener: (event: { detail: number }) => void) => { listeners.set(name, listener) },
+      setTimeout: (callback: () => void) => { metadataTimers.push(callback); return metadataTimers.length },
+      clearTimeout: () => { metadataTimers.length = 0 },
+      __VUE_HMR_RUNTIME__: {},
+    }
+    const config = {
+      sessionId: 'session', revision: 'revision', origin: page.location.origin,
+      protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, hostCapabilities: ['sourceMapping'],
+      epochEvent: 'epoch', ackEvent: 'ack', global: 'gitvanePreviewAdapter',
+      scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
+      messageLimit: BRIDGE_MESSAGE_LIMIT, pendingLimit: BRIDGE_INSTANCE_LIMIT,
+      sourcePrefix: '', revisionFiles: ['src/Card.vue'],
+    }
+    expect(install(page, config)).toBe(true)
+    installVue(page, config)
+    expect(metadataTimers.length).toBeGreaterThan(0)
+    metadataTimers[0]?.()
+    const hook = Reflect.get(page, '__VUE_DEVTOOLS_GLOBAL_HOOK__') as { emit: (event: string, ...args: unknown[]) => void }
+    const app = {}
+    hook.emit('app:init', app, '3.4.0')
+    const instances = Array.from({ length: BRIDGE_INSTANCE_LIMIT }, (_, uid) => ({
+      uid, type: { __file: '/scratch/src/Card.vue' },
+    }))
+    for (const instance of instances) hook.emit('component:added', app, instance.uid, undefined, instance)
+    expect(navigations).toHaveLength(0)
+    listeners.get('epoch')?.({ detail: BRIDGE_DOCUMENT_EPOCH })
+    const received: Array<{ kind: string; value?: { instanceId?: string; buildMode?: string } }> = []
+    for (let index = 0; index <= instances.length; index++) {
+      expect(navigations).toHaveLength(index + 1)
+      const payload = JSON.parse(new URL(navigations[index] ?? '').searchParams.get('payload') ?? '')
+      received.push(payload.message)
+      listeners.get('ack')?.({ detail: BRIDGE_DOCUMENT_EPOCH })
+    }
+    expect(received.length).toBeGreaterThan(0)
+    const handshakes = received.filter(message => message.kind === 'handshake')
+    expect(handshakes.length).toBeGreaterThan(0)
+    expect(handshakes).toHaveLength(1)
+    expect(handshakes[0]?.value?.buildMode).toBe('developmentClient')
+    const mounted = received.filter(message => message.kind === 'mounted')
+    expect(mounted.length).toBeGreaterThan(0)
+    expect(mounted).toHaveLength(instances.length)
+    expect(new Set(mounted.map(message => message.value?.instanceId)).size).toBe(instances.length)
+    expect(received.some(message => message.kind === 'error')).toBe(false)
+    expect(navigations).toHaveLength(instances.length + 1)
+  })
+
+  it('keeps 256 Vue mounts and a repeated UID update before the epoch', () => {
+    const listeners = new Map<string, (event: { detail: number }) => void>()
+    const navigations: string[] = []
+    const page = {
+      location: { origin: 'http://127.0.0.1:45678', assign: (url: string) => { navigations.push(url) } },
+      addEventListener: (name: string, listener: (event: { detail: number }) => void) => { listeners.set(name, listener) },
+      setTimeout,
+      clearTimeout,
+      __VUE_HMR_RUNTIME__: {},
+    }
+    const config = {
+      sessionId: 'session', revision: 'revision', origin: page.location.origin,
+      protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, hostCapabilities: ['sourceMapping'],
+      epochEvent: 'epoch', ackEvent: 'ack', global: 'gitvanePreviewAdapter',
+      scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
+      messageLimit: 8192, pendingLimit: BRIDGE_INSTANCE_LIMIT,
+      sourcePrefix: '', revisionFiles: ['src/Card.vue', 'pages/index.vue'],
+    }
+    expect(install(page, config)).toBe(true)
+    installVue(page, config)
+    const hook = Reflect.get(page, '__VUE_DEVTOOLS_GLOBAL_HOOK__') as { emit: (event: string, ...args: unknown[]) => void }
+    const app = {}
+    hook.emit('app:init', app, '3.4.0')
+    const instances = Array.from({ length: BRIDGE_INSTANCE_LIMIT }, (_, uid) => ({
+      uid, type: { __file: '/scratch/src/Card.vue' },
+    }))
+    expect(instances).toHaveLength(BRIDGE_INSTANCE_LIMIT)
+    for (const instance of instances) hook.emit('component:added', app, instance.uid, undefined, instance)
+    hook.emit('component:updated', app, 0, undefined, {
+      uid: 0, type: { __file: '/scratch/pages/index.vue' },
+    })
+    hook.emit('component:removed', app, 1)
+    hook.emit('component:added', app, 1, undefined, {
+      uid: 1, type: { __file: '/scratch/pages/index.vue' },
+    })
+    expect(navigations).toHaveLength(0)
+    listeners.get('epoch')?.({ detail: 1 })
+    const received: Array<{ kind: string; value?: { instanceId: string; source: { path: string } } }> = []
+    for (let index = 0; index <= BRIDGE_INSTANCE_LIMIT; index++) {
+      expect(navigations).toHaveLength(index + 1)
+      const payload = JSON.parse(new URL(navigations[index] ?? '').searchParams.get('payload') ?? '')
+      received.push(payload.message)
+      listeners.get('ack')?.({ detail: 1 })
+    }
+    const mounted = received.filter(message => message.kind === 'mounted')
+    expect(mounted).toHaveLength(BRIDGE_INSTANCE_LIMIT)
+    expect(new Set(mounted.map(message => message.value?.instanceId)).size).toBe(BRIDGE_INSTANCE_LIMIT)
+    expect(mounted[0]?.value?.source.path).toBe('pages/index.vue')
+    expect(mounted[1]?.value?.source.path).toBe('pages/index.vue')
+    expect(received.filter(message => message.kind === 'handshake')).toHaveLength(1)
+    expect(received.filter(message => message.kind === 'error')).toHaveLength(0)
+    expect(navigations).toHaveLength(BRIDGE_INSTANCE_LIMIT + 1)
+  })
+
+  it('reuses a delivered instance when its queued unmount is followed by a mount', () => {
+    const listeners = new Map<string, (event: { detail: number }) => void>()
+    const navigations: string[] = []
+    const page = {
+      location: { origin: 'http://127.0.0.1:45678', assign: (url: string) => { navigations.push(url) } },
+      addEventListener: (name: string, listener: (event: { detail: number }) => void) => { listeners.set(name, listener) },
+    }
+    install(page, {
+      sessionId: 'session', revision: 'revision', origin: page.location.origin,
+      protocolVersion: PREVIEW_ADAPTER_PROTOCOL_VERSION, hostCapabilities: ['sourceMapping'],
+      epochEvent: 'epoch', ackEvent: 'ack', global: 'gitvanePreviewAdapter',
+      scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
+      messageLimit: 8192, pendingLimit: 1,
+    })
+    const bridge = Reflect.get(page, 'gitvanePreviewAdapter') as { send: (message: unknown) => void }
+    listeners.get('epoch')?.({ detail: 1 })
+    bridge.send({ kind: 'handshake', value: { capabilities: ['sourceMapping'] } })
+    listeners.get('ack')?.({ detail: 1 })
+    bridge.send({ kind: 'mounted', value: { instanceId: 'first', source: { path: 'src/Card.vue' } } })
+    listeners.get('ack')?.({ detail: 1 })
+    bridge.send({ kind: 'mounted', value: { instanceId: 'second' } })
+    bridge.send({ kind: 'unmounted', value: { instanceId: 'first' } })
+    bridge.send({ kind: 'mounted', value: { instanceId: 'first', source: { path: 'pages/index.vue' } } })
+    listeners.get('ack')?.({ detail: 1 })
+    expect(navigations).toHaveLength(4)
+    const payload = JSON.parse(new URL(navigations[3] ?? '').searchParams.get('payload') ?? '')
+    expect(payload.message).toEqual({
+      kind: 'reused', value: { instanceId: 'first', source: { path: 'pages/index.vue' } },
+    })
+    listeners.get('ack')?.({ detail: 1 })
     expect(navigations).toHaveLength(4)
   })
 
@@ -104,5 +287,43 @@ describe('preview adapter bridge', () => {
     expect(kinds.length).toBeGreaterThan(0)
     expect(kinds.map(message => message.kind)).toEqual(['handshake', 'mounted', 'handshake', 'mounted'])
     expect(kinds[3]?.value.instanceId).toBe('new')
+  })
+
+  it('does not send a queued guest message after its origin changes', () => {
+    const listeners = new Map<string, (event: { detail: number }) => void>()
+    const navigations: string[] = []
+    const page = {
+      location: { origin: 'http://127.0.0.1:45678', assign: (url: string) => { navigations.push(url) } },
+      addEventListener: (name: string, listener: (event: { detail: number }) => void) => { listeners.set(name, listener) },
+    }
+    install(page, {
+      sessionId: 'session', revision: 'revision', origin: page.location.origin,
+      protocolVersion: 1, hostCapabilities: ['sourceMapping'], epochEvent: 'epoch', ackEvent: 'ack',
+      global: 'gitvanePreviewAdapter', scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
+      messageLimit: 8192, pendingLimit: 256,
+    })
+    const bridge = Reflect.get(page, 'gitvanePreviewAdapter') as { send: (message: unknown) => void }
+    bridge.send({ kind: 'error' })
+    page.location.origin = 'http://foreign.invalid'
+    listeners.get('epoch')?.({ detail: 1 })
+    expect(listeners.size).toBeGreaterThan(0)
+    expect(navigations).toHaveLength(0)
+  })
+
+  it('leaves a conflicting guest global untouched and keeps the page available', () => {
+    const original = { untrusted: true }
+    const page = {
+      location: { origin: 'http://127.0.0.1:45678' },
+      addEventListener: vi.fn(),
+      gitvanePreviewAdapter: original,
+    }
+    const result = install(page, {
+      sessionId: 'session', revision: 'revision', origin: page.location.origin,
+      protocolVersion: 1, hostCapabilities: ['sourceMapping'], epochEvent: 'epoch', ackEvent: 'ack',
+      global: 'gitvanePreviewAdapter', scheme: 'gitvane-preview-adapter', host: 'message', query: 'payload',
+      messageLimit: 8192, pendingLimit: 256,
+    })
+    expect(result).toBe(false)
+    expect(page.gitvanePreviewAdapter).toBe(original)
   })
 })

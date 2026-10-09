@@ -20,6 +20,7 @@ const props = defineProps<{
   headRevision: string
   baseChangedPaths?: string[]
   headChangedPaths?: string[]
+  changedPathsComplete?: boolean
   selectedPath?: string | null
   baseSelectedPath?: string | null
 }>()
@@ -28,7 +29,8 @@ const store = usePreviewStore()
 const closeButton = ref<InstanceType<typeof GcButton> | null>(null)
 const pair = ref({ tabId: props.tabId, repositoryPath: props.repositoryPath,
   pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision,
-  baseChangedPaths: props.baseChangedPaths ?? [], headChangedPaths: props.headChangedPaths ?? [] })
+  baseChangedPaths: props.baseChangedPaths ?? [], headChangedPaths: props.headChangedPaths ?? [],
+  changedPathsComplete: props.changedPathsComplete })
 const baseId = computed(() => `${pair.value.tabId}:preview:before:${pair.value.baseRevision}`)
 const headId = computed(() => `${pair.value.tabId}:preview:after:${pair.value.headRevision}`)
 const identicalRevisions = computed(() => pair.value.baseRevision !== null
@@ -109,7 +111,8 @@ async function refreshPair(): Promise<void> {
   await stopBoth()
   pair.value = { tabId: props.tabId, repositoryPath: props.repositoryPath,
     pullRequestId: props.pullRequestId, baseRevision: props.baseRevision, headRevision: props.headRevision,
-    baseChangedPaths: props.baseChangedPaths ?? [], headChangedPaths: props.headChangedPaths ?? [] }
+    baseChangedPaths: props.baseChangedPaths ?? [], headChangedPaths: props.headChangedPaths ?? [],
+    changedPathsComplete: props.changedPathsComplete }
   copiedFrom.value = null
   configurationError.value = null
   confirmingOverwrite.value = false
@@ -226,6 +229,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
             :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
             :revision="pair.baseRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
             :changed-paths="stale ? pair.baseChangedPaths : baseChangedPaths"
+            :changed-paths-complete="stale ? pair.changedPathsComplete : changedPathsComplete"
             :selected-path="stale ? null : baseSelectedPath"
             :side-label="copy.before" :comparison-stale="stale" :start-allowed="canStart('base')"
             :comparison-viewport="viewport" :browser-visible="view !== 'after'" @viewport-change="viewport = $event" @close="closeComparison" />
@@ -240,6 +244,7 @@ defineExpose({ focus: async () => { await nextTick(); closeButton.value?.focus()
           :repository-path="pair.repositoryPath" :pull-request-id="pair.pullRequestId"
           :revision="pair.headRevision" :width="PREVIEW_COMPARISON_WIDTH_PX"
           :changed-paths="stale ? pair.headChangedPaths : headChangedPaths"
+          :changed-paths-complete="stale ? pair.changedPathsComplete : changedPathsComplete"
           :selected-path="stale ? null : selectedPath"
           :side-label="identicalRevisions ? copy.identicalRevisions : copy.after" :comparison-stale="stale" :start-allowed="canStart('head')"
           :comparison-viewport="viewport" :browser-visible="identicalRevisions || view !== 'before'" @viewport-change="viewport = $event" @close="closeComparison" />

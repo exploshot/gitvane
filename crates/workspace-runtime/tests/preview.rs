@@ -8,11 +8,11 @@ use diesel::prelude::*;
 use git2::{Repository, Signature};
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::preview::{
-    GuestLiveness, PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
-    PreviewFailure, PreviewIdentity, PreviewIdentityOutcome, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewReadiness, PreviewSession, PreviewSessionOutcome,
-    PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
-    StartPreviewRequest,
+    GuestLiveness, MAX_PREVIEW_ADAPTER_INSTANCES, PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION,
+    PreviewCapabilities, PreviewCommand, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
+    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSession,
+    PreviewSessionOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
+    PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::preview::{PreviewAdapterCapability, PreviewAdapterStatus};
 use shared_types::repository_configuration::ConfigurationScope;
@@ -412,6 +412,104 @@ fn preview_adapter_negotiates_capabilities_and_reports_unsupported_builds() {
 }
 
 #[test]
+fn vue_preview_adapter_messages_stay_within_revision_and_project_source_root() {
+    let root = adapter_root();
+    std::fs::create_dir_all(root.path().join("apps/site/src")).expect("nested source directory");
+    std::fs::write(root.path().join("apps/site/src/Card.vue"), "component")
+        .expect("nested source file");
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    let handshake = adapter_wire(serde_json::json!({"kind":"handshake","value":{
+        "protocolVersion":1,"adapterName":"vue","adapterVersion":"1.0",
+        "buildMode":"developmentClient",
+        "capabilities":["sourceMapping","focus","multipleRoots"]
+    }}));
+    state.accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("vue handshake");
+    let mounted = adapter_wire(serde_json::json!({"kind":"mounted","value":{
+        "instanceId":"vue-1:3","rootId":"vue-1",
+        "source":{"path":"apps/site/src/Card.vue","line":1,"column":1,
+            "evidence":"runtimeComponent"}
+    }}));
+    state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("mounted source");
+    let snapshot = state.snapshot();
+    assert!(snapshot.instances.len() > 0);
+    assert_eq!(snapshot.instances[0].source.path, "apps/site/src/Card.vue");
+    assert!(state.can_focus("vue-1:3").is_ok());
+    let mut stale = PreviewAdapterState::new(root.path().to_path_buf());
+    stale.accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("stale handshake");
+    assert!(stale.accept_raw(&mounted, ADAPTER_SESSION_ID, "other-revision").is_err());
+    assert_eq!(stale.snapshot().status, PreviewAdapterStatus::Error);
+    let mut malicious = PreviewAdapterState::new(root.path().to_path_buf());
+    malicious
+        .accept_raw(&handshake, ADAPTER_SESSION_ID, ADAPTER_REVISION)
+        .expect("malicious handshake");
+    let traversal = adapter_wire(serde_json::json!({"kind":"mounted","value":{
+        "instanceId":"vue-1:4","rootId":"vue-1",
+        "source":{"path":"apps/site/../secret.vue","line":1,"column":1,
+            "evidence":"runtimeComponent"}
+    }}));
+    assert!(malicious.accept_raw(&traversal, ADAPTER_SESSION_ID, ADAPTER_REVISION).is_err());
+    assert_eq!(malicious.snapshot().status, PreviewAdapterStatus::Error);
+}
+
+#[test]
+fn preview_adapter_ignores_off_revision_components_before_valid_mounts() {
+    let root = adapter_root();
+    std::fs::write(root.path().join("src/Generated.vue"), "generated").expect("generated source");
+    let mut state = PreviewAdapterState::for_revision(
+        root.path().to_path_buf(),
+        vec!["src/App.vue".to_owned()],
+    );
+    state
+        .accept_raw(
+            &adapter_handshake(&["sourceMapping", "focus"]),
+            ADAPTER_SESSION_ID,
+            ADAPTER_REVISION,
+        )
+        .expect("handshake");
+    let dependency = adapter_wire(serde_json::json!({
+        "kind":"mounted", "value":adapter_instance("dependency", "node_modules/pkg/Card.vue")
+    }));
+    state.accept_raw(&dependency, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("ignored mount");
+    let generated = adapter_wire(serde_json::json!({
+        "kind":"mounted", "value":adapter_instance("generated", "src/Generated.vue")
+    }));
+    state
+        .accept_raw(&generated, ADAPTER_SESSION_ID, ADAPTER_REVISION)
+        .expect("ignored generated source");
+    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Available);
+    assert_eq!(state.snapshot().instances.len(), 0);
+    let mut ignored = 0;
+    for index in 0..MAX_PREVIEW_ADAPTER_INSTANCES {
+        let mounted = adapter_wire(serde_json::json!({
+            "kind":"mounted", "value":adapter_instance(&format!("unknown-{index}"), "src/Absent.vue")
+        }));
+        state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("ignored source");
+        ignored += 1;
+    }
+    assert!(ignored > 0);
+    let revision = adapter_wire(serde_json::json!({
+        "kind":"mounted", "value":adapter_instance("revision", "src/App.vue")
+    }));
+    state.accept_raw(&revision, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("revision mount");
+    let snapshot = state.snapshot();
+    assert_eq!(snapshot.status, PreviewAdapterStatus::Available);
+    assert_eq!(snapshot.instances.len(), 1);
+    assert_eq!(snapshot.instances[0].source.path, "src/App.vue");
+    let removed = adapter_wire(serde_json::json!({
+        "kind":"unmounted", "value":{"instanceId":"dependency"}
+    }));
+    state.accept_raw(&removed, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("ignored unmount");
+    assert_eq!(state.snapshot().instances.len(), 1);
+    let moved = adapter_wire(serde_json::json!({
+        "kind":"reused", "value":adapter_instance("revision", "src/Generated.vue")
+    }));
+    state.accept_raw(&moved, ADAPTER_SESSION_ID, ADAPTER_REVISION).expect("off revision update");
+    let snapshot = state.snapshot();
+    assert_eq!(snapshot.status, PreviewAdapterStatus::Available);
+    assert!(snapshot.instances.is_empty());
+}
+
+#[test]
 fn preview_adapter_tracks_multiple_mounts_unmounts_and_reuse() {
     let root = adapter_root();
     let mut state = PreviewAdapterState::new(root.path().to_path_buf());
@@ -534,7 +632,7 @@ fn preview_adapter_rejects_stale_cross_session_malformed_and_oversized_messages(
 }
 
 #[test]
-fn preview_adapter_rejects_traversal_unknown_sources_and_unnegotiated_roots() {
+fn preview_adapter_rejects_traversal_and_unnegotiated_roots() {
     let root = adapter_root();
     let unsafe_paths = ["../src/App.vue", "/tmp/App.vue", "src/../App.vue"];
     assert!(!unsafe_paths.is_empty());
@@ -556,21 +654,6 @@ fn preview_adapter_rejects_traversal_unknown_sources_and_unnegotiated_roots() {
         ));
         assert_eq!(state.snapshot().status, PreviewAdapterStatus::Error);
     }
-    let mut missing_state = PreviewAdapterState::new(root.path().to_path_buf());
-    missing_state
-        .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
-        .expect("handshake before missing source");
-    let missing_mount = adapter_wire(serde_json::json!({
-        "kind":"mounted", "value":adapter_instance("missing", "src/Missing.vue")
-    }));
-    assert!(matches!(
-        missing_state.accept_raw(&missing_mount, ADAPTER_SESSION_ID, ADAPTER_REVISION),
-        Err(Error::PreviewSourceUnavailable {
-            reason: PreviewSourceUnavailableReason::NotFound,
-            ..
-        })
-    ));
-    assert_eq!(missing_state.snapshot().status, PreviewAdapterStatus::Unavailable);
     let mut state = PreviewAdapterState::new(root.path().to_path_buf());
     state
         .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
@@ -582,9 +665,8 @@ fn preview_adapter_rejects_traversal_unknown_sources_and_unnegotiated_roots() {
 }
 
 #[test]
-fn preview_adapter_missing_nested_source_directory_reports_not_found() {
+fn preview_adapter_missing_nested_source_directory_is_unavailable() {
     let root = adapter_root();
-    let missing = root.path().join("src/missing/App.vue");
     let mut state = PreviewAdapterState::new(root.path().to_path_buf());
     state
         .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
@@ -595,11 +677,40 @@ fn preview_adapter_missing_nested_source_directory_reports_not_found() {
     assert!(matches!(
         state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION),
         Err(Error::PreviewSourceUnavailable {
-            path,
-            reason: PreviewSourceUnavailableReason::NotFound
-        }) if path == missing
+            reason: PreviewSourceUnavailableReason::NotFound,
+            ..
+        })
     ));
-    assert_eq!(state.snapshot().status, PreviewAdapterStatus::Unavailable);
+    let snapshot = state.snapshot();
+    assert_eq!(snapshot.status, PreviewAdapterStatus::Unavailable);
+    assert!(snapshot.instances.is_empty());
+}
+
+#[test]
+fn preview_adapter_revision_source_removed_before_first_mount_is_unavailable() {
+    let root = adapter_root();
+    let source = root.path().join("src/App.vue");
+    let mut state = PreviewAdapterState::for_revision(
+        root.path().to_path_buf(),
+        vec!["src/App.vue".to_owned()],
+    );
+    state
+        .accept_raw(&adapter_handshake(&["sourceMapping"]), ADAPTER_SESSION_ID, ADAPTER_REVISION)
+        .expect("handshake");
+    std::fs::remove_file(&source).expect("remove revision source");
+    let mounted = adapter_wire(serde_json::json!({
+        "kind":"mounted", "value":adapter_instance("first", "src/App.vue")
+    }));
+    assert!(matches!(
+        state.accept_raw(&mounted, ADAPTER_SESSION_ID, ADAPTER_REVISION),
+        Err(Error::PreviewSourceUnavailable {
+            path,
+            reason: PreviewSourceUnavailableReason::NotFound,
+        }) if path == source
+    ));
+    let snapshot = state.snapshot();
+    assert_eq!(snapshot.status, PreviewAdapterStatus::Unavailable);
+    assert!(snapshot.instances.is_empty());
 }
 
 #[test]
@@ -1034,6 +1145,9 @@ fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     std::fs::write(&file, content).expect("worktree content");
     let mut index = repository.index().expect("index");
     index.add_path(Path::new("web/index.html")).expect("stage");
+    if root.join("web/src/Card.vue").is_file() {
+        index.add_path(Path::new("web/src/Card.vue")).expect("stage Vue source");
+    }
     let tree_id = index.write_tree().expect("tree id");
     index.write().expect("index write");
     let tree = repository.find_tree(tree_id).expect("tree");
@@ -2388,6 +2502,8 @@ fn launch_fixture_with_proposal(
 ) -> LaunchFixture {
     let directory = tempfile::tempdir().expect("repository directory");
     let repository = Repository::init(directory.path()).expect("repository");
+    std::fs::create_dir_all(directory.path().join("web/src")).expect("Vue source directory");
+    std::fs::write(directory.path().join("web/src/Card.vue"), "component").expect("Vue source");
     let revision = commit(&repository, directory.path(), FIRST_CONTENT);
     let common = git_engine::repository_identity(directory.path().to_str().expect("path"))
         .expect("common repository");
@@ -2578,6 +2694,68 @@ async fn preview_route_probe_preserves_unauthenticated_404_for_advisory_navigati
     assert_eq!(
         fixture.service.probe_route(&fixture.identity, generation, "/signed-in").expect("probe"),
         Some(HTTP_PROBE_NOT_FOUND)
+    );
+}
+
+#[tokio::test]
+async fn preview_adapter_source_keeps_launch_project_root_after_settings_change() {
+    let (fixture, generation) =
+        running_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new())).await;
+    let mut changed = proposal();
+    changed.project_root = ".".to_owned();
+    let repository = Repository::open(fixture._repository.path()).expect("repository");
+    fixture
+        .service
+        .save_proposals(
+            fixture.identity.clone(),
+            vec![PreviewProposalLayer { scope: ConfigurationScope::Repository, proposal: changed }],
+            shared_types::repository_configuration::ResolutionContext {
+                branch_name: Some(
+                    repository.head().expect("head").shorthand().expect("branch").to_owned(),
+                ),
+                worktree_identity: Some(
+                    shared_types::RepositoryIdentity::from_directory(fixture._repository.path())
+                        .expect("worktree identity")
+                        .as_str()
+                        .to_owned(),
+                ),
+            },
+        )
+        .expect("changed settings");
+    assert_eq!(
+        fixture
+            .service
+            .settings(fixture.identity.clone())
+            .expect("settings")
+            .expect("configured")
+            .proposal
+            .project_root,
+        "."
+    );
+    let source = fixture
+        .service
+        .live_adapter_source(&fixture.identity, generation)
+        .expect("adapter source")
+        .expect("live source");
+    assert_eq!(source.source_prefix, "web/");
+    assert!(source.root.join("web/index.html").is_file());
+    assert!(!source.revision_files.is_empty());
+    assert_eq!(source.revision_files, vec!["web/src/Card.vue".to_owned()]);
+    std::fs::write(source.root.join("web/Generated.vue"), "generated source")
+        .expect("generated source");
+    let live_source = fixture
+        .service
+        .live_adapter_source(&fixture.identity, generation)
+        .expect("adapter source after generation")
+        .expect("live source after generation");
+    assert!(!live_source.revision_files.is_empty());
+    assert_eq!(live_source.revision_files, vec!["web/src/Card.vue".to_owned()]);
+    assert!(
+        fixture
+            .service
+            .live_adapter_source(&fixture.identity, generation + 1)
+            .expect("stale source")
+            .is_none()
     );
 }
 

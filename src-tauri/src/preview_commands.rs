@@ -83,6 +83,7 @@ struct PreviewWebview {
     webview: tauri::Webview,
     data_directory: PathBuf,
     adapter: Arc<Mutex<PreviewAdapterState>>,
+    react_adapter: bool,
     owner: PreviewWebviewOwner,
 }
 
@@ -174,6 +175,9 @@ fn adapter_bridge_script(
     endpoint: &tauri::Url,
     source_paths: &[String],
     project_root: &str,
+    source_prefix: Option<&str>,
+    revision_files: &[String],
+    react_adapter: bool,
 ) -> Result<String, IpcError> {
     let config = serde_json::json!({
         "sessionId": session_id,
@@ -194,11 +198,19 @@ fn adapter_bridge_script(
         "sourcePathLimit": MAX_REACT_SOURCE_PATHS,
         "projectRoot": project_root,
         "focusEvent": PREVIEW_ADAPTER_FOCUS_EVENT,
+        "sourcePrefix": source_prefix,
+        "revisionFiles": revision_files,
     });
+    let install = if react_adapter {
+        "installReactPreviewAdapter(window,config)"
+    } else {
+        "installVuePreviewAdapter(window,config)"
+    };
     Ok(format!(
-        "{}\n{}\ninstallPreviewAdapterBridge(window,{config});installReactPreviewAdapter(window,{config})",
+        "{}\n{}\n{}\nif(installPreviewAdapterBridge(window,{config})){{try{{{install}}}catch{{window.gitvanePreviewAdapter.send({{kind:'error'}})}}}}",
         include_str!("preview_adapter_bridge.js"),
         include_str!("../../crates/workspace-runtime/src/preview_react_adapter.js"),
+        include_str!("../../crates/workspace-runtime/src/vue_preview_adapter.js")
     ))
 }
 
@@ -480,12 +492,14 @@ pub async fn open_preview_webview(
         if !entry.owner.claim(owner) {
             return Err(refused());
         }
-        let (source_paths, refresh) = {
-            let mut adapter = entry.adapter.lock().map_err(|_| failed())?;
-            adapter.source_paths(&changed_paths).map_err(|_| refused())?
-        };
-        if let Some(script) = preview_source_paths_script(&source_paths, refresh)? {
-            entry.webview.eval(script).map_err(|_| failed())?;
+        if entry.react_adapter {
+            let (source_paths, refresh) = {
+                let mut adapter = entry.adapter.lock().map_err(|_| failed())?;
+                adapter.source_paths(&changed_paths).map_err(|_| refused())?
+            };
+            if let Some(script) = preview_source_paths_script(&source_paths, refresh)? {
+                entry.webview.eval(script).map_err(|_| failed())?;
+            }
         }
         return Ok(());
     }
@@ -499,15 +513,35 @@ pub async fn open_preview_webview(
         return Err(refused());
     }
     let bounds = state.pending.get(&key).map(|(_, bounds)| *bounds).ok_or_else(refused)?;
-    let revision_root = service.live_revision_root(&key.identity, key.generation).ok().flatten();
-    let project_root = match service.settings(key.identity.clone()) {
-        Ok(Some(settings)) => settings.proposal.project_root,
-        Ok(None) | Err(_) => String::new(),
+    let (adapter_state, source_prefix, revision_files, source_paths, react_adapter) = match service
+        .live_adapter_source(&key.identity, key.generation)
+    {
+        Ok(Some(source)) => {
+            let react_adapter = source.revision_files.is_empty();
+            let (adapter, source_paths) = if react_adapter {
+                PreviewAdapterState::with_initial_source_paths(Some(source.root), &changed_paths)
+            } else {
+                (
+                    PreviewAdapterState::for_revision(source.root, source.revision_files.clone()),
+                    Vec::new(),
+                )
+            };
+            (
+                adapter,
+                Some(source.source_prefix),
+                source.revision_files,
+                source_paths,
+                react_adapter,
+            )
+        }
+        Ok(None) | Err(_) => {
+            (PreviewAdapterState::unavailable(), None, Vec::new(), Vec::new(), false)
+        }
     };
-    let (adapter_state, source_paths) = if project_root.is_empty() {
-        (PreviewAdapterState::unavailable(), Vec::new())
-    } else {
-        PreviewAdapterState::with_initial_source_paths(revision_root, &changed_paths)
+    let project_root = match source_prefix.as_deref() {
+        Some("") => ".",
+        Some(prefix) => prefix.trim_end_matches('/'),
+        None => "",
     };
     let adapter = Arc::new(Mutex::new(adapter_state));
     let adapter_receiver = Arc::clone(&adapter);
@@ -522,7 +556,10 @@ pub async fn open_preview_webview(
         &key.identity.revision,
         &endpoint,
         &source_paths,
-        &project_root,
+        project_root,
+        source_prefix.as_deref(),
+        &revision_files,
+        react_adapter,
     )?;
     let label = label()?;
     let adapter_label = label.clone();
@@ -619,7 +656,13 @@ pub async fn open_preview_webview(
     };
     state.open.insert(
         key.clone(),
-        PreviewWebview { webview, data_directory, adapter, owner: PreviewWebviewOwner::new(owner) },
+        PreviewWebview {
+            webview,
+            data_directory,
+            adapter,
+            react_adapter,
+            owner: PreviewWebviewOwner::new(owner),
+        },
     );
     if !matches!(live_endpoint(&key, &service), Ok(current) if current == expected_endpoint) {
         close_registered(&mut state, &key)?;

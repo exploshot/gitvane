@@ -153,11 +153,9 @@ fn preview_initial_manifest_failure_keeps_revision_root_for_refresh() {
     assert_eq!(snapshot.instances.len(), 1);
     assert_eq!(snapshot.instances[0].source.path, "src/Later.vue");
     let source = include_str!("../src/preview_commands.rs");
-    assert!(
-        source.contains(
-            "PreviewAdapterState::with_initial_source_paths(revision_root, &changed_paths)"
-        )
-    );
+    assert!(source.contains(
+        "PreviewAdapterState::with_initial_source_paths(Some(source.root), &changed_paths)"
+    ));
 }
 
 #[test]
@@ -226,6 +224,20 @@ fn preview_manifest_refresh_acknowledges_old_mount_before_new_handshake() {
     assert!(!snapshot.instances.is_empty());
     assert_eq!(snapshot.instances.len(), 1);
     assert_eq!(snapshot.instances[0].source.path, "src/Later.vue");
+}
+
+#[test]
+fn preview_webview_adapter_uses_running_guest_launch_source() {
+    let source = include_str!("../src/preview_commands.rs");
+    let opening =
+        source.split("pub async fn open_preview_webview(").nth(1).expect("preview webview command");
+    let opening = opening.split("#[tauri::command]").next().expect("preview webview body");
+    assert!(opening.contains(".live_adapter_source(&key.identity, key.generation)"));
+    assert!(opening.contains("PreviewAdapterState::for_revision("));
+    assert!(opening.contains("source.revision_files.clone()"));
+    assert!(opening.contains("&revision_files"));
+    assert!(source.contains("\"revisionFiles\": revision_files"));
+    assert!(!opening.contains("service.settings(key.identity.clone())"));
 }
 
 fn glob_matches(pattern: &str, value: &str) -> bool {

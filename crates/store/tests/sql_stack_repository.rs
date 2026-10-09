@@ -176,7 +176,7 @@ fn named_stack_create_racing_with_stale_update_rejects_duplicate_branch_membersh
     let competing = store::load_stack(&mut reader, RACING_STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("new stack loaded")
         .expect("new stack persisted");
-    assert_eq!(competing, created);
+    assert_eq!(&competing, created);
 }
 
 #[test]

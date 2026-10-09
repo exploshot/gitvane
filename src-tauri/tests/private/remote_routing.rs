@@ -1652,6 +1652,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("repository_lease_handoff_refused", IpcErrorCode::RepositoryLeaseHandoffRefused),
         ("agent_lease_not_found", IpcErrorCode::AgentLeaseNotFound),
         ("remote_transport", IpcErrorCode::Transport),
+        ("remote_peer_closed", IpcErrorCode::Transport),
         ("remote_connect", IpcErrorCode::RemoteConnect),
         ("remote_connect_invalid_intent", IpcErrorCode::RemoteConnect),
         ("remote_connect_input_too_large", IpcErrorCode::RemoteConnect),
@@ -1835,6 +1836,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("history_pin_retirement_overflow", IpcErrorCode::HistoryPinRetirementOverflow),
         ("structural_helper_cleanup", IpcErrorCode::StructuralHelperCleanup),
     ];
+    assert!(!shared_errors::ERROR_CODES.is_empty());
     assert!(cases.len() >= shared_errors::ERROR_CODES.len());
     assert_eq!(cases.len(), shared_errors::ERROR_CODES.len());
     for code in shared_errors::ERROR_CODES {

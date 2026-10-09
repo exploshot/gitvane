@@ -472,7 +472,8 @@ fn repository_fixture_uses_original_root_after_source_path_swap() {
         },
         || {},
     );
-    let relative = transfer.path().strip_prefix(&fixture.checkout).expect("relative fixture");
+    let transfer_path = transfer.path();
+    let relative = transfer_path.strip_prefix(&fixture.checkout).expect("relative fixture");
     assert_eq!(
         fs::read(moved.join(relative).join(INITIAL_FILE)).expect("copied file"),
         INITIAL_FILE_BYTES
@@ -526,8 +527,9 @@ fn repository_fixture_writes_through_held_directory_after_parent_swap() {
         .permissions()
         .mode();
     assert_eq!(mode & PERMISSION_BITS_MASK, PRIVATE_DIRECTORY_MODE_BITS);
+    let transfer_path = transfer.path();
     let relative =
-        transfer.path().strip_prefix(&fixture.identity.canonical_path).expect("relative fixture");
+        transfer_path.strip_prefix(&fixture.identity.canonical_path).expect("relative fixture");
     assert_eq!(
         fs::read(moved.join(relative).join(INITIAL_FILE)).expect("moved fixture file"),
         INITIAL_FILE_BYTES

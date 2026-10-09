@@ -1,4 +1,5 @@
 use super::*;
+use providers_remote::MAX_PENDING_WORKER_FRAMES;
 use shared_types::remote_workers::{WorkerOutcome, WorkerProfileLabel};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -10,6 +11,54 @@ const SUBTREE_REF: &str = "HEAD";
 const SUBTREE_REMOTE_NAME: &str = "origin";
 const SUBMODULE_PATH: &str = "vendor/library";
 const SUBMODULE_NETWORK_URL: &str = "https://example.invalid/repo.git";
+const PENDING_FRAME_GRANT: &str = "grant-pending-frame-123456789";
+const PENDING_FRAME_LEASE: &str = "0123456789abcdef0123456789abcdef";
+
+#[tokio::test]
+async fn revocation_of_pending_frame_keeps_terminal_sequence_contiguous() {
+    let welcome = welcome("session-pending-frame-123456789");
+    let mut stream = FrameStream {
+        session_id: welcome.session_id,
+        incarnation: welcome.incarnation,
+        grant_id: RemoteGrantId::try_from(PENDING_FRAME_GRANT.to_owned()).unwrap(),
+        lease: RemoteLeaseId::try_from(PENDING_FRAME_LEASE.to_owned()).unwrap(),
+        sequence: 0,
+    };
+    let (sink, mut receiver) = worker_frame_channel();
+    for _ in 0..MAX_PENDING_WORKER_FRAMES {
+        stream.send(&sink, WorkerOutputUpdate::FrameLimitExceeded {}).await.unwrap();
+    }
+    assert_eq!(stream.sequence, MAX_PENDING_WORKER_FRAMES as u64);
+
+    let mut pending = Box::pin(stream.send(&sink, WorkerOutputUpdate::FrameLimitExceeded {}));
+    let first_poll =
+        std::future::poll_fn(|context| std::task::Poll::Ready(pending.as_mut().poll(context)))
+            .await;
+    assert!(first_poll.is_pending());
+    let revoked = Cancellation::default();
+    revoked.request();
+    tokio::select! {
+        biased;
+        _ = revoked.cancelled() => {},
+        result = &mut pending => panic!("pending frame queued after revocation: {result:?}"),
+    }
+    drop(pending);
+
+    let mut received = 0;
+    for expected in 1..=MAX_PENDING_WORKER_FRAMES as u64 {
+        let frame = receiver.next().await.unwrap();
+        assert_eq!(frame.sequence().value(), expected);
+        received += 1;
+    }
+    assert_eq!(received, MAX_PENDING_WORKER_FRAMES);
+    assert_eq!(stream.sequence, received as u64);
+    let terminal =
+        stream.frame(WorkerOutputUpdate::Finished { outcome: WorkerOutcome::Fenced {} }).unwrap();
+    sink.send_terminal(terminal, TerminalReceipt::new(|_| {})).await;
+    let terminal = receiver.next().await.unwrap();
+    assert_eq!(terminal.sequence().value(), received as u64 + 1);
+    assert!(terminal.update().is_terminal());
+}
 
 fn commit_subtree_fixture(repository: &git2::Repository, path: &Path, body: &str) {
     std::fs::write(path.join(SUBTREE_SOURCE_FILE), body).unwrap();

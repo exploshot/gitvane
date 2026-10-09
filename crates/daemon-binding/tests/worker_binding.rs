@@ -2396,8 +2396,11 @@ async fn launch_under_another_sessions_grant_is_refused_before_spawn() -> TestRe
 
 const DRAINED_READY_FRAME: usize = 1;
 const GUEST_PROTOCOL_RESERVED_UPDATES: usize = 2;
-const OUTPUT_UPDATES: usize =
-    MAX_PENDING_WORKER_FRAMES + DRAINED_READY_FRAME + GUEST_PROTOCOL_RESERVED_UPDATES;
+const PENDING_FRAME_IN_FLIGHT: usize = 1;
+const OUTPUT_UPDATES: usize = MAX_PENDING_WORKER_FRAMES
+    + DRAINED_READY_FRAME
+    + GUEST_PROTOCOL_RESERVED_UPDATES
+    + PENDING_FRAME_IN_FLIGHT;
 const GUEST_LEASE_CAPACITY: usize = 2;
 const GRANT_COUNT: usize = 2;
 const PROTOCOL_LIMIT: usize = 4096;
@@ -2822,6 +2825,25 @@ async fn revocation_drains_contained_worker_while_output_queue_is_full() -> Test
     stop_gate.notify_one();
     assert!(timeout(FENCE_WAIT, revocation).await???);
     assert!(fixture.leases.snapshot()?.is_empty());
+    let mut sequence = ready.sequence().value();
+    let mut queued = 0;
+    let terminal = timeout(WAIT, async {
+        loop {
+            let frame = frames.next().await?;
+            sequence += 1;
+            assert_eq!(frame.sequence().value(), sequence);
+            if frame.update().is_terminal() {
+                break Ok::<_, Error>(frame);
+            }
+            queued += 1;
+        }
+    })
+    .await??;
+    assert_eq!(queued, MAX_PENDING_WORKER_FRAMES);
+    assert_eq!(
+        terminal.update(),
+        &WorkerOutputUpdate::Finished { outcome: WorkerOutcome::Fenced {} }
+    );
     drop(frames);
     fixture.binding.close_session(&fixture.welcome.session_id)?;
     timeout(WAIT, fixture.binding.shutdown_and_drain()).await??;

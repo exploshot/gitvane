@@ -646,10 +646,9 @@ struct FrameStream {
     sequence: u64,
 }
 impl FrameStream {
-    fn frame(&mut self, update: WorkerOutputUpdate) -> Result<WorkerOutputFrame> {
+    fn frame(&self, update: WorkerOutputUpdate) -> Result<WorkerOutputFrame> {
         let sequence =
             self.sequence.checked_add(1).ok_or_else(|| refusal(WORKER_SEQUENCE_EXHAUSTED))?;
-        self.sequence = sequence;
         Ok(WorkerOutputFrame::new(
             self.session_id.clone(),
             self.incarnation.clone(),
@@ -660,7 +659,11 @@ impl FrameStream {
         ))
     }
     async fn send(&mut self, sink: &WorkerFrameSink, update: WorkerOutputUpdate) -> Result<()> {
-        sink.send(self.frame(update)?).await
+        let frame = self.frame(update)?;
+        let sequence = frame.sequence().value();
+        sink.send(frame).await?;
+        self.sequence = sequence;
+        Ok(())
     }
 }
 

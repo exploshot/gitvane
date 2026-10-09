@@ -142,6 +142,7 @@ fn checked_in_proposal_does_not_grant_local_execution_or_expose_secrets() {
     let settings = PreviewSettings {
         identity: identity(),
         proposal: proposal.clone(),
+        proposal_sha256: proposal.digest().expect("digest"),
         local_authorization: Some(authorization),
     };
     settings.validate().expect("settings");
@@ -150,9 +151,12 @@ fn checked_in_proposal_does_not_grant_local_execution_or_expose_secrets() {
     assert!(!json.contains(SECRET_VALUE));
     let mut changed = proposal;
     changed.start.args.push("changed".to_owned());
-    let mut stale = settings;
+    let mut stale = settings.clone();
     stale.proposal = changed;
     assert_eq!(stale.validate(), Err(PreviewRejection::Unauthorized));
+    let mismatched_digest =
+        PreviewSettings { local_authorization: None, proposal_sha256: "0".repeat(64), ..settings };
+    assert_eq!(mismatched_digest.validate(), Err(PreviewRejection::InvalidConfiguration));
     assert!(PreviewStartAuthorization::reviewer_action(identity()).is_ok());
 }
 

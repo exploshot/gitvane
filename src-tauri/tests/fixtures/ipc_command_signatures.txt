@@ -128,9 +128,13 @@ async resolveLocalReviewThread(request: ResolveLocalReviewThreadRequest) : Promi
 async listLocalReviewThreads(request: ListLocalReviewThreadsRequest) : Promise<Result<LocalReviewThreadListOutcome, IpcError>> {
 async runLocalChecks(request: RunLocalChecksRequest) : Promise<Result<RunLocalChecksOutcome, IpcError>> {
 async getLatestLocalCheckRun(request: GetLatestLocalCheckRunRequest) : Promise<Result<LocalCheckRun | null, IpcError>> {
-async savePreviewProposal(identity: PreviewIdentity, layers: PreviewProposalLayer[], context: ResolutionContext) : Promise<Result<null, IpcError>> {
+async savePreviewProposal(identity: PreviewIdentity, layers: PreviewProposalLayer[], context: ResolutionContext, expectedPriorDigest: string | null) : Promise<Result<string, IpcError>> {
+async readPreviewConfigurationSource(repositoryPath: string, identity: PreviewIdentity, detectionOnly: boolean) : Promise<Result<PreviewConfigurationOutcome, IpcError>> {
+async exportPreviewConfiguration(proposal: PreviewProposal) : Promise<Result<string, IpcError>> {
+async writePreviewConfiguration(repositoryPath: string, proposal: PreviewProposal) : Promise<Result<PreviewExportOutcome, IpcError>> {
 async authorizePreviewConfiguration(identity: PreviewIdentity, authorization: PreviewLocalAuthorization) : Promise<Result<null, IpcError>> {
 async revokePreviewAuthorization(identity: PreviewIdentity) : Promise<Result<null, IpcError>> {
+async approvePreviewConfiguration(identity: PreviewIdentity, expectedProposalDigest: string) : Promise<Result<null, IpcError>> {
 async getPreviewConfiguration(identity: PreviewIdentity) : Promise<Result<PreviewSettingsOutcome, IpcError>> {
 async resolvePreviewIdentity(repositoryPath: string, pullRequestId: string, revision: string) : Promise<Result<PreviewIdentityOutcome, IpcError>> {
 async startPreview(request: StartPreviewRequest) : Promise<Result<PreviewStartOutcome, IpcError>> {

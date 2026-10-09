@@ -140,6 +140,10 @@ pub enum DispatchPhase {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("preview draft changed since it was read")]
+    PreviewDraftStale,
+    #[error("preview proposal changed since it was reviewed")]
+    PreviewProposalStale,
     #[error("microVM refused at {stage}: {reason}")]
     MicroVmRefused { stage: MicroVmStage, reason: MicroVmRefusal },
     #[error("microVM failed at {stage} for session {session_id}")]

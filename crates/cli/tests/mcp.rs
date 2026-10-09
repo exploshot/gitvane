@@ -42,6 +42,7 @@ fn mcp_preview_authorization_requires_operator_action() {
     let tools = listed["result"]["tools"].as_array().expect("tools");
     assert!(!tools.is_empty());
     assert_eq!(tools.iter().filter(|tool| tool["name"] == "preview.config.authorize").count(), 0);
+    assert_eq!(tools.iter().filter(|tool| tool["name"] == "preview.config.approve").count(), 0);
     assert_eq!(tools.iter().filter(|tool| tool["name"] == "preview.start").count(), 1);
     let denied = call_tool(
         &mut server,
@@ -141,6 +142,18 @@ fn mcp_preview_start_enters_owner_validation_for_an_admitted_source() {
         json!({"kind":"unavailable","value":"configuration"}),
         "{reply}"
     );
+}
+
+#[test]
+fn mcp_advertises_preview_export_with_the_pull_request_argument() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1718, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("tools");
+    assert!(!tools.is_empty());
+    let exports = tools.iter().filter(|tool| tool["name"] == "preview.export").collect::<Vec<_>>();
+    assert_eq!(exports.len(), 1);
+    assert_eq!(exports[0]["inputSchema"]["required"], json!(["pr"]));
 }
 
 #[test]

@@ -1165,6 +1165,115 @@ const PREVIEW_TEST_ENDPOINT: &str = "http://127.0.0.1:3000";
 const HTTP_PROBE_OK: u16 = 200;
 const HTTP_PROBE_NOT_FOUND: u16 = 404;
 
+#[test]
+fn local_approval_is_bound_to_the_current_proposal_digest() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let service = PreviewService::new(Arc::clone(&store));
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: "a".repeat(PREVIEW_OID_BYTES),
+    };
+    let first = proposal();
+    put_proposal(&store, identity.clone(), first.clone()).expect("first proposal");
+    assert!(
+        service
+            .settings(identity.clone())
+            .expect("settings")
+            .expect("proposal")
+            .local_authorization
+            .is_none()
+    );
+    service.approve(identity.clone(), first.digest().expect("digest")).expect("approve");
+    let approved = service.settings(identity.clone()).expect("settings").expect("proposal");
+    assert_eq!(
+        approved.local_authorization.expect("authorization").proposal_sha256,
+        first.digest().expect("digest")
+    );
+    let mut changed = first;
+    changed.start.args.push("dev".to_owned());
+    put_proposal(&store, identity.clone(), changed).expect("changed proposal");
+    assert!(
+        service
+            .settings(identity)
+            .expect("settings")
+            .expect("proposal")
+            .local_authorization
+            .is_none()
+    );
+}
+
+#[test]
+fn approval_refuses_a_proposal_saved_after_the_reviewer_read_it() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let service = PreviewService::new(Arc::clone(&store));
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: "a".repeat(PREVIEW_OID_BYTES),
+    };
+    let first = proposal();
+    put_proposal(&store, identity.clone(), first).expect("first proposal");
+    let reviewed_digest =
+        service.settings(identity.clone()).expect("settings").expect("proposal").proposal_sha256;
+    let mut second = proposal();
+    second.start.args.push("changed".to_owned());
+    put_proposal(&store, identity.clone(), second.clone()).expect("second proposal");
+
+    let rejected = service.approve(identity.clone(), reviewed_digest);
+    assert!(matches!(rejected, Err(shared_errors::Error::PreviewProposalStale)));
+    let stored = service.settings(identity).expect("settings").expect("proposal");
+    assert_eq!(stored.proposal, second);
+    assert!(stored.local_authorization.is_none());
+}
+
+#[test]
+fn preview_service_rejects_an_older_draft_that_arrives_after_a_newer_write() {
+    let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let service = PreviewService::new(Arc::clone(&store));
+    let identity = PreviewIdentity {
+        repository_identity: "directory:1:2".to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: "a".repeat(PREVIEW_OID_BYTES),
+    };
+    let first = proposal();
+    let layer = |proposal: PreviewProposal| PreviewProposalLayer {
+        scope: ConfigurationScope::Repository,
+        proposal,
+    };
+    let context = shared_types::repository_configuration::ResolutionContext::default();
+    let saved_digest = service
+        .save_proposals(identity.clone(), vec![layer(first.clone())], context.clone(), None)
+        .expect("first proposal");
+    let prior_digest = first.digest().expect("first digest");
+    assert_eq!(saved_digest, prior_digest);
+    let mut newer = first.clone();
+    newer.start.args.push("newer".to_owned());
+    let mut older = first;
+    older.start.args.push("older".to_owned());
+    let saved_digest = service
+        .save_proposals(
+            identity.clone(),
+            vec![layer(newer.clone())],
+            context.clone(),
+            Some(prior_digest.clone()),
+        )
+        .expect("newer proposal");
+    assert_eq!(saved_digest, newer.digest().expect("newer digest"));
+    let stale =
+        service.save_proposals(identity.clone(), vec![layer(older)], context, Some(prior_digest));
+    assert!(matches!(stale, Err(shared_errors::Error::PreviewDraftStale)));
+    let stored = service.settings(identity).expect("settings").expect("proposal");
+    assert_eq!(stored.proposal, newer);
+    assert_eq!(stored.proposal_sha256, saved_digest);
+}
+
 fn commit(repository: &Repository, root: &Path, content: &str) -> git2::Oid {
     let file = root.join("web/index.html");
     std::fs::create_dir_all(file.parent().expect("parent")).expect("web directory");
@@ -1212,7 +1321,9 @@ fn put_proposal(
         scope: ConfigurationScope::Repository,
         proposal: proposal.clone(),
     }];
-    store.put_preview_layers(identity, layers, proposal)
+    let expected =
+        store.get_preview_settings(identity.clone())?.map(|settings| settings.proposal_sha256);
+    store.put_preview_layers(identity, layers, proposal, expected)
 }
 
 fn begin_authorized_session(store: &store::SqlStore, identity: PreviewIdentity) -> PreviewSession {
@@ -2225,6 +2336,7 @@ async fn preview_identity_tracks_the_current_revision_and_scoped_proposal() {
                 proposal: proposal.clone(),
             }],
             first_context,
+            None,
         )
         .expect("scoped proposal");
     service
@@ -2621,6 +2733,7 @@ fn launch_fixture_with_proposal(
                         .to_owned(),
                 ),
             },
+            None,
         )
         .expect("proposal");
     service
@@ -2730,6 +2843,12 @@ async fn preview_adapter_source_keeps_launch_project_root_after_settings_change(
     let mut changed = proposal();
     changed.project_root = ".".to_owned();
     let repository = Repository::open(fixture._repository.path()).expect("repository");
+    let prior_digest = fixture
+        .service
+        .settings(fixture.identity.clone())
+        .expect("settings")
+        .expect("configured")
+        .proposal_sha256;
     fixture
         .service
         .save_proposals(
@@ -2746,6 +2865,7 @@ async fn preview_adapter_source_keeps_launch_project_root_after_settings_change(
                         .to_owned(),
                 ),
             },
+            Some(prior_digest),
         )
         .expect("changed settings");
     assert_eq!(
@@ -3089,6 +3209,7 @@ async fn completed_preview_logs_are_evicted_and_active_logs_share_budget() {
                         .to_owned(),
                 ),
             },
+            None,
         )
         .expect("second proposal");
     fixture

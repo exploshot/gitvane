@@ -6,10 +6,11 @@ use serde::{Deserialize, Serialize};
 use shared_types::preview::{
     MAX_PREVIEW_ADAPTER_MESSAGE_BYTES, PREVIEW_ADAPTER_HOST_CAPABILITIES,
     PREVIEW_ADAPTER_PROTOCOL_VERSION, PreviewAdapterEnvelope, PreviewAdapterHostCommand,
-    PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewConnection, PreviewIdentity,
-    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewProposalLayer,
-    PreviewRouteAvailability, PreviewSession, PreviewSessionOutcome, PreviewSettingsOutcome,
-    PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest, validate_preview_route,
+    PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewConfigurationOutcome, PreviewConnection,
+    PreviewExportOutcome, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
+    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewRouteAvailability, PreviewSession,
+    PreviewSessionOutcome, PreviewSettingsOutcome, PreviewStartOutcome, PreviewUnavailable,
+    StartPreviewRequest, validate_preview_route,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use specta::Type;
@@ -882,9 +883,57 @@ pub async fn save_preview_proposal(
     identity: PreviewIdentity,
     layers: Vec<PreviewProposalLayer>,
     context: ResolutionContext,
+    expected_prior_digest: Option<String>,
     service: State<'_, Arc<PreviewService>>,
-) -> Result<(), IpcError> {
-    service.save_proposals(identity, layers, context).map_err(IpcError::from)
+) -> Result<String, IpcError> {
+    service.save_proposals(identity, layers, context, expected_prior_digest).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn read_preview_configuration_source(
+    repository_path: String,
+    identity: PreviewIdentity,
+    detection_only: bool,
+    service: State<'_, Arc<PreviewService>>,
+) -> Result<PreviewConfigurationOutcome, IpcError> {
+    let context = match service.configuration_context(&repository_path, &identity).await {
+        Ok(context) => context,
+        Err(reason) => return Ok(PreviewConfigurationOutcome::Unavailable(reason)),
+    };
+    let path = repository_path.clone();
+    let service = Arc::clone(&service);
+    match run_repository_operation(repository_path, GitOperationKind::Read, move || {
+        Ok(service.configuration_source(&path, &identity, &context, detection_only))
+    })
+    .await
+    {
+        Ok(outcome) => Ok(outcome),
+        Err(_) => Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository)),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn export_preview_configuration(proposal: PreviewProposal) -> Result<String, IpcError> {
+    workspace_runtime::preview_configuration::export_preview_yaml(&proposal).map_err(|_| refused())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn write_preview_configuration(
+    repository_path: String,
+    proposal: PreviewProposal,
+) -> Result<PreviewExportOutcome, IpcError> {
+    let path = repository_path.clone();
+    match run_repository_operation(repository_path, GitOperationKind::Mutation, move || {
+        Ok(workspace_runtime::preview_configuration::write_preview_configuration(&path, &proposal))
+    })
+    .await
+    {
+        Ok(outcome) => Ok(outcome),
+        Err(_) => Ok(PreviewExportOutcome::Unavailable(PreviewUnavailable::Repository)),
+    }
 }
 
 #[tauri::command]
@@ -904,6 +953,16 @@ pub async fn revoke_preview_authorization(
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<(), IpcError> {
     service.revoke_authorization(identity).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn approve_preview_configuration(
+    identity: PreviewIdentity,
+    expected_proposal_digest: String,
+    service: State<'_, Arc<PreviewService>>,
+) -> Result<(), IpcError> {
+    service.approve(identity, expected_proposal_digest).map_err(IpcError::from)
 }
 
 #[tauri::command]

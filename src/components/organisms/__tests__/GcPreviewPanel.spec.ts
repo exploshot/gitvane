@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcPreviewPanel from '@/components/organisms/GcPreviewPanel.vue'
 import { PREVIEW_COPY, PREVIEW_LOG_CHAR_LIMIT, PREVIEW_PANEL_DEFAULT_WIDTH_PX, PREVIEW_POLL_MS, PREVIEW_RESIZE_STEP_PX, PREVIEW_VIEWPORT_THROTTLE_MS } from '@/constants/preview'
 
-const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn() }))
+const preview = vi.hoisted(() => ({ records: {} as Record<string, unknown>, open: vi.fn(), refresh: vi.fn(), start: vi.fn(), stop: vi.fn(), editDraft: vi.fn(), saveDetectedDraft: vi.fn(), approve: vi.fn(), exportDraft: vi.fn() }))
 const browser = vi.hoisted(() => ({
   owner: 0,
   nextPreviewWebviewOwner: vi.fn(),
@@ -42,10 +42,10 @@ beforeEach(() => {
 
 function runningSession(revision = REVISION): void {
   preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
-    staleRevision: null, unavailable: null, error: null, loading: false, starting: false, stopping: false,
-    session: { identity: { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
+    staleRevision: null, starting: false, stopping: false,
+    status: { kind: 'configured', session: { identity: { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1',
       pullRequestId: 'pull:1', revision }, generation: 2, phase: 'running', connection: 'connected',
-    endpoint: 'http://127.0.0.1:45678', logs: [], droppedLogBytes: 0 } }
+    endpoint: 'http://127.0.0.1:45678', logs: [], droppedLogBytes: 0 } } }
 }
 
 function measuredSurface(): void {
@@ -55,15 +55,114 @@ function measuredSurface(): void {
 }
 
 describe('GcPreviewPanel', () => {
+  it('shows checked-in configuration rejection without offering approval', () => {
+    preview.records.review = { status: { kind: 'rejected', reason: 'invalidConfiguration' }, settings: null, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.rejection('invalidConfiguration'))
+    expect(wrapper.find('[data-ui="preview.approve"]').exists()).toBe(false)
+  })
+
+  it('renders a configuration rejection after a session failure', () => {
+    preview.records.review = { status: { kind: 'rejected', reason: 'invalidConfiguration' },
+      error: PREVIEW_COPY.error, settings: null, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.rejection('invalidConfiguration'))
+    expect(wrapper.find('[data-ui="preview.approve"]').exists()).toBe(false)
+  })
+
+  it('keeps a rejected detected draft editable for correction', async () => {
+    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'toolchain', projectRoot: '.' }
+    preview.records.review = { status: { kind: 'rejected', reason: 'invalidConfiguration' },
+      source: 'detected', draftText: '{', settings: { localAuthorization: null, proposal }, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.find('[data-ui="preview.draft"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="preview.approve"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="preview.save-draft"]').trigger('click')
+    expect(preview.saveDetectedDraft).toHaveBeenCalledWith(props.tabId)
+  })
+
+  it('shows a configuration conflict and keeps approval disabled while the local draft is editable', () => {
+    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'toolchain', projectRoot: 'web' }
+    preview.records.review = { status: { kind: 'conflict' }, source: 'detected',
+      draftText: JSON.stringify(proposal, null, 2), draftRevision: 1, savedDraftRevision: 1,
+      settings: { localAuthorization: null, proposal: { ...proposal, projectRoot: 'app' } }, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.configurationChanged)
+    expect(wrapper.find('[data-ui="preview.draft"]').exists()).toBe(true)
+    expect(wrapper.find('.preview-meta').text()).not.toContain('app')
+    expect(wrapper.find('[data-ui="preview.approve"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="preview.start"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="preview.export-draft"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('shows a detected draft editor and approval as separate actions', async () => {
+    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' }
+    preview.records.review = { status: { kind: 'configured', session: null }, source: 'detected',
+      identity: { repositoryIdentity: 'directory:1:2' }, draftText: JSON.stringify(proposal, null, 2),
+      settings: { localAuthorization: null, proposal },
+      staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.text()).toContain(PREVIEW_COPY.sourceDetected)
+    expect(wrapper.find('[data-ui="preview.draft"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="preview.draft"]').setValue(JSON.stringify({ ...proposal, projectRoot: 'web' }))
+    expect(preview.editDraft).toHaveBeenCalledWith(props.tabId, JSON.stringify({ ...proposal, projectRoot: 'web' }))
+    await wrapper.get('[data-ui="preview.save-draft"]').trigger('click')
+    expect(preview.saveDetectedDraft).toHaveBeenCalledWith(props.tabId)
+    expect(preview.approve).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="preview.approve"]').trigger('click')
+    expect(preview.approve).toHaveBeenCalledWith(props.tabId)
+  })
+
+  it('disables Save while a detected draft save is pending', () => {
+    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' }
+    preview.records.review = { status: { kind: 'configured', session: null }, source: 'detected',
+      draftText: JSON.stringify(proposal, null, 2), savingDraft: true,
+      settings: { localAuthorization: null, proposal }, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    const save = wrapper.get('[data-ui="preview.save-draft"]')
+    expect(save.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="preview.approve"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="preview.export-draft"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('keeps approval and execution disabled while detected edits are unsaved', () => {
+    preview.records.review = { status: { kind: 'configured', session: null }, source: 'detected',
+      identity: { repositoryIdentity: 'directory:1:2' }, draftText: '{"projectRoot":"web"}',
+      settings: { localAuthorization: null, proposal: { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' } },
+      staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.approve"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="preview.start"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="preview.export-draft"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('keeps approval disabled for a newer unsaved draft revision', () => {
+    const proposal = { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: 'web' }
+    preview.records.review = { status: { kind: 'configured', session: null }, source: 'detected',
+      identity: { repositoryIdentity: 'directory:1:2' }, draftText: JSON.stringify(proposal, null, 2),
+      draftRevision: 2, savedDraftRevision: 1, settings: { localAuthorization: null, proposal }, staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.approve"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="preview.export-draft"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('shows local authorization as the next step for an unapproved draft', () => {
+    preview.records.review = { status: { kind: 'configured', session: null },
+      source: 'file', settings: { localAuthorization: null, proposal: { capabilities: { browser: true }, image: 'image', toolchain: 'node', projectRoot: '.' } },
+      staleRevision: null }
+    const wrapper = mount(GcPreviewPanel, { props })
+    expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.authorization)
+  })
+
   it('keeps transient preparation progress out of the panel', () => {
-    preview.records.review = { loading: true, session: null, staleRevision: null }
+    preview.records.review = { status: { kind: 'loading' }, staleRevision: null }
     const wrapper = mount(GcPreviewPanel, { props })
     expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe('')
   })
 
   it('shows a typed unavailable state and keeps execution behind the Start action', async () => {
-    preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null, session: null,
-      staleRevision: null, unavailable: 'repository', error: null, loading: false, starting: false, stopping: false }
+    preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
+      staleRevision: null, status: { kind: 'unavailable', reason: 'repository' }, starting: false, stopping: false }
     const wrapper = mount(GcPreviewPanel, { props })
     expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.unavailableReason('repository'))
     expect(preview.start).not.toHaveBeenCalled()
@@ -73,11 +172,9 @@ describe('GcPreviewPanel', () => {
   })
 
   it('disables browser execution when the configuration does not support it', () => {
-    preview.records.review = { key: 'review', revision: REVISION, identity: null, session: null,
-      staleRevision: null, unavailable: null, error: null, loading: false, starting: false, stopping: false,
-      settings: { localAuthorization: { proposalSha256: 'digest' }, proposal: { capabilities: { browser: false },
-        image: 'image', toolchain: 'toolchain', projectRoot: '.', install: { executable: 'npm', args: ['ci'] },
-        start: { executable: 'npm', args: ['run'] }, readiness: { port: 3000, route: '/health' }, requirements: [] } } }
+    preview.records.review = { key: 'review', revision: REVISION, identity: null,
+      staleRevision: null, status: { kind: 'configured', session: null }, starting: false, stopping: false,
+      settings: { localAuthorization: { proposalSha256: 'digest' }, proposal: { capabilities: { browser: false }, image: 'image', toolchain: 'toolchain', projectRoot: '.', install: { executable: 'npm', args: ['ci'] }, start: { executable: 'npm', args: ['run'] }, readiness: { port: 3000, route: '/health' }, requirements: [] } } }
     const wrapper = mount(GcPreviewPanel, { props })
     expect(wrapper.get('[data-ui="preview.surface"]').text()).toBe(PREVIEW_COPY.unsupported)
     expect(wrapper.get('[data-ui="preview.start"]').attributes('disabled')).toBeDefined()
@@ -87,9 +184,9 @@ describe('GcPreviewPanel', () => {
   it('shows the exact stale revision and bounded logs', () => {
     const oldRevision = 'b'.repeat(OID_LENGTH)
     preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
-      staleRevision: oldRevision, unavailable: null, error: null, loading: false, starting: false, stopping: false,
-      session: { identity: { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1', pullRequestId: 'pull:1', revision: oldRevision },
-        generation: 1, phase: 'stopped', failure: null, logs: Array(PREVIEW_LOG_CHAR_LIMIT + 5).fill(65), droppedLogBytes: 5 } }
+      staleRevision: oldRevision, starting: false, stopping: false,
+      status: { kind: 'configured', session: { identity: { repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider:1', pullRequestId: 'pull:1', revision: oldRevision },
+        generation: 1, phase: 'stopped', failure: null, logs: Array(PREVIEW_LOG_CHAR_LIMIT + 5).fill(65), droppedLogBytes: 5 } } }
     const wrapper = mount(GcPreviewPanel, { props })
     expect(wrapper.text()).toContain(oldRevision)
     expect(wrapper.text()).toContain(PREVIEW_COPY.stale)
@@ -104,9 +201,9 @@ describe('GcPreviewPanel', () => {
 
   it('shows the forwarded endpoint while the embedded browser is unavailable', async () => {
     preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
-      staleRevision: null, unavailable: null, error: null, loading: false, starting: false, stopping: false,
-      session: { identity: { revision: REVISION }, generation: 2, phase: 'running', connection: 'connected',
-        endpoint: 'http://127.0.0.1:45678', logs: [], droppedLogBytes: 0 } }
+      staleRevision: null, starting: false, stopping: false,
+      status: { kind: 'configured', session: { identity: { revision: REVISION }, generation: 2, phase: 'running', connection: 'connected',
+        endpoint: 'http://127.0.0.1:45678', logs: [], droppedLogBytes: 0 } } }
     const wrapper = mount(GcPreviewPanel, { props })
     await flushPromises()
     expect((wrapper.get('input[readonly]').element as HTMLInputElement).value).toBe('http://127.0.0.1:45678')
@@ -115,9 +212,9 @@ describe('GcPreviewPanel', () => {
 
   it('hides a forwarded endpoint after the review revision changes', () => {
     preview.records.review = { key: 'review', revision: REVISION, identity: null, settings: null,
-      staleRevision: null, unavailable: null, error: null, loading: false, starting: false, stopping: false,
-      session: { identity: { revision: 'b'.repeat(OID_LENGTH) }, generation: 2, phase: 'running',
-        connection: 'connected', endpoint: 'http://127.0.0.1:45678', logs: [], droppedLogBytes: 0 } }
+      staleRevision: null, starting: false, stopping: false,
+      status: { kind: 'configured', session: { identity: { revision: 'b'.repeat(OID_LENGTH) }, generation: 2, phase: 'running',
+        connection: 'connected', endpoint: 'http://127.0.0.1:45678', logs: [], droppedLogBytes: 0 } } }
     const wrapper = mount(GcPreviewPanel, { props })
     expect((wrapper.get('input[readonly]').element as HTMLInputElement).value).toBe(PREVIEW_COPY.browserUnavailable)
     expect(wrapper.get('[data-ui="preview.surface"]').text()).toContain(PREVIEW_COPY.endpointUnavailable)

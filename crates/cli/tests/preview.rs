@@ -87,6 +87,7 @@ fn recorded_vm(
                 proposal: proposal.clone(),
             }],
             proposal.clone(),
+            None,
         )
         .expect("proposal");
     store

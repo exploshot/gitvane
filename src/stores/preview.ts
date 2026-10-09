@@ -1,26 +1,94 @@
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
-import { getPreviewConfiguration, getPreviewSession, resolvePreviewIdentity, startPreview, stopPreview } from '@/api/preview'
+import { approvePreviewConfiguration, exportPreviewConfiguration, getPreviewConfiguration, getPreviewSession, readPreviewConfigurationSource, resolvePreviewIdentity, savePreviewProposal, startPreview, stopPreview, writePreviewConfiguration } from '@/api/preview'
 import { PREVIEW_COPY } from '@/constants/preview'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import type { PreviewIdentity, PreviewSession, PreviewSettings, PreviewUnavailable } from '@/types/generated/bindings'
+import type { PreviewConfigurationSource, PreviewIdentity, PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSettings, PreviewUnavailable, ResolutionContext } from '@/types/generated/bindings'
 
 export interface PreviewState {
   key: string
   revision: string
   identity: PreviewIdentity | null
   settings: PreviewSettings | null
-  session: PreviewSession | null
+  source: PreviewConfigurationSource | null
+  context: ResolutionContext | null
+  status: PreviewStatus
+  draftText: string | null
+  draftRevision: number
+  savedDraftRevision: number
+  saveSequence: number
+  savingDraft: boolean
   staleRevision: string | null
-  unavailable: PreviewUnavailable | null
-  unavailableFromSessionLookup: boolean
   error: string | null
-  loading: boolean
   sessionLookups: number
   sessionLookupGeneration: number
+  unavailableFromSessionLookup: boolean
   starting: boolean
   stopping: boolean
   cancelRequested: boolean
+}
+
+export type PreviewStatus =
+  | { kind: 'loading' }
+  | { kind: 'configured'; session: PreviewSession | null }
+  | { kind: 'conflict' }
+  | { kind: 'rejected'; reason: PreviewRejection }
+  | { kind: 'unavailable'; reason: PreviewUnavailable }
+  | { kind: 'none' }
+
+export type PreviewStatusEvent =
+  | { kind: 'read'; status: PreviewStatus }
+  | { kind: 'poll'; outcome: { kind: 'session'; value: PreviewSession } | { kind: 'unavailable'; reason: PreviewUnavailable } | { kind: 'none' } | { kind: 'failed' } }
+  | { kind: 'action'; outcome: { kind: 'session'; value: PreviewSession } | { kind: 'rejected'; reason: PreviewRejection } | { kind: 'unavailable'; reason: PreviewUnavailable } }
+
+const PREVIEW_STATUS_PRECEDENCE = {
+  loading: { read: 'replace', poll: 'keep', action: 'keep' },
+  configured: { read: 'replace', poll: 'apply', action: 'apply' },
+  conflict: { read: 'replace', poll: 'keep', action: 'keep' },
+  rejected: { read: 'replace', poll: 'keep', action: 'keep' },
+  unavailable: { read: 'replace', poll: 'recoverSession', action: 'keep' },
+  none: { read: 'replace', poll: 'keep', action: 'keep' },
+} as const
+
+const INITIAL_DRAFT_REVISION = 0
+const INITIAL_SAVE_SEQUENCE = 0
+const STALE_DRAFT_CODE = 'preview_draft_stale'
+const STALE_PROPOSAL_CODE = 'preview_proposal_stale'
+
+function supersededSave(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'ipcError' in error
+    && typeof error.ipcError === 'object' && error.ipcError !== null
+    && 'code' in error.ipcError && error.ipcError.code === STALE_DRAFT_CODE
+}
+
+function staleProposal(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'ipcError' in error
+    && typeof error.ipcError === 'object' && error.ipcError !== null
+    && 'code' in error.ipcError && error.ipcError.code === STALE_PROPOSAL_CODE
+}
+
+export function transitionPreviewStatus(status: PreviewStatus, event: PreviewStatusEvent): PreviewStatus {
+  const precedence = PREVIEW_STATUS_PRECEDENCE[status.kind][event.kind]
+  if (event.kind === 'read') return event.status
+  if (precedence === 'keep') return status
+  if (precedence === 'recoverSession') {
+    return status.kind === 'unavailable' && status.reason === 'session'
+      && event.kind === 'poll' && event.outcome.kind === 'session'
+      ? { kind: 'configured', session: event.outcome.value } : status
+  }
+  const outcome = event.outcome
+  if (outcome.kind === 'session') return { kind: 'configured', session: outcome.value }
+  if (outcome.kind === 'rejected') return { kind: 'rejected', reason: outcome.reason }
+  if (outcome.kind === 'unavailable') {
+    if (event.kind === 'poll' && outcome.reason === 'session' && status.kind === 'configured' && status.session === null) return status
+    return { kind: 'unavailable', reason: outcome.reason }
+  }
+  if (status.kind === 'configured' && status.session === null && outcome.kind === 'none') return status
+  return { kind: 'unavailable', reason: 'session' }
+}
+
+function previewSession(status: PreviewStatus): PreviewSession | null {
+  return status.kind === 'configured' ? status.session : null
 }
 
 function identityMatches(left: PreviewIdentity, right: PreviewIdentity): boolean {
@@ -30,6 +98,13 @@ function identityMatches(left: PreviewIdentity, right: PreviewIdentity): boolean
     && left.revision === right.revision
 }
 
+function unsavedDraft(state: PreviewState): boolean {
+  return state.source === 'detected' && state.settings !== null
+    && (state.savingDraft || state.status.kind === 'conflict'
+      || state.draftRevision !== state.savedDraftRevision
+      || state.draftText !== JSON.stringify(state.settings.proposal, null, 2))
+}
+
 export const usePreviewStore = defineStore('preview', () => {
   const records = ref<Record<string, PreviewState>>({})
 
@@ -37,45 +112,187 @@ export const usePreviewStore = defineStore('preview', () => {
     return records.value[tabId] === state
   }
 
+  function latestSave(tabId: string, state: PreviewState, sequence: number): boolean {
+    return current(tabId, state) && state.saveSequence === sequence
+  }
+
   async function open(tabId: string, repositoryPath: string | null, pullRequestId: string | null, revision: string, force = false): Promise<void> {
     const key = JSON.stringify([repositoryPath, pullRequestId, revision])
     const prior = records.value[tabId]
     if (prior?.key === key && !force) return
+    const staleRevision = force || prior === undefined ? null : previewSession(prior.status)?.identity.revision ?? prior.staleRevision
     const state = reactive<PreviewState>({
-      key, revision, identity: null, settings: null, session: null,
-      staleRevision: force ? null : prior?.session?.identity.revision ?? prior?.staleRevision ?? null,
-      unavailable: null, unavailableFromSessionLookup: false, error: null, loading: false,
-      sessionLookups: 0, sessionLookupGeneration: 0,
+      key, revision, identity: null, settings: null, source: null, context: null, status: { kind: 'loading' }, draftText: null,
+      draftRevision: INITIAL_DRAFT_REVISION, savedDraftRevision: INITIAL_DRAFT_REVISION,
+      saveSequence: INITIAL_SAVE_SEQUENCE, savingDraft: false,
+      staleRevision,
+      error: null, sessionLookups: 0, sessionLookupGeneration: 0, unavailableFromSessionLookup: false,
       starting: false, stopping: false, cancelRequested: false,
     })
     records.value[tabId] = state
-    if (repositoryPath === null) { state.unavailable = 'repository'; return }
-    if (pullRequestId === null) { state.unavailable = 'pullRequest'; return }
-    state.loading = true
+    if (repositoryPath === null) { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: 'repository' } }); return }
+    if (pullRequestId === null) { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: 'pullRequest' } }); return }
     const tasks = useBackgroundTasksStore()
     const taskId = tasks.begin({ kind: 'preview', repoPath: repositoryPath, identityKey: key, detail: PREVIEW_COPY.loading })
     try {
       const resolved = await resolvePreviewIdentity(repositoryPath, pullRequestId, revision)
       if (!current(tabId, state)) return
-      if (resolved.kind === 'unavailable') { state.unavailable = resolved.value; return }
+      if (resolved.kind === 'unavailable') { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: resolved.value } }); return }
       state.identity = resolved.value
+      const source = await readPreviewConfigurationSource(repositoryPath, resolved.value)
+      if (!current(tabId, state)) return
+      if (source.kind === 'unavailable') { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: source.value } }); return }
+      if (source.kind === 'rejected') { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'rejected', reason: source.value } }); return }
+      state.source = source.value.source
+      state.context = source.value.context
       const configuration = await getPreviewConfiguration(resolved.value)
       if (!current(tabId, state)) return
-      if (configuration.kind === 'unavailable') { state.unavailable = configuration.value; return }
-      if (!identityMatches(configuration.value.identity, resolved.value)) {
-        state.unavailable = 'configuration'
+      if (configuration.kind === 'unavailable' && configuration.value !== 'configuration') {
+        state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: configuration.value } })
         return
       }
-      state.settings = configuration.value
+      if (configuration.kind === 'settings' && !identityMatches(configuration.value.identity, resolved.value)) {
+        state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: 'configuration' } })
+        return
+      }
+      if (source.value.source === 'file' || configuration.kind === 'unavailable') {
+        const savedDigest = await savePreviewProposal(resolved.value, source.value.layers, source.value.context,
+          configuration.kind === 'settings' ? configuration.value.proposalSha256 : null)
+        if (!current(tabId, state)) return
+        const saved = await getPreviewConfiguration(resolved.value)
+        if (!current(tabId, state)) return
+        if (saved.kind === 'unavailable') { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: saved.value } }); return }
+        state.settings = saved.value
+        if (saved.value.proposalSha256 !== savedDigest || !identityMatches(saved.value.identity, resolved.value)) {
+          if (state.source === 'detected') state.draftText = JSON.stringify(source.value.proposal, null, 2)
+          state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'conflict' } })
+          return
+        }
+      } else {
+        state.settings = configuration.value
+      }
+      if (state.settings === null) { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: 'configuration' } }); return }
+      if (state.source === 'detected') state.draftText = JSON.stringify(state.settings.proposal, null, 2)
+      state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: null } })
       await refresh(tabId)
     } catch {
-      if (current(tabId, state)) state.error = PREVIEW_COPY.error
+      if (current(tabId, state)) {
+        state.error = PREVIEW_COPY.error
+        state.status = transitionPreviewStatus(state.status, { kind: 'read', status: {
+          kind: 'unavailable', reason: state.identity === null ? 'repository' : 'configuration',
+        } })
+      }
     } finally {
       if (current(tabId, state)) {
-        state.loading = false
         if (state.error === null) tasks.settle(taskId)
         else tasks.fail(taskId, state.error, null)
       } else tasks.abandon(taskId)
+    }
+  }
+
+  function editDraft(tabId: string, draftText: string): void {
+    const state = records.value[tabId]
+    if (state === undefined || state.source !== 'detected' || state.draftText === draftText) return
+    state.draftText = draftText
+    ++state.draftRevision
+  }
+
+  async saveDetectedDraft(tabId: string): Promise<void> {
+    const state = records.value[tabId]
+    if (state === undefined || state.source !== 'detected' || state.identity === null || state.context === null || state.draftText === null) return
+    const sequence = ++state.saveSequence
+    state.savingDraft = true
+    try {
+      const proposal = JSON.parse(state.draftText) as PreviewProposal
+      const draftRevision = state.draftRevision
+      const layers: PreviewProposalLayer[] = [{ scope: { kind: 'repository' }, proposal }]
+      const savedDigest = await savePreviewProposal(state.identity, layers, state.context, state.settings?.proposalSha256 ?? null)
+      if (!latestSave(tabId, state, sequence)) return
+      const result = await getPreviewConfiguration(state.identity)
+      if (!latestSave(tabId, state, sequence)) return
+      if (result.kind === 'unavailable') { state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: result.value } }); return }
+      state.settings = result.value
+      if (result.value.proposalSha256 !== savedDigest || !identityMatches(result.value.identity, state.identity)) {
+        state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'conflict' } })
+        state.error = null
+        return
+      }
+      if (state.draftRevision === draftRevision) {
+        state.draftText = JSON.stringify(result.value.proposal, null, 2)
+        state.savedDraftRevision = draftRevision
+      }
+      state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: previewSession(state.status) } })
+      state.error = null
+    } catch (error) {
+      if (latestSave(tabId, state, sequence)) {
+        if (supersededSave(error)) {
+          state.error = null
+          try {
+            const result = await getPreviewConfiguration(state.identity)
+            if (latestSave(tabId, state, sequence)) {
+              if (result.kind === 'settings') {
+                state.settings = result.value
+                state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: previewSession(state.status) } })
+              }
+              else state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: result.value } })
+            }
+          } catch {
+            if (latestSave(tabId, state, sequence)) state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: 'configuration' } })
+          }
+        } else {
+          state.error = PREVIEW_COPY.invalidDraft
+          state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'rejected', reason: 'invalidConfiguration' } })
+        }
+      }
+    } finally {
+      if (latestSave(tabId, state, sequence)) state.savingDraft = false
+    }
+  }
+
+  async approve(tabId: string): Promise<void> {
+    const state = records.value[tabId]
+    if (state === undefined || state.status.kind !== 'configured' || state.identity === null || state.settings === null
+      || unsavedDraft(state)) return
+    try {
+      await approvePreviewConfiguration(state.identity, state.settings.proposalSha256)
+      const result = await getPreviewConfiguration(state.identity)
+      if (!current(tabId, state)) return
+      if (result.kind === 'settings') {
+        state.settings = result.value
+        state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: previewSession(state.status) } })
+      } else state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: result.value } })
+      state.error = null
+    } catch (error) {
+      if (current(tabId, state)) {
+        if (staleProposal(error)) {
+          state.error = null
+          state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'conflict' } })
+        } else {
+          state.error = PREVIEW_COPY.approvalFailed
+          state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason: 'authorization' } })
+        }
+      }
+    }
+  }
+
+  async function exportDraft(tabId: string, repositoryPath: string): Promise<string | null> {
+    const state = records.value[tabId]
+    if (state === undefined || state.status.kind !== 'configured' || state.settings === null
+      || unsavedDraft(state)) return null
+    try {
+      const yaml = await exportPreviewConfiguration(state.settings.proposal)
+      const outcome = await writePreviewConfiguration(repositoryPath, state.settings.proposal)
+      if (!current(tabId, state)) return null
+      if (outcome.kind === 'rejected') { state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'rejected', reason: outcome.value } }); return null }
+      if (outcome.kind === 'unavailable') { state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason: outcome.value } }); return null }
+      state.error = null
+      return yaml
+    } catch {
+      if (current(tabId, state)) {
+        state.error = PREVIEW_COPY.exportFailed
+        state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason: 'configuration' } })
+      }
+      return null
     }
   }
 
@@ -83,36 +300,35 @@ export const usePreviewStore = defineStore('preview', () => {
     const state = records.value[tabId]
     const identity = state?.identity
     if (state === undefined || identity === null) return
-    const observed = state.session
-    const generation = state.session?.generation ?? null
+    const observed = previewSession(state.status)
+    const generation = observed?.generation ?? null
     state.sessionLookups += 1
     const lookupGeneration = ++state.sessionLookupGeneration
     try {
       const outcome = await getPreviewSession(identity)
-      if (!current(tabId, state) || state.identity !== identity || state.session !== observed
+      if (!current(tabId, state) || state.identity !== identity || previewSession(state.status) !== observed
         || state.sessionLookupGeneration !== lookupGeneration) return
-      if (state.unavailable !== null && !state.unavailableFromSessionLookup) return
+      if (state.status.kind !== 'configured' && !state.unavailableFromSessionLookup) return
       if (outcome.kind === 'session' && (!identityMatches(outcome.value.identity, identity)
         || (generation !== null && outcome.value.generation < generation))) return
-      if (outcome.kind === 'session') {
-        state.session = outcome.value
-        state.unavailable = null
+      if (outcome.kind === 'absent') {
+        state.status = { kind: 'configured', session: null }
         state.unavailableFromSessionLookup = false
-      } else if (outcome.kind === 'absent') {
-        state.session = null
-        state.unavailable = null
+      } else if (state.unavailableFromSessionLookup && outcome.kind !== 'unavailable') {
+        state.status = { kind: 'configured', session: outcome.kind === 'session' ? outcome.value : null }
         state.unavailableFromSessionLookup = false
       } else {
-        state.session = null
-        state.unavailable = outcome.value
-        state.unavailableFromSessionLookup = true
+        state.status = transitionPreviewStatus(state.status, { kind: 'poll', outcome: outcome.kind === 'session'
+          ? { kind: 'session', value: outcome.value }
+          : outcome.kind === 'unavailable' ? { kind: 'unavailable', reason: outcome.value } : { kind: 'none' } })
+        if (outcome.kind === 'unavailable' && state.status.kind === 'unavailable') state.unavailableFromSessionLookup = true
       }
     } catch {
-      if (current(tabId, state) && state.session === observed && state.sessionLookupGeneration === lookupGeneration
-        && (state.unavailable === null || state.unavailableFromSessionLookup)) {
-        state.session = null
-        state.unavailable = 'session'
-        state.unavailableFromSessionLookup = true
+      if (current(tabId, state) && previewSession(state.status) === observed
+        && state.sessionLookupGeneration === lookupGeneration
+        && (state.status.kind !== 'unavailable' || state.unavailableFromSessionLookup)) {
+        state.status = transitionPreviewStatus(state.status, { kind: 'poll', outcome: { kind: 'failed' } })
+        if (state.status.kind === 'unavailable') state.unavailableFromSessionLookup = true
       }
     } finally {
       state.sessionLookups -= 1
@@ -122,11 +338,10 @@ export const usePreviewStore = defineStore('preview', () => {
   async function start(tabId: string, repositoryPath: string): Promise<void> {
     const state = records.value[tabId]
     const identity = state?.identity
-    if (state === undefined || identity === null || state.settings?.localAuthorization === null || state.starting) return
+    if (state === undefined || identity === null || state.status.kind !== 'configured' || state.settings?.localAuthorization == null || state.starting
+      || unsavedDraft(state)) return
     state.starting = true
     state.error = null
-    state.unavailable = null
-    state.unavailableFromSessionLookup = false
     state.cancelRequested = false
     const tasks = useBackgroundTasksStore()
     const taskId = tasks.begin({ kind: 'preview', repoPath: repositoryPath, identityKey: state.key,
@@ -141,20 +356,25 @@ export const usePreviewStore = defineStore('preview', () => {
         return
       }
       if (result.kind === 'unavailable') {
-        state.unavailable = result.value
+        state.status = state.unavailableFromSessionLookup
+          ? { kind: 'unavailable', reason: result.value }
+          : transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason: result.value } })
         state.unavailableFromSessionLookup = false
         tasks.fail(taskId, PREVIEW_COPY.unavailableReason(result.value), null)
         return
       }
       if (!identityMatches(result.value.identity, identity)) {
-        state.unavailable = 'session'
+        state.status = state.unavailableFromSessionLookup
+          ? { kind: 'unavailable', reason: 'session' }
+          : transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason: 'session' } })
         state.unavailableFromSessionLookup = false
         tasks.abandon(taskId)
         return
       }
-      state.session = result.value
-      state.unavailable = null
-      state.unavailableFromSessionLookup = false
+      if (state.unavailableFromSessionLookup) {
+        state.status = { kind: 'configured', session: result.value }
+        state.unavailableFromSessionLookup = false
+      } else state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'session', value: result.value } })
       if (state.cancelRequested) {
         state.starting = false
         await stop(tabId)
@@ -162,10 +382,13 @@ export const usePreviewStore = defineStore('preview', () => {
       tasks.settle(taskId)
     } catch {
       if (current(tabId, state)) {
-        state.unavailable = 'session'
+        state.status = state.unavailableFromSessionLookup
+          ? { kind: 'unavailable', reason: 'session' }
+          : transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason: 'session' } })
         state.unavailableFromSessionLookup = false
         tasks.fail(taskId, PREVIEW_COPY.error, null)
-      } else tasks.abandon(taskId)
+      }
+      else tasks.abandon(taskId)
     } finally {
       if (current(tabId, state)) state.starting = false
     }
@@ -176,26 +399,22 @@ export const usePreviewStore = defineStore('preview', () => {
     if (state === undefined) return false
     if (state.starting) { state.cancelRequested = true; return false }
     const identity = state.identity
-    const generation = state.session?.generation
+    const generation = previewSession(state.status)?.generation
     if (identity === null || generation === undefined || state.stopping) return false
     state.stopping = true
     try {
       const outcome = await stopPreview(identity, generation)
-      if (!current(tabId, state) || state.identity !== identity || state.session?.generation !== generation) return false
+      if (!current(tabId, state) || state.identity !== identity || previewSession(state.status)?.generation !== generation) return false
       if (outcome.kind === 'session' && identityMatches(outcome.value.identity, identity)
         && outcome.value.generation === generation) {
-        state.session = outcome.value
+        state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'session', value: outcome.value } })
         return outcome.value.phase === 'stopped' && outcome.value.guestRunning === false
       }
-      state.session = null
-      state.unavailable = outcome.kind === 'unavailable' ? outcome.value : 'session'
-      state.unavailableFromSessionLookup = false
+      state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason: outcome.kind === 'unavailable' ? outcome.value : 'session' } })
       return false
     } catch {
-      if (current(tabId, state) && state.session?.generation === generation) {
-        state.session = null
-        state.unavailable = 'session'
-        state.unavailableFromSessionLookup = false
+      if (current(tabId, state) && previewSession(state.status)?.generation === generation) {
+        state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'unavailable', reason: 'session' } })
       }
       return false
     } finally {
@@ -203,5 +422,5 @@ export const usePreviewStore = defineStore('preview', () => {
     }
   }
 
-  return { records, open, refresh, start, stop }
+  return { records, open, refresh, start, stop, editDraft, saveDetectedDraft, approve, exportDraft }
 })

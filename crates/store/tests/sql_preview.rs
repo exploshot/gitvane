@@ -80,7 +80,9 @@ fn put_proposal(
         scope: ConfigurationScope::Repository,
         proposal: proposal.clone(),
     }];
-    store.put_preview_layers(identity, layers, proposal)
+    let expected =
+        store.get_preview_settings(identity.clone())?.map(|settings| settings.proposal_sha256);
+    store.put_preview_layers(identity, layers, proposal, expected)
 }
 
 fn authorization(proposal: &PreviewProposal) -> PreviewLocalAuthorization {
@@ -319,6 +321,85 @@ fn cleanup_failed_preview_stop_can_be_requested_again_for_the_same_owner() {
         .expect("failed without residue");
     assert!(
         !store.request_preview_stop(identity, next.generation, owner).expect("no cleanup request")
+    );
+}
+
+#[test]
+fn late_preview_draft_write_cannot_replace_newer_proposal() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", PREVIEW_PROVIDER_REPOSITORY, PREVIEW_PULL_REQUEST);
+    let first = proposal();
+    put_proposal(&store, identity.clone(), first.clone()).expect("first proposal");
+    let prior_digest = first.digest().expect("first digest");
+    let mut newest = first.clone();
+    newest.start.args.push("newest".to_owned());
+    let mut older = first;
+    older.start.args.push("older".to_owned());
+    let invalid_layers = vec![PreviewProposalLayer {
+        scope: ConfigurationScope::Repository,
+        proposal: older.clone(),
+    }];
+    assert!(matches!(
+        store.put_preview_layers(
+            identity.clone(),
+            invalid_layers,
+            older.clone(),
+            Some("bad".to_owned())
+        ),
+        Err(shared_errors::Error::Validation { .. })
+    ));
+    let newest_layers = vec![PreviewProposalLayer {
+        scope: ConfigurationScope::Repository,
+        proposal: newest.clone(),
+    }];
+    store
+        .put_preview_layers(
+            identity.clone(),
+            newest_layers,
+            newest.clone(),
+            Some(prior_digest.clone()),
+        )
+        .expect("newer write");
+    let older_layers = vec![PreviewProposalLayer {
+        scope: ConfigurationScope::Repository,
+        proposal: older.clone(),
+    }];
+    let stale = store.put_preview_layers(identity.clone(), older_layers, older, Some(prior_digest));
+    assert!(matches!(stale, Err(shared_errors::Error::PreviewDraftStale)));
+    let persisted = store.get_preview_settings(identity).expect("read settings").expect("settings");
+    assert_eq!(persisted.proposal, newest);
+}
+
+#[test]
+fn approval_compares_the_reviewed_digest_inside_the_settings_transaction() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", PREVIEW_PROVIDER_REPOSITORY, PREVIEW_PULL_REQUEST);
+    let first = proposal();
+    put_proposal(&store, identity.clone(), first).expect("first proposal");
+    let reviewed_digest = store
+        .get_preview_settings(identity.clone())
+        .expect("read")
+        .expect("settings")
+        .proposal_sha256;
+    let mut second = proposal();
+    second.start.args.push("changed".to_owned());
+    put_proposal(&store, identity.clone(), second.clone()).expect("second proposal");
+
+    let rejected = store.approve_preview_proposal(identity.clone(), reviewed_digest);
+    assert!(matches!(rejected, Err(shared_errors::Error::PreviewProposalStale)));
+    let stored = store.get_preview_settings(identity.clone()).expect("read").expect("settings");
+    assert_eq!(stored.proposal, second);
+    assert!(stored.local_authorization.is_none());
+
+    store
+        .approve_preview_proposal(identity.clone(), stored.proposal_sha256.clone())
+        .expect("approve reviewed proposal");
+    let approved = store.get_preview_settings(identity).expect("read").expect("settings");
+    assert_eq!(
+        approved.local_authorization.expect("authorization").proposal_sha256,
+        stored.proposal_sha256
     );
 }
 
@@ -898,7 +979,7 @@ fn scoped_proposals_remain_distinct_for_each_worktree_context() {
         },
     ];
     assert_eq!(layers.len(), 2);
-    store.put_preview_layers(identity.clone(), layers, first.clone()).expect("save layers");
+    store.put_preview_layers(identity.clone(), layers, first.clone(), None).expect("save layers");
     store
         .set_preview_authorization(identity.clone(), authorization(&first))
         .expect("authorize first");
@@ -1026,7 +1107,7 @@ fn multiple_valid_scoped_layers_can_exceed_single_proposal_json_limit() {
             proposal: proposal.clone(),
         })
         .collect();
-    store.put_preview_layers(identity.clone(), layers, proposal).expect("save layers");
+    store.put_preview_layers(identity.clone(), layers, proposal, None).expect("save layers");
     let loaded = store.get_preview_layers(identity).expect("load layers").expect("present");
     assert_eq!(loaded.len(), LARGE_LAYER_POPULATION);
 }

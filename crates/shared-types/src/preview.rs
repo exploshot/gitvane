@@ -17,6 +17,7 @@ pub const MAX_PREVIEW_ID_BYTES: usize = 256;
 pub const MAX_PREVIEW_PATH_BYTES: usize = 1024;
 pub const MAX_PREVIEW_SOURCE_PATH_BYTES: usize = 4096;
 pub const MAX_PREVIEW_COMMAND_BYTES: usize = 4096;
+pub const MAX_PREVIEW_CONFIG_BYTES: usize = 64 * 1024;
 pub const MAX_PREVIEW_ARGUMENTS: usize = 64;
 pub const MAX_PREVIEW_REQUIREMENTS: usize = 32;
 pub const MAX_PREVIEW_ROUTE_BYTES: usize = 512;
@@ -52,7 +53,7 @@ impl Default for PreviewGuestLimits {
     }
 }
 const MAX_PREVIEW_IMAGE_BYTES: usize = 256;
-const SHA256_HEX_BYTES: usize = 64;
+pub const PREVIEW_SHA256_HEX_BYTES: usize = 64;
 const SPECIFICITY_REPOSITORY: u8 = 0;
 const SPECIFICITY_BRANCH: u8 = 1;
 const SPECIFICITY_WORKTREE: u8 = 2;
@@ -65,6 +66,7 @@ pub enum PreviewRejection {
     InvalidRevision,
     InvalidPath,
     InvalidImage,
+    MissingImage,
     InvalidCommand,
     InvalidPort,
     InvalidRoute,
@@ -72,6 +74,11 @@ pub enum PreviewRejection {
     Unauthorized,
     StaleRevision,
     InvalidTransition,
+    InvalidConfiguration,
+    ConfigurationTooLarge,
+    NoProjectDetected,
+    ProjectRootUnavailable,
+    ExportExists,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
@@ -374,6 +381,38 @@ pub struct PreviewProposalLayer {
     pub proposal: PreviewProposal,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewConfigurationSource {
+    File,
+    Detected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewConfigurationDraft {
+    pub source: PreviewConfigurationSource,
+    pub context: ResolutionContext,
+    pub layers: Vec<PreviewProposalLayer>,
+    pub proposal: PreviewProposal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewConfigurationOutcome {
+    Draft(PreviewConfigurationDraft),
+    Rejected(PreviewRejection),
+    Unavailable(PreviewUnavailable),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum PreviewExportOutcome {
+    Exported,
+    Rejected(PreviewRejection),
+    Unavailable(PreviewUnavailable),
+}
+
 pub fn resolve_preview_proposal(
     layers: &[PreviewProposalLayer],
     context: &ResolutionContext,
@@ -429,7 +468,7 @@ impl PreviewProposal {
         validate_preview_path(&self.project_root)?;
         if self.image.len() > MAX_PREVIEW_IMAGE_BYTES
             || !self.image.starts_with("sha256:")
-            || self.image.len() != "sha256:".len() + SHA256_HEX_BYTES
+            || self.image.len() != "sha256:".len() + PREVIEW_SHA256_HEX_BYTES
             || !self.image["sha256:".len()..]
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
@@ -477,7 +516,7 @@ pub struct PreviewLocalAuthorization {
 
 impl PreviewLocalAuthorization {
     pub fn validate(&self, proposal: &PreviewProposal) -> Result<(), PreviewRejection> {
-        if self.proposal_sha256.len() != SHA256_HEX_BYTES
+        if self.proposal_sha256.len() != PREVIEW_SHA256_HEX_BYTES
             || !self
                 .proposal_sha256
                 .bytes()
@@ -510,6 +549,7 @@ impl PreviewLocalAuthorization {
 pub struct PreviewSettings {
     pub identity: PreviewIdentity,
     pub proposal: PreviewProposal,
+    pub proposal_sha256: String,
     pub local_authorization: Option<PreviewLocalAuthorization>,
 }
 
@@ -542,6 +582,7 @@ impl StartPreviewRequest {
 #[serde(rename_all = "camelCase")]
 pub enum PreviewUnavailable {
     Repository,
+    ProjectRoot,
     PullRequest,
     Revision,
     Configuration,
@@ -596,6 +637,9 @@ impl PreviewSettings {
         self.proposal.validate()?;
         if let Some(authorization) = &self.local_authorization {
             authorization.validate(&self.proposal)?;
+        }
+        if self.proposal_sha256 != self.proposal.digest()? {
+            return Err(PreviewRejection::InvalidConfiguration);
         }
         Ok(())
     }

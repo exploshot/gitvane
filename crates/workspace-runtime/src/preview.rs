@@ -15,11 +15,11 @@ use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
-    GuestLiveness, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
-    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession,
-    PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome, PreviewStartAuthorization,
-    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
-    preview_revision_is_current, resolve_preview_proposal,
+    GuestLiveness, PreviewConfigurationOutcome, PreviewFailure, PreviewIdentity,
+    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
+    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
+    PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
+    PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
@@ -630,12 +630,47 @@ impl PreviewService {
         identity: PreviewIdentity,
         layers: Vec<PreviewProposalLayer>,
         context: ResolutionContext,
-    ) -> Result<()> {
+        expected_prior_digest: Option<String>,
+    ) -> Result<String> {
         identity.validate().map_err(|_| invalid())?;
         let proposal = resolve_preview_proposal(&layers, &context)
             .map_err(|_| invalid())?
             .ok_or_else(invalid)?;
-        self.store.put_preview_layers(identity, layers, proposal)
+        let digest = proposal.digest().map_err(|_| invalid())?;
+        self.store.put_preview_layers(identity, layers, proposal, expected_prior_digest)?;
+        Ok(digest)
+    }
+
+    pub fn configuration_source(
+        &self,
+        repository_path: &str,
+        identity: &PreviewIdentity,
+        context: &ResolutionContext,
+        detection_only: bool,
+    ) -> PreviewConfigurationOutcome {
+        if identity.validate().is_err() {
+            return PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Revision);
+        }
+        crate::preview_configuration::preview_configuration(
+            repository_path,
+            &identity.revision,
+            context,
+            &|toolchain| self.launcher.managed_image(toolchain),
+            detection_only,
+        )
+    }
+
+    pub async fn configuration_context(
+        &self,
+        repository_path: &str,
+        identity: &PreviewIdentity,
+    ) -> std::result::Result<ResolutionContext, PreviewUnavailable> {
+        let request = StartPreviewRequest {
+            repository_path: repository_path.to_owned(),
+            identity: identity.clone(),
+        };
+        request.validate().map_err(|_| PreviewUnavailable::Repository)?;
+        self.check_source(&request).await
     }
 
     pub fn authorize(
@@ -648,6 +683,14 @@ impl PreviewService {
 
     pub fn revoke_authorization(&self, identity: PreviewIdentity) -> Result<()> {
         self.store.revoke_preview_authorization(identity)
+    }
+
+    pub fn approve(
+        &self,
+        identity: PreviewIdentity,
+        expected_proposal_digest: String,
+    ) -> Result<()> {
+        self.store.approve_preview_proposal(identity, expected_proposal_digest)
     }
 
     pub fn settings(&self, identity: PreviewIdentity) -> Result<Option<PreviewSettings>> {

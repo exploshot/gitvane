@@ -10,22 +10,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 336
-BASELINE_COMMAND_COUNT = 333
-PRIOR_COMMAND_COUNT = 330
-NEW_COMMANDS = (
-    "inspectContextTarget",
-    "getFileHistory",
-    "getFileBlame",
-)
+COMMAND_COUNT = 340
 EXISTING_POOL_HISTORY_COMMANDS = (
     "getPoolHistoryRetention",
     "setPoolHistoryRetention",
-)
-IN_FLIGHT_COMMANDS = (
-    ("authorizePreviewConfiguration", "revokePreviewAuthorization"),
-    ("closePreviewWebview", "getPreviewAdapter"),
-    ("getPreviewAdapter", "focusPreviewInstance"),
 )
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
@@ -53,8 +41,8 @@ class IpcBindingsContractTests(unittest.TestCase):
         contract = json.loads(
             (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()
         )
-        self.assertEqual(contract["commandCount"], BASELINE_COMMAND_COUNT)
-        self.assertEqual(len(contract["commands"]), BASELINE_COMMAND_COUNT)
+        self.assertEqual(contract["commandCount"], COMMAND_COUNT)
+        self.assertEqual(len(contract["commands"]), COMMAND_COUNT)
         self.assertIn("list_provider_issues", contract["commands"])
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"
@@ -73,13 +61,18 @@ class IpcBindingsContractTests(unittest.TestCase):
             for command in contract["commands"]
             for parts in [command.split("_")]
         ]
-        for preceding, command in IN_FLIGHT_COMMANDS:
-            expected.insert(expected.index(preceding) + 1, command)
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
-        self.assertEqual(len(NEW_COMMANDS), BASELINE_COMMAND_COUNT - PRIOR_COMMAND_COUNT)
-        self.assertEqual(COMMAND_COUNT, BASELINE_COMMAND_COUNT + len(IN_FLIGHT_COMMANDS))
-        for name in NEW_COMMANDS + EXISTING_POOL_HISTORY_COMMANDS:
+        self.assertEqual(len(expected), COMMAND_COUNT)
+        self.assertEqual(
+            expected.index("readPreviewConfigurationSource"),
+            expected.index("savePreviewProposal") + 1,
+        )
+        self.assertEqual(
+            expected.index("approvePreviewConfiguration"),
+            expected.index("revokePreviewAuthorization") + 1,
+        )
+        for name in EXISTING_POOL_HISTORY_COMMANDS:
             self.assertEqual(names.count(name), 1)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
         self.assertEqual(names, expected)

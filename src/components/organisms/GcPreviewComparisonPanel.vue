@@ -45,10 +45,11 @@ const route = ref('/')
 const copiedFrom = ref<string | null>(null)
 const configurationError = ref<string | null>(null)
 const copying = ref(false)
-const beforeSessionPending = computed(() => baseState.value?.loading === true
+const beforeSessionPending = computed(() => baseState.value?.status?.kind === 'loading'
   || (baseState.value?.sessionLookups ?? 0) > 0)
 const beforeSessionBlocked = computed(() => beforeSessionPending.value
-  || baseState.value?.unavailable != null || baseState.value?.error != null)
+  || baseState.value?.status?.kind === 'unavailable' || baseState.value?.status?.kind === 'rejected'
+  || baseState.value?.status?.kind === 'conflict' || baseState.value?.error != null)
 const confirmingOverwrite = ref(false)
 const closing = ref(false)
 const stale = computed(() => pair.value.tabId !== props.tabId
@@ -65,9 +66,10 @@ const maxActive = availableMemory !== undefined
 const onDemand = maxActive === PREVIEW_COMPARISON_ON_DEMAND_SESSIONS
 
 function active(state: typeof baseState.value): boolean {
-  return state?.starting === true || state?.stopping === true || state?.session?.guestRunning === true
-    || state?.session?.phase === 'running' || state?.session?.phase === 'ready'
-    || state?.session?.phase === 'stopping'
+  const session = state?.status?.kind === 'configured' ? state.status.session : null
+  return state?.starting === true || state?.stopping === true || session?.guestRunning === true
+    || session?.phase === 'running' || session?.phase === 'ready'
+    || session?.phase === 'stopping'
 }
 
 function canStart(side: 'base' | 'head'): boolean {
@@ -149,7 +151,7 @@ async function copyConfiguration(): Promise<void> {
       }
     }
     if (beforeSessionBlocked.value) { configurationError.value = copy.copyConfigurationFailed; return }
-    await savePreviewProposal(identity, layers, context)
+    await savePreviewProposal(identity, layers, context, baseState.value?.settings?.proposalSha256 ?? null)
     if (beforeSessionBlocked.value || active(baseState.value)) {
       configurationError.value = copy.copyConfigurationFailed
       return
@@ -161,7 +163,8 @@ async function copyConfiguration(): Promise<void> {
     const refreshed = baseState.value
     if (refreshed === null || refreshed.identity === null || refreshed.settings === null
       || refreshed.error !== null
-      || refreshed.unavailable !== null
+      || refreshed.status.kind === 'unavailable' || refreshed.status.kind === 'rejected'
+      || refreshed.status.kind === 'conflict'
       || refreshed.identity.repositoryIdentity !== identity.repositoryIdentity
       || refreshed.identity.providerRepositoryId !== identity.providerRepositoryId
       || refreshed.identity.pullRequestId !== identity.pullRequestId

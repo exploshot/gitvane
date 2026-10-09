@@ -8,11 +8,13 @@ use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::RepositoryIdentity;
 use shared_types::preview::{
-    PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase,
-    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettingsOutcome,
-    PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
+    PreviewConfigurationOutcome, PreviewExportOutcome, PreviewIdentity, PreviewIdentityOutcome,
+    PreviewLocalAuthorization, PreviewPhase, PreviewProposalLayer, PreviewSession,
+    PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome, PreviewStartOutcome,
+    PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::repository_configuration::ResolutionContext;
+use store::RecordId;
 use workspace_runtime::preview::{PreviewService, cleanup_pending};
 use workspace_runtime::preview_adapter::PreviewAdapterState;
 
@@ -28,6 +30,11 @@ const UNAVAILABLE_TEXT: &str = "preview source manifest unavailable";
 const CONFIG_SHOW: &str = "preview.config.show";
 const CONFIG_PROPOSE: &str = "preview.config.propose";
 const CONFIG_AUTHORIZE: &str = "preview.config.authorize";
+const CONFIG_DETECT: &str = "preview.config.detect";
+const CONFIG_APPROVE: &str = "preview.config.approve";
+const CONFIG_EXPORT: &str = "preview.export";
+const EXPORT_ABOUT: &str = "Export review preview configuration into this repository";
+const INVALID_PR: &str = "pull request id is invalid";
 const IDENTITY: &str = "preview.identity";
 const START: &str = "preview.start";
 const STATUS: &str = "preview.status";
@@ -262,6 +269,8 @@ pub enum PreviewCommand {
         #[command(subcommand)]
         command: PreviewConfigCommand,
     },
+    #[command(about = EXPORT_ABOUT)]
+    Export { pr: String },
     #[command(about = "Start a preview session")]
     Start {
         #[arg(value_parser = crate::parse_text)]
@@ -295,6 +304,13 @@ pub enum PreviewConfigCommand {
     Show {
         #[arg(value_parser = crate::parse_text)]
         identity: String,
+    },
+    Detect {
+        pr: String,
+    },
+    Approve {
+        pr: String,
+        expected_proposal_digest: String,
     },
     #[command(about = "Save preview proposal layers")]
     Propose {
@@ -403,6 +419,107 @@ fn settings_output(
     }
 }
 
+#[derive(Serialize)]
+struct ConfigurationView {
+    source: PreviewConfigurationOutcome,
+    settings: Option<PreviewSettings>,
+}
+
+async fn run_pr_configuration(
+    global: &GlobalArgs,
+    pr: &str,
+    detection_only: bool,
+    expected_proposal_digest: Option<&String>,
+    export: bool,
+) -> Result<Output, Failure> {
+    let name = if export {
+        CONFIG_EXPORT
+    } else if expected_proposal_digest.is_some() {
+        CONFIG_APPROVE
+    } else if detection_only {
+        CONFIG_DETECT
+    } else {
+        CONFIG_SHOW
+    };
+    let Some((path, common)) = repository_location(global) else {
+        return unavailable_for(name, PreviewUnavailable::Repository);
+    };
+    let directory = match crate::data_dir::app_data_dir() {
+        Ok(directory) => directory,
+        Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
+    };
+    let sql = match store::open_peer_sql_store(&directory) {
+        Ok(sql) => Arc::new(sql),
+        Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
+    };
+    let service =
+        PreviewService::from_resources(Arc::clone(&sql), &directory, resource_dir().as_deref());
+    let id =
+        RecordId::parse(pr).map_err(|_| Error::Validation { reason: INVALID_PR.to_owned() })?;
+    let record = sql.find_pull_request(id).await?;
+    let Some(record) = record else {
+        return configuration_unavailable(name, export, PreviewUnavailable::PullRequest);
+    };
+    let identity = service.resolve_identity(&common, pr, record.head_oid.as_str()).await;
+    let PreviewIdentityOutcome::Identity(identity) = identity else {
+        let PreviewIdentityOutcome::Unavailable(reason) = identity else {
+            return Err(Error::Validation { reason: INVALID_PR.to_owned() }.into());
+        };
+        return configuration_unavailable(name, export, reason);
+    };
+    if export {
+        if let Some(settings) = service.settings(identity.clone())? {
+            let outcome = workspace_runtime::preview_configuration::write_preview_configuration(
+                &path,
+                &settings.proposal,
+            );
+            return Output::new(name, &outcome, format!("{outcome:?}\n"));
+        }
+    }
+    let context = match service.configuration_context(&path, &identity).await {
+        Ok(context) => context,
+        Err(reason) => return configuration_unavailable(name, export, reason),
+    };
+    let source = service.configuration_source(&path, &identity, &context, detection_only);
+    if export {
+        let outcome = match &source {
+            PreviewConfigurationOutcome::Draft(draft) => {
+                let settings = service.settings(identity)?;
+                let proposal =
+                    settings.as_ref().map_or(&draft.proposal, |settings| &settings.proposal);
+                workspace_runtime::preview_configuration::write_preview_configuration(
+                    &path, proposal,
+                )
+            }
+            PreviewConfigurationOutcome::Rejected(reason) => {
+                PreviewExportOutcome::Rejected(*reason)
+            }
+            PreviewConfigurationOutcome::Unavailable(reason) => {
+                PreviewExportOutcome::Unavailable(*reason)
+            }
+        };
+        return Output::new(name, &outcome, format!("{outcome:?}\n"));
+    }
+    if let Some(expected_proposal_digest) = expected_proposal_digest {
+        service.approve(identity.clone(), expected_proposal_digest.clone())?;
+    }
+    let settings = service.settings(identity)?;
+    let view = ConfigurationView { source, settings };
+    Output::new(name, &view, format!("{:?}\n", view.source))
+}
+
+fn configuration_unavailable(
+    name: &'static str,
+    export: bool,
+    reason: PreviewUnavailable,
+) -> Result<Output, Failure> {
+    if export {
+        unavailable(name, &PreviewExportOutcome::Unavailable(reason), reason)
+    } else {
+        unavailable(name, &PreviewConfigurationOutcome::Unavailable(reason), reason)
+    }
+}
+
 fn session_output(
     command: &'static str,
     outcome: PreviewSessionOutcome,
@@ -429,6 +546,26 @@ fn session_output(
 }
 
 pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    match &command {
+        PreviewCommand::Export { pr } => {
+            return run_pr_configuration(global, pr, false, None, true).await;
+        }
+        PreviewCommand::Config { command: PreviewConfigCommand::Detect { pr } } => {
+            return run_pr_configuration(global, pr, true, None, false).await;
+        }
+        PreviewCommand::Config {
+            command: PreviewConfigCommand::Approve { pr, expected_proposal_digest },
+        } => {
+            return run_pr_configuration(global, pr, false, Some(expected_proposal_digest), false)
+                .await;
+        }
+        PreviewCommand::Config { command: PreviewConfigCommand::Show { identity } }
+            if !identity.starts_with('{') =>
+        {
+            return run_pr_configuration(global, identity, false, None, false).await;
+        }
+        _ => {}
+    }
     if let PreviewCommand::Sources { revision_root, changed_paths } = &command {
         return run_sources(revision_root.clone(), changed_paths.clone(), global);
     }
@@ -449,6 +586,9 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             PreviewConfigCommand::Show { identity } => (CONFIG_SHOW, identity),
             PreviewConfigCommand::Propose { identity, .. } => (CONFIG_PROPOSE, identity),
             PreviewConfigCommand::Authorize { identity, .. } => (CONFIG_AUTHORIZE, identity),
+            PreviewConfigCommand::Detect { .. } | PreviewConfigCommand::Approve { .. } => {
+                return unavailable_for(CONFIG_SHOW, PreviewUnavailable::Configuration);
+            }
         },
         PreviewCommand::Start { identity } => (START, identity),
         PreviewCommand::Status { identity } => (STATUS, identity),
@@ -458,6 +598,9 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         | PreviewCommand::Logs { .. }
         | PreviewCommand::Endpoint { .. } => {
             return unavailable_for(STATUS, PreviewUnavailable::Session);
+        }
+        PreviewCommand::Export { .. } => {
+            return unavailable_for(CONFIG_EXPORT, PreviewUnavailable::Configuration);
         }
     };
     let identity: PreviewIdentity = parse(identity_text, INVALID_IDENTITY)?;
@@ -482,8 +625,10 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         } => {
             let layers: Vec<PreviewProposalLayer> = parse(&layers, INVALID_LAYERS)?;
             let context: ResolutionContext = parse(&context, INVALID_CONTEXT)?;
-            match service.save_proposals(identity, layers, context) {
-                Ok(()) => {}
+            let expected =
+                service.settings(identity.clone())?.map(|settings| settings.proposal_sha256);
+            match service.save_proposals(identity, layers, context, expected) {
+                Ok(_) => {}
                 Err(error @ Error::Validation { .. }) => return Err(error.into()),
                 Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
             }
@@ -547,6 +692,11 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         | PreviewCommand::Stop { .. }
         | PreviewCommand::Logs { .. }
         | PreviewCommand::Endpoint { .. } => unavailable_for(name, PreviewUnavailable::Session),
+        PreviewCommand::Export { .. }
+        | PreviewCommand::Config { command: PreviewConfigCommand::Detect { .. } }
+        | PreviewCommand::Config { command: PreviewConfigCommand::Approve { .. } } => {
+            unavailable_for(name, PreviewUnavailable::Configuration)
+        }
     }
 }
 
@@ -682,6 +832,8 @@ fn run_sources(
 
 fn unavailable_for(command: &'static str, reason: PreviewUnavailable) -> Result<Output, Failure> {
     match command {
+        CONFIG_DETECT | CONFIG_APPROVE => configuration_unavailable(command, false, reason),
+        CONFIG_EXPORT => configuration_unavailable(command, true, reason),
         CONFIG_SHOW | CONFIG_PROPOSE | CONFIG_AUTHORIZE => {
             unavailable(command, &PreviewSettingsOutcome::Unavailable(reason), reason)
         }

@@ -196,6 +196,199 @@ fn clap_help_and_version_are_successful_display_requests() {
 }
 
 #[test]
+fn preview_configuration_commands_are_parsed() {
+    assert!(Cli::try_parse_from(["gv", "preview", "config", "show", "pull_request:1"]).is_ok());
+    assert!(Cli::try_parse_from(["gv", "preview", "config", "detect", "pull_request:1"]).is_ok());
+    assert!(
+        Cli::try_parse_from([
+            "gv",
+            "preview",
+            "config",
+            "approve",
+            "pull_request:1",
+            "a".repeat(64).as_str()
+        ])
+        .is_ok()
+    );
+    assert!(Cli::try_parse_from(["gv", "preview", "config", "approve", "pull_request:1"]).is_err());
+    assert!(Cli::try_parse_from(["gv", "preview", "export", "pull_request:1"]).is_ok());
+}
+
+#[tokio::test]
+async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_proposal() {
+    use shared_types::preview::{
+        PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewIdentity,
+        PreviewProposal, PreviewProposalLayer, PreviewReadiness,
+    };
+    use shared_types::repository_configuration::ConfigurationScope;
+
+    let fixture = common::repository();
+    let data = fixture.temp.path().join("app-data");
+    let sql = store::open_app_sql_store(&data).expect("store");
+    let local_id = store::RecordId::generate().expect("local id");
+    let account_id = store::RecordId::generate().expect("account id");
+    let provider_id = store::RecordId::generate().expect("provider id");
+    let pull_id = store::RecordId::generate().expect("pull id");
+    let common = git_engine::repository_identity(fixture.path.to_str().expect("path"))
+        .expect("common git directory");
+    let local = store::RepositoryRecord {
+        id: local_id,
+        canonical_git_dir: store::LocalDirectoryPath::parse(common.to_str().expect("common path"))
+            .expect("local path"),
+        display_name: "fixture".to_owned(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    };
+    let account = store::ProviderAccountRecord {
+        id: account_id.clone(),
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse("github.com").expect("host"),
+        origin: "https://github.com:443".to_owned(),
+        remote_account_id: "fixture".to_owned(),
+        credential_reference: store::CredentialReference::parse("keychain:fixture")
+            .expect("credential"),
+        login: Some("fixture".to_owned()),
+    };
+    let provider = store::ProviderRepositoryRecord {
+        id: provider_id.clone(),
+        provider_account_id: account_id,
+        remote_repository_id: "42".to_owned(),
+        display_name: "fixture".to_owned(),
+        full_path: "fixture/repository".to_owned(),
+    };
+    sql.upsert_provider_account(account).await.expect("account");
+    sql.upsert_provider_repository(provider.clone()).await.expect("provider");
+    sql.persist_repository_provider_link(local, provider, 1).await.expect("link");
+    sql.upsert_pull_request(store::PullRequestRecord {
+        id: pull_id.clone(),
+        provider_repository_id: provider_id.clone(),
+        remote_pull_request_id: "7".to_owned(),
+        number: 7,
+        title: "fixture preview".to_owned(),
+        state: store::PullRequestState::Open,
+        head_oid: store::CommitOid::parse(&fixture.head.to_string()).expect("head"),
+        fetched_at: 1,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: Default::default(),
+    })
+    .await
+    .expect("pull request");
+    let identity = PreviewIdentity {
+        repository_identity: shared_types::RepositoryIdentity::from_directory(&common)
+            .expect("identity")
+            .as_str()
+            .to_owned(),
+        provider_repository_id: provider_id.as_str().to_owned(),
+        pull_request_id: pull_id.as_str().to_owned(),
+        revision: fixture.head.to_string(),
+    };
+    let proposal = PreviewProposal {
+        schema_version: PREVIEW_SCHEMA_VERSION,
+        project_root: ".".to_owned(),
+        image: format!("sha256:{}", "a".repeat(64)),
+        toolchain: "node20".to_owned(),
+        install: PreviewCommand { executable: "npm".to_owned(), args: vec!["ci".to_owned()] },
+        start: PreviewCommand { executable: "npm".to_owned(), args: vec!["run".to_owned()] },
+        readiness: PreviewReadiness { port: 3000, route: "/".to_owned() },
+        capabilities: PreviewCapabilities { browser: true, screenshots: false, interaction: false },
+        requirements: Vec::new(),
+    };
+    let layers = vec![PreviewProposalLayer {
+        scope: ConfigurationScope::Repository,
+        proposal: proposal.clone(),
+    }];
+    let reviewed_digest = proposal.digest().expect("reviewed digest");
+    sql.put_preview_layers(identity.clone(), layers, proposal.clone(), None).expect("settings");
+    drop(sql);
+
+    let export = || {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(&fixture.path)
+            .arg("--json")
+            .args(["preview", "export", pull_id.as_str()])
+            .env("GITVANE_DATA_DIR", &data)
+            .output()
+            .expect("gv export");
+        assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+        (
+            output.status.code().expect("exit code"),
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).expect("JSON"),
+        )
+    };
+    let (first_exit, first) = export();
+    assert_eq!(first_exit, 0, "{first}");
+    assert_eq!(first["command"], "preview.export");
+    assert_eq!(first["result"]["kind"], "exported");
+    let file = fixture.path.join(".gitvane/preview.yaml");
+    let original = std::fs::read(&file).expect("configuration file");
+    assert!(!original.is_empty());
+    let (second_exit, second) = export();
+    assert_eq!(second_exit, 0, "{second}");
+    assert_eq!(second["result"]["kind"], "rejected");
+    assert_eq!(second["result"]["value"], "exportExists");
+    assert_eq!(std::fs::read(file).expect("unchanged configuration"), original);
+
+    let sql = store::open_app_sql_store(&data).expect("store");
+    let mut changed = proposal;
+    changed.start.args.push("changed".to_owned());
+    let changed_layers = vec![PreviewProposalLayer {
+        scope: ConfigurationScope::Repository,
+        proposal: changed.clone(),
+    }];
+    sql.put_preview_layers(
+        identity.clone(),
+        changed_layers,
+        changed.clone(),
+        Some(reviewed_digest.clone()),
+    )
+    .expect("changed proposal");
+    drop(sql);
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["preview", "config", "approve", pull_id.as_str(), &reviewed_digest])
+        .env("GITVANE_DATA_DIR", &data)
+        .output()
+        .expect("gv approve");
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_CONFLICT)));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(reply["code"], "preview_proposal_stale");
+    let sql = store::open_app_sql_store(&data).expect("store");
+    let stored = sql.get_preview_settings(identity).expect("settings").expect("proposal");
+    assert_eq!(stored.proposal, changed);
+    assert!(stored.local_authorization.is_none());
+    let current_identity = stored.identity.clone();
+    let current_digest = stored.proposal_sha256;
+    drop(sql);
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .arg("--json")
+        .args(["preview", "config", "approve", pull_id.as_str(), &current_digest])
+        .env("GITVANE_DATA_DIR", &data)
+        .output()
+        .expect("gv approve current proposal");
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_SUCCESS)));
+    let sql = store::open_app_sql_store(&data).expect("store");
+    let approved = sql.get_preview_settings(current_identity).expect("settings").expect("proposal");
+    assert_eq!(
+        approved.local_authorization.expect("authorization").proposal_sha256,
+        current_digest
+    );
+}
+
+#[test]
 fn binary_refusals_carry_stable_codes_classes_and_exit_codes() {
     let temp = tempfile::tempdir().unwrap();
     let missing = temp.path().join("missing");

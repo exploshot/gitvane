@@ -2,7 +2,8 @@ use agents::RepositoryLeaseFence;
 use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
 use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
-use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::fs::{Mode, OFlags, mkdirat, open, openat};
+use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::{AgentRunId, WorktreeId};
@@ -22,6 +23,7 @@ const RUN_BYTES: [u8; 16] = [11; 16];
 const WORKTREE_BYTES: [u8; 16] = [22; 16];
 const FENCE: u64 = 1;
 const INITIAL_FILE: &str = "README.md";
+const INITIAL_FILE_BYTES: &[u8] = b"initial\n";
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
 const INITIAL_COMMIT: &str = "initial";
@@ -32,6 +34,14 @@ const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 const FILE_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
+const OUTPUT_FILE_FLAGS: OFlags = OFlags::WRONLY
+    .union(OFlags::CREATE)
+    .union(OFlags::EXCL)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+const OUTPUT_DIRECTORY_MODE: Mode =
+    Mode::RWXU.union(Mode::RGRP).union(Mode::XGRP).union(Mode::ROTH).union(Mode::XOTH);
+const OUTPUT_FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR).union(Mode::RGRP).union(Mode::ROTH);
 const COPY_BUFFER_BYTES: usize = 1024 * 1024;
 const TRANSFER_REPORT_PREFIX: &str = "NGG_MICROVM_TRANSFER";
 const GIT_MODE_TYPE_MASK: u32 = 0o170000;
@@ -59,7 +69,7 @@ impl Fixture {
         let root_path = root.path().canonicalize().expect("canonical root");
         let checkout = root_path.join("checkout");
         let repo = Repository::init(&checkout).expect("repository");
-        fs::write(checkout.join(INITIAL_FILE), b"initial\n").expect("initial file");
+        fs::write(checkout.join(INITIAL_FILE), INITIAL_FILE_BYTES).expect("initial file");
         let mut index = repo.index().expect("index");
         index.add_path(Path::new(INITIAL_FILE)).expect("stage");
         index.write().expect("index write");
@@ -371,6 +381,63 @@ fn repository_fixture_rejects_symlinked_index_file() {
 }
 
 #[test]
+fn repository_fixture_uses_original_root_after_source_path_swap() {
+    let fixture = Fixture::new();
+    let moved = fixture.checkout.with_extension("moved");
+    let destination = fixture.identity.canonical_path.join("fixture-copy");
+    let outside = b"replacement repository bytes";
+    let result = std::panic::catch_unwind(|| {
+        copy_repository_files_with_hooks(
+            &fixture.checkout,
+            &destination,
+            || {
+                fs::rename(&fixture.checkout, &moved).expect("move source repository");
+                fs::create_dir(&fixture.checkout).expect("replace source repository");
+                fs::write(fixture.checkout.join(INITIAL_FILE), outside)
+                    .expect("replacement tracked file");
+            },
+            || {},
+        )
+    });
+    assert_ne!(fs::read(destination.join(INITIAL_FILE)).ok(), Some(outside.to_vec()));
+    #[cfg(target_os = "macos")]
+    assert!(result.is_err());
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert!(result.is_ok());
+        assert_eq!(
+            fs::read(destination.join(INITIAL_FILE)).expect("copied file"),
+            INITIAL_FILE_BYTES
+        );
+    }
+}
+
+#[test]
+fn repository_fixture_does_not_follow_swapped_destination_root() {
+    let fixture = Fixture::new();
+    let destination = fixture.identity.canonical_path.join("fixture-copy");
+    let moved = fixture.identity.canonical_path.join("moved-fixture-copy");
+    let outside = fixture.checkout.parent().expect("fixture root").join("outside-directory");
+    fs::create_dir(&outside).expect("outside directory");
+    let secret = b"outside original bytes";
+    fs::write(outside.join(INITIAL_FILE), secret).expect("outside file");
+    let result = std::panic::catch_unwind(|| {
+        copy_repository_files_with_hooks(
+            &fixture.checkout,
+            &destination,
+            || {},
+            || {
+                fs::rename(&destination, &moved).expect("move destination directory");
+                symlink(&outside, &destination).expect("replace destination with symlink");
+            },
+        )
+    });
+    assert_eq!(fs::read(outside.join(INITIAL_FILE)).expect("outside file"), secret);
+    assert!(result.is_ok());
+    assert_eq!(fs::read(moved.join(INITIAL_FILE)).expect("copied file"), INITIAL_FILE_BYTES);
+}
+
+#[test]
 fn transfer_output_verification_rejects_corruption_and_omission() {
     let fixture = Fixture::new();
     let destination = fixture.identity.canonical_path.join("fixture-copy");
@@ -389,11 +456,26 @@ fn transfer_output_verification_rejects_corruption_and_omission() {
 }
 
 fn copy_repository_files(source: &Path, destination: &Path) -> TransferManifest {
-    let repository = Repository::open(source).expect("real repository");
-    let index = repository.index().expect("real repository index");
-    assert!(index.len() > 0);
+    copy_repository_files_with_hooks(source, destination, || {}, || {})
+}
+
+fn copy_repository_files_with_hooks(
+    source: &Path,
+    destination: &Path,
+    after_index: impl FnOnce(),
+    after_destination_open: impl FnOnce(),
+) -> TransferManifest {
     let directory =
         File::from(open(source, DIRECTORY_FLAGS, Mode::empty()).expect("repository directory"));
+    let anchored_source = git_engine::pinned_directory_path(&directory).expect("pinned repository");
+    let repository = Repository::open(&anchored_source).expect("real repository");
+    let index = repository.index().expect("real repository index");
+    assert!(index.len() > 0);
+    after_index();
+    git_engine::confirm_pinned_directory_path(&directory, &anchored_source)
+        .expect("repository path still pinned");
+    let output_directory = open_destination_directory(destination);
+    after_destination_open();
     let mut files = BTreeMap::new();
     let mut bytes = 0;
     for entry in index.iter() {
@@ -402,16 +484,47 @@ fn copy_repository_files(source: &Path, destination: &Path) -> TransferManifest 
         }
         let relative = Path::new(OsStr::from_bytes(&entry.path));
         let mut input = open_anchored_file(&directory, relative).expect("regular tracked file");
-        let output = destination.join(relative);
-        fs::create_dir_all(output.parent().expect("tracked file parent"))
-            .expect("fixture directory");
-        let mut output = File::create(output).expect("fixture file");
+        let mut output =
+            open_anchored_output_file(&output_directory, relative).expect("fixture file");
         let evidence = copy_with_evidence(&mut input, &mut output).expect("fixture bytes");
         bytes += evidence.bytes;
         assert!(files.insert(relative.to_path_buf(), evidence).is_none());
     }
     assert!(!files.is_empty());
     TransferManifest { files, bytes }
+}
+
+fn open_destination_directory(destination: &Path) -> File {
+    let parent = destination.parent().expect("destination parent");
+    let name = destination.file_name().expect("destination name");
+    let parent = File::from(open(parent, DIRECTORY_FLAGS, Mode::empty()).expect("guest share"));
+    mkdirat(&parent, name, OUTPUT_DIRECTORY_MODE).expect("create fixture directory");
+    File::from(openat(&parent, name, DIRECTORY_FLAGS, Mode::empty()).expect("fixture directory"))
+}
+
+fn open_anchored_output_file(directory: &File, relative: &Path) -> io::Result<File> {
+    let mut components = relative.components().peekable();
+    if relative.is_absolute() || components.peek().is_none() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid relative path"));
+    }
+    let mut parent = directory.try_clone()?;
+    while let Some(component) = components.next() {
+        let Component::Normal(name) = component else {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid relative path"));
+        };
+        if components.peek().is_some() {
+            match mkdirat(&parent, name, OUTPUT_DIRECTORY_MODE) {
+                Ok(()) | Err(Errno::EXIST) => {}
+                Err(error) => return Err(error.into()),
+            }
+            parent = File::from(openat(&parent, name, DIRECTORY_FLAGS, Mode::empty())?);
+        } else {
+            return openat(&parent, name, OUTPUT_FILE_FLAGS, OUTPUT_FILE_MODE)
+                .map(File::from)
+                .map_err(Into::into);
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid relative path"))
 }
 
 fn open_anchored_file(directory: &File, relative: &Path) -> io::Result<File> {

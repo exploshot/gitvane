@@ -1,4 +1,5 @@
 use diesel::prelude::*;
+use diesel::sql_query;
 use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
     advisory_corpus_pointer, agent_artifacts, agent_run_inbox_wakes, agent_run_process_identity,

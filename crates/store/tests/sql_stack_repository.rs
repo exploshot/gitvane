@@ -126,9 +126,12 @@ fn named_stack_create_racing_with_stale_update_rejects_duplicate_branch_membersh
     created.display_name = Some(DISPLAY_NAME.to_string());
     let (checked_sender, checked_receiver) = mpsc::channel();
     let (created_sender, created_receiver) = mpsc::channel();
+    let directory_path = directory.path();
+    let updated = &updated;
+    let created = &created;
     let (create_result, update_result) = std::thread::scope(|scope| {
-        let updater = scope.spawn(|| {
-            let mut connection = open_in(directory.path());
+        let updater = scope.spawn(move || {
+            let mut connection = open_in(directory_path);
             let observed =
                 store::list_stacks_for_repository(&mut connection, STACK_REPOSITORY_IDENTITY)
                     .expect("membership precheck");
@@ -140,9 +143,9 @@ fn named_stack_create_racing_with_stale_update_rejects_duplicate_branch_membersh
             created_receiver.recv().expect("competing create completed");
             store::write_stack(&mut connection, &updated)
         });
-        let creator = scope.spawn(|| {
+        let creator = scope.spawn(move || {
             checked_receiver.recv().expect("membership checked before create");
-            let mut connection = open_in(directory.path());
+            let mut connection = open_in(directory_path);
             let result = store::create_stack(&mut connection, &created, None);
             created_sender.send(()).expect("create outcome delivered");
             result

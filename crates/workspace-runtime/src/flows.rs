@@ -187,10 +187,10 @@ pub fn validate(definition: &FlowDefinition) -> Result<()> {
     let mut reached = HashSet::new();
     let mut pending = vec![triggers[0].id.as_str()];
     while let Some(id) = pending.pop() {
-        if reached.insert(id) {
-            if let Some(targets) = adjacency.get(id) {
-                pending.extend(targets);
-            }
+        if reached.insert(id)
+            && let Some(targets) = adjacency.get(id)
+        {
+            pending.extend(targets);
         }
     }
     if reached.len() != nodes.len() {

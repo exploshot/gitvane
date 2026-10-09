@@ -8,6 +8,7 @@ import { subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { useShellStore } from '@/stores/shell'
+import { useStashStore } from '@/stores/stash'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
@@ -197,6 +198,43 @@ function mountScrollingSidebar() {
 }
 
 describe('GcWorkspaceSidebar Explorer', () => {
+  it('renders the stash form from the repository view open flag', async () => {
+    const { pinia, wrapper } = mountSidebar(true)
+    const shell = useShellStore(pinia)
+    expect(await shell.openStashSave()).toBe(false)
+    expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
+    await wrapper.setProps({ stashSaveDialogOpen: true })
+    await flushPromises()
+    expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(true)
+  })
+
+  it('does not queue a stash dialog while a save is in flight', async () => {
+    const { pinia, wrapper } = mountSidebar(true)
+    const shell = useShellStore(pinia)
+    expect(await shell.openStashSave()).toBe(false)
+    await wrapper.setProps({ stashSaveDialogOpen: true })
+    await flushPromises()
+    await wrapper.get(ui('explorer-stashes.save-form')).trigger('submit')
+    await flushPromises()
+    expect(wrapper.emitted('saveStash')?.length).toBeGreaterThan(0)
+    expect(wrapper.emitted('saveStash')).toHaveLength(1)
+    expect(wrapper.emitted('closeStashSave')).toHaveLength(1)
+    await wrapper.setProps({ stashSaveDialogOpen: false })
+    expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
+
+    useStashStore(pinia).repoState(REPO_PATH).savePending = true
+    await wrapper.setProps({ isSaveStashPending: true })
+    expect(wrapper.get(ui('explorer-stashes.save')).attributes('disabled')).toBeDefined()
+    expect(await shell.openStashSave()).toBe(false)
+    await flushPromises()
+    expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
+
+    useStashStore(pinia).repoState(REPO_PATH).savePending = false
+    await wrapper.setProps({ isSaveStashPending: false })
+    await flushPromises()
+    expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(false)
+  })
+
   it('reloads worktrees when the same repository gets a new grant', async () => {
     const { store } = mountSidebar(true)
     await flushPromises()

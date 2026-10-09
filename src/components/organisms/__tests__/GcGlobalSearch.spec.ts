@@ -1,20 +1,27 @@
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 
 import { makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcGlobalSearch from '@/components/organisms/GcGlobalSearch.vue'
-import { GLOBAL_SEARCH_COPY } from '@/constants/globalSearch'
+import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
+import { GLOBAL_SEARCH_COMMANDS, GLOBAL_SEARCH_COPY } from '@/constants/globalSearch'
+import { REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useRepositoryStore } from '@/stores/repository'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useShellStore } from '@/stores/shell'
+import { useSettingsStore } from '@/stores/settings'
+import { useStashStore } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { registerRepositoryCommandAvailability, registerRepositorySurface, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 
 const commands = vi.hoisted(() => ({
   checkoutBranch: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  listRemotes: vi.fn(), fetchRemote: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
@@ -44,15 +51,354 @@ async function open(wrapper: ReturnType<typeof mountSearch>) {
 }
 
 describe('GcGlobalSearch', () => {
+  it('registers every labeled command once', () => {
+    const ids = GLOBAL_SEARCH_COMMANDS.map(command => command.id)
+    const labels = Object.keys(GLOBAL_SEARCH_COPY.commandActions)
+    expect(ids.length).toBeGreaterThan(0)
+    expect(labels.length).toBeGreaterThan(0)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(ids).toHaveLength(labels.length)
+  })
+
   it('opens the history purge wizard from a matching command search', async () => {
-    useRepositoryStore().$patch({ repoPath: '/repo' })
+    useRepositoryStore().$patch({ repoPath: '/repo', loadState: 'ready' })
     const wrapper = mountSearch()
     await open(wrapper)
-    await wrapper.get('[data-ui="global-search.input"]').setValue('remove from history')
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>remove from history')
     const results = wrapper.findAll('[data-ui="global-search.result"]')
     expect(results).toHaveLength(1)
     await results[0]!.trigger('click')
     expect(useHistoryPurgeStore().repoPath).toBe('/repo')
+  })
+
+  it('keeps entity search separate from registered commands and shows command shortcuts', async () => {
+    useRecentRepositories().recordRepository('/settings-repo')
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('settings')
+    expect(wrapper.findAll('[data-ui="global-search.result"]')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(GLOBAL_SEARCH_COPY.commandActions.settings)
+
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>')
+    const results = wrapper.findAll('[data-ui="global-search.result"]')
+    expect(GLOBAL_SEARCH_COMMANDS.length).toBeGreaterThan(0)
+    expect(results).toHaveLength(GLOBAL_SEARCH_COMMANDS.length)
+    expect(wrapper.findAll('[data-ui="global-search.section"]')).toHaveLength(1)
+    expect(wrapper.text()).toContain(GLOBAL_SEARCH_COPY.commandActions.settings)
+    expect(wrapper.text()).not.toContain('settings-repo')
+    const settings = results.find(result => result.text().includes(GLOBAL_SEARCH_COPY.commandActions.settings))
+    expect(settings).toBeDefined()
+    expect(settings?.find('kbd').text()).toContain(',')
+  })
+
+  it('opens command mode from Cmd+Shift+P and runs navigation on Enter', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    const wrapper = mountSearch()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', code: 'KeyP', metaKey: true, shiftKey: true }))
+    await flushPromises()
+    const input = wrapper.get('[data-ui="global-search.input"]')
+    expect((input.element as HTMLInputElement).value).toBe('>')
+    expect(document.activeElement).toBe(input.element)
+    await input.setValue('>go to agents')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(useShellStore().activeView).toBe('agents')
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+  })
+
+  it('opens command mode on Ctrl+Shift+P outside macOS', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
+    const wrapper = mountSearch()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', code: 'KeyP', ctrlKey: true, shiftKey: true }))
+    await flushPromises()
+    expect((wrapper.get('[data-ui="global-search.input"]').element as HTMLInputElement).value).toBe('>')
+  })
+
+  it('opens Settings from command mode without a repository', async () => {
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>open settings')
+    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    expect(useShellStore().activeView).toBe('settings')
+  })
+
+  it('opens the keyboard shortcuts modal from command mode', async () => {
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>show keyboard shortcuts')
+    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    expect(useShellStore().shortcutsModalOpen).toBe(true)
+  })
+
+  it('returns to entity search when Cmd+K is pressed in command mode', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>fetch')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))
+    await flushPromises()
+    expect((wrapper.get('[data-ui="global-search.input"]').element as HTMLInputElement).value).toBe('')
+    expect(wrapper.get('[data-ui="global-search.input"]').attributes('aria-label')).toBe(GLOBAL_SEARCH_COPY.title)
+  })
+
+  it('keeps unavailable repository commands visible and inert', async () => {
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>fetch')
+    const result = wrapper.get('[data-ui="global-search.result"]')
+    expect(result.attributes('aria-disabled')).toBe('true')
+    expect(result.text()).toContain(GLOBAL_SEARCH_COPY.unavailableRepository)
+    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    await result.trigger('click')
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(true)
+
+    useRepositoryStore().$patch({
+      repoPath: '/remote', loadState: 'ready', refreshState: 'error',
+      refreshError: { code: 'repository_not_in_session', message: 'Session lost' },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBe('true')
+    expect(await useShellStore().requestRepositoryAction('fetch')).toBe(false)
+
+    useRepositoryStore().$patch({
+      refreshState: 'idle', refreshError: null,
+      error: { code: 'repository_path_unavailable', message: 'Path missing' },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBe('true')
+    expect(await useShellStore().requestRepositoryAction('fetch')).toBe(false)
+  })
+
+  it('keeps the palette open with an unavailable reason when repository controls never mount', async () => {
+    useRepositoryStore().$patch({ repoPath: '/repo', loadState: 'ready' })
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>fetch')
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBeUndefined()
+    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(true)
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBe('true')
+    expect(wrapper.get('[data-ui="global-search.result"]').text()).toContain(GLOBAL_SEARCH_COPY.unavailableRepository)
+  })
+
+  it('opens Pull controls with a typed detached-branch state', async () => {
+    useRepositoryStore().$patch({ repoPath: '/repo', loadState: 'ready', branchesLoaded: true })
+    const shell = useShellStore()
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    const stopSurface = registerRepositorySurface(shell, () => true)
+    const controls = mount(GcRepositoryCommands, { attachTo: document.body })
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>pull')
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBeUndefined()
+    expect(controls.get('[data-ui="repo.command.pull"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-ui="global-search.result"]').trigger('click')
+    await flushPromises()
+    expect(controls.get('.command-panel').text()).toContain(REPOSITORY_COMMAND_COPY.pullDetached)
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+    stopSurface()
+  })
+
+  it('opens the repository from Home after its path becomes unavailable', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const shell = useShellStore()
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>go to the repository')
+
+    repository.$patch({
+      loadState: 'error', error: { code: 'repository_path_unavailable', message: 'Path missing' },
+    })
+    await flushPromises()
+    expect(shell.activeView).toBe('home')
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBeUndefined()
+
+    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    expect(shell.activeView).toBe('repository')
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+  })
+
+  it('opens the repository from Home after its remote session becomes unavailable', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: '/remote', loadState: 'ready' })
+    const shell = useShellStore()
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>go to the repository')
+
+    repository.$patch({
+      refreshState: 'error', refreshError: { code: 'repository_not_in_session', message: 'Session lost' },
+    })
+    await flushPromises()
+    expect(shell.activeView).toBe('home')
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBeUndefined()
+
+    await wrapper.get('[data-ui="global-search.result"]').trigger('click')
+    expect(shell.activeView).toBe('repository')
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+  })
+
+  it('routes available repository commands to the current repository and graph for stash', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const shell = useShellStore()
+    const stopSurface = registerRepositorySurface(shell, () => true)
+    let branchRequests = 0
+    let stashRequests = 0
+    const stop = subscribeRepositoryPalette((owner, kind) => {
+      if (owner !== shell) return
+      if (kind === 'branch') branchRequests += 1
+      if (kind === 'stash') stashRequests += 1
+    })
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>new branch')
+    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(branchRequests).toBe(1)
+    shell.navigate({ view: 'settings', surface: 'pullRequests' })
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>stash')
+    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(stashRequests).toBe(1)
+    expect(shell.activeView).toBe('repository')
+    expect(shell.repositorySurface).toBe('graph')
+    stop()
+    stopSurface()
+  })
+
+  it('disables Stash with a typed reason during a save and never queues it', async () => {
+    useRepositoryStore().$patch({ repoPath: '/repo', loadState: 'ready' })
+    const stash = useStashStore()
+    stash.repoState('/repo').savePending = true
+    const shell = useShellStore()
+    const stopSurface = registerRepositorySurface(shell, () => true)
+    let stashRequests = 0
+    const stop = subscribeRepositoryPalette((owner, kind) => { if (owner === shell && kind === 'stash') stashRequests += 1 })
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>stash')
+    const result = wrapper.get('[data-ui="global-search.result"]')
+    expect(result.attributes('aria-disabled')).toBe('true')
+    expect(result.text()).toContain(GLOBAL_SEARCH_COPY.stashSavePending)
+    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    await result.trigger('click')
+    expect(stashRequests).toBe(0)
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(true)
+
+    stash.repoState('/repo').savePending = false
+    await flushPromises()
+    expect(result.attributes('aria-disabled')).toBeUndefined()
+    expect(stashRequests).toBe(0)
+    await result.trigger('click')
+    await flushPromises()
+    expect(stashRequests).toBe(1)
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+    stop()
+    stopSurface()
+  })
+
+  it.each(['fetch', 'pull', 'push'] as const)('routes %s to the existing repository controls', async kind => {
+    useRepositoryStore().$patch({ repoPath: '/repo', loadState: 'ready', branches: [main] })
+    const shell = useShellStore()
+    const stopSurface = registerRepositorySurface(shell, () => true)
+    let requests = 0
+    const stop = subscribeRepositoryPalette((owner, action) => { if (owner === shell && action === kind) requests += 1 })
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue(`>${kind}`)
+    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(requests).toBe(1)
+    stop()
+    stopSurface()
+  })
+
+  it('disables Pull and Push with the busy reason while Fetch is pending and enables them afterwards', async () => {
+    const repository = useRepositoryStore()
+    repository.$patch({
+      repoPath: '/repo', loadState: 'ready', branches: [main],
+      status: { head: 'main', headSha: rootCommit.sha, detached: false, entries: [] },
+    })
+    commands.listRemotes.mockResolvedValue({ status: 'ok', data: [{ name: 'origin', sanitizedUrl: 'https://example.com/repo' }] })
+    let finishFetch!: (result: { status: 'error'; error: { code: string; message: string } }) => void
+    commands.fetchRemote.mockReturnValue(new Promise<{ status: 'error'; error: { code: string; message: string } }>(resolve => { finishFetch = resolve }))
+    const shell = useShellStore()
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    const stopSurface = registerRepositorySurface(shell, () => true)
+    const controls = mount(GcRepositoryCommands, { attachTo: document.body })
+    const wrapper = mountSearch()
+    await controls.get('[data-ui="repo.command.fetch"]').trigger('click')
+    await flushPromises()
+    await controls.get('.command-panel form').trigger('submit')
+    await flushPromises()
+    expect(commands.fetchRemote).toHaveBeenCalledTimes(1)
+    expect(controls.findAll('[data-ui="repo.command.pull"], [data-ui="repo.command.push"]')).toHaveLength(2)
+
+    await open(wrapper)
+    for (const kind of ['pull', 'push'] as const) {
+      await wrapper.get('[data-ui="global-search.input"]').setValue(`>${kind}`)
+      const result = wrapper.get('[data-ui="global-search.result"]')
+      expect(result.attributes('aria-disabled')).toBe('true')
+      expect(result.text()).toContain(GLOBAL_SEARCH_COPY.unavailability.busy)
+      expect(controls.get(`[data-ui="repo.command.${kind}"]`).attributes('disabled')).toBeDefined()
+      await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+      await result.trigger('click')
+      expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(true)
+      const panel = controls.find('.command-panel')
+      if (panel.exists()) expect(panel.attributes('aria-label')).toBe(GLOBAL_SEARCH_COPY.commandActions.fetch)
+    }
+
+    finishFetch({ status: 'error', error: { code: 'git', message: 'Fetch refused' } })
+    await flushPromises()
+    for (const kind of ['pull', 'push'] as const) {
+      await wrapper.get('[data-ui="global-search.input"]').setValue(`>${kind}`)
+      expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBeUndefined()
+      expect(controls.get(`[data-ui="repo.command.${kind}"]`).attributes('disabled')).toBeUndefined()
+    }
+    stopSurface()
+  })
+
+  it('keeps the palette open with the busy reason when Fetch becomes busy during delivery', async () => {
+    useRepositoryStore().$patch({ repoPath: '/repo', loadState: 'ready' })
+    const shell = useShellStore()
+    const busy = ref(false)
+    const stopAvailability = registerRepositoryCommandAvailability(shell, () => busy.value ? 'busy' : null)
+    const stopSurface = registerRepositorySurface(shell, () => true)
+    let requests = 0
+    const stop = subscribeRepositoryPalette((owner, kind) => { if (owner === shell && kind === 'fetch') requests += 1 })
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>fetch')
+    wrapper.get('[data-ui="global-search.input"]').element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    busy.value = true
+    await flushPromises()
+    expect(requests).toBe(0)
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(true)
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBe('true')
+    expect(wrapper.get('[data-ui="global-search.result"]').text()).toContain(GLOBAL_SEARCH_COPY.unavailability.busy)
+    busy.value = false
+    await flushPromises()
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBeUndefined()
+    stop()
+    stopSurface()
+    stopAvailability()
+  })
+
+  it('toggles density through settings only after settings load', async () => {
+    const settings = useSettingsStore()
+    const save = vi.spyOn(settings, 'setDensity').mockResolvedValue(true)
+    const wrapper = mountSearch()
+    await open(wrapper)
+    await wrapper.get('[data-ui="global-search.input"]').setValue('>toggle density')
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBe('true')
+    settings.loaded = true
+    await flushPromises()
+    expect(wrapper.get('[data-ui="global-search.result"]').attributes('aria-disabled')).toBeUndefined()
+    await wrapper.get('[data-ui="global-search.input"]').trigger('keydown', { key: 'Enter' })
+    expect(save).toHaveBeenCalledWith('spacious')
   })
 
   it('shows escaped bidi controls in recent repository results and opens the original path', async () => {

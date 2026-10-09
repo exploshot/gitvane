@@ -68,6 +68,7 @@ import type { WorktreeViewState } from '@/types/generated/bindings'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { DIFF_COPY } from '@/constants/diff'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
+import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
 import { REBASE_MODE_SURFACE, REPOSITORY_HEADER_COMPACT_BELOW_PX, REPOSITORY_HEADER_COPY } from '@/constants/repositoryHeader'
 import { REPO_LAYOUT, REPO_PANE_FOCUS, REPO_DIFF_RETURN_FOCUS, RESIZE_HANDLE_MIN_HIT_AREA_PX, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
@@ -83,6 +84,7 @@ import { useConflictStore } from '@/stores/conflict'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { useRebaseStore } from '@/stores/rebase'
 import { useShellStore } from '@/stores/shell'
+import { registerRepositorySurface, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 import { useStashStore } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { RepositoryTabViewRecord, TabId } from '@/stores/workspace'
@@ -310,6 +312,7 @@ const isAddSubtreePending = computed(() => submodules.isActionPending(SUBTREE_AD
 const inspectorContent = ref<HTMLElement | null>(null)
 const commitComposer = ref<InstanceType<typeof GcCommitComposer> | null>(null)
 const repositoryCommands = ref<InstanceType<typeof GcRepositoryCommands> | null>(null)
+const workspaceSidebar = ref<InstanceType<typeof GcWorkspaceSidebar> | null>(null)
 const worktreeInitialBranch = ref('')
 const inspectedWorktreeOpenError = ref<string | null>(null)
 const now = useClock()
@@ -319,6 +322,36 @@ const diffHeight = ref<number>(REPO_LAYOUT.diff)
 const leftCollapsed = ref(false)
 const rightCollapsed = ref(false)
 const settingsOpen = ref(false)
+const stashSaveDialogOpen = ref(false)
+const stashDialogAvailable = computed(() => repoPath.value !== null && repository.loadState === 'ready'
+  && !repositoryUnavailable.value
+  && (repository.error === null || !REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code))
+  && shell.activeView === 'repository' && surface.value === DEFAULT_REPOSITORY_SURFACE)
+let stopStashSave: (() => void) | null = null
+let stopRepositorySurface: (() => void) | null = null
+onMounted(() => {
+  stopRepositorySurface = registerRepositorySurface(shell, kind => repositoryCommands.value !== null
+    && (kind !== 'stash' || stashDialogAvailable.value && workspaceSidebar.value !== null
+      && repoPath.value !== null && !stashStore.stateFor(repoPath.value).savePending))
+  stopStashSave = subscribeRepositoryPalette((owner, kind) => {
+    if (owner !== shell || kind !== 'stash' || !stashDialogAvailable.value) return
+    settingsOpen.value = false
+    stashSaveDialogOpen.value = true
+  })
+})
+watch([repoPath, () => repository.activeTabId, () => repository.loadGeneration, stashDialogAvailable],
+  ([path, tabId, generation, available], previous) => {
+    if (!available || previous === undefined || path !== previous[0] || tabId !== previous[1] || generation !== previous[2]) {
+      stashSaveDialogOpen.value = false
+    }
+  }, { flush: 'sync' })
+onBeforeUnmount(() => {
+  stopRepositorySurface?.()
+  stopRepositorySurface = null
+  stopStashSave?.()
+  stopStashSave = null
+  stashSaveDialogOpen.value = false
+})
 const tab = ref<'history' | 'changes'>('history')
 const search = ref('')
 const explorerQuery = ref('')
@@ -1135,7 +1168,7 @@ watch(tab, async value => {
     <div v-show="!settingsOpen" class="repo-body">
       <div v-if="surface === 'graph'" ref="columnsElement" class="repo-columns">
         <GcIsland v-show="!expandedDiff" class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
-          <GcWorkspaceSidebar v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees" :now="now"
+          <GcWorkspaceSidebar ref="workspaceSidebar" v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees" :now="now"
             :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"
             :submodule-issues="submoduleIssues"
             :submodule-truncation="submoduleTruncation" :selected-submodule="submodulePath"
@@ -1143,6 +1176,7 @@ watch(tab, async value => {
             :is-subtree-pull-pending="isSubtreePullPending" :subtree-action-error="submoduleActionError" :is-add-subtree-pending="isAddSubtreePending"
             :stashes="stashEntries" :stash-state="stashListState" :stash-error="stashListError"
             :is-stash-action-pending="isStashActionPending" :stash-action-error="stashMutationError" :is-save-stash-pending="isSaveStashPending"
+            :stash-save-dialog-open="stashSaveDialogOpen" @close-stash-save="stashSaveDialogOpen = false"
             @toggle-collapsed="leftCollapsed = !leftCollapsed" @settings="settingsOpen = true"
             @inspect-worktree="inspectWorktree($event, true)" @inspect-submodule="inspectSubmodule" @reload-submodules="submodules.reload()"
             @pull-subtree="pullSubtree" @add-subtree="addSubtree"

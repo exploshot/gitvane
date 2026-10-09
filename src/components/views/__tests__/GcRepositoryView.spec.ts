@@ -1,4 +1,5 @@
 import { graphData } from '@/tests/support/graphData'
+import App from '@/App.vue'
 import { TOAST_COPY, useToastStore } from '@/stores/toasts'
 import { installLazyFileResponses, summaries } from '@/stores/__tests__/lazyDiffFixtures'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
@@ -19,6 +20,8 @@ import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
+import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
+import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
@@ -30,6 +33,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useShellStore } from '@/stores/shell'
+import { useStashStore } from '@/stores/stash'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DIFF_COPY } from '@/constants/diff'
@@ -40,6 +44,7 @@ import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_SURFACES } from '@/constants/repositoryView'
+import { REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import * as worktreeLoadCache from '@/utils/worktreeLoadCache'
 import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
@@ -53,6 +58,9 @@ const commands = vi.hoisted(() => ({
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
   getWorktreeViewState: vi.fn(), patchWorktreeViewState: vi.fn(),
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
+  getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(),
+  getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), listProviderAccounts: vi.fn(),
+  listRemotes: vi.fn(), listStashes: vi.fn(), issueJobSequence: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 }, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 
@@ -67,6 +75,7 @@ enableAutoUnmount(afterEach)
 
 beforeEach(() => {
   vi.resetAllMocks()
+  resetProviderAccountsBootstrap()
   commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'ok', data: [] })
   commands.canonicalizeRepositoryPath.mockImplementation(async (path: string) => ({ status: 'ok', data: path }))
   commands.loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [] })
@@ -81,6 +90,16 @@ beforeEach(() => {
   commands.inspectSubmodule.mockResolvedValue({ status: 'ok', data: submoduleInspection() })
   commands.cancelJob.mockResolvedValue({ status: 'ok', data: { state: 'cancelled' } })
   commands.listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [] }) })
+  commands.getAppSettings.mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, contentWidth: 'fluid' } } })
+  commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
+  commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: null })
+  commands.saveWorkspaceSession.mockResolvedValue({ status: 'ok', data: null })
+  commands.getStoreIdentity.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'unavailable' } })
+  commands.getApplicationIdentity.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'unavailable' } })
+  commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [], unavailable: [] } })
+  commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
+  commands.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 })
+  commands.listStashes.mockResolvedValue({ status: 'ok', data: { entries: [] } })
 })
 
 function mountView(attach = false) {
@@ -92,6 +111,70 @@ function mountView(attach = false) {
   })
   return { store, wrapper, pinia }
 }
+
+function mountAppWithRepository(origin: 'home' | 'settings', unavailable = false) {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.$patch({ repoPath: '/repo', loadState: 'ready', branches: [{ ...makeBranch('main', rootCommit.sha), isHead: true }],
+    status: { head: 'main', headSha: rootCommit.sha, detached: false, entries: [] },
+    error: unavailable ? { code: 'repository_path_unavailable', message: 'Path missing' } : null })
+  const shell = useShellStore(pinia)
+  if (origin === 'settings') shell.openSettings()
+  const wrapper = mount(App, { attachTo: document.body, global: { plugins: [pinia], stubs: {
+    teleport: true, GcCommitGraphList: true, GcDashboardView: true, GcSettingsView: true,
+    GcPullRequestsView: true, GcReviewWorkspaceView: true, GcAgentsView: true,
+    GcHistoryPurgeWizard: true, GcToastHost: true, GcKeyboardShortcutsModal: true,
+    GcIssueHoverWorkspace: { template: '<div><slot /></div>' }, GcNavigationRail: true, GcStatusBar: true,
+    GcWorkspaceTabs: true, GcNavigationHistory: true, GcCloneModal: true,
+    GcRemoteConnectDialog: true, GcWindowControls: true,
+  } } })
+  return { wrapper, shell }
+}
+
+describe('App repository palette transition', () => {
+  it.each([
+    ['home', 'stash', null], ['settings', 'stash', null],
+    ['home', 'fetch', REPOSITORY_COMMAND_COPY.fetch], ['settings', 'fetch', REPOSITORY_COMMAND_COPY.fetch],
+    ['home', 'new branch', REPOSITORY_COMMAND_COPY.branch], ['settings', 'new branch', REPOSITORY_COMMAND_COPY.branch],
+  ] as const)('opens %s palette action %s after the repository view mounts', async (origin, query, panelLabel) => {
+    const { wrapper, shell } = mountAppWithRepository(origin)
+    await flushPromises()
+    await wrapper.get('[data-ui="global-search.trigger"]').trigger('click')
+    await wrapper.get('[data-ui="global-search.input"]').setValue(`>${query}`)
+    await wrapper.get('[data-ui="global-search.result"]').trigger('click')
+    await flushPromises()
+
+    expect(shell.activeView).toBe('repository')
+    if (panelLabel === null) {
+      expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
+      expect(wrapper.find('[data-ui="explorer-stashes.save-form"]').exists()).toBe(true)
+    } else {
+      expect(wrapper.getComponent(GcRepositoryCommands).get('.command-panel').attributes('aria-label')).toBe(panelLabel)
+    }
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['home', 'stash'], ['settings', 'stash'],
+    ['home', 'fetch'], ['settings', 'fetch'],
+    ['home', 'new branch'], ['settings', 'new branch'],
+  ] as const)('keeps an unavailable repository closed for %s palette action %s', async (origin, query) => {
+    const { wrapper, shell } = mountAppWithRepository(origin, true)
+    await flushPromises()
+    await wrapper.get('[data-ui="global-search.trigger"]').trigger('click')
+    await wrapper.get('[data-ui="global-search.input"]').setValue(`>${query}`)
+    const result = wrapper.get('[data-ui="global-search.result"]')
+    expect(result.attributes('aria-disabled')).toBe('true')
+    await result.trigger('click')
+    await flushPromises()
+
+    expect(shell.activeView).toBe(origin)
+    expect(wrapper.findComponent(GcRepositoryView).exists()).toBe(false)
+    expect(wrapper.find('[data-ui="explorer-stashes.save-form"]').exists()).toBe(false)
+    expect(wrapper.find('.command-panel').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
 
 describe('GcRepositoryView', () => {
   it('covers every repository surface and graph tab', () => {
@@ -1108,6 +1191,126 @@ describe('GcRepositoryView', () => {
     expect(store.selectedSha).toBe(childCommit.sha)
     expect(store.selectedPath).toBe('after.ts')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('query')).toBe('credential')
+  })
+
+  it('keeps Settings visible when Stash is unavailable and closes it for an immediate Stash open', async () => {
+    const { store, wrapper, pinia } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    await nextTick()
+    const shell = useShellStore(pinia)
+    const stash = useStashStore(pinia)
+    stash.repoState('/repo').savePending = true
+    await wrapper.get('[data-ui="repo.settings.open"]').trigger('click')
+    expect(wrapper.find('[data-ui="repo.settings"]').exists()).toBe(true)
+    expect(await shell.openStashSave()).toBe(false)
+    stash.repoState('/repo').savePending = false
+    await flushPromises()
+    expect(wrapper.find('[data-ui="repo.settings"]').exists()).toBe(true)
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+
+    expect(await shell.openStashSave()).toBe(true)
+    await flushPromises()
+    expect(wrapper.find('[data-ui="repo.settings"]').exists()).toBe(false)
+    expect(wrapper.get('.repo-body').attributes('style') ?? '').not.toContain('display: none')
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
+  })
+
+  it('keeps Stash closed after repository access is lost and restored with the same identity', async () => {
+    const { store, wrapper, pinia } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const shell = useShellStore(pinia)
+    expect(await shell.openStashSave()).toBe(true)
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
+    const tabId = store.activeTabId
+    const generation = store.loadGeneration
+
+    store.$patch({ refreshState: 'error', refreshError: { code: 'repository_not_in_session', message: 'Session lost' } })
+    await nextTick()
+    expect(wrapper.find('[data-ui="repo.unavailable"]').exists()).toBe(true)
+    store.$patch({ refreshState: 'idle', refreshError: null })
+    await nextTick()
+    expect(store.activeTabId).toBe(tabId)
+    expect(store.loadGeneration).toBe(generation)
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+    expect(document.querySelector('[data-ui="explorer-stashes.save-form"]')).toBeNull()
+
+    expect(await shell.openStashSave()).toBe(true)
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
+
+    store.$patch({ loadState: 'error', error: { code: 'repository_path_unavailable', message: 'Path missing' } })
+    await nextTick()
+    expect(wrapper.find('[data-ui="repo.unavailable"]').exists()).toBe(true)
+    store.$patch({ loadState: 'ready', error: null })
+    await nextTick()
+    expect(store.loadGeneration).toBe(generation)
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+  })
+
+  it('drops Stash on a generation change and after the repository view unmounts', async () => {
+    const { store, wrapper, pinia } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const shell = useShellStore(pinia)
+    expect(await shell.openStashSave()).toBe(true)
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
+
+    store.loadGeneration += 1
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+
+    wrapper.unmount()
+    expect(await shell.openStashSave()).toBe(false)
+    const remounted = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: { GcCommitGraphList: true } } })
+    await nextTick()
+    expect(remounted.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+  })
+
+  it('closes Stash when leaving the repository or its graph surface', async () => {
+    const { store, wrapper, pinia } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    const shell = useShellStore(pinia)
+    expect(await shell.openStashSave()).toBe(true)
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
+
+    shell.navigate({ view: 'home', surface: 'graph' })
+    shell.navigate({ view: 'repository', surface: 'graph' })
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+
+    expect(await shell.openStashSave()).toBe(true)
+    shell.navigate({ view: 'repository', surface: 'conflicts' })
+    await nextTick()
+    expect(wrapper.findComponent(GcWorkspaceSidebar).exists()).toBe(false)
+    shell.navigate({ view: 'repository', surface: 'graph' })
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+  })
+
+  it('closes Stash across tabs even when both tabs use the same repository path', async () => {
+    const { store, wrapper, pinia } = mountView()
+    const shell = useShellStore(pinia)
+    store.registerTab('first')
+    shell.registerTab('first')
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    expect(await shell.openStashSave()).toBe(true)
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(true)
+
+    store.registerTab('second')
+    shell.registerTab('second')
+    expect(store.activateTab('second')).toBe(true)
+    expect(shell.activateTab('second')).toBe(true)
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
+
+    expect(store.activateTab('first')).toBe(true)
+    expect(shell.activateTab('first')).toBe(true)
+    await nextTick()
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('stashSaveDialogOpen')).toBe(false)
   })
 
   it('wraps the toolbar and the explorer/graph/inspector panes in islands on the graph surface', () => {

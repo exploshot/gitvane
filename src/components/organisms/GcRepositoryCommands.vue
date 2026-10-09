@@ -7,18 +7,22 @@ import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
+import { registerRepositoryCommandAvailability, repositoryActionUnavailability, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { REPOSITORY_HEADER_COPY as headerCopy } from '@/constants/repositoryHeader'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_GROUPS, REPOSITORY_COMMAND_KINDS, REPOSITORY_COMMAND_PANEL, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'
 import type { RepositoryCommandKind } from '@/constants/repositoryCommands'
 import type { PullPolicy } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
 
 const props = withDefaults(defineProps<{ inlineCommit?: boolean; compact?: boolean; locked?: boolean }>(), { inlineCommit: false, compact: false, locked: false })
 const emit = defineEmits<{ focusCommit: []; rebaseInteractive: []; compareWithCurrent: [] }>()
 
 const repository = useRepositoryStore()
+const shell = useShellStore()
 const actions = useRepositoryCommands()
 const { pending, busy, error, notice, remotes, remotesLoading, remotesLoaded, deletableBranches, pullOutcome, pullJob } = actions
 const branchUnavailable = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null)
@@ -127,7 +131,7 @@ async function openBranchSection(section: 'create' | 'delete'): Promise<void> {
   if (section === 'delete' && active.value === 'branch') panel.value?.querySelector<HTMLElement>('.delete-branch select:not(:disabled)')?.focus()
 }
 function commandDisabled(kind: RepositoryCommandKind): boolean {
-  return props.locked || busy.value && !(pending.value && pendingAction.value === kind)
+  return repositoryActionUnavailability(shell, kind) !== null
 }
 async function toggle(kind: RepositoryCommandKind, anchor: HTMLButtonElement | null): Promise<void> {
   if (pending.value) {
@@ -176,9 +180,38 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onCommandShortcut)
   removeListeners()
 })
-watch(() => [repository.repoPath, repository.activeTabId], () => {
+watch(() => [repository.repoPath, repository.activeTabId, repository.loadGeneration], () => {
   active.value = null
   branchName.value = ''; startPoint.value = ''; deleteTarget.value = ''; deleteConfirmed.value = false; remote.value = ''; pullPolicy.value = ''
+}, { flush: 'sync' })
+watch(() => repository.loadState !== 'ready'
+  || repository.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code)
+  || repository.refreshState === 'error' && repository.refreshError !== null
+    && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code), unavailable => {
+  if (unavailable) close(false)
+}, { flush: 'sync' })
+watch(() => shell.activeView, view => {
+  if (view !== 'repository') close(false)
+}, { flush: 'sync' })
+let stopPalette: (() => void) | null = null
+let stopAvailability: (() => void) | null = null
+onMounted(() => {
+  stopAvailability = registerRepositoryCommandAvailability(shell, kind => {
+    if (props.locked) return 'unavailable'
+    if (busy.value && !(pending.value && pendingAction.value === kind)) return 'busy'
+    return null
+  })
+  stopPalette = subscribeRepositoryPalette((owner, kind) => {
+    if (owner !== shell || kind === 'stash' || shell.activeView !== 'repository'
+      || repository.repoPath === null || repository.loadState !== 'ready' || commandDisabled(kind)) return
+    void openFromMenu(kind)
+  })
+})
+onBeforeUnmount(() => {
+  stopAvailability?.()
+  stopAvailability = null
+  stopPalette?.()
+  stopPalette = null
 })
 </script>
 

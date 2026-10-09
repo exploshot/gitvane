@@ -3,24 +3,30 @@ import { storeToRefs } from 'pinia'
 
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { repositoryActionUnavailability } from '@/composables/repositoryPaletteEvents'
 import {
-  GLOBAL_SEARCH_COPY, GLOBAL_SEARCH_FIRST_INDEX, GLOBAL_SEARCH_RESULT_LIMIT,
+  GLOBAL_SEARCH_COMMAND_PREFIX, GLOBAL_SEARCH_COMMANDS, GLOBAL_SEARCH_COPY,
+  GLOBAL_SEARCH_FIRST_INDEX, GLOBAL_SEARCH_RESULT_LIMIT,
 } from '@/constants/globalSearch'
-import type { GlobalSearchSectionId } from '@/constants/globalSearch'
+import type { GlobalSearchCommandId, GlobalSearchSectionId } from '@/constants/globalSearch'
+import type { KeyboardShortcut } from '@/constants/keyboardShortcuts'
+import { DENSITY_OPTIONS } from '@/constants/settings'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { TabId } from '@/stores/workspace'
 import type { BranchRef } from '@/types/generated/bindings'
-import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
+import { useSettingsStore } from '@/stores/settings'
 
 export interface GlobalSearchResult {
   id: string
   label: string
   detail: string
-  activate: () => void
+  disabled?: boolean
+  shortcut?: KeyboardShortcut
+  activate: () => void | boolean | Promise<boolean>
 }
 
 export interface GlobalSearchSection {
@@ -42,8 +48,44 @@ export function useGlobalSearch() {
   const inbox = usePullRequestInboxStore()
   const navigation = useRepositoryNavigation()
   const historyPurge = useHistoryPurgeStore()
+  const shell = useShellStore()
+  const settings = useSettingsStore()
   const query = ref('')
   const activeIndex = ref(GLOBAL_SEARCH_FIRST_INDEX)
+  const commandMode = computed(() => query.value.startsWith(GLOBAL_SEARCH_COMMAND_PREFIX))
+  const searchQuery = computed(() => commandMode.value ? query.value.slice(GLOBAL_SEARCH_COMMAND_PREFIX.length) : query.value)
+
+  function commandUnavailable(id: GlobalSearchCommandId): string | null {
+    if (id === 'density') return settings.loaded && !settings.busy ? null : GLOBAL_SEARCH_COPY.unavailableSettings
+    if (id === 'settings' || id === 'shortcuts' || id === 'home' || id === 'pullRequests' || id === 'agents') return null
+    if (id === 'repository') return repoPath.value === null ? GLOBAL_SEARCH_COPY.unavailableRepository : null
+    const reason = repositoryActionUnavailability(shell, id)
+    return reason === null ? null : GLOBAL_SEARCH_COPY.unavailability[reason]
+  }
+
+  function activateCommand(id: GlobalSearchCommandId): boolean | Promise<boolean> {
+    if (commandUnavailable(id) !== null) return false
+    if (id === 'settings') { shell.openSettings(); return true }
+    if (id === 'shortcuts') { shell.shortcutsModalOpen = true; return true }
+    if (id === 'home' || id === 'pullRequests' || id === 'agents' || id === 'repository') {
+      shell.navigate({ view: id, surface: shell.repositorySurface })
+      return true
+    }
+    if (id === 'density') {
+      const index = DENSITY_OPTIONS.findIndex(option => option.value === settings.density)
+      if (index >= GLOBAL_SEARCH_FIRST_INDEX) {
+        const next = DENSITY_OPTIONS[(index + 1) % DENSITY_OPTIONS.length]
+        if (next !== undefined) void settings.setDensity(next.value)
+      }
+      return true
+    }
+    if (id === 'historyPurge') {
+      const path = repoPath.value
+      if (path !== null) historyPurge.open(path)
+      return true
+    }
+    return id === 'stash' ? shell.openStashSave() : shell.requestRepositoryAction(id)
+  }
 
   function selectRef(branch: BranchRef, owner: TabId | null, path: string): void {
     const target = repository.resolveTab(owner)
@@ -69,7 +111,7 @@ export function useGlobalSearch() {
   }
 
   const repositoryResults = computed<GlobalSearchResult[]>(() => recent.displayRepositories
-    .filter((entry) => matches(query.value, entry.path))
+    .filter((entry) => matches(searchQuery.value, entry.path))
     .slice(0, GLOBAL_SEARCH_RESULT_LIMIT)
     .map((entry) => ({
       id: `repository:${entry.path}`,
@@ -83,7 +125,7 @@ export function useGlobalSearch() {
     const owner = repository.activeTabId
     if (path === null) return []
     return [...localBranches.value, ...remoteBranches.value, ...tags.value]
-      .filter((branch) => matches(query.value, branch.name, branch.fullName))
+      .filter((branch) => matches(searchQuery.value, branch.name, branch.fullName))
       .slice(0, GLOBAL_SEARCH_RESULT_LIMIT)
       .map((branch) => ({
         id: `ref:${branch.fullName}`,
@@ -94,7 +136,7 @@ export function useGlobalSearch() {
   })
 
   const pullRequestResults = computed<GlobalSearchResult[]>(() => inbox.rows
-    .filter((row) => matches(query.value, row.pullRequest.title, String(row.pullRequest.number), row.repositoryFullPath))
+    .filter((row) => matches(searchQuery.value, row.pullRequest.title, String(row.pullRequest.number), row.repositoryFullPath))
     .slice(0, GLOBAL_SEARCH_RESULT_LIMIT)
     .map((row) => ({
       id: `pull-request:${row.connectionId}:${row.pullRequest.id}`,
@@ -103,10 +145,23 @@ export function useGlobalSearch() {
       activate: () => inbox.openRow(row),
     })))
 
-  const sections = computed<GlobalSearchSection[]>(() => ([
-    { id: 'actions', label: GLOBAL_SEARCH_COPY.sections.actions, results: repoPath.value !== null && query.value.trim().length > 0 && matches(query.value, HISTORY_PURGE_COPY.action)
-      ? [{ id: 'action:history-purge', label: HISTORY_PURGE_COPY.action, detail: repoPath.value,
-        activate: () => { if (repoPath.value !== null) historyPurge.open(repoPath.value) } }] : [] },
+  const commandResults = computed<GlobalSearchResult[]>(() => GLOBAL_SEARCH_COMMANDS
+    .filter(command => matches(searchQuery.value, GLOBAL_SEARCH_COPY.commandActions[command.id]))
+    .map(command => {
+      const unavailable = commandUnavailable(command.id)
+      return {
+        id: `action:${command.id}`,
+        label: GLOBAL_SEARCH_COPY.commandActions[command.id],
+        detail: unavailable ?? GLOBAL_SEARCH_COPY.sections.actions,
+        disabled: unavailable !== null,
+        shortcut: command.shortcut,
+        activate: () => activateCommand(command.id),
+      }
+    }))
+
+  const sections = computed<GlobalSearchSection[]>(() => (commandMode.value ? [
+    { id: 'actions', label: GLOBAL_SEARCH_COPY.sections.actions, results: commandResults.value },
+  ] : [
     { id: 'repositories', label: GLOBAL_SEARCH_COPY.sections.repositories, results: repositoryResults.value },
     { id: 'refs', label: GLOBAL_SEARCH_COPY.sections.refs, results: refResults.value },
     { id: 'pullRequests', label: GLOBAL_SEARCH_COPY.sections.pullRequests, results: pullRequestResults.value },
@@ -134,14 +189,14 @@ export function useGlobalSearch() {
     activeIndex.value = (bounded + step + count) % count
   }
 
-  function activateCurrent(): boolean {
+  function activateCurrent(): boolean | Promise<boolean> {
     const result = activeResult.value
-    if (result === null) return false
-    result.activate()
-    return true
+    if (result === null || result.disabled) return false
+    const activated = result.activate()
+    return activated instanceof Promise ? activated : activated !== false
   }
 
   return {
-    query, activeIndex, sections, flatResults, activeResult, reset, moveActive, activateCurrent,
+    query, commandMode, activeIndex, sections, flatResults, activeResult, reset, moveActive, activateCurrent,
   }
 }

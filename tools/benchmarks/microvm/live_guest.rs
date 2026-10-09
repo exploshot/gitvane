@@ -1,0 +1,172 @@
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use agents::microvm::backend::{
+    BackendHandle, BackendSpec, DevicePlan, GuestArtifacts, GuestResources, MIN_MEMORY_BYTES,
+    MIN_VCPUS, RELAY_PORT,
+};
+use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
+use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
+use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
+use shared_errors::MicroVmSessionId;
+use shared_types::microvm::{GuestArchitecture, GuestExit, SessionEvent};
+use tempfile::TempDir;
+
+const KERNEL_ENVIRONMENT: &str = "NGG_MICROVM_BENCH_KERNEL";
+const BASE_ENVIRONMENT: &str = "NGG_MICROVM_BENCH_ROOTFS";
+#[cfg(target_os = "linux")]
+const SIDECAR_ENVIRONMENT: &str = "NGG_MICROVM_BENCH_SIDECAR_DIR";
+const SCRATCH_ENVIRONMENT: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+const KERNEL_DIGEST_ENVIRONMENT: &str = "NGG_MICROVM_BENCH_KERNEL_SHA256";
+const BASE_DIGEST_ENVIRONMENT: &str = "NGG_MICROVM_BENCH_ROOTFS_SHA256";
+const PYTHON: &str = "/bin/python3";
+const GUEST_FIXTURE: &str = "/worktree/guest_filesystem.py";
+const FIXTURE_BYTES: &str = include_str!("guest_filesystem.py");
+const SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_RUNTIME: Duration = Duration::from_secs(120);
+const STOP_GRACE: Duration = Duration::from_secs(5);
+const OUTPUT_UPDATES: usize = 32;
+
+pub struct LiveGuest {
+    _runtime: TempDir,
+    backend: BackendHandle,
+    layer: ScratchLayer,
+}
+
+fn required(name: &str) -> String {
+    std::env::var(name).expect("required native guest setting")
+}
+
+fn digest(name: &str) -> [u8; 32] {
+    let value = required(name);
+    assert_eq!(value.len(), 64);
+    std::array::from_fn(|index| {
+        u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).expect("digest byte")
+    })
+}
+
+fn architecture() -> GuestArchitecture {
+    #[cfg(target_arch = "aarch64")]
+    {
+        GuestArchitecture::Aarch64
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        GuestArchitecture::X86_64
+    }
+}
+
+pub fn external_scratch_root() -> ScratchRoot {
+    let path = PathBuf::from(required(SCRATCH_ENVIRONMENT));
+    ScratchRoot::new(path).expect("trusted external scratch root")
+}
+
+pub fn install_fixture(worktree: &Path) {
+    fs::write(worktree.join("guest_filesystem.py"), FIXTURE_BYTES).expect("guest fixture");
+}
+
+impl LiveGuest {
+    pub fn start(worktree: &Path, root: &ScratchRoot, session: &str) -> Self {
+        let runtime = tempfile::tempdir().expect("runtime directory");
+        let session = MicroVmSessionId::try_from(session.to_owned()).expect("session id");
+        let base_path = PathBuf::from(required(BASE_ENVIRONMENT));
+        let layer = ScratchLayer::create(
+            &session,
+            root,
+            &BaseImage::new(base_path.clone(), digest(BASE_DIGEST_ENVIRONMENT)),
+            ScratchQuota::new(SCRATCH_BYTES).expect("scratch quota"),
+        )
+        .expect("scratch layer");
+        let spec = BackendSpec::new(
+            session,
+            architecture(),
+            GuestArtifacts {
+                kernel: PathBuf::from(required(KERNEL_ENVIRONMENT)),
+                kernel_sha256: digest(KERNEL_DIGEST_ENVIRONMENT),
+                base_disk: base_path,
+                base_disk_sha256: digest(BASE_DIGEST_ENVIRONMENT),
+                scratch_disk: layer.scratch_path(),
+            },
+            worktree.to_path_buf(),
+            GuestResources {
+                vcpus: MIN_VCPUS,
+                memory_bytes: MIN_MEMORY_BYTES,
+                scratch_bytes: SCRATCH_BYTES,
+            },
+        )
+        .expect("native specification");
+        let plan = DevicePlan::from_spec(&spec).expect("native device plan");
+        #[cfg(target_os = "linux")]
+        let backend = {
+            let sidecars = agents::microvm::linux::LinuxSidecars::resolve(
+                Path::new(&required(SIDECAR_ENVIRONMENT)),
+                architecture(),
+            )
+            .expect("sidecars");
+            agents::microvm::backend::start_linux(&plan, &sidecars, runtime.path())
+                .expect("native boot")
+        };
+        #[cfg(target_os = "macos")]
+        let backend = agents::microvm::backend::start_macos(&plan).expect("native boot");
+        Self { _runtime: runtime, backend, layer }
+    }
+
+    pub fn scratch_path(&self) -> PathBuf {
+        self.layer.scratch_path()
+    }
+
+    pub fn recovery_identity(&self) -> Option<String> {
+        self.backend.recovery_identity().expect("native recovery identity")
+    }
+
+    pub fn command(&self, phase: &str) -> Vec<u8> {
+        let arguments = vec![OsString::from(GUEST_FIXTURE), OsString::from(phase)];
+        let profile = WorkerProcessProfile::new(PathBuf::from(PYTHON), arguments, Vec::new())
+            .expect("guest process profile");
+        let task = GuestTask::new(WorkerProcessLaunch {
+            profile: Arc::new(profile),
+            input: None,
+            limits: WorkerProcessLimits {
+                max_runtime: MAX_RUNTIME,
+                termination_grace: STOP_GRACE,
+                drain_deadline: STOP_GRACE,
+                output_updates: OUTPUT_UPDATES,
+            },
+        })
+        .expect("guest task");
+        let mut stream = self.backend.connect_vsock(RELAY_PORT).expect("guest task channel");
+        write_request(&mut stream, &task).expect("guest request");
+        let mut protocol = GuestTaskProtocol::new();
+        protocol.acknowledge(&mut stream).expect("guest acknowledgement");
+        let deadline = Instant::now() + MAX_RUNTIME + STOP_GRACE;
+        let mut observed = 0;
+        let mut stdout = Vec::new();
+        loop {
+            let (event, _) = protocol.next(&mut stream, deadline).expect("guest event");
+            observed += 1;
+            if let SessionEvent::Stdout { bytes, .. } = &event {
+                stdout.extend_from_slice(bytes.as_slice());
+            }
+            if let SessionEvent::Exited { outcome, .. } = event {
+                assert!(matches!(outcome, GuestExit::Code { code: 0 }));
+                break;
+            }
+        }
+        assert!(observed > 0);
+        stdout
+    }
+
+    pub fn stop(self) -> PathBuf {
+        self.backend.stop(STOP_GRACE).expect("stop native guest");
+        let scratch = self.layer.scratch_path();
+        let layer_entries =
+            fs::read_dir(scratch.parent().expect("layer directory")).expect("layer files").count();
+        assert!(layer_entries > 0);
+        assert!(self.layer.discard().expect("discard scratch").is_empty());
+        assert!(!scratch.exists());
+        scratch
+    }
+}

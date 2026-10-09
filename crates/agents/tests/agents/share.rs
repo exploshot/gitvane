@@ -4,11 +4,15 @@ use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::{AgentRunId, WorktreeId};
+use std::ffi::OsStr;
 use std::fs::{self, File, FileTimes};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
+
+use super::live_guest;
 
 const RUN_BYTES: [u8; 16] = [11; 16];
 const WORKTREE_BYTES: [u8; 16] = [22; 16];
@@ -222,4 +226,98 @@ fn anchored_reader_refuses_oversized_guest_file() {
         .set_len(MAX_ANCHORED_FILE_BYTES + 1)
         .expect("grow guest file");
     assert_unsafe(share.reader().read(Path::new("oversized")), MicroVmStage::Mount);
+}
+
+#[test]
+#[ignore]
+fn live_guest_share_preserves_bytes_mode_and_mtime_and_refuses_escape_after_removal() {
+    let fixture = Fixture::new();
+    live_guest::install_fixture(&fixture.identity.canonical_path);
+    let share = fixture.share();
+    let root = live_guest::external_scratch_root();
+    let guest = live_guest::LiveGuest::start(
+        &fixture.identity.canonical_path,
+        &root,
+        "11111111111111111111111111111111",
+    );
+    guest.command("write-share");
+    let cases: [(&str, &[u8]); 3] = [
+        ("binary.dat", b"\x00\xff\x80\x01"),
+        ("crlf.txt", b"first\r\nsecond\r\n"),
+        ("no-final-newline.txt", b"last"),
+    ];
+    let mut tested = 0;
+    for (name, expected) in cases {
+        tested += 1;
+        let path = fixture.identity.canonical_path.join(name);
+        assert_eq!(fs::read(&path).expect("host bytes"), expected);
+        assert_eq!(share.reader().read(Path::new(name)).expect("anchored bytes").bytes, expected);
+    }
+    assert!(tested > 0);
+    let executable = fixture.identity.canonical_path.join("executable.sh");
+    let metadata = fs::metadata(&executable).expect("host executable");
+    assert_eq!(metadata.permissions().mode() & 0o777, EXECUTABLE_MODE);
+    let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    assert_eq!(metadata.modified().expect("host mtime"), modified);
+    let anchored = share.reader().read(Path::new("executable.sh")).expect("anchored executable");
+    assert_eq!(anchored.mode & 0o777, EXECUTABLE_MODE);
+    assert_eq!(anchored.modified, modified);
+    guest.command("escape");
+    assert_unsafe(share.reader().read(Path::new("escape")), MicroVmStage::Mount);
+    assert_unsafe(share.reader().read(Path::new("../checkout/README.md")), MicroVmStage::Mount);
+    let moved = fixture.identity.canonical_path.with_extension("removed");
+    fs::rename(&fixture.identity.canonical_path, &moved).expect("detach live worktree");
+    fs::remove_dir_all(&moved).expect("remove live worktree");
+    assert_unsafe(share.revalidate(), MicroVmStage::Mount);
+    let scratch = guest.stop();
+    assert!(!scratch.exists());
+}
+
+#[test]
+#[ignore]
+fn live_guest_share_transfer_times_real_repository_fixture() {
+    let source = PathBuf::from(
+        std::env::var("NGG_MICROVM_REAL_REPOSITORY").expect("real repository fixture"),
+    );
+    assert!(source.join(".git").exists());
+    let fixture = Fixture::new();
+    live_guest::install_fixture(&fixture.identity.canonical_path);
+    let destination = fixture.identity.canonical_path.join("real-repository-fixture");
+    let (files, bytes) = copy_repository_files(&source, &destination);
+    assert!(files > 0);
+    assert!(bytes > 0);
+    let root = live_guest::external_scratch_root();
+    let guest = live_guest::LiveGuest::start(
+        &fixture.identity.canonical_path,
+        &root,
+        "22222222222222222222222222222222",
+    );
+    let output = guest.command("transfer");
+    let report = String::from_utf8(output).expect("throughput report");
+    assert!(report.contains(&format!("files={files} bytes={bytes} elapsed_ns=")));
+    println!("repository={} {report}", source.display());
+    let scratch = guest.stop();
+    assert!(!scratch.exists());
+}
+
+fn copy_repository_files(source: &Path, destination: &Path) -> (usize, u64) {
+    let repository = Repository::open(source).expect("real repository");
+    let index = repository.index().expect("real repository index");
+    assert!(index.len() > 0);
+    let mut files = 0;
+    let mut bytes = 0;
+    for entry in index.iter() {
+        let relative = Path::new(OsStr::from_bytes(&entry.path));
+        let path = source.join(relative);
+        let metadata = fs::symlink_metadata(&path).expect("tracked file metadata");
+        if metadata.is_file() {
+            let output = destination.join(relative);
+            fs::create_dir_all(output.parent().expect("tracked file parent"))
+                .expect("fixture directory");
+            fs::copy(path, output).expect("fixture file");
+            files += 1;
+            bytes += metadata.len();
+        }
+    }
+    (files, bytes)
 }

@@ -6,6 +6,7 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 
 const KERNEL_BYTES: &[u8] = b"fixture-kernel";
@@ -90,6 +91,59 @@ fn bundle_locates_verified_fixture() {
             & WRITABLE_MODE_BITS,
         0
     );
+}
+
+#[test]
+fn bundle_accepts_only_a_private_bounded_external_scratch_root() {
+    const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+    const CHILD: &str = "GITVANE_SCRATCH_SETTING_CHILD";
+    const MAX_PATH_BYTES: usize = 4096;
+    if let Some(expected) = std::env::var_os(CHILD) {
+        let root = tempfile::tempdir().expect("root");
+        let resource = root.path().canonicalize().expect("resource path");
+        let app_data = resource.join("app-data");
+        fixture(&resource, &app_data);
+        let located = MicroVmBundle::locate(&resource, &app_data);
+        if expected == std::ffi::OsStr::new("valid") {
+            assert!(located.is_ok());
+            assert!(!app_data.join("microvm-scratch").exists());
+        } else {
+            assert!(matches!(
+                located,
+                Err(Error::MicroVmRefused {
+                    reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
+                    ..
+                })
+            ));
+        }
+        return;
+    }
+    let root = tempfile::tempdir().expect("root");
+    let root_path = root.path().canonicalize().expect("canonical root");
+    let private = root_path.join("external-scratch");
+    fs::create_dir(&private).expect("external root");
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).expect("private root");
+    let linked = root_path.join("linked-scratch");
+    std::os::unix::fs::symlink(&private, &linked).expect("linked root");
+    let cases = [
+        (private.as_os_str().to_owned(), "valid"),
+        (std::ffi::OsString::from("relative"), "invalid"),
+        (linked.as_os_str().to_owned(), "invalid"),
+        (std::ffi::OsString::from(format!("/{}", "a".repeat(MAX_PATH_BYTES))), "invalid"),
+    ];
+    let mut tested = 0;
+    for (setting, expected) in cases {
+        tested += 1;
+        let result = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("bundle_accepts_only_a_private_bounded_external_scratch_root")
+            .arg("--nocapture")
+            .env(SETTING, setting)
+            .env(CHILD, expected)
+            .status()
+            .expect("child result");
+        assert!(result.success());
+    }
+    assert!(tested > 0);
 }
 
 #[test]

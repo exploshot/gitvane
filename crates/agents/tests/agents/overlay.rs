@@ -2,10 +2,22 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::live_guest;
 
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, microvm::ResidueKind};
+#[cfg(target_os = "linux")]
+use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
+#[cfg(target_os = "linux")]
+use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
+#[cfg(target_os = "linux")]
+use store::MicroVmRecord;
 
 const SESSION_A: &str = "0123456789abcdef0123456789abcdef";
 const SESSION_B: &str = "fedcba9876543210fedcba9876543210";
@@ -218,4 +230,141 @@ fn discard_retains_a_replaced_session_directory() {
     fs::remove_dir_all(&original).expect("remove replacement");
     fs::rename(&moved, &original).expect("restore session");
     assert!(retry.discard().expect("discard restored session").is_empty());
+}
+
+#[test]
+#[ignore]
+fn live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded() {
+    let worktree = temp();
+    live_guest::install_fixture(worktree.path());
+    let root = live_guest::external_scratch_root();
+    let first =
+        live_guest::LiveGuest::start(worktree.path(), &root, "33333333333333333333333333333333");
+    first.command("install");
+    let first_scratch = first.scratch_path();
+    assert!(first_scratch.is_file());
+    let first_scratch = first.stop();
+    assert!(!first_scratch.exists());
+    let second =
+        live_guest::LiveGuest::start(worktree.path(), &root, "44444444444444444444444444444444");
+    second.command("check-absent");
+    let second_scratch = second.stop();
+    assert!(!second_scratch.exists());
+    let mut checked = 0;
+    for path in [first_scratch, second_scratch] {
+        checked += 1;
+        assert!(!path.parent().expect("layer directory").exists());
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+#[ignore]
+fn killed_native_guest_reconciles_layer_and_inventories_files() {
+    const CHILD: &str = "GITVANE_GUEST_CRASH_CHILD";
+    const WORKTREE: &str = "GITVANE_GUEST_CRASH_WORKTREE";
+    const READY: &str = "GITVANE_GUEST_CRASH_READY";
+    const ROOT: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+    const SESSION: &str = "55555555555555555555555555555555";
+    let session = session(SESSION);
+    if std::env::var_os(CHILD).is_some() {
+        let worktree = PathBuf::from(std::env::var_os(WORKTREE).expect("worktree"));
+        let root = live_guest::external_scratch_root();
+        let guest = live_guest::LiveGuest::start(&worktree, &root, SESSION);
+        guest.command("install");
+        #[cfg(target_os = "linux")]
+        let identity = guest.recovery_identity().expect("Linux recovery identity");
+        #[cfg(target_os = "macos")]
+        let identity = {
+            assert!(guest.recovery_identity().is_none());
+            String::new()
+        };
+        let ready = PathBuf::from(std::env::var_os(READY).expect("ready path"));
+        fs::write(ready, identity).expect("ready identity");
+        loop {
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+    let root_path =
+        tempfile::tempdir_in(PathBuf::from(std::env::var_os(ROOT).expect("external root")))
+            .expect("isolated scratch root");
+    let root = ScratchRoot::new(root_path.path().to_path_buf()).expect("isolated root");
+    let worktree = temp();
+    live_guest::install_fixture(worktree.path());
+    let ready = worktree.path().join("ready");
+    let mut child = Command::new(std::env::current_exe().expect("test executable"))
+        .arg("killed_native_guest_reconciles_layer_and_inventories_files")
+        .arg("--nocapture")
+        .arg("--ignored")
+        .env(CHILD, "1")
+        .env(WORKTREE, worktree.path())
+        .env(READY, &ready)
+        .env(ROOT, root_path.path())
+        .spawn()
+        .expect("native child");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !ready.exists() {
+        assert!(Instant::now() < deadline, "guest boot deadline");
+        assert!(child.try_wait().expect("child status").is_none(), "guest child exited");
+        thread::sleep(Duration::from_millis(100));
+    }
+    let identity = fs::read_to_string(&ready).expect("recovery identity");
+    let scratch = ScratchLayer::planned_path(&root, &session);
+    assert!(scratch.is_file());
+    let before =
+        fs::read_dir(scratch.parent().expect("layer directory")).expect("layer inventory").count();
+    assert!(before > 0);
+    child.kill().expect("kill VMM owner");
+    child.wait().expect("reap VMM owner");
+    #[cfg(target_os = "linux")]
+    {
+        let mut description = SessionDescription::new(
+            AgentRunId::generate().expect("run id"),
+            IsolationClass::MicroVm,
+            if cfg!(target_arch = "aarch64") {
+                GuestArchitecture::Aarch64
+            } else {
+                GuestArchitecture::X86_64
+            },
+            "a".repeat(64),
+        )
+        .expect("description");
+        description.session_id = session.clone();
+        description.state = MicroVmState::Booting;
+        let record = MicroVmRecord {
+            session: description,
+            run_fence: 1,
+            sidecar_digest: None,
+            process_identity: serde_json::json!({
+                "session_id": SESSION,
+                "run_fence": 1,
+                "backend": identity,
+            })
+            .to_string(),
+            scratch_path: scratch.to_str().expect("scratch path").to_owned(),
+            worktree_identity: "guest-filesystem-fixture".to_owned(),
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            oauth_revoked_at_ms: None,
+            residue: Vec::new(),
+        };
+        let report = agents::microvm::session::SessionBackend::recover(
+            &agents::microvm::session::NativeSessionBackend,
+            &record,
+            RunAttempt::new(1),
+        )
+        .expect("native reconcile");
+        assert!(report.guest_stopped && report.overlay_removed);
+        assert!(report.residue.is_empty());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        assert!(identity.is_empty());
+        let residue = ScratchLayer::reclaim_recorded(&session, &scratch)
+            .expect("reconcile terminated VZ owner");
+        assert!(residue.is_empty());
+    }
+    assert!(!scratch.exists());
+    let after = fs::read_dir(root_path.path()).expect("remaining layer inventory").count();
+    assert_eq!(after, 0);
 }

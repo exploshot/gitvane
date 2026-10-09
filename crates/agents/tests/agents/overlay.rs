@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 
 use super::live_guest;
 
-use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
+use agents::microvm::overlay::{
+    BaseImage, STAGED_SCRATCH_DIRECTORY_NAME, STAGED_SCRATCH_FILE_NAME, STAGED_SCRATCH_LINK_COUNT,
+    ScratchLayer, ScratchQuota, ScratchRoot, StagedScratch,
+};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, microvm::ResidueKind};
 #[cfg(target_os = "linux")]
@@ -165,6 +168,80 @@ fn reclaim_only_proven_owned_orphans() {
     assert!(!root_path.join(SESSION_B).exists());
     assert!(root_path.join(SESSION_C).exists());
     assert!(live.discard().expect("discard live").is_empty());
+}
+
+#[test]
+fn reclaim_orphan_after_scratch_staging_crash() {
+    let temp = temp();
+    let root_path = temp.path().join("scratch");
+    let root = root(&root_path);
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
+    let scratch_path = layer.scratch_path();
+    let device = layer.scratch_device();
+    let staged = StagedScratch::create(&scratch_path, device.file()).expect("stage scratch");
+    let stage_path = root_path.join(SESSION_A).join(STAGED_SCRATCH_DIRECTORY_NAME);
+    let staged_link = stage_path.join(STAGED_SCRATCH_FILE_NAME);
+    assert_eq!(staged.path(), stage_path.as_path());
+    assert!(staged_link.is_file());
+    assert_eq!(
+        fs::metadata(&scratch_path).expect("scratch metadata").nlink(),
+        STAGED_SCRATCH_LINK_COUNT
+    );
+    assert_eq!(fs::read_dir(&root_path).expect("session population").count(), 1);
+    std::mem::forget(staged);
+    let residue = ScratchLayer::reclaim_orphans(&root, &[]).expect("reclaim crashed stage");
+    assert!(residue.is_empty());
+    assert!(!root_path.join(SESSION_A).exists());
+    assert!(!staged_link.exists());
+}
+
+#[test]
+fn reclaim_orphan_after_empty_scratch_stage_crash() {
+    let temp = temp();
+    let root_path = temp.path().join("scratch");
+    let root = root(&root_path);
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
+    let stage_path = root_path.join(SESSION_A).join(STAGED_SCRATCH_DIRECTORY_NAME);
+    fs::create_dir(&stage_path).expect("stage directory");
+    fs::set_permissions(&stage_path, fs::Permissions::from_mode(0o700))
+        .expect("private stage directory");
+    assert_eq!(fs::read_dir(&root_path).expect("session population").count(), 1);
+    assert_eq!(fs::read_dir(&stage_path).expect("empty stage").count(), 0);
+    let residue = ScratchLayer::reclaim_orphans(&root, &[]).expect("reclaim empty stage");
+    assert!(residue.is_empty());
+    assert!(!root_path.join(SESSION_A).exists());
+    assert!(!stage_path.exists());
+    assert!(!layer.scratch_path().exists());
+}
+
+#[test]
+fn reclaim_preserves_unexpected_staging_entry() {
+    let temp = temp();
+    let root_path = temp.path().join("scratch");
+    let root = root(&root_path);
+    let base = base(&temp.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &root, &base, quota()).expect("create");
+    let scratch_path = layer.scratch_path();
+    let device = layer.scratch_device();
+    let staged = StagedScratch::create(&scratch_path, device.file()).expect("stage scratch");
+    let stage_path = staged.path().to_path_buf();
+    let unexpected = stage_path.join("unexpected");
+    fs::write(&unexpected, b"retain").expect("unexpected stage entry");
+    assert_eq!(fs::read_dir(&root_path).expect("session population").count(), 1);
+    assert_eq!(fs::read_dir(&stage_path).expect("stage population").count(), 2);
+    std::mem::forget(staged);
+    let residue = ScratchLayer::reclaim_orphans(&root, &[]).expect("reclaim refused stage");
+    assert_eq!(residue.len(), 1);
+    assert!(residue.iter().all(|item| item.kind == ResidueKind::Overlay));
+    assert!(unexpected.is_file());
+    assert!(stage_path.join(STAGED_SCRATCH_FILE_NAME).is_file());
+    assert!(scratch_path.is_file());
+    fs::remove_file(unexpected).expect("remove unexpected entry");
+    assert_eq!(fs::read_dir(&stage_path).expect("retry stage population").count(), 1);
+    assert!(ScratchLayer::reclaim_orphans(&root, &[]).expect("retry reclaim").is_empty());
+    assert!(!root_path.join(SESSION_A).exists());
 }
 
 #[test]

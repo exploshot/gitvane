@@ -410,16 +410,15 @@ pub fn start_macos(plan: &DevicePlan) -> Result<BackendHandle> {
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn stage_macos_artifacts_for_test(
     plan: &DevicePlan,
-) -> Result<(tempfile::TempDir, tempfile::TempDir, Vec<Device>)> {
+) -> Result<(tempfile::TempDir, super::overlay::StagedScratch, Vec<Device>)> {
     super::macos::stage_artifacts(plan)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn release_macos_staged_scratch_for_test(
-    directory: &tempfile::TempDir,
-    session_id: &MicroVmSessionId,
+    directory: &super::overlay::StagedScratch,
 ) -> Result<()> {
-    super::macos::release_staged_scratch(directory, session_id)
+    directory.release()
 }
 
 #[cfg(target_os = "linux")]

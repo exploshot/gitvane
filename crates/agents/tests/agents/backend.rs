@@ -170,7 +170,7 @@ fn macos_staged_scratch_keeps_validated_inode_after_path_replacement() {
     fs::write(&staged, b"updated").expect("write staged scratch");
     assert_eq!(fs::read(&held).expect("validated scratch"), b"updated");
     assert_eq!(fs::read(&original).expect("replacement scratch"), b"replaced");
-    agents::microvm::backend::release_macos_staged_scratch_for_test(&stage, plan.session_id())
+    agents::microvm::backend::release_macos_staged_scratch_for_test(&stage)
         .expect("release staged path");
     assert!(!staged.exists());
     assert_eq!(fs::metadata(&held).expect("validated metadata").nlink(), SINGLE_SCRATCH_LINK);
@@ -203,17 +203,18 @@ fn macos_stages_scratch_in_the_source_directory() {
     assert_eq!(staged_paths.len(), 1);
     let staged = staged_paths[0];
     assert_eq!(scratch_stage.path().parent(), source.parent());
+    assert_eq!(
+        scratch_stage.path().file_name(),
+        Some(std::ffi::OsStr::new(agents::microvm::overlay::STAGED_SCRATCH_DIRECTORY_NAME))
+    );
     assert_eq!(staged.parent(), Some(scratch_stage.path()));
     assert_eq!(
         fs::metadata(staged).expect("staged metadata").dev(),
         fs::metadata(source).expect("source metadata").dev()
     );
     assert_ne!(artifacts.path(), scratch_stage.path());
-    agents::microvm::backend::release_macos_staged_scratch_for_test(
-        &scratch_stage,
-        plan.session_id(),
-    )
-    .expect("release staged scratch");
+    agents::microvm::backend::release_macos_staged_scratch_for_test(&scratch_stage)
+        .expect("release staged scratch");
     let stage_path = scratch_stage.path().to_path_buf();
     drop(scratch_stage);
     assert!(!stage_path.exists());

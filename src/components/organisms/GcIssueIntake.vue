@@ -20,7 +20,7 @@ import {
 } from '@/composables/issueErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { ISSUE_OPEN_IN_PROVIDER_SHORTCUT, ISSUE_START_WORK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
-import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { ISSUE_AVATAR_INITIALS_LENGTH, ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_ROW_HEIGHT_PX, ISSUE_SORT_IDS, ISSUE_SORT_OPTIONS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_SYNC_MINIMUM_DELAY_MS, ISSUE_TIME_UNIT_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, PROVIDER_LINK_RECORD_MISSING_CODE, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
@@ -568,17 +568,19 @@ async function resolve(path: string | null): Promise<void> {
       void loadMentionedIssues(path, owner)
       return
     }
-    const mapped = await commands.mapProviderRepository(link.connectionId, link.repository.fullPath)
+    const mapped = await commands.mapLinkedProviderRepository(
+      link.connectionId, link.repository.providerAccountId, link.repository.fullPath, link.linkedRemoteId ?? null,
+    )
     if (owner !== generation) return
     if (mapped.status === 'error') {
-      if (isUnavailableRepositoryError(mapped.error)) { unavailableRepository(); return }
+      if (isUnavailableRepositoryError(mapped.error) || mapped.error.code === PROVIDER_LINK_RECORD_MISSING_CODE) { unavailableRepository(); return }
       state.value = { kind: 'error', message: copy.loadFailed }
       failure(path)
       providerListReady.value = true
       void loadMentionedIssues(path, owner)
       return
     }
-    repository = mapped.data
+    repository = mapped.data.repository
     const account = useProvidersStore().accounts.find(account => account.connectionId === link.connectionId)
     providerSource.value = account?.kind === 'gitLab' ? ISSUE_SOURCE_IDS.gitlab : ISSUE_SOURCE_IDS.github
     providerLogin.value = account?.login ?? null

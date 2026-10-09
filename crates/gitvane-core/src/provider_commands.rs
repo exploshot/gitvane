@@ -183,6 +183,7 @@ const REVIEW_REPOSITORY_IDENTITY_CHANGED: &str = "Provider review repository ide
 const GITHUB_PULL_REQUEST_PATH: &str = "pull";
 const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
 const GITLAB_BROWSER_SEPARATOR: &str = "-";
+const GITLAB_PROJECT_ID_INVALID: &str = "GitLab project id must be numeric";
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
@@ -433,6 +434,58 @@ where
     }
 }
 
+pub async fn map_repository_by_remote_id<F, Fut>(
+    connection_id: &str,
+    locator: &identity::RepositoryLocator,
+    remote_id: &str,
+    by_remote_id: F,
+) -> Result<MappedProviderRepository, Error>
+where
+    F: FnOnce(identity::RemoteRepositoryId) -> Fut,
+    Fut: Future<Output = Result<domain::RepositorySummary, Error>>,
+{
+    if remote_id.is_empty() || !remote_id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid(GITLAB_PROJECT_ID_INVALID));
+    }
+    let summary = by_remote_id(identity::RemoteRepositoryId::new(remote_id)?).await?;
+    require_cached_identity(Some(remote_id), &summary)?;
+    let requested_path = locator.full_path();
+    let stale_remote_url =
+        (!summary.full_path.eq_ignore_ascii_case(&requested_path)).then(|| StaleRemoteUrl {
+            remote_full_path: requested_path,
+            current_full_path: summary.full_path.clone(),
+        });
+    Ok(MappedProviderRepository {
+        repository: repository_dto(connection_id, summary),
+        stale_remote_url,
+    })
+}
+
+pub async fn map_account_repository<P, PF, B, BF>(
+    connection_id: &str,
+    kind: identity::ProviderKind,
+    locator: &identity::RepositoryLocator,
+    remote_id: Option<&str>,
+    by_path: P,
+    by_remote_id: B,
+) -> Result<MappedProviderRepository, Error>
+where
+    P: FnOnce() -> PF,
+    PF: Future<Output = Result<domain::RepositorySummary, Error>>,
+    B: FnOnce(identity::RemoteRepositoryId) -> BF,
+    BF: Future<Output = Result<domain::RepositorySummary, Error>>,
+{
+    if kind == identity::ProviderKind::GitLab
+        && let Some(remote_id) = remote_id
+    {
+        return map_repository_by_remote_id(connection_id, locator, remote_id, by_remote_id).await;
+    }
+    Ok(MappedProviderRepository {
+        repository: mapped_repository(connection_id, locator, by_path().await?)?,
+        stale_remote_url: None,
+    })
+}
+
 pub async fn persist_repository_rename(
     sql: &store::SqlStore,
     provider_account_id: &store::RecordId,
@@ -468,9 +521,12 @@ async fn linked_cached_remote_id(
             table: store::PROVIDER_REPOSITORY_TABLE,
             detail: LINKED_REMOTE_ID_UNKNOWN.to_owned(),
         })?;
-    sql.find_repository_provider_link_by_provider_repository(record.id)
-        .await?
-        .ok_or_else(|| invalid(LINKED_REMOTE_ID_NOT_LINKED))?;
+    sql.find_repository_provider_link_by_provider_repository(record.id).await?.ok_or_else(
+        || Error::RecordNotFound {
+            table: store::REPOSITORY_PROVIDER_LINK_TABLE,
+            detail: LINKED_REMOTE_ID_NOT_LINKED.to_owned(),
+        },
+    )?;
     Ok(Some(record.remote_repository_id))
 }
 

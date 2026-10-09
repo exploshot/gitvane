@@ -65,6 +65,8 @@ pub enum ProviderIssueCommand {
         connection_id: String,
         #[arg(long, value_parser = crate::parse_text, help = "Provider repository to inspect")]
         repository: String,
+        #[arg(long, value_parser = crate::parse_text, help = "GitLab numeric project id for a renamed path")]
+        remote_id: Option<String>,
         #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
         cursor: Option<String>,
         #[arg(long, value_enum, default_value_t = ProviderIssueStateArg::Open, help = "Issue state to list")]
@@ -78,6 +80,8 @@ pub enum ProviderIssueCommand {
         connection_id: String,
         #[arg(long, value_parser = crate::parse_text, help = "Provider repository to inspect")]
         repository: String,
+        #[arg(long, value_parser = crate::parse_text, help = "GitLab numeric project id for a renamed path")]
+        remote_id: Option<String>,
         #[arg(help = "Issue number to show")]
         number: u64,
         #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
@@ -89,6 +93,8 @@ pub enum ProviderIssueCommand {
         connection_id: String,
         #[arg(value_parser = crate::parse_text, help = "Provider repository to inspect")]
         repository: String,
+        #[arg(long, value_parser = crate::parse_text, help = "GitLab numeric project id for a renamed path")]
+        remote_id: Option<String>,
         #[arg(help = "Issue number to open")]
         number: u64,
         #[arg(long, value_parser = crate::parse_text, help = "Environment variable containing the provider token")]
@@ -707,17 +713,30 @@ where
 async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> {
     let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     match command {
-        ProviderIssueCommand::List { connection_id, repository, cursor, state, token_env } => {
+        ProviderIssueCommand::List {
+            connection_id,
+            repository,
+            remote_id,
+            cursor,
+            state,
+            token_env,
+        } => {
             let session = provider_session(Arc::clone(&store), &connection_id, token_env).await?;
-            let mapped = session.map_linked(&repository).await?.repository;
+            let mapped = session
+                .map_linked_with_remote_id(&repository, remote_id.as_deref())
+                .await?
+                .repository;
             provider_list_with(mapped, cursor, state.into(), |repository, cursor, state| {
                 provider_commands::list_provider_issues_impl(&session, repository, cursor, state)
             })
             .await
         }
-        ProviderIssueCommand::Show { connection_id, repository, number, token_env } => {
+        ProviderIssueCommand::Show { connection_id, repository, remote_id, number, token_env } => {
             let session = provider_session(Arc::clone(&store), &connection_id, token_env).await?;
-            let mapped = session.map_linked(&repository).await?.repository;
+            let mapped = session
+                .map_linked_with_remote_id(&repository, remote_id.as_deref())
+                .await?
+                .repository;
             let result = session.issue(mapped, number).await?;
             Output::new(
                 "issue.provider.show",
@@ -725,9 +744,18 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
                 format!("#{}  {}\n{}\n", result.number, result.title, result.web_url),
             )
         }
-        ProviderIssueCommand::Browse { connection_id, repository, number, token_env } => {
+        ProviderIssueCommand::Browse {
+            connection_id,
+            repository,
+            remote_id,
+            number,
+            token_env,
+        } => {
             let session = provider_session(store, &connection_id, token_env).await?;
-            let mapped = session.map_linked(&repository).await?.repository;
+            let mapped = session
+                .map_linked_with_remote_id(&repository, remote_id.as_deref())
+                .await?
+                .repository;
             provider_browse_with(&session, mapped, number, open_issue_url).await
         }
     }

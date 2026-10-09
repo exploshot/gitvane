@@ -31,7 +31,7 @@ use crate::provider_adapter::{
     restore_adapter_with_transport, scope_identity,
 };
 use crate::provider_commands::{
-    ProviderFuture, ProviderIssueBrowserSource, ProviderIssueListSource, map_linked_repository,
+    ProviderFuture, ProviderIssueBrowserSource, ProviderIssueListSource, map_account_repository,
     page_cursor, persist_repository_rename, profile_scope, provider_issue_page,
     repository_identity,
 };
@@ -540,6 +540,14 @@ impl Session {
     }
 
     pub async fn map_linked(&self, full_path: &str) -> Result<MappedProviderRepository> {
+        self.map_linked_with_remote_id(full_path, None).await
+    }
+
+    pub async fn map_linked_with_remote_id(
+        &self,
+        full_path: &str,
+        supplied_remote_id: Option<&str>,
+    ) -> Result<MappedProviderRepository> {
         let locator = identity::RepositoryLocator::parse(full_path)?;
         let account = scope_identity(self.adapter.scope())?;
         let record = self
@@ -559,15 +567,29 @@ impl Session {
             }
             None => None,
         };
-        let mapped = map_linked_repository(
+        let remote_id = supplied_remote_id
+            .or_else(|| cached.as_ref().map(|record| record.remote_repository_id.as_str()));
+        if let (Some(supplied), Some(cached)) = (supplied_remote_id, &cached)
+            && supplied != cached.remote_repository_id.as_str()
+        {
+            return Err(Error::ProviderRepositoryIdentityChanged {
+                full_path: full_path.to_owned(),
+            });
+        }
+        if supplied_remote_id.is_some()
+            && self.adapter.scope().instance().kind() != identity::ProviderKind::GitLab
+        {
+            return Err(Error::Validation {
+                reason: "numeric project id is only supported for GitLab".to_owned(),
+            });
+        }
+        let mapped = map_account_repository(
             &self.adapter.scope().id(),
             self.adapter.scope().instance().kind(),
             &locator,
-            cached.as_ref().map(|record| record.remote_repository_id.as_str()),
-            self.adapter.repository_within_token_scope(&locator).await,
-            |remote_id| async move {
-                self.adapter.repository_by_remote_id_within_token_scope(&remote_id).await
-            },
+            remote_id,
+            || self.adapter.repository_within_token_scope(&locator),
+            |id| async move { self.adapter.repository_by_remote_id_within_token_scope(&id).await },
         )
         .await?;
         if let Some(record) = &record {

@@ -99,6 +99,68 @@ fn preview_page_load_replays_empty_sources_after_manifest_becomes_unavailable() 
 }
 
 #[test]
+fn preview_initial_manifest_failure_keeps_revision_root_for_refresh() {
+    let root = tempfile::tempdir().expect("adapter root");
+    fs::create_dir(root.path().join("src")).expect("source directory");
+    let changed_paths = vec!["src/Later.vue".to_owned()];
+    assert!(!changed_paths.is_empty());
+    let (mut adapter, initial_paths) = PreviewAdapterState::with_initial_source_paths(
+        Some(root.path().to_path_buf()),
+        &changed_paths,
+    );
+    assert!(initial_paths.is_empty());
+    assert!(adapter.document_source_paths().is_empty());
+    assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Unavailable);
+
+    fs::write(root.path().join("src/Later.vue"), "later").expect("source arrives");
+    let (refreshed_paths, refresh) =
+        adapter.source_paths(&changed_paths).expect("refreshed manifest");
+    assert_eq!(refreshed_paths, changed_paths);
+    assert!(refresh);
+    assert_eq!(adapter.snapshot().status, PreviewAdapterStatus::Absent);
+    let handshake = serde_json::json!({
+        "sessionId": "preview-session",
+        "revision": "a".repeat(PREVIEW_OID_BYTES),
+        "documentEpoch": adapter.document_epoch(),
+        "message": {"kind":"handshake", "value":{
+            "protocolVersion":PREVIEW_ADAPTER_PROTOCOL_VERSION,
+            "adapterName":"test-adapter", "adapterVersion":"1.0",
+            "buildMode":"developmentClient", "capabilities":["sourceMapping"]
+        }}
+    })
+    .to_string();
+    adapter
+        .accept_raw(&handshake, "preview-session", &"a".repeat(PREVIEW_OID_BYTES))
+        .expect("recovered handshake");
+    let mount = serde_json::json!({
+        "sessionId": "preview-session",
+        "revision": "a".repeat(PREVIEW_OID_BYTES),
+        "documentEpoch": adapter.document_epoch(),
+        "message": {"kind":"mounted", "value":{
+            "instanceId":"later",
+            "source":{"path":"src/Later.vue","line":1,"column":1,
+                "evidence":"runtimeComponent"},
+            "rootId":null
+        }}
+    })
+    .to_string();
+    adapter
+        .accept_raw(&mount, "preview-session", &"a".repeat(PREVIEW_OID_BYTES))
+        .expect("recovered mount");
+    let snapshot = adapter.snapshot();
+    assert_eq!(snapshot.status, PreviewAdapterStatus::Available);
+    assert!(!snapshot.instances.is_empty());
+    assert_eq!(snapshot.instances.len(), 1);
+    assert_eq!(snapshot.instances[0].source.path, "src/Later.vue");
+    let source = include_str!("../src/preview_commands.rs");
+    assert!(
+        source.contains(
+            "PreviewAdapterState::with_initial_source_paths(revision_root, &changed_paths)"
+        )
+    );
+}
+
+#[test]
 fn preview_manifest_refresh_acknowledges_old_mount_before_new_handshake() {
     let root = tempfile::tempdir().expect("adapter root");
     fs::create_dir(root.path().join("src")).expect("source directory");

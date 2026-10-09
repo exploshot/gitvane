@@ -128,6 +128,13 @@ const INITIAL_COMMIT: &str = "initial";
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
 const STOP_GRACE: Duration = Duration::from_millis(10);
+const EXT4_SUPERBLOCK_OFFSET: u64 = 1024;
+const EXT4_BLOCK_COUNT_OFFSET: u64 = 4;
+const EXT4_FREE_COUNT_OFFSET: u64 = 12;
+const EXT4_BLOCK_SIZE_OFFSET: u64 = 24;
+const EXT4_MAGIC_OFFSET: u64 = 56;
+const EXT4_BLOCK_COUNT: u32 = 4;
+const EXT4_MAGIC: [u8; 2] = [0x53, 0xef];
 const SLOW_GUEST_MCP_EXCHANGE: Duration = Duration::from_secs(3);
 const GUEST_MCP_TEST_DEADLINE: Duration = Duration::from_millis(2500);
 const GUEST_MCP_SERVER_ID: &str = "server";
@@ -183,6 +190,20 @@ const BLOCKING_MCP_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const BLOCKING_MCP_READ_BYTES: usize = 1;
 const BLOCKING_MCP_REQUEST: &[u8] = b"?";
 const BLOCKING_MCP_RESPONSE: &[u8] = b"!";
+
+fn write_scratch_usage(scratch: &ScratchLayer, free_blocks: u32) {
+    let mut disk = scratch.scratch_device().file().try_clone().expect("scratch disk");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_BLOCK_COUNT_OFFSET)).expect("blocks");
+    disk.write_all(&EXT4_BLOCK_COUNT.to_le_bytes()).expect("blocks");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_FREE_COUNT_OFFSET))
+        .expect("free blocks");
+    disk.write_all(&free_blocks.to_le_bytes()).expect("free blocks");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_BLOCK_SIZE_OFFSET))
+        .expect("block size");
+    disk.write_all(&0_u32.to_le_bytes()).expect("block size");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_MAGIC_OFFSET)).expect("magic");
+    disk.write_all(&EXT4_MAGIC).expect("magic");
+}
 
 struct ContainedAuthority {
     path: PathBuf,
@@ -1535,7 +1556,7 @@ impl SessionBackend for FakeBackend {
         &self,
         _spec: &SessionSpec,
         share: &agents::microvm::share::WorktreeShare,
-        _scratch: &agents::microvm::overlay::ScratchLayer,
+        scratch: &agents::microvm::overlay::ScratchLayer,
     ) -> Result<BackendHandle> {
         self.log.lock().expect("log").push("launch");
         if self.failure == Some(Failure::PendingLaunch) {
@@ -1571,6 +1592,7 @@ impl SessionBackend for FakeBackend {
             *self.mounted_root.lock().expect("mounted root") = Some(share.mount_identity()?);
         }
         self.refuse(Failure::Launch, MicroVmStage::Boot)?;
+        write_scratch_usage(scratch, EXT4_BLOCK_COUNT);
         Ok(BackendHandle::from_driver(Box::new(FakeDriver {
             log: Arc::clone(&self.log),
             stop_fails: Arc::clone(&self.stop_fails),
@@ -2748,12 +2770,6 @@ async fn teardown_residue_is_durable_and_never_clean() {
 
 #[tokio::test]
 async fn stopped_session_reports_guest_scratch_usage() {
-    const SUPERBLOCK_OFFSET: u64 = 1024;
-    const BLOCK_COUNT_OFFSET: u64 = 4;
-    const FREE_COUNT_OFFSET: u64 = 12;
-    const BLOCK_SIZE_OFFSET: u64 = 24;
-    const MAGIC_OFFSET: u64 = 56;
-    const BLOCKS: u32 = 4;
     const FREE_BLOCKS: u32 = 2;
     const EXPECTED_USED_BYTES: u64 = 2048;
     let fixture = Fixture::new(None);
@@ -2761,22 +2777,42 @@ async fn stopped_session_reports_guest_scratch_usage() {
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
     let scratch_path = fixture.records.lock().expect("records")[0].scratch_path.clone();
     let mut disk = fs::OpenOptions::new().write(true).open(scratch_path).expect("scratch disk");
-    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + BLOCK_COUNT_OFFSET)).expect("blocks");
-    disk.write_all(&BLOCKS.to_le_bytes()).expect("blocks");
-    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + FREE_COUNT_OFFSET)).expect("free blocks");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_FREE_COUNT_OFFSET))
+        .expect("free blocks");
     disk.write_all(&FREE_BLOCKS.to_le_bytes()).expect("free blocks");
-    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + BLOCK_SIZE_OFFSET)).expect("block size");
-    disk.write_all(&0_u32.to_le_bytes()).expect("block size");
-    disk.seek(SeekFrom::Start(SUPERBLOCK_OFFSET + MAGIC_OFFSET)).expect("magic");
-    disk.write_all(&[0x53, 0xef]).expect("magic");
     assert_eq!(session.scratch_used_bytes().expect("live usage"), EXPECTED_USED_BYTES);
     let report = session.stop(STOP_GRACE).await.expect("stop");
     assert_eq!(report.scratch_used_bytes, Some(EXPECTED_USED_BYTES));
 }
 
+#[tokio::test]
+async fn unreadable_scratch_usage_blocks_clean_teardown_after_overlay_removal() {
+    let fixture = Fixture::new(None);
+    let records = Arc::clone(&fixture.records);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let scratch_path = records.lock().expect("records")[0].scratch_path.clone();
+    let mut disk = fs::OpenOptions::new().write(true).open(&scratch_path).expect("scratch disk");
+    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_MAGIC_OFFSET)).expect("magic offset");
+    disk.write_all(&[0_u8; EXT4_MAGIC.len()]).expect("corrupt magic");
+    assert!(matches!(
+        session.stop(STOP_GRACE).await,
+        Err(Error::MicroVmTeardown { ref residue, .. })
+            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
+    ));
+    assert!(!Path::new(&scratch_path).exists());
+    let records = records.lock().expect("records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].session.state, MicroVmState::Stopping);
+    assert_eq!(records[0].residue.len(), 1);
+    assert_eq!(records[0].residue[0].kind, ResidueKind::Overlay);
+    drop(records);
+    assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
+}
+
 #[cfg(target_os = "macos")]
 #[tokio::test]
-async fn failed_worker_launch_with_scratch_stops_without_deadlock() {
+async fn failed_worker_launch_reports_scratch_usage_error_without_deadlock() {
     let fixture = Fixture::new(None);
     let root = fixture.base_path.parent().expect("canonical fixture root");
     let manifest = root.join("worker-manifest");
@@ -2813,16 +2849,21 @@ async fn failed_worker_launch_with_scratch_stops_without_deadlock() {
     assert!(scratch_path.is_file());
     let runtime = tokio::runtime::Handle::current();
     let stopping = Arc::clone(&backend);
-    let report = tokio::time::timeout(
+    let stop_id = id.clone();
+    let result = tokio::time::timeout(
         WORKER_STOP_DEADLINE,
-        tokio::task::spawn_blocking(move || runtime.block_on(stopping.stop_start(id))),
+        tokio::task::spawn_blocking(move || runtime.block_on(stopping.stop_start(stop_id))),
     )
     .await
     .expect("stop deadline")
-    .expect("stop task")
-    .expect("stop report");
-    assert!(report.overlay_removed);
+    .expect("stop task");
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmTeardown { ref residue, .. })
+            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
+    ));
     assert!(!scratch_path.exists());
+    assert!(matches!(backend.stop_start(id).await, Err(Error::MicroVmTeardown { .. })));
 }
 
 #[tokio::test]
@@ -2914,6 +2955,7 @@ fn native_recovery_reclaims_only_proven_preparing_scratch() {
         ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
     )
     .expect("scratch");
+    write_scratch_usage(&scratch, EXT4_BLOCK_COUNT);
     let scratch_path = fixture._root.path().join("scratch").join(id.as_str()).join("scratch.raw");
     let record = MicroVmRecord {
         session: fixture.spec.description().clone(),
@@ -2933,6 +2975,39 @@ fn native_recovery_reclaims_only_proven_preparing_scratch() {
     assert!(report.overlay_removed);
     assert!(!scratch_path.exists());
     drop(scratch);
+}
+
+#[test]
+fn preparing_recovery_reports_unreadable_scratch_usage_after_reclaim() {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let record = MicroVmRecord {
+        session: fixture.spec.description().clone(),
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: format!("session:{id}"),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: fixture.worktree.admin_identity,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    assert!(scratch_path.is_file());
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { ref residue, .. })
+            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
+    ));
+    assert!(!scratch_path.exists());
 }
 
 #[cfg(target_os = "linux")]
@@ -4085,6 +4160,7 @@ fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
         ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
     )
     .expect("scratch");
+    write_scratch_usage(&scratch, EXT4_BLOCK_COUNT);
     let scratch_path = scratch.scratch_path();
     let mut description = fixture.spec.description().clone();
     description.state = MicroVmState::Booting;
@@ -4120,7 +4196,7 @@ fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn reused_pid_is_not_proof_of_liveness_or_death() {
+fn reused_pid_and_unreadable_scratch_fail_closed() {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let runtime_root = fixture._root.path().join("runtime");
@@ -4188,8 +4264,12 @@ fn reused_pid_is_not_proof_of_liveness_or_death() {
     backend["boot_id"] = serde_json::json!("different-boot-id");
     identity["backend"] = serde_json::json!(backend.to_string());
     record.process_identity = identity.to_string();
-    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("old boot");
-    assert!(report.guest_stopped && report.sidecars_reaped);
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { ref residue, .. })
+            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
+    ));
+    assert!(!scratch_path.exists());
     assert!(unrelated.try_wait().expect("child status").is_none());
     assert!(other.try_wait().expect("second child status").is_none());
     unrelated.kill().expect("kill unrelated child");

@@ -24,7 +24,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 use store::{AccountRegistryMutation, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::watch;
@@ -95,6 +95,7 @@ fn install_model_account(store: Arc<store::SqlStore>) -> (AccountId, String) {
 struct FakeVmRunner {
     starts: AtomicUsize,
     stops: Arc<AtomicUsize>,
+    unavailable: AtomicBool,
 }
 
 struct FakeVmHandle {
@@ -172,7 +173,11 @@ impl AgentRunner for FakeVmRunner {
     }
 
     fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
-        handle.inspect_micro_vm()
+        if self.unavailable.load(Ordering::SeqCst) {
+            Box::pin(async { Ok(RunnerLiveness::Fenced) })
+        } else {
+            handle.inspect_micro_vm()
+        }
     }
 
     fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
@@ -443,6 +448,33 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         .expect("record session");
     let returned = services.get_session_description(started.run_id).await.expect("session");
     assert_eq!(returned, description.clone().with_scratch_used_bytes(Some(EXPECTED_USED_BYTES)));
+    store
+        .transition_microvm_state(
+            description.session_id.clone(),
+            shared_types::microvm::MicroVmState::Preparing,
+            shared_types::microvm::MicroVmState::Booting,
+        )
+        .await
+        .expect("booting session");
+    store
+        .transition_microvm_state(
+            description.session_id.clone(),
+            shared_types::microvm::MicroVmState::Booting,
+            shared_types::microvm::MicroVmState::Ready,
+        )
+        .await
+        .expect("ready session");
+    assert_eq!(
+        services.get_session_description(started.run_id).await.expect("live ready session").state,
+        shared_types::microvm::MicroVmState::Ready
+    );
+    runner.unavailable.store(true, Ordering::SeqCst);
+    assert!(layer.scratch_path().is_file());
+    assert!(matches!(
+        services.get_session_description(started.run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })
+    ));
+    runner.unavailable.store(false, Ordering::SeqCst);
     let serialized = serde_json::to_string(&returned).expect("serialized session");
     assert!(!serialized.contains(HOST_SECRET));
     assert!(!serialized.contains(scratch.path().to_str().expect("host path")));
@@ -466,28 +498,13 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
             .expect("cancel VM timeout")
             .expect("cancel VM");
     assert_eq!(cancelled.state, RunState::Cancelled);
-    assert_eq!(
-        services.get_session_description(cancelled.run_id).await.expect("recorded session"),
-        description.with_scratch_used_bytes(Some(EXPECTED_USED_BYTES))
-    );
+    assert!(layer.scratch_path().is_file());
+    assert!(matches!(
+        services.get_session_description(cancelled.run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })
+    ));
     let scratch_path = layer.scratch_path();
     assert!(layer.discard().expect("discard").is_empty());
-    store
-        .transition_microvm_state(
-            description.session_id.clone(),
-            shared_types::microvm::MicroVmState::Preparing,
-            shared_types::microvm::MicroVmState::Booting,
-        )
-        .await
-        .expect("booting session");
-    store
-        .transition_microvm_state(
-            description.session_id.clone(),
-            shared_types::microvm::MicroVmState::Booting,
-            shared_types::microvm::MicroVmState::Ready,
-        )
-        .await
-        .expect("ready session");
     assert!(matches!(
         services.get_session_description(started.run_id).await,
         Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })

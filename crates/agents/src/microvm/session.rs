@@ -135,6 +135,7 @@ struct WorkerVmState {
     backend: Option<Arc<BackendHandle>>,
     scratch: Option<ScratchLayer>,
     scratch_used_bytes: Option<u64>,
+    scratch_usage_failed: bool,
     attempted_launch: bool,
     cleaned: bool,
     guest_residue: bool,
@@ -389,6 +390,7 @@ impl ContainedWorkerBackend for MicroVmWorkerBackend {
                 backend: None,
                 scratch: None,
                 scratch_used_bytes: None,
+                scratch_usage_failed: false,
                 attempted_launch: false,
                 cleaned: false,
                 guest_residue: false,
@@ -578,6 +580,20 @@ fn empty_worker_report(id: MicroVmSessionId, scratch_used_bytes: Option<u64>) ->
     }
 }
 
+fn scratch_usage_or_residue(
+    usage: Result<u64>,
+    id: &MicroVmSessionId,
+    residue: &mut Vec<TeardownResidue>,
+) -> Option<u64> {
+    match usage {
+        Ok(bytes) => Some(bytes),
+        Err(_) => {
+            residue.push(residue_item(ResidueKind::Overlay, id));
+            None
+        }
+    }
+}
+
 fn stop_worker_state(
     state: &Arc<Mutex<WorkerVmState>>,
     id: &MicroVmSessionId,
@@ -586,7 +602,11 @@ fn stop_worker_state(
     let (backend, guest_residue) = {
         let state = lock(state, id)?;
         if state.cleaned {
-            return Ok(empty_worker_report(id.clone(), state.scratch_used_bytes));
+            let mut report = empty_worker_report(id.clone(), state.scratch_used_bytes);
+            if state.scratch_usage_failed {
+                report.residue.push(residue_item(ResidueKind::Overlay, id));
+            }
+            return report_result(report);
         }
         if state.attempted_launch && state.backend.is_none() {
             return Err(Error::MicroVmTeardown {
@@ -609,18 +629,32 @@ fn stop_worker_state(
         lock(state, id)?.backend = None;
     }
     let scratch = { lock(state, id)?.scratch.take() };
-    let residue = match scratch {
-        Some(scratch) => {
-            lock(state, id)?.scratch_used_bytes = scratch.used_bytes().ok();
-            scratch.discard()?
-        }
-        None => Vec::new(),
+    let mut residue = if lock(state, id)?.scratch_usage_failed {
+        vec![residue_item(ResidueKind::Overlay, id)]
+    } else {
+        Vec::new()
     };
-    if !residue.is_empty() {
+    let mut overlay_removed = true;
+    match scratch {
+        Some(scratch) => {
+            let usage = scratch_usage_or_residue(scratch.used_bytes(), id, &mut residue);
+            let mut state = lock(state, id)?;
+            state.scratch_used_bytes = usage;
+            state.scratch_usage_failed = usage.is_none();
+            drop(state);
+            let discarded = scratch.discard()?;
+            overlay_removed = discarded.is_empty();
+            residue.extend(discarded);
+        }
+        None => {}
+    }
+    if !overlay_removed {
         return Err(Error::MicroVmTeardown { session_id: id.clone(), residue });
     }
     lock(state, id)?.cleaned = true;
-    Ok(empty_worker_report(id.clone(), lock(state, id)?.scratch_used_bytes))
+    let mut report = empty_worker_report(id.clone(), lock(state, id)?.scratch_used_bytes);
+    report.residue = residue;
+    report_result(report)
 }
 
 #[derive(Clone, Copy)]
@@ -2418,7 +2452,10 @@ async fn stop_inner_with_failure(
     }
     let (overlay_removed, mounts_released, scratch_used_bytes) = if guest_stopped {
         let scratch = lock(&inner.scratch, id)?.take();
-        let scratch_used_bytes = scratch.as_ref().and_then(|layer| layer.used_bytes().ok());
+        let scratch_used_bytes = match scratch.as_ref() {
+            Some(layer) => scratch_usage_or_residue(layer.used_bytes(), id, &mut residue),
+            None => None,
+        };
         let overlay_removed = match scratch {
             Some(scratch) => match scratch.discard() {
                 Ok(items) => {
@@ -2800,13 +2837,20 @@ impl SessionBackend for NativeSessionBackend {
         if record.session.state == MicroVmState::Preparing
             && record.process_identity == format!("{RECORD_IDENTITY_PREFIX}{id}")
         {
-            let scratch_used_bytes =
-                ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)).ok();
-            let residue = ScratchLayer::reclaim_recorded(id, Path::new(&record.scratch_path))
-                .map_err(|_| Error::MicroVmTeardown {
-                    session_id: id.clone(),
-                    residue: vec![residue_item(ResidueKind::Overlay, id)],
-                })?;
+            let mut residue = Vec::new();
+            let scratch_used_bytes = scratch_usage_or_residue(
+                ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)),
+                id,
+                &mut residue,
+            );
+            residue.extend(
+                ScratchLayer::reclaim_recorded(id, Path::new(&record.scratch_path)).map_err(
+                    |_| Error::MicroVmTeardown {
+                        session_id: id.clone(),
+                        residue: vec![residue_item(ResidueKind::Overlay, id)],
+                    },
+                )?,
+            );
             return report_result(TeardownReport {
                 session_id: id.clone(),
                 scratch_used_bytes,
@@ -2867,7 +2911,11 @@ fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Tea
         .all(|item| !matches!(item.kind, ResidueKind::VmProcess | ResidueKind::VirtioFsProcess));
     let runtime_removed = residue.iter().all(|item| item.kind != ResidueKind::Socket);
     let scratch_used_bytes = if stopped && runtime_removed {
-        ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)).ok()
+        scratch_usage_or_residue(
+            ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)),
+            id,
+            &mut residue,
+        )
     } else {
         None
     };

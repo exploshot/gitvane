@@ -8,6 +8,7 @@ import { effectScope, markRaw } from 'vue'
 import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SHELL_COPY } from '@/constants/copy'
+import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import { READ_LANE } from '@/constants/repositoryRefresh'
 import { WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
@@ -74,6 +75,16 @@ function ready() {
 }
 
 describe('repository refresh reconciliation', () => {
+  it('marks an active repository unavailable when refresh IPC bindings are stale', async () => {
+    const store = ready()
+    commands.listBranches.mockRejectedValueOnce('unknown command list_branches')
+
+    expect(await store.refreshRepository()).toBe(false)
+    expect(store.ipcContractState).toBe('bindings-out-of-date')
+    expect(store.loadState).toBe('error')
+    expect(store.error?.message).toBe(IPC_CONTRACT_COPY.recovery)
+  })
+
   it('rejects an invalid merge source without replacing the current status', async () => {
     const store = ready()
     commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: { ...clean, mergeState: { sourceRef: 42 } } })

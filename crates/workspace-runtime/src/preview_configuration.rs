@@ -6,8 +6,9 @@ use serde_saphyr::options::{DuplicateKeyPolicy, MergeKeyPolicy};
 use shared_types::preview::{
     MAX_PREVIEW_CONFIG_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
     PreviewConfigurationDraft, PreviewConfigurationOutcome, PreviewConfigurationSource,
-    PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewRejection, PreviewRequirement,
-    PreviewUnavailable, resolve_preview_proposal, validate_preview_path,
+    PreviewExportOutcome, PreviewProposal, PreviewProposalLayer, PreviewReadiness,
+    PreviewRejection, PreviewRequirement, PreviewUnavailable, resolve_preview_proposal,
+    validate_preview_path,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 
@@ -45,6 +46,20 @@ const MARKERS: [&str; 17] = [
     "Cargo.toml",
     "Dioxus.toml",
 ];
+
+pub fn write_preview_configuration(
+    repository_path: &str,
+    proposal: &PreviewProposal,
+) -> PreviewExportOutcome {
+    let yaml = match export_preview_yaml(proposal) {
+        Ok(yaml) => yaml,
+        Err(rejection) => return PreviewExportOutcome::Rejected(rejection),
+    };
+    match git_engine::export_preview_configuration_file(repository_path, proposal, &yaml) {
+        Ok(outcome) => outcome,
+        Err(_) => PreviewExportOutcome::Unavailable(PreviewUnavailable::Repository),
+    }
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

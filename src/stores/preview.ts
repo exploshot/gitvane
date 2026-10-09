@@ -47,6 +47,13 @@ const PREVIEW_STATUS_PRECEDENCE = {
 
 const INITIAL_DRAFT_REVISION = 0
 const INITIAL_SAVE_SEQUENCE = 0
+const STALE_DRAFT_CODE = 'preview_draft_stale'
+
+function supersededSave(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'ipcError' in error
+    && typeof error.ipcError === 'object' && error.ipcError !== null
+    && 'code' in error.ipcError && error.ipcError.code === STALE_DRAFT_CODE
+}
 
 export function transitionPreviewStatus(status: PreviewStatus, event: PreviewStatusEvent): PreviewStatus {
   const precedence = PREVIEW_STATUS_PRECEDENCE[status.kind][event.kind]
@@ -135,7 +142,8 @@ export const usePreviewStore = defineStore('preview', () => {
         return
       }
       if (source.value.source === 'file' || configuration.kind === 'unavailable') {
-        await savePreviewProposal(resolved.value, source.value.layers, source.value.context)
+        await savePreviewProposal(resolved.value, source.value.layers, source.value.context,
+          configuration.kind === 'settings' ? configuration.value.proposalSha256 : null)
         if (!current(tabId, state)) return
         const saved = await getPreviewConfiguration(resolved.value)
         if (!current(tabId, state)) return
@@ -179,7 +187,7 @@ export const usePreviewStore = defineStore('preview', () => {
       const proposal = JSON.parse(state.draftText) as PreviewProposal
       const draftRevision = state.draftRevision
       const layers: PreviewProposalLayer[] = [{ scope: { kind: 'repository' }, proposal }]
-      await savePreviewProposal(state.identity, layers, state.context)
+      await savePreviewProposal(state.identity, layers, state.context, state.settings?.proposalSha256 ?? null)
       if (!latestSave(tabId, state, sequence)) return
       const result = await getPreviewConfiguration(state.identity)
       if (!latestSave(tabId, state, sequence)) return
@@ -191,10 +199,26 @@ export const usePreviewStore = defineStore('preview', () => {
       }
       state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: previewSession(state.status) } })
       state.error = null
-    } catch {
+    } catch (error) {
       if (latestSave(tabId, state, sequence)) {
-        state.error = PREVIEW_COPY.invalidDraft
-        state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'rejected', reason: 'invalidConfiguration' } })
+        if (supersededSave(error)) {
+          state.error = null
+          try {
+            const result = await getPreviewConfiguration(state.identity)
+            if (latestSave(tabId, state, sequence)) {
+              if (result.kind === 'settings') {
+                state.settings = result.value
+                state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'configured', session: previewSession(state.status) } })
+              }
+              else state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: result.value } })
+            }
+          } catch {
+            if (latestSave(tabId, state, sequence)) state.status = transitionPreviewStatus(state.status, { kind: 'read', status: { kind: 'unavailable', reason: 'configuration' } })
+          }
+        } else {
+          state.error = PREVIEW_COPY.invalidDraft
+          state.status = transitionPreviewStatus(state.status, { kind: 'action', outcome: { kind: 'rejected', reason: 'invalidConfiguration' } })
+        }
       }
     } finally {
       if (latestSave(tabId, state, sequence)) state.savingDraft = false

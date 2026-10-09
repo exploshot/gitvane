@@ -72,7 +72,9 @@ fn put_proposal(
         scope: ConfigurationScope::Repository,
         proposal: proposal.clone(),
     }];
-    store.put_preview_layers(identity, layers, proposal)
+    let expected =
+        store.get_preview_settings(identity.clone())?.map(|settings| settings.proposal_sha256);
+    store.put_preview_layers(identity, layers, proposal, expected)
 }
 
 fn authorization(proposal: &PreviewProposal) -> PreviewLocalAuthorization {
@@ -81,6 +83,53 @@ fn authorization(proposal: &PreviewProposal) -> PreviewLocalAuthorization {
         secret_refs: vec!["keychain:test_preview".to_owned().try_into().expect("reference")],
         allowed_requirements: Vec::new(),
     }
+}
+
+#[test]
+fn late_preview_draft_write_cannot_replace_newer_proposal() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", PREVIEW_PROVIDER_REPOSITORY, PREVIEW_PULL_REQUEST);
+    let first = proposal();
+    put_proposal(&store, identity.clone(), first.clone()).expect("first proposal");
+    let prior_digest = first.digest().expect("first digest");
+    let mut newest = first.clone();
+    newest.start.args.push("newest".to_owned());
+    let mut older = first;
+    older.start.args.push("older".to_owned());
+    let invalid_layers = vec![PreviewProposalLayer {
+        scope: ConfigurationScope::Repository,
+        proposal: older.clone(),
+    }];
+    assert!(matches!(
+        store.put_preview_layers(
+            identity.clone(),
+            invalid_layers,
+            older.clone(),
+            Some("bad".to_owned())
+        ),
+        Err(shared_errors::Error::Validation { .. })
+    ));
+    let newest_layers = vec![PreviewProposalLayer {
+        scope: ConfigurationScope::Repository,
+        proposal: newest.clone(),
+    }];
+    store
+        .put_preview_layers(
+            identity.clone(),
+            newest_layers,
+            newest.clone(),
+            Some(prior_digest.clone()),
+        )
+        .expect("newer write");
+    let older_layers = vec![PreviewProposalLayer {
+        scope: ConfigurationScope::Repository,
+        proposal: older.clone(),
+    }];
+    let stale = store.put_preview_layers(identity.clone(), older_layers, older, Some(prior_digest));
+    assert!(matches!(stale, Err(shared_errors::Error::PreviewDraftStale)));
+    let persisted = store.get_preview_settings(identity).expect("read settings").expect("settings");
+    assert_eq!(persisted.proposal, newest);
 }
 
 #[test]
@@ -232,7 +281,7 @@ fn scoped_proposals_remain_distinct_for_each_worktree_context() {
         },
     ];
     assert_eq!(layers.len(), 2);
-    store.put_preview_layers(identity.clone(), layers, first.clone()).expect("save layers");
+    store.put_preview_layers(identity.clone(), layers, first.clone(), None).expect("save layers");
     store
         .set_preview_authorization(identity.clone(), authorization(&first))
         .expect("authorize first");
@@ -360,7 +409,7 @@ fn multiple_valid_scoped_layers_can_exceed_single_proposal_json_limit() {
             proposal: proposal.clone(),
         })
         .collect();
-    store.put_preview_layers(identity.clone(), layers, proposal).expect("save layers");
+    store.put_preview_layers(identity.clone(), layers, proposal, None).expect("save layers");
     let loaded = store.get_preview_layers(identity).expect("load layers").expect("present");
     assert_eq!(loaded.len(), LARGE_LAYER_POPULATION);
 }

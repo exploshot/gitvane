@@ -411,9 +411,10 @@ pub async fn save_preview_proposal(
     identity: PreviewIdentity,
     layers: Vec<PreviewProposalLayer>,
     context: ResolutionContext,
+    expected_prior_digest: Option<String>,
     service: State<'_, Arc<PreviewService>>,
 ) -> Result<(), IpcError> {
-    service.save_proposals(identity, layers, context).map_err(IpcError::from)
+    service.save_proposals(identity, layers, context, expected_prior_digest).map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -452,13 +453,9 @@ pub async fn write_preview_configuration(
     repository_path: String,
     proposal: PreviewProposal,
 ) -> Result<PreviewExportOutcome, IpcError> {
-    let yaml = match workspace_runtime::preview_configuration::export_preview_yaml(&proposal) {
-        Ok(yaml) => yaml,
-        Err(rejection) => return Ok(PreviewExportOutcome::Rejected(rejection)),
-    };
     let path = repository_path.clone();
     match run_repository_operation(repository_path, GitOperationKind::Mutation, move || {
-        git_engine::export_preview_configuration_file(&path, &proposal, &yaml)
+        Ok(workspace_runtime::preview_configuration::write_preview_configuration(&path, &proposal))
     })
     .await
     {

@@ -35,6 +35,18 @@ const HOST_FAILURE_CODE: &str = "runtime_host_unavailable";
 const COLLIDING_PATH: &str = "git-raw-path:747261636b65642e747874";
 
 #[test]
+fn mcp_advertises_preview_export_with_the_pull_request_argument() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 1718, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().expect("tools");
+    assert!(!tools.is_empty());
+    let exports = tools.iter().filter(|tool| tool["name"] == "preview.export").collect::<Vec<_>>();
+    assert_eq!(exports.len(), 1);
+    assert_eq!(exports[0]["inputSchema"]["required"], json!(["pr"]));
+}
+
+#[test]
 fn mcp_advertises_revert_abort_on_conflict() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);

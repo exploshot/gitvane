@@ -30,8 +30,9 @@ export type PreviewSessionTelemetry = Pick<
 
 export async function savePreviewProposal(
   identity: PreviewIdentity, layers: PreviewProposalLayer[], context: ResolutionContext,
+  expectedPriorDigest: string | null,
 ): Promise<void> {
-  await unwrapIpc(await commands.savePreviewProposal(identity, layers, context), PreviewApiError)
+  await unwrapIpc(await commands.savePreviewProposal(identity, layers, context, expectedPriorDigest), PreviewApiError)
 }
 
 export async function readPreviewConfigurationSource(

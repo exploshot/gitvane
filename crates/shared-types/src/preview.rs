@@ -41,7 +41,7 @@ impl Default for PreviewGuestLimits {
     }
 }
 const MAX_PREVIEW_IMAGE_BYTES: usize = 256;
-const SHA256_HEX_BYTES: usize = 64;
+pub const PREVIEW_SHA256_HEX_BYTES: usize = 64;
 const SPECIFICITY_REPOSITORY: u8 = 0;
 const SPECIFICITY_BRANCH: u8 = 1;
 const SPECIFICITY_WORKTREE: u8 = 2;
@@ -323,7 +323,7 @@ impl PreviewProposal {
         validate_preview_path(&self.project_root)?;
         if self.image.len() > MAX_PREVIEW_IMAGE_BYTES
             || !self.image.starts_with("sha256:")
-            || self.image.len() != "sha256:".len() + SHA256_HEX_BYTES
+            || self.image.len() != "sha256:".len() + PREVIEW_SHA256_HEX_BYTES
             || !self.image["sha256:".len()..]
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
@@ -371,7 +371,7 @@ pub struct PreviewLocalAuthorization {
 
 impl PreviewLocalAuthorization {
     pub fn validate(&self, proposal: &PreviewProposal) -> Result<(), PreviewRejection> {
-        if self.proposal_sha256.len() != SHA256_HEX_BYTES
+        if self.proposal_sha256.len() != PREVIEW_SHA256_HEX_BYTES
             || !self
                 .proposal_sha256
                 .bytes()
@@ -404,6 +404,7 @@ impl PreviewLocalAuthorization {
 pub struct PreviewSettings {
     pub identity: PreviewIdentity,
     pub proposal: PreviewProposal,
+    pub proposal_sha256: String,
     pub local_authorization: Option<PreviewLocalAuthorization>,
 }
 
@@ -481,6 +482,9 @@ impl PreviewSettings {
         self.proposal.validate()?;
         if let Some(authorization) = &self.local_authorization {
             authorization.validate(&self.proposal)?;
+        }
+        if self.proposal_sha256 != self.proposal.digest()? {
+            return Err(PreviewRejection::InvalidConfiguration);
         }
         Ok(())
     }

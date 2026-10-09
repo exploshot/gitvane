@@ -1632,6 +1632,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("transport_protocol", IpcErrorCode::Transport),
         ("transport", IpcErrorCode::Transport),
         ("validation", IpcErrorCode::Validation),
+        ("preview_draft_stale", IpcErrorCode::PreviewDraftStale),
         ("revision_not_found", IpcErrorCode::NotFound),
         ("revision_invalid", IpcErrorCode::RevisionInvalid),
         ("revision_ambiguous", IpcErrorCode::Validation),

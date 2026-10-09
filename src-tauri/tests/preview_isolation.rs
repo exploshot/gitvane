@@ -11,6 +11,13 @@ const CAPABILITY_DIRECTORY: &str = "capabilities";
 const CAPABILITY_FILE_COUNT: usize = 2;
 const MAIN_WEBVIEW: &str = "main";
 
+#[test]
+fn stale_preview_draft_has_a_distinct_ipc_code() {
+    let error = ngg::error::IpcError::from(shared_errors::Error::PreviewDraftStale);
+    assert_eq!(error.code, IpcErrorCode::PreviewDraftStale);
+    assert_eq!(serde_json::to_value(error.code).expect("code"), "preview_draft_stale");
+}
+
 fn capability_files() -> Vec<PathBuf> {
     let mut directories = vec![PathBuf::from(CAPABILITY_DIRECTORY)];
     let mut files = Vec::new();

@@ -29,7 +29,10 @@ const identity: PreviewIdentity = {
   repositoryIdentity: 'directory:1:2', providerRepositoryId: 'provider_repository:123',
   pullRequestId: PULL_REQUEST, revision: REVISION,
 }
-const settings = { identity, proposal: { image: 'sha256:fixture' }, localAuthorization: { proposalSha256: 'digest' } } as PreviewSettings
+const DIGEST = 'a'.repeat(64)
+const NEXT_DIGEST = 'b'.repeat(64)
+const settings = { identity, proposal: { image: 'sha256:fixture' }, proposalSha256: DIGEST,
+  localAuthorization: { proposalSha256: DIGEST } } as PreviewSettings
 
 const loadingStatus: PreviewStatus = { kind: 'loading' }
 const configuredStatus: PreviewStatus = { kind: 'configured', session: null }
@@ -218,7 +221,7 @@ describe('preview store', () => {
     await store.saveDetectedDraft(TAB)
     expect(api.savePreviewProposal).toHaveBeenCalledWith(identity,
       [{ scope: { kind: 'repository' }, proposal: { ...settings.proposal, projectRoot: 'web' } }],
-      { branchName: null, worktreeIdentity: null })
+      { branchName: null, worktreeIdentity: null }, DIGEST)
     expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
     await store.approve(TAB)
     expect(api.approvePreviewConfiguration).toHaveBeenCalledWith(identity)
@@ -239,7 +242,7 @@ describe('preview store', () => {
     const saving = store.saveDetectedDraft(TAB)
     expect(api.savePreviewProposal).toHaveBeenCalledWith(identity,
       [{ scope: { kind: 'repository' }, proposal: savedProposal }],
-      { branchName: null, worktreeIdentity: null })
+      { branchName: null, worktreeIdentity: null }, DIGEST)
     store.editDraft(TAB, JSON.stringify(newerProposal))
     pendingSave.resolve(undefined)
     await saving
@@ -361,6 +364,36 @@ describe('preview store', () => {
     expect(store.records[TAB]?.draftRevision).toBeGreaterThan(store.records[TAB]!.savedDraftRevision)
     await store.approve(TAB)
     expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the expected digest after a superseded draft write without approving it', async () => {
+    const store = usePreviewStore()
+    await store.open(TAB, REPOSITORY, PULL_REQUEST, REVISION)
+    const draft = { ...settings.proposal, projectRoot: 'web' }
+    const intervening = { ...settings.proposal, projectRoot: 'app' }
+    store.records[TAB]!.error = 'previous error'
+    store.editDraft(TAB, JSON.stringify(draft))
+    api.savePreviewProposal.mockRejectedValueOnce({ ipcError: { code: 'preview_draft_stale' } })
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, proposal: intervening, proposalSha256: NEXT_DIGEST, localAuthorization: null,
+    } })
+
+    await store.saveDetectedDraft(TAB)
+    expect(store.records[TAB]?.settings?.proposal).toEqual(intervening)
+    expect(store.records[TAB]?.draftText).toBe(JSON.stringify(draft))
+    expect(store.records[TAB]?.error).toBeNull()
+    expect(store.records[TAB]?.status.kind).toBe('configured')
+    expect(store.records[TAB]?.draftRevision).toBeGreaterThan(store.records[TAB]!.savedDraftRevision)
+    await store.approve(TAB)
+    expect(api.approvePreviewConfiguration).not.toHaveBeenCalled()
+
+    api.getPreviewConfiguration.mockResolvedValueOnce({ kind: 'settings', value: {
+      ...settings, proposal: draft, localAuthorization: null,
+    } })
+    await store.saveDetectedDraft(TAB)
+    expect(api.savePreviewProposal).toHaveBeenLastCalledWith(identity,
+      [{ scope: { kind: 'repository' }, proposal: draft }],
+      { branchName: null, worktreeIdentity: null }, NEXT_DIGEST)
   })
 
   it('accepts a corrected detected draft after local validation rejects it', async () => {

@@ -2,9 +2,10 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Integer, Nullable, Text};
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    PREVIEW_SCHEMA_VERSION, PreviewConnection, PreviewFailure, PreviewIdentity,
-    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession,
-    PreviewSettings, PreviewStopReason, resolve_preview_proposal,
+    PREVIEW_SCHEMA_VERSION, PREVIEW_SHA256_HEX_BYTES, PreviewConnection, PreviewFailure,
+    PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
+    PreviewProposalLayer, PreviewSession, PreviewSettings, PreviewStopReason,
+    resolve_preview_proposal,
 };
 use shared_types::repository_configuration::{MAX_CONFIGURATION_LAYERS, ResolutionContext};
 
@@ -224,9 +225,12 @@ fn load_settings(
         if row.schema_version != i32::from(PREVIEW_SCHEMA_VERSION) {
             return Err(corrupt(SETTINGS_TABLE));
         }
+        let proposal = decode::<PreviewProposal>(&row.proposal_json, SETTINGS_TABLE)?;
+        let proposal_sha256 = proposal.digest().map_err(|_| corrupt(SETTINGS_TABLE))?;
         let settings = PreviewSettings {
             identity: identity.clone(),
-            proposal: decode::<PreviewProposal>(&row.proposal_json, SETTINGS_TABLE)?,
+            proposal,
+            proposal_sha256,
             local_authorization: row
                 .local_authorization_json
                 .as_deref()
@@ -336,9 +340,18 @@ impl SqlStore {
         identity: PreviewIdentity,
         layers: Vec<PreviewProposalLayer>,
         proposal: PreviewProposal,
+        expected_prior_digest: Option<String>,
     ) -> Result<()> {
         identity.validate().map_err(|_| invalid_input())?;
         proposal.validate().map_err(|_| invalid_input())?;
+        if expected_prior_digest.as_ref().is_some_and(|digest| {
+            digest.len() != PREVIEW_SHA256_HEX_BYTES
+                || !digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        }) {
+            return Err(invalid_input());
+        }
         resolve_preview_proposal(&layers, &ResolutionContext::default())
             .map_err(|_| invalid_input())?;
         if !layers.iter().any(|layer| layer.proposal == proposal) {
@@ -347,6 +360,11 @@ impl SqlStore {
         self.call_blocking(move |connection| {
             write_transaction(connection, SETTINGS_OPERATION, SETTINGS_TABLE, |connection| {
                 let current = load_settings(connection, &identity)?;
+                if current.as_ref().map(|settings| settings.proposal_sha256.as_str())
+                    != expected_prior_digest.as_deref()
+                {
+                    return Err(Error::PreviewDraftStale);
+                }
                 let local_authorization = match current {
                     Some(current) => {
                         if current.proposal.digest().map_err(|_| invalid_input())?
@@ -361,7 +379,12 @@ impl SqlStore {
                 };
                 write_settings(
                     connection,
-                    &PreviewSettings { identity, proposal, local_authorization },
+                    &PreviewSettings {
+                        identity,
+                        proposal_sha256: proposal.digest().map_err(|_| invalid_input())?,
+                        proposal,
+                        local_authorization,
+                    },
                     &layers,
                 )
             })

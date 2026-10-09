@@ -110,7 +110,7 @@ const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log sele
 const GRAPH_SUBCOMMAND_OPTIONS_ERROR: &str =
     "graph page options cannot be used with graph subcommands";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
-const PREVIEW_ABOUT: &str = "Inspect and approve review preview configuration";
+const PREVIEW_ABOUT: &str = "Inspect, approve, and export review preview configuration";
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const ACCOUNT_ABOUT: &str = "Manage provider accounts and OAuth availability";
 const AGENT_ABOUT: &str = "Inspect agent runs, messaging, tooling, conflicts and worktree leases";

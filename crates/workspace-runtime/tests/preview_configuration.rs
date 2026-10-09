@@ -2,12 +2,13 @@ use std::path::Path;
 
 use git2::{Repository, Signature};
 use shared_types::preview::{
-    PreviewConfigurationOutcome, PreviewConfigurationSource, PreviewRejection, PreviewUnavailable,
+    PreviewConfigurationOutcome, PreviewConfigurationSource, PreviewExportOutcome,
+    PreviewRejection, PreviewUnavailable,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use tempfile::TempDir;
 use workspace_runtime::preview_configuration::{
-    export_preview_yaml, parse_preview_yaml, preview_configuration,
+    export_preview_yaml, parse_preview_yaml, preview_configuration, write_preview_configuration,
 };
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -54,6 +55,18 @@ fn yaml(project_root: &str) -> String {
     format!(
         "schema_version: 1\nlayers:\n  - scope:\n      kind: repository\n    proposal:\n      schema_version: 1\n      project_root: {project_root}\n      toolchain: node\n      install:\n        executable: npm\n        args: [ci]\n      start:\n        executable: npm\n        args: [run, dev]\n      readiness:\n        port: 5173\n        route: /\n      capabilities:\n        browser: true\n        screenshots: true\n        interaction: true\n      requirements: []\n"
     )
+}
+
+#[test]
+fn shared_export_reports_a_missing_repository_as_unavailable() {
+    let (directory, repository) = fixture();
+    let revision = commit(&repository, &[("package.json", "{\"scripts\":{\"dev\":\"vite\"}}")]);
+    let PreviewConfigurationOutcome::Draft(draft) = source(directory.path(), &revision) else {
+        panic!("expected a detected draft");
+    };
+    let missing = directory.path().join("missing");
+    let outcome = write_preview_configuration(missing.to_str().expect("path"), &draft.proposal);
+    assert_eq!(outcome, PreviewExportOutcome::Unavailable(PreviewUnavailable::Repository));
 }
 
 #[test]

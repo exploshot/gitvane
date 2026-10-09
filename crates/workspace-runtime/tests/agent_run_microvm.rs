@@ -8,12 +8,139 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 
+#[cfg(target_os = "linux")]
+use agents::microvm::backend::{
+    BackendDriver, BackendHandle, GuestExitFuture, RELAY_PORT, VmStream,
+};
+#[cfg(target_os = "linux")]
+use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
+#[cfg(target_os = "linux")]
+use shared_errors::MicroVmSessionId;
+#[cfg(target_os = "linux")]
+use shared_types::microvm::GuestExit;
+#[cfg(target_os = "linux")]
+use std::io::{Cursor, Read};
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(target_os = "linux")]
+use std::time::Duration;
+#[cfg(target_os = "linux")]
+use workspace_runtime::agent_run_microvm::probe_linux_guest_task;
+
 const KERNEL_BYTES: &[u8] = b"fixture-kernel";
 const DISK_BYTES: &[u8] = b"fixture-rootfs";
 const WRITABLE_MODE_BITS: u32 = 0o222;
 const TAMPERED_DISK_MODE: u32 = 0o600;
 #[cfg(target_os = "linux")]
 const SIDECAR_BYTES: &[u8] = b"fixture-sidecar";
+#[cfg(target_os = "linux")]
+const PROBE_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+#[cfg(target_os = "linux")]
+const PROBE_EXECUTABLE: &str = "/bin/sh";
+#[cfg(target_os = "linux")]
+const READINESS_FAILURES: usize = 2;
+#[cfg(target_os = "linux")]
+const PROBE_TASK_TIMEOUT: Duration = Duration::from_secs(1);
+#[cfg(target_os = "linux")]
+const PROBE_OUTPUT_UPDATES: usize = 8;
+#[cfg(target_os = "linux")]
+const PROBE_SUCCESS_CODE: i32 = 0;
+#[cfg(target_os = "linux")]
+const PROBE_RESPONSE: &[u8] = b"\0\0\0\x04ACK1\0\0\0\x06\x03\0\0\0\0\0";
+
+#[cfg(target_os = "linux")]
+struct DelayedProbeDriver {
+    session: MicroVmSessionId,
+    attempts: Arc<AtomicUsize>,
+}
+
+#[cfg(target_os = "linux")]
+impl BackendDriver for DelayedProbeDriver {
+    fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
+        Ok(GuestExit::Code { code: PROBE_SUCCESS_CODE })
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(async { Ok(GuestExit::Code { code: PROBE_SUCCESS_CODE }) })
+    }
+
+    fn connect_vsock(&self, port: u32) -> shared_errors::Result<Box<dyn VmStream>> {
+        assert_eq!(port, RELAY_PORT);
+        if self.attempts.fetch_add(1, Ordering::SeqCst) < READINESS_FAILURES {
+            return Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stream,
+                session_id: self.session.clone(),
+            });
+        }
+        Ok(Box::new(ProbeStream { response: Cursor::new(PROBE_RESPONSE) }))
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct ProbeStream {
+    response: Cursor<&'static [u8]>,
+}
+
+#[cfg(target_os = "linux")]
+impl Read for ProbeStream {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        self.response.read(bytes)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Write for ProbeStream {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl VmStream for ProbeStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn packaged_probe_waits_for_delayed_guest_readiness() {
+    let session = MicroVmSessionId::try_from(PROBE_SESSION_ID.to_owned()).expect("session");
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let handle = BackendHandle::from_driver(Box::new(DelayedProbeDriver {
+        session: session.clone(),
+        attempts: Arc::clone(&attempts),
+    }));
+    let profile =
+        WorkerProcessProfile::new(PathBuf::from(PROBE_EXECUTABLE), Vec::new(), Vec::new())
+            .expect("probe profile");
+    let task = GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: PROBE_TASK_TIMEOUT,
+            termination_grace: PROBE_TASK_TIMEOUT,
+            drain_deadline: PROBE_TASK_TIMEOUT,
+            output_updates: PROBE_OUTPUT_UPDATES,
+        },
+    })
+    .expect("probe task");
+    assert_eq!(
+        probe_linux_guest_task(&handle, &session, &task).expect("delayed guest readiness"),
+        GuestExit::Code { code: PROBE_SUCCESS_CODE }
+    );
+    assert_eq!(attempts.load(Ordering::SeqCst), READINESS_FAILURES + 1);
+}
 
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))

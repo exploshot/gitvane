@@ -543,7 +543,7 @@ pub fn validate_preview_snapshot_mount(directory: &std::fs::File, snapshot: &Pat
     Ok(())
 }
 
-pub(crate) fn connect_worker_stream(
+pub fn connect_worker_stream(
     backend: &BackendHandle,
     id: &MicroVmSessionId,
 ) -> Result<Box<dyn VmStream>> {

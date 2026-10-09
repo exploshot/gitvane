@@ -22,8 +22,11 @@ use store::SqlStore;
 
 #[cfg(target_os = "linux")]
 use agents::microvm::{
-    backend::{BackendSpec, DevicePlan, GuestResources, MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT},
+    backend::{
+        BackendHandle, BackendSpec, DevicePlan, GuestResources, MIN_MEMORY_BYTES, MIN_VCPUS,
+    },
     linux::{LinuxBackend, LinuxSidecars},
+    session::connect_worker_stream,
     task_protocol::{GuestTaskProtocol, write_request},
 };
 #[cfg(target_os = "linux")]
@@ -184,29 +187,7 @@ impl MicroVmBundle {
             .map_err(|_| {
                 probe_refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)
             })?;
-            let mut stream = handle.connect_vsock(RELAY_PORT)?;
-            write_request(&mut stream, &task)?;
-            let mut protocol = GuestTaskProtocol::new();
-            protocol.acknowledge(&mut stream)?;
-            let deadline = Instant::now() + PROBE_TIMEOUT;
-            let exit = loop {
-                let (event, residue) = protocol.next(&mut stream, deadline)?;
-                if residue {
-                    return Err(probe_refused(
-                        MicroVmStage::Stream,
-                        MicroVmRefusal::InvalidGuestProtocol,
-                    ));
-                }
-                if let SessionEvent::Exited { outcome, .. } = event {
-                    break outcome;
-                }
-            };
-            if exit != (GuestExit::Code { code: PROBE_SUCCESS_CODE }) {
-                return Err(probe_refused(
-                    MicroVmStage::Stream,
-                    MicroVmRefusal::InvalidGuestProtocol,
-                ));
-            }
+            let exit = probe_linux_guest_task(&handle, &session, &task)?;
             Ok(LinuxProbeReport { app_profile, vm_profile, virtio_profile, exit })
         })();
         let stopped = handle.stop(PROBE_STOP_GRACE);
@@ -320,6 +301,34 @@ impl MicroVmBundle {
             EGRESS_REVISION,
             services,
         )?))
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn probe_linux_guest_task(
+    handle: &BackendHandle,
+    session: &MicroVmSessionId,
+    task: &GuestTask,
+) -> Result<GuestExit> {
+    let mut stream = connect_worker_stream(handle, session)?;
+    write_request(&mut stream, task)?;
+    let mut protocol = GuestTaskProtocol::new();
+    protocol.acknowledge(&mut stream)?;
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    loop {
+        let (event, residue) = protocol.next(&mut stream, deadline)?;
+        if residue {
+            return Err(probe_refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
+        }
+        if let SessionEvent::Exited { outcome, .. } = event {
+            if outcome != (GuestExit::Code { code: PROBE_SUCCESS_CODE }) {
+                return Err(probe_refused(
+                    MicroVmStage::Stream,
+                    MicroVmRefusal::InvalidGuestProtocol,
+                ));
+            }
+            return Ok(outcome);
+        }
     }
 }
 

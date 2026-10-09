@@ -11,6 +11,7 @@ const EXPECTED_REPORTS = 2
 const BLOCKED_ERROR_NAME = 'SecurityError'
 const BLOCKED_ERROR_MESSAGE = 'GitVane preview blocks WebRTC'
 const PEER_CONSTRUCTORS = ['RTCPeerConnection', 'webkitRTCPeerConnection']
+const REQUIRED_PEER_CONSTRUCTOR = 'RTCPeerConnection'
 const TOP_FRAME = 'top'
 const CHILD_FRAME = 'frame'
 const TOP_PATH = '/'
@@ -108,6 +109,7 @@ describe('preview webview WebRTC isolation', () => {
       const address = server.address()
       assert.ok(address !== null && typeof address !== 'string')
       const mainBefore = await mainWebviewProbe()
+      assert.ok(Object.hasOwn(mainBefore, REQUIRED_PEER_CONSTRUCTOR))
       assert.equal(Object.keys(mainBefore).length, PEER_CONSTRUCTORS.length)
       for (const result of Object.values(mainBefore)) {
         assert.equal(result.blocked, false)
@@ -119,6 +121,7 @@ describe('preview webview WebRTC isolation', () => {
       assert.deepEqual([...reports.keys()].sort(), [CHILD_FRAME, TOP_FRAME])
       for (const result of reports.values()) {
         for (const phase of [result.before, result.after]) {
+          assert.ok(Object.hasOwn(phase, REQUIRED_PEER_CONSTRUCTOR))
           assert.equal(Object.keys(phase).length, PEER_CONSTRUCTORS.length)
           assert.deepEqual(Object.keys(phase).sort(), PEER_CONSTRUCTORS)
           for (const probe of Object.values(phase)) {

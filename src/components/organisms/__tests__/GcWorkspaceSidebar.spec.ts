@@ -197,6 +197,15 @@ function mountScrollingSidebar() {
 }
 
 describe('GcWorkspaceSidebar Explorer', () => {
+  it('opens the existing stash form for a current palette request', async () => {
+    const { pinia, wrapper } = mountSidebar(true)
+    const shell = useShellStore(pinia)
+    expect(shell.requestRepositoryAction('stash')).toBe(true)
+    await flushPromises()
+    expect(wrapper.find(ui('explorer-stashes.save-form')).exists()).toBe(true)
+    expect(shell.repositoryActionRequest).toBeNull()
+  })
+
   it('reloads worktrees when the same repository gets a new grant', async () => {
     const { store } = mountSidebar(true)
     await flushPromises()

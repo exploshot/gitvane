@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
+import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REBASE_MODE_SURFACE } from '@/constants/repositoryHeader'
 import type { RepositorySurface } from '@/constants/repositoryView'
 import { NAVIGATION_HISTORY_LIMIT } from '@/constants/shell'
 import { DEFAULT_SETTINGS_SECTION } from '@/constants/settings'
@@ -13,6 +15,15 @@ import type { AgentRunId } from '@/types/generated/bindings'
 export interface NavigationEntry {
   view: ShellView
   surface: RepositorySurface
+}
+
+export type RepositoryPaletteAction = 'fetch' | 'pull' | 'push' | 'branch' | 'stash'
+
+interface RepositoryActionRequest {
+  kind: RepositoryPaletteAction
+  repoPath: string
+  tabId: TabId | null
+  loadGeneration: number
 }
 
 interface ShellTabState {
@@ -29,6 +40,7 @@ interface ShellStoreState extends ShellTabState {
   navigationRevision: number
   repositoryPickerOpen: boolean
   shortcutsModalOpen: boolean
+  repositoryActionRequest: RepositoryActionRequest | null
   activeTabId: TabId | null
   tabStates: Record<TabId, ShellTabState>
 }
@@ -58,6 +70,7 @@ export const useShellStore = defineStore('shell', {
     navigationRevision: 0,
     repositoryPickerOpen: false,
     shortcutsModalOpen: false,
+    repositoryActionRequest: null,
     ...initialTabState(),
     activeTabId: null,
     tabStates: {},
@@ -74,6 +87,27 @@ export const useShellStore = defineStore('shell', {
     },
   },
   actions: {
+    requestRepositoryAction(kind: RepositoryPaletteAction): boolean {
+      const repository = useRepositoryStore()
+      const path = repository.repoPath
+      if (path === null || repository.loadState !== 'ready' || this.repositorySurface === REBASE_MODE_SURFACE
+        || repository.error !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.error.code)
+        || repository.refreshState === 'error' && repository.refreshError !== null
+          && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(repository.refreshError.code)) return false
+      this.repositoryActionRequest = {
+        kind, repoPath: path, tabId: repository.activeTabId, loadGeneration: repository.loadGeneration,
+      }
+      this.navigate({ view: 'repository', surface: kind === 'stash' ? DEFAULT_REPOSITORY_SURFACE : this.repositorySurface })
+      return true
+    },
+    consumeRepositoryAction(kind: RepositoryPaletteAction): boolean {
+      const request = this.repositoryActionRequest
+      if (request === null || request.kind !== kind) return false
+      this.repositoryActionRequest = null
+      const repository = useRepositoryStore()
+      return repository.loadState === 'ready' && repository.repoPath === request.repoPath
+        && repository.activeTabId === request.tabId && repository.loadGeneration === request.loadGeneration
+    },
     setRepositorySurface(tabId: TabId, surface: RepositorySurface): boolean {
       if (this.activeTabId === tabId) {
         if (this.repositorySurface !== surface) this.navigationRevision += 1

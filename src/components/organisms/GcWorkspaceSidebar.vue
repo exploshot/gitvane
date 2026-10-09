@@ -205,6 +205,10 @@ const scrollBody = ref<HTMLElement | null>(null)
 const treeScrollTop = ref(0)
 const subtreeDialogs = ref<InstanceType<typeof GcSubtreeDialogs> | null>(null)
 const stashSaveOpen = ref(false)
+watch(() => shell.repositoryActionRequest, request => {
+  if (request?.kind !== 'stash') return
+  if (shell.consumeRepositoryAction('stash') && !props.isSaveStashPending) stashSaveOpen.value = true
+}, { immediate: true, flush: 'post' })
 const stashSaveForm = ref<InstanceType<typeof GcSaveStashForm> | null>(null)
 const pendingSectionReveal = ref<string | null>(null)
 const sessionExpansion = ref<Record<string, boolean>>({})

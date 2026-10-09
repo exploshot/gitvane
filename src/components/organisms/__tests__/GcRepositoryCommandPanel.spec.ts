@@ -6,6 +6,7 @@ import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vu
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useShellStore } from '@/stores/shell'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ createBranch: vi.fn(), listRemotes: vi.fn() }))
@@ -25,6 +26,35 @@ beforeEach(() => { vi.resetAllMocks() })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('repository command panels', () => {
+  it('opens the requested palette action in the existing repository panel', async () => {
+    const wrapper = setup()
+    const shell = useShellStore()
+    expect(shell.requestRepositoryAction('branch')).toBe(true)
+    await flushPromises()
+    expect(wrapper.get('.command-panel').attributes('aria-label')).toBe(copy.branch)
+    expect(shell.repositoryActionRequest).toBeNull()
+  })
+
+  it.each(['fetch', 'pull', 'push'] as const)('opens the existing %s panel for a palette request', async kind => {
+    commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
+    const wrapper = setup()
+    const shell = useShellStore()
+    expect(shell.requestRepositoryAction(kind)).toBe(true)
+    await flushPromises()
+    expect(wrapper.get('.command-panel').attributes('aria-label')).toBe(copy[kind])
+    expect(shell.repositoryActionRequest).toBeNull()
+  })
+
+  it('drops a palette request after the repository generation changes', async () => {
+    const wrapper = setup()
+    const shell = useShellStore()
+    expect(shell.requestRepositoryAction('branch')).toBe(true)
+    useRepositoryStore().loadGeneration += 1
+    await flushPromises()
+    expect(wrapper.find('.command-panel').exists()).toBe(false)
+    expect(shell.repositoryActionRequest).toBeNull()
+  })
+
   it('replaces pending branch and empty-remotes labels when the session is lost', async () => {
     commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
     const wrapper = setup()

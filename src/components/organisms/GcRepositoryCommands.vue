@@ -14,11 +14,13 @@ import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_GROUPS, REPOSITORY_
 import type { RepositoryCommandKind } from '@/constants/repositoryCommands'
 import type { PullPolicy } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
 
 const props = withDefaults(defineProps<{ inlineCommit?: boolean; compact?: boolean; locked?: boolean }>(), { inlineCommit: false, compact: false, locked: false })
 const emit = defineEmits<{ focusCommit: []; rebaseInteractive: []; compareWithCurrent: [] }>()
 
 const repository = useRepositoryStore()
+const shell = useShellStore()
 const actions = useRepositoryCommands()
 const { pending, busy, error, notice, remotes, remotesLoading, remotesLoaded, deletableBranches, pullOutcome, pullJob } = actions
 const branchUnavailable = computed(() => repository.loadState === 'error' || repository.branchLoadError !== null)
@@ -180,6 +182,12 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
   active.value = null
   branchName.value = ''; startPoint.value = ''; deleteTarget.value = ''; deleteConfirmed.value = false; remote.value = ''; pullPolicy.value = ''
 })
+watch(() => shell.repositoryActionRequest, request => {
+  if (request === null || request.kind === 'stash') return
+  const kind = request.kind
+  if (!shell.consumeRepositoryAction(kind) || commandDisabled(kind)) return
+  void openFromMenu(kind)
+}, { immediate: true, flush: 'post' })
 </script>
 
 <template>
